@@ -8,7 +8,7 @@ import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
-import { resolveTransition } from "../impound/impound.transitions.js";
+import { resolveTransition, type ReleaseForRepairStartGateInput } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import type { PrismaClient } from "@prisma/client";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -72,6 +72,7 @@ import {
 } from "./release.validators.js";
 
 type RawRecord = Record<string, unknown>;
+type ReleaseForRepairCarrierFlags = Pick<ReleaseForRepairStartGateInput, "carrierNotRegistered" | "carrierAuthorizationMissing" | "carrierAuthorizationExpired">;
 
 // B-LEG-M09-05 — validação local do contrato de revogação (release.validators.ts está FORA do escopo 05a).
 // Motivo e referência do ato são obrigatórios; campos longos demais são 400.
@@ -123,6 +124,7 @@ const LEGALITY_ONLY_CONSUME_GATE = {
   authorityMissing: false,
   recipientMissing: false,
   carrierNotRegistered: false,
+  carrierAuthorizationMissing: false,
   carrierAuthorizationExpired: false,
   recipientContactMissing: false,
 } as const;
@@ -531,18 +533,23 @@ export class ReleaseService {
     return { release, carrierCheck };
   }
 
-  // As 2 flags de transportador do gate, iguais no consume e na saída para reparo (P-06-1=A). Só THIRD_PARTY exige
+  // As 3 flags de transportador do gate, iguais no consume e na saída para reparo (P-06-1=A). Só THIRD_PARTY exige
   // cadastro; sem placa (defensivo: rota e CHECK do banco já barram) conta como não cadastrado.
   private async resolveCarrierFlags(
     release: ImpoundRelease,
     yardId: string | undefined,
     occurredAt: Date,
-  ): Promise<{ readonly carrierNotRegistered: boolean; readonly carrierAuthorizationExpired: boolean }> {
-    if (release.transportMode !== "THIRD_PARTY") return { carrierNotRegistered: false, carrierAuthorizationExpired: false };
-    if (!release.carrierPlate) return { carrierNotRegistered: true, carrierAuthorizationExpired: false };
+  ): Promise<ReleaseForRepairCarrierFlags> {
+    const none = { carrierNotRegistered: false, carrierAuthorizationMissing: false, carrierAuthorizationExpired: false };
+    if (release.transportMode !== "THIRD_PARTY") return none;
+    if (!release.carrierPlate) return { ...none, carrierNotRegistered: true };
     const zone = await this.resolveProcessTimezone(release.tenantId, yardId);
     const carrier = await this.repository.findAuthorizedCarrier(release.tenantId, release.carrierPlate, occurredAt, zone);
-    return { carrierNotRegistered: !carrier.registered, carrierAuthorizationExpired: carrier.registered && !carrier.authorized };
+    return {
+      carrierNotRegistered: carrier.denial === "not_registered",
+      carrierAuthorizationMissing: carrier.denial === "authorization_missing",
+      carrierAuthorizationExpired: carrier.denial === "authorization_expired",
+    };
   }
 
   private async resolveReleaseDateInformed(tenantId: string, yardId: string | undefined, body: RawRecord): Promise<Date | undefined> {
@@ -557,7 +564,7 @@ export class ReleaseService {
       registered: resolution.registered,
       authorized: resolution.authorized,
       authorizedUntil: resolution.authorizedUntil ? authorizationUntilIso(resolution.authorizedUntil) : null,
-      reason: !resolution.registered ? "not_registered" : resolution.authorized ? null : "authorization_expired",
+      reason: resolution.denial,
     };
   }
 
@@ -709,13 +716,13 @@ export class ReleaseService {
     // (findAuthorizedCarrier, mesmo tenant e fuso do pátio) — o consume recusa third-party irregular mesmo sem
     // carrier-check chamado (A4/CA-04), e a revogação que correr entre aqui e o efeito é re-verificada sob
     // FOR UPDATE dentro de consumeReleaseAtomic (E3, mesmos reasons em RELEASE_GUARD_FAILED).
-    const { carrierNotRegistered, carrierAuthorizationExpired } = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
+    const carrierFlags = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
     // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor são exigidos em TODO consume — não só em third-party.
     const recipientContactMissing = !view.release.recipientPhone || !view.release.recipientStreet;
 
     // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; reasons distintos).
     const decision = resolveTransition(process, "RELEASED", {
-      releaseGate: { reconciliationPending, chargesMissing, noChargesPosted, debtsUnsettled, requirementUnmet, authorityMissing, recipientMissing, carrierNotRegistered, carrierAuthorizationExpired, recipientContactMissing },
+      releaseGate: { reconciliationPending, chargesMissing, noChargesPosted, debtsUnsettled, requirementUnmet, authorityMissing, recipientMissing, ...carrierFlags, recipientContactMissing },
     });
 
     const settledTotal = consumeChargeState.settledTotal;
@@ -809,9 +816,9 @@ export class ReleaseService {
     // (E3 espelho, mesmos reasons em RELEASE_GUARD_FAILED — T-19/M15). recipientContactMissing NÃO se aplica
     // à saída para reparo (só ao consume — A6/T-10).
     const occurredAt = new Date();
-    const { carrierNotRegistered, carrierAuthorizationExpired } = await this.resolveCarrierFlags(existing.release, process.yardId, occurredAt);
+    const carrierFlags = await this.resolveCarrierFlags(existing.release, process.yardId, occurredAt);
     const decision = resolveTransition(process, "RELEASED_FOR_REPAIR", {
-      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing, carrierNotRegistered, carrierAuthorizationExpired },
+      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing, ...carrierFlags },
     });
     const view = await this.repository.exitForRepairAtomic({
       tenantId: actor.tenantId,

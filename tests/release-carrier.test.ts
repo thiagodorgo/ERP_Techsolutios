@@ -106,11 +106,10 @@ function cadastrar(...veiculos: Veiculo[]): void {
   })));
 }
 
-/** Processo congelado, quitado, aprovado, com quem retira identificado: falta SÓ o que o teste mede. */
-async function prontaParaLiberar(options: { tenantId?: string; timezone?: string; contato?: boolean } = {}): Promise<{ processId: string; releaseId: string }> {
-  const tenantId = options.tenantId ?? ORG_A;
+/** Processo em custódia ativa, num pátio com o fuso pedido, com a remoção lançada. */
+async function emCustodia(tenantId: string, timezone = "America/Sao_Paulo"): Promise<string> {
   const impound = m.impounds.getMemoryImpoundRepositoryForTests();
-  const yard = await m.yards.getMemoryYardRepositoryForTests().createYard({ tenantId, name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua A, 1", timezone: options.timezone ?? "America/Sao_Paulo" });
+  const yard = await m.yards.getMemoryYardRepositoryForTests().createYard({ tenantId, name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua A, 1", timezone });
   const profileId = randomUUID();
   const entrada = new Date(Date.now() - 60_000);
   const evento = (from: string | null, to: string) => ({ type: "STATUS_CHANGE" as const, payload: { from, to, reason: null }, occurredAt: entrada });
@@ -125,25 +124,31 @@ async function prontaParaLiberar(options: { tenantId?: string; timezone?: string
   chargeRepo.setProfileForTests(tenantId, profileId, { scope: "PRIVATE", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: undefined as never });
   m.releases.getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
   await chargeRepo.createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
+  return process.id;
+}
 
-  const iniciada = await http("POST", tenantId, `${process.id}/release/start`, { recipient_name: "Quem Retira" });
+/** Processo congelado, quitado, aprovado, com quem retira identificado: falta SÓ o que o teste mede. */
+async function prontaParaLiberar(options: { tenantId?: string; timezone?: string; contato?: boolean } = {}): Promise<{ processId: string; releaseId: string }> {
+  const tenantId = options.tenantId ?? ORG_A;
+  const processId = await emCustodia(tenantId, options.timezone);
+  const iniciada = await http("POST", tenantId, `${processId}/release/start`, { recipient_name: "Quem Retira" });
   assert.equal(iniciada.status, 201, iniciada.text);
   if (options.contato !== false) {
-    const contato = await http("POST", tenantId, `${process.id}/release/recipient`, { recipient_phone: TELEFONE, recipient_street: RUA });
+    const contato = await http("POST", tenantId, `${processId}/release/recipient`, { recipient_phone: TELEFONE, recipient_street: RUA });
     assert.equal(contato.status, 200, contato.text);
   }
   const conta = await m.contas.getMemoryFinancialAccountRepositoryForTests().create({ tenantId, name: `Caixa ${randomUUID()}`, kind: "cash", currency: "BRL", openingBalance: 0, status: "active" });
-  await setProcessYardAccount(tenantId, process.id, conta.id);
+  await setProcessYardAccount(tenantId, processId, conta.id);
   const charge = m.charges.createMemoryChargeService();
-  const due = await charge.getSettleableDueCents(tenantId, process.id);
+  const due = await charge.getSettleableDueCents(tenantId, processId);
   await charge.settle(
     { tenantId, userId: users.get(`${tenantId}:manager`)!.id, roles: ["manager"], permissions: ["charging:settle", "impound:read"] } as never,
-    process.id,
+    processId,
     { account_id: conta.id, payment_method: "cash", amount: ((due?.dueCents ?? 0) / 100).toFixed(2), client_action_id: randomUUID() },
   );
-  const aprovada = await http("POST", tenantId, `${process.id}/release/approve`, { authority_reference: "OFICIO-1" });
+  const aprovada = await http("POST", tenantId, `${processId}/release/approve`, { authority_reference: "OFICIO-1" });
   assert.equal(aprovada.status, 200, aprovada.text);
-  return { processId: process.id, releaseId: iniciada.body.data.id as string };
+  return { processId, releaseId: iniciada.body.data.id as string };
 }
 
 const transporte = (tenantId: string, processId: string, body: Json, papel: Papel = "manager") => http("POST", tenantId, `${processId}/release/transport`, body, papel);
@@ -161,7 +166,7 @@ const INTACTA = { processo: "RELEASE_IN_PROGRESS", liberacao: "AUTHORIZED", carr
 
 test("release transport route normalizes plate, enforces permission and closes after consume", async () => {
   const { processId } = await prontaParaLiberar();
-  cadastrar({});
+  cadastrar({ until: "2099-12-31T00:00:00.000Z" });
   const negada = await transporte(ORG_A, processId, { transport_mode: "THIRD_PARTY", carrier_plate: PLACA }, "auditor");
   assert.equal(negada.status, 403, "sem release:process a rota recusa");
   assert.equal((await consultar(ORG_A, processId, PLACA, "auditor")).status, 403, "o carrier-check exige a mesma chave");
@@ -171,7 +176,7 @@ test("release transport route normalizes plate, enforces permission and closes a
   assert.equal(gravada.body.data.transportMode, "THIRD_PARTY");
   assert.equal(gravada.body.data.transportModeLabel, "Transporte por terceiro");
   assert.equal(gravada.body.data.carrierPlate, PLACA);
-  assert.deepEqual(gravada.body.data.carrierCheck, { registered: true, authorized: true, authorizedUntil: null, reason: null }, "a situação volta na resposta");
+  assert.deepEqual(gravada.body.data.carrierCheck, { registered: true, authorized: true, authorizedUntil: "2099-12-31T23:59:59.999-03:00", reason: null }, "a situação volta na resposta");
   const repetida = await transporte(ORG_A, processId, { transport_mode: "THIRD_PARTY", carrier_plate: PLACA });
   assert.equal(repetida.body.data.id, gravada.body.data.id, "repetir não cria estado novo");
 
@@ -280,6 +285,62 @@ test("carrier authorization is tenant-isolated under application and NOBYPASSRLS
   assert.deepEqual(await situacao(ORG_A, deA.processId, deA.releaseId), INTACTA);
 });
 
+test("carrier without an authorization date cannot leave by release or repair", async () => {
+  relogio("2026-12-28T15:00:00.000Z");
+  const semData = { registered: true, authorized: false, authorizedUntil: null, reason: "authorization_missing" };
+  const terceiro = { transport_mode: "THIRD_PARTY", carrier_plate: PLACA };
+  const erroDaRota = { code: "IMPOUND_GUARD_FAILED", reason: "carrier_authorization_missing", message: "Reboque sem autorização cadastrada" };
+  const recusaNaTransacao = (error: unknown) => {
+    const e = error as { statusCode?: number; code?: string; reason?: string; message?: string };
+    assert.deepEqual([e.statusCode, e.code, e.reason, e.message], [409, "RELEASE_GUARD_FAILED", erroDaRota.reason, erroDaRota.message]);
+    return true;
+  };
+  const [id, outro] = [randomUUID(), randomUUID()];
+  const repo = m.releases.getMemoryReleaseRepositoryForTests();
+
+  cadastrar({ id, until: null });
+  const pronta = await prontaParaLiberar();
+  assert.deepEqual((await transporte(ORG_A, pronta.processId, terceiro)).body.data.carrierCheck, semData);
+  assert.deepEqual((await consultar(ORG_A, pronta.processId, PLACA)).body.data, semData);
+  const recusada = await consumir(ORG_A, pronta.processId);
+  assert.deepEqual([recusada.status, recusada.body.error], [409, erroDaRota]);
+  await assert.rejects(repo.consumeReleaseAtomic({
+    tenantId: ORG_A, processId: pronta.processId, releaseId: pronta.releaseId, expectedFrom: "RELEASE_IN_PROGRESS", settledTotal: "150.00",
+    overAccruedDailyIds: [], eventPayload: {}, occurredAt: new Date(), chargeBasis: { expectedDailyCount: 0, enteredAt: null, frozenAt: null },
+  }), recusaNaTransacao);
+  assert.deepEqual(await situacao(ORG_A, pronta.processId, pronta.releaseId), INTACTA);
+
+  const reparoId = await emCustodia(ORG_A);
+  const sair = (body: Json) => http("POST", ORG_A, `${reparoId}/release/for-repair/start`, body);
+  const montado = await sair({ ...terceiro, repair_deadline: "2027-01-15T12:00:00.000Z", recipient_name: "Quem Transporta" });
+  assert.equal(montado.status, 201, montado.text);
+  assert.equal((await http("POST", ORG_A, `${reparoId}/release/approve`, {})).status, 200);
+  const barrada = await sair({});
+  assert.deepEqual([barrada.status, barrada.body.error], [409, erroDaRota]);
+  await assert.rejects(
+    repo.exitForRepairAtomic({ tenantId: ORG_A, processId: reparoId, releaseId: montado.body.data.id, expectedFrom: "ACTIVE_CUSTODY", occurredAt: new Date() }),
+    recusaNaTransacao,
+  );
+  assert.equal((await situacao(ORG_A, reparoId, montado.body.data.id)).processo, "ACTIVE_CUSTODY");
+
+  // Mais de uma linha da placa: a que tem data ganha da que não tem, nas duas ordens.
+  for (const inverter of [false, true]) {
+    const linhas = (until: string): Veiculo[] => (inverter ? [{ id: outro, until: null }, { id, until }] : [{ id, until }, { id: outro, until: null }]);
+    cadastrar(...linhas("2026-12-27T00:00:00.000Z"));
+    assert.equal(motivo(await consumir(ORG_A, pronta.processId)), "carrier_authorization_expired", "vencida + sem data: vencida");
+    cadastrar(...linhas("2026-12-28T00:00:00.000Z"));
+    const liberavel = await prontaParaLiberar();
+    await transporte(ORG_A, liberavel.processId, terceiro);
+    assert.equal((await consumir(ORG_A, liberavel.processId)).status, 200, "válida + sem data: libera");
+    assert.equal((await situacao(ORG_A, liberavel.processId, liberavel.releaseId)).carrierVehicleId, id);
+  }
+
+  cadastrar({ id, until: null });
+  const conveniada = await prontaParaLiberar();
+  await transporte(ORG_A, conveniada.processId, { transport_mode: "CONVENIADO" });
+  assert.equal((await consumir(ORG_A, conveniada.processId)).status, 200, "conveniado não depende do cadastro");
+});
+
 // A parte da auditoria, que só existe com banco, está em tests/release-carrier-db.test.ts com o mesmo nome.
 test("release event and audit keep carrier and recipient personal data out", async () => {
   relogio("2026-12-28T15:00:00.000Z");
@@ -342,7 +403,7 @@ test("carrier validity day is shared by check, consume and public text", async (
     assert.deepEqual([resolvido.vehicleId, resolvido.authorized], [longa, true]);
   }
   cadastrar({ id: longa, until: "2030-01-01T00:00:00.000Z" }, { id: curta, until: null });
-  assert.equal((await repo.findAuthorizedCarrier(ORG_A, PLACA, new Date(), "America/Sao_Paulo")).vehicleId, curta, "sem data = sem vencimento");
+  assert.equal((await repo.findAuthorizedCarrier(ORG_A, PLACA, new Date(), "America/Sao_Paulo")).vehicleId, longa, "a linha com data ganha da linha sem data");
 
   // O "hoje" do carrier-check é o do pátio do processo.
   relogio("2026-12-28T15:00:00.000Z");

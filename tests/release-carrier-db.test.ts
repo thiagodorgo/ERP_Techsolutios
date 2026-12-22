@@ -202,16 +202,16 @@ if (!connectionString) {
       assert.deepEqual([vencida.registered, vencida.authorized, vencida.authorizedUntil?.toISOString()], [true, false, until], `${until}: 29/12 00:00`);
     }
     assert.equal((await resolver("2026-12-27T00:00:00.000Z", "2026-12-28T03:00:00.000Z")).authorized, false, "véspera recusa");
-    assert.deepEqual(await resolver(null, "2099-01-01T12:00:00.000Z").then((r: Json) => [r.registered, r.authorized, r.authorizedUntil]), [true, true, null], "sem data = sem vencimento");
+    assert.deepEqual(await resolver(null, "2099-01-01T12:00:00.000Z").then((r: Json) => [r.registered, r.authorized, r.authorizedUntil]), [true, false, null], "sem data não está autorizado");
 
-    // Duplicata: vale a de dia mais distante, mesmo com instante menor; e sem data ganha de qualquer data.
+    // Duplicata: vale a de dia mais distante, mesmo com instante menor; e a linha com data ganha da sem data.
     await limparCadastro();
     await cadastrar(org, "2026-12-29T02:59:59.999Z");
     const longa = await cadastrar(org, "2026-12-29T00:00:00.000Z");
     const escolhida = await repo.findAuthorizedCarrier(org.tenantId, PLACA, new Date("2026-12-29T15:00:00.000Z"), "America/Sao_Paulo");
     assert.deepEqual([escolhida.vehicleId, escolhida.authorized], [longa, true]);
-    const semData = await cadastrar(org, null);
-    assert.equal((await repo.findAuthorizedCarrier(org.tenantId, PLACA, new Date("2026-12-29T15:00:00.000Z"), "America/Sao_Paulo")).vehicleId, semData);
+    await cadastrar(org, null);
+    assert.equal((await repo.findAuthorizedCarrier(org.tenantId, PLACA, new Date("2026-12-29T15:00:00.000Z"), "America/Sao_Paulo")).vehicleId, longa);
 
     // O consume real, pela rota, no último dia de uma validade gravada como data pura.
     relogio("2026-12-28T15:00:00.000Z");
@@ -231,7 +231,7 @@ if (!connectionString) {
   test("consume route rolls back every effect after a post-validation failure", async () => {
     const org = orgs[0]!;
     await limparCadastro();
-    await cadastrar(org, null);
+    await cadastrar(org, "2099-12-31T00:00:00.000Z");
     const ctx = await semear({ org, mode: "THIRD_PARTY" });
     const antes = await retrato(ctx);
     const { PrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
@@ -260,7 +260,7 @@ if (!connectionString) {
   test("release event and audit keep carrier and recipient personal data out", async () => {
     const org = orgs[0]!;
     await limparCadastro();
-    await cadastrar(org, null);
+    await cadastrar(org, "2099-12-31T00:00:00.000Z");
     const ctx = await semear({ org, phone: null, street: null });
     const [telefone, rua] = ["(81) 91234-5678", "Rua das Acácias Sentinela"];
     for (const [caminho, corpo] of [
@@ -326,6 +326,26 @@ if (!connectionString) {
       await recusaSemEfeito(ctx, () => consumir(ctx, agora), reason);
       const { liberacao } = await retrato(ctx);
       assert.deepEqual([liberacao.status, liberacao.carrier_vehicle_id, liberacao.carrier_authorized_until], ["AUTHORIZED", null, null]);
+    }
+  });
+
+  test("carrier authorization date cleared before the transaction blocks release and repair", async () => {
+    const org = orgs[0]!;
+    const agora = new Date("2026-12-28T15:00:00.000Z");
+    relogio(agora.toISOString());
+    for (const kind of ["STANDARD", "FOR_REPAIR"] as const) {
+      await limparCadastro();
+      const id = await cadastrar(org, "2026-12-28T00:00:00.000Z");
+      const ctx = await semear({ org, kind, mode: "THIRD_PARTY" });
+      assert.equal((await repo.findAuthorizedCarrier(org.tenantId, PLACA, agora, "America/Sao_Paulo")).authorized, true, "o serviço resolveu como vigente");
+      await admin.providerVehicle.update({ where: { id }, data: { authorized_until: null } });
+      await recusaSemEfeito(ctx, () => (kind === "STANDARD" ? consumir : sairParaReparo)(ctx, agora), "carrier_authorization_missing", kind);
+
+      const antes = await retrato(ctx);
+      const recusada = await rota(org, "POST", `${ctx.processId}/release/${kind === "STANDARD" ? "consume" : "for-repair/start"}`, {});
+      assert.deepEqual([recusada.status, recusada.body.error],
+        [409, { code: "IMPOUND_GUARD_FAILED", reason: "carrier_authorization_missing", message: "Reboque sem autorização cadastrada" }]);
+      assert.deepEqual(await retrato(ctx), antes, `${kind}: a rota também não grava nada`);
     }
   });
 

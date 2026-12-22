@@ -485,6 +485,7 @@ test("for-repair exit enforces the answered third-party carrier gate atomically"
   for (const [cadastro, reason] of [
     [[], "carrier_not_registered"],
     [[{ isActive: false, authorizedUntil: null }], "carrier_not_registered"],
+    [[{ isActive: true, authorizedUntil: null }], "carrier_authorization_missing"],
     [[{ isActive: true, authorizedUntil: new Date(Date.now() - 3 * umDia) }], "carrier_authorization_expired"],
     [[{ isActive: true, authorizedUntil: new Date(Date.now() + 3 * umDia) }], null],
   ] as const) {

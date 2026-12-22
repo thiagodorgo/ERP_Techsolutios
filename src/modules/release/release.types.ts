@@ -46,21 +46,24 @@ export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 // B-LEG-M01-06a — resposta do GET …/release/carrier-check (T-02). vehicleId NÃO é exposto; reasons SEM o
 // prefixo carrier_ (contrato do plano): not_registered cobre placa inexistente E is_active=false;
-// authorization_expired só quando registered=true e vencida por DATA no fuso do pátio.
+// authorization_missing quando registered=true e sem data; authorization_expired quando o dia passou no fuso do pátio.
+export type CarrierDenial = "not_registered" | "authorization_missing" | "authorization_expired";
+
 export type CarrierCheckView = {
   readonly registered: boolean;
   readonly authorized: boolean;
   readonly authorizedUntil: string | null;
-  readonly reason: "not_registered" | "authorization_expired" | null;
+  readonly reason: CarrierDenial | null;
 };
 
 // B-LEG-M01-06a — resolução do transportador autorizado (provider_vehicles por tenant + placa normalizada).
 // registered=false cobre placa inexistente E is_active=false (T-02); authorized só vale quando registered e a
-// validade, que é um DIA, não passou no fuso do pátio (sem data = sem vencimento). vehicleId e authorizedUntil
+// validade, que é um DIA, existe e não passou no fuso do pátio; denial diz por que não vale. vehicleId e authorizedUntil
 // alimentam o retrato gravado no consume (E3(e)) — nunca o objeto resolvido pelo service.
 export type CarrierResolution = {
   readonly registered: boolean;
   readonly authorized: boolean;
+  readonly denial: CarrierDenial | null;
   readonly vehicleId: string | null;
   readonly authorizedUntil: Date | null;
 };

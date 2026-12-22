@@ -62,7 +62,7 @@ export interface ReleaseRepository {
   // release_completed (T-01). O repositório só GRAVA; THIRD_PARTY sem placa (422) é regra do service.
   setTransport(input: SetTransportInput): Promise<ImpoundRelease>;
   // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles pelo tenant do ATOR + placa
-  // normalizada + is_active=true; vale a linha de DIA mais distante (sem data = sem vencimento).
+  // normalizada + is_active=true; vale a linha de DIA mais distante; reboque sem data não está autorizado.
   // A validade é um dia, comparado com o "hoje" do fuso do pátio (CA-12). `plate` chega já normalizada pelo chamador.
   findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution>;
   setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck>;
@@ -104,15 +104,29 @@ export function setMemoryReleaseCarrierVehiclesForTests(rows: readonly MemoryRel
 
 // B-LEG-M01-06a (EM-M0106-VALIDADE-DIA-2112) — escolha do transportador entre as linhas ativas da placa e validade por
 // DIA no fuso do pátio. Função pura usada pelos DOIS repositórios: a conta existe uma vez só.
-const NO_EXPIRY_DAY = "9999-12-31";
+const NO_AUTHORIZATION_DAY = "";
 type CarrierRow = { readonly id: string; readonly authorizedUntil?: Date | null };
-const carrierDay = (row: CarrierRow): string => (row.authorizedUntil ? authorizationDayOf(row.authorizedUntil) : NO_EXPIRY_DAY);
+const carrierDay = (row: CarrierRow): string => (row.authorizedUntil ? authorizationDayOf(row.authorizedUntil) : NO_AUTHORIZATION_DAY);
 
 export function resolveCarrierFromRows(rows: readonly CarrierRow[], now: Date, timezone: string): CarrierResolution {
-  if (rows.length === 0) return { registered: false, authorized: false, vehicleId: null, authorizedUntil: null };
+  if (rows.length === 0) return { registered: false, authorized: false, denial: "not_registered", vehicleId: null, authorizedUntil: null };
   const selected = rows.reduce((best, row) => (carrierDay(row) > carrierDay(best) ? row : best));
-  const authorized = !selected.authorizedUntil || !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
-  return { registered: true, authorized, vehicleId: selected.id, authorizedUntil: selected.authorizedUntil ?? null };
+  if (!selected.authorizedUntil) {
+    return { registered: true, authorized: false, denial: "authorization_missing", vehicleId: selected.id, authorizedUntil: null };
+  }
+  const authorized = !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
+  return { registered: true, authorized, denial: authorized ? null : "authorization_expired", vehicleId: selected.id, authorizedUntil: selected.authorizedUntil };
+}
+
+export function assertCarrierAuthorized(carrier: CarrierResolution): void {
+  if (carrier.authorized) return;
+  if (carrier.denial === "authorization_missing") {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (carrier.denial === "authorization_expired") {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
+  throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
 }
 
 const CONTACT_FIELDS = [
@@ -404,12 +418,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       const process = await this.impound.findProcessById(input.tenantId, input.processId);
       const yard = process?.yardId ? await this.yard.findYardById(input.tenantId, process.yardId) : undefined;
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrierPlate, input.occurredAt, yard?.timezone ?? "America/Sao_Paulo");
-      if (!carrier.registered) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
-      }
-      if (!carrier.authorized) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
-      }
+      assertCarrierAuthorized(carrier);
       carrierVehicleId = carrier.vehicleId;
       carrierAuthorizedUntil = carrier.authorizedUntil;
     }
@@ -540,12 +549,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       const process = await this.impound.findProcessById(input.tenantId, input.processId);
       const yard = process?.yardId ? await this.yard.findYardById(input.tenantId, process.yardId) : undefined;
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrierPlate, input.occurredAt, yard?.timezone ?? "America/Sao_Paulo");
-      if (!carrier.registered) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
-      }
-      if (!carrier.authorized) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
-      }
+      assertCarrierAuthorized(carrier);
     }
     // Transição SEM congelamento (setFrozenAt=false). O dossiê permanece AUTHORIZED (ativo até o retorno).
     await this.impound.applyTransition({

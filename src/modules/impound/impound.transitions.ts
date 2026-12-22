@@ -112,10 +112,11 @@ export type ReleaseConsumeGateInput = {
   readonly requirementUnmet: boolean;
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
-  // B-LEG-M01-06a (R2): 3 flags PLANAS depois das 7 atuais, nesta ordem — assim nenhum teste existente troca de
+  // B-LEG-M01-06a (R2): 4 flags PLANAS depois das 7 atuais, nesta ordem — assim nenhum teste existente troca de
   // reason esperado. O guard puro NÃO lê transport_mode: quem decide se o carrier é exigido é o serviço, que
-  // injeta false nas duas flags de carrier para CONVENIADO/NULL.
+  // injeta false nas flags de carrier para CONVENIADO/NULL.
   readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
   readonly carrierAuthorizationExpired: boolean;
   readonly recipientContactMissing: boolean;
 };
@@ -131,6 +132,7 @@ export type ReleaseForRepairStartGateInput = {
   // aninhado nem aresta nova (plano-470-620:50-52). recipientContactMissing NÃO entra aqui: o contato do
   // recebedor é exigência só do consume (A6/T-10/T-18); a saída para reparo exige só o carrier (T-19/M15).
   readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
   readonly carrierAuthorizationExpired: boolean;
 };
 
@@ -338,11 +340,14 @@ function guardReleaseGate(_process: ImpoundProcess, inputs: TransitionInputs): v
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
   }
-  // B-LEG-M01-06a (R2): as 3 checagens novas vêm DEPOIS das 7 atuais, na ordem fixa carrierNotRegistered →
-  // carrierAuthorizationExpired → recipientContactMissing (R1: reason SEM prefixo release_, código da camada pura
+  // B-LEG-M01-06a (R2): as 4 checagens novas vêm DEPOIS das 7 atuais, na ordem fixa carrierNotRegistered →
+  // carrierAuthorizationMissing → carrierAuthorizationExpired → recipientContactMissing (R1: reason SEM prefixo release_, código da camada pura
   // IMPOUND_GUARD_FAILED; a rechecagem atômica em consumeReleaseAtomic usa os MESMOS reasons em RELEASE_GUARD_FAILED).
   if (gate.carrierNotRegistered) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
   }
   if (gate.carrierAuthorizationExpired) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
@@ -375,13 +380,16 @@ function guardReleaseForRepairStart(_process: ImpoundProcess, inputs: Transition
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person transporting the vehicle must be identified before releasing it for repair.");
   }
-  // B-LEG-M01-06a (P-06-1=A, C3 passo 7): as 2 flags de carrier vêm DEPOIS das checagens atuais, na mesma ordem
-  // do gate de consume (carrierNotRegistered → carrierAuthorizationExpired) e com os MESMOS reasons/código da
+  // B-LEG-M01-06a (P-06-1=A, C3 passo 7): as 3 flags de carrier vêm DEPOIS das checagens atuais, na mesma ordem
+  // do gate de consume (carrierNotRegistered → carrierAuthorizationMissing → carrierAuthorizationExpired) e com os MESMOS reasons/código da
   // camada pura (R1: SEM prefixo release_; IMPOUND_GUARD_FAILED aqui, RELEASE_GUARD_FAILED na rechecagem atômica
   // de exitForRepairAtomic). Mensagens PT-BR literais A2/A3. Âncora da mutação M15 (tratar carrier como
   // satisfeito na saída para reparo ⇒ T-19 falha). NÃO há recipientContactMissing aqui (só consume — A6/T-10).
   if (gate.carrierNotRegistered) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
   }
   if (gate.carrierAuthorizationExpired) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");

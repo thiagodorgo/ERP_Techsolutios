@@ -8,7 +8,7 @@ import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impo
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertLegacyBilledPeriodConfirmedTx } from "./release-legacy-billed-period.js";
-import { resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
@@ -512,12 +512,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       }
       const zone = await this.readYardTimezone(input.tenantId, locked.yard_id);
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
-      if (!carrier.registered) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
-      }
-      if (!carrier.authorized) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
-      }
+      assertCarrierAuthorized(carrier);
       carrierVehicleId = carrier.vehicleId;
       carrierAuthorizedUntil = carrier.authorizedUntil;
     }
@@ -778,12 +773,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       }
       const zone = await this.readYardTimezone(input.tenantId, locked.yard_id);
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
-      if (!carrier.registered) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
-      }
-      if (!carrier.authorized) {
-        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
-      }
+      assertCarrierAuthorized(carrier);
     }
     // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
