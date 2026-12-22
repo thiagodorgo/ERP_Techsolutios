@@ -420,6 +420,51 @@ if (!url) {
     assert.equal(await leave(twice), "COMPLETED");
   });
 
+  test("registro db: data de pagamento da fila sai do registro certo da organizacao", async () => {
+    const org = await createOrg();
+    const neighbour = await createOrg();
+    const record = async (owner: Org, key: string, paidOn: string, importedAt: string, table = "veiculos") => (await admin.historicalRecord.create({ data: {
+      tenant_id: owner.tenantId, source_system: "patio_legacy", source_table: table, source_key: key, record_class: "work", period_state: "historical",
+      payload: { ve_data_pagto: paidOn }, payload_schema_version: `${table}@1`, import_batch_id: owner.batchId, imported_at: new Date(importedAt),
+    } })).id;
+    const map = (owner: Org, key: string, processId: string) => admin.legacyRecordMap.create({ data: {
+      tenant_id: owner.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, source_key_normalized: key,
+      target_model: "ImpoundProcess", target_id: processId, relation_type: "1:1", import_batch_id: owner.batchId,
+    } });
+    const link = (owner: Org, recordId: string, processId: string) => admin.historicalLink.create({ data: {
+      tenant_id: owner.tenantId, historical_record_id: recordId, target_entity_type: "impound_process", target_entity_id: processId,
+      relation: "promoted_to_work", match_confidence: "exact", import_batch_id: owner.batchId,
+    } });
+    const OLD = "2026-12-01T00:00:00Z";
+    const NEW = "2036-12-02T00:00:00Z"; // depois do registro que o seed cria agora
+
+    const plain = await seed(org); // só o registro do seed: 2026-06-15
+    const remapped = await seed(org); // dois mapas: vale o registro importado por último
+    await record(org, "novo", "2026-07-01", NEW);
+    await map(org, "novo", remapped);
+    const both = await seed(org); // mapa e vínculo do arquivo: também vale o mais novo
+    await link(org, await record(org, "vinculo", "2026-07-02", NEW), both);
+    const stale = await seed(org); // registro mais velho, ou de outra tabela do antigo, não muda nada
+    await record(org, "velho", "2026-01-01", OLD);
+    await map(org, "velho", stale);
+    await link(org, await record(org, "conta", "2026-08-08", NEW, "contas"), stale);
+    // A vizinha tem a mesma chave de origem e aponta para os processos daqui, com registros mais novos: nada dela entra.
+    await record(neighbour, "novo", "2020-01-01", "2037-01-01T00:00:00Z");
+    await record(org, "da-vizinha", "2020-01-02", "2037-01-01T00:00:00Z"); // aqui, sem mapa daqui
+    await map(neighbour, "da-vizinha", plain);
+    await link(neighbour, await record(neighbour, "da-vizinha", "2020-01-03", "2037-01-01T00:00:00Z"), plain);
+
+    const expected = { [plain]: "2026-06-15", [remapped]: "2026-07-01", [both]: "2026-07-02", [stale]: "2026-06-15" };
+    // Com o papel sem contorno de RLS, e com o dono do banco: o filtro de organização está na consulta, não só na política.
+    for (const client of [role.client, admin]) {
+      const direct = new RlsPrismaLegacyCheckRepository(client);
+      const queue = await direct.queue(org.actor, { limit: 50, offset: 0 });
+      assert.deepEqual(Object.fromEntries(queue.rows.map((row) => [row.processId, row.legacyPaidOn])), expected);
+      assert.deepEqual([queue.rows.length, queue.total, queue.counts.pending], [4, 4, 4], "uma linha por veículo, mesmo com dois registros");
+      for (const [processId, paidOn] of Object.entries(expected)) assert.equal((await direct.review(org.actor, processId)).legacy.paidOn, paidOn);
+    }
+  });
+
   test("registro db: fila e revisao", async () => {
     const org = await createOrg();
     const pending = await seed(org);

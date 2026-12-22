@@ -307,8 +307,8 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedByName: names.get(check.checked_by) ?? null,
   }));
   const paid = await tx.$queryRaw<Array<{ paid_on: string | null }>>`
-    SELECT ${legacyPaidOnSql(Prisma.sql`ip`)} AS paid_on FROM impound_processes ip
-    WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
+    WITH page AS (SELECT ip.id, ip.tenant_id FROM impound_processes ip WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid)
+    SELECT paid.paid_on FROM (${legacyPaidOnOfPageSql()}) paid
   `;
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
@@ -322,23 +322,21 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
 }
 
 // Só a data de pagamento sai do cadastro antigo. "ve_valor_pago" é o valor do leilão e não é lido.
-function legacyPaidOnSql(process: Prisma.Sql): Prisma.Sql {
-  return Prisma.sql`(
-    SELECT hr.payload ->> 've_data_pagto' FROM historical_records hr
-    WHERE hr.tenant_id = ${process}.tenant_id AND hr.source_table = 'veiculos' AND (
-      hr.source_key IN (
-        SELECT lrm.source_key FROM legacy_record_maps lrm
-        WHERE lrm.tenant_id = ${process}.tenant_id AND lrm.source_system = 'patio_legacy' AND lrm.source_table = 'veiculos'
-          AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = ${process}.id
-      )
-      OR hr.id IN (
-        SELECT hl.historical_record_id FROM historical_links hl
-        WHERE hl.tenant_id = ${process}.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
-          AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = ${process}.id
-      )
-    )
-    ORDER BY hr.imported_at DESC, hr.id LIMIT 1
-  )`;
+// Junta de uma vez os veículos de `page` (id e tenant_id), e só eles: pelo mapa da carga ou pelo vínculo do arquivo. São dois
+// ramos, e não um OR, porque cada um entra pelo seu índice; com o OR o banco relia o arquivo inteiro a cada linha da fila.
+function legacyPaidOnOfPageSql(): Prisma.Sql {
+  return Prisma.sql`
+    SELECT DISTINCT ON (found.process_id) found.process_id, found.paid_on FROM (
+      SELECT page.id AS process_id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' AS paid_on FROM page
+      JOIN legacy_record_maps lrm ON lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy'
+        AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
+      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.source_key = lrm.source_key
+      UNION ALL
+      SELECT page.id, hr.id, hr.imported_at, hr.payload ->> 've_data_pagto' FROM page
+      JOIN historical_links hl ON hl.tenant_id = page.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+        AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = page.id
+      JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND hr.id = hl.historical_record_id
+    ) found ORDER BY found.process_id, found.imported_at DESC, found.id`;
 }
 
 // A fila: processos que vieram do antigo e ainda estão no pátio, com a MESMA regra de situação do motor de diárias.
@@ -400,9 +398,11 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   `;
   const totals = await tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM (${base}) q WHERE ${where}`;
   const rows = await tx.$queryRaw<QueueSqlRow[]>`
-    SELECT q.*, ${legacyPaidOnSql(Prisma.sql`q`)} AS paid_on FROM (
+    WITH page AS MATERIALIZED (
       SELECT * FROM (${base}) q WHERE ${where} ORDER BY q.entered_at ASC NULLS FIRST, q.id LIMIT ${filter.limit} OFFSET ${filter.offset}
-    ) q ORDER BY q.entered_at ASC NULLS FIRST, q.id
+    )
+    SELECT page.*, paid.paid_on FROM page LEFT JOIN (${legacyPaidOnOfPageSql()}) paid ON paid.process_id = page.id
+    ORDER BY page.entered_at ASC NULLS FIRST, page.id
   `;
   const counts: Record<LegacyCheckQueueStatus, number> = { pending: 0, divergent: 0, confirmed: 0, promoted: 0 };
   for (const group of groups) counts[group.conference] += group.n;

@@ -45,14 +45,19 @@ export function useLegacyQueue(query: LegacyQueueQuery, enabled: boolean) {
   const context = useLegacyBillingContext();
   const [state, setState] = useState<QueueState>(INITIAL);
   const gate = useRef(createLatestRequestGate()).current;
+  const inFlight = useRef<AbortController | null>(null);
   const tenantId = context.tenantId;
   const key = `${tenantId ?? ""}|${JSON.stringify(query)}`;
 
   const refresh = useCallback(async () => {
     if (!enabled || !tenantId) return;
     const ticket = gate.begin();
+    // Um pedido por vez: o que a pessoa já trocou por outro é cancelado, não só ignorado.
+    inFlight.current?.abort(); // LEGACY_QUEUE_ABORT
+    const controller = new AbortController();
+    inFlight.current = controller;
     try {
-      const data = await listLegacyQueue(context, query);
+      const data = await listLegacyQueue(context, query, controller.signal);
       if (gate.isLatest(ticket)) setState({ tenantId, key, data, failedKey: null, forbidden: false, updatedAt: new Date().toISOString() });
     } catch (error) {
       if (!gate.isLatest(ticket)) return;
@@ -64,6 +69,14 @@ export function useLegacyQueue(query: LegacyQueueQuery, enabled: boolean) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(
+    () => () => {
+      gate.invalidate();
+      inFlight.current?.abort();
+    },
+    [gate],
+  );
 
   // Cartões e barras seguem na tela enquanto o recorte novo carrega; as linhas, só se forem deste recorte.
   const sameTenant = state.key !== null && state.tenantId === tenantId;
