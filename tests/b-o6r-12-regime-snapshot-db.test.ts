@@ -34,6 +34,7 @@ if (!connectionString) {
   const { ChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaJurisdictionRepository, PrismaJurisdictionRepository } = await import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js");
   const { JurisdictionService } = await import("../src/modules/jurisdiction/jurisdiction.service.js");
+  const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
   const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
   const { ReleaseService } = await import("../src/modules/release/release.service.js");
   const { PrismaNotificationRepository } = await import("../src/modules/impound/impound.notifications-prisma.repository.js");
@@ -94,7 +95,7 @@ if (!connectionString) {
   }
 
   const impound = new ImpoundService(new RlsPrismaImpoundRepository(admin));
-  const jurisdiction = new JurisdictionService(new RlsPrismaJurisdictionRepository(admin));
+  const jurisdiction = new JurisdictionService(new RlsPrismaJurisdictionRepository(admin), new RlsUserAccessScopeRepository(admin));
 
   // Abre o processo pelo caminho de produção (ImpoundService → requireProfileRegime → INSERT → gatilho) e o põe
   // em custódia com entrada em t0.
