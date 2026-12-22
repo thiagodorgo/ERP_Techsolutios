@@ -249,12 +249,15 @@ if (!connectionString) {
       await t.test(`falha depois de ${k} sentença(s): nada fica`, async () => {
         assert.equal(sentencas.length, 6, "BEGIN, lock_timeout, colunas, regra, índice e COMMIT");
         const nome = await clonar(`p${k}`);
-        assert.throws(() => migrateDeploy(nome, montarMigracoes(`p${k}`, quebradaNoPrefixo(k))), (error: unknown) =>
-          String((error as { stderr?: unknown }).stderr).includes(`cobranca_reenvio_falha_${k}`));
+        const quebrada = quebradaNoPrefixo(k);
+        assert.equal(quebrada.split(";").length, sentencas.length + 2, "a falha entrou, e só ela");
+        assert.throws(() => migrateDeploy(nome, montarMigracoes(`p${k}`, quebrada)));
         const db = await conectar(nome);
         try {
           assert.deepEqual(await objetos(db), NADA);
           assert.deepEqual((await db.query(SELECT_LEDGER)).rows, ledgerAntes);
+          const registro = await db.query(`SELECT finished_at IS NOT NULL AS concluida FROM _prisma_migrations WHERE migration_name = $1`, [MIGRATION_NAME]);
+          assert.deepEqual(registro.rows, [{ concluida: false }], "a migração do bloco começou e falhou");
         } finally {
           await db.end();
           await derrubarBase(nome);

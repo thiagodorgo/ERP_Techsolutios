@@ -188,7 +188,7 @@ if (!databaseUrl) {
     );
     const statement = await call(w.ao, "GET", `${chargesPath(processId)}/statement`);
     const verified = await call(w.ao, "GET", `/impound-processes/${processId}/verify`);
-    return { ...count!, balance: statement.body.data?.balance, chain: verified.body.data?.valid };
+    return { ...count!, balance: statement.body.balance, chain: verified.body.valid };
   }
 
   const reason = (reply: Reply) => reply.body.error?.reason;
@@ -601,7 +601,7 @@ if (!databaseUrl) {
         // Com chave, cada pedido vai duas vezes: a repetição também não pode mexer em conta nenhuma.
         for (let i = 0; i < (keyed ? 2 : 1); i += 1) assert.ok((await post(w.op, p.id, body)).status < 300);
       }
-      const statement = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body.data;
+      const statement = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body;
       const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { recipient_name: "Pessoa recebedora" });
       const approved = await call(w.ao, "POST", `/impound-processes/${p.id}/release/approve`, { authority_reference: "AUT-1" });
       const blocked = await call(w.ao, "POST", `/impound-processes/${p.id}/release/consume`, {});
@@ -614,11 +614,11 @@ if (!databaseUrl) {
       );
       const [sums] = await rows<Json>(
         `SELECT coalesce(sum(total_amount), 0)::text AS ledger,
-                (SELECT coalesce(sum(e.amount), 0)::text FROM financial_entries e JOIN impound_manual_settlements s ON s.financial_entry_id = e.id WHERE s.process_id = $1::uuid) AS received
+                (SELECT coalesce(sum(e.amount), 0)::text FROM financial_entries e JOIN impound_manual_settlements s ON s.entry_id = e.id WHERE s.process_id = $1::uuid) AS received
            FROM process_charges WHERE process_id = $1::uuid`,
         p.id,
       );
-      const after = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body.data;
+      const after = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body;
       const consumed = await call(w.ao, "POST", `/impound-processes/${p.id}/release/consume`, {});
       const shape = (data: Json) => ({
         total: data.total, paid: data.paidTotal, balance: data.balance, subtotals: data.subtotals,
