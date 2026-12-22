@@ -33,6 +33,7 @@ const FLEET_SOURCES = ["fine", "insurance_policy", "maintenance_order", "mainten
 const ROLE_PERMISSIONS = [
   "notifications:read",
   "notifications:update",
+  "notifications:create",
   ...["damages", "fines", "insurance_policies", "maintenance_orders"].flatMap((area) => [`${area}:read`, `${area}:create`, `${area}:update`]),
   "impound:read",
   "impound:create",
@@ -69,8 +70,13 @@ if (!connectionString) {
   const rows = async (sql: string, ...params: unknown[]): Promise<Array<Record<string, any>>> => admin.$queryRawUnsafe(sql, ...params);
   const one = async (sql: string, ...params: unknown[]): Promise<string> => (await rows(`${sql} RETURNING id::text`, ...params))[0]!.id;
 
-  async function call(person: Person, method: string, path: string, body?: FormData): Promise<Reply> {
-    const response = await fetch(`${baseUrl}/api/v1${path}`, { method, headers: { authorization: `Bearer ${person.token}` }, body });
+  async function call(person: Person, method: string, path: string, body?: FormData | Record<string, unknown>): Promise<Reply> {
+    const json = body !== undefined && !(body instanceof FormData);
+    const response = await fetch(`${baseUrl}/api/v1${path}`, {
+      method,
+      headers: { authorization: `Bearer ${person.token}`, ...(json ? { "content-type": "application/json" } : {}) },
+      body: json ? JSON.stringify(body) : (body as FormData | undefined),
+    });
     const text = await response.text();
     let parsed: Record<string, any> = {};
     try {
@@ -312,6 +318,101 @@ if (!connectionString) {
       await oldNotice(off, person, "insurance_policy", 1, "Dado SIGILO");
       assert.deepEqual(await listed(person), [plain]);
       assert.equal(await unread(person), 1);
+    });
+  });
+
+  test("T-26A aviso agendado que nasce da Frota só aparece com a tela liberada", async (t) => {
+    const manager = await on.person("Gestor sem liberação", "manager");
+    const author = await on.person("Gestor com tudo", "manager", SCREENS);
+    const manual = (person: Person, title: string, extra: Record<string, unknown> = {}) =>
+      call(person, "POST", "/notifications/scheduled", { title, message: "Reunião", notify_at: "2027-03-01T12:00:00Z", visibility: "private", ...extra });
+    const central = async (person: Person, query = "") => {
+      const reply = await call(person, "GET", `/notifications/scheduled/central${query}`);
+      assert.equal(reply.status, 200, reply.text);
+      return { ids: (reply.body.data as Array<{ id: string }>).map((item) => item.id).sort(), total: reply.body.pagination.total as number, text: reply.text };
+    };
+    const scheduled = (person: Person, source: string | null, minutes = 1) =>
+      one(
+        `INSERT INTO scheduled_notifications (tenant_id, title, message, notify_at, visibility, custom_recipient_ids, source_type, status, created_by, created_at)
+         VALUES ($1::uuid, 'Aviso', $2, '2027-03-01T12:00:00Z', 'private', '[]'::jsonb, $3, 'pending', $4::uuid, now() + ($5 || ' minutes')::interval)`,
+        on.tenantId,
+        source ? `Dado SIGILO ${source}` : "Aviso comum",
+        source,
+        person.userId,
+        String(minutes),
+      );
+    const statusOf = async (ids: readonly string[]) =>
+      (await rows("SELECT DISTINCT status AS s FROM scheduled_notifications WHERE id = ANY($1::uuid[])", ids)).map((row) => row.s);
+
+    // O caminho do produto: cadastrar a apólice cria sozinho o aviso agendado com o número dela.
+    const policy = await call(author, "POST", "/insurance-policies", {
+      vehicle_id: on.vehicleId,
+      seguradora: "Seguradora",
+      numero_apolice: "SIGILO-AGENDADA",
+      vigencia_inicio: "2026-12-01T00:00:00Z",
+      vigencia_fim: "2027-12-01T00:00:00Z",
+      valor: 10,
+    });
+    assert.equal(policy.status, 201, policy.text);
+    const policyId = policy.body.data.id as string;
+    const [created] = await rows("SELECT id::text, message FROM scheduled_notifications WHERE source_type = 'insurance_policy' AND source_id::text = $1", policyId);
+    assert.ok(created?.message.includes("SIGILO-AGENDADA"), "a apólice cadastrada cria o aviso agendado");
+    const fleet = [created!.id as string, await scheduled(author, "fine"), await scheduled(author, "maintenance_item")];
+    const mine = await manual(manager, "Meu aviso");
+    assert.equal(mine.status, 201, mine.text);
+    const common = [mine.body.data.id as string, await scheduled(author, null, -5)].sort();
+
+    await t.test("central: lista, total, filtro e limite ignoram o aviso da Frota", async () => {
+      for (const query of ["", "?status=pending", "?limit=2"]) {
+        const seen = await central(manager, query);
+        assert.deepEqual({ ids: seen.ids, total: seen.total, leak: seen.text.includes("SIGILO") }, { ids: common, total: 2, leak: false }, query);
+      }
+      const full = await central(author);
+      assert.deepEqual(full.ids, [...common, ...fleet].sort());
+      assert.ok(full.text.includes("SIGILO-AGENDADA"), "com a tela liberada, a central continua completa");
+    });
+
+    await t.test("detalhe e cancelamento respondem como aviso que não existe", async () => {
+      const missing = await call(manager, "DELETE", `/notifications/scheduled/central/${randomUUID()}`);
+      assert.equal(missing.status, 404);
+      for (const id of fleet) {
+        for (const [method, path] of [["GET", `/${id}`], ["DELETE", `/${id}`], ["DELETE", `/central/${id}`]] as const) {
+          const reply = await call(manager, method, `/notifications/scheduled${path}`);
+          assert.equal(reply.status, 404, `${method} ${path}: ${reply.text}`);
+          assert.deepEqual(reply.body, missing.body);
+        }
+      }
+      assert.deepEqual(await statusOf(fleet), ["pending"]);
+    });
+
+    await t.test("repetir a chave de reenvio de outra pessoa não devolve o aviso da Frota", async () => {
+      const replay = await manual(manager, "Reenvio", { client_action_id: `insurance-expiry:${policyId}` });
+      assert.equal(replay.status, 409, replay.text);
+      assert.ok(!replay.text.includes("SIGILO"));
+    });
+
+    await t.test("quem cadastrou e perdeu a liberação deixa de ver o seu, e o envio no dia não aparece", async () => {
+      const former = await on.person("Gestor que perdeu a liberação", "manager", SCREENS);
+      const own = await scheduled(former, "insurance_policy");
+      const list = async () => (await call(former, "GET", "/notifications/scheduled")).body;
+      assert.deepEqual((await list()).data.map((item: { id: string }) => item.id), [own]);
+      await admin.$executeRawUnsafe("UPDATE user_permission_grants SET revoked_at = now() WHERE user_id = $1::uuid", former.userId);
+      const after = await list();
+      assert.deepEqual({ data: after.data, total: after.pagination.total }, { data: [], total: 0 });
+      assert.equal((await call(former, "GET", `/notifications/scheduled/${own}`)).status, 404);
+      assert.equal((await call(former, "DELETE", `/notifications/scheduled/${own}`)).status, 404);
+      assert.deepEqual(await statusOf([own]), ["pending"]);
+
+      await admin.$executeRawUnsafe("UPDATE scheduled_notifications SET notify_at = now() - interval '1 minute' WHERE id = $1::uuid", own);
+      assert.equal((await manual(former, "Dispara a fila", { notify_at: new Date(Date.now() - 1000).toISOString() })).status, 201);
+      assert.deepEqual(await statusOf([own]), ["fired"]);
+      const inbox = await call(former, "GET", "/notifications");
+      assert.ok(!inbox.text.includes("SIGILO"), inbox.text);
+      assert.equal(await unread(former), 1, "só o aviso manual");
+    });
+
+    await t.test("com a tela liberada, o cancelamento pela central continua valendo", async () => {
+      assert.equal((await call(author, "DELETE", `/notifications/scheduled/central/${fleet[1]}`)).status, 200);
     });
   });
 
