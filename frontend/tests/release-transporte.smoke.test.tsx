@@ -612,3 +612,38 @@ test("T-13 validade do reboque informada por outra pessoa não é gravada por ci
   assert.match(text(section(view.container, "transporte")), /Autorizado até 30\/06\/2027/);
   await view.unmount();
 });
+
+test("T-15 acesso retirado durante a atualização automática: os dados saem da tela, não viram 'desatualizados'", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  assert.ok(inputValues(view.container).includes("(81) 90000-0000"));
+  server.releaseStatus = 403;
+  await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
+  await settle();
+  assert.match(text(view.container), /Sem acesso à liberação/);
+  assert.doesNotMatch(text(view.container), /Dados desatualizados|Pessoa Um/);
+  assert.equal(inputValues(view.container).includes("(81) 90000-0000"), false);
+  await view.unmount();
+});
+
+test("T-15 resposta perdida ao concluir: relê a situação e não oferece concluir de novo o que já foi concluído", async () => {
+  for (const recorded of [true, false]) {
+    const server = serve({ authorityApprovedAt: "2026-12-22T12:00:00.000Z" });
+    const view = await mount(OPERATOR);
+    server.consume = () => {
+      // Gravou (ou não) e a conexão caiu antes da resposta; a leitura seguinte também cai.
+      server.releaseStatus = 503;
+      throw new TypeError("network");
+    };
+    await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+    assert.match(text(view.container), /A resposta do servidor não chegou.*Não dá para saber se o ato foi registrado/);
+    assert.equal(disabled(button(view.container, "Consumar liberação")), true, "sem saber o que houve, não oferece de novo");
+    server.releaseStatus = recorded ? 404 : 200;
+    await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
+    await settle();
+    if (recorded) assert.equal(button(view.container, "Consumar liberação"), undefined, "já concluída");
+    else assert.equal(disabled(button(view.container, "Consumar liberação")), false, "não foi registrada: pode tentar");
+    assert.equal(server.calls.filter((call) => call === `POST ${BASE}/consume`).length, 1);
+    await view.unmount();
+  }
+});

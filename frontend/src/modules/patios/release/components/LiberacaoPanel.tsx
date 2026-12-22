@@ -124,6 +124,10 @@ function ProcessReleasePanel({
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string } | null>(null);
+  // Resposta que não chegou ao iniciar, concluir ou sair para reparo: não se sabe se o ato aconteceu. Até uma leitura boa
+  // depois disso, a tela não oferece o mesmo ato de novo.
+  const [lostAnswerAt, setLostAnswerAt] = useState<string | null>(null);
+  const outcomeUnknown = lostAnswerAt !== null && !(lastUpdatedAt !== null && lastUpdatedAt >= lostAnswerAt);
   const [onlyPending, setOnlyPending] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
@@ -148,12 +152,20 @@ function ProcessReleasePanel({
     if (busy) return false;
     setBusy(true);
     setActionError(null);
+    setLostAnswerAt(null);
     try {
       await action();
       await reload(true);
       onDone();
       return true;
     } catch (err) {
+      const refused = err instanceof ReleaseActionError && err.status >= 400 && err.status < 500;
+      if (!refused && (scope === "conclusao" || scope === "reparo" || scope === "geral")) {
+        setLostAnswerAt(new Date().toISOString());
+        await reload(true);
+        onDone();
+        return false;
+      }
       setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação." });
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
@@ -294,6 +306,15 @@ function ProcessReleasePanel({
     <div ref={rootRef} className="page-stack" style={fitColumn} data-liberacao="">
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload(true)} /> : null}
       <Card title="Liberação">
+        {lostAnswerAt ? (
+          <div role="alert">
+            <Alert title="A resposta do servidor não chegou" tone="warning">
+              {outcomeUnknown
+                ? "Não dá para saber se o ato foi registrado. Assim que a situação for lida de novo, a tela mostra o que vale."
+                : "A situação foi lida de novo. Confira o que aparece aqui antes de tentar outra vez."}
+            </Alert>
+          </div>
+        ) : null}
         {errorIn("geral") ? (
           <Alert title="Não foi possível concluir" tone="danger">
             {errorIn("geral")}
@@ -313,7 +334,7 @@ function ProcessReleasePanel({
             <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
-                <Button type="button" onClick={handleStart} disabled={busy} aria-label="Iniciar liberação">
+                <Button type="button" onClick={handleStart} disabled={busy || outcomeUnknown} aria-label="Iniciar liberação">
                   <Unlock size={15} aria-hidden /> {busy ? "Iniciando…" : "Iniciar liberação"}
                 </Button>
               </div>
@@ -377,7 +398,7 @@ function ProcessReleasePanel({
               <GateLiberacaoChecklist
                 preconditions={preconditions}
                 canConsume={canTransition}
-                busy={busy || checksSaving}
+                busy={busy || checksSaving || outcomeUnknown}
                 error={errorIn("conclusao")}
                 onConsume={handleConsume}
                 onlyPending={onlyPending}
@@ -445,18 +466,18 @@ function ProcessReleasePanel({
           <div data-liberacao-secao="autoridade">
             <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
           </div>
-          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
       ) : null}
 
       {stage === "start" ? (
-        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
       ) : null}
 
       {stage === "for_repair_out" && release ? (
         <div style={twoColumns}>
           <TransporteLiberacao processId={process.id} context={context} release={release} savedCheck={savedCarrier} canProcess={canProcess} readOnly busy={busy} error={null} onSave={handleTransport} />
-          <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+          <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
       ) : null}
 
