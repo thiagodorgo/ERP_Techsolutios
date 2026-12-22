@@ -129,9 +129,8 @@ export class RlsPrismaJurisdictionRepository implements JurisdictionRepository {
   }
 }
 
-export async function createPrismaJurisdictionRepository(): Promise<RlsPrismaJurisdictionRepository> {
-  const { prisma } = await import("../../database/prisma.js");
-  return new RlsPrismaJurisdictionRepository(prisma);
+export function createPrismaJurisdictionRepository(client: PrismaClient): RlsPrismaJurisdictionRepository {
+  return new RlsPrismaJurisdictionRepository(client);
 }
 
 function buildProfileWhere(input: ListJurisdictionProfileInput): Prisma.JurisdictionProfileWhereInput {
