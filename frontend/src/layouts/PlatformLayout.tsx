@@ -1,8 +1,9 @@
-import { Activity, Bell, ChevronDown, Search, Server } from "lucide-react";
+import { Activity, Bell, ChevronDown, Server } from "lucide-react";
 import { useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
+import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { AppearanceMenu } from "../modules/appearance";
@@ -31,17 +32,23 @@ export function PlatformLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
     label: group.label,
     items: group.items.map((item) => ({ label: item.label, path: item.path, icon: item.iconComponent ?? Activity })),
   }));
 
+  // Destinos da busca = exatamente os itens que o menu mostra (mesma fonte e mesmo filtro de permissão).
+  const destinations: CommandDestination[] = groups.flatMap((group) =>
+    group.items.map((item) => ({ label: item.label, path: item.path, group: group.label })),
+  );
+
   return (
     <PlatformGuard>
       <div className="ps-palco">
         <div className="ps-shell">
-          {/* Sem busca e sem sino na sidebar do console: a paleta de comandos lista só destinos da organização e o console não tem central de notificações. */}
+          {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar
             navLabel="Menu principal"
             brand={PATIOSUL_MARCA_CURTA}
@@ -51,6 +58,7 @@ export function PlatformLayout() {
             roleLabel="Admin Plataforma"
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed((value) => !value)}
+            onOpenSearch={openPalette}
             onSignOut={() => {
               clearContext();
               signOut();
@@ -73,10 +81,6 @@ export function PlatformLayout() {
             >
               <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 9, width: 280, padding: "8px 13px", background: "#F1F5F9", borderRadius: 10 }}>
-                  <Search size={16} style={{ color: "#94A3B8" }} />
-                  <span style={{ fontSize: 13, color: "#94A3B8" }}>Buscar organização, recurso, serviço…</span>
-                </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid #E2E8F0", borderRadius: 10, cursor: "pointer" }}>
                   <Server size={15} style={{ color: "#64748B" }} />
                   <span style={{ fontSize: 12.5, fontWeight: 700, color: "#334155" }}>Todas as organizações</span>
@@ -95,6 +99,7 @@ export function PlatformLayout() {
           </div>
         </div>
       </div>
+      <CommandPalette open={paletteOpen} onClose={closePalette} destinations={destinations} />
     </PlatformGuard>
   );
 }
