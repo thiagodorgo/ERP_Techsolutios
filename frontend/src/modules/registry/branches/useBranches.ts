@@ -3,18 +3,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listBranchesFromApi } from "./branches.service";
-import type { BranchesData, BranchesFilters } from "./branches.types";
+import type { BranchKind, BranchesData, BranchesFilters } from "./branches.types";
+import { BRANCH_KINDS } from "./branches.types";
 
 // Hook de listagem de Filiais. Carrega a janela (limit) uma vez; busca/situação/
 // ordenação/paginação são client-side na dense-list (mesmo padrão dos Cadastros irmãos).
-export function useBranches(filters: BranchesFilters) {
+// F3 — `filters.kind` pede ao servidor só um tipo (Filial, Setor ou UOP). Quando o tipo muda, a lista do tipo
+// anterior NÃO fica na tela: `items` só devolve linhas do tipo pedido agora.
+type LoadedData = { readonly forKind: BranchKind | undefined; readonly data: BranchesData };
+
+const EMPTY_DATA: BranchesData = { items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" };
+
+function useBranchesApiContext() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<BranchesData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
-  const [loading, setLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const context = useMemo(
     () => ({
       token: session?.accessToken,
@@ -25,25 +27,37 @@ export function useBranches(filters: BranchesFilters) {
     }),
     [activeContext, session?.accessToken],
   );
+  return { context, activeContext };
+}
+
+export function useBranches(filters: BranchesFilters, options: { readonly enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
+  const { context, activeContext } = useBranchesApiContext();
+  const [loaded, setLoaded] = useState<LoadedData>({ forKind: filters.kind, data: EMPTY_DATA });
+  const [loading, setLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext) return;
+    if (!activeContext || !enabled) return;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listBranchesFromApi(context, filters);
-    setData(nextData);
+    setLoaded({ forKind: filters.kind, data: nextData });
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, filters]);
+  }, [activeContext, context, enabled, filters]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const data = loaded.forKind === filters.kind ? loaded.data : EMPTY_DATA;
 
   return {
     items: data.items,
@@ -54,4 +68,40 @@ export function useBranches(filters: BranchesFilters) {
     error,
     refresh,
   };
+}
+
+/** Total de cada tipo, como o SERVIDOR conta (pedido por tipo com `limit: 1`); `null` = não consultado ou falhou. */
+export type BranchKindTotals = Readonly<Record<BranchKind, number | null>>;
+
+const NO_TOTALS: BranchKindTotals = { FILIAL: null, SETOR: null, UOP: null };
+
+/**
+ * F3 — totais dos blocos clicáveis (Filiais, Setores, UOPs). Cada total vem de `pagination.total` de um pedido por
+ * tipo com `limit: 1`: nada é contado sobre a janela carregada nem fabricado (D-007). Falha de um tipo deixa só aquele
+ * total em `null` (a tela mostra "—"). Com `enabled = false` (sem permissão de leitura) não faz pedido nenhum.
+ */
+export function useBranchKindTotals(options: { readonly enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
+  const { context, activeContext } = useBranchesApiContext();
+  const [totals, setTotals] = useState<BranchKindTotals>(NO_TOTALS);
+  const [loading, setLoading] = useState(false);
+
+  const refresh = useCallback(async () => {
+    if (!activeContext || !enabled) return;
+    setLoading(true);
+    const results = await Promise.all(
+      BRANCH_KINDS.map(async (kind) => {
+        const result = await listBranchesFromApi(context, { kind, limit: 1 });
+        return [kind, result.source === "api" ? result.pagination.total : null] as const;
+      }),
+    );
+    setTotals(Object.fromEntries(results) as BranchKindTotals);
+    setLoading(false);
+  }, [activeContext, context, enabled]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { totals, loading, refresh };
 }

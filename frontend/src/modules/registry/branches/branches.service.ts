@@ -104,6 +104,7 @@ function buildQuery(params: Partial<BranchesFilters>): string {
   const query = new URLSearchParams();
   const search = params.search?.trim();
   if (search) query.set("search", search);
+  if (params.kind) query.set("kind", params.kind);
   if (params.isActive === "active") query.set("status", "active");
   if (params.isActive === "inactive") query.set("status", "inactive");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));

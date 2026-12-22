@@ -2,11 +2,11 @@ import type { ChangeEvent, CSSProperties, FormEvent } from "react";
 import { useRef, useState } from "react";
 
 import { CepAddressFields } from "../../../../components/patterns";
-import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
+import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
+import { SECTOR_PARENT_MESSAGE, getBranchKindLabel, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
 import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
-import type { BranchCreatePayload, BranchField, BranchItem, BranchesApiContext } from "../branches.types";
+import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext } from "../branches.types";
 import { BranchLogoPreview } from "./BranchLogoPreview";
 
 const FIELD_ID: Record<string, string> = {
@@ -14,7 +14,12 @@ const FIELD_ID: Record<string, string> = {
   code: "branch-field-code",
   cnpj: "branch-field-cnpj",
   companyEmail: "branch-field-company-email",
+  parentBranchId: "branch-field-parent",
 };
+
+// F3 — o cadastro cria Filial ou Setor; UOP pede setor e pátio e fica para o passo do fluxo de UOP.
+const CREATE_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR"];
+const SECTOR_PARENT_REASONS = new Set(["sector_parent_required", "invalid_parent"]);
 
 const gridStyle: CSSProperties = {
   display: "grid",
@@ -66,8 +71,17 @@ export function BranchFormModal({
   onClose,
   onSaved,
   onLogoChanged,
+  initialKind,
+  parentOptions = [],
+  parentName,
 }: {
   readonly branch: BranchItem | null;
+  /** F3 — tipo já escolhido ao abrir a criação (a página em Setores abre em Setor). */
+  readonly initialKind?: BranchKind;
+  /** F3 — filiais ATIVAS que podem ser a mãe do setor. */
+  readonly parentOptions?: readonly BranchItem[];
+  /** F3 — nome da filial-mãe, na edição do setor (a mãe não muda por aqui). */
+  readonly parentName?: string;
   readonly context: BranchesApiContext;
   readonly onClose: () => void;
   readonly onSaved: (saved?: BranchItem) => void;
@@ -75,6 +89,9 @@ export function BranchFormModal({
   readonly onLogoChanged?: () => void;
 }) {
   const isEdit = Boolean(branch);
+  const [kind, setKind] = useState<BranchKind>(branch?.kind ?? initialKind ?? "FILIAL");
+  const [parentBranchId, setParentBranchId] = useState("");
+  const isSector = kind === "SETOR";
   const [name, setName] = useState(branch?.name ?? "");
   const [code, setCode] = useState(branch?.code ?? "");
   const [isActive, setIsActive] = useState(isBranchActive(branch?.status ?? "active"));
@@ -133,7 +150,10 @@ export function BranchFormModal({
     return {
       name: name.trim(),
       code: code.trim(),
-      ...companyFields(),
+      kind,
+      parentBranchId: kind === "SETOR" ? parentBranchId : undefined,
+      // Setor não é empresa: nenhum dado cadastral viaja com ele.
+      ...(isSector ? {} : companyFields()),
     };
   }
 
@@ -184,7 +204,7 @@ export function BranchFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateBranch(payload);
+    const errors = validateBranch(payload, kind);
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<BranchField, string>>);
       focusField(errors[0].field);
@@ -198,7 +218,7 @@ export function BranchFormModal({
         const updated = await updateBranch(context, branch.id, {
           name: payload.name,
           status: isActive ? "active" : "inactive",
-          ...companyFields(),
+          ...(isSector ? {} : companyFields()),
         });
         onSaved(updated ?? undefined);
       } else {
@@ -206,7 +226,10 @@ export function BranchFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 422 && SECTOR_PARENT_REASONS.has(error.reason ?? "")) {
+        setFieldErrors({ parentBranchId: SECTOR_PARENT_MESSAGE });
+        focusField("parentBranchId");
+      } else if (error instanceof ApiError && error.status === 409) {
         setServerError("Já existe uma filial com este código nesta organização. Informe outro código.");
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível salvar a filial.");
@@ -217,7 +240,7 @@ export function BranchFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar filial" : "Nova filial"} open onClose={onClose} size="lg">
+    <Modal title={`${isEdit ? "Editar" : isSector ? "Novo" : "Nova"} ${getBranchKindLabel(kind).toLowerCase()}`} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -226,6 +249,57 @@ export function BranchFormModal({
         ) : null}
 
         <div style={gridStyle}>
+          {!isEdit ? (
+            <div style={fullWidth}>
+              <Select label="Tipo" value={kind} onChange={(event) => setKind(event.target.value as BranchKind)}>
+                {CREATE_KINDS.map((option) => (
+                  <option key={option} value={option}>
+                    {getBranchKindLabel(option)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : (
+            <div style={fullWidth}>
+              <b style={{ fontSize: "var(--text-sm)" }}>Tipo: </b>
+              <span>{getBranchKindLabel(kind)}</span>
+            </div>
+          )}
+          {isSector ? (
+            <div style={fullWidth}>
+              {isEdit ? (
+                <div>
+                  <b style={{ fontSize: "var(--text-sm)" }}>Filial: </b>
+                  <span>{parentName ?? "não carregada"}</span>
+                </div>
+              ) : (
+                <>
+                  <Select
+                    id={FIELD_ID.parentBranchId}
+                    label="Filial *"
+                    value={parentBranchId}
+                    required
+                    aria-required
+                    aria-invalid={fieldErrors.parentBranchId ? true : undefined}
+                    aria-describedby={fieldErrors.parentBranchId ? `${FIELD_ID.parentBranchId}-error` : undefined}
+                    onChange={(event) => setParentBranchId(event.target.value)}
+                  >
+                    <option value="">Selecione a filial do setor</option>
+                    {parentOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </Select>
+                  {fieldErrors.parentBranchId ? (
+                    <small className="form-error" id={`${FIELD_ID.parentBranchId}-error`}>
+                      {fieldErrors.parentBranchId}
+                    </small>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
           <div style={fullWidth}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Ex.: São Paulo — Zona Sul" />
           </div>
@@ -244,6 +318,8 @@ export function BranchFormModal({
             />
           </div>
 
+          {!isSector ? (
+            <>
           <span style={sectionStyle}>Dados cadastrais</span>
           <div style={fullWidth}>
             <Field
@@ -358,9 +434,12 @@ export function BranchFormModal({
             </div>
           </div>
 
+            </>
+          ) : null}
+
           {isEdit ? (
             <div style={fullWidth}>
-              <Checkbox label="Filial ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
+              <Checkbox label={isSector ? "Setor ativo" : "Filial ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
@@ -370,7 +449,7 @@ export function BranchFormModal({
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar filial"}
+            {saving ? "Salvando…" : isEdit ? "Salvar alterações" : isSector ? "Criar setor" : "Criar filial"}
           </Button>
         </footer>
       </form>
