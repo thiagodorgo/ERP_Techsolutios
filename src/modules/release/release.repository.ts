@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
@@ -14,6 +15,7 @@ import {
   type LegacyBilledPeriodResult,
   unconfirmedError,
 } from "./release-legacy-billed-period.js";
+import { renajudActiveError } from "./release-renajud-guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
@@ -33,7 +35,8 @@ import {
 } from "./release.types.js";
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
-export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">;
+export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
 export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate">;
 
 export interface ReleaseRepository {
@@ -42,6 +45,7 @@ export interface ReleaseRepository {
   // Liberação EM CURSO (IN_PROGRESS|AUTHORIZED) do processo + seus checks.
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
+  hasActiveRenajud(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
   findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined>;
   // Salto A ATÔMICO: cria a liberação (IN_PROGRESS) + snapshot dos checks + transiciona o processo
@@ -126,6 +130,12 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return (await this.getActiveReleaseView(tenantId, processId)) !== undefined;
   }
 
+  // Memória não roda em produção; dublê sem restrições (composição parcial de teste) não tem Renajud a consultar.
+  async hasActiveRenajud(tenantId: string, processId: string): Promise<boolean> {
+    const restrictions = await this.impound.listLegalRestrictions?.(tenantId, processId);
+    return (restrictions ?? []).some((restriction) => isActiveRenajud(restriction, new Date()));
+  }
+
   async findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined> {
     return this.releases.find((item) => item.tenantId === tenantId && item.id === releaseId);
   }
@@ -140,6 +150,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "start");
+    if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -346,6 +357,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (await this.hasActiveRelease(input.tenantId, input.processId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
+    if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -534,7 +546,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const spots = await this.yard.listSpotsByYard({ tenantId, yardId: process.yardId });
     const parked = spots.find((spot) => spot.currentProcessId === processId);
     if (parked) {
-      await this.yard.vacate({ tenantId, spotId: parked.id, actorId });
+      await this.yard.vacate({ tenantId, spotId: parked.id, actorId, expectedProcessId: processId });
     }
   }
 

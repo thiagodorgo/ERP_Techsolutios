@@ -24,6 +24,7 @@ import { RlsPrismaPartyRepository } from "../parties/party-prisma.repository.js"
 import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
+import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
@@ -150,6 +151,11 @@ export class ReleaseService {
     if (!canAccessScopedResource(scope, resource)) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+  }
+
+  // Antes de qualquer efeito (diária, conciliação, dossiê). A reverificação sob a trava do processo é do repositório.
+  private async assertNoActiveRenajud(tenantId: string, processId: string): Promise<void> {
+    if (await this.repository.hasActiveRenajud(tenantId, processId)) throw renajudActiveError();
   }
 
   private async readLegacyBilledPeriod(tenantId: string, processId: string): Promise<LegacyBilledPeriodResult> {
@@ -387,6 +393,7 @@ export class ReleaseService {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {
@@ -542,6 +549,7 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // consume
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
@@ -614,6 +622,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // repair
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.

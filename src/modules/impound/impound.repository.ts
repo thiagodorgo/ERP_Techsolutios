@@ -4,6 +4,7 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
+import { isActiveRenajud, isPhysicalExit, physicalExitBlockedError, type MudancaDoProcesso } from "./impound-renajud.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
@@ -927,6 +928,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .map((anchor) => ({ seq: anchor.seq, hash: anchor.hash }));
   }
 
+  // A mesma regra do banco, para o runtime em memória (não roda em produção). A prova do arremate é só do banco.
+  private async assertPhysicalExitAllowed(process: ImpoundProcess, to: MudancaDoProcesso["to"]): Promise<void> {
+    if (!isPhysicalExit({ from: process, to })) return;
+    if (process.status === "AUCTION_CLOSED") return; // renajud leiloado memory
+    const now = new Date();
+    if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
+  }
+
   async applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -936,6 +945,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (process.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await this.assertPhysicalExitAllowed(process, { status: input.to }); // renajud transition memory
     if (process.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     const patched: ImpoundProcess = {
       ...process,
@@ -1055,6 +1065,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (facts.hasIssuedCharge || facts.hasSentNotification || facts.hasExit || ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"].includes(process.status)) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
     }
+    await this.assertPhysicalExitAllowed(process, { status: "CANCELLED" }); // renajud void memory
     const action: ImpoundVoidAction = {
       id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
       actorId: input.actorId, clientActionId: input.clientActionId, requestHash: input.requestHash,
@@ -1129,6 +1140,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
     assertOtherDestinationExitOrigin(process.status);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
+    await this.assertPhysicalExitAllowed(process, { status: "TRANSFERRED_OUT" }); // renajud exits memory
     if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
     }
@@ -1176,7 +1188,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         (spot) => spot.currentProcessId === process.id,
       );
       if (occupiedSpot) {
-        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId, expectedProcessId: input.processId });
       }
     }
 
@@ -1258,7 +1270,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         (spot) => spot.currentProcessId === process.id,
       );
       if (occupiedSpot) {
-        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId, expectedProcessId: input.processId });
       }
     }
 
@@ -1783,6 +1795,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
+    await this.assertPhysicalExitAllowed(process, { yardId }); // renajud assign memory
     // Alocação PRIMEIRO (I1a/I1b): erro aqui NÃO deixa evento órfão (nem entra no append).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
     try {
@@ -1797,7 +1810,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       return withEvent;
     } catch (error) {
       // Compensa (memória não tem tx real; a atomicidade REAL = 1 tx Postgres no teste DB-gated).
-      await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId }).catch(() => undefined);
+      await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId }).catch(() => undefined);
       throw error;
     }
   }
@@ -1808,7 +1821,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId });
+    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId });
     const { process: withEvent } = this.appendInternal(process, {
       type: "SPOT_MOVED",
       payload: { from: input.spotId, to: null },
@@ -1826,7 +1839,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
     const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
     const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
-    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId });
+    await this.assertPhysicalExitAllowed(process, { yardId: toYardId }); // renajud move memory
+    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId, expectedProcessId: input.processId });
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const moved: ImpoundProcess = crossYard ? { ...process, yardId: toYardId, updatedAt: new Date() } : process;
     if (crossYard) this.processes.set(moved.id, moved);

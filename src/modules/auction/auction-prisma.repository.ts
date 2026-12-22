@@ -59,6 +59,7 @@ import {
 
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
+import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import type {
   AuctionActiveReleasePort,
@@ -322,6 +323,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "AUCTION_ELIGIBLE" }, to: { status: "DIRECT_RECYCLING" } }); // renajud scrap prisma
     // Re-verificação sob FOR UPDATE: rodadas 1..maxAttempts com strike DESERTED + edital COMPLETO (sequencial). Lê os
     // dados sob o lock e avalia com a MESMA função PURA do serviço/InMemory (evaluateScrapEdictGate) — reasons DISTINTOS.
     const desertedRows = await this.client.$queryRaw<Array<{ round_number: number }>>`
@@ -366,6 +368,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "DIRECT_RECYCLING" } }); // renajud unrecoverable prisma
     const activeRelease = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND status IN ('IN_PROGRESS', 'AUTHORIZED')

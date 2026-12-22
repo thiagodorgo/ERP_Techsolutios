@@ -397,6 +397,7 @@ export class OccupancyService {
       tenantId: actor.tenantId,
       actorId: actor.userId,
       spotId: parseRequiredUuid(input.spotId, "spotId"),
+      expectedProcessId: undefined,
     });
   }
 
@@ -406,6 +407,7 @@ export class OccupancyService {
       actorId: actor.userId,
       fromSpotId: parseRequiredUuid(input.fromSpotId, "fromSpotId"),
       toSpotId: parseRequiredUuid(input.toSpotId, "toSpotId"),
+      expectedProcessId: undefined,
     });
   }
 }

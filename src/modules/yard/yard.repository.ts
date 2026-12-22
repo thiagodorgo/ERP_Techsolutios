@@ -20,7 +20,7 @@ import type {
   YardBranchRef,
   YardSpot,
 } from "./yard.types.js";
-import { YardError } from "./yard.types.js";
+import { spotProcessMismatchError, YardError } from "./yard.types.js";
 
 export interface YardRepository {
   createYard(input: CreateYardInput): Promise<Yard>;
@@ -369,6 +369,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (spot.status !== "OCCUPIED") {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && spot.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo vacate memory
 
     const updated: YardSpot = {
       ...spot,
@@ -396,6 +397,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (from.status !== "OCCUPIED" || from.currentProcessId === undefined) {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The source spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && from.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo move memory
     if (to.status !== "FREE") {
       throw new YardError(409, "SPOT_NOT_FREE", "spot_not_free", "The destination spot is not free.");
     }
