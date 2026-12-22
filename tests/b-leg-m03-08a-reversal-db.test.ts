@@ -4,7 +4,7 @@
 //   T-05 outra organização e outro pátio recebem 404 · T-07 cada recusa tem seu motivo e não grava · T-08 quitar de
 //   novo funciona e o banco não aceita dois atos vigentes para a mesma cobrança.
 //   Emenda 1 — o estorno lança os dias devidos que faltavam, com o motor da varredura, na mesma transação.
-// T-06 (quem pode) está na suíte de memória. T-11 (pátio e caixa do contra-lançamento) nasce com o caixa do dia (#1081).
+// T-06 (quem pode) está na suíte de memória, papel a papel; aqui, com token de sessão e a permissão lida do banco. T-11 (pátio e caixa do contra-lançamento) nasce com o caixa do dia (#1081).
 // Corrida é barreira observada em pg_stat_activity, nunca relógio. Tudo o que o teste usa, ele semeia: passa em banco só
 // migrado, sem seed.
 import "dotenv/config";
@@ -15,7 +15,8 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
-import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -597,6 +598,76 @@ if (!connectionString) {
 
   // ── T-07 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  // ── T-06 no banco ────────────────────────────────────────────────────────────────────────────────────────────────
+  // Os outros testes autenticam pelos cabeçalhos de desenvolvimento. Aqui o app sobe no modo prisma, a pessoa entra com
+  // token de sessão e o servidor lê papel, permissão, negação e pátio nas tabelas.
+  test("estorno: com sessao real, quem decide e a permissao gravada no banco", async () => {
+    const w = await seedWorld("t06");
+    await admin.tenant.update({ where: { id: w.tenantId }, data: { modules: ["dashboard", "patios", "impound", "finance", "users", "audit"] } });
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/auth/index.js"),
+    ]);
+    const sessionServer = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role!.client as never), role!.client as never)).listen(0, "127.0.0.1");
+    try {
+      const url = await getBaseUrl(sessionServer);
+      const KEY = "charging:reverse_settlement";
+      const persistRole = async (key: string, permissions: readonly string[]): Promise<string> => {
+        const { id } = await admin.role.create({ data: { tenant_id: w.tenantId, key, name: key, scope: "tenant" } });
+        for (const permission of permissions) {
+          await admin.rolePermission.create({ data: { role_id: id, permission_id: (await ensurePermission(admin, permission)).id } });
+        }
+        return id;
+      };
+      const read = ["impound:read", "charging:read", "screen:impound_settlement"];
+      // Pelo catálogo do código os dois papéis têm a chave; no banco, só um deles a recebeu.
+      const withKey = await persistRole("manager", [...read, KEY]);
+      const withoutKey = await persistRole("tenant_admin", read);
+      const session = async (roleKey: string, roleId: string, yardId: string, denied = false) => {
+        const email = `${randomUUID().slice(0, 8)}@example.invalid`;
+        const user = await admin.user.create({ data: { tenant_id: w.tenantId, name: roleKey, email, status: "active" } });
+        const by = { tenant_id: w.tenantId, user_id: user.id, created_by: user.id, updated_by: user.id };
+        await admin.userRoleAssignment.create({ data: { tenant_id: w.tenantId, user_id: user.id, role_id: roleId } });
+        await admin.userAccessScope.create({ data: { ...by, scope_type: "YARD", yard_id: yardId } });
+        if (denied) {
+          await admin.userPermissionGrant.create({
+            data: { ...by, permission_id: (await ensurePermission(admin, KEY)).id, effect: "deny", starts_at: new Date(Date.now() - HOUR), reason: "negação individual do teste" },
+          });
+        }
+        return signAccessToken({ user_id: user.id, tenant_id: w.tenantId, email, roles: [roleKey] });
+      };
+      const p = await newProcess(w);
+      await addCharge(w, p, "150.00");
+      const act = await pay(w, p, "150.00");
+      const reverse = async (token: string | undefined): Promise<Reply> => {
+        const response = await fetch(`${url}/api/v1/impound-processes/${p}/settlement-receipt/${act.id}/reverse`, {
+          method: "POST",
+          // O cabeçalho que dá a chave nos outros testes vai junto e não pode valer nada aqui.
+          headers: { "content-type": "application/json", "x-permissions": PERMISSIONS, "x-role": "tenant_admin", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify(reverseBody()),
+        });
+        return { status: response.status, body: (await response.json()) as Json };
+      };
+      const before = await picture(w.tenantId);
+      for (const [label, token, status] of [
+        ["papel sem a chave no banco", await session("tenant_admin", withoutKey, w.yardX), 403],
+        ["chave negada à pessoa", await session("manager", withKey, w.yardX, true), 403],
+        ["com a chave, de outro pátio", await session("manager", withKey, w.yardY), 404],
+      ] as const) {
+        const reply = await reverse(token);
+        assert.equal(reply.status, status, `${label}: ${JSON.stringify(reply.body)}`);
+        assert.deepEqual(await picture(w.tenantId), before, `${label}: nada gravado`);
+      }
+      const allowed = await reverse(await session("manager", withKey, w.yardX));
+      assert.equal(allowed.status, 201, `com a chave, no próprio pátio: ${JSON.stringify(allowed.body)}`);
+      assert.deepEqual([(await money(w, p)).cash, (await money(w, p)).reversals], ["0.00", 1]);
+    } finally {
+      await closeServer(sessionServer);
+    }
+  });
+
   test("estorno: cada recusa tem seu motivo e nao grava", async () => {
     const w = await seedWorld("t07");
     const refuses = async (label: string, processId: string, settlementId: string, expected: string): Promise<void> => {
@@ -997,11 +1068,12 @@ if (!connectionString) {
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_titles", "financial_period_closes", "release_requirement_checks",
         "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes",
-        "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users", "audit_logs",
+        "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
       }
