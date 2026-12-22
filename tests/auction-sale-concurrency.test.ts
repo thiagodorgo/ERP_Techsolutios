@@ -29,13 +29,18 @@ if (!connectionString) {
         Array.from({ length: CONCURRENCY }, (_, i) =>
           auction.recordSaleAtomic({
             tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1,
-            winnerRef: `Arrematante ${i}`, soldAmount: "9500.00", saleNoteReference: "NOTA-1",
+            winnerRef: `Arrematante ${i % 2}`, soldAmount: "9500.00", saleNoteReference: "NOTA-1",
             actorId: undefined, ...saleInstant(ctx),
           }),
         ),
       );
-      const fulfilled = results.filter((r) => r.status === "fulfilled") as PromiseFulfilledResult<{ created: boolean }>[];
-      assert.equal(fulfilled.length, CONCURRENCY, "todas resolvem (idempotência sob o lock)");
+      // B-LEILAO-ENVIO-E-RETORNO V1: sob o lock, a mesma venda é repetição e a de outro arrematante é recusada.
+      const fulfilled = results.filter((r) => r.status === "fulfilled") as PromiseFulfilledResult<{ created: boolean; attempt: { winnerRef?: string } }>[];
+      const winner = Number(fulfilled[0]?.value.attempt.winnerRef?.split(" ")[1]);
+      results.forEach((result, i) => {
+        if (i % 2 === winner) assert.equal(result.status, "fulfilled", `a venda ${i}, igual à que venceu, é repetição`);
+        else assert.equal((result as PromiseRejectedResult).reason?.reason, "auction_result_differs", `a venda ${i}, de outro arrematante, é recusada`);
+      });
       assert.equal(fulfilled.filter((r) => r.value.created).length, 1, "exatamente 1 venda criada");
       assert.equal((await selectProcess(client, ctx.tenantId, ctx.processId)).status, "AUCTIONED", "estado final = arrematado");
       assert.equal(await countByOutcome(client, ctx.tenantId, ctx.processId, "SOLD"), 1, "exatamente 1 linha SOLD");
