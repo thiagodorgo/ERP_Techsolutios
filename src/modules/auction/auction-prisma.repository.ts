@@ -12,6 +12,7 @@ import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impo
 import type { CanonicalValue, CustodyEventType, ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
+  assertSecondPerson,
   buildAuctionClosedEventPayload,
   buildAuctionLotEventPayload,
   buildAuctionLottedEventPayload,
@@ -23,8 +24,10 @@ import {
   isEdictComplete,
   isResalePending,
   isRoundNotNew,
+  lotNotInEventError,
   APPRAISAL_EDITABLE_STATES,
   EDICT_REGISTRABLE_STATES,
+  type AuctionEventLotRef,
   type AuctionRepository,
 } from "./auction.repository.js";
 import {
@@ -575,6 +578,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.eventId) await this.assertActiveEventLotTx(input.tenantId, input.eventId, input.processId);
     const existingRows = await this.readAttemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
@@ -672,6 +676,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    assertSecondPerson(await this.listAttempts(input.tenantId, input.processId), input.actorId, "self_confirmation_forbidden");
     // B-LEG-M06-04 §2.2: frozen_at já foi setado no arremate; o close NÃO recomputa — usa o do arremate.
     if (locked.frozen_at === null) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
@@ -852,6 +857,28 @@ export class PrismaAuctionRepository implements AuctionRepository {
       data: { frozen_at: null },
     });
     return true;
+  }
+
+  // B-GRV-LEILAO-SEGREGACAO — lote ativo do evento, com organização e evento explícitos no filtro.
+  async findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined> {
+    if (!ref.lotId && !ref.processId) return undefined;
+    const lotRef = { ...(ref.lotId ? { id: ref.lotId } : {}), ...(ref.processId ? { process_id: ref.processId } : {}) };
+    const row = await this.client.auctionLot.findFirst({
+      where: { tenant_id: tenantId, event_id: eventId, withdrawn_at: null, status: "PLANNED", ...lotRef },
+    });
+    return row ? mapLot(row) : undefined;
+  }
+
+  // Relê o lote DEPOIS da trava do processo e o segura até o fim: uma retirada em andamento é esperada e, confirmada,
+  // recusa a venda; uma retirada posterior espera a venda.
+  private async assertActiveEventLotTx(tenantId: string, eventId: string, processId: string): Promise<void> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM auction_lots
+      WHERE tenant_id = ${tenantId}::uuid AND event_id = ${eventId}::uuid AND process_id = ${processId}::uuid
+        AND status = 'PLANNED' AND withdrawn_at IS NULL
+      FOR SHARE
+    `;
+    if (rows.length === 0) throw lotNotInEventError();
   }
 
   // B-LEG-M06-04 — getLotById: leitura de um lote pelo id, com isolamento tenant.
@@ -1629,6 +1656,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   // B-LEG-M06-04 — retirada de lote e importação idempotente (recibos): cada método numa tx RLS-scoped.
   // Sem estas delegações, o `importResults`/`withdrawLot` do serviço Prisma não persiste nada (guardas `?.`).
+  findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).findActiveLotInEvent(tenantId, eventId, ref));
+  }
+
   getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getLotById(tenantId, eventId, lotId));
   }
