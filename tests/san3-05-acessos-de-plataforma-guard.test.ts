@@ -1538,6 +1538,18 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
   ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.appendReplacementAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-05a: a auditoria da troca da autorização de retirada é gravada no MESMO tx do callback de withTenantRls de replacePickupAuthorizationAtomic, junto da revogação e da nova versão; grava tenant_id do ator e metadados só com ids (sem documento, placa ou nome). T-A32 prova o rollback conjunto sob papel NOBYPASSRLS em tests/b-leg-m06-05-auction-pickup-atomic-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-prisma.repository.ts", "-.vacateAuctionPickupSpots", "executor", "RAW-SQL($queryRaw)", "yard_spots", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M06-05a: helper transacional extraído para liberar a vaga na retirada; os dois chamadores passam o client já vinculado ao tx de withTenantRls (o ato de retirada do leilão e a saída do pátio), o SELECT usa binds e repete tenant_id + current_process_id. T-A09 prova a vaga livre na mesma transação sob papel NOBYPASSRLS.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(executor)", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M06-05a: o repositório de pátio recebe o mesmo executor transacional do helper vacateAuctionPickupSpots (tx de withTenantRls do chamador) e libera a vaga por tenant_id + spot_id; não abre client raiz nem transação interna.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(
