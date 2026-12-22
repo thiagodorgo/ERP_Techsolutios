@@ -378,32 +378,46 @@ test("T-04b: trocar de organização sem recarregar não mostra nem salva nada d
 });
 
 // ============================================== T-04c ==============================================
-// O TeamService REAL do servidor (repositório em memória) atrás da rede: o que se mede é o que ficou GRAVADO.
+// Os validadores e o repositório em memória REAIS do servidor atrás da rede: o que se mede é o que ficou GRAVADO. O
+// TeamService não entra porque puxa a configuração do servidor, e o job de frontend do CI não instala as dependências da raiz.
 
-const { TeamService } = await import("../../src/modules/teams/team.service");
+const validators = await import("../../src/modules/teams/team.validators");
 const { InMemoryTeamRepository } = await import("../../src/modules/teams/team.repository");
 
 async function realServer() {
-  const actor = { tenantId: ORG_A, userId: "u-outra" } as never;
-  const service = new TeamService(new InMemoryTeamRepository());
-  const team = await service.create(actor, { name: "Atendimento", notes: "Texto que eu li", leaderUserId: "u-ana" });
+  const repository = new InMemoryTeamRepository();
+  // A mesma leitura do corpo que o TeamService.update faz.
+  const update = (body: Record<string, unknown>) =>
+    repository.update({
+      tenantId: ORG_A,
+      teamId: team.id,
+      name: body.name === undefined ? undefined : validators.parseName(body.name),
+      type: body.type === undefined ? undefined : validators.parseOptionalTeamType(body.type),
+      leaderUserId: validators.parseOptionalLeaderUserId(body.leaderUserId),
+      status: validators.parseOptionalStatus(body.status),
+      notes: validators.parseOptionalNotes(body.notes),
+      isActive: validators.readOptionalBoolean(body.isActive),
+      updatedBy: "u-outra",
+    });
+  const read = async () => (await repository.findById(ORG_A, team.id))!;
+  const team = await repository.create({ tenantId: ORG_A, status: "active", name: "Atendimento", notes: "Texto que eu li", leaderUserId: "u-ana" });
   const fallback = globalThis.fetch;
   let detailFails = false;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const path = String(input).replace(/^.*\/api\/v1/, "").replace(/\?.*$/, "");
-    if (path === "/teams" && method === "GET") return json(200, { data: toTeamListDto(await service.list(actor, {})) });
+    if (path === "/teams" && method === "GET") return json(200, { data: toTeamListDto(await repository.list({ tenantId: ORG_A, limit: 100, offset: 0 })) });
     if (path === `/teams/${team.id}`) {
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
       calls.push({ method, path, tenant: ORG_A, body });
       if (method === "GET" && detailFails) return apiError(500, "internal");
-      return json(200, { data: toTeamDto(method === "PATCH" ? await service.update(actor, team.id, body!) : await service.get(actor, team.id)) });
+      return json(200, { data: toTeamDto(method === "PATCH" ? (await update(body!))! : await read()) });
     }
     return fallback(input, init);
   }) as typeof fetch;
   return {
-    other: (patch: Record<string, unknown>) => service.update(actor, team.id, patch),
-    saved: () => service.get(actor, team.id),
+    other: update,
+    saved: read,
     failDetail: (value: boolean) => {
       detailFails = value;
     },
