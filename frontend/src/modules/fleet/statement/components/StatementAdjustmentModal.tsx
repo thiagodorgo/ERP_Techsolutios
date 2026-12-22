@@ -37,7 +37,8 @@ const sectionTitleStyle: CSSProperties = {
   color: "var(--text-secondary)",
   margin: "var(--space-16) 0 var(--space-8)",
 };
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+// Em paisagem (regra do dono): os campos lado a lado e o botão à vista também com aviso aberto e tela baixa (924×540).
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(190px, 22%), 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
@@ -135,7 +136,7 @@ export function StatementAdjustmentModal({
   const professionalLabel = professionalName ?? "profissional selecionado";
 
   return (
-    <Modal title="Novo ajuste no extrato" open onClose={onClose}>
+    <Modal title="Novo ajuste no extrato" open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {notice ? (
           <div role="alert">
@@ -182,30 +183,6 @@ export function StatementAdjustmentModal({
               helper="Em reais (R$). Ex.: 250,00"
             />
 
-            <label className="ui-field" style={fullWidth}>
-              <span>Descrição *</span>
-              <textarea
-                id={FIELD_ID.description}
-                className="ui-input"
-                style={{ minHeight: 80, padding: "var(--space-10)", resize: "vertical" }}
-                rows={3}
-                value={description}
-                maxLength={2000}
-                onChange={(event) => setDescription(event.target.value)}
-                aria-required
-                aria-invalid={fieldErrors.description ? true : undefined}
-                aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
-              />
-              {fieldErrors.description ? (
-                <small className="form-error" id={`${FIELD_ID.description}-error`}>
-                  {fieldErrors.description}
-                </small>
-              ) : null}
-            </label>
-          </div>
-
-          <h3 style={sectionTitleStyle}>Parcelamento</h3>
-          <div style={gridStyle}>
             <Field
               id={FIELD_ID.installmentTotal}
               label="Parcelas"
@@ -227,6 +204,27 @@ export function StatementAdjustmentModal({
               error={fieldErrors.firstDueDate}
               helper="As demais parcelas vencem mensalmente."
             />
+
+            <label className="ui-field" style={fullWidth}>
+              <span>Descrição *</span>
+              <textarea
+                id={FIELD_ID.description}
+                className="ui-input"
+                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                rows={2}
+                value={description}
+                maxLength={2000}
+                onChange={(event) => setDescription(event.target.value)}
+                aria-required
+                aria-invalid={fieldErrors.description ? true : undefined}
+                aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
+              />
+              {fieldErrors.description ? (
+                <small className="form-error" id={`${FIELD_ID.description}-error`}>
+                  {fieldErrors.description}
+                </small>
+              ) : null}
+            </label>
           </div>
         </fieldset>
 
