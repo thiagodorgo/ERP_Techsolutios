@@ -31,7 +31,7 @@ import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
 import { ExitQueueViewC } from "../components/aparencias/ExitQueueViewC";
 import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
-import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions } from "../exit-queue.columns";
+import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions, exitSelectorOptions, fitExitColumns } from "../exit-queue.columns";
 import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
 import { useProcesses } from "../useProcesses";
@@ -239,7 +239,7 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
         ),
     };
     // A ordem da grade é a do array; o seletor só decide quais aparecem (as travadas sempre).
-    const shown = (all: readonly DenseColumn<ProcessListItem>[]) => all.filter((column) => visibleColumns.includes(column.key));
+    const shown = (all: readonly DenseColumn<ProcessListItem>[]) => [...fitExitColumns(queue, all.filter((column) => visibleColumns.includes(column.key)))];
     if (isOther) {
       return shown([
         plate,
@@ -296,7 +296,7 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
           ),
       },
     ]);
-  }, [isOther, yardNameById, visibleColumns]);
+  }, [queue, isOther, yardNameById, visibleColumns]);
 
   const toggleSort = useCallback(() => undefined, []);
 
@@ -334,7 +334,7 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
       <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
       <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
       <ColumnSelector
-        options={columnOptions}
+        options={exitSelectorOptions(queue, appearance)}
         visible={visibleColumns}
         onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
         presets={[

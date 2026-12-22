@@ -1,4 +1,5 @@
 import type { ColumnOption } from "../../../components/dense-list";
+import type { Appearance } from "../../appearance";
 import type { ExitQueue } from "./processes.types";
 
 // B-FECHA-PATIO-COLUNAS-SAIDA (fluxo patio-entrada-saida-010) — o "Informações Adicionais" do sistema antigo nas duas
@@ -63,3 +64,24 @@ export const EXIT_ALTERNATE_COLUMNS: Readonly<Record<ExitQueue, readonly string[
   other_destinations: [...EXIT_DEFAULT_COLUMNS.other_destinations, ...ALTERNATE_EXTRA],
   judicial: [...EXIT_DEFAULT_COLUMNS.judicial, ...ALTERNATE_EXTRA],
 };
+
+// Larguras com o chassi ou o documento na grade. A tabela tem layout fixo e nunca fica menor que a soma das colunas; com
+// as larguras da visão principal, as duas extras passavam do cartão em 1440 px, a coluna sem largura ("Motivo") sumia e a
+// grade invadia a lateral. Estas cabem no cartão mais estreito (aparência C em 1440 px: 792 px, menos a barra de rolagem);
+// quando sobra espaço, todas crescem na proporção. O que não cabe corta com reticências e aparece inteiro ao passar o mouse.
+const COMPACT_WIDTHS: Readonly<Record<ExitQueue, Readonly<Record<string, number>>>> = {
+  other_destinations: { plate: 76, vehicle: 84, chassis: 138, removalDocument: 108, destination: 110, reason: 72, exitAt: 92, days: 52, yard: 92 },
+  judicial: { plate: 76, vehicle: 60, chassis: 138, removalDocument: 100, courtCase: 134, exitAt: 90, days: 50, term: 84 },
+};
+
+/** Só muda a largura quando uma das duas colunas extras está na grade: a visão principal fica como era. */
+export function fitExitColumns<C extends { readonly key: string; readonly width?: string | number }>(queue: ExitQueue, columns: readonly C[]): readonly C[] {
+  if (!columns.some((column) => ALTERNATE_EXTRA.includes(column.key))) return columns;
+  return columns.map((column) => ({ ...column, width: COMPACT_WIDTHS[queue][column.key] ?? column.width }));
+}
+
+/** A aparência C não desenha a coluna "Saiu de": o seletor dela não oferece uma caixa sem efeito. */
+export function exitSelectorOptions(queue: ExitQueue, appearance: Appearance): readonly ColumnOption[] {
+  const options = EXIT_COLUMN_OPTIONS[queue];
+  return appearance === "C" ? options.filter((option) => option.key !== "yard") : options;
+}

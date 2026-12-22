@@ -570,3 +570,51 @@ test("T-14h Filas de saída: as 3 aparências mostram o seletor e Placa/Veículo
     }
   }
 });
+
+// Revisão do #1052 (P1): com as larguras da visão principal, a alternativa somava 1050/1110 px, mais que o cartão da
+// aparência C em 1440 px (792 px, medido no navegador): "Motivo" ficava com largura 0 e "Saída"/"Dias"/"Termo" iam para
+// baixo da lateral. A tabela é de layout fixo: caber = toda coluna com largura própria e a soma dentro do cartão.
+const NARROWEST_CARD_1440: Record<"A" | "B" | "C", number> = { A: 1086, B: 1086, C: 792 };
+
+function gridWidths(container: MiniDomNode): unknown[] {
+  const table = elements(container, (el) => el.localName === "table" && elements(el, (node) => node.hasAttribute("data-row-key")).length > 0)[0];
+  assert.ok(table);
+  return elements(table!, (el) => el.localName === "col").map((el) => (propsOf(el).style as { width?: unknown } | undefined)?.width);
+}
+
+test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, com toda coluna visível, e a principal não muda", async () => {
+  mode = "ok";
+  for (const letter of ["A", "B", "C"] as const) {
+    for (const queue of ["other", "judicial"] as const) {
+      const { container, unmount } = await mount(queue, { appearance: letter, userId: `usr-col-i-${letter}-${queue}` });
+      try {
+        const before = gridWidths(container);
+        await openColumns(container);
+        await press(presetButton(container, "Visão alternativa"));
+        const widths = gridWidths(container);
+        assert.equal(widths.length, gridHeaders(container).length + 1, "uma largura por coluna, mais a da seta");
+        for (const width of widths) assert.ok(typeof width === "number" && width > 0, `coluna sem largura própria some (${letter}, ${queue}): ${widths.join(", ")}`);
+        const total = (widths as number[]).reduce((sum, width) => sum + width, 0);
+        assert.ok(total <= NARROWEST_CARD_1440[letter], `a grade (${total} px) cabe no cartão da ${letter} (${NARROWEST_CARD_1440[letter]} px), ${queue}`);
+        await press(presetButton(container, "Visão principal"));
+        assert.deepEqual(gridWidths(container), before, "a principal volta às larguras de antes");
+      } finally {
+        await unmount();
+      }
+    }
+  }
+});
+
+test("T-14j Outros destinos na aparência C: o seletor não oferece Saiu de, que a C não desenha", async () => {
+  mode = "ok";
+  for (const letter of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount("other", { appearance: letter, userId: `usr-col-j-${letter}` });
+    try {
+      await openColumns(container);
+      assert.equal(/Saiu de/.test(text(columnsPanel(container)!)), letter !== "C", `opção Saiu de na ${letter}`);
+      assert.equal(gridHeaders(container).includes("Saiu de"), letter !== "C", `coluna Saiu de na ${letter}`);
+    } finally {
+      await unmount();
+    }
+  }
+});
