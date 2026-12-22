@@ -79,7 +79,8 @@ function isAlreadyInvalid(error: unknown): boolean {
 /** Só resposta HTTP do servidor (com código numérico) é falha de verdade; sem ela, não se sabe se gravou. */
 function hasServerAnswer(error: unknown): boolean {
   const status = (error as ErrorLike | null)?.status;
-  return typeof status === "number" && Number.isFinite(status);
+  // 502/503/504: quem respondeu foi o intermediário (proxy), não o servidor — a gravação pode ter acontecido.
+  return typeof status === "number" && Number.isFinite(status) && status !== 502 && status !== 503 && status !== 504;
 }
 
 function messageOf(error: unknown): string {

@@ -89,7 +89,10 @@ export function InspectionPhotosPanel({
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [batchReason, setBatchReason] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [batchResult, setBatchResult] = useState<BatchSummary | null>(null);
+  // O resultado do lote guarda a ETAPA onde ele nasceu: conferir de novo em outra aba nunca marca posição ali.
+  const [batchOutcome, setBatchOutcome] = useState<{ readonly stage: InspectionPhotoStage; readonly summary: BatchSummary } | null>(null);
+  const batchResult = batchOutcome?.summary ?? null;
+  const [historyReload, setHistoryReload] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => writePreference(preferenceKey, { stage, filter }), [filter, preferenceKey, stage]);
@@ -97,9 +100,9 @@ export function InspectionPhotosPanel({
     let active = true;
     void listInspectionPhotoHistory(context, processId)
       .then((items) => { if (active) { setHistory(items); setHistoryError(null); } })
-      .catch((error: unknown) => { if (active) setHistoryError(error instanceof Error ? error.message : "Não foi possível carregar o histórico."); });
+      .catch(() => { if (active) setHistoryError("Não foi possível carregar o histórico das fotos. Confira a conexão e tente de novo."); });
     return () => { active = false; };
-  }, [context, processId, view?.photos.length]);
+  }, [context, processId, view?.photos.length, historyReload]);
 
   const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history) : null, [history, stage, view]);
   const requiredProgress = useMemo(() => view ? buildRequiredEntryProgress(view) : null, [view]);
@@ -202,11 +205,12 @@ export function InspectionPhotosPanel({
   const selectedCodes = new Set(data.rows.filter((row) => selected.has(`${stage}:${row.position.code}`) && selectableCodes.has(row.position.code)).map((row) => row.position.code));
   const batchPhotos = photosToInvalidate(data.rows, selectedCodes);
   const requiredEmptied = requiredLeftEmpty(data.rows, selectedCodes, stage);
-  const setStageSelection = (codes: readonly string[]) => setSelected((previous) => {
-    const next = new Set([...previous].filter((key) => !key.startsWith(`${stage}:`)));
-    for (const code of codes) next.add(`${stage}:${code}`);
+  const setSelectionOfStage = (target: InspectionPhotoStage, codes: readonly string[]) => setSelected((previous) => {
+    const next = new Set([...previous].filter((key) => !key.startsWith(`${target}:`)));
+    for (const code of codes) next.add(`${target}:${code}`);
     return next;
   });
+  const setStageSelection = (codes: readonly string[]) => setSelectionOfStage(stage, codes);
   const toggleSelected = (code: string) => {
     const next = new Set(selectedCodes);
     if (next.has(code)) next.delete(code); else next.add(code);
@@ -215,7 +219,7 @@ export function InspectionPhotosPanel({
   const toggleSelecting = () => {
     setSelecting((current) => !current);
     setConfirmOpen(false);
-    setBatchResult(null);
+    setBatchOutcome(null);
   };
   // Releitura do que o servidor tem hoje (histórico de invalidadas). Se ela também falhar, nada é afirmado.
   const rereadBatch = async (summary: BatchSummary): Promise<BatchSummary> => {
@@ -227,12 +231,12 @@ export function InspectionPhotosPanel({
     }
   };
   const doRecheck = async () => {
-    if (!batchResult || batchResult.unknown.length === 0 || busy) return;
+    if (!batchOutcome || batchOutcome.summary.unknown.length === 0 || busy) return;
     setBusy(true);
     try {
-      const final = await rereadBatch(batchResult);
-      setBatchResult(final);
-      setStageSelection(positionsStillSelected(final));
+      const final = await rereadBatch(batchOutcome.summary);
+      setBatchOutcome({ stage: batchOutcome.stage, summary: final });
+      setSelectionOfStage(batchOutcome.stage, positionsStillSelected(final));
       if (final.unknown.length === 0) onChanged();
     } finally {
       setBusy(false);
@@ -245,12 +249,12 @@ export function InspectionPhotosPanel({
     setConfirmOpen(false);
     setBusy(true);
     setActionError(null);
-    setBatchResult(null);
+    setBatchOutcome(null);
     try {
       const summary = await invalidateInSequence(items, (photoId) => invalidateInspectionPhoto(context, processId, photoId, reasonText));
       const final = summary.unknown.length > 0 ? await rereadBatch(summary) : summary;
-      setBatchResult(final);
-      setStageSelection(positionsStillSelected(final));
+      setBatchOutcome({ stage, summary: final });
+      setSelectionOfStage(stage, positionsStillSelected(final));
       if (final.failed.length === 0 && final.unknown.length === 0) setBatchReason("");
       // Com resultado desconhecido ou parcial a vistoria também é relida: a lista na tela tem de bater com o servidor.
       onChanged();
@@ -333,7 +337,12 @@ export function InspectionPhotosPanel({
       {data.duplicates > 0 ? <Alert title="Possível imagem repetida" tone="danger">A mesma imagem aparece em posições diferentes. Confira os enquadramentos antes de concluir.</Alert> : null}
       <PhotoAbnormalHighlights items={highlights} />
       {actionError ? <Alert title="A ação não foi concluída" tone="danger">{actionError}</Alert> : null}
-      {historyError ? <Alert title="Histórico indisponível" tone="warning">{historyError}</Alert> : null}
+      {historyError ? (
+        <Alert title="Histórico indisponível" tone="warning">
+          {historyError}
+          <Button type="button" size="sm" variant="secondary" onClick={() => setHistoryReload((count) => count + 1)}>Tentar de novo</Button>
+        </Alert>
+      ) : null}
       {stage === "REPAIRS" && !repairPresentationId ? (
         <Alert title="Reparos sem obrigação aberta" tone="warning">
           {repairPresentationBusy

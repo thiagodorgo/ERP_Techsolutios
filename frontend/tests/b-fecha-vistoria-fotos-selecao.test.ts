@@ -49,7 +49,7 @@ const settle = async () => {
 type Call = { readonly photoId: string; readonly reason: unknown };
 const calls: Call[] = [];
 /** Resposta por foto; sem entrada = 200. */
-const outcomes = new Map<string, { status: number; reason?: string }>();
+const outcomes = new Map<string, { status: number; reason?: string; saved?: boolean }>();
 /** Fotos cuja resposta se perde (a conexão cai); `saved` = o servidor gravou antes de a conexão cair. */
 const dropped = new Map<string, { saved: boolean }>();
 const savedInvalid = new Set<string>();
@@ -74,6 +74,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     const outcome = outcomes.get(photoId);
     if (outcome && outcome.status >= 400) {
+      if (outcome.saved) savedInvalid.add(photoId);
       return new Response(
         JSON.stringify({ error: { code: "ERRO_TESTE", reason: outcome.reason ?? "erro_teste", message: "erro de teste" } }),
         { status: outcome.status, headers: { "Content-Type": "application/json" } },
@@ -136,13 +137,13 @@ function viewWith(photos: PhotoItem[]): InspectionView {
 const WITH_INVALIDATE = ["impound:read", "impound:inspect", "screen:patios:processo:fotos", "screen:patios:processo:fotos:invalidar"];
 const WITHOUT_INVALIDATE = ["impound:read", "impound:inspect", "screen:patios:processo:fotos"];
 
-async function mount(view: InspectionView, permissions: string[], onChanged: () => void = () => undefined) {
+async function mount(view: InspectionView, permissions: string[], onChanged: () => void = () => undefined, options: { historyDown?: boolean } = {}) {
   dom.storage.clear();
   calls.length = 0;
   outcomes.clear();
   dropped.clear();
   savedInvalid.clear();
-  historyState.down = false;
+  historyState.down = options.historyDown === true;
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
@@ -346,6 +347,58 @@ test("T-FVF-05 a releitura também cai: diz que não deu para confirmar, oferece
     content = text(view.container);
     assert.match(content, /1 invalidada/, "conferindo de novo, o estado relido manda");
     assert.equal(button(view.container, /^Conferir de novo$/), undefined);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FVF-06 Conferir de novo clicado em OUTRA etapa não marca nada lá e devolve a marcação à etapa de origem", async () => {
+  const base = viewWith([photo("f1", "FRONT")]);
+  const docPhoto: PhotoItem = { ...photo("d1", "FRONT"), stage: "DOCUMENTS" };
+  const view = await mount(
+    { ...base, photos: [...base.photos, docPhoto], positions: [...base.positions, { stage: "DOCUMENTS", code: "FRONT", label: "Documento da frente", howTo: "Fotografe.", recommended: false, compareKey: null }] },
+    WITH_INVALIDATE,
+  );
+  try {
+    dropped.set("f1", { saved: false });
+    historyState.down = true;
+    await runBatch(view, ["Frente"], "Foto errada");
+    assert.match(text(view.container), /não deu para confirmar/);
+    await click(button(view.container, /^Documentos/));
+    historyState.down = false;
+    await click(button(view.container, /^Conferir de novo$/));
+    assert.deepEqual(checkedLabels(view.container), [], "na etapa Documentos ninguém escolheu nada");
+    await click(button(view.container, /^Entrada/));
+    assert.deepEqual(checkedLabels(view.container), ["Selecionar Frente"], "a marcação volta na etapa de origem");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FVF-07 resposta 502, 503 e 504 é resultado desconhecido: relê antes de afirmar", async () => {
+  const view = await mount(viewWith([photo("f1", "FRONT"), photo("r1", "REAR"), photo("l1", "LEFT")]), WITH_INVALIDATE);
+  try {
+    outcomes.set("f1", { status: 502, saved: true });
+    outcomes.set("r1", { status: 503, saved: true });
+    outcomes.set("l1", { status: 504, saved: true });
+    await runBatch(view, ["Frente", "Traseira", "Lateral esquerda"], "Foto errada");
+    const content = text(view.container);
+    assert.match(content, /3 invalidadas/, "pelo estado relido, as 3 estão invalidadas");
+    assert.doesNotMatch(content, /não invalidada|Falha no servidor/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FVF-08 histórico indisponível: texto em português, nunca Failed to fetch, e Tentar de novo refaz", async () => {
+  const view = await mount(viewWith([photo("f1", "FRONT")]), WITH_INVALIDATE, () => undefined, { historyDown: true });
+  try {
+    const content = text(view.container);
+    assert.match(content, /Histórico indisponível/);
+    assert.doesNotMatch(content, /Failed to fetch/);
+    historyState.down = false;
+    await click(button(view.container, /^Tentar de novo$/));
+    assert.doesNotMatch(text(view.container), /Histórico indisponível/, "com a rede de volta o aviso some");
   } finally {
     await view.unmount();
   }
