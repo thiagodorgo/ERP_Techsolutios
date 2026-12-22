@@ -25,6 +25,7 @@ if (!connectionString) {
   let role: EphemeralRole | undefined;
   let server: Server | undefined;
   let base = "";
+  let signToken: ((input: { user_id: string; tenant_id: string; email: string; roles: never }) => Promise<string>) | undefined;
   const q = async <T>(sql: string, ...args: unknown[]) => (await admin.$queryRawUnsafe(sql, ...args)) as T[];
   type Fixture = {
     tenant: string; otherTenant: string; userA: string; userOrg: string; userNone: string;
@@ -62,7 +63,7 @@ if (!connectionString) {
     }
     const printPermission = await permission("screen:patios:termos:imprimir");
     async function user(name: string) {
-      const id = await one("INSERT INTO users (tenant_id,name,email,status) VALUES ($1::uuid,$2,$3,'ACTIVE') RETURNING id::text", tenant, name, `f06-${name}-${tag}@example.invalid`);
+      const id = await one("INSERT INTO users (tenant_id,name,email,status) VALUES ($1::uuid,$2,$3,'active') RETURNING id::text", tenant, name, `f06-${name}-${tag}@example.invalid`);
       await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, rbacRole);
       // A chave de impressão é só por concessão individual (nenhum papel a herda).
       await q("INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,expires_at,reason,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3::uuid,'allow',now() + interval '30 days','Concessão F06',$2::uuid,$2::uuid)", tenant, id, printPermission);
@@ -76,8 +77,11 @@ if (!connectionString) {
     return { tenant, otherTenant, userA, userOrg, userNone, a: a.id, b: b.id, other: other.id, documentA: a.document, documentB: b.document, receivedA: a.received, receivedB: b.received };
   }
 
+  // Token assinado, não cabeçalho de desenvolvimento: só pelo token o app resolve papel, chaves e concessão individual
+  // DO BANCO. Pelo cabeçalho as chaves viriam do catálogo do papel, que nunca inclui a de impressão (403 no lugar do 404).
   async function request(user: string, method: string, path: string, body?: unknown) {
-    const response = await fetch(`${base}/api/v1${path}`, { method, headers: { "x-tenant-id": fixture.tenant, "x-user-id": user, "x-role": "tenant_admin", "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const token = await signToken!({ user_id: user, tenant_id: fixture.tenant, email: "f06@example.invalid", roles: ["tenant_admin"] as never });
+    const response = await fetch(`${base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, body: await response.json() as any };
   }
 
@@ -130,7 +134,7 @@ if (!connectionString) {
       const before = await snapshot();
       const denied = await request(fixture.userNone, route.method, route.path(fixture.a, childA), route.body);
       assert.equal(denied.status, 404, `${route.name}: ${JSON.stringify(denied.body)}`);
-      assert.equal(denied.body.error.reason, "process_not_found", route.name);
+      assert.equal(denied.body.error.reason, "process_not_found", `${route.name}: o 404 é do recorte, não falta de chave`);
       assert.deepEqual(await snapshot(), before, `${route.name}: sem concessão, nada muda`);
     }
   }
@@ -146,9 +150,12 @@ if (!connectionString) {
     (globalThis as { prisma?: unknown }).prisma = role.client;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL = "silent";
-    const [{ createApp }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
-      import("../src/app.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/services/core-saas.service.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
+    process.env.JWT_SECRET ||= "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN ||= "15m";
+    const [{ createApp }, { signAccessToken }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/auth/index.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/services/core-saas.service.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
     ]);
+    signToken = signAccessToken as never;
     server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -182,18 +189,22 @@ if (!connectionString) {
     await assertNoGrant(receivedRoutes, fixture.receivedA);
   });
 
-  test("T-F06-DB/own: o ator do pátio A usa as rotas de A; ORGANIZATION alcança B", async () => {
-    for (const [routes, child] of [[documentRoutes, fixture.documentA], [receivedRoutes, fixture.receivedA]] as const) {
-      for (const route of routes) {
-        const own = await request(fixture.userA, route.method, route.path(fixture.a, child), route.body);
-        const expected = route.method === "GET" || route.name === "anular" ? 200 : 201;
-        assert.equal(own.status, expected, `${route.name}: ${JSON.stringify(own.body)}`);
+  // Rota por rota: as mesmas chaves abrem A para o ator de A, e o ator ORGANIZATION usa em B exatamente as chamadas que
+  // o ator de A teve recusadas. O 404 dos testes acima vem, então, do recorte, e não de permissão nem de dado ausente.
+  test("T-F06-DB/own: o ator do pátio A usa as rotas de A; ORGANIZATION usa as mesmas rotas em B", async () => {
+    const logs = async () => (await q<{ n: number }>("SELECT count(*)::int AS n FROM party_data_access_logs WHERE tenant_id=$1::uuid AND purpose='impound_document'", fixture.tenant))[0]!.n;
+    assert.equal(await logs(), 0, "nenhuma recusa registrou acesso a dado pessoal");
+    const cases = [[fixture.userA, fixture.a, fixture.documentA, fixture.receivedA], [fixture.userOrg, fixture.b, fixture.documentB, fixture.receivedB]] as const;
+    for (const [user, processId, documentId, receivedId] of cases) {
+      for (const [routes, child] of [[documentRoutes, documentId], [receivedRoutes, receivedId]] as const) {
+        for (const route of routes) {
+          const own = await request(user, route.method, route.path(processId, child), route.body);
+          const expected = route.method === "GET" || route.name === "anular" ? 200 : 201;
+          assert.equal(own.status, expected, `${route.name}: ${JSON.stringify(own.body)}`);
+        }
       }
     }
-    const [logs] = await q<{ n: number }>("SELECT count(*)::int AS n FROM party_data_access_logs WHERE tenant_id=$1::uuid AND purpose='impound_document'", fixture.tenant);
-    assert.equal(logs!.n, 1, "a emissão em A registra o acesso a dado pessoal; as recusas não registraram nenhum");
-    assert.equal((await request(fixture.userOrg, "GET", `/impound-processes/${fixture.b}/documents`)).status, 200);
-    assert.equal((await request(fixture.userOrg, "GET", `/impound-processes/${fixture.b}/received-documents`)).status, 200);
+    assert.equal(await logs(), 2, "cada emissão aceita (A e B) registrou um acesso");
   });
 
   test("T-F06-NO-READER-DB: serviços Prisma sem leitor respondem 503 sem escrita, mesmo para ORGANIZATION", async () => {
