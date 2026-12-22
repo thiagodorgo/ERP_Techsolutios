@@ -75,8 +75,11 @@ const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--spac
 const filterLabelStyle = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" } as const;
 const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
 const mutedStyle = { color: "var(--text-secondary)" } as const;
-const gridStyle = { display: "grid", gridTemplateColumns: "minmax(0, 1.6fr) minmax(0, 1fr)", gap: 16, alignItems: "start" } as const;
-const singleGridStyle = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, alignItems: "start" } as const;
+// Lista + gráfico lado a lado; em tela estreita o gráfico desce para baixo (a lista nunca passa de ~620 px de largura mínima,
+// então "CNPJ" e "Situação" não são cortados a 924 px).
+const gridStyle = { display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" } as const;
+const listPaneStyle = { flex: "3 1 620px", minWidth: 0 } as const;
+const sidePaneStyle = { flex: "1 1 260px", minWidth: 0 } as const;
 const sectionTitleStyle = { marginBottom: 6 } as const;
 
 export function FiliaisPage() {
@@ -180,7 +183,7 @@ export function FiliaisPage() {
     {
       key: "name",
       header: "Filial",
-      width: "30%",
+      width: "26%",
       sortable: true,
       sortValue: (branch) => branch.tradeName ?? branch.name,
       render: (branch) => <strong>{branch.tradeName || branch.name}</strong>,
@@ -198,7 +201,7 @@ export function FiliaisPage() {
       // t3-01 — coluna CNPJ na lista; sem CNPJ aparece em vermelho.
       key: "cnpj",
       header: "CNPJ",
-      width: "22%",
+      width: "21%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.cnpj ?? "",
@@ -207,7 +210,7 @@ export function FiliaisPage() {
     {
       key: "city",
       header: "Cidade",
-      width: "19%",
+      width: "18%",
       sortable: true,
       sortValue: (branch) => [branch.city ?? "", branch.state ?? ""].join(" "),
       render: (branch) =>
@@ -216,7 +219,7 @@ export function FiliaisPage() {
     {
       key: "status",
       header: "Situação",
-      width: "12%",
+      width: "18%",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
       render: (branch) => <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>,
@@ -488,7 +491,8 @@ export function FiliaisPage() {
       </div>
       ) : null}
 
-      <div style={kindView === "FILIAL" ? gridStyle : singleGridStyle}>
+      <div style={gridStyle}>
+        <div style={listPaneStyle}>
         <Card
           title={getBranchKindLabel(kindView, true)}
           action={
@@ -575,9 +579,13 @@ export function FiliaisPage() {
                 onRowClick={(branch) => setExpandedKey((current) => (current === branch.id ? null : branch.id))}
                 expandedKey={expandedKey}
                 renderDetail={renderDetail}
-                cellTitle={(branch, key) =>
-                  key === "name" ? `${branch.tradeName || branch.name} — ${branch.name}` : undefined
-                }
+                cellTitle={(branch, key) => {
+                  if (key === "name") return branch.kind === "FILIAL" ? `${branch.tradeName || branch.name} — ${branch.name}` : branch.name;
+                  if (key === "parent") return parentName(branch);
+                  if (key === "cnpj") return formatCnpj(branch.cnpj) ?? undefined;
+                  if (key === "city") return [branch.city, branch.state].filter(Boolean).join(" · ") || undefined;
+                  return undefined;
+                }}
               />
               <DenseListPagination
                 page={dense.page}
@@ -593,8 +601,10 @@ export function FiliaisPage() {
             </>
           ) : null}
         </Card>
+        </div>
 
         {kindView === "FILIAL" ? (
+        <div style={sidePaneStyle}>
         <Card title="Filiais por estado">
           {ufData.length === 0 ? (
             <p style={mutedStyle}>Nenhuma filial com UF cadastrada.</p>
@@ -618,6 +628,7 @@ export function FiliaisPage() {
             </>
           )}
         </Card>
+        </div>
         ) : null}
       </div>
 

@@ -301,7 +301,7 @@ export function BranchFormModal({
             </div>
           ) : null}
           <div style={fullWidth}>
-            <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Ex.: São Paulo — Zona Sul" />
+            <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper={isSector ? "Ex.: Guincho" : "Ex.: São Paulo — Zona Sul"} />
           </div>
           <div style={fullWidth}>
             <Field
@@ -314,7 +314,13 @@ export function BranchFormModal({
               maxLength={40}
               autoComplete="off"
               disabled={isEdit}
-              helper={isEdit ? "Fixo após a criação — o código identifica a filial na organização." : "Identificador único da filial. Ex.: SP-01"}
+              helper={
+                isEdit
+                  ? `Fixo após a criação — o código identifica ${isSector ? "o setor" : "a filial"} na organização.`
+                  : isSector
+                    ? "Identificador único do setor. Ex.: GUI-01"
+                    : "Identificador único da filial. Ex.: SP-01"
+              }
             />
           </div>
 
