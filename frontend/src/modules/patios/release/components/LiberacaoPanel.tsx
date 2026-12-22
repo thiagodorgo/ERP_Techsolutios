@@ -7,6 +7,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
+import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { deriveReleaseGate, resolveReleaseStage } from "../release.adapter";
@@ -185,9 +186,21 @@ export function LiberacaoPanel({
   const handleEffectRepair = () => void run(() => startForRepair(context, process.id));
   const handleReturnRepair = () => void run(() => returnFromRepair(context, process.id));
 
+  // B-LEG-M03-CONFERENCIA-PERIODO (F3) — veículo do sistema antigo sem conferência: o motivo do bloqueio e o botão. Não
+  // depende da leitura da liberação: quem confere pode não ter acesso ao resto do painel.
+  const legacyNotice = (
+    <ConferenciaPeriodoAviso
+      processId={process.id}
+      vehicleLabel={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
+      enteredAt={process.enteredAt}
+      onDone={onDone}
+    />
+  );
+
   if (denied) {
     return (
       <Card title="Liberação">
+        {legacyNotice}
         <EmptyState title="Sem acesso à liberação" detail="Você não tem permissão para consultar a liberação deste processo de custódia." />
       </Card>
     );
@@ -224,6 +237,8 @@ export function LiberacaoPanel({
             {actionError}
           </Alert>
         ) : null}
+
+        {stage !== "completed" && stage !== "unavailable" ? legacyNotice : null}
 
         {release ? (
           <div style={chipRow}>
