@@ -363,6 +363,7 @@ function emptyM01Projection() {
     branchMap: new Map(),
     profileByYardMap: new Map(),
     originAuthorityMap: new Map(),
+    excludedSignals: new Map(),
   };
 }
 
@@ -416,11 +417,14 @@ class MemoryRepository implements LegacyImportRepository {
   async projectM01Processes(_tenantId: string, input: ProjectLegacyM01ProcessesInput) {
     this.projectionOrder.push("m01");
     this.m01CutoverDate = input.cutoverDate;
-    return { total: 0, projected: 0, held: 0, pendingByReason: {} };
+    return {
+      total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0,
+      pendingByReason: {}, excludedByReason: {}, noticesByReason: {},
+    };
   }
   async projectM02Inspections() {
     this.projectionOrder.push("m02");
-    return { total: 0, projected: 0, held: 0 };
+    return { total: 0, projected: 0, held: 0, excluded: 0 };
   }
   async findBatch(): Promise<LegacyImportBatch | null> { return this.batch ?? null; }
   async resumeBatch(_tenantId: string, _batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch> {

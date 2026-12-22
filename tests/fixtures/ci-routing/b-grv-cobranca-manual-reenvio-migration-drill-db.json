@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-cobranca-manual-reenvio-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migracao da chave da cobranca manual em bases proprias; exige PostgreSQL e prisma migrate deploy."
+}

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pátio Sul ERP · Reboques — autorização de transporte (maquete F4, uma aparência)</title>
+<style>
+/* Tokens do repositório (frontend/src/styles/tokens/tokens.css). Nada de cor nova. */
+:root{
+  --color-core-primary:#12385c;--color-core-accent:#0f8fbf;
+  --color-neutral-0:#fff;--color-neutral-25:#f7f9fb;--color-neutral-50:#eef3f7;--color-neutral-100:#dde6ee;--color-neutral-300:#9fb0bf;--color-neutral-500:#607183;
+  --color-status-success:#1f8a5b;--color-status-warning:#a96b00;--color-status-danger:#DC2626;--color-status-info:#206bc4;
+  --surface-page:#e8edf2;--surface-panel:#fff;--surface-panel-muted:#f8fafc;--border-subtle:#d8e1ea;
+  --text-primary:#17212c;--text-secondary:#526273;--text-muted:#718196;
+  --ps-ok:#1f8a5b;--ps-ok-fundo:#e5f4ec;--ps-aviso:#a96b00;--ps-aviso-fundo:#fbf1de;--ps-perigo:#c0392b;--ps-perigo-fundo:#fbe9e6;--ps-info-fundo:#e6effa;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font-sans);background:#090e17;color:var(--text-primary);padding:16px 0 80px;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+.canvas{max-width:1440px;margin:0 auto;border-radius:12px;overflow:hidden;background:#f1f5f9;box-shadow:0 20px 50px -15px rgba(0,0,0,.6)}
+.shell{display:flex;min-height:900px}
+.side{width:236px;flex-shrink:0;background:#0D1B2A;padding:14px 10px;color:#9FB4CC}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 14px;border-bottom:1px solid rgba(255,255,255,.07);margin-bottom:8px}
+.brand i{width:34px;height:34px;border-radius:10px;border:1px solid #33475B;display:grid;place-items:center;color:#fff;font:800 14px var(--font-sans);font-style:normal}
+.brand b{color:#fff;font-size:14px;display:block}.brand small{font-size:10px;letter-spacing:.12em;color:#5E8C86;font-weight:700}
+.grp{font-size:10px;font-weight:700;letter-spacing:.1em;color:#41607A;padding:12px 10px 6px;text-transform:uppercase}
+.item{display:block;padding:8px 11px;border-radius:9px;font-size:13px;font-weight:600;margin-bottom:2px}
+.item.on{background:#2563EB;color:#fff;font-weight:700}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:60px;background:#fff;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;padding:0 24px}
+.top b{font-size:17px;font-weight:800}.top span{font-size:12.5px;font-weight:700;color:#334155;border:1px solid #e2e8f0;border-radius:10px;padding:7px 12px}
+.content{padding:24px;display:flex;flex-direction:column;gap:16px}
+/* cabeçalho de página (pat-page-header) */
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid #e2e8f0}
+.ph small{display:block;font-size:11px;font-weight:800;letter-spacing:.09em;color:#2563eb;text-transform:uppercase;margin-bottom:6px}
+.ph h1{font-size:22px;font-weight:800}.ph p{font-size:13px;color:var(--text-secondary);margin-top:4px}
+.ph .acts{display:flex;gap:10px;align-items:center}
+.search{width:240px;padding:8px 12px;background:#fff;border:1px solid var(--border-subtle);border-radius:10px;font-size:12.5px;color:var(--text-muted)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border-subtle);background:#fff;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:700;min-height:36px}
+.btn.pri{background:#2563eb;border-color:#2563eb;color:#fff}.btn.sec{background:var(--surface-panel-muted)}
+.btn:focus-visible,.kpi:focus-visible,.row:focus-visible,.col:focus-visible{outline:2px solid var(--color-status-info);outline-offset:2px}
+/* blocos clicáveis (KpiStatCard) */
+.lbl{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--text-muted);text-transform:uppercase;margin-bottom:-6px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi{display:flex;gap:12px;align-items:center;text-align:left;background:#fff;border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px;min-height:64px}
+.kpi:hover{border-color:var(--border-strong,#9fb0bf);background:var(--surface-panel-muted)}
+.kpi[aria-pressed=true]{border-color:#2563eb;box-shadow:0 0 0 1px #2563eb inset}
+.kpi .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex-shrink:0}
+.kpi .ic svg{width:18px;height:18px}
+.kpi b{font-size:22px;font-weight:800;display:block;line-height:1.1}.kpi span{font-size:12px;font-weight:700;display:block}.kpi small{font-size:11px;color:var(--text-muted)}
+/* cartões */
+.card{background:#fff;border:1px solid var(--border-subtle);border-radius:12px}
+.card>h2{font-size:14px;font-weight:800;padding:12px 16px;border-bottom:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center}
+.card>h2 span{font-size:12px;font-weight:600;color:var(--text-secondary)}
+.chartbox{padding:12px 16px 14px}
+.chartbox p{font-size:12px;color:var(--text-secondary);margin-bottom:6px}
+.cols{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;height:132px}
+.col{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;background:transparent;border:1px solid transparent;border-radius:8px;padding:4px}
+.col:hover{background:var(--surface-panel-muted)}
+.col[aria-pressed=true]{border-color:#2563eb;background:var(--ps-info-fundo)}
+.col .v{font-size:13px;font-weight:800}.col .bar{width:62%;max-width:44px;border-radius:5px 5px 0 0;background:var(--color-status-warning);min-height:3px}
+.col.far .bar{background:var(--color-status-success)}
+.col .d{font-size:11px;color:var(--text-secondary);font-weight:600}
+.legend{display:flex;gap:14px;font-size:11px;color:var(--text-secondary);margin-top:6px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+/* filtro e lista */
+.filter{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border-subtle);background:var(--ps-info-fundo);font-size:12.5px}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:3px 10px;font-size:11.5px;font-weight:700;border:1px solid transparent;white-space:nowrap}
+.chip.ok{background:var(--ps-ok-fundo);color:var(--ps-ok)}.chip.av{background:var(--ps-aviso-fundo);color:var(--ps-aviso)}.chip.er{background:var(--ps-perigo-fundo);color:var(--ps-perigo)}.chip.df{background:var(--color-neutral-50);color:var(--text-secondary)}
+.chip.flt{background:#fff;border-color:#2563eb;color:#1e40af;cursor:pointer}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{text-align:left;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted);padding:9px 16px;background:var(--surface-panel-muted);border-bottom:1px solid var(--border-subtle)}
+td{padding:0 16px;height:44px;font-size:13px;border-bottom:1px solid var(--color-neutral-50);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{cursor:pointer}.row:hover td{background:var(--surface-panel-muted)}.row.open td{background:var(--ps-info-fundo)}
+.detail td{height:auto;padding:14px 16px 16px;background:var(--surface-panel-muted);white-space:normal}
+.dg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 20px}
+.dg span{display:block;font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}.dg b{font-size:13px;font-weight:600}
+.da{display:flex;gap:10px;margin-top:14px;align-items:center}.da em{font-size:12px;color:var(--text-secondary);font-style:normal}
+.pager{display:flex;justify-content:space-between;padding:10px 16px;font-size:12px;color:var(--text-secondary)}
+/* estados */
+.state{padding:34px 16px;text-align:center}.state b{display:block;font-size:14px;margin-bottom:4px}.state p{font-size:12.5px;color:var(--text-secondary)}
+.skel{height:12px;border-radius:6px;background:var(--color-neutral-100);margin:16px}
+.stale{display:flex;justify-content:space-between;align-items:center;background:var(--ps-aviso-fundo);color:var(--ps-aviso);border:1px solid #ecd9ad;border-radius:10px;padding:8px 14px;font-size:12.5px;font-weight:700}
+/* pop-up em paisagem (D-POPUP-PAISAGEM) */
+.ov{position:absolute;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:5}
+.ov.on{display:flex}
+.modal{background:#fff;border-radius:14px;width:880px;max-width:94%;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.modal h3{font-size:16px;padding:14px 20px;border-bottom:1px solid var(--border-subtle)}
+.mb{display:grid;grid-template-columns:1fr 1.3fr;gap:20px;padding:18px 20px}
+.mb label{display:block;font-size:12px;font-weight:700;margin-bottom:6px}.mb input[type=date]{width:100%;padding:9px 10px;border:1px solid var(--border-subtle);border-radius:9px;font:inherit}
+.mb p{font-size:12px;color:var(--text-secondary);margin-top:8px}
+.pick{border:1px solid var(--border-subtle);border-radius:10px;max-height:200px;overflow:auto}
+.pick div{display:flex;gap:10px;align-items:center;padding:8px 12px;font-size:13px;border-bottom:1px solid var(--color-neutral-50);min-height:40px}
+.mf{display:flex;justify-content:flex-end;gap:10px;padding:12px 20px;border-top:1px solid var(--border-subtle)}
+/* camada de revisão — nota para o dono, NÃO faz parte da tela */
+.rev{max-width:1440px;margin:18px auto 0;color:#cbd5e1;font-size:13px;line-height:1.5;padding:0 8px}
+.rev h2{font-size:15px;color:#fff;margin:14px 0 6px}.rev table{background:#111a2b;color:#cbd5e1}.rev th{background:#16213a;color:#94a3b8;border-color:#243049}.rev td{height:auto;padding:7px 12px;white-space:normal;border-color:#1c2740;font-size:12.5px}
+.states{display:flex;gap:8px;flex-wrap:wrap;margin:0 auto 12px;max-width:1440px;padding:0 8px}
+.states button{background:#16213a;color:#cbd5e1;border:1px solid #243049;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600}
+.states button:hover{background:#1e2c4a}
+@media (max-width:1100px){.shell{min-height:0}.side{width:74px}.side .item,.brand b,.brand small,.grp{display:none}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.dg{grid-template-columns:repeat(2,minmax(0,1fr))}.search{width:150px}}
+@media (max-width:700px){.mb{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav class="states" aria-label="Estados da maquete (nota para o dono, fora da tela)">
+  <button onclick="setS({})">Padrão</button>
+  <button onclick="setS({f:'expiring'})">Vencendo</button>
+  <button onclick="setS({f:'none'})">Sem autorização</button>
+  <button onclick="setS({day:'2026-12-23'})">Dia 23 no gráfico</button>
+  <button onclick="setS({open:'4'})">Linha aberta</button>
+  <button onclick="setS({open:'12'})">Linha aberta · sem autorização</button>
+  <button onclick="setS({f:'none',modal:1})">Pop-up em lote</button>
+  <button onclick="setS({cut:1})">Lista cortada (gráfico some)</button>
+  <button onclick="setS({st:'loading'})">Carregando</button>
+  <button onclick="setS({st:'error'})">Erro</button>
+  <button onclick="setS({st:'stale'})">Dados desatualizados</button>
+  <button onclick="setS({st:'forbidden'})">Sem acesso</button>
+  <button onclick="setS({f:'expired',q:'zzz'})">Vazio no filtro</button>
+</nav>
+<div class="canvas" style="position:relative">
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><i>PS</i><div><b>Pátio Sul</b><small>ERP</small></div></div>
+    <div class="grp">Principal</div><span class="item">Dashboard</span><span class="item">Ordens de Serviço</span>
+    <div class="grp">Cadastros</div><span class="item">Fornecedores</span><span class="item on">Reboques</span><span class="item">Pátios</span><span class="item">Pessoas</span>
+    <div class="grp">Financeiro</div><span class="item">Cobranças</span>
+  </aside>
+  <div class="main">
+    <div class="top"><b>Reboques</b><span>Pátio Sul · Unidade Sul</span></div>
+    <section class="content" id="app"></section>
+  </div>
+</div>
+<div class="ov" id="ov" role="dialog" aria-modal="true" aria-label="Informar validade">
+  <div class="modal">
+    <h3>Informar validade</h3>
+    <div class="mb">
+      <div><label for="bd">Autorizado até</label><input id="bd" type="date" value="2027-01-31"><p>Vale para todos os reboques marcados. Sem data, o reboque não pode retirar veículo.</p></div>
+      <div><label>Reboques sem autorização</label><div class="pick" id="pick"></div></div>
+    </div>
+    <div class="mf"><button class="btn" onclick="setS({f:'none'})">Cancelar</button><button class="btn pri" onclick="setS({f:'none'})">Salvar validade</button></div>
+  </div>
+</div>
+</div>
+
+<div class="rev">
+  <h2>Camada de revisão — nota para o dono (não faz parte da tela)</h2>
+  <p>Maquete F4 do acréscimo na tela de Reboques, <b>uma aparência</b> (D-DONO-2112-TELAS-UMA-APARENCIA), no padrão do sistema: blocos clicáveis que filtram, gráfico que filtra, linha de uma altura que abre o detalhe embaixo. Dados fictícios; hoje = 22/12/2026. Use os botões acima para ver cada estado.</p>
+  <h2>O que já tem dado e o que falta</h2>
+  <table><tr><th>Peça da tela</th><th>De onde vem</th><th>Situação</th></tr>
+  <tr><td>Situação da validade (Vigente · Vencendo · Vencida · Sem autorização), data, filtro e “Renovar por 7 dias”</td><td>Servidor da F3a, já no trem (<code>authorizationStatus</code>, filtro <code>authorization</code>, <code>renewAuthorization</code>)</td><td>Pronto</td></tr>
+  <tr><td>Número dos 4 blocos de validade</td><td><code>total</code> da consulta por situação (só ativos), não a contagem da página</td><td>Pronto</td></tr>
+  <tr><td>Gráfico “Vencimentos nos próximos 7 dias”</td><td>Contagem dos ativos carregados; some quando o servidor tem mais reboques do que a tela carregou</td><td>Pronto</td></tr>
+  <tr><td>Proprietário (transportador) no detalhe</td><td>F3b (vínculo no servidor) e F5b (tela)</td><td>Falta — não entra na F5a</td></tr>
+  <tr><td>Pop-up “Informar validade” em lote</td><td>Rota de lote do plano da transição (R2 e R3)</td><td>Falta — só desenhado aqui; não entra na F5a</td></tr></table>
+  <h2>Decisão e porquê</h2>
+  <p>Uma aparência só, porque o dono decidiu que a tela de Reboques sai assim (D-DONO-2112-TELAS-UMA-APARENCIA) e o padrão do sistema manda blocos clicáveis e linha que abre o detalhe (D-PADRAO-BLOCOS-CLICAVEIS). Sem componente novo: blocos, selo, tabela densa e <code>ColumnBars</code> já existem na biblioteca.</p>
+</div>
+
+<script>
+var TODAY='2026-12-22';
+var DATA=[
+ ['1','QWE-1A23','Plataforma hidráulica','Auto Socorro Ipê','2026-12-22',1,'Transportadora Litoral'],
+ ['2','RTY-2B34','Rampa','Guinchos Horizonte','2026-12-23',1,'Transportadora Litoral'],
+ ['3','UIO-3C45','Lança','Guinchos Horizonte','2026-12-23',1,'Transportadora Litoral'],
+ ['4','ASD-4D56','Munk','Transportes Serra Azul','2026-12-24',1,'Serra Azul Transportes'],
+ ['5','FGH-5E67','Plataforma caminhão','Auto Socorro Ipê','2026-12-26',1,'Transportadora Litoral'],
+ ['6','JKL-6F78','Asa delta','Rápido Vale','2026-12-27',1,'Rápido Vale Logística'],
+ ['7','ZXC-7G89','Rampa','Rápido Vale','2026-12-28',1,'Rápido Vale Logística'],
+ ['8','VBN-8H90','Plataforma hidráulica','Transportes Serra Azul','2027-03-15',1,'Serra Azul Transportes'],
+ ['9','MNB-9J01','Lança caminhão','Guinchos Horizonte','2027-06-30',1,'Transportadora Litoral'],
+ ['10','POI-0K12','Carro/motos (SOS)','Auto Socorro Ipê','2026-12-18',1,'Transportadora Litoral'],
+ ['11','LKJ-1L23','Munk','',  '2026-12-05',1,''],
+ ['12','HGF-2M34','Rampa','Rápido Vale','',1,'Rápido Vale Logística'],
+ ['13','DSA-3N45','Plataforma hidráulica','Guinchos Horizonte','',1,''],
+ ['14','QAZ-4P56','Lança','Transportes Serra Azul','2026-12-25',0,'Serra Azul Transportes'],
+ ['15','WSX-5Q67','Rampa','','',0,'']
+].map(function(r){return{id:r[0],plate:r[1],kind:r[2],sup:r[3],until:r[4],active:!!r[5],owner:r[6]}});
+function dayDiff(a,b){return Math.round((Date.parse(a+'T12:00:00Z')-Date.parse(b+'T12:00:00Z'))/864e5)}
+function status(r){if(!r.until)return 'none';var d=dayDiff(r.until,TODAY);return d<0?'expired':d<=2?'expiring':'valid'}
+var LAB={valid:['Vigente','ok'],expiring:['Vencendo','av'],expired:['Vencida','er'],none:['Sem autorização','er']};
+function fmt(d){return d?d.split('-').reverse().join('/'):'—'}
+var S={};function setS(n){S=n;render()}
+var IC={all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+ ok:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+ pause:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>',
+ bld:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5l8-2v18M12 9h8v12M7 9h2M7 13h2M7 17h2"/></svg>',
+ clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+ x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>'};
+function kpi(key,ic,bg,fg,val,label,hint){var on=(S.f||'all')===key&&!S.day;return '<button class="kpi" aria-pressed="'+on+'" onclick="setS({f:\''+(on&&key!=='all'?'':key)+'\'})"><span class="ic" style="background:'+bg+';color:'+fg+'">'+IC[ic]+'</span><span><b>'+val+'</b><span>'+label+'</span><small>'+hint+'</small></span></button>'}
+function render(){
+  var act=DATA.filter(function(r){return r.active});
+  var cnt={all:DATA.length,active:act.length,inactive:DATA.length-act.length,nosup:DATA.filter(function(r){return!r.sup}).length};
+  var by={valid:0,expiring:0,expired:0,none:0};act.forEach(function(r){by[status(r)]++});
+  var f=S.f||'all',q=(S.q||'').toLowerCase();
+  var rows=DATA.filter(function(r){
+    if(S.day){return r.active&&r.until===S.day}
+    if(f==='active')return r.active;if(f==='inactive')return!r.active;if(f==='nosup')return!r.sup;
+    if(['valid','expiring','expired','none'].indexOf(f)>-1)return r.active&&status(r)===f;return true;
+  }).filter(function(r){return!q||(r.plate+r.kind+r.sup).toLowerCase().indexOf(q)>-1});
+  var h='';
+  var forb=S.st==='forbidden';
+  h+='<header class="ph"><div><small>Cadastros</small><h1>Reboques</h1><p>Frota de guinchos e reboques dos fornecedores.</p></div><div class="acts"><div class="search">Buscar reboques…</div>'+(forb?'':'<button class="btn pri">+ Novo reboque</button>')+'</div></header>';
+  if(forb){h+='<div class="card"><div class="state"><b>Acesso não permitido</b><p>Seu perfil não pode consultar reboques. Peça ao administrador da organização.</p></div></div>';document.getElementById('app').innerHTML=h;document.getElementById('ov').className='ov';return}
+  if(S.st==='stale')h+='<div class="stale"><span>Dados desatualizados — última atualização às 09:41.</span><button class="btn">Tentar novamente</button></div>';
+  var bad=S.st==='error'||S.st==='loading';var V=function(n){return S.st==='error'?'—':n};
+  h+='<div class="lbl">Cadastro</div><div class="kpis" '+(S.st==='loading'?'aria-busy="true"':'')+'>'+
+    kpi('all','all','var(--surface-panel-muted)','var(--color-status-info)',V(cnt.all),'Todos','reboques cadastrados')+
+    kpi('active','ok','var(--ps-ok-fundo)','var(--ps-ok)',V(cnt.active),'Ativos','aptos para operação')+
+    kpi('inactive','pause','var(--ps-aviso-fundo)','var(--ps-aviso)',V(cnt.inactive),'Inativos','fora de operação')+
+    kpi('nosup','bld','var(--surface-panel-muted)','var(--color-status-info)',V(cnt.nosup),'Sem fornecedor','cadastro incompleto')+'</div>';
+  h+='<div class="lbl">Autorização de transporte · só reboques ativos</div><div class="kpis">'+
+    kpi('valid','ok','var(--ps-ok-fundo)','var(--ps-ok)',V(by.valid),'Vigente','autorizado além de 2 dias')+
+    kpi('expiring','clock','var(--ps-aviso-fundo)','var(--ps-aviso)',V(by.expiring),'Vencendo','vence em até 2 dias')+
+    kpi('expired','x','var(--ps-perigo-fundo)','var(--ps-perigo)',V(by.expired),'Vencida','não pode retirar veículo')+
+    kpi('none','x','var(--ps-perigo-fundo)','var(--ps-perigo)',V(by.none),'Sem autorização','informe a data para liberar')+'</div>';
+  if(!S.cut&&!bad){
+    var days=[];for(var i=0;i<7;i++){var d=new Date(Date.parse(TODAY+'T12:00:00Z')+i*864e5).toISOString().slice(0,10);days.push(d)}
+    var cs=days.map(function(d){return act.filter(function(r){return r.until===d}).length}),mx=Math.max(1,Math.max.apply(null,cs));
+    var wd=['dom','seg','ter','qua','qui','sex','sáb'];
+    h+='<div class="card"><h2>Vencimentos nos próximos 7 dias <span>só reboques ativos · clique no dia para filtrar a lista</span></h2><div class="chartbox"><div class="cols" role="group" aria-label="Vencimentos nos próximos 7 dias">'+
+     days.map(function(d,i){var dd=new Date(d+'T12:00:00Z');var lab=(i===0?'hoje':wd[dd.getUTCDay()])+' '+fmt(d).slice(0,5);var far=i>2;
+       return '<button class="col'+(far?' far':'')+'" aria-pressed="'+(S.day===d)+'" aria-label="'+lab+': '+cs[i]+' reboque(s) vencem" onclick="setS({day:\''+(S.day===d?'':d)+'\'})"><span class="v">'+cs[i]+'</span><span class="bar" style="height:'+Math.max(3,cs[i]/mx*70)+'px"></span><span class="d">'+lab+'</span></button>'}).join('')+
+     '</div><div class="legend"><span><i style="background:var(--color-status-warning)"></i>Vencendo (até 2 dias)</span><span><i style="background:var(--color-status-success)"></i>Vigente</span></div></div></div>';
+  }
+  h+='<div class="card"><h2>Reboques cadastrados <span>'+rows.length+' registro(s)</span></h2>';
+  var label=S.day?'vencem em '+fmt(S.day):({valid:'Vigente',expiring:'Vencendo',expired:'Vencida',none:'Sem autorização',active:'Ativos',inactive:'Inativos',nosup:'Sem fornecedor'})[f];
+  if(label)h+='<div class="filter"><span>Filtro:</span><button class="chip flt" onclick="setS({})">'+label+' ✕</button>'+(f==='none'?'<span style="flex:1"></span><button class="btn sec" onclick="setS({f:\'none\',modal:1})">Informar validade em lote</button>':'')+'</div>';
+  if(S.st==='loading')h+='<div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div><span style="position:absolute;left:-9999px">Carregando</span>';
+  else if(S.st==='error')h+='<div class="state"><b>Não foi possível carregar os reboques</b><p>Verifique a conexão e tente de novo.</p><p style="margin-top:10px"><button class="btn">Tentar novamente</button></p></div>';
+  else if(!rows.length)h+='<div class="state"><b>Nenhum reboque neste filtro</b><p>Ajuste a busca ou selecione outro resumo.</p></div>';
+  else{
+    h+='<table><colgroup><col style="width:13%"><col style="width:20%"><col style="width:12%"><col style="width:22%"><col style="width:16%"><col style="width:17%"></colgroup><thead><tr><th>Placa</th><th>Tipo</th><th>Situação</th><th>Fornecedor</th><th>Autorizado até</th><th>Autorização</th></tr></thead><tbody>';
+    rows.forEach(function(r){var st=status(r),on=S.open===r.id;
+      h+='<tr class="row'+(on?' open':'')+'" tabindex="0" aria-expanded="'+on+'" onclick="setS(Object.assign({},S,{open:\''+(on?'':r.id)+'\'}))" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.click()}"><td><b>'+r.plate+'</b></td><td title="'+r.kind+'">'+r.kind+'</td><td><span class="chip '+(r.active?'ok':'df')+'">'+(r.active?'Ativo':'Inativo')+'</span></td><td title="'+(r.sup||'')+'">'+(r.sup||'—')+'</td><td>'+(r.until?fmt(r.until):'—')+'</td><td>'+(r.active?'<span class="chip '+LAB[st][1]+'">'+LAB[st][0]+'</span>':'<span class="chip df">Inativo</span>')+'</td></tr>';
+      if(on){var canR=r.active&&st!=='none';
+        h+='<tr class="detail"><td colspan="6"><div class="dg"><div><span>Placa</span><b>'+r.plate+'</b></div><div><span>Tipo</span><b>'+r.kind+'</b></div><div><span>Situação</span><b>'+(r.active?'Ativo':'Inativo')+'</b></div><div><span>Fornecedor</span><b>'+(r.sup||'—')+'</b></div><div><span>Proprietário</span><b>'+(r.owner||'Não informado')+'</b></div><div><span>Autorizado até</span><b>'+(r.until?fmt(r.until):'Sem autorização')+'</b></div><div><span>Autorização</span><b>'+(r.active?LAB[st][0]:'Reboque inativo')+'</b></div><div><span>Criado em</span><b>03/09/2026</b></div></div><div class="da"><button class="btn sec">Editar</button>'+(canR?'<button class="btn pri">Renovar por 7 dias</button>':'')+(r.active&&st==='none'?'<em>Sem data, o reboque não pode retirar veículo. Edite e informe a data em Autorizado até.</em>':'')+'</div></td></tr>'}
+    });
+    h+='</tbody></table><div class="pager"><span>1–'+rows.length+' de '+rows.length+'</span><span>20 por página</span></div>';
+  }
+  h+='</div>';
+  document.getElementById('app').innerHTML=h;
+  document.getElementById('pick').innerHTML=DATA.filter(function(r){return r.active&&status(r)==='none'}).map(function(r){return '<div><input type="checkbox" checked> <b>'+r.plate+'</b> <span style="color:var(--text-secondary)">'+r.kind+'</span></div>'}).join('');
+  document.getElementById('ov').className='ov'+(S.modal?' on':'');
+}
+render();
+</script>
+</body>
+</html>

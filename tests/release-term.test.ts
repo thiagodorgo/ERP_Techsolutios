@@ -330,8 +330,12 @@ test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura"
 });
 
 test("T-F2a-16: perfil legado precisa da tela de liberações", async () => {
-  for (const path of ["", "/patios/processos"]) {
-    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+  for (const path of ["", "/patios/processos", "/patios/liberacoes"]) {
+    // B-GRV-TELA-OPERACAO-PATIO: com a chave da tela a trava abre de qualquer página; sem ela, de nenhuma.
+    const withKey = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+    assert.notEqual(withKey.body.error?.reason, "screen_permission_required", path);
+    const semTela = ROLE_PERMISSIONS.legacy_release_operator.filter((p) => !p.startsWith("screen:patios.")).join(",");
+    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path, "x-permissions": semTela });
     assert.equal(got.status, 403);
     assert.equal(got.body.error.reason, "screen_permission_required");
   }

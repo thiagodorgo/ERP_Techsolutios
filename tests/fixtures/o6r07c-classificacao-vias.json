@@ -803,6 +803,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/release/legacy-billed-period/review": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release/term": {
   "classe": "LEITURA",
   "n": 1
@@ -839,7 +843,19 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/entry-charge-suggestion": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/entry-options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/exit-aggregates": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/legacy-billed-periods/queue": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2584,6 +2600,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/release/for-repair/start": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/release/legacy-billed-period": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-patio-conta-alheia-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-GRV-PATIO-CONTA-ALHEIA: a conta do pátio decide para onde vai o dinheiro do balcão; a prova exige PostgreSQL real, papel NOSUPERUSER NOBYPASSRLS e travas de linha."
+}

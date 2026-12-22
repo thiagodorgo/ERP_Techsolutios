@@ -8,7 +8,9 @@ import { FISCAL_RECIPIENT_ROLES, FiscalDocumentError, type FiscalDocumentRecipie
 
 type Raw = Record<string, unknown>;
 
-export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipientRole; clientActionId: string } {
+// B-NFSE-TELA F5 (G-1) — `reissue` é a intenção explícita de emitir OUTRA nota para um serviço cuja última nota foi
+// cancelada. Só o booleano `true` vale; ausente ou `false` é o pedido comum. Texto, número ou nulo: 400, nunca "quase sim".
+export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipientRole; clientActionId: string; reissue: boolean } {
   const raw = (body ?? {}) as Raw;
   const roleValue = raw.recipientRole ?? raw.recipient_role;
   if (typeof roleValue !== "string" || !(FISCAL_RECIPIENT_ROLES as readonly string[]).includes(roleValue)) {
@@ -18,8 +20,11 @@ export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipi
   if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
     throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "client_action_id_required", "client_action_id is required (8..128 chars).");
   }
+  if (raw.reissue !== undefined && typeof raw.reissue !== "boolean") {
+    throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "reissue_invalid", "reissue must be a boolean.");
+  }
   // O resto do body é IGNORADO de propósito: dinheiro nunca vem do pedido (plano §2).
-  return { recipientRole: roleValue as FiscalRecipientRole, clientActionId: clientActionId.trim() };
+  return { recipientRole: roleValue as FiscalRecipientRole, clientActionId: clientActionId.trim(), reissue: raw.reissue === true };
 }
 
 export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {

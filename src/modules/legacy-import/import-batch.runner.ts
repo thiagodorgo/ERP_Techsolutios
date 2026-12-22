@@ -22,6 +22,7 @@ import {
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
+import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -199,7 +200,7 @@ export class LegacyImportBatchRunner {
       if (m01Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m01Result.total - (previousM01?.total ?? 0)),
-          rowsWritten: counters.rowsWritten + BigInt(m01Result.projected - (previousM01?.projected ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(m01Accounted(m01Result) - (previousM01 ? m01Accounted(previousM01) : 0)),
           rowsHeld: counters.rowsHeld + BigInt(m01Result.held - (previousM01?.held ?? 0)),
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
@@ -212,7 +213,9 @@ export class LegacyImportBatchRunner {
       if (m02Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
-          rowsWritten: counters.rowsWritten + BigInt(m02Result.projected - (previousM02?.projected ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(
+            m02Result.projected + m02Result.excluded - (previousM02 ? previousM02.projected + previousM02.excluded : 0),
+          ),
           rowsHeld: counters.rowsHeld + BigInt(m02Result.held - (previousM02?.held ?? 0)),
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
@@ -242,7 +245,12 @@ export class LegacyImportBatchRunner {
       if (geographicResult) nextCheckpoint.geographic = geographicResult;
       else if (previousGeographic) nextCheckpoint.geographic = previousGeographic;
       if (m02Result) {
-        nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
+        nextCheckpoint.m02 = {
+          total: m02Result.total,
+          projected: m02Result.projected,
+          held: m02Result.held,
+          ...(m02Result.excluded > 0 ? { excluded: m02Result.excluded } : {}),
+        };
       }
       if (m10Result) {
         nextCheckpoint.m10 = m10Result.checkpoint;
@@ -366,6 +374,7 @@ export class LegacyImportBatchRunner {
     const missing = required.filter((key) => !modules.includes(key)).sort();
     if (missing.length > 0) throw new Error(`legacy_import_modules_missing:${missing.join(",")}`);
     if (!this.repository.projectM01Processes) throw new Error("legacy_m01_projection_target_missing");
+    assertM01ExcludedSignals(input.m01Projection.excludedSignals);
     return cutoverDate;
   }
 
@@ -518,7 +527,17 @@ function m02CheckpointOf(value: unknown): LegacyM02InspectionCounters | null {
   const m02 = (value as { m02?: unknown }).m02;
   if (typeof m02 !== "object" || m02 === null) return null;
   const state = m02 as Record<string, unknown>;
-  return { total: Number(state.total ?? 0), projected: Number(state.projected ?? 0), held: Number(state.held ?? 0) };
+  return {
+    total: Number(state.total ?? 0),
+    projected: Number(state.projected ?? 0),
+    held: Number(state.held ?? 0),
+    excluded: Number(state.excluded ?? 0),
+  };
+}
+
+/** Linhas do M01 com destino (processo, já carregado ou excluído no arquivo): o que não é espera. */
+function m01Accounted(counters: LegacyM01ProjectionCounters): number {
+  return counters.projected + counters.alreadyLoaded + counters.excluded;
 }
 
 function m01CheckpointOf(value: unknown): LegacyM01ProjectionCounters | null {
@@ -530,11 +549,16 @@ function m01CheckpointOf(value: unknown): LegacyM01ProjectionCounters | null {
     total: Number(state.total ?? 0),
     projected: Number(state.projected ?? 0),
     held: Number(state.held ?? 0),
-    pendingByReason:
-      typeof state.pendingByReason === "object" && state.pendingByReason !== null
-        ? (state.pendingByReason as Readonly<Record<string, number>>)
-        : {},
+    alreadyLoaded: Number(state.alreadyLoaded ?? 0),
+    excluded: Number(state.excluded ?? 0),
+    pendingByReason: reasonCounts(state.pendingByReason),
+    excludedByReason: reasonCounts(state.excludedByReason),
+    noticesByReason: reasonCounts(state.noticesByReason),
   };
+}
+
+function reasonCounts(value: unknown): Readonly<Record<string, number>> {
+  return typeof value === "object" && value !== null ? (value as Readonly<Record<string, number>>) : {};
 }
 
 export function requireLegacyM14CutoverDate(value: string | undefined): string {

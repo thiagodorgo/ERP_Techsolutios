@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-fecha-balcao-recibo-rbac",
+  "reason": "Liberação e Supervisor de pátio já quitam no balcão e já leem os encargos; passam a ler o recibo que emitem, na mesma lista da migração 20261223120000. O Operador de pátio não recebe a chave (decisão do dono P-F2c-2 = A, só o termo).",
+  "decisionRef": "D-DONO-1812-PERMISSOES-LEGADO",
+  "operations": [
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:financial_receipt_detail", "after": "impound_payments:read" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:financial_receipt_detail", "after": "impound:read_notifications" }
+  ]
+}

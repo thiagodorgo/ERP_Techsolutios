@@ -29,6 +29,10 @@ export interface FinancialEntryRepository {
   // do estorno. B-O6R-02: a rede de banco passou a existir — índice único PARCIAL
   // financial_entries_reversal_of_active_key (migração 20260869000000), backstop do FOR UPDATE do estorno.
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined>;
+  // B-GRV-ESTORNO-QUITACAO — este lançamento nasceu da quitação de um veículo no pátio? Obrigatória de propósito:
+  // opcional, a ausência dela viraria passagem livre no estorno. Vive aqui (e não numa porta nova) para valer fora e
+  // dentro da transação da exclusão sem abrir segunda conexão.
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean>;
   // B-O6R-02 F4 (Ω6R-DIN-002) — SELECT ... FOR UPDATE do lançamento ORIGINAL dentro da transação do
   // estorno: serializa estornos concorrentes do mesmo original (o 2º bloqueia aqui e o re-check de
   // reversão ativa, DENTRO da tx, o mata com 409 — inclusive concorrente). No InMemory é findById
@@ -209,6 +213,18 @@ export function chequeEntryImmutableError(): FinancialEntryError {
   );
 }
 
+// B-GRV-ESTORNO-QUITACAO — QUITAÇÃO DO PÁTIO NÃO SE DESFAZ PELO FINANCEIRO. Medido: o estorno era aceito, o caixa
+// devolvia o dinheiro, o título reabria e a custódia seguia quitada, com a saída do veículo liberada. Vale nas duas
+// rotas e para qualquer papel; a mensagem não aponta outra porta porque ainda não existe.
+export function yardSettlementEntryImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "yard_settlement_entry_immutable",
+    "An entry created by a yard settlement cannot be deleted or reversed from the financial module.",
+  );
+}
+
 // B-SAN3-12a (§4.6) — o estado de conciliação mudou entre a leitura do cliente e a gravação (CAS de 0 linhas).
 export function reconciliationStaleError(): FinancialEntryError {
   return new FinancialEntryError(
@@ -338,6 +354,13 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     return [...this.entries.values()].find(
       (entry) => entry.tenantId === tenantId && entry.reversalOf === originalEntryId && entry.deletedAt == null,
     );
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — importação na hora do uso (idioma de `cheque-link-reader.ts`): o módulo de cobrança
+  // importa o financeiro, e um import estático fecharia ciclo. É o MESMO depósito que a quitação grava.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const { getMemoryManualSettlementStoreForTests } = await import("../charging/charge.repository.js");
+    return getMemoryManualSettlementStoreForTests().hasEntry(tenantId, entryId);
   }
 
   // B-O6R-02 F4 — no InMemory a leitura travada é o próprio findById (mutex por tenant do runner de
@@ -515,6 +538,11 @@ export function toAggregateItem(bucket: string | null, count: number, inflow: nu
   const roundedIn = roundMoney(inflow);
   const roundedOut = roundMoney(outflow);
   return { bucket, count, inflow: roundedIn, outflow: roundedOut, net: roundMoney(roundedIn - roundedOut) };
+}
+
+/** B-GRV-FIN-DEADLOCK — o banco desfez a gravação por conflito em todas as tentativas (`runLedgerWrite`). */
+export function ledgerConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

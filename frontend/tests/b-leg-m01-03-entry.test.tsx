@@ -10,6 +10,9 @@ import { EditarProcessoModal } from "../src/modules/patios/processes/components/
 import { NovoProcessoModal } from "../src/modules/patios/processes/components/NovoProcessoModal";
 import type { ProcessDetail } from "../src/modules/patios/processes/processes.types";
 
+// O campo da entrada usa o fuso do computador: fixo em São Paulo, o resultado é o mesmo em qualquer máquina.
+process.env.TZ = "America/Sao_Paulo";
+
 const PROCESS: ProcessDetail = {
   id: "550e8400-e29b-41d4-a716-446655440000",
   vehiclePlate: "ABC1D23",
@@ -89,7 +92,7 @@ test("B-LEG-M01-03: correção parte do dossiê e pré-carrega os dados confirma
   assert.match(html, /value="Proprietário de teste"/);
   assert.match(html, /value="Praça da Sé"/);
   assert.match(html, /Entrada no pátio/);
-  assert.match(html, /value="2026-12-01"/);
+  assert.match(html, /value="2026-12-01T09:00"/);
   assert.match(html, /Motivo da correção da data/);
   assert.match(html, /Salvar correção/);
 });

@@ -137,7 +137,13 @@ test("sem permissão, a ação de upload não aparece e a invalidação não apa
   const hostSource = readFileSync(new URL("../src/modules/patios/release/components/LiberacaoPanel.tsx", import.meta.url), "utf8");
   assert.match(panelSource, /invalidateInspectionPhoto/);
   assert.doesNotMatch(panelSource, /deleteInspectionPhoto|removeInspectionPhoto/);
-  assert.ok(hostSource.indexOf("<FotosSaidaPanel") < hostSource.indexOf("<GateLiberacaoChecklist"), "fotos ficam fora e antes do gate de liberação");
+  // B-LEG-M01-06b — a lista de pré-condições subiu para o topo do painel (referência `liberacao-transporte.reference.html`).
+  // O que se prende é a regra: as fotos continuam no painel, FORA da lista, e não entram na conta da conclusão.
+  const gateSource = readFileSync(new URL("../src/modules/patios/release/components/GateLiberacaoChecklist.tsx", import.meta.url), "utf8");
+  const gateUse = hostSource.slice(hostSource.indexOf("<GateLiberacaoChecklist"));
+  assert.equal(hostSource.split("<FotosSaidaPanel").length - 1, 1, "fotos no painel, uma vez");
+  assert.doesNotMatch(gateSource, /foto/i, "a lista de pré-condições não conhece as fotos");
+  assert.doesNotMatch(gateUse.slice(0, gateUse.indexOf("/>")), /foto/i, "e não as recebe");
 });
 
 test("sem a permissão da tela, o painel não monta nem chama o GET das fotos", async () => {

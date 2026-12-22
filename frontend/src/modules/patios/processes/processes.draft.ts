@@ -2,10 +2,13 @@ import type { AddressValue } from "../../../components/patterns/AddressFields";
 import type { ProcessChargeItemInput } from "./processes.types";
 
 // B-LEG-M12-12b — rascunho da entrada manual guardado NESTE navegador (item t4-01 da Tela 4, aprovado pelo dono): se
-// a página cair, o que a pessoa digitou volta. Fica por organização; sai quando o processo é salvo ou quando a pessoa
-// cancela. Só texto do formulário (nada de token nem identificador de sessão).
+// a página cair, o que a pessoa digitou volta. Fica por organização E por pessoa: em computador dividido, ninguém herda os
+// dados nem a chave do outro. Sai quando o processo é salvo ou quando a pessoa cancela. Só texto do formulário e a chave do
+// envio (nada de token nem identificador de sessão).
 
 export type ProcessDraft = {
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio: a mesma depois de uma queda, nova depois de salvar ou cancelar.
+  readonly actionId: string;
   readonly step: number;
   readonly profileId: string;
   readonly originAuthority: string;
@@ -46,6 +49,7 @@ export type ProcessDraft = {
 export const EMPTY_ADDRESS: AddressValue = { postalCode: "", street: "", number: "", complement: "", neighborhood: "", city: "", state: "", ibge: "" };
 
 export const EMPTY_PROCESS_DRAFT: ProcessDraft = {
+  actionId: "",
   step: 0,
   profileId: "",
   originAuthority: "",
@@ -83,7 +87,12 @@ export const EMPTY_PROCESS_DRAFT: ProcessDraft = {
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function processDraftKey(tenantId: string | undefined): string {
+export function processDraftKey(tenantId: string | undefined, userId?: string): string {
+  return `${legacyProcessDraftKey(tenantId)}:${userId ?? "sem-pessoa"}`;
+}
+
+/** O rascunho antigo, só por organização: podia ser de outra pessoa. A tela o apaga ao abrir, sem ler. */
+export function legacyProcessDraftKey(tenantId: string | undefined): string {
   return `erp:patios:novo-processo:rascunho:${tenantId ?? "sem-organizacao"}`;
 }
 

@@ -11,6 +11,8 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 
+import { releaseConnectionWhenInterrupted } from "../evidence/serve-verified-file.js";
+
 export const PERMANENT_RETENTION = "permanent" as const;
 export const ARTIFACT_STORE_OPERATIONS = ["put", "head", "open", "assertPermanentRetention"] as const;
 
@@ -75,9 +77,10 @@ export class S3AuctionLotArtifactStore implements AuctionLotArtifactStore {
     return { bytes: result.ContentLength ?? 0 };
   }
   async open(input: AuctionLotArtifact): Promise<Readable> {
-    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.key(input) }));
+    const request = new AbortController();
+    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.key(input) }), { abortSignal: request.signal });
     if (!result.Body || !("pipe" in result.Body)) throw new Error("artifact_unavailable");
-    return result.Body as Readable;
+    return releaseConnectionWhenInterrupted(result.Body as Readable, request);
   }
   async assertPermanentRetention(input: { prefix: string }): Promise<void> {
     const result = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: this.bucket }));

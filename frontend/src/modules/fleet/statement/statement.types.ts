@@ -87,6 +87,8 @@ export type StatementAdjustmentDraft = {
 };
 
 export type StatementAdjustmentPayload = {
+  // Identificação do pedido: nasce com o formulário e se repete em todo reenvio dele. O servidor não grava duas vezes.
+  readonly clientActionId: string;
   readonly operatorProfileId: string;
   readonly direction: StatementDirection;
   readonly description: string;
@@ -108,6 +110,20 @@ export type ProfessionalStatementGroup = {
   readonly totalAmount: number;
   readonly installments: ProfessionalStatementEntry[];
   readonly createdAt: string;
+};
+
+// Resposta do ajuste. `group` null = resposta ilegível (não dá para afirmar que gravou). `replayed` = já estava gravado.
+export type StatementAdjustmentResult = {
+  readonly group: ProfessionalStatementGroup | null;
+  readonly replayed: boolean;
+};
+
+// O que o pop-up mostra depois de um envio que não terminou em ajuste novo. `reload` pede à página que releia o extrato.
+export type StatementAdjustmentNotice = {
+  readonly title: string;
+  readonly message: string;
+  readonly tone: "info" | "warning" | "danger";
+  readonly reload: boolean;
 };
 
 export type StatementAdjustmentField = "direction" | "description" | "amount" | "installmentTotal" | "firstDueDate";

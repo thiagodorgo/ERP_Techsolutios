@@ -48,12 +48,14 @@ const errorFactories = {
   reversalPairImmutable: () => new FinancialEntryError(422, "X", "reversal_pair_immutable", "x"),
   settlementEntryImmutable: () => new FinancialEntryError(422, "X", "settlement_entry_immutable", "x"),
   chequeEntryImmutable: () => new FinancialEntryError(422, "X", "cheque_entry_immutable", "x"),
+  yardSettlementEntryImmutable: () => new FinancialEntryError(422, "X", "yard_settlement_entry_immutable", "x"),
 };
 
 test("[C2/P5-v2] UNDO_OWNER_FIELDS DERIVA de FINANCIAL_ENTRY_FIELD_CLASS: reversalOf→reversal_pair, titleId→title_settlement, cheque_link vazio", () => {
   assert.deepEqual([...UNDO_OWNER_FIELDS.reversal_pair], ["reversalOf"]);
   assert.deepEqual([...UNDO_OWNER_FIELDS.title_settlement], ["titleId"]);
   assert.deepEqual([...UNDO_OWNER_FIELDS.cheque_link], []);
+  assert.deepEqual([...UNDO_OWNER_FIELDS.yard_settlement], []);
   // todo dono conhecido tem entrada (nunca undefined que o [owner] leria como buraco)
   for (const id of UNDO_OWNER_IDS) {
     assert.ok(Array.isArray(UNDO_OWNER_FIELDS[id]), `dono ${id} sem lista derivada`);
@@ -110,12 +112,14 @@ test("[C2/P5] buildUndoOwnerPolicies célula a célula: par/cheque recusam nas d
   assert.equal(table.title_settlement.reverse.kind, "allow");
   assert.equal(table.cheque_link.delete.kind, "refuse");
   assert.equal(table.cheque_link.reverse.kind, "refuse");
+  assert.equal(table.yard_settlement.delete.kind, "refuse");
+  assert.equal(table.yard_settlement.reverse.kind, "refuse");
 });
 
 test("[C2/P5] a tabela REAL cobre toda recusa (não lança); DELETE_UNDO_ORDER e REVERSE_UNDO_ORDER conhecidos", () => {
   assert.doesNotThrow(() => assertUndoOrdersCoverEveryRefusal(buildUndoOwnerPolicies(errorFactories)));
-  assert.deepEqual([...DELETE_UNDO_ORDER], ["reversal_pair", "cheque_link", "title_settlement"]);
-  assert.deepEqual([...REVERSE_UNDO_ORDER], ["reversal_pair", "cheque_link"]);
+  assert.deepEqual([...DELETE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement", "title_settlement"]);
+  assert.deepEqual([...REVERSE_UNDO_ORDER], ["reversal_pair", "cheque_link", "yard_settlement"]);
 });
 
 test("[C2/P5][parecer #2] dono que RECUSA numa rota mas está FORA da ordem dela → assertUndoOrdersCoverEveryRefusal LANÇA", () => {

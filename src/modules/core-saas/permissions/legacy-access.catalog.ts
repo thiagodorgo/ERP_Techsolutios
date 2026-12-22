@@ -371,6 +371,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "charging:online_payment",
       "charging:settle",
       "impound_payments:read",
+      // Quem quita no balcão entrega o recibo. Fora de YARD_WORK de propósito: o Operador de pátio não o recebe.
+      "screen:financial_receipt_detail",
       "screen:impound_charges",
       "screen:impound_online_payment",
       "screen:impound_settlement",
@@ -399,6 +401,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "impound:notify",
       "release:revert",
       "impound:read_notifications",
+      "screen:financial_receipt_detail",
       "screen:impound_charges",
       "screen:impound_online_payment",
       "screen:impound_settlement",

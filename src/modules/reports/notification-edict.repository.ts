@@ -11,7 +11,8 @@ import type { NotificationEdictDataset, NotificationEdictQuery, NotificationEdic
 // competência [from, toExclusive):
 //   - vivo      → notificações COMPLEMENTARY_EDICT (projeção lean em impound.notifications-prisma.repository);
 //   - histórico → registros do arquivo antigo (historical_records, tabela `veiculos`), MENOS os já promovidos
-//                 a processo vivo (anti-duplicação via historical_links relation=promoted_to_work).
+//                 a processo vivo (anti-duplicação via historical_links relation=promoted_to_work) e MENOS os
+//                 excluídos no sistema antigo, que só mostrava ve_apagado = 'N' (marca vazia ou nula também não sai).
 // Ordem final: TODAS as linhas vivas (na ordem canônica de notificação) SEGUIDAS das históricas (business_date
 // DESC, id ASC) — sem reordenar o vivo em memória, para que a M-ED-04 (ordem da notificação) bata no braço vivo.
 // NÃO pagina aqui: o conjunto é pequeno por contrato e o serviço fatia para a lista e consome TUDO no documento.
@@ -142,6 +143,7 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
       WHERE hr.tenant_id = ${input.tenantId}::uuid
         AND hr.source_table = 'veiculos'
         AND hr.record_class = ANY(${[...HISTORICO_RECORD_CLASSES]}::text[])
+        AND hr.payload->>'ve_apagado' = 'N'
         AND hr.business_date >= ${input.from}
         AND hr.business_date < ${input.toExclusive}
         ${scopeCondition}
@@ -244,6 +246,8 @@ export type NotificationEdictHistoricoSeed = {
   readonly model: string | null;
   readonly color: string | null;
   readonly dueAt: Date;
+  // `ve_apagado` do registro antigo; só `N` sai no edital (mesmo predicado do SQL).
+  readonly deletionMark?: string | null;
   readonly branchId?: string;
   // B-GRV-TESTES-914: vínculo JÁ resolvido (o espelho não reimplementa o de-para): pátio do `ve_patio` e unidade
   // do `ve_uop`, cada um só quando o de-para tem destino único na organização.
@@ -290,6 +294,7 @@ export class InMemoryNotificationEdictRepository implements NotificationEdictRep
       ? []
       : (this.historico.get(input.tenantId) ?? [])
           .filter((seed) => seed.dueAt.getTime() >= input.from.getTime() && seed.dueAt.getTime() < input.toExclusive.getTime())
+          .filter((seed) => seed.deletionMark === "N")
           .filter((seed) => historicoSeedInScope(seed, scope))
           .filter((seed) => seed.promotedToProcessId === undefined || !promoted.has(seed.promotedToProcessId))
           .sort((left, right) => right.dueAt.getTime() - left.dueAt.getTime())

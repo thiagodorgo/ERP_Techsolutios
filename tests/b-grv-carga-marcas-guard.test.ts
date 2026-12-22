@@ -1,0 +1,183 @@
+// B-GRV-CARGA-EXCLUIDOS (F2, T-05) — nenhuma marca de exclusão do antigo sem dono e sem prova.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+import { mapLegacyDocumentType } from "../src/modules/document-types/legacy-document-type-map.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import {
+  isLegacyRowDeleted,
+  LEGACY_DELETION_MARKS,
+  type LegacyDeletionMark,
+} from "../src/modules/legacy-import/contracts/legacy-deletion-marks.js";
+import { compileM01StatusMap, decideM01VehicleRow, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { planLegacyBranches } from "../src/modules/legacy-import/importers/branches.js";
+import { planLegacyDepartmentTeams } from "../src/modules/legacy-import/importers/departments.js";
+import { planLegacyGeography } from "../src/modules/legacy-import/importers/geographic.js";
+import { archiveLegacyM05, type M05ArchiveTarget } from "../src/modules/legacy-import/importers/m05.import.js";
+import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
+import {
+  planLegacyAuthorityCredentials,
+  planLegacyAuthorityUnits,
+  planLegacyProviderVehicleAuthorizations,
+  planLegacyProviderVehicles,
+  planLegacyTowDrivers,
+} from "../src/modules/legacy-import/importers/m09.js";
+import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { InMemoryNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
+import { mapLegacyVehicleType } from "../src/modules/vehicle-types/legacy-vehicle-type-map.js";
+
+const MARK_COLUMN = /_apagad?o$/i;
+const IMPORTERS_DIR = "src/modules/legacy-import/importers";
+/** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
+const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m08.import.ts"] };
+/** `collectM01ExcludedSignals` lê estas tabelas só para levantar dinheiro de excluído, tratando a marca; não importa linha. */
+const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = { contas: ["m01-projection.ts"], veiculos_itens: ["m01-projection.ts"] };
+
+const schema = (): readonly string[] => readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
+  .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([, column]) => MARK_COLUMN.test(column!))
+  .map(([table, column]) => `${table}.${column}`);
+const importers = (): ReadonlyMap<string, string> => new Map(
+  readdirSync(IMPORTERS_DIR).filter((name) => name.endsWith(".ts")).map((name) => [name, readFileSync(path.join(IMPORTERS_DIR, name), "utf8")]),
+);
+const keyOf = (mark: LegacyDeletionMark): string => `${mark.table}.${mark.column}${mark.importer ? `@${mark.importer}` : ""}`;
+
+function problems(marks: readonly LegacyDeletionMark[], columns: readonly string[], sources: ReadonlyMap<string, string>): string[] {
+  const found: string[] = [];
+  const classified = new Set(marks.map((mark) => `${mark.table}.${mark.column}`));
+  for (const column of columns) if (!classified.has(column)) found.push(`sem_dono:${column}`);
+  for (const column of classified) if (!columns.includes(column)) found.push(`fora_do_esquema:${column}`);
+  if (new Set(marks.map(keyOf)).size !== marks.length) found.push("entrada_repetida");
+  for (const mark of marks) {
+    const live = mark.treatment === "fora_do_vivo" || mark.treatment === "inativo";
+    if (live !== (mark.importer !== undefined)) found.push(`importador_ausente_ou_sobrando:${keyOf(mark)}`);
+    if (mark.alive.length === 0 || mark.alive.includes("S")) found.push(`valores_vivos:${keyOf(mark)}`);
+    if (mark.treatment !== "sem_importador") continue;
+    const cited = new RegExp(String.raw`["'\`]${mark.table}["'\`]|\b${mark.table}\s*:|\b${mark.column}\b`);
+    for (const [name, source] of sources) {
+      const known = [...(HOMONYMS[mark.table] ?? []), ...(READ_FOR_SIGNALS[mark.table] ?? [])];
+      if (!known.includes(name) && cited.test(source)) found.push(`importador_novo:${mark.table}:${name}`);
+    }
+  }
+  return found;
+}
+
+/** Cada prova passa a marca pelo planejador de verdade e diz se o registro vivo nasceu ativo. */
+const statusMap = compileM01StatusMap(parseM01Delimited(readFileSync("docs/migracao-legado/m01/estados.csv", "utf8"), M01_STATUS_CSV_HEADER));
+const m08 = (table: string, column: string) => (mark: string | null) => !isLegacyRowDeleted(table, { [column]: mark });
+const unit = (rows: Partial<Parameters<typeof planLegacyAuthorityUnits>[0]>) =>
+  planLegacyAuthorityUnits({ sectorRows: [], delegaciaRows: [], uopRows: [], ...rows }).units;
+const active = (items: readonly { readonly isActive: boolean }[]): boolean => {
+  assert.equal(items.length, 1, "o registro existe, ativo ou não");
+  return items[0]!.isActive;
+};
+const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise<boolean>>> = {
+  "autoridades.au_apagado@m08": m08("autoridades", "au_apagado"),
+  "autoridades.au_apagado@m09": (mark) => active(planLegacyAuthorityCredentials([{ au_id: "1", au_descricao: "Agente", au_apagado: mark }]).credentials),
+  "cidades.cid_apagado@geographic": (mark) => geography({ cidades: [{ cid_id: "1", cid_nome: "Cidade", cid_uf: "XX", cid_cod: "", cid_apagado: mark }] }),
+  "delegacias.de_apagado@m09": (mark) => active(unit({ delegaciaRows: [{ de_id: "1", de_nome: "Delegacia", de_setor: "1", de_apagado: mark }] })),
+  "departamentos.dt_apagado@departments": (mark) => active(planLegacyDepartmentTeams([{ dt_id: "1", dt_descricao: "Setor", dt_apagado: mark }]).teams),
+  "motoristas.mt_apagado@m08": m08("motoristas", "mt_apagado"),
+  "motoristas.mt_apagado@m09": (mark) => active(planLegacyTowDrivers([{ mt_id: "1", mt_auto_socorro: "2", mt_apagado: mark }]).drivers),
+  "patios.pa_apagado@m05": (mark) => payout(mark),
+  "patios.pa_apagado@m08": m08("patios", "pa_apagado"),
+  "pessoas.pe_apagado@m08": m08("pessoas", "pe_apagado"),
+  "reboques.rb_apagado@m09": (mark) => active(planLegacyProviderVehicles([{ rb_id: "1", rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: "2", rb_apagado: mark }]).vehicles),
+  "setores.st_apagado@branches": (mark) => planLegacyBranches([{ st_id: "1", st_descricao: "Setor", st_empresa: "1", st_apagado: mark }], []).branches[0]!.status === "active",
+  "setores.st_apagado@m09": (mark) => active(unit({ sectorRows: [{ st_id: "1", st_descricao: "Setor", st_apagado: mark }] })),
+  "tipo_docto.dc_apagado@document-types": (mark) => mapLegacyDocumentType({ legacyId: 1, code: 1, description: "Pix", shortName: "PX", deleted: mark === "S" }).status === "matched",
+  "tipo_veiculo.tv_apagado@vehicle-types": (mark) => mapLegacyVehicleType({ legacyId: 1, description: "Motocicleta", deleted: mark === "S" }).status === "matched",
+  "uf_atendida.uf_apagado@geographic": (mark) => geography({ ufAtendida: [{ uf_id: "1", uf_sigla: "XX", uf_apagado: mark }] }),
+  "uop.uop_apagado@branches": (mark) => planLegacyBranches([], [{ uop_id: "1", uop_nome: "Uop", uop_empresa: "1", uop_setor: "1", uop_patio: "1", uop_apagado: mark }]).branches[0]!.status === "active",
+  "uop.uop_apagado@m09": (mark) => active(unit({ uopRows: [{ uop_id: "1", uop_nome: "Uop", uop_delegacia: "1", uop_apagado: mark }] })),
+  "usuarios.us_apagado@users": (mark) => user(mark),
+  "veiculos.ve_apagado@edital": (mark) => edict(mark),
+  "veiculos.ve_apagado@m01": (mark) => decideM01VehicleRow(
+    { sourceKey: "1", status: "5", deletionMark: mark, confirmed: "S", entryDate: "2026-03-10", yardKey: "P", companyKey: "E" },
+    { actorTenantId: "t", statusMap, yardMap: new Map([["P", "p"]]), testYardKeys: new Set(), branchMap: new Map([["E", "e"]]), ceiling: "2026-11-18" },
+  ).kind === "work",
+  "veiculos.ve_apagado@m08": m08("veiculos", "ve_apagado"),
+  "veiculos_apresentar.ve_apagado@m08": m08("veiculos_apresentar", "ve_apagado"),
+  "veiculos_autorizados.va_apagado@m08": m08("veiculos_autorizados", "va_apagado"),
+  "veiculos_autorizados.va_apagado@m09": (mark) => !planLegacyProviderVehicleAuthorizations([{ va_id: "1", va_placa_reboque: "ABC1234", va_empresa: "1", va_apagado: mark }]).authorizations[0]!.revoked,
+  "veiculos_documentos.vd_apagado@m08": m08("veiculos_documentos", "vd_apagado"),
+};
+
+test("carga: toda marca de exclusao esta classificada e provada", async (t) => {
+  const columns = schema();
+  assert.equal(columns.length, 52);
+  assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, importers()), []);
+
+  await t.test("K-05: tabela nova no esquema e importador novo derrubam a guarda", () => {
+    assert.deepEqual(problems(LEGACY_DELETION_MARKS, [...columns, "tabela_nova.tn_apagado"], importers()), ["sem_dono:tabela_nova.tn_apagado"]);
+    for (const source of ['readTable("veiculos_itens")', "const rows = { veiculos_itens: [] };", "row.vei_valor && row.vei_apagado"]) {
+      assert.deepEqual(problems(LEGACY_DELETION_MARKS, columns, new Map([["m03.import.ts", source]])), ["importador_novo:veiculos_itens:m03.import.ts"]);
+    }
+    assert.deepEqual(problems(LEGACY_DELETION_MARKS.slice(1), columns, new Map()), ["sem_dono:atendimento_seguradora.at_apagado"]);
+  });
+
+  await t.test("so_arquivo guarda a marca no arquivo histórico e sem_importador não", () => {
+    for (const mark of LEGACY_DELETION_MARKS) {
+      const fields = (LEGACY_ARCHIVE_PAYLOAD_SCHEMAS as Readonly<Record<string, { readonly payloadFields: readonly string[]; readonly structureFields: readonly string[] }>>)[mark.table];
+      const archived = [...(fields?.payloadFields ?? []), ...(fields?.structureFields ?? [])].includes(mark.column);
+      // `cidades` tem carregador próprio, que guarda a linha inteira fora deste catálogo.
+      if (mark.treatment === "so_arquivo" && mark.table !== "cidades") assert.ok(archived, `${keyOf(mark)} guarda a marca no arquivo`);
+      if (mark.treatment === "sem_importador") assert.equal(archived, false, `${mark.table} já tem arquivo: reclassifique`);
+    }
+  });
+
+  await t.test("prova por entrada: S nunca nasce ativo, o valor vivo nasce", async () => {
+    const needed = LEGACY_DELETION_MARKS.filter((mark) => mark.importer !== undefined);
+    assert.deepEqual(Object.keys(PROOFS).sort(), needed.map(keyOf).sort(), "uma prova por entrada, sem sobra");
+    for (const mark of needed) {
+      const proof = PROOFS[keyOf(mark)]!;
+      for (const value of mark.alive) assert.equal(await proof(value), true, `${keyOf(mark)} com ${JSON.stringify(value)} é vivo`);
+      assert.equal(await proof("S"), false, `${keyOf(mark)} com S não é vivo`);
+    }
+  });
+});
+
+function geography(rows: Partial<Parameters<typeof planLegacyGeography>[0]>): boolean {
+  const projection = planLegacyGeography({
+    sourceSystem: "patio_legacy", version: "v1", cidades: [], ufAtendida: [], cidadesIbge: [], unidFed: [], tabelaServicos: [], ...rows,
+  });
+  // Código fora do IBGE: a linha viva vira pendência do catálogo; a excluída não chega a ele.
+  return projection.issues.length > 0;
+}
+
+function user(mark: string | null): boolean {
+  const row = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, ""])) as Record<string, unknown>;
+  Object.assign(row, { us_id: "1", us_nome: "Pessoa Ficticia", us_email: "pessoa@example.invalid", us_status: "S", us_apagado: mark });
+  const cutoverAt = new Date("2026-11-18T03:00:00.000Z");
+  return reconcileLegacyUser(row as LegacyUserRow, {
+    cutoverAt, businessTimeZone: "America/Sao_Paulo",
+    activityEvidence: { occurredAt: new Date("2026-11-01T03:00:00.000Z"), sourceRef: "log:1", unambiguous: true },
+    organizationMapping: { version: "v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
+    permissionMappingResolved: true, operationalScopeResolved: true,
+  }).status === "awaiting_invitation";
+}
+
+async function edict(mark: string | null): Promise<boolean> {
+  const repository = new InMemoryNotificationEdictRepository();
+  const dueAt = new Date("2026-11-10T12:00:00.000Z");
+  repository.setHistorico("t", [{ drv: null, ownerName: null, plate: "ABC1234", chassis: null, brand: null, model: null, color: null, dueAt, deletionMark: mark }]);
+  const { rows } = await repository.list({ tenantId: "t", kind: "COMPLEMENTARY_EDICT", from: new Date("2026-11-01T00:00:00.000Z"), toExclusive: new Date("2026-12-01T00:00:00.000Z") } as Parameters<InMemoryNotificationEdictRepository["list"]>[0]);
+  return rows.length > 0;
+}
+
+async function payout(mark: string | null): Promise<boolean> {
+  const inventory = readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8").trimEnd().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";")).filter(([table]) => (LEGACY_M05_TABLES as readonly string[]).includes(table!))
+    .map(([table, column]) => ({ itemId: `${table}.${column}`, description: "acervo", usage: "ativo" }));
+  const row = Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith("patios.")).map(({ itemId }) => [itemId.slice(7), ""]));
+  const target = {
+    async archive() {}, async hold() {}, async hasMap() { return true; }, async resolveYardId() { return "patio-1"; },
+    async findActiveYardPayoutProfile() { return { id: "perfil", status: "ACTIVE", receiptMode: "CARD_MACHINE_MANUAL", shares: [] }; },
+    async loadFiscalProfile() { return null; },
+  } as unknown as M05ArchiveTarget;
+  const result = await archiveLegacyM05({
+    sourceSystem: "patio_legacy", importBatchId: "lote", inventory, rows: { patios: [{ ...row, pa_id: "1", pa_apagado: mark }] },
+  } as Parameters<typeof archiveLegacyM05>[0], target);
+  return result.payoutDecisions.length > 0;
+}

@@ -31,28 +31,32 @@ export function useFiscalDocuments(query: FiscalDocumentsQuery, options: { reado
   const key = JSON.stringify(query);
 
   const refresh = useCallback(
-    async (background = false) => {
+    // Devolve a página que ESTA leitura trouxe (`null` = não leu): quem precisa afirmar o que o servidor gravou usa a
+    // resposta, nunca o dado que já estava na tela.
+    async (background = false): Promise<FiscalDocumentsPage | null> => {
       if (!ready || !options.enabled) {
         setLoading(false);
-        return;
+        return null;
       }
       const ticket = gate.begin();
       if (!background) setLoading(true);
+      let page: FiscalDocumentsPage | null = null;
       try {
-        const page = await listFiscalDocuments(context, JSON.parse(key) as FiscalDocumentsQuery);
-        if (!gate.isLatest(ticket)) return;
+        page = await listFiscalDocuments(context, JSON.parse(key) as FiscalDocumentsQuery);
+        if (!gate.isLatest(ticket)) return page;
         setData(page);
         setFailure(null);
         setStale(false);
         hasGood.current = true;
         setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
-        if (!gate.isLatest(ticket)) return;
+        if (!gate.isLatest(ticket)) return null;
         const status = (error as { status?: unknown } | null)?.status;
         if (hasGood.current && background) setStale(true);
         else setFailure({ status: typeof status === "number" ? status : null });
       }
       if (gate.isLatest(ticket)) setLoading(false);
+      return page;
     },
     [context, ready, options.enabled, key, gate],
   );

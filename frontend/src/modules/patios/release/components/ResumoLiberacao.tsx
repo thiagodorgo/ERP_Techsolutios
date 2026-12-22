@@ -1,0 +1,85 @@
+import { Coins, Gavel, ListChecks, Truck } from "lucide-react";
+
+import { KpiStatCard } from "../../../../components/patterns";
+import { pendingGateCount } from "../release.adapter";
+import type { ReleaseGatePrecondition, ReleaseSection } from "../release.types";
+
+// B-LEG-M01-06b — cartões do topo. Só leem o resultado de `deriveReleaseGate`: nenhum decide por conta própria, então
+// cartão e lista nunca se contradizem. Clicar leva ao que resolver; "Pendências" filtra a lista.
+const OK = { iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)" } as const;
+const PENDING = { iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" } as const;
+
+function status(text: string) {
+  return <span style={{ fontSize: "var(--text-xl)", letterSpacing: "normal" }}>{text}</span>;
+}
+
+export function ResumoLiberacao({
+  preconditions,
+  forRepair = false,
+  onlyPending,
+  onTogglePending,
+  onGoTo,
+}: {
+  readonly preconditions: readonly ReleaseGatePrecondition[];
+  /** Saída para reparo: não há lista de conclusão nem quitação, só autoridade e quem transporta. */
+  readonly forRepair?: boolean;
+  readonly onlyPending: boolean;
+  readonly onTogglePending: () => void;
+  readonly onGoTo: (section: ReleaseSection) => void;
+}) {
+  const pendingCount = pendingGateCount(preconditions);
+  const pendingIn = (...sections: readonly ReleaseSection[]) => preconditions.filter((item) => sections.includes(item.section) && !item.satisfied);
+  const debts = pendingIn("quitacao");
+  const authority = pendingIn("autoridade");
+  const exit = pendingIn("quem-retira", "transporte");
+  const missing = (items: readonly ReleaseGatePrecondition[]) => `falta: ${items.map((item) => item.label.toLocaleLowerCase("pt-BR")).join("; ")}`;
+
+  return (
+    <div className="pat-kpi-row pat-kpi-row--patios" style={{ marginBottom: 0 }} data-resumo-liberacao="">
+      {forRepair ? null : (
+        <>
+          <KpiStatCard
+            icon={ListChecks}
+            {...(pendingCount === 0 ? OK : PENDING)}
+            value={status(String(pendingCount))}
+            label="Pendências"
+            hint={onlyPending ? "lista mostra só as pendentes" : "filtra a lista abaixo"}
+            border={onlyPending ? "var(--color-status-info)" : undefined}
+            pressed={onlyPending}
+            ariaLabel={`Pendências: ${pendingCount}. Mostrar só as pendentes`}
+            onClick={onTogglePending}
+          />
+          <KpiStatCard
+            icon={Coins}
+            {...(debts.length === 0 ? OK : PENDING)}
+            value={status(debts.length === 0 ? "Quitados" : "Pendentes")}
+            label="Débitos"
+            hint={debts.length === 0 ? "nada em aberto" : missing(debts)}
+            ariaLabel={`Débitos: ${debts.length === 0 ? "quitados" : "pendentes"}. Ir para a quitação`}
+            onClick={() => onGoTo("quitacao")}
+          />
+        </>
+      )}
+      <KpiStatCard
+        icon={Gavel}
+        {...(authority.length === 0 ? OK : PENDING)}
+        value={status(authority.length === 0 ? "Autorizada" : "Pendente")}
+        label="Autoridade"
+        hint={authority.length === 0 ? "ato registrado" : "falta registrar o ato"}
+        ariaLabel={`Autoridade: ${authority.length === 0 ? "autorizada" : "pendente"}. Ir para a autorização`}
+        onClick={() => onGoTo("autoridade")}
+      />
+      <KpiStatCard
+        icon={Truck}
+        {...(exit.length === 0 ? OK : PENDING)}
+        value={status(exit.length === 0 ? "Completo" : "Incompleto")}
+        label="Quem retira e como sai"
+        hint={exit.length === 0 ? "nada faltando" : missing(exit)}
+        ariaLabel={`Quem retira e como sai: ${exit.length === 0 ? "completo" : "incompleto"}. Ir para os dados`}
+        onClick={() => onGoTo(exit[0]?.section ?? "quem-retira")}
+      />
+    </div>
+  );
+}
+
+export default ResumoLiberacao;

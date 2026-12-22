@@ -9,6 +9,7 @@ import { InMemoryYardRepository, type YardRepository } from "./yard.repository.j
 import type {
   ListYardResult,
   Yard,
+  YardAccountLink,
   YardActorContext,
   YardArea,
   YardSpot,
@@ -75,6 +76,7 @@ export class YardService {
     // B-PATIO-FILIAL-OBRIGATORIA — todo pátio nasce com filial (tipo Filial, ativa, da organização e do escopo do ator).
     const scope = await this.resolveScope(actor);
     const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
+    const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
       branchId,
@@ -84,7 +86,8 @@ export class YardService {
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
       policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
-      financialAccountId: parseOptionalUuid(body.financial_account_id ?? body.financialAccountId, "financialAccountId"),
+      financialAccountId,
+      accountLink: accountLinkOf(actor, body, financialAccountId),
       document: parseOptionalDocument(body.document),
       legalName: parseOptionalText(body.legal_name ?? body.legalName, "legalName", 240),
       tradeName: parseOptionalText(body.trade_name ?? body.tradeName, "tradeName", 160),
@@ -138,6 +141,7 @@ export class YardService {
     // escopo do ator (CA-05) e pela mesma validação da criação.
     const scope = await this.resolveScope(actor);
     const branchId = hasOwnBranch(body) ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current.branchId) : undefined;
+    const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
@@ -148,7 +152,8 @@ export class YardService {
       timezone: parseOptionalTimezone(body.timezone),
       active: readOptionalBoolean(body.active),
       policeStationId: parseNullableUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
-      financialAccountId: parseNullableUuid(body.financial_account_id ?? body.financialAccountId, "financialAccountId"),
+      financialAccountId,
+      accountLink: accountLinkOf(actor, body, financialAccountId),
       document: parseNullableText(body.document, parseOptionalDocument),
       legalName: parseNullableText(body.legal_name ?? body.legalName, (value) => parseOptionalText(value, "legalName", 240)),
       tradeName: parseNullableText(body.trade_name ?? body.tradeName, (value) => parseOptionalText(value, "tradeName", 160)),
@@ -333,6 +338,20 @@ function hasOwnBranch(body: RawRecord): boolean {
   return Object.prototype.hasOwnProperty.call(body, "branch_id") || Object.prototype.hasOwnProperty.call(body, "branchId");
 }
 
+// B-GRV-PATIO-CONTA-ALHEIA — `null` em qualquer das duas grafias RETIRA a conta. Com `??`, o `null` em
+// `financial_account_id` caía na outra grafia e virava "não mexer": a retirada respondia 200 sem retirar.
+function rawFinancialAccount(body: RawRecord): unknown {
+  return body.financial_account_id !== undefined ? body.financial_account_id : body.financialAccountId;
+}
+
+function accountLinkOf(actor: YardActorContext, body: RawRecord, accountId: string | null | undefined): YardAccountLink | undefined {
+  if (accountId === undefined) return undefined;
+  return {
+    actorUserId: actor.userId,
+    confirmShared: readOptionalBoolean(body.confirm_shared_account ?? body.confirmSharedAccount) === true,
+  };
+}
+
 function yardNotFound(): YardError {
   return new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
 }
@@ -397,6 +416,7 @@ export class OccupancyService {
       tenantId: actor.tenantId,
       actorId: actor.userId,
       spotId: parseRequiredUuid(input.spotId, "spotId"),
+      expectedProcessId: undefined,
     });
   }
 
@@ -406,6 +426,7 @@ export class OccupancyService {
       actorId: actor.userId,
       fromSpotId: parseRequiredUuid(input.fromSpotId, "fromSpotId"),
       toSpotId: parseRequiredUuid(input.toSpotId, "toSpotId"),
+      expectedProcessId: undefined,
     });
   }
 }
