@@ -1882,7 +1882,7 @@ ${thaw.out}`;
   test("teardown ignora tabela de teste irmã com tenant_id text (não uuid)", async () => {
     const suffix = `txt-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
     const guardTable = `teardown_guard_text_${suffix}`;
-    // Criar e apagar a tabela passam pela trava de catálogo do arnês: fora dela, o GRANT ... ON ALL TABLES de uma suíte
+    // Criar e apagar a tabela passam pela trava de catálogo do arnês: fora dela, a concessão em todas as tabelas de uma suíte
     // irmã reescreve a tupla da tabela em pg_class e o DROP cai com XX000 "tuple concurrently updated" (a mesma causa
     // e o mesmo conserto de tests/sweep-tenant-text-db.test.ts).
     await withRoleCatalogLock(client, async (tx) => {
