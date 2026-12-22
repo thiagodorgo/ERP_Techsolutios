@@ -360,12 +360,18 @@ test("T-04/A-06: a rota exige poder+tela, cross-tenant é 404 e a resposta não 
     assert.equal(forbidden.status, 403);
     assert.equal((await forbidden.json() as { error?: { reason?: string } }).error?.reason, "permission_required");
 
-    // Operador legado COM charging:settle, mas a única tela classificada para o ato (/patios/liberacoes)
-    // não lista charging:settle entre as ações → o portão de tela fecha (403 screen_permission_required).
-    // Comportamento vigente do portão de telas; a classificação da tela é superfície da F2.
-    const legacyScreenGate = await fetch(url, {
+    // B-GRV-TELA-OPERACAO-PATIO: a Liberação tem charging:settle e a tela de liberações, então a chamada chega ao
+    // serviço (processo inexistente → 404 do serviço, sem quitar nada aqui). Sem a chave da tela, segue 403.
+    const legacyReachesService = await fetch(`${baseUrl}/api/v1/impound-processes/${randomUUID()}/charges/settle`, {
       method: "POST",
       headers: routeHeaders("legacy_release_operator", tenantId, userId),
+      body,
+    });
+    assert.equal(legacyReachesService.status, 404);
+    assert.equal((await legacyReachesService.json() as { error?: { reason?: string } }).error?.reason, "process_not_found");
+    const legacyScreenGate = await fetch(url, {
+      method: "POST",
+      headers: { ...routeHeaders("legacy_release_operator", tenantId, userId), "x-permissions": "charging:settle,screen:impound_settlement" },
       body,
     });
     assert.equal(legacyScreenGate.status, 403);

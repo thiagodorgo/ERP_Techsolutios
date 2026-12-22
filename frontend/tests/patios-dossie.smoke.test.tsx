@@ -155,19 +155,25 @@ test("vistoria: galeria agrupada por conjunto + selo de completude; fileUrl é o
       completedAt: "2026-07-20T10:10:00.000Z",
     },
     photos: [
-      { id: "ph-1", set: "FRONT", fileUrl: "https://media.example/ph-1.jpg", status: "stored", createdAt: "2026-07-20T10:00:00.000Z" },
-      { id: "ph-2", set: "PLATE", fileUrl: "https://media.example/ph-2.jpg", status: "stored", createdAt: "2026-07-20T10:00:00.000Z" },
+      { id: "ph-1", stage: "ENTRY", position: "FRONT", set: "FRONT", uploadedByName: null, duplicate: false, fileUrl: "https://media.example/ph-1.jpg", status: "stored", createdAt: "2026-07-20T10:00:00.000Z" },
+      { id: "ph-2", stage: "ENTRY", position: "PLATE", set: "PLATE", uploadedByName: null, duplicate: false, fileUrl: "https://media.example/ph-2.jpg", status: "stored", createdAt: "2026-07-20T10:00:00.000Z" },
     ],
     requiredSets: ["FRONT", "PLATE", "ODOMETER"],
     complete: false,
+    stages: [],
+    positions: [
+      { stage: "ENTRY", code: "FRONT", label: "Frente do veículo", howTo: "", recommended: false, compareKey: null },
+      { stage: "ENTRY", code: "ODOMETER", label: "Hodômetro", howTo: "", recommended: false, compareKey: null },
+    ],
   };
   const html = renderToString(<InspectionSection view={view} />);
 
-  assert.match(html, /Conjunto FRONT/);
-  assert.match(html, /Conjunto PLATE/);
+  assert.match(html, /Frente do veículo · 1 foto/);
+  assert.match(html, /Foto de posição não identificada · 1 foto/, "posição sem rótulo do servidor ganha nome legível");
+  assert.doesNotMatch(html, /FRONT|PLATE|ODOMETER/, "o código da posição nunca aparece");
   assert.match(html, /Vistoria incompleta/);
-  // O conjunto exigido sem foto (ODOMETER) aparece como pendente.
-  assert.match(html, /ODOMETER/);
+  // O conjunto exigido sem foto (hodômetro) aparece como pendente.
+  assert.match(html, />Hodômetro</);
   assert.match(html, /pendente/);
   // fileUrl é o único link de mídia (console autenticado).
   assert.match(html, /https:\/\/media\.example\/ph-1\.jpg/);

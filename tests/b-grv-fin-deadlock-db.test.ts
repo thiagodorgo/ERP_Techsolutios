@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { deriveCompetencia } from "../src/config/business-time.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
@@ -283,7 +284,7 @@ if (!adminUrl) {
   }
 
   /** `livre` se ninguém segura a linha, ou o SQLSTATE da recusa imediata (55P03). */
-  async function linhaLivre(tabela: "financial_accounts" | "financial_entries" | "cheques", id: string): Promise<string> {
+  async function linhaLivre(tabela: "financial_accounts" | "financial_entries" | "financial_titles" | "cheques", id: string): Promise<string> {
     const { Client } = await import("pg");
     const sonda = new Client({ connectionString: withApplicationName(adminUrl!, `${applicationName}-sonda`) });
     await sonda.connect();
@@ -486,6 +487,23 @@ if (!adminUrl) {
         });
       });
     }
+  });
+
+  test("T-13 o estorno espera a trava de período antes de travar o título", async () => {
+    const o = await semear();
+    const accountId = await o.conta();
+    const titleId = await o.titulo(100);
+    const entryId = await o.baixaFeita(titleId, accountId, 100);
+    // A sessão externa faz o papel do fechamento do mês: segura a trava EXCLUSIVA da competência.
+    const periodo = `${o.tenantId}:${deriveCompetencia(new Date())}`;
+    await segurando("SELECT pg_advisory_xact_lock(hashtext($1))", periodo, async (_pid, soltar) => {
+      const estorno = captureSettled(o.chamar("POST", `/financial-entries/${entryId}/reverse`, {}));
+      await waitForOwnAdvisoryWaiters(admin, { applicationName, lockKey: periodo, minWaiters: 1, label: "estorno parado na trava de período" });
+      const titulo = await linhaLivre("financial_titles", titleId);
+      await soltar();
+      const fim = await estorno;
+      assert.deepEqual({ titulo, status: fim.status === "fulfilled" ? fim.value.status : fim.reason }, { titulo: "livre", status: 201 });
+    });
   });
 
   test("T-04 dois lançamentos na mesma conta não esperam; editar e inativar esperam", async (t) => {

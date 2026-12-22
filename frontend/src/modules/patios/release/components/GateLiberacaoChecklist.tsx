@@ -1,75 +1,151 @@
-import { CheckCircle2, Clock, ShieldCheck } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { DenseExpandableRow } from "../../../../components/dense-list";
+import { FilterChip } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
 import { isConsumeEnabled, pendingGateCount } from "../release.adapter";
-import type { ReleaseGatePrecondition } from "../release.types";
+import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "../release.types";
 
-// §11 — gate I5 como CHECKLIST VISUAL: cada pré-condição mostra check verde (satisfeita) ou pendente âmbar (o que
-// FALTA), nunca um erro genérico. Espelho de guardReleaseGate; o botão "Consumar liberação" só habilita com as 5
-// satisfeitas — a UI é hint, o backend RE-VERIFICA sob lock (409 IMPOUND_GUARD_FAILED → PT-BR + recarrega).
-const rowStyle: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 0", borderTop: "1px solid #F1F5F9" };
-const labelStyle: CSSProperties = { fontSize: 14, fontWeight: 600, color: "#0F172A" };
-const detailStyle: CSSProperties = { fontSize: 12, color: "#64748B", margin: 0 };
+// Em coluna estreita (aparência C da ficha em janela pequena) o motivo sai da linha e fica só no detalhe: sem isso o
+// nome da pré-condição apareceria cortado.
+const COMPACT_WIDTH = 480;
+function useCompact() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width > 0 && entry.contentRect.width < COMPACT_WIDTH));
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, compact };
+}
 
+const OK_PILL: CSSProperties = { background: "var(--ps-ok-fundo)", color: "var(--ps-ok)" };
+const PENDING_PILL: CSSProperties = { background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" };
+
+// §11 — as pré-condições em linhas de uma altura que abrem o motivo e o caminho até a seção (uma aberta por vez).
+// Espelho de guardReleaseGate; o botão "Consumar liberação" fica FORA das linhas e só habilita com TODAS atendidas —
+// filtrar a lista não muda o que ela exige. A UI é hint, o backend RE-VERIFICA sob lock.
 export function GateLiberacaoChecklist({
   preconditions,
   canConsume,
   busy,
   error,
   onConsume,
+  onlyPending = false,
+  onClearFilter,
+  onGoTo,
 }: {
   readonly preconditions: readonly ReleaseGatePrecondition[];
   readonly canConsume: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onConsume: () => void;
+  readonly onlyPending?: boolean;
+  readonly onClearFilter?: () => void;
+  readonly onGoTo?: (section: ReleaseSection) => void;
 }) {
+  const [expandedKey, setExpandedKey] = useState<ReleaseGateKey | null>(null);
+  const { ref, compact } = useCompact();
   const enabled = isConsumeEnabled(preconditions);
   const pending = pendingGateCount(preconditions);
+  const visible = onlyPending ? preconditions.filter((item) => !item.satisfied) : preconditions;
 
   return (
-    <Card title="Pré-condições da liberação (gate)">
+    <Card title="Pré-condições da liberação">
       {error ? (
-        <Alert title="Não foi possível consumar a liberação" tone="danger">
-          {error}
-        </Alert>
+        <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
+          <Alert title="Não foi possível consumar a liberação" tone="danger">
+            {error}
+          </Alert>
+        </div>
       ) : null}
 
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 6px" }}>
-        {enabled
-          ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
-          : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens abaixo para habilitar a consumação.`}
-      </p>
+      <div ref={ref} />
+      <FilterChip label={onlyPending ? "só pendentes" : null} onClear={() => onClearFilter?.()} />
 
-      <div role="list">
-        {preconditions.map((precondition) => (
-          <div key={precondition.key} style={rowStyle} role="listitem">
-            {precondition.satisfied ? (
-              <CheckCircle2 size={18} aria-hidden color="#16A34A" style={{ flexShrink: 0, marginTop: 1 }} />
-            ) : (
-              <Clock size={18} aria-hidden color="#B45309" style={{ flexShrink: 0, marginTop: 1 }} />
-            )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={labelStyle}>
-                {precondition.label}
-                <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: precondition.satisfied ? "#16A34A" : "#B45309" }}>
-                  {precondition.satisfied ? "OK" : "Pendente"}
-                </span>
-              </span>
-              <p style={detailStyle}>{precondition.detail}</p>
-            </div>
-          </div>
-        ))}
-      </div>
+      {visible.length === 0 ? (
+        <EmptyState title="Nenhuma pendência" detail="Todas as pré-condições estão atendidas." />
+      ) : (
+        <table className="pat-ab-table" aria-label="Pré-condições da liberação">
+          <colgroup>
+            <col style={compact ? undefined : { width: "36%" }} />
+            {compact ? null : <col />}
+            <col style={{ width: 108 }} />
+            <col style={{ width: 38 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Pré-condição</th>
+              {compact ? null : <th scope="col">Motivo</th>}
+              <th scope="col">Situação</th>
+              <th scope="col">
+                <span className="sr-only">Abrir detalhe</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((item) => (
+              <DenseExpandableRow
+                key={item.key}
+                rowKey={item.key}
+                expanded={expandedKey === item.key}
+                colSpan={compact ? 3 : 4}
+                onToggle={() => setExpandedKey((current) => (current === item.key ? null : item.key))}
+                cells={[
+                  {
+                    key: "label",
+                    title: item.label,
+                    content: (
+                      <>
+                        {item.satisfied ? (
+                          <CheckCircle2 size={16} aria-hidden color="#16A34A" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                        ) : (
+                          <Clock size={16} aria-hidden color="#B45309" style={{ verticalAlign: "middle", marginRight: 8 }} />
+                        )}
+                        <strong style={{ color: "var(--text-strong)" }}>{item.label}</strong>
+                      </>
+                    ),
+                  },
+                  ...(compact ? [] : [{ key: "detail", content: item.detail, title: item.detail }]),
+                  { key: "status", content: <span className="pat-pill" style={item.satisfied ? OK_PILL : PENDING_PILL}>{item.satisfied ? "OK" : "Pendente"}</span> },
+                ]}
+                detail={
+                  <div className="pat-ab-detail-content">
+                    <p style={{ margin: 0, fontSize: "var(--text-sm)" }}>{compact ? `${item.label}: ${item.detail}` : item.detail}</p>
+                    {onGoTo ? (
+                      <div className="pat-ab-detail-actions">
+                        <Button type="button" size="sm" variant="secondary" onClick={() => onGoTo(item.section)} aria-label={`Ir para a seção: ${item.label}`}>
+                          Ir para a seção <ArrowRight size={14} aria-hidden />
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                }
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
 
-      {canConsume ? (
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "var(--space-12)", marginTop: "var(--space-12)" }}>
+        <p role="status" style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
+          {enabled && error
+            ? "O servidor recusou a conclusão. Veja o motivo no alto deste cartão."
+            : enabled
+              ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
+              : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
+        </p>
+        {canConsume ? (
           <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Consumar liberação">
             <ShieldCheck size={15} aria-hidden /> {busy ? "Consumando…" : "Consumar liberação"}
           </Button>
-        </div>
-      ) : (
+        ) : null}
+      </div>
+      {canConsume ? null : (
         <EmptyState
           title="Somente leitura"
           detail="Você não tem permissão para consumar a liberação. As pré-condições acima são exibidas apenas para acompanhamento."

@@ -35,6 +35,10 @@ const MOTOR_CALLERS: readonly string[] = [
   // B-LEG-M13-03 F1: o leitor READ-ONLY do estoque em custódia é o 4º chamador — `stockDays` monta os
   // parâmetros por buildAccrualParams e chama summarizeAccrual, como o plano §3.1/Emenda C747 F2 exigem.
   "src/modules/charging/charge.stock.ts",
+  // B-LEG-M03-CONFERENCIA-PERIODO F2: a revisão da conferência do sistema antigo mostra o efeito pelo MOTOR, nunca por conta
+  // própria — as diárias que o ERP cobraria (dto) e o último dia do teto (validators), ambos por buildAccrualParams.
+  "src/modules/release/legacy-billed-period-check.dto.ts",
+  "src/modules/release/legacy-billed-period-check.validators.ts",
 ];
 
 function relative(file: string): string {

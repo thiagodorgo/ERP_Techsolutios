@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/trem-2212c-varredura-anulado-uniao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova no banco real, com RLS e papel sem bypass, que a volta de diárias não lista nem conta o processo anulado, com zero testes pulados."
+}

@@ -115,11 +115,11 @@ function contractScreenReasons(): Set<string> {
   return out;
 }
 
-test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 33", () => {
+test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 34", () => {
   const fromContract = contractScreenReasons();
   const fromCode = new Set<string>(FINANCE_UI_ERROR_REASONS);
-  assert.equal(FINANCE_UI_ERROR_REASONS.length, 33);
-  assert.equal(fromCode.size, 33, "sem repetição");
+  assert.equal(FINANCE_UI_ERROR_REASONS.length, 34);
+  assert.equal(fromCode.size, 34, "sem repetição");
   assert.deepEqual([...fromCode].filter((r) => !fromContract.has(r)).sort(), [], "razão no código que o contrato não lista");
   assert.deepEqual([...fromContract].filter((r) => !fromCode.has(r)).sort(), [], "razão do contrato sem mensagem na tela");
 });
@@ -129,10 +129,21 @@ test("F4: cada razão tem mensagem PT-BR distinta; desconhecida → genérica ho
   const messages = FINANCE_UI_ERROR_REASONS.map((reason) =>
     financeErrorMessage(new ApiError(reason === "not_found" ? 404 : reason === "forbidden" ? 403 : 422, "x", "C", reason === "not_found" || reason === "forbidden" ? undefined : reason)),
   );
-  assert.equal(new Set(messages).size, 33, "mensagens distintas");
+  assert.equal(new Set(messages).size, 34, "mensagens distintas");
   for (const message of messages) assert.notEqual(message, generic);
   assert.match(generic, /Não foi possível concluir/);
   for (const message of [...messages, generic]) assert.doesNotMatch(message, /tenant|role|reconciled|\/api\//i);
+});
+
+test("quitacao: a tela explica a recusa", () => {
+  const refusal = new ApiError(422, "An entry created by a yard settlement cannot be deleted or reversed.", "FINANCIAL_ENTRY_UNPROCESSABLE", "yard_settlement_entry_immutable");
+  assert.equal(financeErrorReason(refusal), "yard_settlement_entry_immutable");
+  const message = financeErrorMessage(refusal);
+  assert.match(message, /quitação de um veículo no pátio/);
+  assert.match(message, /não se desfaz pelo Financeiro/);
+  assert.match(message, /não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo/, "diz o que fazer agora");
+  assert.doesNotMatch(message, /administrador/i, "o administrador também é recusado");
+  assert.doesNotMatch(message, /yard|settlement|entry|422/i, "sem código interno");
 });
 
 test("T-12 a tela mostra a frase do conflito no Financeiro e em Cheques", () => {

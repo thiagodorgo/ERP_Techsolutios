@@ -1,9 +1,16 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { buildYardUpdatePatch, describeYardSaveError, validateYard } from "../yards.adapter";
+import {
+  accountChangeNotice,
+  buildYardUpdatePatch,
+  describeYardSaveError,
+  isYardAccountRefusal,
+  sharedAccountQuestion,
+  validateYard,
+} from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
 import type { YardCreatePayload, YardField, YardFormDraft, YardItem, YardsApiContext } from "../yards.types";
 import { useYardLinkOptions, type YardBranchOptionsStatus, type YardLinkOption } from "../useYardLinkOptions";
@@ -44,11 +51,13 @@ const FIELD_ID: Record<string, string> = {
   financialAccountId: "yard-field-financial-account",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "#334155" };
 const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+// As ações (e a pergunta da conta dividida) ficam sempre à vista: só os campos rolam.
+const actionsStyle: CSSProperties = { position: "sticky", bottom: 0, zIndex: 1, background: "var(--surface-panel)", paddingTop: "var(--space-8)" };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-8)" };
 
 function textOrEmpty(value: string | null | undefined): string {
   return value ?? "";
@@ -102,6 +111,16 @@ export function YardFormModal({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<YardField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // B-GRV-PATIO-CONTA-ALHEIA — pergunta da conta dividida, em aberto até confirmar, voltar ou trocar a conta.
+  const [sharedQuestion, setSharedQuestion] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const accountNotice = accountChangeNotice(yard, financialAccountId);
+
+  function changeFinancialAccount(value: string) {
+    setFinancialAccountId(value);
+    setSharedQuestion(null); // a confirmação vale só para a conta que foi perguntada
+    setFieldErrors((current) => ({ ...current, financialAccountId: undefined }));
+  }
 
   function optional(value: string): string | undefined {
     return value.trim() ? value.trim() : undefined;
@@ -146,9 +165,15 @@ export function YardFormModal({
     };
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    void save(false);
+  }
+
+  async function save(confirmShared: boolean) {
+    if (inFlight.current) return;
     setServerError(null);
+    setSharedQuestion(null);
 
     const payload = buildPayload();
     const errors = validateYard(payload, { legacyWithoutBranch: isEdit && !yard?.branchId });
@@ -158,7 +183,9 @@ export function YardFormModal({
       return;
     }
     setFieldErrors({});
+    const confirmation = confirmShared ? ({ confirmSharedAccount: true } as const) : {};
 
+    inFlight.current = true;
     setSaving(true);
     try {
       if (isEdit && yard) {
@@ -197,26 +224,35 @@ export function YardFormModal({
           financialAccountId,
           branchId,
         };
-        const updated = await updateYard(context, yard.id, buildYardUpdatePatch(yard, draft));
+        const updated = await updateYard(context, yard.id, { ...buildYardUpdatePatch(yard, draft), ...confirmation });
         onSaved(updated ?? undefined);
       } else {
-        const created = await createYard(context, payload);
+        const created = await createYard(context, { ...payload, ...confirmation });
         onSaved(created ?? undefined);
       }
     } catch (error) {
+      if (error instanceof ApiError && error.reason === "shared_account_confirmation_required") {
+        setSharedQuestion(sharedAccountQuestion(error.sharedAccount));
+        return;
+      }
       const translated = error instanceof ApiError ? describeYardSaveError(error.status, error.reason) : undefined;
       if (translated) {
         setServerError(translated);
+        if (error instanceof ApiError && isYardAccountRefusal(error.reason)) {
+          setFieldErrors({ financialAccountId: translated });
+          focusField("financialAccountId");
+        }
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível salvar o pátio.");
       }
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   }
 
   return (
-    <Modal title={isEdit ? "Editar pátio" : "Novo pátio"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar pátio" : "Novo pátio"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -319,10 +355,18 @@ export function YardFormModal({
             label="Caixa (conta financeira)"
             helper="Conta que recebe os valores do pátio."
             value={financialAccountId}
-            onChange={setFinancialAccountId}
+            onChange={changeFinancialAccount}
             options={links.financialAccounts}
             loading={links.loading}
+            error={fieldErrors.financialAccountId}
           />
+          {accountNotice ? (
+            <div style={fullWidth} role="status">
+              <Alert title="Atenção ao recebimento" tone="warning">
+                {accountNotice}
+              </Alert>
+            </div>
+          ) : null}
 
           <div style={sectionStyle}>Coordenadas</div>
           <Field id={FIELD_ID.latitude} label="Latitude" value={latitude} onChange={setLatitude} error={fieldErrors.latitude} maxLength={12} inputMode="decimal" autoComplete="off" helper="Entre -90 e 90." />
@@ -335,14 +379,30 @@ export function YardFormModal({
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={saving || (!isEdit && branchesBlockCreate(links.branchesStatus, links.branches.length))}>
-            {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar pátio"}
-          </Button>
-        </footer>
+        {sharedQuestion ? (
+          <div role="alert" style={actionsStyle}>
+            <Alert title="Conta já usada" tone="warning">
+              {sharedQuestion}
+            </Alert>
+            <footer style={footerStyle}>
+              <Button type="button" variant="ghost" onClick={() => setSharedQuestion(null)}>
+                Voltar
+              </Button>
+              <Button type="button" onClick={() => void save(true)}>
+                Confirmar
+              </Button>
+            </footer>
+          </div>
+        ) : (
+          <footer style={{ ...actionsStyle, ...footerStyle }}>
+            <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={saving || (!isEdit && branchesBlockCreate(links.branchesStatus, links.branches.length))}>
+              {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar pátio"}
+            </Button>
+          </footer>
+        )}
       </form>
     </Modal>
   );
@@ -480,6 +540,7 @@ function LinkSelect({
   onChange,
   options,
   loading,
+  error,
 }: {
   readonly id: string;
   readonly label: string;
@@ -488,11 +549,19 @@ function LinkSelect({
   readonly onChange: (value: string) => void;
   readonly options: readonly YardLinkOption[];
   readonly loading: boolean;
+  readonly error?: string;
 }) {
   const known = !value || options.some((option) => option.id === value);
   return (
     <div>
-      <Select id={id} label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      <Select
+        id={id}
+        label={label}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      >
         <option value="">Nenhum</option>
         {known ? null : <option value={value}>Vínculo atual</option>}
         {options.map((option) => (
@@ -502,6 +571,11 @@ function LinkSelect({
         ))}
       </Select>
       <small style={helperStyle}>{loading ? "Carregando opções…" : helper}</small>
+      {error ? (
+        <small className="form-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
     </div>
   );
 }

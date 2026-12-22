@@ -78,6 +78,9 @@ As colunas de modo (`A|F`, `B`, `R`, `L`, `O`) registram em que filtros da tela 
 Ordem fixa, primeira regra que casa vence:
 
 1. Pátio de teste → espera `registro_de_teste` (classe de registro `test`), nunca processo vivo.
+   Em seguida, a marca de exclusão (`ve_apagado`), comparada como está gravada: `S` → **excluído**, só arquivo, nunca
+   processo; `N` segue; vazia, nula ou qualquer outro valor → espera `marca_exclusao_indefinida`. A tela antiga só
+   mostrava `N`.
 2. Situação desconhecida → espera `status_desconhecido`.
 3. Fora do modo A: código de reserva → seu motivo; sem saída → `sem_data_saida_fisica`; saída inválida →
    `data_saida_invalida`; senão histórico.
@@ -101,8 +104,35 @@ Ordem fixa, primeira regra que casa vence:
 | `vinculo_ambiguo` | `ORPHAN_PARENT` |
 | `patio_nao_mapeado` | `ORPHAN_PARENT` |
 | `filial_nao_mapeada` | `ORPHAN_PARENT` |
+| `marca_exclusao_indefinida` | `AMBIGUOUS_OPEN_STATE` |
 
 A espera nunca descarta: a linha e o original vão para a área de espera do M14 com o motivo, para decisão humana.
+
+### Excluído no sistema antigo
+
+O excluído não ocupa vaga, não gera diária, não cria pessoa e não sai em edital. O registro inteiro continua no arquivo.
+Quem tem dinheiro recebido, cobrança aberta ou item travado vai **também** para a lista de pendências
+(`excluido_no_antigo;<sinais>`), para uma pessoa decidir; só foto ou vistoria conta no relatório e não vira pendência.
+O levantamento desses sinais (`collectM01ExcludedSignals`) é obrigatório e tem uma entrada por excluído: sem ele a carga
+recusa antes do lote (`legacy_m01_excluded_signals_missing`); pela metade, antes do primeiro processo
+(`legacy_m01_excluded_signals_incomplete`).
+
+### Repetir a carga
+
+- Mesmo lote, retomado depois de uma queda: quem ele já carregou conta como "já carregado", sem pendência e sem mudança.
+- Lote novo com os mesmos veículos: para com `legacy_m01_source_empty` e nada é gravado. O arquivo guarda cada veículo no
+  lote de origem. **A carga de produção é uma só**; repetir com retrato novo exige base limpa.
+- Linha do antigo que mudou depois de arquivada: a carga de pessoas recusa com `source_record_changed`.
+- Registro já promovido à mão: espera `ja_promovido_do_arquivo`, sem segundo processo.
+- Excluído que já era processo de outra carga: o processo não é tocado; aviso `excluido_no_antigo_depois_da_carga`.
+
+### Placa e identificação
+
+Placa válida = três letras, um número, uma letra ou número, dois números. `AAA0000` (três letras iguais e quatro números
+iguais), menos de 5 caracteres e "sem placa" ficam vazias. Fora do formato, com 5 caracteres ou mais, a placa é gravada
+para a busca achar, com o aviso `placa_fora_do_formato`. Identifica: placa válida, chassi de 17 caracteres ou RENAVAM de
+9 a 11 números. Placa válida repetida entre vivos não une veículos: todos ganham o aviso `placa_repetida_no_patio`.
+Aviso não conta como espera.
 
 ## 5. Datas, horas e fuso
 

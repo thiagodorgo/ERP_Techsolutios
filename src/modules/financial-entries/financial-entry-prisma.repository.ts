@@ -155,6 +155,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-GRV-ESTORNO-QUITACAO — o vínculo mora no recibo da quitação do pátio, único por lançamento.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const settlement = await this.client.impoundManualSettlement.findFirst({
+      where: { tenant_id: tenantId, entry_id: entryId },
+      select: { id: true },
+    });
+    return settlement !== null;
+  }
+
   // B-O6R-02 F4 — SELECT ... FOR UPDATE do lançamento (na transação corrente): o 2º estorno do mesmo
   // original bloqueia AQUI, e o re-check de reversão ativa dentro da tx decide 409 sobre estado
   // commitado estável. Retorna mesmo deletado (o chamador decide 404), simétrico ao findById.
@@ -442,6 +451,9 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   }
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).findActiveReversalOf(tenantId, originalEntryId));
+  }
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).hasYardSettlement(tenantId, entryId));
   }
   // B-O6R-02 F4 — standalone abre a própria transação (o lock vale só até o commit imediato); o uso
   // REAL é via a porta UoW, onde `tx` é a transação da unidade do estorno.
