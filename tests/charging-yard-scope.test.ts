@@ -138,6 +138,7 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
     "process_not_found",
     (w) => w.service.settle(ACTOR, PROCESS_ID, { account_id: OTHER_ID, payment_method: "cash", amount: "40.00", client_action_id: OTHER_ID }),
   ],
+  ["14", "getSettlementPreview", "process_not_found", (w) => w.service.getSettlementPreview(ACTOR, PROCESS_ID)],
   ["07", "getSettlementReceipt", "settlement_not_found", (w) => w.service.getSettlementReceipt(ACTOR, PROCESS_ID, OTHER_ID)],
   ["12", "getSettlementReceiptLogo", "settlement_not_found", (w) => w.service.getSettlementReceiptLogo(ACTOR, PROCESS_ID, OTHER_ID)],
   ["13", "listSettlementReceipts", "process_not_found", (w) => w.service.listSettlementReceipts(ACTOR, PROCESS_ID)],
@@ -202,6 +203,7 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "createRemoval",
       "createWithItem",
       "getEntryComposition",
+      "getSettlementPreview",
       "getSettlementReceipt",
       "getSettlementReceiptLogo",
       "getStatement",
@@ -210,7 +212,7 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "registerEntryComposition",
       "settle",
     ],
-    "os 11 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo; 04d: a lista de recibos)",
+    "os 12 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo; 04d: a lista de recibos; B-FECHA-BALCAO-QUITACAO-TELA: a prévia da quitação)",
   );
   assert.deepEqual(comments.map((method) => method.name).sort(), ["create", "list"], "os 2 métodos de ator da ChargeCommentsService");
   const withoutGate = [...service, ...comments].filter((method) => occurrences(method.body, "assertProcessInScope(") !== 1);
@@ -228,6 +230,7 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
     ["src/modules/charging/charge-prisma.repository.ts", "// recorte-patio-03r tx-entry"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r tx-removal"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r tx-settle"],
+    ["src/modules/charging/charge.service.ts", "// recorte-patio-03r preview-tx"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r replay-removal"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r replay-settle"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r read-ledger"],
