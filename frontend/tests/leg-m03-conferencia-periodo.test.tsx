@@ -125,7 +125,7 @@ const CREATED = { data: { id: CHECK_1, status: "confirmed", legacyBilledThrough:
 
 // ================================================ Rede ================================================
 
-type Call = { readonly method: string; readonly url: string; readonly body: Json | null };
+type Call = { readonly method: string; readonly url: string; readonly body: Json | null; readonly signal?: AbortSignal };
 type Handler = (call: Call) => Response | Promise<Response>;
 let calls: Call[] = [];
 let onQueue: Handler;
@@ -151,7 +151,7 @@ function resetNetwork() {
   onGate = () => json(200, { data: { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null } });
 }
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Json) : null };
+  const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Json) : null, signal: init?.signal ?? undefined };
   calls.push(call);
   if (call.url.includes("/legacy-billed-periods/queue")) return onQueue(call);
   if (call.url.includes("/legacy-billed-period/review")) return onReview(call);
@@ -289,6 +289,92 @@ test("aba e botao so com as duas chaves", async () => {
   const common = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH);
   assert.equal(text(common.container), "", "veículo comum: nada muda no dossiê");
   await common.unmount();
+});
+
+/** Relógio da busca: só as esperas de 350 ms ficam nas mãos do teste; as demais seguem o relógio de verdade. */
+function holdSearchDelay() {
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  const waiting = new Map<number, () => void>();
+  let next = -1;
+  globalThis.setTimeout = ((run: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay !== 350) return (real.set as (...args: unknown[]) => unknown)(run, delay, ...rest);
+    next -= 1;
+    waiting.set(next, run);
+    return next;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => (typeof id === "number" && waiting.delete(id) ? undefined : real.clear(id as number))) as typeof clearTimeout;
+  return {
+    pending: () => waiting.size,
+    pass: async () => {
+      const due = [...waiting.values()];
+      waiting.clear();
+      await act(async () => due.forEach((run) => run()));
+      await settle();
+    },
+    restore: () => {
+      globalThis.setTimeout = real.set;
+      globalThis.clearTimeout = real.clear;
+    },
+  };
+}
+const typeSearch = async (container: MiniDomNode, value: string) => {
+  const box = all(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…")[0];
+  await change(box, value, "campo de busca");
+};
+
+test("busca da fila espera a pessoa parar de digitar e cancela o pedido velho", async () => {
+  resetNetwork();
+  const queueCalls = () => calls.filter((call) => call.url.includes("/queue"));
+  const clock = holdSearchDelay();
+  try {
+    const page = await mountPage();
+    await clock.pass();
+    assert.equal(queueCalls().length, 1);
+    let release: (response: Response) => void = () => undefined;
+    onQueue = () => new Promise<Response>((resolve) => { release = resolve; });
+    for (const value of ["T", "TS", "TST", "TST2", "TST2B", "TST2B2", "TST2B22"]) await typeSearch(page.container, value);
+    assert.equal(queueCalls().length, 1, "digitando, nenhum pedido");
+    assert.equal(clock.pending(), 1, "cada letra recomeça a espera");
+    await clock.pass();
+    assert.deepEqual(queueCalls().slice(1).map((call) => new URL(call.url, "http://x").searchParams.get("q")), ["TST2B22"], "uma placa, um pedido");
+
+    // Trocou a busca com o pedido no ar: o velho é cancelado, e a resposta atrasada dele não aparece.
+    const late = release;
+    onQueue = () => json(200, { ...QUEUE, data: [row(PID, "NOV4D44", "pending")] });
+    await typeSearch(page.container, "NOV");
+    await clock.pass();
+    const [, old, current] = queueCalls();
+    assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted, queueCalls().length], [true, false, 3]);
+    late(json(200, { ...QUEUE, data: [row(PID, "VEL0A00", "pending")] }));
+    await settle();
+    assert.match(text(page.container), /NOV4D44/);
+    assert.doesNotMatch(text(page.container), /VEL0A00/);
+    await page.unmount();
+  } finally {
+    clock.restore();
+  }
+});
+
+test("busca nova volta para a primeira pagina num pedido so", async () => {
+  resetNetwork();
+  onQueue = () => json(200, { ...QUEUE, meta: { ...QUEUE.meta, total: 60 } });
+  const asked = () => calls.filter((call) => call.url.includes("/queue")).map((call) => new URL(call.url, "http://x").searchParams).map((params) => [params.get("q"), params.get("offset")]);
+  const clock = holdSearchDelay();
+  try {
+    const page = await mountPage();
+    await clock.pass();
+    const goNext = () => press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
+    await goNext();
+    for (const value of ["TST", "", "TST"]) {
+      await typeSearch(page.container, value);
+      await clock.pass();
+      if (value) await goNext();
+    }
+    assert.deepEqual(asked(), [[null, "0"], [null, "25"], ["TST", "0"], ["TST", "25"], [null, "0"], ["TST", "0"], ["TST", "25"]]);
+    await page.unmount();
+  } finally {
+    clock.restore();
+  }
 });
 
 test("efeito antes de confirmar e 409 sem reenvio", async () => {

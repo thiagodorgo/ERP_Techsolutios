@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-extrato-ajuste-reenvio-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte com PostgreSQL real, papel sem bypass e base própria no drill: roda no job backend-postgres, com guarda de zero skip."
+}

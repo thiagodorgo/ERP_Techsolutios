@@ -39,10 +39,12 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     try {
       if (input.reserveAccount) {
+        // FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
+        // Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT.
         const accounts = await this.client.$queryRaw<Array<{ id: string; is_active: boolean; currency: string }>>(Prisma.sql`
           SELECT id, is_active, currency FROM financial_accounts
           WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.accountId}::uuid
-          FOR UPDATE
+          FOR SHARE
         `);
         const account = accounts[0];
         if (!account) throw invalidAccountReferenceError();

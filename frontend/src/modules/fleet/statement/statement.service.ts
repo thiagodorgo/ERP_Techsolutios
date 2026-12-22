@@ -1,10 +1,11 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { adaptStatementGroup, adaptStatementLedger, emptyLedger } from "./statement.adapter";
+import { adaptStatementAdjustment, adaptStatementGroup, adaptStatementLedger, emptyLedger } from "./statement.adapter";
 import type {
   ProfessionalStatementGroup,
   ProfessionalStatementLedger,
   StatementAdjustmentPayload,
+  StatementAdjustmentResult,
   StatementApiContext,
   StatementQuery,
 } from "./statement.types";
@@ -34,11 +35,12 @@ export async function getProfessionalStatement(
 }
 
 // D-Ω4C-EXTRATO-CREATE-SCOPE — o POST cria SOMENTE AJUSTE (o backend força entry_type=adjustment). Enviamos
-// snake_case (contrato documentado); a direção é escolhida (débito OU crédito).
+// snake_case (contrato documentado); a direção é escolhida (débito OU crédito). `client_action_id` vai sempre: com ela,
+// reenviar o mesmo pedido devolve 200 `replayed` com o ajuste já gravado, em vez de lançar outro.
 export async function createStatementAdjustment(
   context: StatementApiContext,
   payload: StatementAdjustmentPayload,
-): Promise<ProfessionalStatementGroup | null> {
+): Promise<StatementAdjustmentResult> {
   const response = await apiRequest<unknown>("/professional-statements", {
     ...context,
     method: "POST",
@@ -49,9 +51,10 @@ export async function createStatementAdjustment(
       amount: payload.amount,
       installment_total: payload.installmentTotal,
       first_due_date: payload.firstDueDate,
+      client_action_id: payload.clientActionId,
     },
   });
-  return adaptStatementGroup(response);
+  return adaptStatementAdjustment(response);
 }
 
 // RN-EXT-01 — DELETE lógico ("retirar do extrato"). Trava com 409 se houver parcela liquidada; o chamador

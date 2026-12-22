@@ -1,4 +1,7 @@
+import { ApiError } from "../../../services/api/client";
 import type {
+  ReboqueAuthorizationFilter,
+  ReboqueAuthorizationStatus,
   ReboqueItem,
   ReboquesData,
   ReboquesPagination,
@@ -69,8 +72,91 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
+    authorizationStatus: readAuthorizationStatus(item),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+const AUTHORIZATION_STATUSES: readonly ReboqueAuthorizationStatus[] = ["VALID", "EXPIRING", "EXPIRED", "NONE"];
+
+function readAuthorizationStatus(item: Record<string, unknown>): ReboqueAuthorizationStatus | undefined {
+  const raw = readString(item, ["authorizationStatus", "authorization_status"]);
+  return AUTHORIZATION_STATUSES.find((status) => status === raw);
+}
+
+const AUTHORIZATION_LABELS: Record<ReboqueAuthorizationStatus, string> = {
+  VALID: "Vigente",
+  EXPIRING: "Vencendo",
+  EXPIRED: "Vencida",
+  NONE: "Sem autorização",
+};
+
+export function getAuthorizationLabel(status: ReboqueAuthorizationStatus | undefined): string {
+  return status ? AUTHORIZATION_LABELS[status] : "—";
+}
+
+export function getAuthorizationTone(status: ReboqueAuthorizationStatus | undefined) {
+  if (status === "VALID") return "success" as const;
+  if (status === "EXPIRING") return "warning" as const;
+  if (status === "EXPIRED" || status === "NONE") return "danger" as const;
+  return "default" as const;
+}
+
+/** O dia da validade: os 10 primeiros caracteres da data do servidor (já no fuso de negócio), nunca o fuso do navegador. */
+export function authorizationDay(value: string | null | undefined): string | null {
+  const day = value?.slice(0, 10);
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+export function formatAuthorizationDay(value: string | null | undefined): string {
+  const day = authorizationDay(value);
+  return day ? day.split("-").reverse().join("/") : "—";
+}
+
+/** Hoje no fuso de negócio (São Paulo), como AAAA-MM-DD. */
+export function businessToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function addDays(day: string, amount: number): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date + amount)).toISOString().slice(0, 10);
+}
+
+/** Endereço `?autorizacao=` ↔ filtro do servidor. */
+export const AUTHORIZATION_URL_VALUES: Record<string, ReboqueAuthorizationFilter> = {
+  sem: "none",
+  vencendo: "expiring",
+  vencida: "expired",
+  vigente: "valid",
+};
+
+export function authorizationUrlValue(filter: ReboqueAuthorizationFilter): string {
+  return Object.entries(AUTHORIZATION_URL_VALUES).find(([, value]) => value === filter)?.[0] ?? "";
+}
+
+const ERROR_TEXT_BY_REASON: Record<string, string> = {
+  renewal_not_due: "A validade atual já passa de 7 dias; a renovação a encurtaria. Nada a renovar.",
+  renewal_without_authorization: "Reboque sem autorização cadastrada. Informe a data em Autorizado até.",
+  renewal_vehicle_inactive: "Reboque inativo não pode ser renovado. Reative o reboque antes.",
+  renewal_stale: "A validade deste reboque mudou enquanto você renovava. Conferimos a data atual; tente de novo se ainda for preciso.",
+  renewal_conflicting_fields: "Não é possível renovar e informar a data ao mesmo tempo.",
+  invalid_date: "Data inválida. Informe um dia válido em Autorizado até.",
+  duplicate_plate: "Já existe um reboque ativo com esta placa para este fornecedor.",
+};
+
+/** Texto em português por motivo do servidor; sem motivo conhecido, a mensagem genérica do cliente. */
+export function describeReboqueError(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError) return (cause.reason && ERROR_TEXT_BY_REASON[cause.reason]) || cause.message || fallback;
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+export function isStaleRenewal(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.reason === "renewal_stale";
+}
+
+export function isAuthorizationFilter(value: string): value is ReboqueAuthorizationFilter {
+  return value === "valid" || value === "expiring" || value === "expired" || value === "none";
 }
 
 function adaptPagination(

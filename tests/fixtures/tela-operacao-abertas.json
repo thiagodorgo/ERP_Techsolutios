@@ -6,6 +6,20 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/impound-processes/entry-charge-suggestion": [
+      "legacy_release_operator",
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager",
+      "legacy_yard_operator",
+      "legacy_yard_supervisor"
+    ],
+    "GET /api/v1/impound-processes/entry-options": [
+      "legacy_release_operator",
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager",
+      "legacy_yard_operator",
+      "legacy_yard_supervisor"
+    ],
     "GET /api/v1/legacy-archive/records": [
       "legacy_consultation",
       "legacy_management_consultation",
@@ -107,6 +121,8 @@
   "abremPerfisSomados": [
     "GET /api/v1/field-locations/history",
     "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+    "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/legacy-archive/records",
     "GET /api/v1/legacy-import/issues",
     "GET /api/v1/service-catalog",
@@ -196,6 +212,8 @@
     "GET /api/v1/impound-processes/auction-funnel",
     "GET /api/v1/impound-processes/branch-options",
     "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+    "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
     "GET /api/v1/inventory-items",
     "GET /api/v1/inventory-items/:itemId",

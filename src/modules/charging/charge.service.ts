@@ -12,6 +12,7 @@ import {
   type FinancialAccountRef,
 } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
@@ -834,7 +835,7 @@ export class ChargeService {
     const competencia = deriveCompetencia(parsed.occurredAt);
     const runner = await this.resolveSettlementUnit(this.postDailies);
     try {
-      return await runner.run(actor.tenantId, (unit) =>
+      return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
           actor,
           tenantId: actor.tenantId,
@@ -846,7 +847,7 @@ export class ChargeService {
           accountId: money?.accountId,
           competencia,
         }),
-      );
+      ));
     } catch (error) {
       if (error instanceof ManualSettlementDuplicateActionError) {
         // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
@@ -928,7 +929,7 @@ export class ChargeService {
     if (!settlement || settlement.processId !== normalizedProcessId) throw settlementNotFoundError();
     if (seen.byAction) return replaySettlementReversal(seen.byAction, fingerprint, settlement);
     try {
-      return await runner.run(actor.tenantId, (unit) =>
+      return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runSettlementReversalInUnit(unit, {
           actor,
           processId: normalizedProcessId,
@@ -939,7 +940,7 @@ export class ChargeService {
           now: new Date(),
           duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, accrual.frozenAt && accrual.frozenAt < now ? accrual.frozenAt : now)),
         }),
-      );
+      ));
     } catch (error) {
       if (!(error instanceof SettlementReversalDuplicateError)) throw error;
       // A unicidade derrubou a transação (NADA foi gravado): relê o vencedor fora dela, com o recorte conferido de novo.

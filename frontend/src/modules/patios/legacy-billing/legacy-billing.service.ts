@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
 import {
   EMPTY_LEGACY_QUEUE,
   type LegacyBillingApiContext,
@@ -205,10 +205,12 @@ export function buildQueueQuery(query: LegacyQueueQuery): string {
 
 const checkPath = (processId: string) => `/impound-processes/${encodeURIComponent(processId)}/release/legacy-billed-period`;
 
-export async function listLegacyQueue(context: LegacyBillingApiContext, query: LegacyQueueQuery): Promise<LegacyQueueData> {
+/** `signal` cancela o pedido velho. Usa `apiBlobRequest` porque é a porta do cliente HTTP que aceita cancelamento. */
+export async function listLegacyQueue(context: LegacyBillingApiContext, query: LegacyQueueQuery, signal?: AbortSignal): Promise<LegacyQueueData> {
   if (isMockMode()) return EMPTY_LEGACY_QUEUE;
   try {
-    return adaptQueue(await apiRequest<unknown>(`/impound-processes/legacy-billed-periods/queue${buildQueueQuery(query)}`, context));
+    const { blob } = await apiBlobRequest(`/impound-processes/legacy-billed-periods/queue${buildQueueQuery(query)}`, { ...context, signal });
+    return adaptQueue(JSON.parse(await blob.text()) as unknown);
   } catch (error) {
     rethrow(error);
   }

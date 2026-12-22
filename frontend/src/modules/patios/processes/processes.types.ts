@@ -261,7 +261,7 @@ export type ProcessBranchOptions = {
 
 // Aviso que a criação devolve junto do processo (ex.: sem tarifa vigente para a filial e a categoria).
 export type ProcessCreateWarning = { readonly code: string; readonly message: string };
-export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[] };
+export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[]; readonly replayed: boolean };
 
 // Evento da cadeia de custódia (I2) — hashes/seq/prev_hash são PROVA (exibíveis). payload = dado do evento.
 export type CustodyEventItem = {
@@ -355,7 +355,15 @@ export type InspectionView = {
   readonly complete: boolean;
   readonly stages: InspectionPhotoStageDescriptor[];
   readonly positions: InspectionPhotoPositionDescriptor[];
+  // B-FECHA-RECEPCAO-TELA — valor opaco do rascunho, devolvido em `expected_draft_revision` ao salvar; ausente = não mandar.
+  readonly draftRevision?: string;
 } | null;
+
+/** A vistoria gravada por um salvamento ou pela conclusão, com a revisão nova do rascunho. */
+export type InspectionDraftResult = {
+  readonly inspection: InspectionData;
+  readonly draftRevision?: string;
+};
 
 export type ProcessesPagination = {
   readonly limit: number;
@@ -476,6 +484,9 @@ export type ProcessOwnerAddress = {
 // Criação manual MÍNIMA (R3): identidade + origin_authority (req) + profile_id (req) + yard_id (opcional).
 // D-Ω5P-09: bem não identificado exige justificativa (unidentifiedReason). O processo nasce IN_REMOVAL.
 export type ProcessCreatePayload = {
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio (mora no rascunho) e a confirmação do aviso de placa já aberta.
+  readonly actionId?: string;
+  readonly confirmOpenProcess?: boolean;
   readonly profileId: string;
   readonly originAuthority: string;
   readonly yardId?: string;

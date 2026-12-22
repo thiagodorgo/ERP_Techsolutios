@@ -98,6 +98,9 @@ function readyRelease(): ReleaseDto {
     recipientDocument: "123.456.789-00",
     recipientRelationship: "OWNER",
     recipientRelationshipLabel: "Proprietário",
+    // B-LEG-M01-06b — o servidor passou a exigir telefone e rua de quem retira na restituição definitiva.
+    recipientPhone: "(81) 90000-0000",
+    recipientStreet: "Rua Exemplo",
     authorityApprovedAt: "2026-07-27T11:00:00.000Z",
     authorityReference: "Ofício 4521/2026",
   });
@@ -112,26 +115,27 @@ function settledStatement(): ChargeStatementView {
 }
 
 // ── (1) Predicado PURO do gate: o botão só habilita com as 5 pré-condições satisfeitas ───────────────────────
-test("gate I5: isConsumeEnabled só é true com as 5 pré-condições satisfeitas (espelho de guardReleaseGate)", () => {
+test("gate I5: isConsumeEnabled só é true com todas as pré-condições satisfeitas (espelho de guardReleaseGate)", () => {
   const ready = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
-  assert.equal(ready.length, 5);
+  assert.equal(ready.length, 6);
   assert.equal(isConsumeEnabled(ready), true);
 
   // Cada pré-condição, quebrada isoladamente, DESABILITA a consumação.
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck({ satisfied: false })], settledStatement())), false, "checklist obrigatório pendente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), authorityApprovedAt: null }), [buildCheck()], settledStatement())), false, "autoridade ausente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), recipientName: null }), [buildCheck()], settledStatement())), false, "quem retira ausente");
+  assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), recipientStreet: null }), [buildCheck()], settledStatement())), false, "rua ausente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], buildStatement())), false, "débitos em aberto");
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement().reconciliationPending ? settledStatement() : { ...settledStatement(), reconciliationPending: true })), false, "reconciliação pendente");
   // Sem a guia de débitos (statement null) a UI NÃO afirma que os débitos estão quitados → mantém desabilitado.
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], null)), false, "guia indisponível");
 });
 
-test("gate: a ordem das 5 pré-condições espelha guardReleaseGate (reconciliação→débitos→checklist→autoridade→quem retira)", () => {
+test("gate: a ordem das pré-condições espelha guardReleaseGate (reconciliação→débitos→checklist→autoridade→quem retira→contato)", () => {
   const gate = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
   assert.deepEqual(
     gate.map((precondition) => precondition.key),
-    ["reconciliation_pending", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing"],
+    ["reconciliation_pending", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing", "recipient_contact_missing"],
   );
 });
 

@@ -23,7 +23,7 @@ import { moneyToCents, type SettlementReversalBody } from "./charge.validators.j
 // UMA transação por ato: o dinheiro sai do caixa (contra-lançamento), o título é CANCELADO (aberto, ele cobraria a
 // mesma dívida outra vez), as cobranças do ato voltam a ficar em aberto, o requisito de quitação da liberação volta a
 // pendente e o recibo ganha um registro de estorno (nunca é alterado). Falhou qualquer passo ⇒ nada fica gravado.
-// Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → lançamento → título. A mesma da
+// Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → título → lançamento. A mesma da
 // quitação e do estorno do Financeiro. A única escrita antes do dinheiro são os dias devidos que faltavam no livro.
 
 // Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu, foi a leilão a
@@ -130,7 +130,9 @@ export async function runSettlementReversalInUnit(
   await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
   const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
   await postDueDailiesOrRefuse(unit, input);
-  // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro.
+  // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro. O TÍTULO é travado
+  // antes do lançamento, como nas portas do Financeiro (B-GRV-FIN-DEADLOCK): na ordem inversa, um travaria o outro.
+  await unit.fin.titles.findByIdForUpdate(tenantId, settlement.titleId); // REVERSAL_TITLE_FIRST
   const { counter, restoredTitle } = await reverseSettlementEntry(unit.fin, {
     tenantId,
     userId,

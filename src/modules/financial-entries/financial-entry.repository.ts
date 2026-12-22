@@ -540,6 +540,11 @@ export function toAggregateItem(bucket: string | null, count: number, inflow: nu
   return { bucket, count, inflow: roundedIn, outflow: roundedOut, net: roundMoney(roundedIn - roundedOut) };
 }
 
+/** B-GRV-FIN-DEADLOCK — o banco desfez a gravação por conflito em todas as tentativas (`runLedgerWrite`). */
+export function ledgerConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
+}
+
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
