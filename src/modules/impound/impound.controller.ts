@@ -74,21 +74,38 @@ export class ImpoundController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const process = await service.create(actor, request.body ?? {});
-    // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.created",
-      resourceType: "impound_process",
-      resourceId: process.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: process.status },
-    });
+    let opened: Awaited<ReturnType<ImpoundService["openOrReplay"]>>;
+    try {
+      opened = await service.openOrReplay(actor, request.body ?? {});
+    } catch (error) {
+      // B-GRV-PROCESSO-ENTRADA-REENVIO — os dois 409 da abertura levam o próximo passo (id e situação) no corpo.
+      if (error instanceof ImpoundError && error.details !== undefined) {
+        return {
+          status: error.statusCode,
+          body: { error: { code: error.code, reason: error.reason, message: error.message, details: error.details } },
+        };
+      }
+      throw error;
+    }
+    const { process, replayed } = opened;
+    // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.
+    if (!replayed) {
+      // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.created",
+        resourceType: "impound_process",
+        resourceId: process.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: process.status },
+      });
+    }
     // B-LEG-M12-12 — a entrada manual AVISA no momento quando não há tarifa vigente para a filial e a
     // categoria do veículo (paridade com cobranca-pagamento-005); o motor de diárias segue falhando fechado.
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(actor.tenantId, process.id);
-    return { status: 201, data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+    const data = { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] };
+    return replayed ? { status: 200, body: { data, replayed: true } } : { status: 201, data };
   }
 
   // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (impound:read + charging:read; leitura, nada lançado).

@@ -41,6 +41,7 @@ import type {
   EntryPricingContext,
   ImpoundProcess,
   ImpoundHold,
+  ImpoundOpenAction,
   HoldProcessInput,
   ReleaseHoldInput,
   ImpoundHoldResult,
@@ -73,7 +74,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, OPEN_PROCESS_STATUSES, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
 import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
@@ -200,6 +201,14 @@ export function byMostRecentEntry(left: ImpoundProcess, right: ImpoundProcess): 
   return passageEntry(right) - passageEntry(left) || right.createdAt.getTime() - left.createdAt.getTime();
 }
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO — anulado nunca aparece para o proprietário, e entre abertos vale o que já chegou ao
+// pátio: o que ainda está a caminho (em remoção, sem chegada) só aparece quando não há outro aberto. PURA: banco e memória.
+export function pickPlatePassage(passages: readonly ImpoundProcess[]): ImpoundProcess | undefined {
+  const visible = passages.filter((process) => !process.voidedAt).sort(byMostRecentEntry);
+  const open = visible.filter((process) => !PLATE_LOOKUP_FINAL_STATUSES.includes(process.status));
+  return open.find((process) => process.status !== "IN_REMOVAL" || process.enteredAt) ?? open[0] ?? visible[0];
+}
+
 export type ChainSnapshot = {
   readonly head: { readonly seq: number; readonly hash: string | null };
   readonly events: readonly CustodyEvent[];
@@ -248,6 +257,10 @@ export type SpotAccessScope = {
 
 export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — o processo que ESTE envio já abriu, com a impressão do pedido gravado.
+  findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined>;
+  // Processos abertos da placa (normalizada) no pátio, do mais novo ao mais antigo.
+  findOpenProcessesByPlate(tenantId: string, yardId: string, plate: string): Promise<readonly ImpoundProcess[]>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
   aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates>;
   countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>>;
@@ -360,6 +373,8 @@ type StoredInspectionPhoto = InspectionPhoto & {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
+  private readonly openActions = new Map<string, ImpoundOpenAction>();
   private readonly legalRestrictions = new Map<string, ProcessLegalRestriction>();
   private readonly operationalProfiles = new Map<string, ProcessOperationalProfile>();
   private readonly events: CustodyEvent[] = [];
@@ -406,6 +421,24 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.auctionEventLookup ? this.auctionEventLookup(tenantId, processId) !== null : false;
   }
 
+  async findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
+    for (const process of this.processes.values()) {
+      const action = this.openActions.get(process.id);
+      if (process.tenantId === tenantId && action?.openActionId === openActionId) {
+        return { ...process, openRequestHash: action.openRequestHash };
+      }
+    }
+    return undefined;
+  }
+
+  async findOpenProcessesByPlate(tenantId: string, yardId: string, plate: string): Promise<readonly ImpoundProcess[]> {
+    const target = normalizePlateKey(plate);
+    return [...this.processes.values()]
+      .filter((process) => process.tenantId === tenantId && process.yardId === yardId && !process.voidedAt
+        && OPEN_PROCESS_STATUSES.has(process.status) && normalizePlateKey(process.vehiclePlate ?? "") === target)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  }
+
   async createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     // Idempotência OS→custódia (D-Ω5P-RECON-B) — espelha o índice PARCIAL único (tenant, service_order).
     if (input.serviceOrderId) {
@@ -415,6 +448,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       if (clash) {
         throw new ImpoundError(409, "IMPOUND_CONFLICT", "duplicate_service_order", "A custody process already exists for this service order.");
       }
+    }
+
+    // A chave repetida é recusada antes de qualquer gravação, como o índice único faz no banco.
+    if (input.openAction && (await this.findProcessByOpenAction(input.tenantId, input.openAction.openActionId))) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "duplicate", "A record with this natural key already exists.");
     }
 
     const now = new Date();
@@ -476,6 +514,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       updatedAt: now,
     };
     this.processes.set(base.id, base);
+    if (input.openAction) this.openActions.set(base.id, input.openAction);
     // Evento de abertura (seq=1) na MESMA operação. T-27: se a abertura falha, o processo recém-inserido NÃO
     // sobrevive — paridade com a transação única do PostgreSQL (registro + abertura + âncora).
     let process: ImpoundProcess;
@@ -523,6 +562,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // B-LEG-M12-12C — desfaz um processo recém-criado (registro, eventos e âncoras) quando a unidade da criação falha.
   private removeProcessForRollback(tenantId: string, processId: string): void {
     this.processes.delete(processId);
+    this.openActions.delete(processId);
     for (let index = this.events.length - 1; index >= 0; index -= 1) {
       const event = this.events[index]!;
       if (event.tenantId === tenantId && event.processId === processId) this.events.splice(index, 1);
@@ -872,10 +912,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const target = normalizePlateKey(plate);
-    const passages = [...this.processes.values()]
-      .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target)
-      .sort(byMostRecentEntry);
-    return passages.find((process) => !PLATE_LOOKUP_FINAL_STATUSES.includes(process.status)) ?? passages[0];
+    return pickPlatePassage([...this.processes.values()]
+      .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target));
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
@@ -2005,6 +2043,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.operationalProfiles.clear();
     this.entryCorrectionQueue.clear();
     this.processes.clear();
+    this.openActions.clear();
     this.events.length = 0;
     this.anchors.length = 0;
     this.inspections.clear();

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
-import { ApiError } from "../../../../services/api/client";
+import { ApiError, type ApiErrorProcess } from "../../../../services/api/client";
 import { formatMoney } from "../../charges/charges.adapter";
 import { getEntryChargeSuggestion, getEntryOptions, type EntryOptions } from "../entry-options.service";
 import {
@@ -13,6 +13,8 @@ import {
   entryDateIsAnotherDay,
   entryDateToIso,
   firstStepWithError,
+  formatDateTime,
+  getStatusLabel,
   processCreateFieldStep,
   removalTimesWarning,
   selectEntryChargeItems,
@@ -21,12 +23,13 @@ import {
 import {
   EMPTY_PROCESS_DRAFT,
   clearProcessDraft,
+  legacyProcessDraftKey,
   processDraftKey,
   readProcessDraft,
   writeProcessDraft,
   type ProcessDraft,
 } from "../processes.draft";
-import { createProcess, listEntryChargePreview, listProcessBranchOptions } from "../processes.service";
+import { createProcess, listEntryChargePreview, listProcessBranchOptions, newImpoundActionId } from "../processes.service";
 import type {
   EntryChargePreviewState,
   ProcessBranchOptions,
@@ -36,6 +39,15 @@ import type {
   ProcessDetail,
   ProcessesApiContext,
 } from "../processes.types";
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO — o que a tela diz quando o envio não abriu um processo novo. A decisão é pela razão do
+// servidor, nunca pelo status: o mesmo envio já abriu com outros dados, a placa já tem processo aberto no pátio, ou não deu
+// para confirmar (queda de rede ou falha do servidor: a mesma chave é reenviada e nada se duplica).
+type OpenNotice =
+  | { readonly kind: "conflict"; readonly processes: readonly ApiErrorProcess[] }
+  | { readonly kind: "same-plate"; readonly processes: readonly ApiErrorProcess[] }
+  | { readonly kind: "voided" }
+  | { readonly kind: "uncertain" };
 
 // Entrada manual (R3, impound:create). B-LEG-M12-12b (Tela 4 do lote Cadastros, aprovada pelo dono em 03/12): três
 // passos — Veículo e proprietário · Origem e remoção · Conferir e salvar —, rascunho guardado no navegador, pátio
@@ -56,6 +68,7 @@ const summaryGrid: CSSProperties = { display: "grid", gridTemplateColumns: "minm
 const summaryLabel: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
 const warningStyle: CSSProperties = { display: "block", margin: "var(--space-4) 0 0", fontSize: "var(--text-sm)", color: "var(--color-status-warning)" };
 const tagRow: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "center", marginTop: "var(--space-4)" };
+const noticeActions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", marginTop: "var(--space-4)" };
 const chargesBlock: CSSProperties = { marginTop: "var(--space-16)" };
 const moneyCell: CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
 
@@ -67,20 +80,24 @@ const NO_ENTRY_OPTIONS: EntryOptions = { yards: [], profiles: [], vehicleTypes: 
 
 export function NovoProcessoModal({
   context,
+  userId,
   onClose,
   onCreated,
+  onOpenProcess,
 }: {
   readonly context: ProcessesApiContext;
+  readonly userId?: string;
+  readonly onOpenProcess?: (processId: string) => void;
   readonly onClose: () => void;
   readonly onCreated: (created: ProcessDetail | null, warnings: readonly ProcessCreateWarning[]) => void;
 }) {
   const permissions = context.permissions ?? [];
   const canSeeEntryValues = permissions.includes("charging:read");
-  const draftKey = processDraftKey(context.tenantId);
+  const draftKey = processDraftKey(context.tenantId, userId);
   // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
   const [form, setForm] = useState<ProcessDraft>(() => {
     const draft = readProcessDraft(draftKey) ?? EMPTY_PROCESS_DRAFT;
-    return draft.enteredAt ? draft : { ...draft, enteredAt: entryDateInputValue(new Date()) };
+    return { ...draft, actionId: draft.actionId || newImpoundActionId(), enteredAt: draft.enteredAt || entryDateInputValue(new Date()) };
   });
   const [{ yards, profiles, vehicleTypes }, setOptions] = useState<EntryOptions>(NO_ENTRY_OPTIONS);
   const [optionsState, setOptionsState] = useState<LoadState>("loading");
@@ -89,13 +106,23 @@ export function NovoProcessoModal({
   const [branchState, setBranchState] = useState<LoadState>("loading");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<OpenNotice | null>(null);
+  const [replayed, setReplayed] = useState<ProcessDetail | null>(null);
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<EntryChargePreviewState>({ status: "idle" });
   const [previewNonce, setPreviewNonce] = useState(0);
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  // O aviso cresce abaixo da dobra: a janela rola até ele e os botões ficarem à vista.
+  useEffect(() => {
+    if (notice) actionsRef.current?.scrollIntoView?.({ block: "end" });
+  }, [notice]);
 
   const set = <K extends keyof ProcessDraft>(field: K, value: ProcessDraft[K]) => setForm((current) => ({ ...current, [field]: value }));
+
+  useEffect(() => clearProcessDraft(legacyProcessDraftKey(context.tenantId)), [context.tenantId]);
 
   // Rascunho: cada mudança fica guardada neste navegador até salvar ou cancelar.
   useEffect(() => {
@@ -195,6 +222,7 @@ export function NovoProcessoModal({
   const anotherDay = entryDateIsAnotherDay(form.enteredAt);
   const payload = useMemo<ProcessCreatePayload>(
     () => ({
+      actionId: form.actionId,
       profileId: form.profileId,
       originAuthority: form.originAuthority.trim(),
       yardId: form.yardId || undefined,
@@ -245,6 +273,7 @@ export function NovoProcessoModal({
 
   function goTo(next: number) {
     setServerError(null);
+    setNotice(null);
     if (next > step) {
       const errors = validateProcessCreate(payload).filter((error) => processCreateFieldStep(error.field) < next);
       const firstStep = firstStepWithError(errors);
@@ -269,7 +298,20 @@ export function NovoProcessoModal({
       goTo(step + 1);
       return;
     }
+    await send(payload);
+  }
+
+  // Outra chave: a pessoa disse que é outro veículo. O rascunho recebe a chave nova antes do envio.
+  async function sendAsNew() {
+    const actionId = newImpoundActionId();
+    writeProcessDraft(draftKey, { ...form, actionId });
+    set("actionId", actionId);
+    await send({ ...payload, actionId });
+  }
+
+  async function send(payload: ProcessCreatePayload) {
     setServerError(null);
+    setNotice(null);
     const errors = validateProcessCreate(payload);
     const firstStep = firstStepWithError(errors);
     if (firstStep !== null) {
@@ -283,9 +325,16 @@ export function NovoProcessoModal({
       const result = await createProcess(context, payload);
       saved.current = true;
       clearProcessDraft(draftKey);
-      onCreated(result.process, result.warnings);
+      if (result.replayed && result.process) setReplayed(result.process);
+      else onCreated(result.process, result.warnings);
     } catch (error) {
-      if (error instanceof ApiError && error.status !== 401 && error.status < 500) {
+      if (error instanceof ApiError && error.reason === "client_action_conflict") {
+        setNotice({ kind: "conflict", processes: error.processes ?? [] });
+      } else if (error instanceof ApiError && error.reason === "open_process_voided") {
+        setNotice({ kind: "voided" });
+      } else if (error instanceof ApiError && error.reason === "open_process_same_plate") {
+        setNotice({ kind: "same-plate", processes: error.processes ?? [] });
+      } else if (error instanceof ApiError && error.status !== 401 && error.status < 500) {
         // O servidor recusou: a criação é atômica, nada foi gravado. Com campo, volta ao passo dele com o campo
         // marcado; preço ou tarifa mudados pedem uma prévia nova.
         const failure = describeProcessCreateFailure({ status: error.status, reason: error.reason, field: error.field });
@@ -296,12 +345,27 @@ export function NovoProcessoModal({
         const suggestionChanged = error.reason === "charge_items_forbidden";
         if (suggestionChanged) setServerError("O item sugerido mudou. Confira os itens de cobrança e salve de novo. Nada foi gravado.");
         if (failure.refreshPreview || suggestionChanged) setPreviewNonce((value) => value + 1);
+      } else if (error instanceof ApiError && error.status === 401) {
+        setServerError(error.message);
       } else {
-        setServerError(error instanceof Error ? error.message : "Não foi possível registrar o processo.");
+        setNotice({ kind: "uncertain" });
       }
     } finally {
       setSaving(false);
     }
+  }
+
+  if (replayed) {
+    return (
+      <Modal title="Novo processo" open onClose={() => onCreated(replayed, [])} size="lg">
+        <Alert title="Este processo já estava aberto; nada foi duplicado." tone="info">
+          O envio anterior tinha chegado ao servidor. O processo está pronto para seguir.
+        </Alert>
+        <footer style={footerStyle}>
+          <Button type="button" onClick={() => onCreated(replayed, [])}>Abrir o processo</Button>
+        </footer>
+      </Modal>
+    );
   }
 
   // Carregando as opções: o formulário já aparece (o passo 1 não depende dos pátios) e o campo Pátio espera a lista.
@@ -587,9 +651,84 @@ export function NovoProcessoModal({
             children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
           }))}
         />
-        <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
+        <div ref={actionsRef}>
+          {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
+          {notice ? (
+            <div role="alert" style={{ marginTop: "var(--space-16)" }}>
+              <OpenNoticeAlert
+                notice={notice}
+                saving={saving}
+                onOpenProcess={onOpenProcess}
+                onSendAsNew={() => void sendAsNew()}
+                onConfirm={() => void send({ ...payload, confirmOpenProcess: true })}
+              />
+            </div>
+          ) : null}
+          <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
+        </div>
       </form>
     </Modal>
+  );
+}
+
+/** O aviso da abertura e os próximos passos. Só cita processo que o servidor disse que a pessoa vê. */
+function OpenNoticeAlert({
+  notice,
+  saving,
+  onOpenProcess,
+  onSendAsNew,
+  onConfirm,
+}: {
+  readonly notice: OpenNotice;
+  readonly saving: boolean;
+  readonly onOpenProcess?: (processId: string) => void;
+  readonly onSendAsNew: () => void;
+  readonly onConfirm: () => void;
+}) {
+  if (notice.kind === "uncertain") {
+    return (
+      <Alert title="Sem confirmação do servidor" tone="warning">
+        Não deu para confirmar se o processo foi aberto. Tente de novo aqui: ele não será aberto duas vezes.
+      </Alert>
+    );
+  }
+  if (notice.kind === "voided") {
+    return (
+      <Alert title="O processo aberto por este envio foi anulado." tone="warning">
+        <span>Para registrar a entrada, abra outro processo com estes dados.</span>
+        <span style={noticeActions}>
+          <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onSendAsNew}>Abrir novo</Button>
+        </span>
+      </Alert>
+    );
+  }
+  if (notice.kind === "conflict") {
+    const [opened] = notice.processes;
+    return (
+      <Alert title="Este envio já abriu um processo, com outros dados." tone="warning">
+        <span style={noticeActions}>
+          {opened && onOpenProcess ? (
+            <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => onOpenProcess(opened.id)}>Abrir o processo</Button>
+          ) : null}
+          <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onSendAsNew}>
+            {opened ? "É outro veículo: abrir novo" : "Abrir novo"}
+          </Button>
+        </span>
+      </Alert>
+    );
+  }
+  return (
+    <Alert title="Já existe processo aberto desta placa neste pátio" tone="warning">
+      {onOpenProcess ? notice.processes.map((process) => (
+        <span key={process.id} style={noticeActions}>
+          <span>{`${getStatusLabel(process.status)}, aberto em ${formatDateTime(process.openedAt)}`}</span>
+          <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => onOpenProcess(process.id)}>Abrir o existente</Button>
+        </span>
+      )) : null}
+      <span style={noticeActions}>
+        <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onConfirm}>Abrir outro mesmo assim</Button>
+      </span>
+    </Alert>
   );
 }
 

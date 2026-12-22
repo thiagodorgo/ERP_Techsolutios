@@ -5319,6 +5319,10 @@ model ImpoundProcess {
   identity_id                        String?                       @db.Uuid
   // B-LEG-M12-07 — financeira do veículo financiado (FK composta tenant-first na migração).
   financial_institution_id String?   @db.Uuid
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave e impressão digital do envio que abriu o processo. As duas ou nenhuma (CHECK);
+  // índice único parcial (tenant_id, open_action_id) na migração. Nunca saem em DTO.
+  open_action_id         String?   @db.Uuid
+  open_request_hash      String?   @db.Char(64)
   custody_seq_head       Int       @default(0)
   custody_hash_head      String?
   created_by             String?   @db.Uuid
