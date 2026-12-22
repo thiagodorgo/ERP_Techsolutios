@@ -11,6 +11,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
+import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
@@ -434,7 +435,8 @@ export function UsersPage() {
 
   function detail(row: UserAccessRow) {
     const { user } = row;
-    const teamText = !user.teams || user.teams.length === 0 ? "Sem equipe" : user.teams.map((team) => team.name).join(", ");
+    const departmentText = (user.teams ?? []).filter((team) => isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem departamento";
+    const teamText = (user.teams ?? []).filter((team) => !isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem equipe";
     const signals = attentionSignals(row, now);
     const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
     return (
@@ -463,6 +465,7 @@ export function UsersPage() {
                 <span className="pat-ab-detail-label">Identificação</span>
                 <DetailField label="Nome">{user.name}</DetailField>
                 <DetailField label="E-mail">{user.email || "Não informado"}</DetailField>
+                <DetailField label="Departamento">{departmentText}</DetailField>
                 <DetailField label="Equipes">{teamText}</DetailField>
                 <DetailField label="Criado em">{row.createdAt ? `${formatSpDateTime(row.createdAt).slice(0, 10)} · ${relativeDays(row.createdAt, now)}` : "—"}</DetailField>
               </div>
