@@ -22,6 +22,22 @@ const connectionString = process.env.DATABASE_URL;
 const MENSAGEM = "Você só pode dar perfis abaixo do seu. Peça ao administrador da organização.";
 const MENSAGEM_SEM_POSICAO = "Só o administrador ou o gestor de unidade pode dar perfis. Peça a um deles.";
 
+const PAPEIS_PEDIDOS = [
+  "viewer",
+  "auditor",
+  "support",
+  "finance",
+  "operator",
+  "manager",
+  "field_technician",
+  "legacy_consultation",
+  "legacy_finance",
+  "legacy_yard_operator",
+  "legacy_unit_manager",
+  "legacy_unit_authority_manager",
+  "legacy_complement_manage_users",
+];
+
 if (!connectionString) {
   test("B-GRAVE-HIER B2 db exige DATABASE_URL e um PostgreSQL migrado", {
     skip: "Defina DATABASE_URL e rode as migrations para executar esta suíte.",
@@ -84,8 +100,12 @@ if (!connectionString) {
       server = app.listen(0);
       const baseUrl = await getBaseUrl(server);
 
-      const fieldTechnician = await ensureSharedGlobalRole(admin, { key: "field_technician", name: "field_technician", scope: "tenant" });
-      if (fieldTechnician.created) globalRoleIds.push(fieldTechnician.id);
+      // O serviço só resolve chave do catálogo pela linha GLOBAL (`findByKeyForTenant`): todo papel que esta suíte
+      // PEDE pela rota nasce aqui, sem depender de seed nem do que outra suíte tenha deixado.
+      for (const key of PAPEIS_PEDIDOS) {
+        const role = await ensureSharedGlobalRole(admin, { key, name: `Papel ${key}`, scope: "system" });
+        if (role.created) globalRoleIds.push(role.id);
+      }
 
       const permissionId = async (key: string): Promise<string> => {
         await admin.permission.createMany({ data: [{ key, description: `Permissão ${key}` }], skipDuplicates: true });
@@ -120,6 +140,7 @@ if (!connectionString) {
         }
       };
 
+      // Papel do PÁTIO: só para o vínculo montado pela suíte (as permissões do ator ficam presas a este pátio).
       const papelDoPatio = async (tenantId: string, key: string): Promise<string> =>
         (
           (await admin.role.findFirst({ where: { tenant_id: tenantId, key }, select: { id: true } })) ??
@@ -166,6 +187,8 @@ if (!connectionString) {
       };
 
       const chamar = async (method: string, path: string, headers: Record<string, string>, body: unknown) => {
+        const fora = ((body as { roles?: string[] }).roles ?? []).filter((role) => !PAPEIS_PEDIDOS.includes(role));
+        assert.deepEqual(fora, [], "todo papel pedido pela rota está em PAPEIS_PEDIDOS");
         const response = await fetch(`${baseUrl}/api/v1/users${path}`, {
           method,
           headers: { "content-type": "application/json", ...headers },
@@ -217,9 +240,6 @@ if (!connectionString) {
         const { tenantId } = await patio("x");
         const actor = await atorCom(tenantId, ["finance"], "concessao");
         const outro = await pessoa(tenantId, ["viewer"]);
-        for (const key of ["manager", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"]) {
-          await papelDoPatio(tenantId, key);
-        }
 
         for (const pedido of ["manager", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"]) {
           await recusa(
@@ -285,7 +305,6 @@ if (!connectionString) {
           const gestor = await atorCom(tenantId, [gestorRole], "perfil");
           const outro = await pessoa(tenantId, ["viewer"]);
           const recusados = ["manager", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_manage_users"];
-          for (const key of [...recusados, "legacy_yard_operator"]) await papelDoPatio(tenantId, key);
 
           for (const pedido of recusados) {
             await recusa(`${gestorRole} promove a ${pedido}`, [tenantId], () =>
@@ -313,7 +332,6 @@ if (!connectionString) {
         const { tenantId } = await patio("complemento");
         const actor = await atorCom(tenantId, ["legacy_yard_operator", "legacy_complement_manage_users"], "perfil");
         const outro = await pessoa(tenantId, ["viewer"]);
-        await papelDoPatio(tenantId, "legacy_consultation");
 
         await recusa(
           "complemento cria",
@@ -345,9 +363,6 @@ if (!connectionString) {
           await mesmoGrupo(x.tenantId, y);
           const actor = await atorCom(x.tenantId, papeis, "perfil");
           const outro = await pessoa(x.tenantId, ["viewer"]);
-          for (const key of ["legacy_consultation", "legacy_yard_operator", "legacy_finance", "manager", "legacy_complement_manage_users"]) {
-            await papelDoPatio(x.tenantId, key);
-          }
 
           const criado = await chamar("POST", "", actor.headers, {
             name: "Consulta",
@@ -399,7 +414,6 @@ if (!connectionString) {
             });
           }
           const outro = await pessoa(x.tenantId, ["viewer"]);
-          await papelDoPatio(x.tenantId, "support");
           const patios = [x.tenantId, y.tenantId];
 
           await recusa(
