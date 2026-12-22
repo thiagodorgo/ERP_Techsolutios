@@ -94,6 +94,11 @@ function who(ctx: Ctx): Who {
   };
 }
 
+// B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+function closer(ctx: Ctx): Who {
+  return { ...who(ctx), userId: randomUUID() };
+}
+
 function resetAll(): void {
   resetImpoundRuntimeForTests();
   resetNotificationRuntimeForTests();
@@ -313,7 +318,7 @@ async function driveViaRepository(ctx: Ctx, to: "AUCTION_PREP" | "LOTTED" | "AUC
   if (to === "LOTTED") return;
   await repo.recordSaleAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: amount, saleNoteReference: "NOTA-1", occurredAt: new Date(), chargeBasis: basis } as never);
   if (to === "AUCTIONED") return;
-  await repo.closeAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date(), chargeBasis: basis } as never);
+  await repo.closeAuctionAtomic({ ...base, actorId: closer(ctx).userId, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date(), chargeBasis: basis } as never);
 }
 
 function cascadeOf(result: DistributeSettlementResult) {
@@ -404,7 +409,7 @@ test("L1 · arremate sem diária lançada: o recordSale lança as 90 e congela n
   await auction.recordSale(who(ctx), ctx.processId, saleBody());
   const afterSale = { linhas: (await lines(ctx)).length, diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined };
   assert.deepEqual(afterSale, { linhas: 91, diarias: 90, congelado: true }, "L1: o recordSale congela a dívida no instante do arremate");
-  await auction.closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   assert.notEqual((await processOf(ctx)).frozenAt, undefined, "L1: o encerramento mantém o congelamento");
   const dist = await createMemoryAuctionSettlementService().distribute(who(ctx), ctx.processId, {});
   assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true });
@@ -490,7 +495,7 @@ test("L7 · teto de 30 diárias com 90 dias de pátio: lança exatamente 30; cr�
   const auction = createMemoryAuctionService();
   await lotViaService(ctx, auction);
   await auction.recordSale(who(ctx), ctx.processId, saleBody());
-  await auction.closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const dist = await createMemoryAuctionSettlementService().distribute(who(ctx), ctx.processId, {});
   assert.deepEqual({ diarias: await dailyCount(ctx), ...cascadeOf(dist) }, { diarias: 30, creditoDoPatio: "1350.00", saldoDoExDono: "6650.00", somaDoRateioIgualAoLance: true });
 });
@@ -516,7 +521,7 @@ test("U-1 · porta chargeState devolvendo undefined: 409 auction_gate_unresolved
     const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
     await driveViaRepository(ctx, "AUCTIONED");
     const frozenBefore = (await processOf(ctx)).frozenAt;
-    results.encerramento = await outcome(auctionServiceWith({ chargeState: async () => undefined }).closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
+    results.encerramento = await outcome(auctionServiceWith({ chargeState: async () => undefined }).closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     results.encerramentoEstado = (await processOf(ctx)).status;
     results.encerramentoCongelamentoIgual = (await processOf(ctx)).frozenAt?.getTime() === frozenBefore?.getTime();
   }
@@ -554,7 +559,7 @@ test("U-2 · porta closeDailies que não lança, com 90 diárias devidas: 409 au
     const ctx = await scenario({ status: "AUCTION_ELIGIBLE" });
     await driveViaRepository(ctx, "AUCTIONED");
     const frozenBefore = (await processOf(ctx)).frozenAt;
-    results.encerramento = await outcome(auctionServiceWith({ closeDailies: NO_OP_CLOSING }).closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
+    results.encerramento = await outcome(auctionServiceWith({ closeDailies: NO_OP_CLOSING }).closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     results.encerramentoEstado = (await processOf(ctx)).status;
     results.encerramentoCongelamentoIgual = (await processOf(ctx)).frozenAt?.getTime() === frozenBefore?.getTime();
   }
@@ -605,7 +610,7 @@ test("U-3 · a base passada a closeAuctionAtomic REUSA o congelamento do arremat
   await driveViaRepository(ctx, "AUCTIONED");
   const frozenBeforeClose = (await processOf(ctx)).frozenAt;
   const captured: Record<string, unknown>[] = [];
-  await auctionServiceWith({ repository: captureRepository(captured) }).closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await auctionServiceWith({ repository: captureRepository(captured) }).closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const input = captured[0] as { chargeBasis?: { expectedDailyCount: number; enteredAt?: Date | null; frozenAt?: Date }; occurredAt: Date } | undefined;
   assert.deepEqual(
     {
@@ -840,7 +845,7 @@ test("Q6 · pagou parte antes da lista e não quitou: vai a leilão; o crédito 
   const auction = createMemoryAuctionService();
   await lotViaService(ctx, auction);
   await auction.recordSale(who(ctx), ctx.processId, saleBody());
-  await auction.closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const dist = await createMemoryAuctionSettlementService().distribute(who(ctx), ctx.processId, {});
   assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "1600.00", saldoDoExDono: "6400.00", somaDoRateioIgualAoLance: true });
 });
@@ -967,7 +972,7 @@ test("S6 · legado AUCTIONED congelado há 5 dias: o encerramento REUSA o frozen
   pushAttempt(ctx, 1, "SOLD");
   const legacy = await legacyFrozen(ctx, "AUCTIONED");
   assert.equal(await dailyCount(ctx), 5, "pré-condição: 5 diárias no livro");
-  await createMemoryAuctionService().closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await createMemoryAuctionService().closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const frozenAt = (await processOf(ctx)).frozenAt;
   const seqs = await dailySeqs(ctx);
   const periodos = await suspensionsOf(ctx);
@@ -989,7 +994,7 @@ test("S7 · legado LOTTED congelado há 5 dias: arremate converte o legado em LE
   const auction = createMemoryAuctionService();
   const sale = await outcome(auction.recordSale(who(ctx), ctx.processId, saleBody("8000.00", 3)));
   const afterSale = { arremate: sale, congelado: (await processOf(ctx)).frozenAt !== undefined, diarias: await dailyCount(ctx), periodosAbertos: (await suspensionsOf(ctx)).filter((suspensao) => suspensao.to === undefined).length };
-  await auction.closeAuction(who(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
+  await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
   // Prova independente de relógio (falso vermelho do S7 no CI): a propriedade durável de "o encerramento reusa o
   // congelamento do arremate" é frozenAt == instante do evento AUCTION_SOLD do arremate (o repositório grava
   // frozenAt a partir de event.occurredAt no arremate e não o altera no encerramento). A comparação antiga
@@ -1027,7 +1032,7 @@ test("S1 · (E11.1-E) preparação abre o período; varredura em leilão lança 
   const auction = createMemoryAuctionService();
   await auction.recordSale(who(ctx), ctx.processId, saleBody());
   const afterSale = { diarias: await dailyCount(ctx), congelado: (await processOf(ctx)).frozenAt !== undefined };
-  await auction.closeAuction(who(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+  await auction.closeAuction(closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
   const frozenAt = (await processOf(ctx)).frozenAt;
   const periodos = (await suspensionsOf(ctx)).map((suspensao) => ({ from: suspensao.from.getTime(), to: suspensao.to?.getTime() }));
   const dist = await createMemoryAuctionSettlementService().distribute(who(ctx), ctx.processId, {});

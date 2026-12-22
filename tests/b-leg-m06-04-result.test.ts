@@ -114,7 +114,7 @@ async function makeLotted(ctx: Ctx, auction = createMemoryAuctionService(), who 
 
 // B-LEG-M06-01c-P2 (CENSO) — os atos recordResults/importResults/withdrawLot agora exigem um evento real no escopo do
 // ator (guarda de isolamento G-01..G-03). Evento com branchId null exige concessão ORGANIZATION (fail-closed).
-async function seedEvent(tenantId: string, actorId: string): Promise<string> {
+async function seedEvent(tenantId: string, actorId: string, processId?: string): Promise<string> {
   const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Certame de teste",
@@ -123,6 +123,8 @@ async function seedEvent(tenantId: string, actorId: string): Promise<string> {
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — o resultado pelo evento só vale para processo em lote ativo dele.
+  if (processId) await getMemoryAuctionEventRepositoryForTests().addLot(tenantId, created.event.id, processId, actorId, "CONSERVED", null);
   return created.event.id;
 }
 
@@ -146,7 +148,7 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventWho1 = await seedEvent(tenantId, who.userId);
+  const eventWho1 = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // SOLD (via recordResults com process_id diretamente)
   const result1 = await auction.recordResults(who, eventWho1, {
@@ -171,7 +173,7 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const who2 = actor(tenantId2);
   await makeLotted(ctx2, auction2, who2);
   await grantOrg(tenantId2, who2.userId);
-  const eventWho2 = await seedEvent(tenantId2, who2.userId);
+  const eventWho2 = await seedEvent(tenantId2, who2.userId, ctx2.processId);
   const resultZero = await auction2.recordResults(who2, eventWho2, {
     results: [{ process_id: ctx2.processId, round_number: 1, outcome: "SOLD", sold_amount: "0.00", winner_ref: "X", sale_note_reference: "NF" }],
   });
@@ -184,7 +186,7 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const who3 = actor(tenantId3);
   await makeLotted(ctx3, auction3, who3);
   await grantOrg(tenantId3, who3.userId);
-  const eventWho3 = await seedEvent(tenantId3, who3.userId);
+  const eventWho3 = await seedEvent(tenantId3, who3.userId, ctx3.processId);
   const resultDeserted = await auction3.recordResults(who3, eventWho3, {
     results: [{ process_id: ctx3.processId, round_number: 1, outcome: "DESERTED" }],
   });
@@ -202,7 +204,7 @@ test("T-02: sold<min_bid 409; sold ausente em SOLD é inválido; float rejeitado
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventT02 = await seedEvent(tenantId, who.userId);
+  const eventT02 = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // sold<min_bid (8000) → erro
   const resultBelowMin = await auction.recordResults(who, eventT02, {
@@ -307,7 +309,7 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventT05 = await seedEvent(tenantId, who.userId);
+  const eventT05 = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // Ator sem permissão auction:record_result
   const whoNoPermission: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["auditor"], permissions: ["impound:read"] };
@@ -331,7 +333,7 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const who2: AuctionActorContext = { ...whoManager, tenantId: tenantId2 };
   await makeLotted(ctx2, auction2, who2);
   await grantOrg(tenantId2, who2.userId);
-  const eventT05b = await seedEvent(tenantId2, who2.userId);
+  const eventT05b = await seedEvent(tenantId2, who2.userId, ctx2.processId);
   // Importar round 1 DESERTED via CSV com process_id (não exige integration_manage). O ator manager NÃO tem
   // auction:reclaim → DESERTED sobre LOTTED deve ser linha REJECTED (AUC_PERMISSAO_INSUFICIENTE), não erro de guarda.
   const csvWithProcess = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,chassis1,DESERTED,1,,,,${ctx2.processId}\n`;
@@ -387,7 +389,7 @@ test("T-07: importResults não cria Settlement; não dispara repasse; não emite
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventT07 = await seedEvent(tenantId, who.userId);
+  const eventT07 = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // CSV com DESERTED para evitar arremate (mais simples de provar sem efeito proibido)
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
@@ -425,7 +427,7 @@ test("T-R1a: NO_PAYMENT sobre processo AUCTIONED NÃO exige auction:reclaim (seg
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
   await grantOrg(tenantId, whoNoReclaim.userId);
-  const eventR1a = await seedEvent(tenantId, whoNoReclaim.userId);
+  const eventR1a = await seedEvent(tenantId, whoNoReclaim.userId, ctx.processId);
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,NO_PAYMENT,2,,,,${ctx.processId}\n`;
   const result = await auction.importResults(whoNoReclaim, eventR1a, { content: csv, file_name: "np.csv" });
   assert.equal(result.appliedCount, 1, "NO_PAYMENT sobre AUCTIONED deve aplicar via default (sem erro de permissão)");
@@ -441,7 +443,7 @@ test("T-R1b: DESERTED sobre processo LOTTED exige auction:reclaim e NÃO escreve
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
   await grantOrg(tenantId, whoNoReclaim.userId);
-  const eventR1b = await seedEvent(tenantId, whoNoReclaim.userId);
+  const eventR1b = await seedEvent(tenantId, whoNoReclaim.userId, ctx.processId);
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
   const result = await auction.importResults(whoNoReclaim, eventR1b, { content: csv, file_name: "deserted.csv" });
   assert.equal(result.appliedCount, 0, "DESERTED LOTTED sem reclaim não deve aplicar (zero escrita)");

@@ -313,7 +313,8 @@ test("consumação: AUCTIONED→AUCTION_CLOSED exige pagamento confirmado; sem c
   const custodySeq = (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead;
 
   await assert.rejects(() => auction.closeAuction(who, ctx.processId, { round_number: 1 }), is409("close_payment_unconfirmed"));
-  const view = await auction.closeAuction(who, ctx.processId, { round_number: 1, payment_confirmed: true });
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  const view = await auction.closeAuction(actor(tenantId), ctx.processId, { round_number: 1, payment_confirmed: true });
   assert.equal(view.status, "AUCTION_CLOSED");
   const closed = (await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId)).find((e) => e.type === "AUCTION_CLOSED");
   assert.equal((closed!.payload as Record<string, unknown>).outcome, "SOLD");

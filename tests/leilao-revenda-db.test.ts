@@ -91,6 +91,15 @@ if (!connectionString) {
     return { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise", "auction:reclaim", "charging:settle", "release:process", "release:approve"] };
   }
 
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  async function closer(ctx: Ctx): Promise<ReturnType<typeof actor>> {
+    const [user] = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`,
+    );
+    return { ...actor(ctx), userId: user!.id };
+  }
+
   function ago(days: number, extraMs = 2 * HOUR): Date {
     return new Date(Date.now() - days * MS_PER_DAY - extraMs);
   }
@@ -519,7 +528,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     const venda = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody(amount, round)));
     const congeladoAntesDoEncerramento = (await row(ctx)).frozen_at !== null;
-    const encerramento = await outcome(() => auction.closeAuction(actor(ctx), ctx.processId, { round_number: round, payment_confirmed: true }));
+    const encerramento = await outcome(async () => auction.closeAuction(await closer(ctx), ctx.processId, { round_number: round, payment_confirmed: true }));
     let dist: ReturnType<typeof cascadeOf> | string;
     try {
       dist = cascadeOf(await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {}));

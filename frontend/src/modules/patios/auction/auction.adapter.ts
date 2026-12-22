@@ -130,6 +130,10 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     // Consumação / inadimplência / reclamado.
     case "close_payment_unconfirmed":
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
+    case "self_confirmation_forbidden":
+      return "Você registrou este arremate. A confirmação do pagamento precisa ser feita por outra pessoa com acesso ao leilão, de qualquer pátio da organização.";
+    case "sale_author_unknown":
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
@@ -341,6 +345,7 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     edicts,
     resalePending: dataRecord.resalePending === true || dataRecord.resale_pending === true,
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
+    closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
   };
 }
 

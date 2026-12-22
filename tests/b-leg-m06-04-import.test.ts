@@ -113,7 +113,7 @@ async function makeLotted(ctx: Ctx, auction = createMemoryAuctionService(), who 
 
 // B-LEG-M06-01c-P2 (CENSO) — os atos importResults/withdrawLot agora exigem um evento real no escopo do ator.
 // Evento com branchId null exige concessão ORGANIZATION (fail-closed).
-async function seedEvent(tenantId: string, actorId: string): Promise<string> {
+async function seedEvent(tenantId: string, actorId: string, processId?: string): Promise<string> {
   const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Certame de teste",
@@ -122,6 +122,8 @@ async function seedEvent(tenantId: string, actorId: string): Promise<string> {
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — o resultado pelo evento só vale para processo em lote ativo dele.
+  if (processId) await getMemoryAuctionEventRepositoryForTests().addLot(tenantId, created.event.id, processId, actorId, "CONSERVED", null);
   return created.event.id;
 }
 
@@ -139,7 +141,7 @@ test("T-08: parse estrutural 422; linha inválida → PARTIAL com relatório; ar
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventId = await seedEvent(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // Parse estrutural: cabeçalho sem outcome → 422 (nenhuma linha de negócio executada)
   const csvNoHeader = "lot_number,round_number\nL001,1\n";
@@ -196,7 +198,8 @@ test("T-09: recordSale seta frozen_at no instante do arremate; closeAuction reus
   assert.ok(process.frozenAt, "frozen_at deve ser setado no arremate (não no fechamento)");
 
   // Consumação (closeAuction) não deve recomputar base
-  const closeResult = await auction.closeAuction(who, ctx.processId, {
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  const closeResult = await auction.closeAuction(actor(tenantId), ctx.processId, {
     round_number: 1, payment_confirmed: true, sale_note_reference: "NF-2026/001",
   });
   assert.equal(closeResult.status, "AUCTION_CLOSED", "processo deve estar AUCTION_CLOSED após fechamento");
@@ -241,7 +244,7 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
     `L001,,,,,DESERTED,2,,,,${ctx.processId}`,
   ].join("\n");
   await grantOrg(tenantId, who.userId);
-  const eventT10 = await seedEvent(tenantId, who.userId);
+  const eventT10 = await seedEvent(tenantId, who.userId, ctx.processId);
   const importConflict = await auction.importResults(who, eventT10, { content: csvConflict, file_name: "conflict.csv" });
   // A rodada 2 já tem NO_PAYMENT → o import falha (sem reclaim: AUC_PERMISSAO_INSUFICIENTE; com reclaim: round conflict)
   assert.ok(importConflict.appliedCount === 0 || importConflict.rows.some((r) => (r as { code?: string }).code !== undefined),
@@ -256,7 +259,7 @@ test("T-R5: PARTIAL com recibos persistidos = resposta; replay devolve o mesmo b
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   await grantOrg(tenantId, who.userId);
-  const eventId = await seedEvent(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId, ctx.processId);
 
   // linha 1 (row 2): SOLD válida; linha 2 (row 3): outcome inválido
   const csvMixed = [

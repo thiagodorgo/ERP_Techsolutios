@@ -311,6 +311,8 @@ if (!connectionString) {
     const branchA = await createBranch(ctx.tenantId, "Filial A");
     const branchB = await createBranch(ctx.tenantId, "Filial B");
     const eventId = await createEventAtBranch(ctx, branchB);
+    // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+    await createLotAtBranch(ctx, eventId, ctx.processId);
     const restrictedUserId = await createBranchUser(ctx.tenantId, branchA);
     const foreign = await createForeignIdentity();
 
@@ -346,6 +348,8 @@ if (!connectionString) {
     const branchA = await createBranch(ctx.tenantId, "Filial A");
     const branchB = await createBranch(ctx.tenantId, "Filial B");
     const eventId = await createEventAtBranch(ctx, branchB);
+    // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+    await createLotAtBranch(ctx, eventId, ctx.processId);
     const restrictedUserId = await createBranchUser(ctx.tenantId, branchA);
     const foreign = await createForeignIdentity();
 

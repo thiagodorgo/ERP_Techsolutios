@@ -222,6 +222,8 @@ export type AuctionView = {
   readonly maxAttempts: number;
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
+  // B-GRV-LEILAO-SEGREGACAO — por que QUEM ESTÁ LENDO não pode confirmar o pagamento (só o GET calcula). Não diz quem registrou.
+  readonly closeBlockedReason?: "self_confirmation_forbidden" | null;
   readonly custodySeq?: number;
   // B-LEG-M12-07 — financeira do veículo financiado (enriquecida no GET; as mutações devolvem id/name null).
   readonly financialInstitutionId?: string;
@@ -375,6 +377,9 @@ export type RecordSaleInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
+  // B-GRV-LEILAO-SEGREGACAO — presente quando o resultado vem do evento: o lote ativo é relido sob a trava. A venda pela
+  // tela do processo não o informa e segue como antes.
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly winnerRef?: string;
   readonly soldAmount?: string; // string Decimal(12,2) canônica; undefined ⇒ trata como abaixo do mínimo

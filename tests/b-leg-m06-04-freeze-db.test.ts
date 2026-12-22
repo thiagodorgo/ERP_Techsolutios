@@ -48,6 +48,15 @@ if (!connectionString) {
     return { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise", "charging:settle", "release:process", "release:approve"] };
   }
 
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  async function closer(ctx: Ctx): Promise<ReturnType<typeof actor>> {
+    const [user] = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`,
+    );
+    return { ...actor(ctx), userId: user!.id };
+  }
+
   function ago(days: number, extraMs = 2 * HOUR): Date {
     return new Date(Date.now() - days * MS_PER_DAY - extraMs);
   }
@@ -266,7 +275,7 @@ if (!connectionString) {
     const afterResale = { ...trailShape(await suspensions(ctx)), diarias: await countDailies(ctx) };
     assert.deepEqual(afterResale, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 90 });
 
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
     assert.deepEqual({ ...trailShape(await suspensions(ctx)), diarias: await countDailies(ctx) }, { abertos: 0, trilha: ["AUCTION:fechado", "LEGACY_FREEZE:fechado"], diarias: 90 });
   });
 
@@ -298,7 +307,7 @@ if (!connectionString) {
     const atResale = await chargeState(ctx);
     const revenda = { entered: (await row(ctx)).entered_at, nAccrue: atResale.nAccrueAtFreeze };
 
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
     const atClose = await chargeState(ctx);
     const fechamento = { entered: (await row(ctx)).entered_at, diarias: await countDailies(ctx), nAccrue: atClose.nAccrueAtFreeze };
 
