@@ -23,6 +23,8 @@ import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 //   migração de concessões roda, e ela não grava a ligação; o preparo completa o que falta a partir do catálogo, só
 //   somando, como o provisionamento faz. A premissa confere que cada um tem a chave de abrir.
 // - Os papéis modernos nascem na organização do teste com as permissões do catálogo.
+// - Toda chamada vai com token de sessão. Pelos cabeçalhos de desenvolvimento (`x-role`) o servidor usaria as permissões do
+//   catálogo e não leria concessão nem negação do banco; a T-REC-11d prova que aqui ele lê.
 // - Toda chamada manda o X-Screen-Path da página que a faz; o servidor confere tela × rota nos perfis do legado.
 // Dados sintéticos; preços fictícios.
 
@@ -43,7 +45,7 @@ const DAILY_PRICE = "41.87";
 
 type Json = Record<string, any>;
 type Reply = { readonly status: number; readonly body: Json; readonly text: string };
-type Actor = { readonly tenantId: string; readonly userId: string; readonly role: string; readonly permissions: readonly string[] };
+type Actor = { readonly tenantId: string; readonly userId: string; readonly token: string; readonly permissions: readonly string[] };
 type Yard = { readonly id: string; readonly name: string };
 type Org = {
   readonly id: string;
@@ -64,6 +66,7 @@ if (!connectionString) {
   let server: Server | undefined;
   let baseUrl = "";
   let catalog: Record<string, readonly string[]> = {};
+  let signToken: (input: { user_id: string; tenant_id: string; email: string; roles: string[] }) => Promise<string>;
   let screenFor: (operation: string, permission: string) => string;
   let orgA: Org;
   let orgB: Org;
@@ -92,7 +95,7 @@ if (!connectionString) {
     const response = await fetch(`${baseUrl}/api/v1${route}`, {
       method,
       headers: {
-        "x-tenant-id": actor.tenantId, "x-user-id": actor.userId, "x-role": actor.role, "x-screen-path": screen,
+        authorization: `Bearer ${actor.token}`, "x-screen-path": screen,
         ...(form || body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
@@ -172,7 +175,8 @@ if (!connectionString) {
       const permission_id = (await ensurePermission(admin as never, denied)).id;
       await admin.userPermissionGrant.create({ data: { tenant_id, user_id: user.id, permission_id, effect: "deny", starts_at: new Date(Date.now() - 3_600_000), reason: "negação individual do teste", created_by: user.id, updated_by: user.id } });
     }
-    return { tenantId: tenant_id, userId: user.id, role: roleKey, permissions };
+    const token = await signToken({ user_id: user.id, tenant_id, email: user.email, roles: [roleKey] });
+    return { tenantId: tenant_id, userId: user.id, token, permissions };
   }
 
   const query = (org: Org, yardId: string) => `?profile_id=${org.profile.id}&yard_id=${yardId}&vehicle_type_id=${org.vehicleType.id}`;
@@ -224,7 +228,7 @@ if (!connectionString) {
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
     (globalThis as { prisma?: unknown }).prisma = role.client;
 
-    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, impound, permissions, screens, storage, evidence] = await Promise.all([
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, impound, permissions, screens, storage, evidence, auth] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
       import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
@@ -233,10 +237,12 @@ if (!connectionString) {
       import("../src/modules/navigation/screen-access.registry.js"),
       import("../src/modules/attachments/attachment.storage.js"),
       import("../src/modules/evidence/evidence-storage.js"),
+      import("../src/modules/auth/index.js"),
     ]);
     assert.equal((await import("../src/config/env.js")).env.CORE_SAAS_PERSISTENCE, "prisma", "o app lê e grava no PostgreSQL");
     impound.resetImpoundRuntimeForTests();
     storage.configureAttachmentScannerForTests(new evidence.FakeEvidenceScanner({ status: "clean" }));
+    signToken = auth.signAccessToken;
     catalog = permissions.ROLE_PERMISSIONS as Record<string, readonly string[]>;
     // A página de verdade de uma operação: a tela que a lista e aceita a permissão pedida.
     screenFor = (operation, permission) => {
@@ -346,65 +352,59 @@ if (!connectionString) {
     }
   });
 
-  test("T-REC-05 (servidor): da abertura à custódia ativa, nos cinco perfis, só com o que as leituras da tela devolvem", { timeout: CASE_TIMEOUT_MS }, async () => {
-    const failures: string[] = [];
-    for (const roleKey of FIVE) {
-      try {
-        const actor = await actorOf(orgA, roleKey, [{ yardId: orgA.yards[0]!.id }]);
-        const strangers = [await actorOf(orgA, roleKey, [{ yardId: orgA.yards[1]!.id }]), await actorOf(orgB, roleKey, [{ yardId: orgB.yards[0]!.id }])];
-        const seesValues = actor.permissions.includes("charging:read");
-        const step = async (label: string, status: number, response: Reply): Promise<any> => {
-          assert.equal(response.status, status, `${label}: ${response.text}`);
-          if (!seesValues) assertNoMoney(response, label);
-          return response.body.data ?? response.body;
-        };
-        const opts = await step("opções", 200, await options(actor));
-        const [yard] = opts.yards;
-        const [profile] = opts.profiles;
-        const [type] = opts.vehicleTypes;
-        const itemPath = `/impound-processes/entry-charge-${seesValues ? "preview" : "suggestion"}?profile_id=${profile.id}&yard_id=${yard.id}&vehicle_type_id=${type.id}`;
-        const [item] = (await step("item", 200, await call(actor, "GET", itemPath, LIST_SCREEN))).items;
-        const created = await step("abertura", 201, await post(actor, {
-          profile_id: profile.id, yard_id: yard.id, vehicle_type_id: type.id, origin_authority: "Autoridade Municipal",
-          vehicle_plate: `J${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0005",
-          charge_items: [{ kind: item.kind, tariff_id: item.tariffId, service_catalog_id: item.serviceCatalogId, quantity: item.quantity, ...(seesValues ? { unit_amount: item.unitAmount } : {}) }],
-        }));
-        const charges = await admin.$queryRaw<Json[]>`SELECT kind, quantity::text, unit_amount::text, total_amount::text FROM process_charges WHERE process_id = ${created.id}::uuid`;
-        assert.deepEqual(charges.map((row) => [row.kind, Number(row.quantity), row.unit_amount, row.total_amount]), [["REMOVAL", 1, REMOVAL_PRICE, REMOVAL_PRICE]], "a remoção é gravada com o preço do servidor");
+  for (const roleKey of FIVE) {
+    test(`T-REC-05 (servidor) ${roleKey}: da abertura à custódia ativa, só com o que as leituras da tela devolvem`, { timeout: CASE_TIMEOUT_MS }, async () => {
+      const actor = await actorOf(orgA, roleKey, [{ yardId: orgA.yards[0]!.id }]);
+      const strangers = [await actorOf(orgA, roleKey, [{ yardId: orgA.yards[1]!.id }]), await actorOf(orgB, roleKey, [{ yardId: orgB.yards[0]!.id }])];
+      const seesValues = actor.permissions.includes("charging:read");
+      const step = async (label: string, status: number, response: Reply): Promise<any> => {
+        assert.equal(response.status, status, `${label}: ${response.text}`);
+        if (!seesValues) assertNoMoney(response, label);
+        return response.body.data ?? response.body;
+      };
+      const opts = await step("opções", 200, await options(actor));
+      const [yard] = opts.yards;
+      const [profile] = opts.profiles;
+      const [type] = opts.vehicleTypes;
+      const itemPath = `/impound-processes/entry-charge-${seesValues ? "preview" : "suggestion"}?profile_id=${profile.id}&yard_id=${yard.id}&vehicle_type_id=${type.id}`;
+      const [item] = (await step("item", 200, await call(actor, "GET", itemPath, LIST_SCREEN))).items;
+      const created = await step("abertura", 201, await post(actor, {
+        profile_id: profile.id, yard_id: yard.id, vehicle_type_id: type.id, origin_authority: "Autoridade Municipal",
+        vehicle_plate: `J${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0005",
+        charge_items: [{ kind: item.kind, tariff_id: item.tariffId, service_catalog_id: item.serviceCatalogId, quantity: item.quantity, ...(seesValues ? { unit_amount: item.unitAmount } : {}) }],
+      }));
+      const charges = await admin.$queryRaw<Json[]>`SELECT kind, quantity::text, unit_amount::text, total_amount::text FROM process_charges WHERE process_id = ${created.id}::uuid`;
+      assert.deepEqual(charges.map((row) => [row.kind, Number(row.quantity), row.unit_amount, row.total_amount]), [["REMOVAL", 1, REMOVAL_PRICE, REMOVAL_PRICE]], "a remoção é gravada com o preço do servidor");
 
-        const route = `/impound-processes/${created.id}`;
-        const screen = `${LIST_SCREEN}/${created.id}`;
-        // Antes de cada passo, um colega de outro pátio e um de outra organização tentam o mesmo e recebem 404 sem efeito.
-        const act = async (label: string, status: number, method: string, sub: string, body?: () => Json | FormData): Promise<any> => {
-          for (const stranger of strangers) await refused(orgA.id, 404, `${label} por fora do recorte`, () => call(stranger, method, `${route}${sub}`, screen, body?.()));
-          return step(label, status, await call(actor, method, `${route}${sub}`, screen, body?.()));
-        };
-        await act("ficha", 200, "GET", "");
-        await act("chegada", 200, "POST", "/transitions", () => ({ to: "RECEPTION" }));
-        await act("início da vistoria", 200, "PUT", "/inspection", () => ({ inspected_at: new Date(Date.now() - 60_000).toISOString() }));
-        await act("ativar antes da vistoria", 409, "POST", "/transitions", () => ({ to: "ACTIVE_CUSTODY" }));
-        await act("dados da vistoria", 200, "PUT", "/inspection", () => ({
-          inspected_at: new Date(Date.now() - 60_000).toISOString(), bodywork_state: "Sem avarias", paint_state: "Regular", tires_state: "Bons",
-          internal_objects: "Nenhum", missing_equipment: "Nenhum",
-        }));
-        const view = await act("leitura da vistoria", 200, "GET", "/inspection");
-        assert.deepEqual([...view.requiredSets].sort(), ["FRONT", "REAR"]);
-        for (const position of view.requiredSets) {
-          await act(`foto ${position}`, 201, "POST", "/inspection/photos", () => {
-            const form = new FormData();
-            form.set("stage", "ENTRY");
-            form.set("position", position);
-            form.set("file", new Blob([Uint8Array.from(JPEG_BYTES)], { type: "image/jpeg" }), "entrada.jpg");
-            return form;
-          });
-        }
-        await act("concluir vistoria", 200, "POST", "/inspection/complete");
-        const active = await act("ativar custódia", 200, "POST", "/transitions", () => ({ to: "ACTIVE_CUSTODY" }));
-        assert.equal(active.status, "ACTIVE_CUSTODY");
-      } catch (error) {
-        failures.push(`${roleKey}: ${(error as Error).message.slice(0, 300)}`);
+      const route = `/impound-processes/${created.id}`;
+      const screen = `${LIST_SCREEN}/${created.id}`;
+      // Antes de cada passo, um colega de outro pátio e um de outra organização tentam o mesmo e recebem 404 sem efeito.
+      const act = async (label: string, status: number, method: string, sub: string, body?: () => Json | FormData): Promise<any> => {
+        for (const stranger of strangers) await refused(orgA.id, 404, `${label} por fora do recorte`, () => call(stranger, method, `${route}${sub}`, screen, body?.()));
+        return step(label, status, await call(actor, method, `${route}${sub}`, screen, body?.()));
+      };
+      await act("ficha", 200, "GET", "");
+      await act("chegada", 200, "POST", "/transitions", () => ({ to: "RECEPTION" }));
+      await act("início da vistoria", 200, "PUT", "/inspection", () => ({ inspected_at: new Date(Date.now() - 60_000).toISOString() }));
+      await act("ativar antes da vistoria", 409, "POST", "/transitions", () => ({ to: "ACTIVE_CUSTODY" }));
+      await act("dados da vistoria", 200, "PUT", "/inspection", () => ({
+        inspected_at: new Date(Date.now() - 60_000).toISOString(), bodywork_state: "Sem avarias", paint_state: "Regular", tires_state: "Bons",
+        internal_objects: "Nenhum", missing_equipment: "Nenhum",
+      }));
+      const view = await act("leitura da vistoria", 200, "GET", "/inspection");
+      assert.deepEqual([...view.requiredSets].sort(), ["FRONT", "REAR"]);
+      for (const position of view.requiredSets) {
+        await act(`foto ${position}`, 201, "POST", "/inspection/photos", () => {
+          const form = new FormData();
+          form.set("stage", "ENTRY");
+          form.set("position", position);
+          form.set("file", new Blob([Uint8Array.from(JPEG_BYTES)], { type: "image/jpeg" }), "entrada.jpg");
+          return form;
+        });
       }
-    }
-    assert.deepEqual(failures, []);
-  });
+      await act("concluir vistoria", 200, "POST", "/inspection/complete");
+      const active = await act("ativar custódia", 200, "POST", "/transitions", () => ({ to: "ACTIVE_CUSTODY" }));
+      assert.equal(active.status, "ACTIVE_CUSTODY");
+    });
+  }
 }
