@@ -1,3 +1,4 @@
+import { canReadNonDebtMoney } from "../src/modules/core-saas/permissions/money-visibility.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -323,6 +324,8 @@ test("G-2: dossiê só serializa o valor declarado para quem tem charging:read",
   const operatorProfile = await getWith(["impound:read"]);
   assert.equal("declaredVehicleValue" in (operatorProfile ?? {}), false, "sem charging:read o campo nem sai no JSON");
 
+  assert.equal(canReadNonDebtMoney(["impound:read"]), false, "decisão única: sem charging:read não lê");
+  assert.equal(canReadNonDebtMoney(["impound:read", "charging:read"]), true);
   const financeProfile = await getWith(["impound:read", "charging:read"]);
   assert.equal(financeProfile?.declaredVehicleValue, declaredVehicleValue, "a permissão preserva o valor verdadeiro");
 });

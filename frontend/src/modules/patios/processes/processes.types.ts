@@ -244,7 +244,8 @@ export type LegalRestriction = {
 export type OperationalProfile = {
   readonly removalKm: string | null;
   readonly removalPlatformType: string | null;
-  readonly declaredVehicleValue: string | null;
+  /** Ausente (undefined) = o perfil não pode ver valores; null = não informado. */
+  readonly declaredVehicleValue?: string | null;
   readonly updatedAt: string | null;
 };
 

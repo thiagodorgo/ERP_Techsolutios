@@ -947,7 +947,11 @@ function adaptOperationalProfile(input: Record<string, unknown> | undefined): Op
   return {
     removalKm: readString(input, ["removalKm", "removal_km"]) ?? null,
     removalPlatformType: readString(input, ["removalPlatformType", "removal_platform_type"]) ?? null,
-    declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null,
+    // Chave ausente = o servidor não manda o valor declarado a quem não tem a permissão de valores (undefined);
+    // chave presente sem valor = "Não informado" (null). Nunca vira zero.
+    ...("declaredVehicleValue" in input || "declared_vehicle_value" in input
+      ? { declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null }
+      : {}),
     updatedAt: readString(input, ["updatedAt", "updated_at"]) ?? null,
   };
 }

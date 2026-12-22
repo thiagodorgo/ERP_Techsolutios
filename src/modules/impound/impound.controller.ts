@@ -1,3 +1,4 @@
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import type { Request } from "express";
 
 import {
@@ -140,7 +141,7 @@ export class ImpoundController {
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
     return {
       data: toImpoundProcessDetailDto(detail, {
-        canReadDeclaredVehicleValue: actor.permissions.includes("charging:read"),
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
       }),
     };
   }
@@ -214,7 +215,7 @@ export class ImpoundController {
     });
     return {
       data: toOperationalProfileDto(profile, {
-        canReadDeclaredVehicleValue: actor.permissions.includes("charging:read"),
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
       }),
     };
   }
