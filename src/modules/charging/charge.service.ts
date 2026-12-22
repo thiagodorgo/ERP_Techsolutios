@@ -26,12 +26,12 @@ import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryCompositi
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
-  clientActionConflictError,
   createMemorySettlementUnitRunner,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
   getMemoryManualSettlementStoreForTests,
   InMemoryChargeRepository,
+  clientActionConflictError,
   InMemoryRemovalUnitRunner,
   isFullyReversedDaily,
   isRemovalExitAdjustment,
@@ -1340,14 +1340,14 @@ type SettlementSelection =
       readonly stampChargeIds: readonly string[];
     };
 
-function processNotFoundError(): ChargeError {
-  return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-}
-
 // A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
 function rethrowKeyCollision(error: unknown): never {
   if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
   throw error;
+}
+
+function processNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
 }
 
 function legacyHoldSettlementError(): ChargeError {
