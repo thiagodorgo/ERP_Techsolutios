@@ -11,10 +11,11 @@ import {
   adaptTitleCheques,
   adaptUnlinkResult,
 } from "../src/modules/finance/entries/financial-entries.adapter";
+import { chequeErrorMessage } from "../src/modules/finance/cheques/cheque-errors";
 import { FINANCE_UI_ERROR_REASONS, financeErrorMessage, financeErrorReason } from "../src/modules/finance/entries/finance-errors";
 
 // B-SAN3-12b — camada de dados dos LANÇAMENTOS (extrato, conciliação, agregado, política) e a lista FECHADA de razões
-// que a tela traduz (§4.1 do plano, ratificação de 14:35Z: 32, iguais ao §4.1 e à seção "lista da tela" de
+// que a tela traduz (§4.1 do plano, ratificação de 14:35Z: 32, mais a do conflito de gravação: 33, iguais ao §4.1 e à seção "lista da tela" de
 // API_CONTRACTS.md). Os bytes de entrada são os do backend 12a (`toFinancialEntryListDto` etc.).
 
 const ENTRY = {
@@ -114,11 +115,11 @@ function contractScreenReasons(): Set<string> {
   return out;
 }
 
-test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 32", () => {
+test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 33", () => {
   const fromContract = contractScreenReasons();
   const fromCode = new Set<string>(FINANCE_UI_ERROR_REASONS);
-  assert.equal(FINANCE_UI_ERROR_REASONS.length, 32);
-  assert.equal(fromCode.size, 32, "sem repetição");
+  assert.equal(FINANCE_UI_ERROR_REASONS.length, 33);
+  assert.equal(fromCode.size, 33, "sem repetição");
   assert.deepEqual([...fromCode].filter((r) => !fromContract.has(r)).sort(), [], "razão no código que o contrato não lista");
   assert.deepEqual([...fromContract].filter((r) => !fromCode.has(r)).sort(), [], "razão do contrato sem mensagem na tela");
 });
@@ -128,10 +129,16 @@ test("F4: cada razão tem mensagem PT-BR distinta; desconhecida → genérica ho
   const messages = FINANCE_UI_ERROR_REASONS.map((reason) =>
     financeErrorMessage(new ApiError(reason === "not_found" ? 404 : reason === "forbidden" ? 403 : 422, "x", "C", reason === "not_found" || reason === "forbidden" ? undefined : reason)),
   );
-  assert.equal(new Set(messages).size, 32, "mensagens distintas");
+  assert.equal(new Set(messages).size, 33, "mensagens distintas");
   for (const message of messages) assert.notEqual(message, generic);
   assert.match(generic, /Não foi possível concluir/);
   for (const message of [...messages, generic]) assert.doesNotMatch(message, /tenant|role|reconciled|\/api\//i);
+});
+
+test("T-12 a tela mostra a frase do conflito no Financeiro e em Cheques", () => {
+  const erro = new ApiError(409, "x", "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry");
+  const frase = "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.";
+  assert.deepEqual({ financeiro: financeErrorMessage(erro), cheques: chequeErrorMessage(erro) }, { financeiro: frase, cheques: frase });
 });
 
 test("F4: `invalid_amount` é 400 e tem mensagem própria; 404 e 403 sem razão caem em 'not_found'/'forbidden'", () => {
