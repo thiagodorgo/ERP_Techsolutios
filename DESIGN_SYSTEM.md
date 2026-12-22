@@ -110,7 +110,6 @@ nenhum dos 7 tokens que trocam com a cor do sistema (guarda T-S15). Os de apoio 
 | `--ps-sb-realce` e `--ps-sb-realce-hover` | `rgba(255,255,255,.06)` e `rgba(255,255,255,.08)` | fundo dos botões pequenos e do bloco de quem entrou; item sob o mouse |
 | `--ps-sb-btn-borda` e `--ps-sb-btn-hover` | `rgba(255,255,255,.13)` | borda e fundo sob o mouse do sino e do gatilho de aparência |
 | `--ps-sb-btn-icone` | `#E9E9E6` | ícone do sino e do gatilho de aparência |
-| `--ps-sb-marca-fundo` e `--ps-sb-marca-borda` | `rgba(0,0,0,.28)` e `rgba(255,255,255,.10)` | a moldura do ícone da marca |
 | `--ps-sb-campo-fundo`, `--ps-sb-campo-texto` e `--ps-sb-campo-hover` | `rgba(0,0,0,.24)`, `rgba(255,255,255,.60)` e `rgba(255,255,255,.20)` | o campo da busca |
 | `--ps-sb-kbd-borda` e `--ps-sb-kbd-texto` | `rgba(255,255,255,.20)` e `rgba(255,255,255,.62)` | a tecla "Ctrl K" |
 | `--ps-sb-traco` | `rgba(255,255,255,.16)` | o traço que substitui o rótulo do grupo na recolhida |

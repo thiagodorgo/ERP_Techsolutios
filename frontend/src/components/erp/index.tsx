@@ -3,41 +3,28 @@ import {
   AlertTriangle,
   Bell,
   Boxes,
-  Building2,
   CalendarClock,
   CheckCircle2,
-  ClipboardList,
   Gauge,
-  LayoutDashboard,
   LockKeyhole,
   LogOut,
   Map,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Radio,
   Route,
-  Settings,
   ShieldCheck,
   Truck,
   UserRoundCog,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import { Accordion, Alert, Badge, Button, Card, Chip, SearchBar, Select, Table, Tooltip } from "../ui";
 import type { DomainEvent } from "../../modules/events/types";
 import type { LogisticsAsset } from "../../modules/logistics/types";
 import type { WorkOrder, WorkOrderEvidence, WorkOrderTimelineItem } from "../../modules/work-orders/types";
 import type { TenantContext } from "../../modules/context/types";
-import { tenantNavigation } from "../../navigation/tenantNavigation";
-import { filterNavigationItems, type NavigationMode } from "../../navigation/types";
 import { useAuth } from "../../providers/AuthProvider";
-import { usePermissions } from "../../providers/PermissionProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { NotificationUnreadBadge } from "../../modules/notifications/components/NotificationUnreadBadge";
-import { groupNavigationItems } from "../../modules/navigation";
-import type { NavigationItem } from "../../navigation/types";
 
 export function TenantBadge({ context }: { context: TenantContext }) {
   return <Badge tone={context.tenantStatus === "blocked" ? "danger" : "info"}>{context.tenantName}</Badge>;
@@ -68,116 +55,6 @@ export function SecurityNotice() {
       Autenticação compatível com Cognito, isolamento por tenant e autorização final no backend.
     </Alert>
   );
-}
-
-const iconByModule = {
-  dashboard: LayoutDashboard,
-  "work-orders": ClipboardList,
-  logistics: Truck,
-  users: UserRoundCog,
-  "tenant-admin": ShieldCheck,
-  settings: Settings,
-  tenant_checklist: ClipboardList,
-  field_operations: Map,
-  notifications: Bell,
-};
-
-function getTenantNavigationMode(context: TenantContext | null | undefined, roles: readonly string[], permissions: readonly string[]): NavigationMode {
-  const tenantAdminRoles = ["Super Admin", "Administrador", "Gestor Operacional"];
-  const tenantAdminPermissions = ["tenant:manage", "roles:manage", "users:read", "tenant_checklists:read"];
-
-  if (
-    tenantAdminRoles.some((role) => roles.includes(role)) ||
-    tenantAdminPermissions.some((permission) => permissions.includes(permission)) ||
-    (context && tenantAdminRoles.includes(context.role))
-  ) {
-    return "tenant_admin";
-  }
-
-  return "operation";
-}
-
-export function Sidebar({
-  context,
-  collapsed = false,
-  navigationItems,
-  notificationUnreadCount = 0,
-  onToggleCollapsed,
-}: {
-  context?: TenantContext | null;
-  collapsed?: boolean;
-  navigationItems?: NavigationItem[];
-  notificationUnreadCount?: number;
-  onToggleCollapsed?: () => void;
-}) {
-  const { permissions, roles } = usePermissions();
-  const visibleItems = filterNavigationItems(
-    {
-      permissions,
-      roles,
-      scope: "tenant",
-      mode: getTenantNavigationMode(context, roles, permissions),
-      enabledModules: context?.enabledModules,
-      tenantStatus: context?.tenantStatus,
-    },
-    navigationItems ?? tenantNavigation,
-  );
-  const visibleGroups = groupNavigationItems(visibleItems);
-
-  return (
-    <aside className={`erp-sidebar ${collapsed ? "is-collapsed" : ""}`}>
-      <div className="erp-sidebar__brand">
-        <Building2 size={22} />
-        <div>
-          <strong>ERP Techsolutions</strong>
-          <span>Operação multiempresa</span>
-        </div>
-        {onToggleCollapsed ? (
-          <Tooltip label={collapsed ? "Expandir navegação" : "Recolher navegação"}>
-            <button type="button" className="erp-sidebar__toggle" onClick={onToggleCollapsed} aria-label={collapsed ? "Expandir navegação" : "Recolher navegação"}>
-              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-            </button>
-          </Tooltip>
-        ) : null}
-      </div>
-      <nav>
-        {visibleGroups.map((group) => (
-          <div className="erp-sidebar__group" key={group.scope}>
-            {!collapsed ? <span className="erp-sidebar__group-label">{group.label}</span> : null}
-            {group.items.map((item) => {
-              const Icon = item.iconComponent ?? iconByModule[(item.icon ?? item.moduleKey) as keyof typeof iconByModule] ?? LayoutDashboard;
-              const link = (
-                <NavLink key={item.path} to={item.path} aria-label={collapsed ? item.label : undefined}>
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                  {item.id === "tenant-notifications" || item.id === "tenant.notifications" ? <NotificationUnreadBadge count={notificationUnreadCount} /> : null}
-                  {!collapsed ? <NavigationStatusBadge item={item} /> : null}
-                </NavLink>
-              );
-
-              return collapsed ? (
-                <Tooltip key={item.path} label={item.label}>
-                  {link}
-                </Tooltip>
-              ) : (
-                link
-              );
-            })}
-          </div>
-        ))}
-      </nav>
-    </aside>
-  );
-}
-
-function NavigationStatusBadge({ item }: { item: NavigationItem }) {
-  const status = item.backendStatus ?? item.status;
-
-  if (!status || status === "active" || status === "implemented" || status === "partial") {
-    return null;
-  }
-
-  return <span className="erp-nav-status">{status}</span>;
 }
 
 export function Topbar({ context, notificationUnreadCount = 0 }: { context: TenantContext; notificationUnreadCount?: number }) {
@@ -216,18 +93,6 @@ export function Topbar({ context, notificationUnreadCount = 0 }: { context: Tena
           </button>
         </Tooltip>
       </div>
-    </header>
-  );
-}
-
-export function MobileHeader({ onMenu }: { onMenu: () => void }) {
-  return (
-    <header className="erp-mobile-header">
-      <button type="button" onClick={onMenu} aria-label="Abrir navegação">
-        <Menu size={20} />
-      </button>
-      <strong>ERP Techsolutions</strong>
-      <Radio size={18} />
     </header>
   );
 }
