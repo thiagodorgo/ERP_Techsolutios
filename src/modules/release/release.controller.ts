@@ -72,11 +72,11 @@ export class ReleaseController {
     return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
-  // POST …/release/transport — B-LEG-M01-06a. §2.8: SÓ id/status no audit — placa do transportador,
-  // data informada, telefone e endereço do recebedor NUNCA entram em metadados de auditoria.
+  // POST …/release/transport — B-LEG-M01-06a. §2.8: SÓ id/status no audit — a placa do
+  // transportador NUNCA entra em metadados de auditoria.
   async setTransport(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const release = await service.setTransport(actor, readRouteParam(request.params.processId), request.body ?? {});
+    const { release, carrierCheck } = await service.setTransport(actor, readRouteParam(request.params.processId), request.body ?? {});
     await recordRequestAuditBestEffort(request, {
       action: "release.transport_set",
       resourceType: "impound_release",
@@ -85,7 +85,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: release.status },
     });
-    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
+    return { body: { data: { ...toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)), carrierCheck } } };
   }
 
   // GET …/release/carrier-check — B-LEG-M01-06a. Leitura: SEM auditoria — a placa consultada nunca

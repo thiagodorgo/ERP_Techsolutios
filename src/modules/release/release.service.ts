@@ -22,10 +22,10 @@ import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-
 import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { RlsPrismaPartyRepository } from "../parties/party-prisma.repository.js";
-import type { Party } from "../parties/party.types.js";
 import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
@@ -41,6 +41,7 @@ import {
   type CarrierCheckView,
   type ImpoundRelease,
   type InvoiceRecipientRole,
+  type RecipientContactFields,
   type RecipientRelationship,
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
@@ -53,6 +54,7 @@ import {
   maskAuthorityReference,
   optionalString,
   parseAuthorityReference,
+  isRecipientPhone,
   parseCarrierPlate,
   parseInvoiceRecipientRole,
   parseOptionalUuid,
@@ -65,7 +67,7 @@ import {
   parseRequiredUuid,
   parseRequirementCode,
   parseSatisfied,
-  parseTransportMode,
+  parseTransport,
 } from "./release.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -344,37 +346,33 @@ export class ReleaseService {
     return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
   }
 
-  // B-LEG-M01-06a — contatos da liberação (T-09/T-10). Chamado só por setRecipient e transport; NÃO entra em
-  // resolveRecipientFields porque start e startForRepair espalham o resultado dela no input do repositório —
-  // contatos ali fariam o start aceitar (e ignorar) campos do corpo que ele não grava.
-  // Pré-preenchimento = dados CORRENTES da parte escolhida (isCurrent): PHONE → recipient_phone; ADDRESS →
-  // campos de endereço. O corpo explícito vence o pré-preenchimento — ?? por campo, nunca spread (o spread
-  // com campos ausentes/undefined apagaria o pré-preenchimento). Limites = tamanhos de coluna do
-  // schema.prisma: postal_code 9 · street 120 · number 20 · complement 60 · neighborhood 80 · city 80 · state 2.
-  private resolveRecipientContacts(
+  // B-LEG-M01-06a — contato de quem retira (T-09/T-10), usado por setRecipient e pelo dossiê de reparo; o start padrão
+  // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
+  // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
+  // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
+  // Limites = tamanhos de coluna do schema.prisma.
+  private async resolveRecipientContacts(
+    tenantId: string,
     body: RawRecord,
-    party: Party | undefined,
-  ): {
-    recipientPhone?: string;
-    recipientPostalCode?: string;
-    recipientStreet?: string;
-    recipientNumber?: string;
-    recipientComplement?: string;
-    recipientNeighborhood?: string;
-    recipientCity?: string;
-    recipientState?: string;
-  } {
-    const currentPhone = party?.contacts.find((contact) => contact.isCurrent && contact.kind === "PHONE");
-    const currentAddress = party?.contacts.find((contact) => contact.isCurrent && contact.kind === "ADDRESS");
+    partyId: string | undefined,
+    changedParty: boolean,
+  ): Promise<RecipientContactFields> {
+    const party = partyId ? await this.parties!.findParty(tenantId, partyId) : undefined;
+    const current = (kind: "PHONE" | "ADDRESS") => party?.contacts.find((contact) => contact.isCurrent && contact.kind === kind);
+    const phone = current("PHONE")?.phone;
+    const address = current("ADDRESS");
+    const absent = changedParty ? null : undefined;
+    const text = (explicit: unknown, fromParty: string | undefined, max: number) =>
+      optionalString(explicit, max) ?? (fromParty && fromParty.length <= max ? fromParty : absent);
     return {
-      recipientPhone: parseRecipientPhone(body.recipient_phone ?? body.recipientPhone) ?? currentPhone?.phone,
-      recipientPostalCode: optionalString(body.recipient_postal_code ?? body.recipientPostalCode, 9) ?? currentAddress?.postalCode,
-      recipientStreet: optionalString(body.recipient_street ?? body.recipientStreet, 120) ?? currentAddress?.street,
-      recipientNumber: optionalString(body.recipient_number ?? body.recipientNumber, 20) ?? currentAddress?.number,
-      recipientComplement: optionalString(body.recipient_complement ?? body.recipientComplement, 60) ?? currentAddress?.complement,
-      recipientNeighborhood: optionalString(body.recipient_neighborhood ?? body.recipientNeighborhood, 80) ?? currentAddress?.neighborhood,
-      recipientCity: optionalString(body.recipient_city ?? body.recipientCity, 80) ?? currentAddress?.city,
-      recipientState: optionalString(body.recipient_state ?? body.recipientState, 2) ?? currentAddress?.state,
+      recipientPhone: parseRecipientPhone(body.recipient_phone ?? body.recipientPhone) ?? (isRecipientPhone(phone) ? phone : absent),
+      recipientPostalCode: text(body.recipient_postal_code ?? body.recipientPostalCode, address?.postalCode, 9),
+      recipientStreet: text(body.recipient_street ?? body.recipientStreet, address?.street, 120),
+      recipientNumber: text(body.recipient_number ?? body.recipientNumber, address?.number, 20),
+      recipientComplement: text(body.recipient_complement ?? body.recipientComplement, address?.complement, 60),
+      recipientNeighborhood: text(body.recipient_neighborhood ?? body.recipientNeighborhood, address?.neighborhood, 80),
+      recipientCity: text(body.recipient_city ?? body.recipientCity, address?.city, 80),
+      recipientState: text(body.recipient_state ?? body.recipientState, address?.state, 2),
     };
   }
 
@@ -479,57 +477,80 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
   async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
     const scope = await this.requireScope(actor);
-    await this.assertWriteScope(scope, actor, processId);
+    const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
     const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
-    // B-LEG-M01-06a (T-10): com parte do processo escolhida, os contatos são pré-preenchidos dos dados
-    // CORRENTES dela (PHONE/ADDRESS); o corpo explícito vence. fields.recipientPartyId definido ⇒
-    // this.parties existe (garantido por resolveRecipientFields, que consultou a mesma porta).
-    const party = fields.recipientPartyId
-      ? await this.parties!.findParty(actor.tenantId, fields.recipientPartyId)
-      : undefined;
+    const partyId = fields.recipientPartyId;
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
       ...fields,
-      ...this.resolveRecipientContacts(body, party),
+      ...(await this.resolveRecipientContacts(actor.tenantId, body, partyId, partyId !== undefined && partyId !== view.release.recipientPartyId)),
+      releaseDateInformed: await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body),
       actorId: actor.userId,
     });
   }
 
-  // POST /impound-processes/:id/release/transport — modo de transporte + placa do transportador +
-  // data informada + contatos do recebedor (release:process). B-LEG-M01-06a (T-01): a ordem segue o
-  // precedente de setRecipient — escopo e processo PRIMEIRO (404 uniforme, anti-oráculo), depois a
-  // validação do corpo (o parse da data precisa do fuso do pátio). Após o consume,
-  // findLatestReleaseByProcess devolve a liberação COMPLETED e o repositório emite o 409
-  // release_completed (getActiveReleaseView só resolve liberação ATIVA).
-  async setTransport(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
+  // POST /impound-processes/:id/release/transport — modo de transporte + placa do transportador (release:process).
+  // B-LEG-M01-06a (§1 item 3, T-01): sobrescreve a declaração enquanto a liberação está ativa e devolve a situação do
+  // transportador; a trava é do consume. Ordem do precedente de setRecipient: escopo e processo PRIMEIRO (404 uniforme),
+  // depois o corpo. findLatestReleaseByProcess acha também a liberação COMPLETED, para o 409 release_completed.
+  async setTransport(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+    body: RawRecord,
+  ): Promise<{ readonly release: ImpoundRelease; readonly carrierCheck: CarrierCheckView | null }> {
     const scope = await this.requireScope(actor);
     const process = await this.assertWriteScope(scope, actor, processId);
-    const release = await this.repository.findLatestReleaseByProcess(actor.tenantId, process.id);
-    if (!release) {
+    const latest = await this.repository.findLatestReleaseByProcess(actor.tenantId, process.id);
+    if (!latest) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
-    const zone = await this.resolveProcessTimezone(actor.tenantId, process.yardId);
-    const transportMode = parseTransportMode(body.transport_mode ?? body.transportMode);
-    const carrierPlate = parseCarrierPlate(body.carrier_plate ?? body.carrierPlate);
-    const releaseDateInformed = parseReleaseDateInformed(body.release_date_informed ?? body.releaseDateInformed, new Date(), zone);
-    // Regra de estado mesclado (T-04 na rota): modo TERCEIRO efetivo (corpo OU gravado) sem placa
-    // efetiva → 422 carrier_plate_missing. O repositório só registra; a regra é do service.
-    const effectiveMode = transportMode ?? release.transportMode;
-    const effectivePlate = carrierPlate ?? release.carrierPlate;
-    if (effectiveMode === "THIRD_PARTY" && !effectivePlate) {
-      throw new ReleaseError(422, "RELEASE_INVALID", "carrier_plate_missing", "A third-party transport requires the carrier plate.");
+    const { transportMode, carrierPlate } = parseTransport(body);
+    if (!transportMode) {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_transport_mode", "transport_mode is required.");
     }
-    return this.repository.setTransport({
+    const release = await this.repository.setTransport({
       tenantId: actor.tenantId,
-      releaseId: release.id,
+      releaseId: latest.id,
       transportMode,
-      carrierPlate,
-      releaseDateInformed,
-      ...this.resolveRecipientContacts(body, undefined),
+      carrierPlate: carrierPlate ?? null,
       actorId: actor.userId,
     });
+    const carrierCheck = transportMode === "THIRD_PARTY"
+      ? await this.checkCarrier(actor.tenantId, process.yardId, carrierPlate!)
+      : null;
+    return { release, carrierCheck };
+  }
+
+  // As 2 flags de transportador do gate, iguais no consume e na saída para reparo (P-06-1=A). Só THIRD_PARTY exige
+  // cadastro; sem placa (defensivo: rota e CHECK do banco já barram) conta como não cadastrado.
+  private async resolveCarrierFlags(
+    release: ImpoundRelease,
+    yardId: string | undefined,
+    occurredAt: Date,
+  ): Promise<{ readonly carrierNotRegistered: boolean; readonly carrierAuthorizationExpired: boolean }> {
+    if (release.transportMode !== "THIRD_PARTY") return { carrierNotRegistered: false, carrierAuthorizationExpired: false };
+    if (!release.carrierPlate) return { carrierNotRegistered: true, carrierAuthorizationExpired: false };
+    const zone = await this.resolveProcessTimezone(release.tenantId, yardId);
+    const carrier = await this.repository.findAuthorizedCarrier(release.tenantId, release.carrierPlate, occurredAt, zone);
+    return { carrierNotRegistered: !carrier.registered, carrierAuthorizationExpired: carrier.registered && !carrier.authorized };
+  }
+
+  private async resolveReleaseDateInformed(tenantId: string, yardId: string | undefined, body: RawRecord): Promise<Date | undefined> {
+    const value = body.release_date_informed ?? body.releaseDateInformed;
+    return value === undefined ? undefined : parseReleaseDateInformed(value, new Date(), await this.resolveProcessTimezone(tenantId, yardId));
+  }
+
+  private async checkCarrier(tenantId: string, yardId: string | undefined, plate: string): Promise<CarrierCheckView> {
+    const zone = await this.resolveProcessTimezone(tenantId, yardId);
+    const resolution = await this.repository.findAuthorizedCarrier(tenantId, plate, new Date(), zone);
+    return {
+      registered: resolution.registered,
+      authorized: resolution.authorized,
+      authorizedUntil: resolution.authorizedUntil ? authorizationUntilIso(resolution.authorizedUntil) : null,
+      reason: !resolution.registered ? "not_registered" : resolution.authorized ? null : "authorization_expired",
+    };
   }
 
   // Fuso do pátio do processo para validação de data (parseReleaseDateInformed) e resolução do
@@ -552,14 +573,7 @@ export class ReleaseService {
     if (!plate) {
       throw new ReleaseError(400, "RELEASE_INVALID", "invalid_carrier_plate", "carrier_plate must be 7 alphanumeric characters (Brazilian plate format).");
     }
-    const zone = await this.resolveProcessTimezone(actor.tenantId, process.yardId);
-    const resolution = await this.repository.findAuthorizedCarrier(actor.tenantId, plate, new Date(), zone);
-    return {
-      registered: resolution.registered,
-      authorized: resolution.authorized,
-      authorizedUntil: resolution.authorizedUntil ? resolution.authorizedUntil.toISOString() : null,
-      reason: !resolution.registered ? "not_registered" : resolution.authorized ? null : "authorization_expired",
-    };
+    return this.checkCarrier(actor.tenantId, process.yardId, plate);
   }
 
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
@@ -687,19 +701,7 @@ export class ReleaseService {
     // (findAuthorizedCarrier, mesmo tenant e fuso do pátio) — o consume recusa third-party irregular mesmo sem
     // carrier-check chamado (A4/CA-04), e a revogação que correr entre aqui e o efeito é re-verificada sob
     // FOR UPDATE dentro de consumeReleaseAtomic (E3, mesmos reasons em RELEASE_GUARD_FAILED).
-    let carrierNotRegistered = false;
-    let carrierAuthorizationExpired = false;
-    if (view.release.transportMode === "THIRD_PARTY") {
-      const carrierPlate = view.release.carrierPlate;
-      if (!carrierPlate) {
-        carrierNotRegistered = true; // defensivo: CHECK do banco e a regra da rota já barram THIRD_PARTY sem placa
-      } else {
-        const zone = await this.resolveProcessTimezone(actor.tenantId, process.yardId);
-        const carrier = await this.repository.findAuthorizedCarrier(actor.tenantId, carrierPlate, occurredAt, zone);
-        carrierNotRegistered = !carrier.registered;
-        carrierAuthorizationExpired = carrier.registered && !carrier.authorized;
-      }
-    }
+    const { carrierNotRegistered, carrierAuthorizationExpired } = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
     // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor são exigidos em TODO consume — não só em third-party.
     const recipientContactMissing = !view.release.recipientPhone || !view.release.recipientStreet;
 
@@ -765,12 +767,16 @@ export class ReleaseService {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
       const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
+      const fields = await this.resolveRecipientFields(actor, normalizedId, body);
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
         expectedStatus: "ACTIVE_CUSTODY",
         repairDeadline,
-        ...(await this.resolveRecipientFields(actor, normalizedId, body)),
+        ...parseTransport(body),
+        releaseDateInformed: await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body),
+        ...fields,
+        ...(await this.resolveRecipientContacts(actor.tenantId, body, fields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };
@@ -791,20 +797,8 @@ export class ReleaseService {
     // revogação que correr entre aqui e o efeito é re-verificada sob FOR UPDATE dentro de exitForRepairAtomic
     // (E3 espelho, mesmos reasons em RELEASE_GUARD_FAILED — T-19/M15). recipientContactMissing NÃO se aplica
     // à saída para reparo (só ao consume — A6/T-10).
-    let carrierNotRegistered = false;
-    let carrierAuthorizationExpired = false;
     const occurredAt = new Date();
-    if (existing.release.transportMode === "THIRD_PARTY") {
-      const carrierPlate = existing.release.carrierPlate;
-      if (!carrierPlate) {
-        carrierNotRegistered = true; // defensivo: regra da rota (422) e CHECK do banco já barram THIRD_PARTY sem placa
-      } else {
-        const zone = await this.resolveProcessTimezone(actor.tenantId, process.yardId);
-        const carrier = await this.repository.findAuthorizedCarrier(actor.tenantId, carrierPlate, occurredAt, zone);
-        carrierNotRegistered = !carrier.registered;
-        carrierAuthorizationExpired = carrier.registered && !carrier.authorized;
-      }
-    }
+    const { carrierNotRegistered, carrierAuthorizationExpired } = await this.resolveCarrierFlags(existing.release, process.yardId, occurredAt);
     const decision = resolveTransition(process, "RELEASED_FOR_REPAIR", {
       releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing, carrierNotRegistered, carrierAuthorizationExpired },
     });

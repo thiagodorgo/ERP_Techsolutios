@@ -8,7 +8,7 @@ import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impo
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertLegacyBilledPeriodConfirmedTx } from "./release-legacy-billed-period.js";
-import { formatCalendarDateInTimezone, type ReleaseRepository } from "./release.repository.js";
+import { resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
@@ -239,6 +239,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         recipient_relationship: input.recipientRelationship,
         recipient_party_id: input.recipientPartyId,
         invoice_recipient_role: input.invoiceRecipientRole,
+        release_date_informed: input.releaseDateInformed,
         recipient_phone: input.recipientPhone,
         recipient_postal_code: input.recipientPostalCode,
         recipient_street: input.recipientStreet,
@@ -257,27 +258,18 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     return mapRelease(updated[0]);
   }
 
-  // B-LEG-M01-06a — POST …/release/transport: grava modo/placa/data informada/contatos numa liberação ATIVA.
+  // B-LEG-M01-06a — POST …/release/transport: sobrescreve modo e placa numa liberação ATIVA.
   // Depois do consume → 409 release_completed (T-01; assertActiveRelease não serve aqui porque colapsaria
-  // COMPLETED em release_not_active). O repositório só grava; a regra de estado mesclado
-  // THIRD_PARTY-sem-placa-efetiva (422 carrier_plate_missing) é do service.
+  // COMPLETED em release_not_active). O repositório só grava; a regra
+  // THIRD_PARTY sem placa (422 carrier_plate_missing) é do service.
   async setTransport(input: SetTransportInput): Promise<ImpoundRelease> {
     const updated = await this.client.impoundRelease.updateManyAndReturn({
       where: { tenant_id: input.tenantId, id: input.releaseId, status: { in: ACTIVE_STATUSES } },
-      data: compact({
+      data: {
         transport_mode: input.transportMode,
         carrier_plate: input.carrierPlate,
-        release_date_informed: input.releaseDateInformed,
-        recipient_phone: input.recipientPhone,
-        recipient_postal_code: input.recipientPostalCode,
-        recipient_street: input.recipientStreet,
-        recipient_number: input.recipientNumber,
-        recipient_complement: input.recipientComplement,
-        recipient_neighborhood: input.recipientNeighborhood,
-        recipient_city: input.recipientCity,
-        recipient_state: input.recipientState,
         updated_by: input.actorId,
-      }),
+      },
     });
     if (updated.length === 0) {
       const current = await this.client.impoundRelease.findFirst({
@@ -295,22 +287,25 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     return mapRelease(updated[0]);
   }
 
-  // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles com tenant_id do ATOR +
-  // placa normalizada + is_active=true (âncora M1: predicado de tenant explícito abaixo, além da RLS).
-  // A linha com vigência MAIS DISTANTE vence (orderBy authorized_until DESC NULLS FIRST ≡ reduce da impl
-  // em memória; NULL = sem vencimento = mais distante). A vigência é julgada por DATA calendária no fuso
-  // do pátio (T-05/A2) — nunca por comparação de instantes crus.
+  // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles com tenant_id do ATOR + placa normalizada +
+  // is_active=true (âncora M1: predicado de tenant explícito, além da RLS). Entre as linhas da placa decide
+  // resolveCarrierFromRows, a mesma função da impl em memória: a validade é um dia, no fuso do pátio (CA-12).
   async findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution> {
-    const vehicle = await this.client.providerVehicle.findFirst({
+    const vehicles = await this.client.providerVehicle.findMany({
       where: { tenant_id: tenantId, plate, is_active: true },
-      orderBy: { authorized_until: { sort: "desc", nulls: "first" } },
+      orderBy: { id: "asc" },
+      select: { id: true, authorized_until: true },
     });
-    if (!vehicle) {
-      return { registered: false, authorized: false, vehicleId: null, authorizedUntil: null };
-    }
-    const authorized = vehicle.authorized_until === null
-      || formatCalendarDateInTimezone(vehicle.authorized_until, timezone) >= formatCalendarDateInTimezone(now, timezone);
-    return { registered: true, authorized, vehicleId: vehicle.id, authorizedUntil: vehicle.authorized_until };
+    return resolveCarrierFromRows(vehicles.map((vehicle) => ({ id: vehicle.id, authorizedUntil: vehicle.authorized_until })), now, timezone);
+  }
+
+  // Fuso do pátio RE-LIDO na transação de quem chama (E3(b)); processo sem pátio usa America/Sao_Paulo.
+  private async readYardTimezone(tenantId: string, yardId: string | null): Promise<string> {
+    if (yardId === null) return "America/Sao_Paulo";
+    const zoneRows = await this.client.$queryRaw<Array<{ timezone: string | null }>>`
+      SELECT timezone FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid
+    `;
+    return zoneRows[0]?.timezone ?? "America/Sao_Paulo";
   }
 
   async setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck> {
@@ -515,12 +510,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         // Defensivo: a regra de rota (422 carrier_plate_missing) e o CHECK do banco já impedem.
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
       }
-      const zoneRows = locked.yard_id === null
-        ? []
-        : await this.client.$queryRaw<Array<{ timezone: string | null }>>`
-            SELECT timezone FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${locked.yard_id}::uuid
-          `;
-      const zone = zoneRows[0]?.timezone ?? "America/Sao_Paulo";
+      const zone = await this.readYardTimezone(input.tenantId, locked.yard_id);
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
       if (!carrier.registered) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
@@ -720,6 +710,17 @@ export class PrismaReleaseRepository implements ReleaseRepository {
           recipient_party_id: input.recipientPartyId ?? null,
           invoice_recipient_role: input.invoiceRecipientRole ?? null,
           repair_deadline: input.repairDeadline,
+          release_date_informed: input.releaseDateInformed ?? null,
+          transport_mode: input.transportMode ?? null,
+          carrier_plate: input.carrierPlate ?? null,
+          recipient_phone: input.recipientPhone ?? null,
+          recipient_postal_code: input.recipientPostalCode ?? null,
+          recipient_street: input.recipientStreet ?? null,
+          recipient_number: input.recipientNumber ?? null,
+          recipient_complement: input.recipientComplement ?? null,
+          recipient_neighborhood: input.recipientNeighborhood ?? null,
+          recipient_city: input.recipientCity ?? null,
+          recipient_state: input.recipientState ?? null,
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
         },
@@ -775,12 +776,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         // Defensivo: a regra de rota (422 carrier_plate_missing) e o CHECK do banco já impedem.
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
       }
-      const zoneRows = locked.yard_id === null
-        ? []
-        : await this.client.$queryRaw<Array<{ timezone: string | null }>>`
-            SELECT timezone FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${locked.yard_id}::uuid
-          `;
-      const zone = zoneRows[0]?.timezone ?? "America/Sao_Paulo";
+      const zone = await this.readYardTimezone(input.tenantId, locked.yard_id);
       const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrier_plate, input.occurredAt, zone);
       if (!carrier.registered) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");

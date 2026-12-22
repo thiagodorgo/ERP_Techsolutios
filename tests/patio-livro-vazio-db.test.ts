@@ -104,8 +104,8 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
       `;
       const [release] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
-        VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', ${user.id}::uuid, now())
+        INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, authority_approved_by, authority_approved_at)
+        VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', '11987654321', 'Rua Um', ${user.id}::uuid, now())
         RETURNING id
       `;
       return { profileId: profile.id, processId: process.id, releaseId: release.id, userId: user.id };

@@ -9,6 +9,7 @@ import type {
   TransportMode,
 } from "./release.types.js";
 import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -75,7 +76,7 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     transportMode: release.transportMode ?? null,
     transportModeLabel: release.transportMode ? TRANSPORT_MODE_LABELS[release.transportMode] : null,
     carrierPlate: release.carrierPlate ?? null,
-    carrierAuthorizedUntil: release.carrierAuthorizedUntil ? release.carrierAuthorizedUntil.toISOString() : null,
+    carrierAuthorizedUntil: release.carrierAuthorizedUntil ? authorizationUntilIso(release.carrierAuthorizedUntil) : null,
     // P-06-2=A: data INFORMADA (yyyy-mm-dd); released_at segue sendo o instante real do servidor.
     releaseDateInformed: release.releaseDateInformed ? release.releaseDateInformed.toISOString().slice(0, 10) : null,
     recipientPhone: personalDataRead ? release.recipientPhone ?? null : maskDocument(release.recipientPhone),

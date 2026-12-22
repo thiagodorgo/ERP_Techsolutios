@@ -14,6 +14,7 @@ import {
   type LegacyBilledPeriodResult,
   unconfirmedError,
 } from "./release-legacy-billed-period.js";
+import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
@@ -24,6 +25,7 @@ import {
   type ReleaseRequirementCheck,
   type ReleaseView,
   type RequirementSnapshot,
+  type RecipientContactFields,
   type ReleaseAuthorityReversal,
   type ReturnFromRepairInput,
   type RevertReleaseInput,
@@ -56,13 +58,12 @@ export interface ReleaseRepository {
   // (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS, setFrozenAt=T_stop) + STATUS_CHANGE na cadeia — tudo numa operação.
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView>;
   setRecipient(input: SetRecipientInput): Promise<ImpoundRelease>;
-  // B-LEG-M01-06a — POST …/release/transport: grava modo/placa/data informada/contato no release ATIVO.
-  // Após o consume → 409 release_completed (T-01). O repositório só GRAVA; a regra merged-state
-  // THIRD_PARTY-sem-placa efetiva (422 carrier_plate_missing) vive no service.
+  // B-LEG-M01-06a — POST …/release/transport: sobrescreve modo e placa no release ATIVO. Após o consume → 409
+  // release_completed (T-01). O repositório só GRAVA; THIRD_PARTY sem placa (422) é regra do service.
   setTransport(input: SetTransportInput): Promise<ImpoundRelease>;
   // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles pelo tenant do ATOR + placa
-  // normalizada + is_active=true; a vigente MAIS DISTANTE vence (NULL = sem expiração = mais distante).
-  // Validade por DATA calendária no fuso do pátio (A2/T-05). `plate` chega já normalizada pelo chamador.
+  // normalizada + is_active=true; vale a linha de DIA mais distante (sem data = sem vencimento).
+  // A validade é um dia, comparado com o "hoje" do fuso do pátio (CA-12). `plate` chega já normalizada pelo chamador.
   findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution>;
   setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck>;
   approve(input: ApproveReleaseInput): Promise<ImpoundRelease>;
@@ -101,9 +102,29 @@ export function setMemoryReleaseCarrierVehiclesForTests(rows: readonly MemoryRel
   memoryReleaseCarrierVehicles = rows;
 }
 
-// Data calendária (yyyy-mm-dd, en-CA) no fuso; comparação de strings ≡ DATE(x AT ZONE tz) do SQL (T-05/A2).
-export function formatCalendarDateInTimezone(instant: Date, timezone: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
+// B-LEG-M01-06a (EM-M0106-VALIDADE-DIA-2112) — escolha do transportador entre as linhas ativas da placa e validade por
+// DIA no fuso do pátio. Função pura usada pelos DOIS repositórios: a conta existe uma vez só.
+const NO_EXPIRY_DAY = "9999-12-31";
+type CarrierRow = { readonly id: string; readonly authorizedUntil?: Date | null };
+const carrierDay = (row: CarrierRow): string => (row.authorizedUntil ? authorizationDayOf(row.authorizedUntil) : NO_EXPIRY_DAY);
+
+export function resolveCarrierFromRows(rows: readonly CarrierRow[], now: Date, timezone: string): CarrierResolution {
+  if (rows.length === 0) return { registered: false, authorized: false, vehicleId: null, authorizedUntil: null };
+  const selected = rows.reduce((best, row) => (carrierDay(row) > carrierDay(best) ? row : best));
+  const authorized = !selected.authorizedUntil || !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
+  return { registered: true, authorized, vehicleId: selected.id, authorizedUntil: selected.authorizedUntil ?? null };
+}
+
+const CONTACT_FIELDS = [
+  "recipientPhone", "recipientPostalCode", "recipientStreet", "recipientNumber",
+  "recipientComplement", "recipientNeighborhood", "recipientCity", "recipientState",
+] as const satisfies ReadonlyArray<keyof RecipientContactFields>;
+
+// undefined mantém o gravado; null apaga (espelho do compact + update do Prisma).
+function patchContacts(current: Partial<ImpoundRelease>, input: RecipientContactFields): Pick<ImpoundRelease, (typeof CONTACT_FIELDS)[number]> {
+  return Object.fromEntries(
+    CONTACT_FIELDS.map((field) => [field, input[field] === undefined ? current[field] : input[field] ?? undefined]),
+  );
 }
 
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/atomicidade REAL roda no teste DB-gated). Compõe o
@@ -268,15 +289,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientPartyId: input.recipientPartyId ?? current.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole ?? current.invoiceRecipientRole,
       // B-LEG-M01-06a — contato do retirador (EM-M01-06a A): o service pré-preenche dos contatos PHONE/ADDRESS
-      // correntes da Party; body explícito vence o pré-preenchimento (T-10).
-      recipientPhone: apply(current.recipientPhone, input.recipientPhone),
-      recipientPostalCode: apply(current.recipientPostalCode, input.recipientPostalCode),
-      recipientStreet: apply(current.recipientStreet, input.recipientStreet),
-      recipientNumber: apply(current.recipientNumber, input.recipientNumber),
-      recipientComplement: apply(current.recipientComplement, input.recipientComplement),
-      recipientNeighborhood: apply(current.recipientNeighborhood, input.recipientNeighborhood),
-      recipientCity: apply(current.recipientCity, input.recipientCity),
-      recipientState: apply(current.recipientState, input.recipientState),
+      // correntes da Party; body explícito vence o pré-preenchimento (T-10); null apaga o da pessoa anterior.
+      releaseDateInformed: input.releaseDateInformed ?? current.releaseDateInformed,
+      ...patchContacts(current, input),
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -298,21 +313,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!ACTIVE_STATUSES.has(current.status)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
-    const apply = (field: string | undefined, patch: string | undefined): string | undefined =>
-      patch === undefined ? field : patch;
     const updated: ImpoundRelease = {
       ...current,
-      transportMode: input.transportMode ?? current.transportMode,
-      carrierPlate: input.carrierPlate ?? current.carrierPlate,
-      releaseDateInformed: input.releaseDateInformed ?? current.releaseDateInformed,
-      recipientPhone: apply(current.recipientPhone, input.recipientPhone),
-      recipientPostalCode: apply(current.recipientPostalCode, input.recipientPostalCode),
-      recipientStreet: apply(current.recipientStreet, input.recipientStreet),
-      recipientNumber: apply(current.recipientNumber, input.recipientNumber),
-      recipientComplement: apply(current.recipientComplement, input.recipientComplement),
-      recipientNeighborhood: apply(current.recipientNeighborhood, input.recipientNeighborhood),
-      recipientCity: apply(current.recipientCity, input.recipientCity),
-      recipientState: apply(current.recipientState, input.recipientState),
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate ?? undefined,
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
@@ -326,24 +330,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const candidates = memoryReleaseCarrierVehicles.filter(
       (vehicle) => vehicle.tenantId === tenantId && vehicle.isActive === true && vehicle.plate === plate,
     );
-    if (candidates.length === 0) {
-      // Placa inexistente OU is_active=false → não cadastrado (A3/T-02/T-08).
-      return { registered: false, authorized: false, vehicleId: null, authorizedUntil: null };
-    }
-    // A vigente MAIS DISTANTE vence; NULL = sem expiração = mais distante
-    // (espelho do orderBy authorized_until DESC NULLS FIRST + take 1 do Prisma).
-    const selected = candidates.reduce((best, vehicle) => {
-      if (best.authorizedUntil === null || best.authorizedUntil === undefined) return best;
-      if (vehicle.authorizedUntil === null || vehicle.authorizedUntil === undefined) return vehicle;
-      return vehicle.authorizedUntil.getTime() > best.authorizedUntil.getTime() ? vehicle : best;
-    });
-    const authorizedUntil = selected.authorizedUntil ?? null;
-    // Validade por DATA calendária no fuso do pátio — A2/T-05: vence HOJE (no fuso) ainda é vigente;
-    // venceu ONTEM está vencida.
-    const authorized =
-      authorizedUntil === null ||
-      formatCalendarDateInTimezone(authorizedUntil, timezone) >= formatCalendarDateInTimezone(now, timezone);
-    return { registered: true, authorized, vehicleId: selected.id, authorizedUntil };
+    return resolveCarrierFromRows(candidates, now, timezone);
   }
 
   async setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck> {
@@ -509,6 +496,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientRelationship: input.recipientRelationship,
       recipientPartyId: input.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole,
+      releaseDateInformed: input.releaseDateInformed,
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate,
+      ...patchContacts({}, input),
       repairDeadline: input.repairDeadline,
       createdBy: input.actorId,
       updatedBy: input.actorId,

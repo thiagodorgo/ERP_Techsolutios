@@ -99,24 +99,39 @@ export function parseCarrierPlate(value: unknown): string | undefined {
   }
 }
 
-// B-LEG-M01-06a — telefone do retirador (PII — §2.8: só na tabela de domínio). T-09: 8–11 dígitos, com
-// máscara e +55 aceitos (o código do país é removido antes da contagem); letras ou curto → 422
-// recipient_phone_invalid. Não-string → 422 (fail-closed).
+// B-LEG-M01-06a (§1 item 3) — declaração de transporte do corpo: por terceiro exige a placa (o CHECK do banco repete).
+export function parseTransport(body: Record<string, unknown>): { transportMode?: TransportMode; carrierPlate?: string } {
+  const transportMode = parseTransportMode(body.transport_mode ?? body.transportMode);
+  const carrierPlate = parseCarrierPlate(body.carrier_plate ?? body.carrierPlate);
+  if (transportMode === "THIRD_PARTY" && !carrierPlate) {
+    throw new ReleaseError(422, "RELEASE_INVALID", "carrier_plate_missing", "A third-party transport requires the carrier plate.");
+  }
+  return { transportMode, carrierPlate };
+}
+
+const RECIPIENT_PHONE_MAX = 20; // coluna recipient_phone
+
+// Dígitos, espaço, hífen, parênteses e + inicial; 8 a 11 dígitos, ou +55 seguido deles.
+export function isRecipientPhone(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > RECIPIENT_PHONE_MAX || !/^\+?[\d\s()-]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g, "");
+  if (value.startsWith("+") && !digits.startsWith("55")) return false;
+  const national = value.startsWith("+") ? digits.slice(2) : digits;
+  return national.length >= 8 && national.length <= 11;
+}
+
+// B-LEG-M01-06a — telefone do retirador (PII — §2.8: só na tabela de domínio). T-09: fora do formato → 422
+// recipient_phone_invalid (fail-closed para não-string).
 export function parseRecipientPhone(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const normalized = typeof value === "string" ? value.trim() : "";
-  const digits = normalized.replace(/\D/g, "");
-  const national = digits.startsWith("55") && digits.length >= 10 ? digits.slice(2) : digits;
-  if (!normalized || /[A-Za-z]/.test(normalized) || national.length < 8 || national.length > 11) {
+  const normalized = typeof value === "string" ? value.trim() : value;
+  if (!isRecipientPhone(normalized)) {
     throw new ReleaseError(
       422,
       "RELEASE_INVALID",
       "recipient_phone_invalid",
       "recipient_phone must have 8 to 11 digits (mask and +55 accepted).",
     );
-  }
-  if (normalized.length > 20) {
-    throw new ReleaseError(400, "RELEASE_INVALID", "field_too_long", "field must be at most 20 characters.");
   }
   return normalized;
 }
