@@ -355,5 +355,10 @@
     "screen:tenant.legacyArchive :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveAccessLog :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveMedia :: GET /api/v1/legacy-archive/records"
+  ],
+  "residuoSomaSemModulo": [
+    "legacy_complement_void_impound+auditor GET /api/v1/sessions",
+    "legacy_complement_void_impound+auditor GET /api/v1/sessions/access-history",
+    "legacy_complement_void_impound+manager GET /api/v1/sessions/access-history"
   ]
 }
