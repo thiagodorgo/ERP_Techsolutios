@@ -409,10 +409,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/legacy-photos": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
