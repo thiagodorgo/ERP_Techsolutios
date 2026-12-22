@@ -22,6 +22,9 @@ import '../../features/work_orders/data/work_order_conflict_resolution_service.d
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/expenses/data/expense_sync_entity_updater.dart';
 import '../../features/prestador/data/prestador_repository.dart';
+import '../../features/checklists/data/entry_charge_remote_api.dart';
+import '../../features/checklists/data/entry_charge_repository.dart';
+import '../../features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'sync_action_factory.dart';
 import 'sync_action_store.dart';
 import 'sync_engine.dart';
@@ -89,6 +92,28 @@ final replaySyncQueueRepositoryProvider = Provider<SyncQueueRepository>(
     currentUserId: () => ref.read(syncQueueOwnerIdProvider),
   ),
 );
+
+final entryChargeRemoteApiProvider = Provider<EntryChargeRemoteApi>((ref) {
+  final config = ref.watch(authenticatedApiConfigProvider);
+  if (config.accessToken == null) return const PendingEntryChargeRemoteApi();
+  return DioEntryChargeRemoteApi(sessionHttpClient(ref, config));
+});
+
+final entryChargeRepositoryProvider = Provider<EntryChargeRepository>(
+  (ref) => EntryChargeRepository(
+    api: ref.watch(entryChargeRemoteApiProvider),
+    queue: ref.watch(replaySyncQueueRepositoryProvider),
+    actionFactory: ref.watch(syncActionFactoryProvider),
+  ),
+);
+
+final entryChargeSyncReplayServiceProvider =
+    Provider<EntryChargeSyncReplayService>(
+      (ref) => EntryChargeSyncReplayService(
+        queue: ref.watch(replaySyncQueueRepositoryProvider),
+        api: ref.watch(entryChargeRemoteApiProvider),
+      ),
+    );
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
   (ref) => MockExpenseSyncApi(SyncApiResult.success),

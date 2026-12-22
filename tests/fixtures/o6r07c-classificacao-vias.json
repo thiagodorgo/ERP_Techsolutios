@@ -799,6 +799,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release/term": {
   "classe": "LEITURA",
   "n": 1

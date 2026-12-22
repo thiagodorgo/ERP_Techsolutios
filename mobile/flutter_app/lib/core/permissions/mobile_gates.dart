@@ -59,6 +59,9 @@ abstract final class MobileGates {
   static const vistoriaPatio = MobileGate(nome: 'G6', modulos: ['patios'], modoModulo: Modo.any, chaves: ['impound:read'], modo: Modo.all);
   static const criarVistoriaPatio = MobileGate(nome: 'G7', modulos: ['tenant_checklist'], modoModulo: Modo.any, chaves: ['impound:yard_checklist_create'], modo: Modo.all);
   static const towIntake = MobileGate(nome: 'G8', modulos: ['work_orders'], modoModulo: Modo.any, chaves: ['mobile:tow:access', 'mobile:tow:intake'], modo: Modo.all);
+  // B-J5-ITENS-ENTRADA F2: G8 já pertence à pré-entrada do guincho.
+  // G9 replica, sem ampliar grants, os dois requirePermission da rota.
+  static const itensCobrancaEntrada = MobileGate(nome: 'G9', modulos: ['patios'], modoModulo: Modo.any, chaves: ['charging:create', 'screen:impound_charges'], modo: Modo.all);
   // dart format on
 }
 

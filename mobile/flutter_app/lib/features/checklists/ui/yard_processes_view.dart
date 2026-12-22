@@ -63,12 +63,15 @@ class _YardCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final canCreate = props.canCreate;
+    final expanded = props.aberta == item.processId;
     return Material(
       color: context.psCores.superficie,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         key: Key('yard-card-${item.processId}'),
-        onTap: canCreate ? () => props.onVistoriar(item.processId) : null,
+        onTap: canCreate && !props.preparing
+            ? () => props.onVistoriar(item.processId)
+            : null,
         borderRadius: BorderRadius.circular(14),
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
@@ -77,69 +80,110 @@ class _YardCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: context.psCores.borda),
           ),
-          child: Row(
+          child: Column(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: context.psCores.superficie2,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  item.typeIcon,
-                  size: 22,
-                  color: context.psCores.texto,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: context.psCores.superficie2,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      item.typeIcon,
+                      size: 22,
+                      color: context.psCores.texto,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            item.plateLabel,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: context.psCores.texto,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.plateLabel,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: context.psCores.texto,
+                                ),
+                              ),
                             ),
+                            MobilePill(
+                              label: item.situationLabel,
+                              tone: item.situationTone,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${item.typeLabel} · ${item.formLabel}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: context.psCores.textoMudo,
                           ),
                         ),
-                        MobilePill(
-                          label: item.situationLabel,
-                          tone: item.situationTone,
+                        const SizedBox(height: 2),
+                        Text(
+                          '${item.enteredLabel(props.now)} · ${item.yardLabel}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.psCores.textoMudo,
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${item.typeLabel} · ${item.formLabel}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: context.psCores.textoMudo,
-                      ),
+                  ),
+                  IconButton(
+                    key: Key('yard-expand-${item.processId}'),
+                    tooltip: expanded ? 'Recolher ações' : 'Mostrar ações',
+                    onPressed: () => props.onToggle(item.processId),
+                    icon: Icon(
+                      expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                      color: context.psCores.textoMudo,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${item.enteredLabel(props.now)} · ${item.yardLabel}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.psCores.textoMudo,
+                  ),
+                ],
+              ),
+              if (expanded && (canCreate || props.canCharge)) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (canCreate)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: props.preparing
+                              ? null
+                              : () => props.onVistoriar(item.processId),
+                          icon: const Icon(Icons.fact_check_outlined, size: 18),
+                          label: const Text('Vistoriar'),
+                        ),
                       ),
-                    ),
+                    if (canCreate && props.canCharge) const SizedBox(width: 8),
+                    if (props.canCharge && item.processId.trim().isNotEmpty)
+                      Expanded(
+                        child: FilledButton.icon(
+                          key: Key('entry-charge-${item.processId}'),
+                          onPressed: () => props.onEntryCharges(item),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          icon: const Icon(
+                            Icons.receipt_long_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Itens de cobrança'),
+                        ),
+                      ),
                   ],
                 ),
-              ),
-              if (canCreate)
-                Icon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: context.psCores.textoMudo,
-                ),
+              ],
             ],
           ),
         ),

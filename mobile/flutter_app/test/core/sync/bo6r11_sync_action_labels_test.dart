@@ -22,6 +22,7 @@ const _allTypes = <String>{
   InventorySyncActionTypes.materialAdd,
   InventorySyncActionTypes.materialRemove,
   ...EvidenceSyncActionTypes.supported,
+  EntryChargeSyncActionTypes.compositionCreate,
 };
 
 String _humanize(String type) => type
@@ -34,8 +35,8 @@ String _humanize(String type) => type
     .join(' ');
 
 void main() {
-  test('l1 os 27 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
-    expect(_allTypes, hasLength(27));
+  test('l1 os 28 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
+    expect(_allTypes, hasLength(28));
     for (final type in _allTypes) {
       final label = syncActionLabel(type);
       expect(label, isNot(_humanize(type)), reason: type);
@@ -55,6 +56,10 @@ void main() {
   });
 
   test('l2 rótulos críticos são PT-BR exato', () {
+    expect(
+      syncActionLabel(EntryChargeSyncActionTypes.compositionCreate),
+      'Itens de cobrança da entrada',
+    );
     expect(
       syncActionLabel(ExpenseSyncActionTypes.reportCreate),
       'Novo relatório de despesas',

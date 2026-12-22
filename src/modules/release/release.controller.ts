@@ -28,6 +28,21 @@ export class ReleaseController {
     return { body: { data: toReleaseTermDto(term) } };
   }
 
+  async getLegacyBilledPeriod(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.getLegacyBilledPeriod(actor, readRouteParam(request.params.processId));
+    return {
+      body: {
+        data: {
+          applies: result.applies,
+          status: result.status,
+          checkedAt: result.checkedAt?.toISOString() ?? null,
+          legacyBilledThrough: result.legacyBilledThrough?.toISOString().slice(0, 10) ?? null,
+        },
+      },
+    };
+  }
+
   async start(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.start(actor, readRouteParam(request.params.processId), request.body ?? {});

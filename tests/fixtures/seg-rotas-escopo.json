@@ -174,6 +174,7 @@
   "GET /api/v1/impound-processes/:processId/received-documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/release": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/release/carrier-check": {"escopo":"PATIO","prova":"src/modules/release/release.service.ts#canAccessScopedResource"},
+  "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {"escopo":"PATIO","prova":"src/modules/release/release.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/release/term": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},

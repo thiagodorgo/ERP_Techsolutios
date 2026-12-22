@@ -38,6 +38,13 @@ export function createReleaseRouter(resolveService: ReleaseServiceResolver = cre
   // (/impound-processes/:id, .../events, .../verify, .../inspection, .../spot, .../notifications) nem de charging
   // (.../charges, .../charges/statement, .../charges/settle).
   router.get(
+    "/impound-processes/:processId/release/legacy-billed-period",
+    requirePermission(RELEASE_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getLegacyBilledPeriod(request));
+    }),
+  );
+  router.get(
     "/impound-processes/:processId/release",
     requirePermission(RELEASE_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {

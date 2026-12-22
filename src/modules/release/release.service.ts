@@ -30,6 +30,13 @@ import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.rep
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
 import {
+  createPrismaLegacyBilledPeriodReader,
+  type LegacyBilledPeriodResult,
+  type ReleaseLegacyBilledPeriodPort,
+  unavailableError,
+  unconfirmedError,
+} from "./release-legacy-billed-period.js";
+import {
   ReleaseError,
   type CarrierCheckView,
   type ImpoundRelease,
@@ -128,6 +135,12 @@ export class ReleaseService {
     private readonly termReaders?: ReleaseTermReaders,
     private readonly yardExitProof?: YardExitProofPort,
     private readonly reconcileRemovalExit?: ReleaseReconcileRemovalExitPort,
+    private readonly legacyBilledPeriod: ReleaseLegacyBilledPeriodPort | null = async () => ({
+      applies: false,
+      status: "not_applicable",
+      checkedAt: null,
+      legacyBilledThrough: null,
+    }),
   ) {}
 
   // B-GRV-RELEASE-FAIL-CLOSED — a alçada é obrigatória: sem o leitor injetado a operação recusa com 503 próprio
@@ -147,6 +160,35 @@ export class ReleaseService {
     if (!canAccessScopedResource(scope, resource)) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+  }
+
+  private async readLegacyBilledPeriod(tenantId: string, processId: string): Promise<LegacyBilledPeriodResult> {
+    if (!this.legacyBilledPeriod) throw unavailableError();
+    try {
+      return await this.legacyBilledPeriod(tenantId, processId);
+    } catch (error) {
+      if (error instanceof ReleaseError) throw error;
+      throw unavailableError();
+    }
+  }
+
+  private async assertLegacyBilledPeriodConfirmed(tenantId: string, processId: string): Promise<void> {
+    const result = await this.readLegacyBilledPeriod(tenantId, processId);
+    if (result.applies && result.status !== "confirmed") throw unconfirmedError();
+  }
+
+  async getLegacyBilledPeriod(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+  ): Promise<LegacyBilledPeriodResult> {
+    const scope = await this.requireScope(actor);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    return this.readLegacyBilledPeriod(actor.tenantId, normalizedId);
   }
 
   // B-LEG-M01-06a: devolve o processo além de assertar — setTransport/carrier-check precisam do
@@ -393,6 +435,7 @@ export class ReleaseService {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
+    await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {
       throw new ReleaseError(
@@ -620,6 +663,7 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
+    await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
     const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
@@ -864,6 +908,7 @@ export function createMemoryReleaseService(): ReleaseService {
     memoryReleaseTermReaders(),
     undefined,
     (tenantId, processId, releaseId, now, actorId) => memoryChargeService.reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }),
+    async (tenantId, processId) => memoryReleaseRepository.readLegacyBilledPeriodForTests(tenantId, processId),
   );
 }
 
@@ -929,6 +974,7 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
       return true;
     },
     (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
+    createPrismaLegacyBilledPeriodReader(prisma),
   );
 }
 

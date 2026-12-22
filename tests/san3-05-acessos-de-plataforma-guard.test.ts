@@ -1526,6 +1526,18 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
     "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",
   ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.historicalLink", "historicalLink.count", "historical_links", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê somente o vínculo de promoção do tenant e processo explícitos no tx recebido de withTenantRls; T-13 prova promovido pendente e o controle sem origem.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(
