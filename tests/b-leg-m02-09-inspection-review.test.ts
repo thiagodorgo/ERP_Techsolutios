@@ -412,12 +412,14 @@ test("perfil do legado: a leitura exige a permissão da tela de conferência", a
     assert.equal(withoutScreen.status, 403);
     assert.equal((await withoutScreen.json()).error.reason, "screen_permission_required");
 
-    const noPath = await call();
-    assert.equal(noPath.status, 403, "sem a tela de origem, o perfil do legado não lê");
-
-    const otherScreen = await call("/patios/processos");
-    assert.equal(otherScreen.status, 403, "a tela de processos não abre esta leitura");
-    assert.equal((await otherScreen.json()).error.reason, "screen_permission_required");
+    // B-GRV-TELA-OPERACAO-PATIO: a página informada pelo navegador não decide; quem decide é a chave da tela.
+    for (const path of [undefined, "/patios/processos"]) {
+      const withKey = await call(path);
+      assert.equal(withKey.status, 200, `com a chave da tela, a partir de ${path ?? "nenhuma página"}`);
+      const withoutKey = await call(path, ["impound:read"]);
+      assert.equal(withoutKey.status, 403, `sem a chave da tela, a partir de ${path ?? "nenhuma página"}`);
+      assert.equal((await withoutKey.json()).error.reason, "screen_permission_required");
+    }
 
     const allowed = await call("/patios/conferencia-vistorias");
     assert.equal(allowed.status, 200, await allowed.text());
