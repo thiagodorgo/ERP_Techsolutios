@@ -11,12 +11,12 @@ import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
-// B-LEG-M01-06a (T-07) — drill por prefixo da 20261221210000_add_release_transport_recipient_fields: 13 colunas
+// B-LEG-M01-06a (T-07) — drill por prefixo da 20261221220000_add_release_transport_recipient_fields: 13 colunas
 // anuláveis em impound_releases, 3 CHECKs nomeados, FK composta RESTRICT para provider_vehicles e o índice dela.
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261221210000_add_release_transport_recipient_fields";
+const MIGRATION = "20261221220000_add_release_transport_recipient_fields";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 
 const COLUMNS = {
