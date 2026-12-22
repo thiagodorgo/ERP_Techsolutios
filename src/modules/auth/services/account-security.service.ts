@@ -66,6 +66,7 @@ export type SecurityLoginPair = {
 export interface AccountSecurityRepository {
   findSecurityUserByEmail(tenantId: string, normalizedEmail: string): Promise<SecurityUser | null>;
   findSecurityUserById(tenantId: string, userId: string): Promise<SecurityUser | null>;
+  readPasswordSetupState(tenantId: string, userId: string): Promise<"none" | "provisional" | "own">;
   replaceInvitation(input: {
     tenantId: string;
     userId: string;
@@ -176,7 +177,8 @@ export class AccountSecurityError extends Error {
       | "mfa_already_active"
       | "inactive_account"
       | "delivery_unavailable"
-      | "delivery_rate_limited",
+      | "delivery_rate_limited"
+      | "invitation_not_pending",
     readonly statusCode: number,
   ) {
     super(reason);
@@ -192,6 +194,10 @@ export class AccountSecurityService {
     private readonly clock: () => Date = () => new Date(),
     private readonly failureLogger?: AccountSecurityFailureLogger,
   ) {}
+
+  isDeliveryAvailable(): boolean {
+    return this.delivery.isAvailable();
+  }
 
   async issueInvitation(tenantId: string, userId: string, actorUserId: string): Promise<void> {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
@@ -217,6 +223,12 @@ export class AccountSecurityService {
       await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
     }
+  }
+
+  async resendInvitation(tenantId: string, userId: string, actorUserId: string): Promise<void> {
+    const state = await this.repository.readPasswordSetupState(tenantId, userId);
+    if (state === "own") throw new AccountSecurityError("invitation_not_pending", 409);
+    await this.issueInvitation(tenantId, userId, actorUserId);
   }
 
   async acceptInvitation(token: string, password: string): Promise<PasswordConsumptionResult> {

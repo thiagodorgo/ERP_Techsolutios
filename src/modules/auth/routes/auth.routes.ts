@@ -42,6 +42,8 @@ import {
 import { requirePermission } from "../../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-context.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
+import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
+import { resolveUserTargetReach } from "../../core-saas/access-scope/user-target-reach.js";
 import { resolveAccessTokenScope } from "../services/access-token-scope.js";
 import {
   AccountSecurityError,
@@ -994,7 +996,28 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
       try {
-        await (await resolveAccountSecurityService()).issueInvitation(actor.tenantId, targetUserId, actor.userId);
+        const accountSecurity = await resolveAccountSecurityService();
+        const coreSaas = resolveCoreSaasService ? await resolveCoreSaasService() : undefined;
+        if (coreSaas) {
+          try {
+            await coreSaas.getUserForTenant(targetUserId, actor.tenantId);
+          } catch {
+            response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+            return;
+          }
+          const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId });
+          if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
+            response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+            return;
+          }
+          if (!canManageUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
+            response.status(403).json({ error: { code: "FORBIDDEN", reason: "target_not_manageable", message: "The target user is outside the actor's access scope." } });
+            return;
+          }
+          await accountSecurity.resendInvitation(actor.tenantId, targetUserId, actor.userId);
+        } else {
+          await accountSecurity.issueInvitation(actor.tenantId, targetUserId, actor.userId);
+        }
         response.status(202).json({ data: { accepted: true } });
       } catch (error) {
         sendAccountSecurityError(response, error);

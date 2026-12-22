@@ -6,6 +6,10 @@ import {
   canReadUserTarget,
 } from "../access-scope/user-access-scope.js";
 import { resolveUserTargetReach } from "../access-scope/user-target-reach.js";
+import {
+  sendCreationInvitation,
+  withCreationInvitation,
+} from "../../auth/services/creation-invitation.js";
 import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import {
@@ -84,8 +88,18 @@ export function createUsersRouter(service: ICoreSaasService): Router {
         actor,
       );
 
+      const invitation =
+        user.temporaryPassword === undefined
+          ? null
+          : await sendCreationInvitation({
+              tenantId: actor.tenantId,
+              userId: user.id,
+              actorUserId: actor.userId,
+              active: user.status === "active",
+            });
+
       response.status(201).json({
-        data: user,
+        data: invitation === null ? user : withCreationInvitation(user, invitation),
       });
     }),
   );
