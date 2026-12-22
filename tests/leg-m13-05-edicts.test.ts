@@ -91,6 +91,7 @@ function historico(overrides: Partial<NotificationEdictHistoricoSeed> = {}): Not
     model: "Ka",
     color: "Branco",
     dueAt: new Date("2026-11-10T12:00:00.000Z"),
+    deletionMark: "N",
     ...overrides,
   };
 }

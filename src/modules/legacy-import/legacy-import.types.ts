@@ -197,7 +197,13 @@ export type LegacyM02InspectionCounters = {
   readonly total: number;
   readonly projected: number;
   readonly held: number;
+  /** Vistorias de veículo excluído no sistema antigo: ficam no arquivo, sem processo e sem pendência. */
+  readonly excluded: number;
 };
+
+/** O que existe preso a um veículo excluído no sistema antigo. Os três primeiros são dinheiro. */
+export const M01_EXCLUDED_SIGNALS = ["dinheiro_recebido", "cobranca_aberta", "item_travado", "foto_ou_vistoria"] as const;
+export type M01ExcludedSignal = (typeof M01_EXCLUDED_SIGNALS)[number];
 
 export type LegacyM01ProjectionSource = {
   readonly statusMap: ReadonlyMap<string, M01StatusEntry>;
@@ -206,6 +212,11 @@ export type LegacyM01ProjectionSource = {
   readonly branchMap: ReadonlyMap<string, string>;
   readonly profileByYardMap: ReadonlyMap<string, string>;
   readonly originAuthorityMap: ReadonlyMap<string, string>;
+  /**
+   * Levantamento obrigatório do que há preso a cada veículo excluído (`collectM01ExcludedSignals`): uma entrada por
+   * excluído, vazia quando não há nada. Sem o mapa, ou com excluído fora dele, a carga recusa antes de escrever.
+   */
+  readonly excludedSignals: ReadonlyMap<string, readonly M01ExcludedSignal[]>;
 };
 
 export type ProjectLegacyM01ProcessesInput = LegacyM01ProjectionSource & {
@@ -219,7 +230,14 @@ export type LegacyM01ProjectionCounters = {
   readonly total: number;
   readonly projected: number;
   readonly held: number;
+  /** Processo que ESTE MESMO lote já tinha criado (retomada depois de queda): nem recriado, nem pendência. */
+  readonly alreadyLoaded: number;
+  /** Excluídos no sistema antigo: só arquivo. total = projected + held + alreadyLoaded + excluded. */
+  readonly excluded: number;
   readonly pendingByReason: Readonly<Record<string, number>>;
+  readonly excludedByReason: Readonly<Record<string, number>>;
+  /** Avisos à parte da soma: o registro teve destino e mesmo assim alguém precisa olhar. */
+  readonly noticesByReason: Readonly<Record<string, number>>;
 };
 
 export interface LegacyImportRepository {

@@ -114,16 +114,30 @@ export async function applyLegacyM02Inspections(
   let total = 0;
   let projected = 0;
   let held = 0;
+  let excluded = 0;
   for (let start = 0; start < plan.rows.length; start += LEGACY_M02_SLICE_SIZE) {
     const slice = plan.rows.slice(start, start + LEGACY_M02_SLICE_SIZE);
-    const counters = await withTenantRls(client, tenantId, (tx) =>
-      applySlice(tx, tenantId, input, templates, componentsByType, slice),
-    );
+    const counters = await withTenantRls(client, tenantId, async (tx) => {
+      // Veículo excluído no sistema antigo: a marca vem do arquivo da própria organização.
+      const excludedVehicles = await tx.historicalRecord.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: "veiculos",
+          source_key: { in: [...new Set(slice.flatMap((row) => (row.vehicleSourceKey === null ? [] : [row.vehicleSourceKey])))] },
+          payload: { path: ["ve_apagado"], equals: "S" },
+        },
+        select: { source_key: true },
+      });
+      const excludedVehicleKeys = new Set(excludedVehicles.map((vehicle) => vehicle.source_key));
+      return applySlice(tx, tenantId, input, templates, componentsByType, slice, excludedVehicleKeys);
+    });
     total += counters.total;
     projected += counters.projected;
     held += counters.held;
+    excluded += counters.excluded;
   }
-  return { total, projected, held };
+  return { total, projected, held, excluded };
 }
 
 function yardTemplateTypeOf(schema: Prisma.JsonValue): YardVehicleInspectionType | null {
@@ -139,6 +153,7 @@ async function applySlice(
   templates: ReadonlyMap<YardVehicleInspectionType, YardTemplateRef>,
   componentsByType: ReadonlyMap<YardVehicleInspectionType, ReadonlyMap<string, string>>,
   slice: readonly PlannedLegacyM02Row[],
+  excludedVehicleKeys: ReadonlySet<string>,
 ): Promise<LegacyM02InspectionCounters> {
   // D8 — ordem dentro da fatia: primeiro lê os mapas existentes das origens, só depois escreve.
   const existingMaps = new Map<string, { readonly id: string; readonly runId: string | null }>();
@@ -157,6 +172,7 @@ async function applySlice(
 
   let projected = 0;
   let held = 0;
+  let excluded = 0;
   const expectedProcessByOrigin = new Map<string, string | null>();
   // B-GRV-M02-15 — a vistoria não grava evento: a linha do tempo do veículo é lida uma vez por fatia.
   const custodyEventsByVehicle = new Map<string, LegacyCustodyTimelineEvent[]>();
@@ -240,6 +256,14 @@ async function applySlice(
         contentType: null,
       };
       await lockHistoricalAttachmentByOrigin(tx, signatureOrigin, signatureSeed);
+    }
+
+    // B-GRV-CARGA-EXCLUIDOS (CA-20): sem processo porque o veículo foi excluído no antigo → só arquivo, sem pendência.
+    let ofExcludedVehicle = false;
+    if (process === null && row.vehicleSourceKey !== null) {
+      if (excludedVehicleKeys.has(row.vehicleSourceKey)) {
+        ofExcludedVehicle = true;
+      }
     }
 
     if (existing?.runId) {
@@ -327,7 +351,7 @@ async function applySlice(
       // D7 da 15a no ponto da razão): se a mesma pendência já existe no lote (retomada reusa o MESMO lote),
       // a razão nova é incorporada sem apagar a primeira; pendência já decidida não muda e a razão nova
       // fica só no histórico (D-DONO-1812-RESPOSTAS-1045 item 2).
-      for (const issue of mergeIssuesByCode(input.sourceSystem, row, extraIssues)) {
+      for (const issue of ofExcludedVehicle ? [] : mergeIssuesByCode(input.sourceSystem, row, extraIssues)) {
         await upsertLegacyImportIssuePreservingReasons(tx, {
           tenantId,
           importBatchId: input.importBatchId,
@@ -338,11 +362,12 @@ async function applySlice(
     }
 
     if (runId !== null) projected += 1;
+    else if (ofExcludedVehicle) excluded += 1;
     else held += 1;
   }
   const inspectionReport = await readInspectionParity(tx, tenantId, input, componentsByType, slice, expectedProcessByOrigin);
   assertM02SliceReconciled(inspectionReport);
-  return { total: slice.length, projected, held };
+  return { total: slice.length, projected, held, excluded };
 }
 
 async function readInspectionParity(
