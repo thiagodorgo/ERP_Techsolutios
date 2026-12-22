@@ -441,7 +441,7 @@ if (!databaseUrl) {
         await blocker.release();
         const [a, b] = await Promise.all([first, second]);
         // O cancelado relê a chave depois de desfeito: responde o erro dele, ou a cobrança que o segundo já gravou.
-        assert.ok([500, 200].includes(a.status), `1º: ${a.status} ${JSON.stringify(a.body)}`);
+        assert.ok([400, 500, 200].includes(a.status), `1º: ${a.status} ${JSON.stringify(a.body)}`);
         assert.equal(b.status, 201, JSON.stringify(b.body));
         assert.deepEqual(await picture(w, p.id), { charges: 1, events: 1, audits: 1, seqs: "1", balance: "100.00", chain: true });
       });

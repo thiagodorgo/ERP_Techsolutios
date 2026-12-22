@@ -238,10 +238,11 @@ function refused(message: string): Notice {
   return { title: "Não foi possível lançar", message, tone: "danger" };
 }
 
-// Rede caída, resposta ilegível e 5xx são INCERTEZA: a cobrança pode ter sido gravada. 409 e 422 são a decisão do
+// Rede caída, resposta ilegível, 5xx e o 400 `invalid_request` (a rota responde assim à falha inesperada do banco) são
+// INCERTEZA: a cobrança pode ter sido gravada. 409 e 422 são a decisão do
 // servidor, que relê a chave antes de recusar. Depois de um envio incerto, outra recusa (sessão, acesso) não decide nada.
 function noticeFor(err: unknown, uncertain: boolean): Notice {
-  if (!(err instanceof ApiError) || err.status >= 500) return UNCERTAIN_NOTICE;
+  if (!(err instanceof ApiError) || err.status >= 500 || err.reason === "invalid_request") return UNCERTAIN_NOTICE;
   if (err.status === 422) return refused("Lançamento não permitido: verifique o tipo, o valor e (no ajuste) o encargo de destino.");
   if (err.reason === "client_action_conflict") return CONFLICT_NOTICE;
   if (err.status === 409) return refused("Conflito ao registrar o encargo. Recarregue a guia e tente novamente.");

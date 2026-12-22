@@ -33,9 +33,6 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use("/api/v1", createChargeRouter(async () => currentService));
-  app.use((error: Json, _request: unknown, response: Json, _next: unknown) => {
-    response.status(error.statusCode ?? 500).json({ error: { code: error.code, reason: error.reason ?? "internal_error" } });
-  });
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
@@ -106,7 +103,7 @@ test("T-04 (memória) mesma chave com outro dado, pessoa ou processo: 409, nada 
   ];
   for (const [field, over, where, who] of variants) {
     const reply = await post(where ?? processId, { ...body, ...over }, who);
-    assert.deepEqual([reply.status, reply.body], [409, { error: { code: "CHARGE_CONFLICT", reason: "client_action_conflict" } }], field);
+    assert.deepEqual([reply.status, reply.body], [409, { error: { code: "CHARGE_CONFLICT", reason: "client_action_conflict", message: "This client action was already used by another charge request." } }], field);
     assert.deepEqual([(await lines(processId)).length, (await lines(other)).length], [2, 0], field);
   }
 });
@@ -128,7 +125,7 @@ test("a chave é relida depois de qualquer recusa; sem detentor, a recusa origin
     for (const [label, failure, expected] of [
       ["colisão", collision, [409, "client_action_conflict"]],
       ["recusa de negócio", refusal, [422, "no_current_tariff"]],
-      ["falha inesperada", new Error("queda"), [500, "internal_error"]],
+      ["falha inesperada", new Error("queda"), [400, "invalid_request"]],
     ] as const) {
       const processId = await newProcess();
       const body = additional({ client_action_id: randomUUID() });

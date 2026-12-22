@@ -271,6 +271,15 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
     await view.unmount();
   });
 
+  await t.test("falha inesperada do banco chega como 400 invalid_request: também é incerteza; o 400 de valor é recusa", async () => {
+    for (const [reason, title] of [["invalid_request", "Resposta não recebida"], ["invalid_amount", "Não foi possível lançar"]] as const) {
+      const view = await open([refusal(400, reason)]);
+      await view.submit();
+      assert.ok(view.alert().startsWith(title), `${reason}: ${view.alert()}`);
+      await view.unmount();
+    }
+  });
+
   await t.test("conflito pela razão, não pelo status: a chave usada avisa e recarrega; o 409 de reboque fica como hoje", async () => {
     const conflict = await open([refusal(409, "client_action_conflict")]);
     await conflict.submit();
