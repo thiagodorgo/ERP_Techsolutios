@@ -6481,6 +6481,7 @@
           "legacy_import:read",
           "legacy_import:read_holds",
           "legacy_import:read_reconciliation",
+          "legacy_import:run",
           "legacy_import:write",
           "logistics:read",
           "logistics_routes:read",
