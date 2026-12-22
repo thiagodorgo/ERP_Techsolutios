@@ -30,6 +30,7 @@ const blocked = (): KeySet =>
     ...DELEGATED_ONLY_PERMISSIONS,
     ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
   ]);
 
@@ -72,6 +73,8 @@ const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:appro
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem BLOQUEADAS (CA-08): fora de
 // DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
 const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
+const PURCHASE_ORDER_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"];
+const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive"];
 
 // B-SEG-PERM-NOVA-BLOQUEADA (R7.8, decisoes-dono.md:1206) — `financial_entries:reverse` sai da herança de
 // super_admin e platform_admin (entram em DELIBERATE_REVOCATIONS no catalog); tenant_admin/finance seguem com ela.
@@ -91,6 +94,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
         ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
+        ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
         ...REVERSE_ADMIN_WITHDRAWN,
       ].includes(key),
   ),
@@ -107,7 +111,8 @@ const expectedTenantAdmin = withoutFleetScreens(
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
       !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
-      !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
+      !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key) &&
+      !PURCHASE_ORDER_TENANT_BLOCKED.includes(key),
   ),
 );
 
@@ -205,6 +210,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -217,6 +223,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

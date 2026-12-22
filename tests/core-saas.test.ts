@@ -111,6 +111,9 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -132,6 +135,9 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_quotes:read",
     "purchase_quotes:create",
     "purchase_quotes:approve",
+    "purchase_orders:update",
+    "purchase_orders:receive",
+    "purchase_orders:approve",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "financial_entries:reverse",
     "auction:send_lot",

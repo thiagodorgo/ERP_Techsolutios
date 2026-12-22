@@ -844,6 +844,12 @@
   "GET /api/v1/provider-vehicles/:vehicleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/purchase-orders": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-orders/:purchaseOrderId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/purchase-quotes": {
     "classe": "NAO-ALCANCADA"
   },
