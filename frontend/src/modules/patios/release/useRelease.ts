@@ -28,8 +28,8 @@ export function useRelease(processId: string | undefined) {
   const identityRef = useRef(identity);
   identityRef.current = identity;
   const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
-  const loadedRef = useRef<string | null>(null);
-  loadedRef.current = loadedIdentity;
+  // Processo da última leitura que DEU CERTO: só ela pode continuar na tela quando a atualização automática falha.
+  const goodIdentity = useRef<string | null>(null);
   const current = loadedIdentity === identity;
 
   const [release, setRelease] = useState<ReleaseDto | null>(null);
@@ -66,6 +66,7 @@ export function useRelease(processId: string | undefined) {
       try {
         const view = await getRelease(context, processId);
         if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
+        goodIdentity.current = identity;
         setRelease(view?.data ?? null);
         setChecks(view?.checks ?? []);
         setDenied(false);
@@ -73,14 +74,14 @@ export function useRelease(processId: string | undefined) {
         setLastUpdatedAt(new Date().toISOString());
       } catch (err) {
         if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
-        if (loadedRef.current !== identity) {
+        if (goodIdentity.current !== identity) {
           setRelease(null);
           setChecks([]);
         }
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
           setDenied(true);
           setDeniedDetail(err.reason === "screen_permission_required" ? SCREEN_OPERATION_DENIED_MESSAGE : null);
-        } else if (background && loadedRef.current === identity) {
+        } else if (background && goodIdentity.current === identity) {
           // Queda momentânea: o que já foi lido continua na tela, com o aviso, e o que a pessoa digitou não se perde.
           setStale(true);
         } else {

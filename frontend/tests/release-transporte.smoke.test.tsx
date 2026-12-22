@@ -505,3 +505,13 @@ test("T-15 'Total quitado' só aparece para quem consulta valores", async () => 
     await view.unmount();
   }
 });
+
+test("T-15 sem nenhuma leitura boa, a falha automática continua sendo erro, nunca 'sem liberação'", async () => {
+  serve().releaseStatus = 503;
+  const view = await mount(OPERATOR);
+  assert.match(text(view.container), /Não foi possível carregar a liberação/);
+  await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
+  await settle();
+  assert.match(text(view.container), /Não foi possível carregar a liberação/);
+  await view.unmount();
+});
