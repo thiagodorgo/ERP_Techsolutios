@@ -185,6 +185,8 @@
   "GET /api/v1/impound-processes/auction-funnel": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/branch-options": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/entry-charge-preview": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/impound-processes/entry-charge-suggestion": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#canAccessScopedResource"},
+  "GET /api/v1/impound-processes/entry-options": {"escopo":"PATIO","prova":"src/modules/impound/impound.entry-options.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/exit-aggregates": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/legacy-billed-periods/queue": {"escopo":"PATIO","prova":"src/modules/release/legacy-billed-period-check-prisma.repository.ts#resolveActorAccessScope"},
   "GET /api/v1/impound-qr/:code": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

@@ -4,13 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
-import { listProfilesFromApi } from "../../profiles/profiles.service";
-import type { ProfileItem } from "../../profiles/profiles.types";
-import { listYardsFromApi } from "../../yards/yards.service";
-import type { YardItem } from "../../yards/yards.types";
-import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
-import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { formatMoney } from "../../charges/charges.adapter";
+import { getEntryChargeSuggestion, getEntryOptions, type EntryOptions } from "../entry-options.service";
 import {
   chargeItemFromPreview,
   describeProcessCreateFailure,
@@ -50,6 +45,8 @@ import type {
 // agora; nunca futura; de outro dia pede motivo) e, no passo 3, os "Itens de cobrança da entrada" que o servidor
 // sugere (a diária só como prévia). Ficam fora: auto socorro (PR #709), CPF/CNPJ do proprietário (PRs #708/#712) e a
 // financeira com inclusão rápida (componente do B-LEG-M12-07b).
+// B-FECHA-RECEPCAO-TELA F0: pátios, perfis e tipos vêm de uma leitura só, sob a mesma permissão de abrir; quem não vê
+// preço (Operador de pátio) confirma o item de remoção sugerido sem ver valor nem diária.
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionTitle: CSSProperties = { gridColumn: "1 / -1", margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
@@ -66,6 +63,8 @@ const STEP_NAMES = ["Veículo e proprietário", "Origem e remoção", "Conferir 
 
 type LoadState = "loading" | "ready" | "error";
 
+const NO_ENTRY_OPTIONS: EntryOptions = { yards: [], profiles: [], vehicleTypes: [] };
+
 export function NovoProcessoModal({
   context,
   onClose,
@@ -75,16 +74,17 @@ export function NovoProcessoModal({
   readonly onClose: () => void;
   readonly onCreated: (created: ProcessDetail | null, warnings: readonly ProcessCreateWarning[]) => void;
 }) {
+  const permissions = context.permissions ?? [];
+  const canSeeEntryValues = permissions.includes("charging:read");
   const draftKey = processDraftKey(context.tenantId);
   // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
   const [form, setForm] = useState<ProcessDraft>(() => {
     const draft = readProcessDraft(draftKey) ?? EMPTY_PROCESS_DRAFT;
     return draft.enteredAt ? draft : { ...draft, enteredAt: entryDateInputValue(new Date()) };
   });
-  const [profiles, setProfiles] = useState<ProfileItem[]>([]);
-  const [yards, setYards] = useState<YardItem[]>([]);
-  const [yardState, setYardState] = useState<LoadState>("loading");
-  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [{ yards, profiles, vehicleTypes }, setOptions] = useState<EntryOptions>(NO_ENTRY_OPTIONS);
+  const [optionsState, setOptionsState] = useState<LoadState>("loading");
+  const [optionsNonce, setOptionsNonce] = useState(0);
   const [branchOptions, setBranchOptions] = useState<ProcessBranchOptions>({ sectors: [], uops: [], defaultBranchId: null, defaultUopId: null });
   const [branchState, setBranchState] = useState<LoadState>("loading");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
@@ -104,26 +104,32 @@ export function NovoProcessoModal({
 
   useEffect(() => {
     let active = true;
-    void listProfilesFromApi(context, { limit: 100 }).then((data) => {
-      if (active) setProfiles(data.items);
-    });
-    void listYardsFromApi(context, { limit: 100 }).then((data) => {
-      if (!active) return;
-      setYards(data.items);
-      setYardState(data.source === "fallback" ? "error" : "ready");
-    });
-    void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
-      if (active) setVehicleTypes(data.items);
-    });
+    setOptionsState("loading");
+    getEntryOptions(context)
+      .then((data) => {
+        if (!active) return;
+        setOptions(data);
+        setOptionsState("ready");
+        // Rascunho antigo com pátio, perfil ou tipo fora do acesso de hoje: o campo volta vazio, em vez de ir escondido.
+        setForm((current) => ({
+          ...current,
+          yardId: keepOption(current.yardId, data.yards),
+          profileId: keepOption(current.profileId, data.profiles),
+          vehicleTypeId: keepOption(current.vehicleTypeId, data.vehicleTypes),
+        }));
+      })
+      .catch(() => {
+        if (active) setOptionsState("error");
+      });
     return () => {
       active = false;
     };
-  }, [context]);
+  }, [context, optionsNonce]);
 
   // Acesso com um pátio só: ele já vem escolhido (o servidor também o herdaria).
   useEffect(() => {
-    if (yardState === "ready" && yards.length === 1 && !form.yardId) set("yardId", yards[0].id);
-  }, [yardState, yards, form.yardId]);
+    if (optionsState === "ready" && yards.length === 1 && !form.yardId) set("yardId", yards[0].id);
+  }, [optionsState, yards, form.yardId]);
 
   // Setores do recorte e UOPs do pátio escolhido. Trocar o pátio limpa a UOP que não é dele; vazio recebe o padrão
   // que o servidor herdaria.
@@ -165,7 +171,8 @@ export function NovoProcessoModal({
     }
     let active = true;
     setPreview({ status: "loading" });
-    listEntryChargePreview(context, { profileId, yardId, branchId: branchId || undefined, vehicleTypeId: vehicleTypeId || undefined, enteredAt: enteredIso })
+    const loadEntryCharges = canSeeEntryValues ? listEntryChargePreview : getEntryChargeSuggestion;
+    loadEntryCharges(context, { profileId, yardId, branchId: branchId || undefined, vehicleTypeId: vehicleTypeId || undefined, enteredAt: enteredIso })
       .then((data) => {
         if (!active) return;
         setPreview({ status: "ready", preview: data });
@@ -183,7 +190,7 @@ export function NovoProcessoModal({
     return () => {
       active = false;
     };
-  }, [context, profileId, yardId, branchId, vehicleTypeId, enteredIso, previewNonce]);
+  }, [context, canSeeEntryValues, profileId, yardId, branchId, vehicleTypeId, enteredIso, previewNonce]);
 
   const anotherDay = entryDateIsAnotherDay(form.enteredAt);
   const payload = useMemo<ProcessCreatePayload>(
@@ -230,7 +237,9 @@ export function NovoProcessoModal({
       // Marcar devolve o item com o valor da prévia; desmarcar o tira. A ordem segue a da prévia.
       const kept = current.chargeItems.filter((item) => item.tariffId !== tariffId);
       const added = checked ? data.items.filter((item) => item.tariffId === tariffId).map((item) => chargeItemFromPreview(item, data.currency)) : [];
-      return { ...current, chargeItems: selectEntryChargeItems(data, [...kept, ...added], true), chargeItemsTouched: true };
+      const chargeItems = selectEntryChargeItems(data, [...kept, ...added], true);
+      // Tudo marcado de novo é o mesmo que não ter mexido: a prévia seguinte volta a marcar o que for sugerido.
+      return { ...current, chargeItems, chargeItemsTouched: chargeItems.length !== data.items.length };
     });
   }
 
@@ -283,7 +292,10 @@ export function NovoProcessoModal({
         if (failure.field) setFieldErrors({ [failure.field]: failure.message });
         setServerError(failure.message);
         if (failure.step !== null) set("step", failure.step);
-        if (failure.refreshPreview) setPreviewNonce((value) => value + 1);
+        // Item recusado sem o lançamento livre de itens: a sugestão mudou depois de lida. Lê de novo para conferir.
+        const suggestionChanged = error.reason === "charge_items_forbidden";
+        if (suggestionChanged) setServerError("O item sugerido mudou. Confira os itens de cobrança e salve de novo. Nada foi gravado.");
+        if (failure.refreshPreview || suggestionChanged) setPreviewNonce((value) => value + 1);
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível registrar o processo.");
       }
@@ -292,24 +304,22 @@ export function NovoProcessoModal({
     }
   }
 
-  // Carregando os pátios: o formulário já aparece (o passo 1 não depende deles) e o campo Pátio espera a lista.
-  if (yardState === "error") {
+  // Carregando as opções: o formulário já aparece (o passo 1 não depende dos pátios) e o campo Pátio espera a lista.
+  if (optionsState === "error") {
     return (
       <Modal title="Novo processo" open onClose={onClose} size="lg">
-        <ErrorState title="Não foi possível carregar os pátios" detail="O que você já digitou está guardado neste navegador. Feche e tente de novo em instantes." />
+        <ErrorState title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador e volta quando a leitura der certo." />
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
+          <Button type="button" onClick={() => setOptionsNonce((value) => value + 1)}>Tentar de novo</Button>
         </footer>
       </Modal>
     );
   }
-  if (yardState === "ready" && yards.length === 0) {
+  if (optionsState === "ready" && yards.length === 0) {
     return (
       <Modal title="Novo processo" open onClose={onClose} size="lg">
-        <EmptyState
-          title="Nenhum pátio no seu acesso"
-          detail="Para lançar um processo, a administração precisa liberar ao menos um pátio para você."
-        />
+        <EmptyState title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
         </footer>
@@ -389,13 +399,14 @@ export function NovoProcessoModal({
   const originStep = (
     <div style={gridStyle}>
       <h3 style={sectionTitle}>Quem pediu a remoção</h3>
-      <Field error={fieldError("profileId")}>
+      <Field
+        error={fieldError("profileId")}
+        tag={optionsState === "ready" && profiles.length === 0 ? <small style={warningStyle} role="status">Nenhum perfil normativo ativo. Peça ao gestor para cadastrar.</small> : null}
+      >
         <Select label="Perfil normativo *" value={form.profileId} onChange={(event) => set("profileId", event.target.value)} aria-invalid={invalid("profileId")}>
           <option value="">Selecione o perfil…</option>
           {profiles.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name} · {item.scopeLabel}
-            </option>
+            <option key={item.id} value={item.id}>{item.name}</option>
           ))}
         </Select>
       </Field>
@@ -422,8 +433,8 @@ export function NovoProcessoModal({
         error={fieldError("yardId")}
         tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">do seu recorte</Badge> : null}
       >
-        <Select label="Pátio *" value={form.yardId} onChange={(event) => set("yardId", event.target.value)} disabled={yardState !== "ready"} aria-invalid={invalid("yardId")}>
-          <option value="">{yardState === "loading" ? "Carregando pátios…" : "Selecione o pátio…"}</option>
+        <Select label="Pátio *" value={form.yardId} onChange={(event) => set("yardId", event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
+          <option value="">{optionsState === "loading" ? "Carregando pátios…" : "Selecione o pátio…"}</option>
           {yards.map((yard) => (
             <option key={yard.id} value={yard.id}>{yard.name}</option>
           ))}
@@ -535,6 +546,7 @@ export function NovoProcessoModal({
     </dl>
     <EntryChargeItemsSection
       state={preview}
+      showValues={canSeeEntryValues}
       selected={form.chargeItems.map((item) => item.tariffId)}
       error={fieldErrors.chargeItems}
       onToggle={toggleChargeItem}
@@ -622,15 +634,18 @@ export function NovoProcessoFooter({
  * B-LEG-M12-12C — "Itens de cobrança da entrada" (passo 3): o que o servidor sugere para o perfil, o pátio, o tipo e
  * a data. Remoção marcável (vai na criação com a tarifa e o valor mostrados); a diária é só prévia (o motor a lança
  * dia a dia depois da recepção). Nenhum identificador técnico na tela.
+ * B-FECHA-RECEPCAO-TELA F0 — `showValues={false}` (quem não vê preço): só o item, sem cobrança, valor nem diária.
  */
 export function EntryChargeItemsSection({
   state,
+  showValues = true,
   selected,
   error,
   onToggle,
   onRetry,
 }: {
   readonly state: EntryChargePreviewState;
+  readonly showValues?: boolean;
   readonly selected: readonly string[];
   readonly error?: string;
   readonly onToggle: (tariffId: string, checked: boolean) => void;
@@ -654,8 +669,27 @@ export function EntryChargeItemsSection({
   } else {
     const { preview } = state;
     const warnings = preview.warnings.map((warning) => warning.message);
+    const missingItemNote =
+      preview.items.length > 0 && !preview.items.some((item) => selected.includes(item.tariffId)) ? (
+        <p style={warningStyle} role="status">A entrada precisa deste item. Marque de novo para salvar o processo.</p>
+      ) : null;
     if (preview.items.length === 0 && !preview.daily) {
-      body = <EmptyState title="Nenhum item sugerido para este perfil e tipo de veículo" detail={warnings.join(" ") || "Os itens podem ser lançados depois, na aba de cobrança."} />;
+      const emptyDetail = showValues ? "Os itens podem ser lançados depois, na aba de cobrança." : "O processo pode ser salvo sem itens.";
+      body = <EmptyState title="Nenhum item sugerido para este perfil e tipo de veículo" detail={warnings.join(" ") || emptyDetail} />;
+    } else if (!showValues) {
+      body = (
+        <>
+          {preview.items.map((item) => (
+            <Checkbox
+              key={item.tariffId}
+              label="Remoção, conforme a tabela do pátio"
+              checked={selected.includes(item.tariffId)}
+              onChange={(event) => onToggle(item.tariffId, event.target.checked)}
+            />
+          ))}
+          {missingItemNote}
+        </>
+      );
     } else {
       body = (
         <>
@@ -697,6 +731,7 @@ export function EntryChargeItemsSection({
               </tbody>
             </table>
           </div>
+          {missingItemNote}
           <p style={noteStyle}>A diária é só prévia: ela é lançada dia a dia depois da recepção, com a tarifa da data de entrada.</p>
           {warnings.length > 0 ? <p style={warningStyle} role="status">{warnings.join(" ")}</p> : null}
         </>
@@ -710,6 +745,10 @@ export function EntryChargeItemsSection({
       {error ? <small className="form-error">{error}</small> : null}
     </section>
   );
+}
+
+function keepOption(id: string, options: EntryOptions["yards"]): string {
+  return options.some((option) => option.id === id) ? id : "";
 }
 
 function formatEntryDate(value: string): string {

@@ -66,7 +66,8 @@ export function ProcessoDossiePage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
-  const canAllocate = can("impound:allocate");
+  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
+  const canAllocate = can("impound:allocate") && can("yard:read");
   const canTransition = can("impound:transition");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
