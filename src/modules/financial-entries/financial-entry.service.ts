@@ -52,6 +52,7 @@ import {
   invalidAccountReferenceError,
   invalidFinancialCategoryReferenceError,
   ledgerConflictError,
+  ledgerWriteFailureError,
   periodClosedError,
   reconciliationStaleError,
   settlementEntryImmutableError,
@@ -456,7 +457,10 @@ export class FinancialEntryService {
       const entry = await this.create(actor, body);
       return { entry, replayed: false };
     } catch (error) {
-      if (clientActionId === undefined || !(error instanceof FinancialEntryError)) throw error;
+      // CA-01 (plano / T-04): erro BRUTO do ledger não repetível (ex.: P0001 injetado → P2010) vira
+      // 500 explícito no caminho avulso — nunca o 400 opaco do envelope de rota, nunca replay automático.
+      if (!(error instanceof FinancialEntryError)) throw clientActionId === undefined ? error : ledgerWriteFailureError();
+      if (clientActionId === undefined) throw error;
       const winner = await this.findLooseHolder(actor.tenantId, clientActionId);
       if (winner === undefined) throw error.reason === "duplicate_payment" ? ledgerConflictError() : error;
       return this.replayLooseEntry(actor, winner, body);

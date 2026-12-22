@@ -154,6 +154,7 @@ if (!connectionString) {
     };
 
     let indicesAntes: Array<{ indexname: string; indexdef: string }> = [];
+    let deployedIndexdef: string | undefined;
     try {
       const restricted = await createEphemeralRole(db, connectionString);
       restrictedRole = restricted;
@@ -179,6 +180,11 @@ if (!connectionString) {
          VALUES ($1, $2, 'receivable', 'customer', 'Cliente Drill', 60.00, now(), '2026-12')`,
         [ti1, t1],
       );
+      // O deploy JÁ criou o índice; removê-lo aqui encena o estado pré-migração — os duplicados do
+      // fixture (e1-e3, f1-f3) só cabem sem o índice único parcial. O indexdef deployado é capturado
+      // ANTES do drop: a FASE A compara o índice recriado pela migração com ele, e o teardown o restaura.
+      deployedIndexdef = (await indices()).find((i) => i.indexname === INDEX)?.indexdef;
+      await raw.query(`DROP INDEX IF EXISTS "${INDEX}"`);
       const linhas: Array<[string, string, string | null, number, string | null, string, string | null]> = [
         [e1, t1, a1, 10, chave, "3 hours", null],
         [e2, t1, a1, 20, chave, "2 hours", null],
@@ -214,7 +220,6 @@ if (!connectionString) {
 
       const antes = await retrato();
       indicesAntes = await indices();
-      const deployedIndexdef = indicesAntes.find((i) => i.indexname === INDEX)?.indexdef;
       const totalAntes = await raw.query(
         `SELECT count(*)::int AS n, sum(amount)::numeric AS s FROM financial_entries WHERE tenant_id = ANY($1::uuid[])`,
         [escopo],
@@ -341,6 +346,9 @@ if (!connectionString) {
         .query(`SELECT count(*)::int AS n FROM financial_entries WHERE tenant_id = ANY($1::uuid[])`, [escopo])
         .catch(() => ({ rows: [{ n: -1 }] }));
       assert.equal(resto.rows[0].n, 0, "nenhuma linha do fixture sobrevive ao drill");
+      // Restaura o índice que o setup removeu (todas as fases rolaram back e o fixture foi apagado) —
+      // o banco fica como o deploy deixou, para as execuções seguintes (a T-03 exige o índice vivo).
+      if (deployedIndexdef !== undefined) await raw.query(deployedIndexdef).catch(() => undefined);
       await raw.end().catch(() => undefined);
       if (restrictedRole) await restrictedRole.drop().catch(() => undefined);
       await db.$disconnect().catch(() => undefined);

@@ -572,6 +572,11 @@ export function ledgerConflictError(): FinancialEntryError {
   return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
 }
 
+/** B-GRV-AVULSO-REENVIO (CA-01) — erro bruto do ledger NÃO repetível (ex.: P0001 → P2010): 500 explícito, nunca 400 opaco nem replay automático. */
+export function ledgerWriteFailureError(): FinancialEntryError {
+  return new FinancialEntryError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+}
+
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
