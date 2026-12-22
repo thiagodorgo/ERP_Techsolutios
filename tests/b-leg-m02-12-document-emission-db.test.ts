@@ -214,7 +214,7 @@ if (!connectionString) {
   }
 
   async function makeService(): Promise<ImpoundDocumentService> {
-    return new ImpoundDocumentService(await createPrismaImpoundDocumentRepository());
+    return new ImpoundDocumentService(await createPrismaImpoundDocumentRepository(), undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   }
 
   // Cada sentença roda dentro de BEGIN/ROLLBACK: o erro não deixa resíduo e a conexão segue utilizável.
@@ -319,7 +319,7 @@ if (!connectionString) {
 
     const before = { v: await countVersions(fx.tenantA, fx.processA), p: await countPrints(fx.tenantA, fx.processA) };
 
-    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPrintRepository(prisma as any)));
+    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPrintRepository(prisma as any), undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }));
     assert.ok(failed.status >= 400, `falha da impressão vira erro HTTP (veio ${failed.status})`);
     assert.notEqual(failed.status, 403, "a falha injetada não pode ser confundida com bloqueio de portão");
 
@@ -351,7 +351,7 @@ if (!connectionString) {
       l: await countLogs(fx.tenantA),
     };
 
-    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPiiLogRepository(prisma as any)));
+    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPiiLogRepository(prisma as any), undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }));
     assert.ok(failed.status >= 400, `falha do log de PII vira erro HTTP (veio ${failed.status})`);
     assert.notEqual(failed.status, 403, "a falha injetada não pode ser confundida com bloqueio de portão");
 
