@@ -2,6 +2,10 @@ import { isMockMode, readFrontendEnv } from "../../config/env";
 import { clearStoredAuthSession, getStoredToken } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
 
+// B-GRV-PATIO-CONTA-ALHEIA — pátios que já recebem na conta escolhida (aviso 409 da conta dividida). Só nomes que a
+// pessoa alcança; `outOfReach` diz que há mais algum, sem nome nem quantidade.
+export type ApiErrorSharedAccount = { readonly yardNames: readonly string[]; readonly outOfReach: boolean };
+
 /**
  * Erro de API com mensagem segura para a UI (não vaza corpo cru). `code`/`reason` são o discriminador
  * ESTÁVEL do backend ({ error: { code, reason, message } } — core-saas/routes/http.ts sendRouteError),
@@ -16,6 +20,7 @@ export class ApiError extends Error {
     // B-LEG-M12-12b — campo que o servidor apontou na recusa (ex.: "vehicleModel"); só identificador, nunca texto livre.
     readonly field?: string,
     readonly details?: { readonly itemIndex: number; readonly serviceCatalogId?: string },
+    readonly sharedAccount?: ApiErrorSharedAccount,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -36,8 +41,8 @@ function safeMessageFor(status: number): string {
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response): Promise<ApiError> {
-  const { code, reason, field, details } = await readErrorEnvelope(response);
-  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field, details);
+  const { code, reason, field, details, sharedAccount } = await readErrorEnvelope(response);
+  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field, details, sharedAccount);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -55,11 +60,25 @@ function readEntryItemDetails(value: unknown): { itemIndex: number; serviceCatal
     : { itemIndex: record.itemIndex, serviceCatalogId: record.serviceCatalogId as string };
 }
 
+const SHARED_YARD_NAMES_MAX = 20;
+const SHARED_YARD_NAME_LENGTH_MAX = 200;
+
+// Leitura fechada: só o 409 da conta dividida, só textos, no máximo 20, cada um cortado em 200 caracteres. Qualquer outra
+// forma (inclusive lista maior, que sairia incompleta) não passa, e a tela mostra o aviso genérico.
+function readSharedAccount(status: number, code: unknown, details: unknown): ApiErrorSharedAccount | undefined {
+  if (status !== 409 || code !== "YARD_ACCOUNT_SHARED" || !details || typeof details !== "object") return undefined;
+  const { yardNames, hasYardsOutOfReach } = details as { yardNames?: unknown; hasYardsOutOfReach?: unknown };
+  if (!Array.isArray(yardNames) || yardNames.length === 0 || yardNames.length > SHARED_YARD_NAMES_MAX) return undefined;
+  if (!yardNames.every((name): name is string => typeof name === "string" && name.trim() !== "")) return undefined;
+  return { yardNames: yardNames.map((name) => name.trim().slice(0, SHARED_YARD_NAME_LENGTH_MAX)), outOfReach: hasYardsOutOfReach === true };
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
   field?: string;
   details?: { readonly itemIndex: number; readonly serviceCatalogId?: string };
+  sharedAccount?: ApiErrorSharedAccount;
 }> {
   try {
     const body: unknown = await response.json();
@@ -77,6 +96,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           reason: typeof reason === "string" ? reason : undefined,
           field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
           details: readEntryItemDetails(envelope.details),
+          sharedAccount: readSharedAccount(response.status, code, details),
         };
       }
     }

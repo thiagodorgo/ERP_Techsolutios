@@ -94,6 +94,13 @@ export type YardSpot = {
   readonly updatedAt: Date;
 };
 
+// B-GRV-PATIO-CONTA-ALHEIA — quem liga a conta ao pátio e se confirmou dividir a conta com outro pátio. O serviço
+// manda sempre que a conta vem no corpo; o repositório de produção recusa a conta sem isto.
+export type YardAccountLink = {
+  readonly actorUserId: string;
+  readonly confirmShared: boolean;
+};
+
 export type CreateYardInput = {
   readonly tenantId: string;
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
@@ -105,6 +112,7 @@ export type CreateYardInput = {
   readonly active?: boolean;
   readonly policeStationId?: string;
   readonly financialAccountId?: string;
+  readonly accountLink?: YardAccountLink;
   readonly document?: string;
   readonly legalName?: string;
   readonly tradeName?: string;
@@ -144,6 +152,7 @@ export type UpdateYardInput = {
   readonly active?: boolean;
   readonly policeStationId?: string | null;
   readonly financialAccountId?: string | null;
+  readonly accountLink?: YardAccountLink;
   readonly document?: string | null;
   readonly legalName?: string | null;
   readonly tradeName?: string | null;
@@ -274,12 +283,23 @@ export type YardBranchRef = {
   readonly status: string;
 };
 
+/**
+ * Aviso da conta dividida. `yardNames` só traz pátio que a pessoa alcança; se há outro fora do alcance dela, sai apenas
+ * `hasYardsOutOfReach`, sem nome nem quantidade. `yardCount` só vai para quem vê a organização inteira.
+ */
+export type YardSharedAccountDetails = {
+  readonly yardNames: readonly string[];
+  readonly hasYardsOutOfReach?: true;
+  readonly yardCount?: number;
+};
+
 export class YardError extends Error {
   constructor(
     readonly statusCode: number,
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly details?: YardSharedAccountDetails,
   ) {
     super(message);
     this.name = "YardError";
