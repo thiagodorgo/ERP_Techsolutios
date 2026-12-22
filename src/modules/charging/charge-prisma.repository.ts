@@ -70,13 +70,12 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-type OpenRunRow = {
+type TakenRunRow = {
   readonly id: string;
   readonly cursor_process_id: string | null;
   readonly processed_count: number;
   readonly accrued_count: number;
   readonly error_count: number;
-  readonly lease_live: boolean;
 };
 
 // B-GRV-VARREDURA-DIARIA-500 — quem a volta de diárias visita. ÚNICO lugar do filtro: a página e a contagem do que falta
@@ -801,32 +800,42 @@ export class PrismaChargeRepository implements ChargeRepository {
       UPDATE daily_accrual_runs SET status = 'failed', finished_at = clock_timestamp()
       WHERE tenant_id = ${input.tenantId}::uuid AND status = 'running' AND lease_token IS NULL
     `;
-    const [open] = await this.client.$queryRaw<OpenRunRow[]>`
-      SELECT id, cursor_process_id, processed_count, accrued_count, error_count,
-             COALESCE(lease_until > clock_timestamp(), false) AS lease_live
-      FROM daily_accrual_runs
-      WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
-      ORDER BY started_at DESC, id DESC
-      LIMIT 1
+    // Tomada numa sentença só, com a situação e a reserva vencida no filtro: o ponto atrasado de quem estava com a volta
+    // (que não passa pela trava da organização) ou grava antes, e o filtro é reavaliado sobre a linha nova, ou não grava.
+    // A volta nunca recua. O RETURNING devolve o ponto da linha efetivamente tomada.
+    const [taken] = await this.client.$queryRaw<TakenRunRow[]>`
+      UPDATE daily_accrual_runs
+      SET status = 'running', lease_token = ${input.token}::uuid,
+          lease_until = clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision),
+          last_progress_at = clock_timestamp(), remaining_count = NULL, slice_count = slice_count + 1
+      WHERE tenant_id = ${input.tenantId}::uuid
+        AND id = (
+          SELECT id FROM daily_accrual_runs
+          WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+          ORDER BY started_at DESC, id DESC
+          LIMIT 1
+        )
+        AND status IN ('running', 'partial')
+        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+      RETURNING id, cursor_process_id, processed_count, accrued_count, error_count
     `;
-    if (open) {
-      if (open.lease_live) return { kind: "busy" };
-      await this.client.$executeRaw`
-        UPDATE daily_accrual_runs
-        SET status = 'running', lease_token = ${input.token}::uuid,
-            lease_until = clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision),
-            last_progress_at = clock_timestamp(), remaining_count = NULL, slice_count = slice_count + 1
-        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${open.id}::uuid
-      `;
+    if (taken) {
       return {
         kind: "claimed",
-        runId: open.id,
-        cursorProcessId: open.cursor_process_id ?? undefined,
-        processedCount: open.processed_count,
-        accruedCount: open.accrued_count,
-        errorCount: open.error_count,
+        runId: taken.id,
+        cursorProcessId: taken.cursor_process_id ?? undefined,
+        processedCount: taken.processed_count,
+        accruedCount: taken.accrued_count,
+        errorCount: taken.error_count,
       };
     }
+    // Zero linha tomada: ou alguém está com a volta aberta, ou não há volta aberta.
+    const [open] = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM daily_accrual_runs
+      WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+      LIMIT 1
+    `;
+    if (open) return { kind: "busy" };
     const [lastCompleted] = await this.client.$queryRaw<Array<{ too_recent: boolean }>>`
       SELECT finished_at > clock_timestamp() - make_interval(secs => ${input.minIntervalMs / 1000}::double precision) AS too_recent
       FROM daily_accrual_runs

@@ -9,6 +9,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { ChargeRepository } from "../src/modules/charging/charge.repository.js";
 import type { ChargeService, TenantAccrualSliceOptions } from "../src/modules/charging/charge.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 // B-GRV-VARREDURA-DIARIA-500 (F1) — a volta de diárias no PostgreSQL migrado, SEM seed: o teste semeia o que usa. Roda sob
@@ -21,7 +22,9 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-const connectionString = process.env.DATABASE_URL?.trim();
+const databaseUrl = process.env.DATABASE_URL?.trim();
+const APPLICATION_NAME = buildApplicationName("grv-varredura");
+const connectionString = databaseUrl ? withApplicationName(databaseUrl, APPLICATION_NAME) : undefined;
 const CASE_TIMEOUT_MS = 600_000;
 const DAY_MS = 86_400_000;
 const SETUP_TIMEOUT_MS = 120_000;
@@ -45,16 +48,18 @@ if (!connectionString) {
   let admin: PrismaClient;
   let role: EphemeralRole;
   let makeRepository: (client: PrismaClient) => ChargeRepository;
+  let makeTxRepository: (client: unknown) => ChargeRepository;
   let makeService: (repository: ChargeRepository) => ChargeService;
   const tenants: string[] = [];
 
   before(async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
-    const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+    const { PrismaChargeRepository, RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
     const { ChargeService: Service } = await import("../src/modules/charging/charge.service.js");
     admin = createPrismaClient(connectionString);
     role = await createEphemeralRole(admin, connectionString);
     makeRepository = (client) => new RlsPrismaChargeRepository(client);
+    makeTxRepository = (client) => new PrismaChargeRepository(client as never);
     makeService = (repository) =>
       new Service(repository, async () => ({
         id: randomUUID(),
@@ -310,6 +315,64 @@ if (!connectionString) {
     assert.equal(visits, 25, "parou no primeiro ponto depois de perder a reserva");
     assert.deepEqual(await runs(org), before, "a linha da volta não mudou mais");
     assert.deepEqual(await dailies(org), { total: 100, processes: 100, worstRepeat: 1 });
+  });
+
+  test("varredura: ponto atrasado e tomada ao mesmo tempo: a volta não recua", { timeout: CASE_TIMEOUT_MS }, async () => {
+    for (const status of ["running", "completed"] as const) {
+      const org = await seedOrg();
+      await seedProcesses(org, 60, new Date());
+      const ids = await processIds(org);
+      const repository = makeRepository(role.client);
+      const claimInput = () => ({ tenantId: org.tenantId, runDate: "2026-12-22", token: randomUUID(), leaseMs: 600_000, minIntervalMs: 0 });
+      const owner = claimInput();
+      const claimed = await repository.claimRun(owner);
+      assert.ok(claimed.kind === "claimed");
+      await expireLease(org);
+
+      // O ponto atrasado do dono fica escrito e NÃO confirmado; a outra passada tenta tomar e espera por essa linha.
+      const written = gate();
+      const commit = gate();
+      const late = admin.$transaction(
+        async (tx) => {
+          const kept = await makeTxRepository(tx).checkpointRun({
+            tenantId: org.tenantId,
+            runId: claimed.runId,
+            token: owner.token,
+            status,
+            leaseMs: 600_000,
+            cursorProcessId: ids[24],
+            processedCount: 25,
+            accruedCount: 25,
+            errorCount: 0,
+          });
+          written.open();
+          await commit.opened;
+          return kept;
+        },
+        { timeout: SETUP_TIMEOUT_MS },
+      );
+      await written.opened;
+      const taking = repository.claimRun(claimInput());
+      try {
+        await waitForOwnBlockedStatement(admin, { applicationName: APPLICATION_NAME, fragment: "UPDATE daily_accrual_runs", label: status });
+      } finally {
+        commit.open();
+      }
+      assert.equal(await late, true, status);
+      const outcome = await taking;
+      const row = (await runs(org)).find((run) => run.id === claimed.runId);
+      assert.deepEqual(
+        { status: row?.status, cursor: row?.cursor_process_id, processed: row?.processed_count, slices: row?.slice_count },
+        { status, cursor: ids[24], processed: 25, slices: 1 },
+        `${status}: o ponto gravado fica como estava`,
+      );
+      if (status === "running") {
+        assert.equal(outcome.kind, "busy", "a reserva renovada vale");
+        assert.equal(row?.lease_token, owner.token);
+      } else {
+        assert.ok(outcome.kind === "claimed" && outcome.runId !== claimed.runId, "volta terminada não reabre: começa outra");
+      }
+    }
   });
 
   test("varredura: organizacao vizinha intocada", { timeout: CASE_TIMEOUT_MS }, async () => {

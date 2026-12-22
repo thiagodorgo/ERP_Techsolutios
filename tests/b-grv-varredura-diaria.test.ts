@@ -15,6 +15,7 @@ import {
   runAccrualRounds,
 } from "../src/modules/charging/charge.accrual.service.js";
 import { createChargingAccrueDailyJobHandler } from "../src/modules/charging/charge.jobs.js";
+import { PrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { InMemoryChargeRepository, type CheckpointRunInput } from "../src/modules/charging/charge.repository.js";
 import { ChargeService, type TenantAccrualSliceOptions } from "../src/modules/charging/charge.service.js";
 import type { AccrueProcessResult } from "../src/modules/charging/charge.types.js";
@@ -250,6 +251,29 @@ test("varredura: quem perdeu a reserva para na hora", async () => {
   assert.equal(slice.outcome, "lost");
   assert.equal(service.visits.length, 50);
   assert.equal(repository.checkpoints.length, 2, "depois de perder, não tenta gravar de novo");
+});
+
+test("varredura: tomada que não atinge linha não assume a volta (ponto atrasado gravou antes)", async () => {
+  // Executor falso: toda leitura mostra a volta aberta com reserva vencida, mas a escrita condicional não atinge linha,
+  // porque o ponto atrasado renovou a reserva entre uma e outra. A corrida real está em b-grv-varredura-diaria-db.test.ts.
+  const writes: string[] = [];
+  const client = {
+    $executeRaw: async (sql: TemplateStringsArray) => {
+      writes.push(sql.join("?"));
+      return 0;
+    },
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      const text = sql.join("?");
+      if (/^\s*(UPDATE|INSERT)/.test(text)) {
+        writes.push(text);
+        return [];
+      }
+      return [{ id: randomUUID(), cursor_process_id: null, processed_count: 25, accrued_count: 25, error_count: 0, lease_live: false }];
+    },
+  };
+  const claim = await new PrismaChargeRepository(client as never).claimRun({ tenantId: randomUUID(), runDate: "2026-12-22", token: randomUUID(), leaseMs: 1, minIntervalMs: 0 });
+  assert.deepEqual(claim, { kind: "busy" });
+  assert.ok(!writes.some((text) => /INSERT/.test(text)), "e não abre outra volta por cima");
 });
 
 test("varredura: processo que falha nao para a volta", async () => {
