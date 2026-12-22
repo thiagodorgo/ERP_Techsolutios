@@ -90,7 +90,7 @@ export class PlatformOrganizationsService {
     else {
       try {
         if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-        const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId });
+        const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
         temporaryPassword = created.temporaryPassword; admin = { status: "done" };
       } catch (error) { admin = failed(error); }
     }
@@ -136,10 +136,13 @@ export class PlatformOrganizationsService {
     const row = await this.requireTenant(id); this.assertNotPlatform(row);
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId });
+    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
     return { user: { id: user.id, name: user.name, email: user.email }, ...(user.temporaryPassword ? { temporaryPassword: user.temporaryPassword } : {}) };
   }
 
+  // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a
+  // organização ainda não tiver ninguém ativo com alcance total. O ator da plataforma segue para a auditoria.
+  private firstManager(platformActorUserId: string) { return { firstManagerScope: "organization", platformActorUserId } as const; }
   private async createRecord(name: string, group: CreatePlatformTenantDto["group"], actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
   private async requireTenant(id: string) { const row = await this.organizations.findById(id); if (!row) throw new CoreSaasError(404, "NOT_FOUND", "platform_tenant_not_found", "Platform tenant not found."); return row; }
   private async requireGroup(id: string) { try { return await this.groups.getGroup(id); } catch { throw new CoreSaasError(404, "NOT_FOUND", "group_not_found", "Economic group not found."); } }
