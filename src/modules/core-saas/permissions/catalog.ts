@@ -1007,6 +1007,10 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-LEG-M03-08a — estornar a quitação do pátio devolve o mesmo dinheiro: a regra do estorno do Financeiro vale aqui
+  // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
+  { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1016,6 +1020,7 @@ export function isAdminRole(role: string): role is AdminRole {
 const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
   return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
 }
 
@@ -1889,6 +1894,16 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  {
+    role: "super_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
+  {
+    role: "platform_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
   {
     role: "super_admin",
     permission: "fiscal_documents:cancel",
