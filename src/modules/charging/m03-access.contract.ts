@@ -73,6 +73,11 @@ export const M03_FLOW_CONTRACTS = {
       // B-LEG-M03-09a — a fronteira de pagamento da quitação manual (financeiro-031 só histórico; cartão hospedado).
       "grouped_multimeans_historical_only",
       "hosted_checkout_required", // M03-09 manual boundary contract
+      // B-FECHA-BALCAO-QUITACAO-TELA — a data do pagamento e as recusas que a prévia repete do ato.
+      "settlement_date_in_future",
+      "settlement_date_before_freeze",
+      "settle_after_auction_list",
+      "legacy_billed_period_unconfirmed",
     ],
     idempotency: "tenant_actor_client_action",
   },

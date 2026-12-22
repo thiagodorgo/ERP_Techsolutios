@@ -144,6 +144,7 @@
   "GET /api/v1/impound-processes/:processId/charges": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/impound-processes/:processId/charges/settlement-preview": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/charges/statement": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/checklist-runs": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/custody-history": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
