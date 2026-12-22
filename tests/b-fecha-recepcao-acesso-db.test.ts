@@ -18,8 +18,10 @@ import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 // B-FECHA-RECEPCAO-TELA F0 — T-REC-11 (CA-11) no PostgreSQL 16, com o app inteiro (`createApp`) no modo prisma, sob papel
 // efêmero NOSUPERUSER NOBYPASSRLS. Duas organizações; dois pátios na primeira.
 //
-// - Os cinco perfis de pátio (e os dois de consulta) usam o papel GLOBAL e as concessões que as MIGRAÇÕES gravaram: o
-//   banco não precisa de seed, e a premissa confere que cada um tem a chave de abrir.
+// - Os cinco perfis de pátio (e os dois de consulta) usam o papel GLOBAL do banco, no estado que o DEPLOY deixa: as
+//   migrações e, depois, `db:provision-rbac`. Num banco só migrado a permissão `impound:create` ainda não existe quando a
+//   migração de concessões roda, e ela não grava a ligação; o preparo completa o que falta a partir do catálogo, só
+//   somando, como o provisionamento faz. A premissa confere que cada um tem a chave de abrir.
 // - Os papéis modernos nascem na organização do teste com as permissões do catálogo.
 // - Toda chamada manda o X-Screen-Path da página que a faz; o servidor confere tela × rota nos perfis do legado.
 // Dados sintéticos; preços fictícios.
@@ -207,7 +209,7 @@ if (!connectionString) {
     for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!response.text.includes(price), `${label}: ${price} não aparece`);
   }
 
-  test("preparo: papel sem superusuário e sem bypass, app no modo prisma, e os cinco perfis com a chave de abrir vinda das migrações", { timeout: CASE_TIMEOUT_MS }, async () => {
+  test("preparo: papel sem superusuário e sem bypass, app no modo prisma, e os cinco perfis com a chave de abrir no estado que o deploy deixa", { timeout: CASE_TIMEOUT_MS }, async () => {
     Object.assign(process.env, { NODE_ENV: "test", LOG_LEVEL: "silent", JWT_SECRET: "dev-only-change-me", JWT_EXPIRES_IN: "15m", CORE_SAAS_PERSISTENCE: "prisma", CHECKLIST_STORAGE_PROVIDER: "local", CHECKLIST_STORAGE_LOCAL_DIR: storageDir });
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     admin = createPrismaClient(connectionString);
@@ -241,6 +243,12 @@ if (!connectionString) {
 
     orgA = await seedOrg("A", ["Pátio A1", "Pátio A2"]);
     orgB = await seedOrg("B", ["Pátio B1"]);
+    for (const key of [...FIVE, ...CONSULTATION]) {
+      const { id: role_id } = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key }, select: { id: true } });
+      const ids: string[] = [];
+      for (const permission of catalog[key]!) ids.push((await ensurePermission(admin as never, permission)).id);
+      await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id, permission_id })), skipDuplicates: true });
+    }
     for (const key of FIVE) {
       const row = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key }, include: { role_permissions: { include: { permission: true } } } });
       const keys = row.role_permissions.map((item) => item.permission.key);
