@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { InMemoryAuctionEventRepository } from "../src/modules/auction/auction.repository.js";
@@ -38,6 +39,9 @@ import {
 } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOUR = 3_600_000;

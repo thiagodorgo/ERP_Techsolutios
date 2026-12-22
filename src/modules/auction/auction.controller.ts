@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { env } from "../../config/env.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -151,7 +152,7 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: { ...toAuctionViewDto(view, canAppraise), ...toAuctionPickupProjectionDto(view.pickupState) } };
+    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_INTERNAL_CONDUCT_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
   }
 
   // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
