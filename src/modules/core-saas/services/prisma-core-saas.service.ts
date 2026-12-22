@@ -9,7 +9,7 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
-import { assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
   EmailInGroupError,
@@ -182,6 +182,7 @@ export class PrismaCoreSaasService {
     );
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
 
     // B-USERS-ACESSO-SEG (S2, Achado 1 + UEM-01) — o usuário novo nasce com uma senha PROVISÓRIA: o store grava
     // só o hash, com a marca "trocar no próximo acesso" (P1), na MESMA transação da criação; a provisória em
@@ -232,6 +233,7 @@ export class PrismaCoreSaasService {
     actor: AuthenticatedActor,
   ): Promise<GrantedUserAccess> {
     if (input.tenantId !== actor.tenantId) throw accessDeniedAcrossTenants();
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor.roles, currentRoles: [], nextRoles: ["field_technician"] });
     const tenant = await this.store.findTenantById(input.tenantId);
     if (!tenant) throw notFound("tenant_not_found", `Tenant not found: ${input.tenantId}`);
     if (tenant.status !== "active") {

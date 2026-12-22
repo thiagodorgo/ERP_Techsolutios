@@ -13,6 +13,7 @@ import {
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
 import { grantAuthLoginCandidatesExecuteToRole } from "./helpers/auth-login-candidates-grant.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -139,6 +140,21 @@ if (!connectionString) {
       data: { tenant_id: tenantId, name: `Usuário ${email}`, email, status: "active" },
       select: { id: true },
     });
+  }
+
+  // Administrador DE VERDADE da organização: papel e vínculo no banco, semeados pela própria suíte (banco só
+  // migrado) e sem duplicar o papel que já existir. Só administrador e gestor de unidade dão acesso
+  // (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO).
+  async function newTenantAdmin(h: Harness, tenantId: string, email: string): Promise<{ readonly id: string }> {
+    const user = await newUser(h, tenantId, email);
+    const role =
+      (await h.admin.role.findFirst({ where: { tenant_id: tenantId, key: "tenant_admin" }, select: { id: true } })) ??
+      (await h.admin.role.create({
+        data: { tenant_id: tenantId, key: "tenant_admin", name: "Administrador", scope: "tenant" },
+        select: { id: true },
+      }));
+    await h.admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
+    return user;
   }
 
   async function linkUser(
@@ -576,6 +592,8 @@ if (!connectionString) {
 
   async function grantByRealConcession(h: Harness, tag: string): Promise<X7Scenario> {
     const service = await coreSaasService(h);
+    // O papel fixo que o "dar acesso" atribui; chave provisionada, nunca apagada por teste.
+    await ensureSharedGlobalRole(h.admin, { key: "field_technician", name: "Técnico de Campo", scope: "tenant" });
     const group = await newGroup(h, tag);
     const x = await newTenant(h, `${tag}x`);
     const y = await newTenantWithId(h, `00000000-0000-4000-8000-${randomHex(6)}`, `${tag}y`);
@@ -593,11 +611,11 @@ if (!connectionString) {
     await newCredential(h, x.id, xUser.id, email);
 
     const grant = async (tenantId: string, label: string) => {
-      const actor = await newUser(h, tenantId, `sc-${tag}-adm-${randomHex(4)}@example.com`);
+      const actor = await newTenantAdmin(h, tenantId, `sc-${tag}-adm-${randomHex(4)}@example.com`);
       const outcome = await service
         .grantUserAccess(
           { tenantId, name: "Técnico do grupo", email },
-          { tenantId, userId: actor.id, roles: [], permissions: [], explicitPermissions: false },
+          { tenantId, userId: actor.id, roles: ["tenant_admin"], permissions: [], explicitPermissions: false },
         )
         .then(
           (granted) => ({ granted, reason: null as string | null }),
