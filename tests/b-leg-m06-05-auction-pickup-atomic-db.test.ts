@@ -508,9 +508,13 @@ if (!connectionString) {
     assert.equal(permission.length, 1, "a chave existe uma vez no catálogo do banco");
     const rolePermissions = await admin.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM role_permissions WHERE permission_id = ${permission[0]!.id}::uuid`;
     assert.equal(rolePermissions[0]!.n, 0, "nenhum papel recebe a chave na migração");
-    const { DEFAULT_ROLES, resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const { ADMIN_ROLE_PERMISSIONS_UNGATED, DEFAULT_ROLES, resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
     for (const roleName of DEFAULT_ROLES) {
       assert.equal((resolvePermissionsForRoles([roleName]) as readonly string[]).includes("auction:pickup_authorization_revoke"), false, `${roleName} sem a chave`);
+    }
+    // A lista padrão de cada admin, ANTES da trava de herança: as duas defesas valem separadamente.
+    for (const [roleName, permissions] of Object.entries(ADMIN_ROLE_PERMISSIONS_UNGATED)) {
+      assert.equal((permissions as readonly string[]).includes("auction:pickup_authorization_revoke"), false, `lista padrão de ${roleName} sem a chave`);
     }
     const ctx = await seed("a28");
     const service = await freshService();
