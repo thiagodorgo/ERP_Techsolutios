@@ -190,8 +190,8 @@ if (!connectionString) {
     for (const key of GRANTED) {
       const permission = await ensurePermission(admin, key);
       await admin.$executeRawUnsafe(
-        `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, reason, created_by, updated_by)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 minute', 'Arranjo do teste do extrato', $2::uuid, $2::uuid)`,
+        `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 minute', now() + interval '1 day', 'Arranjo do teste do extrato', $2::uuid, $2::uuid)`,
         tenantId,
         userId,
         permission.id,
