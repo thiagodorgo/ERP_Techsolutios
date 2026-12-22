@@ -104,14 +104,40 @@ test("T-E11 informa linha e coluna sem repetir valor invalido", () => {
   );
 });
 
+test("T-E11 coluna fora de ordem: cabecalho invertido mapeia pelo titulo", () => {
+  const values = [
+    "001", "ABC1D23", "9BWZZZ377VT004251", "12345678901", "Sedan", "Vendido",
+    "1.234,56", "01/12/2026", "Comprador Exemplo", "52998224725", "NF-9", "ED-9", "02/12/2026", "ok",
+  ];
+  const reversed = parse(minimalXlsx(inlineSheet([[...headers].reverse(), [...values].reverse()])));
+  assert.equal(reversed.length, 1);
+  assert.equal(reversed[0]?.lot, "001", "lote fica na ultima coluna e deve ser achado pelo titulo");
+  assert.equal(reversed[0]?.saleAmountCents, 123456n);
+  assert.equal(reversed[0]?.auctionDate, "2026-12-01");
+  assert.equal(reversed[0]?.noticeDate, "2026-12-02");
+  assert.equal(reversed[0]?.plate, "ABC1D23");
+  assert.equal(reversed[0]?.bidderDocument, "52998224725");
+});
+
 test("T-E12 excel: arquivo hostil e recusado", () => {
   assert.throws(() => readXlsx(Buffer.alloc(1_048_577)), /xlsx.*1 mb/i);
   assert.throws(() => readXlsx(Buffer.from("texto;separado;por;ponto-e-virgula")), /\.xlsx/i);
+  assert.throws(
+    () => readXlsx(Buffer.from("Lote,Placa,Chassi,Renavam,Veiculo,Resultado\n001,ABC1D23,9BWZZZ377VT004251,12345678901,Sedan,Vendido")),
+    (error: unknown) => error instanceof XlsxResultError && error.code === "XLSX_REQUIRED" && /\.csv/i.test(error.message),
+    "csv separado por virgula deve ser recusado com mensagem clara",
+  );
   assert.throws(() => readXlsx(Buffer.from("d0cf11e0a1b11ae1", "hex")), /salve como \.xlsx, sem senha/i);
   assert.throws(() => readXlsx(Buffer.from("PK\x03\x04corrompido", "binary")), /xlsx.*corrompido/i);
 
   const entity = minimalXlsx(`<?xml version="1.0"?><!DOCTYPE worksheet [<!ENTITY x "segredo">]><worksheet><sheetData/></worksheet>`);
   assert.throws(() => readXlsx(entity), /doctype|entity/i);
+
+  const doctypeOnly = minimalXlsx(`<?xml version="1.0"?><!DOCTYPE worksheet SYSTEM "hostil.dtd"><worksheet><sheetData/></worksheet>`);
+  assert.throws(() => readXlsx(doctypeOnly), /doctype/i);
+
+  const entityOnly = minimalXlsx(`<?xml version="1.0"?><worksheet><sheetData/></worksheet><!-- <!ENTITY sozinha -->`);
+  assert.throws(() => readXlsx(entityOnly), /entity/i);
 
   const formulaWithoutCachedValue = minimalXlsx(`<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1+1</f></c></row></sheetData></worksheet>`);
   assert.throws(() => readXlsx(formulaWithoutCachedValue), /linha 1.*coluna A.*f.rmula.*resultado/i);
