@@ -2,12 +2,21 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
-import { interpretAdjustmentSubmitError, parseIntStrict, parsePtBrMoney, validateAdjustment } from "../statement.adapter";
+import { newClientActionId } from "../../../finance/entries/useFinanceActions";
+import {
+  ADJUSTMENT_REPLAYED_NOTICE,
+  ADJUSTMENT_UNCERTAIN_NOTICE,
+  interpretAdjustmentSubmitError,
+  parseIntStrict,
+  parsePtBrMoney,
+  validateAdjustment,
+} from "../statement.adapter";
 import { createStatementAdjustment } from "../statement.service";
 import type {
   ProfessionalStatementGroup,
   StatementAdjustmentDraft,
   StatementAdjustmentField,
+  StatementAdjustmentNotice,
   StatementApiContext,
   StatementDirection,
 } from "../statement.types";
@@ -28,8 +37,10 @@ const sectionTitleStyle: CSSProperties = {
   color: "var(--text-secondary)",
   margin: "var(--space-16) 0 var(--space-8)",
 };
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+// Em paisagem (regra do dono): os campos lado a lado e o botão à vista também com aviso aberto e tela baixa (924×540).
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(190px, 22%), 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
+const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 function todayLocalDate(): string {
@@ -46,20 +57,26 @@ export function StatementAdjustmentModal({
   context,
   onClose,
   onSaved,
+  onReload,
 }: {
   readonly operatorProfileId: string;
   readonly professionalName: string | null;
   readonly context: StatementApiContext;
   readonly onClose: () => void;
   readonly onSaved: (created: ProfessionalStatementGroup) => void;
+  // Pede à página que releia o extrato, sem fechar o pop-up (pedido já gravado, conflito ou resultado incerto).
+  readonly onReload: () => void;
 }) {
+  // Nasce com o formulário e se repete em todo reenvio dele: o servidor reconhece o mesmo pedido e não grava outro.
+  const [clientActionId] = useState(newClientActionId);
   const [direction, setDirection] = useState<StatementDirection>("debit");
   const [amount, setAmount] = useState("");
   const [installmentTotal, setInstallmentTotal] = useState("1");
   const [firstDueDate, setFirstDueDate] = useState(todayLocalDate());
   const [description, setDescription] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<StatementAdjustmentField, string>>>({});
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<StatementAdjustmentNotice | null>(null);
+  const [alreadyRecorded, setAlreadyRecorded] = useState(false);
   const [saving, setSaving] = useState(false);
 
   function buildDraft(): StatementAdjustmentDraft {
@@ -73,9 +90,15 @@ export function StatementAdjustmentModal({
     };
   }
 
+  function showNotice(next: StatementAdjustmentNotice) {
+    setNotice(next);
+    if (next.reload) onReload();
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setServerError(null);
+    if (saving || alreadyRecorded) return;
+    setNotice(null);
 
     const draft = buildDraft();
     const errors = validateAdjustment(draft);
@@ -88,7 +111,8 @@ export function StatementAdjustmentModal({
 
     setSaving(true);
     try {
-      const created = await createStatementAdjustment(context, {
+      const { group, replayed } = await createStatementAdjustment(context, {
+        clientActionId,
         operatorProfileId,
         direction: draft.direction,
         description: draft.description,
@@ -97,10 +121,13 @@ export function StatementAdjustmentModal({
         // O backend deriva a competência no fuso de negócio a partir da data (parseBusinessDate).
         firstDueDate: draft.firstDueDate,
       });
-      if (created) onSaved(created);
-      else setServerError("Não foi possível registrar o ajuste. Tente novamente.");
+      if (!group) showNotice(ADJUSTMENT_UNCERTAIN_NOTICE);
+      else if (replayed) {
+        setAlreadyRecorded(true);
+        showNotice(ADJUSTMENT_REPLAYED_NOTICE);
+      } else onSaved(group);
     } catch (error) {
-      setServerError(interpretAdjustmentSubmitError(error));
+      showNotice(interpretAdjustmentSubmitError(error));
     } finally {
       setSaving(false);
     }
@@ -109,104 +136,113 @@ export function StatementAdjustmentModal({
   const professionalLabel = professionalName ?? "profissional selecionado";
 
   return (
-    <Modal title="Novo ajuste no extrato" open onClose={onClose}>
+    <Modal title="Novo ajuste no extrato" open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
-        {serverError ? (
-          <Alert title="Não foi possível registrar o ajuste" tone="danger">
-            {serverError}
-          </Alert>
+        {notice ? (
+          <div role="alert">
+            <Alert title={notice.title} tone={notice.tone}>
+              {notice.message}
+            </Alert>
+          </div>
         ) : null}
 
         <p style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: 0 }}>
           Lançamento manual de <strong>Ajuste</strong> no extrato de <strong>{professionalLabel}</strong>.
         </p>
 
-        <h3 style={sectionTitleStyle}>Dados do ajuste</h3>
-        <div style={gridStyle}>
-          <div>
-            <Select
-              id={FIELD_ID.direction}
-              label="Natureza *"
-              value={direction}
-              aria-required
-              onChange={(event) => setDirection(event.target.value as StatementDirection)}
-            >
-              <option value="debit">Débito (desconto do profissional)</option>
-              <option value="credit">Crédito (provento ao profissional)</option>
-            </Select>
-            {fieldErrors.direction ? (
-              <small className="form-error" id={`${FIELD_ID.direction}-error`}>
-                {fieldErrors.direction}
-              </small>
-            ) : null}
-          </div>
+        <fieldset style={fieldsetStyle} disabled={alreadyRecorded}>
+          <h3 style={sectionTitleStyle}>Dados do ajuste</h3>
+          <div style={gridStyle}>
+            <div>
+              <Select
+                id={FIELD_ID.direction}
+                label="Natureza *"
+                value={direction}
+                aria-required
+                onChange={(event) => setDirection(event.target.value as StatementDirection)}
+              >
+                <option value="debit">Débito (desconto do profissional)</option>
+                <option value="credit">Crédito (provento ao profissional)</option>
+              </Select>
+              {fieldErrors.direction ? (
+                <small className="form-error" id={`${FIELD_ID.direction}-error`}>
+                  {fieldErrors.direction}
+                </small>
+              ) : null}
+            </div>
 
-          <Field
-            id={FIELD_ID.amount}
-            label="Valor total"
-            required
-            value={amount}
-            onChange={setAmount}
-            error={fieldErrors.amount}
-            maxLength={14}
-            inputMode="decimal"
-            helper="Em reais (R$). Ex.: 250,00"
-          />
-
-          <label className="ui-field" style={fullWidth}>
-            <span>Descrição *</span>
-            <textarea
-              id={FIELD_ID.description}
-              className="ui-input"
-              style={{ minHeight: 80, padding: "var(--space-10)", resize: "vertical" }}
-              rows={3}
-              value={description}
-              maxLength={2000}
-              onChange={(event) => setDescription(event.target.value)}
-              aria-required
-              aria-invalid={fieldErrors.description ? true : undefined}
-              aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
+            <Field
+              id={FIELD_ID.amount}
+              label="Valor total"
+              required
+              value={amount}
+              onChange={setAmount}
+              error={fieldErrors.amount}
+              maxLength={14}
+              inputMode="decimal"
+              helper="Em reais (R$). Ex.: 250,00"
             />
-            {fieldErrors.description ? (
-              <small className="form-error" id={`${FIELD_ID.description}-error`}>
-                {fieldErrors.description}
-              </small>
-            ) : null}
-          </label>
-        </div>
 
-        <h3 style={sectionTitleStyle}>Parcelamento</h3>
-        <div style={gridStyle}>
-          <Field
-            id={FIELD_ID.installmentTotal}
-            label="Parcelas"
-            required
-            value={installmentTotal}
-            onChange={setInstallmentTotal}
-            error={fieldErrors.installmentTotal}
-            maxLength={3}
-            inputMode="numeric"
-            helper="Número de parcelas (1 a 240)."
-          />
-          <Field
-            id={FIELD_ID.firstDueDate}
-            label="1º vencimento"
-            required
-            type="date"
-            value={firstDueDate}
-            onChange={setFirstDueDate}
-            error={fieldErrors.firstDueDate}
-            helper="As demais parcelas vencem mensalmente."
-          />
-        </div>
+            <Field
+              id={FIELD_ID.installmentTotal}
+              label="Parcelas"
+              required
+              value={installmentTotal}
+              onChange={setInstallmentTotal}
+              error={fieldErrors.installmentTotal}
+              maxLength={3}
+              inputMode="numeric"
+              helper="Número de parcelas (1 a 240)."
+            />
+            <Field
+              id={FIELD_ID.firstDueDate}
+              label="1º vencimento"
+              required
+              type="date"
+              value={firstDueDate}
+              onChange={setFirstDueDate}
+              error={fieldErrors.firstDueDate}
+              helper="As demais parcelas vencem mensalmente."
+            />
+
+            <label className="ui-field" style={fullWidth}>
+              <span>Descrição *</span>
+              <textarea
+                id={FIELD_ID.description}
+                className="ui-input"
+                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                rows={2}
+                value={description}
+                maxLength={2000}
+                onChange={(event) => setDescription(event.target.value)}
+                aria-required
+                aria-invalid={fieldErrors.description ? true : undefined}
+                aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
+              />
+              {fieldErrors.description ? (
+                <small className="form-error" id={`${FIELD_ID.description}-error`}>
+                  {fieldErrors.description}
+                </small>
+              ) : null}
+            </label>
+          </div>
+        </fieldset>
 
         <footer style={footerStyle}>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Registrando…" : "Registrar ajuste"}
-          </Button>
+          {alreadyRecorded ? (
+            <Button type="button" onClick={onClose}>
+              Fechar
+            </Button>
+          ) : (
+            <>
+              <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Registrando…" : "Registrar ajuste"}
+              </Button>
+            </>
+          )}
         </footer>
       </form>
     </Modal>
