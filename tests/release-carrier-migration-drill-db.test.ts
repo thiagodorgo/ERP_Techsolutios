@@ -128,7 +128,7 @@ if (!connectionString) {
     await db.$executeRawUnsafe(`INSERT INTO tenants (id, name, slug, updated_at) VALUES ($1::uuid, 'Legado', $2, now())`, tenantId, `legado-${tenantId.slice(0, 8)}`);
     await db.$executeRawUnsafe(`INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, 'Perfil', 'PRIVATE')`, profileId, tenantId);
     await db.$executeRawUnsafe(`INSERT INTO impound_processes (id, tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Sem placa', 'RELEASED')`, processId, tenantId, profileId);
-    await db.$executeRawUnsafe(`INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, recipient_name) VALUES ($1::uuid, $2::uuid, $3::uuid, 'STANDARD', 'COMPLETED', 'Quem Retirou')`, releaseId, tenantId, processId);
+    await db.$executeRawUnsafe(`INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, recipient_name, released_at, settled_total) VALUES ($1::uuid, $2::uuid, $3::uuid, 'STANDARD', 'COMPLETED', 'Quem Retirou', now(), 10)`, releaseId, tenantId, processId);
 
     const statements = bodyStatements();
     for (let prefix = 1; prefix <= statements.length; prefix += 1) {

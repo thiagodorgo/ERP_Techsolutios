@@ -1661,24 +1661,6 @@ o estado atual não permite o salto.
 | GET | `/parties/external-lookups/me` | `parties:external_lookup` | B-LEG-M08-10C — estado do próprio ator, sem reservar nem chamar o provedor: `{availability, dailyLimit, usedToday, unsettledToday, remainingToday, businessDate, resetsAt}`. `unsettledToday` conta reservas `RESERVED` do dia de negócio de São Paulo, inclusive consulta em andamento. |
 | GET | `/parties/external-lookups/limits` | `tenant_settings:update` | B-LEG-M08-10C — lista paginada dos usuários com teto: `{businessDate, resetsAt, items:[{userId,name,dailyLimit,usedToday,unsettledToday,remainingToday,updatedAt}],nextCursor}`. `unsettledToday` tem a mesma definição da leitura do próprio ator. |
 
-**B-PATIO-LIVRO-VAZIO — reasons de guard da liberação (por rota e camada):**
-
-Só as razões que este bloco criou ou cuja causa mudou; as demais razões das duas rotas seguem como antes. A legalidade do estado (`409 IMPOUND_TRANSITION_INVALID` `invalid_transition` e `409 IMPOUND_TRANSITION_DEFERRED` `transition_not_enabled_yet`) é conferida antes do fechamento das diárias: uma chamada recusada pelo estado não lança diária.
-
-| Rota | Camada | Resposta | Razão | Quando |
-|---|---|---|---|---|
-| `POST /impound-processes/:id/release/start` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_unpostable` | o motor não conseguiu lançar as diárias devidas (sem serviço de diária ou sem tarifa vigente); nada é congelado |
-| `POST /impound-processes/:id/release/start` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_gate_unresolved` | o estado de cobrança do processo não pôde ser lido |
-| `POST /impound-processes/:id/release/start` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_missing` | no início da liberação, faltam no livro diárias devidas até o congelamento (corrida); nada é congelado |
-| `POST /impound-processes/:id/release/start` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_CONFLICT` | `concurrent_custody_append` | o estado, a entrada ou o congelamento do processo mudaram entre a leitura e a trava; tente de novo |
-| `POST /impound-processes/:id/release/consume` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_unpostable` | o motor não conseguiu lançar as diárias devidas até o congelamento (processo antigo sem serviço de diária ou sem tarifa) |
-| `POST /impound-processes/:id/release/consume` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_gate_unresolved` | o estado de cobrança do processo não pôde ser lido |
-| `POST /impound-processes/:id/release/consume` | transição (`impound.transitions.ts`) | `409 IMPOUND_GUARD_FAILED` | `release_daily_charges_missing` | o livro tem menos diárias que as devidas até o congelamento |
-| `POST /impound-processes/:id/release/consume` | transição (`impound.transitions.ts`) | `409 IMPOUND_GUARD_FAILED` | `release_no_charges_posted` | não há nenhuma cobrança exigível lançada (a isenção registrada é de outro bloco) |
-| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_missing` | a recontagem sob a trava acha menos diárias que as devidas |
-| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_no_charges_posted` | a recontagem sob a trava não acha cobrança exigível |
-| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_CONFLICT` | `concurrent_custody_append` | o processo não está congelado, ou o estado, a entrada ou o congelamento diferem da leitura; tente de novo |
-
 **B-LEG-M01-06a — corpo aditivo de quem retira:** `POST …/release/recipient` aceita também `release_date_informed` (`AAAA-MM-DD`; passada ou hoje no fuso do pátio; futura → `422 RELEASE_INVALID` `release_date_informed_future`; malformada → `422` `release_date_informed_invalid`; `released_at` continua o instante do servidor), `recipient_phone` (8 a 11 dígitos, com máscara, ou `+55` seguido deles; inválido → `422` `recipient_phone_invalid`), `recipient_postal_code`, `recipient_street`, `recipient_number`, `recipient_complement`, `recipient_neighborhood`, `recipient_city` e `recipient_state`. Com `recipient_party_id`, o retrato sai dos contatos correntes da pessoa e o corpo explícito vence campo a campo; trocar a pessoa apaga o contato que a nova não tem. Ao montar o dossiê, `POST …/release/for-repair/start` aceita os mesmos campos mais `transport_mode` e `carrier_plate`.
 
 **B-LEG-M01-06a — reasons do transportador e do contato do destinatário (por rota e camada):**
@@ -1697,6 +1679,24 @@ Só as razões que este bloco criou; as demais razões das rotas seguem como ant
 | `POST /impound-processes/:id/release/for-repair/start` | sob a trava (`release.repository.ts`/`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `carrier_not_registered` / `carrier_authorization_expired` | re-resolução do transportador dentro da transação de saída para reparo; nada é gravado |
 
 Mensagens PT-BR exatas: `carrier_not_registered` → "Transportador não autorizado"; `carrier_authorization_expired` → "Autorização do transportador vencida"; `recipient_contact_missing` → "The recipient phone and street must be informed before release." O payload do evento RELEASE permanece byte-a-byte na lista atual de chaves; placa, telefone, endereço e `tenant_id` externo não entram em evento, audit, log ou resposta de erro (§2.8). O DTO da liberação (`toImpoundReleaseDto`) é aditivo em 13 campos autenticados — `transportMode`, `transportModeLabel`, `carrierPlate`, `carrierAuthorizedUntil` (fim do dia da validade, como no `carrier-check`, ou null), `releaseDateInformed` (yyyy-mm-dd ou null), `recipientPhone`, `recipientPostalCode`, `recipientStreet`, `recipientNumber`, `recipientComplement`, `recipientNeighborhood`, `recipientCity`, `recipientState` — com o mesmo tratamento de dado pessoal já documentado para os `recipient_*`: sem `parties:read_personal`, telefone e CEP saem mascarados, rua e cidade com a inicial, número/complemento/bairro nulos; jamais em cadeia, audit, log ou telemetria.
+
+**B-PATIO-LIVRO-VAZIO — reasons de guard da liberação (por rota e camada):**
+
+Só as razões que este bloco criou ou cuja causa mudou; as demais razões das duas rotas seguem como antes. A legalidade do estado (`409 IMPOUND_TRANSITION_INVALID` `invalid_transition` e `409 IMPOUND_TRANSITION_DEFERRED` `transition_not_enabled_yet`) é conferida antes do fechamento das diárias: uma chamada recusada pelo estado não lança diária.
+
+| Rota | Camada | Resposta | Razão | Quando |
+|---|---|---|---|---|
+| `POST /impound-processes/:id/release/start` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_unpostable` | o motor não conseguiu lançar as diárias devidas (sem serviço de diária ou sem tarifa vigente); nada é congelado |
+| `POST /impound-processes/:id/release/start` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_gate_unresolved` | o estado de cobrança do processo não pôde ser lido |
+| `POST /impound-processes/:id/release/start` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_missing` | no início da liberação, faltam no livro diárias devidas até o congelamento (corrida); nada é congelado |
+| `POST /impound-processes/:id/release/start` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_CONFLICT` | `concurrent_custody_append` | o estado, a entrada ou o congelamento do processo mudaram entre a leitura e a trava; tente de novo |
+| `POST /impound-processes/:id/release/consume` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_unpostable` | o motor não conseguiu lançar as diárias devidas até o congelamento (processo antigo sem serviço de diária ou sem tarifa) |
+| `POST /impound-processes/:id/release/consume` | serviço (`release.service.ts`) | `409 RELEASE_GUARD_FAILED` | `release_gate_unresolved` | o estado de cobrança do processo não pôde ser lido |
+| `POST /impound-processes/:id/release/consume` | transição (`impound.transitions.ts`) | `409 IMPOUND_GUARD_FAILED` | `release_daily_charges_missing` | o livro tem menos diárias que as devidas até o congelamento |
+| `POST /impound-processes/:id/release/consume` | transição (`impound.transitions.ts`) | `409 IMPOUND_GUARD_FAILED` | `release_no_charges_posted` | não há nenhuma cobrança exigível lançada (a isenção registrada é de outro bloco) |
+| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_daily_charges_missing` | a recontagem sob a trava acha menos diárias que as devidas |
+| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_GUARD_FAILED` | `release_no_charges_posted` | a recontagem sob a trava não acha cobrança exigível |
+| `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_CONFLICT` | `concurrent_custody_append` | o processo não está congelado, ou o estado, a entrada ou o congelamento diferem da leitura; tente de novo |
 
 ### 3.13 Telemetria
 

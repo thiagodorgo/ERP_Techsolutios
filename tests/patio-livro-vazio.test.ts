@@ -317,6 +317,7 @@ test("G: congelado há 2 dias com livro completo e quitado -> consume libera", a
     actorId: who.userId,
     occurredAt: frozenAt,
   } as never);
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
   await charge.accrueProcess(tenantId, ctx.processId, new Date(), who.userId);
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "AUT-1" });
@@ -430,7 +431,7 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     approve: (actor: ReleaseActorContext, processId: string, body: Record<string, unknown>) => Promise<unknown>;
   };
 
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",

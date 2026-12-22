@@ -303,7 +303,7 @@ test("release event and audit keep carrier and recipient personal data out", asy
   assert.equal(recusada.text.includes(ORG_A), false, "erro sem o id da organização");
   const verificacao = await http("GET", ORG_A, `${processId}/verify`);
   assert.equal(verificacao.status, 200);
-  assert.equal(verificacao.body.data.valid, true, verificacao.text);
+  assert.equal(verificacao.body.valid, true, verificacao.text);
 });
 
 // As duas formas em que o dia 28/12 está gravado: data pura (tela antiga e carga do velho) e fim do dia de negócio.

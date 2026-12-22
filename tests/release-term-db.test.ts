@@ -129,8 +129,8 @@ if (!url) {
     const row = rows[0]!;
     await admin.impoundRelease.updateMany({ where: { tenant_id: A, process_id: row.processId }, data: { recipient_phone: "11988887777" } });
     assert.equal((await term(row)).recipient.phone, "11988887777", "sem pessoa do cadastro, vale o retrato");
-    const party = await admin.party.create({ data: { tenant_id: A, kind: "PERSON", display_name: "Retirante", document_type: "NONE", identity_confidence: "PROVISIONAL",
-      contacts: { create: [{ tenant_id: A, kind: "PHONE", source: "test", phone: "11999990011" }] } } });
+    const party = await admin.party.create({ data: { tenant_id: A, kind: "PERSON", display_name: "Retirante", document_type: "NONE", identity_confidence: "PROVISIONAL" } });
+    await admin.partyContact.create({ data: { tenant_id: A, party_id: party.id, kind: "PHONE", source: "test", phone: "11999990011" } });
     try {
       await admin.impoundRelease.updateMany({ where: { tenant_id: A, process_id: row.processId }, data: { recipient_party_id: party.id } });
       assert.equal((await term(row)).recipient.phone, "11999990011", "com contato corrente, vale o do cadastro");
