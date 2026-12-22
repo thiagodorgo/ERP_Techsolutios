@@ -130,9 +130,11 @@ export class ChargeController {
     // B-LEG-M03-03b: com serviceCatalogId → lançamento com item do catálogo (R-1 a R-3); sem → manual, como hoje.
     const catalogField = body.serviceCatalogId ?? body.service_catalog_id;
     const hasItem = catalogField !== undefined && catalogField !== null;
-    const charge = hasItem
-      ? await service.createWithItem(actor, readRouteParam(request.params.processId), body)
-      : await service.createManual(actor, readRouteParam(request.params.processId), body);
+    const { charge, replayed } = await service.submitManual(actor, readRouteParam(request.params.processId), body, hasItem);
+    if (replayed) {
+      // B-GRV-COBRANCA-MANUAL-REENVIO: reenvio do mesmo pedido. Nada foi gravado, então nada é auditado de novo.
+      return { status: 200, body: { data: toProcessChargeDto(charge, await this.resolveAuthorNames(actor.tenantId, [charge])), replayed: true } };
+    }
     await recordRequestAuditBestEffort(request, {
       action: "charging.charge.created",
       resourceType: "process_charge",

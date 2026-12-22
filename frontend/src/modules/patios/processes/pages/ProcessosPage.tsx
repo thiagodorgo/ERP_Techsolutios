@@ -152,7 +152,8 @@ export function ProcessosPage() {
 
   const canCreate = can("impound:create");
   const canUpdate = can("impound:update");
-  const canAllocate = can("impound:allocate");
+  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
+  const canAllocate = can("impound:allocate") && can("yard:read");
 
   const context = useMemo(
     () => ({
@@ -571,6 +572,8 @@ export function ProcessosPage() {
       {modalOpen ? (
         <NovoProcessoModal
           context={context}
+          userId={session?.user?.id}
+          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);

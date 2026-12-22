@@ -1,8 +1,12 @@
 import type { Response } from "express";
 import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
+import { createLogger } from "../../infra/logging/logger.js";
 import { SNIFF_HEAD_BYTES, sniffMimeType } from "./content-sniff.js";
 import { inspectSafeSvg, SAFE_SVG_MIME_TYPE } from "./safe-svg.js";
+
+const logger = createLogger();
 
 /**
  * B-O6R-07b (Ω6R-SEC-004) · §3.5 do plano — EGRESSO ENDURECIDO, usado pelas 4 rotas de download
@@ -116,21 +120,100 @@ async function writeVerifiedFile(response: Response, file: VerifiedFileToSend): 
 
   // Corpo em fluxo (o provider local devolve `createReadStream`; o S3, o `Body` da resposta).
   // Lê só a CABEÇA (14 bytes bastam para as 4 assinaturas), decide o tipo, escreve os headers, manda a
-  // cabeça e emenda o resto por `pipe` — o corpo sai byte-idêntico, sem `unshift` (que lançaria
-  // `ERR_STREAM_UNSHIFT_AFTER_END_EVENT` num arquivo menor que a cabeça, o caso de 0 B e 5 B).
-  const source = file.body as Readable;
-  const { head, ended } = await readStreamHead(source, SNIFF_HEAD_BYTES);
+  // cabeça e emenda o resto — o corpo sai byte-idêntico.
+  await pipeFileToResponse(response, file.body as Readable, async function* (chunks) {
+    let head = Buffer.alloc(0);
+    let started = false;
+    for await (const chunk of chunks) {
+      if (started) {
+        yield chunk;
+        continue;
+      }
+      head = Buffer.concat([head, chunk]);
+      if (head.length < SNIFF_HEAD_BYTES) continue;
+      started = true;
+      writeVerifiedFileHeaders(response, head, file.fileName, file.sizeBytes);
+      yield head;
+    }
+    if (!started) {
+      // Arquivo menor que a cabeça (0 B, 5 B): o fluxo já acabou, a cabeça É o corpo inteiro. Sai por `send`
+      // (e não por `yield`) para manter o `ETag` que o Express põe em corpo conhecido.
+      writeVerifiedFileHeaders(response, head, file.fileName, head.byteLength);
+      response.send(head);
+    }
+  });
+}
 
-  if (ended) {
-    // Arquivo menor que a cabeça (0 B, 5 B): o fluxo já acabou, a cabeça É o corpo inteiro.
-    writeVerifiedFileHeaders(response, head, file.fileName, head.byteLength);
-    response.send(head);
+/**
+ * B-GRV-DOWNLOAD-DERRUBA-API — a ÚNICA forma de um arquivo em fluxo sair numa resposta. NUNCA REJEITA.
+ *
+ * O `pipeline` começa ANTES do primeiro byte lido. Assim, seja qual for o ponto da interrupção, o efeito fica nesta
+ * conexão: cliente que sai → a fonte é fechada na hora; fonte que falha → a conexão é encerrada.
+ *
+ * O estágio do meio é obrigatório, não estilo: com ele, o `write`/`end` da resposta corre dentro de uma promessa do
+ * `pipeline`, e o `ERR_HTTP_CONTENT_LENGTH_MISMATCH` do `strictContentLength` vira rejeição tratada aqui. Num
+ * `pipe`, ou num `pipeline(fonte, resposta)` direto, esse mesmo erro é lançado dentro de um evento, fora de todo `try`.
+ *
+ * O sinal existe porque, com o estágio do meio, o `pipeline` só olha a resposta quando vai escrever nela: com a fonte
+ * parada (armazenamento lento), a saída do cliente passaria despercebida e a fonte ficaria aberta.
+ */
+export async function pipeFileToResponse(
+  response: Response,
+  source: Readable,
+  transform: (chunks: AsyncIterable<Buffer>) => AsyncIterable<Buffer> = passThrough,
+): Promise<void> {
+  const clientGone = new AbortController();
+  const onClose = (): void => {
+    if (!response.writableFinished) clientGone.abort();
+  };
+  response.once("close", onClose);
+  if (response.destroyed) onClose();
+  try {
+    await pipeline(source, transform, response, { signal: clientGone.signal });
+  } catch (error) {
+    logInterruptedDownload(error, clientGone.signal.aborted);
+    source.destroy();
+    response.destroy();
+  } finally {
+    response.off("close", onClose);
+  }
+}
+
+async function* passThrough(chunks: AsyncIterable<Buffer>): AsyncIterable<Buffer> {
+  yield* chunks;
+}
+
+/**
+ * Fonte aberta que ainda vai esperar por outra coisa (gravar o acesso no banco, por exemplo) antes de responder. Se ela
+ * falhar nesse intervalo ainda não há `pipeline`, e um `error` sem ouvinte encerraria o processo. O erro NÃO é
+ * descartado: fica em `source.errored`, e quem consumir a fonte depois (`pipeline`, `for await`) o recebe.
+ */
+export function containSourceFailure<T extends Readable>(source: T): T {
+  source.on("error", () => undefined);
+  return source;
+}
+
+/**
+ * Fonte que veio do S3. O SDK embrulha o corpo para conferir o checksum, e fechar o embrulho NÃO fecha a conexão de
+ * baixo: ela ficaria presa, e o cliente do SDK tem um teto de conexões. Por isso o pedido leva um `abortSignal`, e a
+ * fonte fechada antes do fim o aborta. Fonte lida até o fim não aborta nada: a conexão volta para reaproveitamento.
+ */
+export function releaseConnectionWhenInterrupted<T extends Readable>(source: T, request: AbortController): T {
+  source.once("close", () => {
+    if (!source.readableEnded) request.abort();
+  });
+  return containSourceFailure(source);
+}
+
+/** Só o código do erro: a mensagem do sistema de arquivos e a do S3 trazem caminho, chave e nome do arquivo. */
+function logInterruptedDownload(error: unknown, clientGone: boolean): void {
+  if (clientGone) {
+    logger.info({ code: "CLIENT_CLOSED" }, "file download interrupted"); // o cliente saiu: rotina, não falha
     return;
   }
-
-  writeVerifiedFileHeaders(response, head, file.fileName, file.sizeBytes);
-  response.write(head);
-  source.pipe(response);
+  const code = (error as { code?: unknown } | null)?.code;
+  const safeCode = typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : "SOURCE_ERROR";
+  logger.warn({ code: safeCode }, "file download interrupted");
 }
 
 function writeVerifiedFileHeaders(
@@ -167,53 +250,6 @@ function writeVerifiedFileHeaders(
 }
 
 /**
- * Lê a cabeça de um fluxo sem perder byte. `ended: true` significa que o fluxo terminou antes de
- * completar `size` bytes — nesse caso a cabeça é o corpo inteiro e não há nada para emendar depois.
- */
-function readStreamHead(stream: Readable, size: number): Promise<{ head: Buffer; ended: boolean }> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-
-    const detach = (): void => {
-      stream.off("readable", onReadable);
-      stream.off("end", onEnd);
-      stream.off("error", onError);
-    };
-    const finish = (ended: boolean): void => {
-      if (settled) return;
-      settled = true;
-      detach();
-      resolve({ head: Buffer.concat(chunks), ended });
-    };
-    const onError = (error: Error): void => {
-      if (settled) return;
-      settled = true;
-      detach();
-      reject(error);
-    };
-    const onEnd = (): void => finish(true);
-    const onReadable = (): void => {
-      let chunk = stream.read() as Buffer | null;
-      while (chunk !== null) {
-        chunks.push(chunk);
-        total += chunk.length;
-        if (total >= size) {
-          finish(false);
-          return;
-        }
-        chunk = stream.read() as Buffer | null;
-      }
-    };
-
-    stream.on("readable", onReadable);
-    stream.on("end", onEnd);
-    stream.on("error", onError);
-  });
-}
-
-/**
  * B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 3') — egresso do LOGO DA FILIAL, a única via que guarda SVG.
  * Lê o corpo inteiro (o logo tem teto de `maxBytes`; acima dele a resposta morre) e decide pelos BYTES, no ato:
  *   - assinatura reconhecida (PNG/JPG…) → o egresso endurecido de sempre (`sendVerifiedFile`);
@@ -225,38 +261,37 @@ function readStreamHead(stream: Readable, size: number): Promise<{ head: Buffer;
  */
 export async function sendVerifiedLogoFile(response: Response, file: VerifiedFileToSend, maxBytes: number): Promise<void> {
   try {
-    const body = Buffer.isBuffer(file.body) ? file.body : await readWholeStream(file.body as Readable, maxBytes);
-    if (sniffMimeType(body) === undefined && inspectSafeSvg(body).ok) {
-      response.setHeader("Content-Type", SAFE_SVG_MIME_TYPE);
-      response.setHeader("X-Content-Type-Options", "nosniff");
-      response.setHeader("Content-Disposition", buildContentDisposition(file.fileName));
-      response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
-      response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-      response.setHeader("Cache-Control", "private, no-store");
-      response.setHeader("Content-Length", body.byteLength.toString());
-      response.send(body);
+    if (Buffer.isBuffer(file.body)) {
+      await writeVerifiedLogo(response, file, file.body);
       return;
     }
-    await writeVerifiedFile(response, { ...file, body, sizeBytes: body.byteLength });
+    await pipeFileToResponse(response, file.body as Readable, async function* (chunks) {
+      const parts: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of chunks) {
+        total += chunk.length;
+        if (total > maxBytes) throw new Error("verified_logo_too_large");
+        parts.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      await writeVerifiedLogo(response, file, Buffer.concat(parts));
+      yield* [];
+    });
   } catch {
     response.destroy();
   }
 }
 
-function readWholeStream(stream: Readable, maxBytes: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > maxBytes) {
-        stream.destroy();
-        reject(new Error("verified_logo_too_large"));
-        return;
-      }
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-    stream.on("end", () => resolve(Buffer.concat(chunks)));
-    stream.on("error", reject);
-  });
+async function writeVerifiedLogo(response: Response, file: VerifiedFileToSend, body: Buffer): Promise<void> {
+  if (sniffMimeType(body) === undefined && inspectSafeSvg(body).ok) {
+    response.setHeader("Content-Type", SAFE_SVG_MIME_TYPE);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Content-Disposition", buildContentDisposition(file.fileName));
+    response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    response.setHeader("Cache-Control", "private, no-store");
+    response.setHeader("Content-Length", body.byteLength.toString());
+    response.send(body);
+    return;
+  }
+  await writeVerifiedFile(response, { ...file, body, sizeBytes: body.byteLength });
 }

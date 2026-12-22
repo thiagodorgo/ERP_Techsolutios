@@ -34,13 +34,28 @@ if (!connectionString) {
       const process = await fx.db.impoundProcess.findFirstOrThrow({ where: { tenant_id: fx.tenantId } });
       await archive(fx, "W2");
       const replay = await applyLegacyM01Projection(fx.db, fx.tenantId, projectionInput(fx), fx.lease);
-      assert.deepEqual({ total: replay.total, projected: replay.projected, held: replay.held }, { total: 2, projected: 1, held: 1 });
-      assert.equal(replay.pendingByReason.duplicado_destino_existente, 1);
+      assert.deepEqual(
+        { total: replay.total, projected: replay.projected, held: replay.held, alreadyLoaded: replay.alreadyLoaded },
+        { total: 2, projected: 1, held: 0, alreadyLoaded: 1 },
+        "retomar o mesmo lote não cria pendência",
+      );
+      assert.deepEqual(replay.pendingByReason, {});
       const unchanged = await fx.db.impoundProcess.findUniqueOrThrow({ where: { id: process.id } });
       assert.equal(unchanged.id, process.id);
       assert.equal(await fx.db.impoundProcess.count({ where: { tenant_id: fx.tenantId } }), 2);
       assert.equal(await fx.db.legacyRecordMap.count({ where: { tenant_id: fx.tenantId } }), 2);
-      assert.equal(await fx.db.legacyImportIssue.count({ where: { tenant_id: fx.tenantId, reason: "duplicado_destino_existente" } }), 1);
+      assert.equal(await fx.db.legacyImportIssue.count({ where: { tenant_id: fx.tenantId, reason: "duplicado_destino_existente" } }), 0);
+
+      // Mapa de OUTRO lote para a mesma chave: não mexe e vira pendência (Q2 do dono).
+      const other = await fx.db.legacyImportBatch.create({ data: {
+        tenant_id: fx.tenantId, source_snapshot: "outro", extractor_version: "v1", transformer_version: "v1",
+        dictionary_version: "v1", scope: "archive",
+      } });
+      await fx.db.legacyRecordMap.updateMany({ where: { tenant_id: fx.tenantId, source_key: "W1" }, data: { import_batch_id: other.id } });
+      const crossed = await applyLegacyM01Projection(fx.db, fx.tenantId, projectionInput(fx), fx.lease);
+      assert.deepEqual(crossed.pendingByReason, { duplicado_destino_existente: 1 });
+      assert.deepEqual({ projected: crossed.projected, held: crossed.held, alreadyLoaded: crossed.alreadyLoaded }, { projected: 0, held: 1, alreadyLoaded: 1 });
+      assert.deepEqual(await fx.db.impoundProcess.findUniqueOrThrow({ where: { id: process.id } }), process);
     } finally {
       await cleanup(fx);
     }
@@ -297,6 +312,7 @@ if (!connectionString) {
         business_date: new Date("2019-06-10T00:00:00.000Z"),
         payload: {
           ve_status: "1",
+          ve_apagado: "N",
           ve_patio: "P1",
           ve_empresa: "E1",
           ve_origem: "O1",
@@ -333,6 +349,7 @@ if (!connectionString) {
       branchMap: new Map([["E1", fx.branchId]]),
       profileByYardMap: new Map([["P1", fx.profileId]]),
       originAuthorityMap: new Map([["O1", "Órgão de teste"]]),
+      excludedSignals: new Map(),
     };
   }
 

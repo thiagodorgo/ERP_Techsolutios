@@ -167,7 +167,7 @@ export function OperationalProfileCard({ profile }: { readonly profile: Operatio
   );
 }
 
-/** O que falta para liberar: os checks da liberação, como o servidor devolve. Sem liberação aberta, diz isso. */
+/** Requisitos da liberação: os checks da liberação, como o servidor devolve. Sem liberação aberta, diz isso. */
 export function ReleaseChecksCard({ release, failed }: { readonly release: ReleaseView | null | undefined; readonly failed: boolean }) {
   let body: ReactNode;
   if (failed) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Não foi possível consultar a liberação agora.</p>;
@@ -188,7 +188,7 @@ export function ReleaseChecksCard({ release, failed }: { readonly release: Relea
   }
   return (
     <div data-secao="falta-liberar">
-      <Card title="O que falta para liberar">{body}</Card>
+      <Card title="Requisitos da liberação">{body}</Card>
     </div>
   );
 }

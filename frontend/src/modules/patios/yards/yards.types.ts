@@ -124,6 +124,8 @@ export type YardsApiContext = {
 
 // Criação/edição do Pátio — timezone default America/Sao_Paulo (foundation de diárias DST-safe, I4).
 export type YardCreatePayload = {
+  /** B-GRV-PATIO-CONTA-ALHEIA — a pessoa confirmou dividir a conta com o pátio que já a usa. */
+  readonly confirmSharedAccount?: true;
   /** B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (obrigatória na criação). */
   readonly branchId: string;
   readonly name: string;
@@ -158,6 +160,8 @@ export type YardCreatePayload = {
 };
 
 export type YardUpdatePayload = {
+  /** B-GRV-PATIO-CONTA-ALHEIA — a pessoa confirmou dividir a conta com o pátio que já a usa. */
+  readonly confirmSharedAccount?: true;
   /** B-PATIO-FILIAL-OBRIGATORIA — só troca (nunca `null`); omitir mantém a filial. */
   readonly branchId?: string;
   readonly name?: string;
@@ -192,7 +196,7 @@ export type YardUpdatePayload = {
   readonly longitude?: number | null;
 };
 
-export type YardField = "branchId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude";
+export type YardField = "branchId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude" | "financialAccountId";
 
 // B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
 // "mande só os campos alterados", que evita limpar o que a tela não carregou.

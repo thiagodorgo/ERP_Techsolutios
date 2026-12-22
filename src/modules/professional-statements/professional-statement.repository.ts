@@ -17,6 +17,9 @@ export interface ProfessionalStatementRepository {
   // Ω4C PR-07 — parcelas ATIVAS por ORIGEM (source_type,source_id), ordenadas por installment_number. Alimenta
   // a idempotência de origem (pré-check de createForSource) e o desfazer (removeForSource). Vazio = sem débito ativo.
   findActiveBySource(tenantId: string, sourceType: string, sourceId: string): Promise<ProfessionalStatementEntry[]>;
+  // B-GRV-EXTRATO-AJUSTE-REENVIO — parcelas ATIVAS do ajuste que detém a chave do pedido (client_action_id), por
+  // installment_number. O índice único garante um grupo só. Vazio = ninguém detém a chave (ou o dono foi retirado).
+  findActiveByClientAction(tenantId: string, clientActionId: string): Promise<ProfessionalStatementEntry[]>;
   // Edita SÓ a description em todas as parcelas ATIVAS do grupo (único campo editável — RN-EXT-01).
   updateGroupDescription(
     tenantId: string,
@@ -52,10 +55,20 @@ export function statementEntryLockedError(): ProfessionalStatementError {
   );
 }
 
-// Rede da idempotência de origem (índice parcial) — reservada para as integrações Multa/Dano/Remuneração; o
-// AJUSTE manual tem source_id NULL e nunca colide.
+// Colisão em índice único da tabela. Com origem (Multa/Dano/Remuneração), sai assim para o chamador. O AJUSTE manual não
+// tem origem: nele a colisão só pode ser a da chave do pedido, e o serviço a traduz (createAdjustmentOrReplay).
 export function sourceAlreadyLaunchedError(): ProfessionalStatementError {
   return new ProfessionalStatementError(409, "PROFESSIONAL_STATEMENT_CONFLICT", "source_already_launched", "An active statement entry already exists for this source installment.");
+}
+
+// A chave do pedido já é de outro ajuste (outros dados ou outra pessoa). Sem detalhes: não revela o ajuste gravado.
+export function clientActionConflictError(): ProfessionalStatementError {
+  return new ProfessionalStatementError(409, "PROFESSIONAL_STATEMENT_CONFLICT", "client_action_conflict", "This client_action_id was already used by a different statement adjustment.");
+}
+
+// A chave colidiu, mas o ajuste que a detinha foi retirado antes da releitura: nada foi gravado neste pedido.
+export function statementRetryError(): ProfessionalStatementError {
+  return new ProfessionalStatementError(409, "PROFESSIONAL_STATEMENT_CONFLICT", "statement_retry", "Nothing was recorded; send the same request again.");
 }
 
 export function invalidOperatorProfileReferenceError(): ProfessionalStatementError {
@@ -66,6 +79,10 @@ export class InMemoryProfessionalStatementRepository implements ProfessionalStat
   private readonly entries = new Map<string, ProfessionalStatementEntry>();
 
   async createGroup(input: CreateProfessionalStatementGroupInput): Promise<ProfessionalStatementEntry[]> {
+    // Espelha professional_statement_entries_action_installment_active_key (a parcela 1 sempre existe).
+    if (input.clientActionId !== undefined && (await this.findActiveByClientAction(input.tenantId, input.clientActionId)).length > 0) {
+      throw sourceAlreadyLaunchedError();
+    }
     const now = new Date();
     const created: ProfessionalStatementEntry[] = [];
     for (const installment of input.installments) {
@@ -124,6 +141,12 @@ export class InMemoryProfessionalStatementRepository implements ProfessionalStat
           entry.sourceId === sourceId &&
           entry.deletedAt === undefined,
       )
+      .sort((left, right) => left.installmentNumber - right.installmentNumber);
+  }
+
+  async findActiveByClientAction(tenantId: string, clientActionId: string): Promise<ProfessionalStatementEntry[]> {
+    return [...this.entries.values()]
+      .filter((entry) => entry.tenantId === tenantId && entry.clientActionId === clientActionId && entry.deletedAt === undefined)
       .sort((left, right) => left.installmentNumber - right.installmentNumber);
   }
 

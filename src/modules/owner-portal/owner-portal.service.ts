@@ -63,7 +63,7 @@ export interface OwnerPortalImpoundPort {
   >;
 }
 export interface OwnerPortalChargePort {
-  getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string }>;
+  getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string; underReview?: true }>;
   // Ω5P PR-17 — débitos ITEMIZADOS por kind (§2.8: sem tariffId/unitAmount/periodSeq/id de linha).
   getPublicItemizedSummary(
     tenantId: string,
@@ -73,6 +73,7 @@ export interface OwnerPortalChargePort {
     readonly items: ReadonlyArray<{ readonly kind: "REMOVAL" | "DAILY" | "ADDITIONAL"; readonly subtotalCents: number; readonly count: number }>;
     readonly capReached: boolean;
     readonly totalDueCents: number;
+    readonly underReview?: true;
   }>;
 }
 export interface OwnerPortalYardPort {

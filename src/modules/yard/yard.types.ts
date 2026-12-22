@@ -94,6 +94,13 @@ export type YardSpot = {
   readonly updatedAt: Date;
 };
 
+// B-GRV-PATIO-CONTA-ALHEIA — quem liga a conta ao pátio e se confirmou dividir a conta com outro pátio. O serviço
+// manda sempre que a conta vem no corpo; o repositório de produção recusa a conta sem isto.
+export type YardAccountLink = {
+  readonly actorUserId: string;
+  readonly confirmShared: boolean;
+};
+
 export type CreateYardInput = {
   readonly tenantId: string;
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
@@ -105,6 +112,7 @@ export type CreateYardInput = {
   readonly active?: boolean;
   readonly policeStationId?: string;
   readonly financialAccountId?: string;
+  readonly accountLink?: YardAccountLink;
   readonly document?: string;
   readonly legalName?: string;
   readonly tradeName?: string;
@@ -144,6 +152,7 @@ export type UpdateYardInput = {
   readonly active?: boolean;
   readonly policeStationId?: string | null;
   readonly financialAccountId?: string | null;
+  readonly accountLink?: YardAccountLink;
   readonly document?: string | null;
   readonly legalName?: string | null;
   readonly tradeName?: string | null;
@@ -258,6 +267,8 @@ export type VacateSpotInput = {
   readonly tenantId: string;
   readonly actorId?: string;
   readonly spotId: string;
+  // Obrigatório dizer (sem `?`): o veículo que quem chama julga estar na vaga; `undefined` só para quem não tem processo.
+  readonly expectedProcessId: string | undefined;
 };
 
 export type MoveSpotInput = {
@@ -265,6 +276,7 @@ export type MoveSpotInput = {
   readonly actorId?: string;
   readonly fromSpotId: string;
   readonly toSpotId: string;
+  readonly expectedProcessId: string | undefined;
 };
 
 /** B-PATIO-FILIAL-OBRIGATORIA — o mínimo da filial que o serviço do pátio lê para validar o vínculo. */
@@ -274,14 +286,30 @@ export type YardBranchRef = {
   readonly status: string;
 };
 
+/**
+ * Aviso da conta dividida. `yardNames` só traz pátio que a pessoa alcança; se há outro fora do alcance dela, sai apenas
+ * `hasYardsOutOfReach`, sem nome nem quantidade. `yardCount` só vai para quem vê a organização inteira.
+ */
+export type YardSharedAccountDetails = {
+  readonly yardNames: readonly string[];
+  readonly hasYardsOutOfReach?: true;
+  readonly yardCount?: number;
+};
+
 export class YardError extends Error {
   constructor(
     readonly statusCode: number,
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly details?: YardSharedAccountDetails,
   ) {
     super(message);
     this.name = "YardError";
   }
+}
+
+/** A vaga informada está com outro veículo: mover ou esvaziar por ela mexeria no veículo errado. */
+export function spotProcessMismatchError(): YardError {
+  return new YardError(409, "SPOT_PROCESS_MISMATCH", "spot_process_mismatch", "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.");
 }

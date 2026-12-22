@@ -87,7 +87,9 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
     const n = count(text, writes) + count(text, sql);
     if (n > 0) out[file] = n;
   }
-  assert.deepEqual(out, { [CH_PRISMA]: 8, [IMP_PRISMA]: 1 });
+  // 8 → 9 em B-LEG-M03-CONFERENCIA-PERIODO F1: `stampReversedDailies`. Não é escritor de estorno: o UPDATE só carimba
+  // `settled_*` em diária já zerada por `reverseDailyCharges` (que passa pela guarda D7); não cria linha nem muda valor.
+  assert.deepEqual(out, { [CH_PRISMA]: 9, [IMP_PRISMA]: 1 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-2
@@ -107,8 +109,13 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
   });
   // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
-  // .reverseDailyCharges( fora de charge*.repository.ts: só o chamador reconcileDailyAccrual.
-  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 1 });
+  // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
+  // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
+  // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
+  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), {
+    [CH_SERVICE]: 1,
+    "src/modules/release/legacy-billed-period-check-prisma.repository.ts": 1,
+  });
 });
 
 // ------------------------------------------------------------------------------------------------- C-4

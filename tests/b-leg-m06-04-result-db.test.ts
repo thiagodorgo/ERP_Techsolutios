@@ -218,6 +218,13 @@ if (!connectionString) {
     return rows[0]!.id;
   }
 
+  // B-GRV-LEILAO-SEGREGACAO — o resultado pelo evento só vale para processo em lote ativo dele.
+  async function lotInEvent(ctx: Ctx, eventId: string): Promise<void> {
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.$executeRaw`
+      INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
+      VALUES (${ctx.tenantId}::uuid, ${eventId}::uuid, ${ctx.processId}::uuid, 'PLANNED', ${ctx.userId}::uuid, ${ctx.userId}::uuid)`);
+  }
+
   function assertSingleSold(ctx: Ctx, list: Attempt[], expected: { origin: string; lotNumber: string; externalRef: string | null }): void {
     assert.equal(list.length, 1, "exatamente 1 linha auction_attempts SOLD por processo");
     const a = list[0]!;
@@ -249,6 +256,7 @@ if (!connectionString) {
     const ctxB = await seed("T-11-B", "AUCTION_ELIGIBLE");
     await toLotted(ctxB, 1);
     const eventB = await createEvent(ctxB);
+    await lotInEvent(ctxB, eventB);
     const b = await auction.recordResults(actor(ctxB), eventB, {
       results: [{ process_id: ctxB.processId, round_number: 1, outcome: "SOLD", sold_amount: "8000.00", winner_ref: "Arrematante B", sale_note_reference: "NF-B", lot_number: "L-B-1", external_ref: "EXT-B" }],
     });
@@ -260,6 +268,7 @@ if (!connectionString) {
     const ctxC = await seed("T-11-C", "AUCTION_ELIGIBLE");
     await toLotted(ctxC, 1);
     const eventC = await createEvent(ctxC);
+    await lotInEvent(ctxC, eventC);
     const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL-C-1,,EXT-C,,,SOLD,1,8000.00,Arrematante C,NF-C,${ctxC.processId}\n`;
     const c = await auction.importResults(actor(ctxC), eventC, { content: csv, file_name: "resultado-c.csv" });
     assert.equal(c.status, "COMPLETE", "import com 1 linha SOLD deve fechar COMPLETE");
@@ -476,6 +485,7 @@ if (!connectionString) {
     await toLotted(ctx, 1);
     const auction = await createDefaultAuctionService();
     const eventId = await createEvent(ctx);
+    await lotInEvent(ctx, eventId);
     const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL-R6,,EXT-R6,,,SOLD,1,8000.00,Arrematante R6,NF-R6,${ctx.processId}\n`;
 
     const first = await auction.importResults(actor(ctx), eventId, { content: csv, file_name: "r6.csv" });

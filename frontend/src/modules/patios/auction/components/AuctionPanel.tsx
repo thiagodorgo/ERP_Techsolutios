@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 
 import { Alert, Button, Card, EmptyState, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
+import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {
   AuctionActionError,
   closeAuction,
@@ -131,7 +132,9 @@ export function AuctionPanel({
   const handleLot = () => void run(() => lotForAuction(context, process.id, actionRound));
   const handleSale = (input: SaleInput) => void run(() => recordSale(context, process.id, input));
   const handleClose = () => void run(() => closeAuction(context, process.id, actionRound));
-  const handleDefault = () => void run(() => defaultAuction(context, process.id, actionRound));
+  // A inadimplência é uma rodada NOVA: na rodada do próprio arremate, que já tem resultado, o servidor recusa.
+  const handleDefault = () =>
+    void run(() => defaultAuction(context, process.id, Math.max(0, ...(auction?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1));
   const handleReclaim = () => void run(async () => {
     await reclaimBeforeSale(context, process.id, reclaimReason, auction?.custodySeq ?? process.custodySeqHead);
     setReclaimOpen(false);
@@ -177,6 +180,10 @@ export function AuctionPanel({
     );
   }
 
+  const closeDisabled = busy || auction.closeBlockedReason !== null;
+  // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
+  const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
+    && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
   const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
 
   const roundSelector = roundChoices.length > 1 ? (
@@ -191,6 +198,11 @@ export function AuctionPanel({
 
   return (
     <>
+      {showRenajudWarning ? (
+        <Alert title="Veículo com Renajud ativo" tone="warning">
+          {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
+        </Alert>
+      ) : null}
       {stage === "custody" ? (
         <EligibilityPanel
           canTransition={canManage}
@@ -364,9 +376,14 @@ export function AuctionPanel({
             </Alert>
           ) : null}
           <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a inadimplência do arrematante (art. 42).</p>
+          {canRecordResult && auction.closeBlockedReason ? (
+            <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
+              {auctionActionErrorMessage(auction.closeBlockedReason)}
+            </Alert>
+          ) : null}
           {canRecordResult ? (
-            <div style={actionRow}>
-              <Button type="button" onClick={() => setConfirmClose(true)} disabled={busy} aria-label="Consumar leilão">
+            <div style={auction.closeBlockedReason ? { ...actionRow, marginTop: "var(--space-16)" } : actionRow}>
+              <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
               <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">

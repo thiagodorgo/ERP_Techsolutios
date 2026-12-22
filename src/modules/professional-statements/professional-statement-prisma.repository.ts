@@ -85,6 +85,14 @@ export class PrismaProfessionalStatementRepository implements ProfessionalStatem
     return items.map(mapRecord);
   }
 
+  async findActiveByClientAction(tenantId: string, clientActionId: string): Promise<ProfessionalStatementEntry[]> {
+    const items = await this.client.professionalStatementEntry.findMany({
+      where: { tenant_id: tenantId, client_action_id: clientActionId, deleted_at: null },
+      orderBy: [{ installment_number: "asc" }],
+    });
+    return items.map(mapRecord);
+  }
+
   async updateGroupDescription(
     tenantId: string,
     groupId: string,
@@ -125,6 +133,9 @@ export class RlsPrismaProfessionalStatementRepository implements ProfessionalSta
   }
   findActiveBySource(tenantId: string, sourceType: string, sourceId: string): Promise<ProfessionalStatementEntry[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProfessionalStatementRepository(tx).findActiveBySource(tenantId, sourceType, sourceId));
+  }
+  findActiveByClientAction(tenantId: string, clientActionId: string): Promise<ProfessionalStatementEntry[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProfessionalStatementRepository(tx).findActiveByClientAction(tenantId, clientActionId));
   }
   updateGroupDescription(tenantId: string, groupId: string, description: string, updatedBy?: string): Promise<ProfessionalStatementEntry[] | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaProfessionalStatementRepository(tx).updateGroupDescription(tenantId, groupId, description, updatedBy));
@@ -207,8 +218,8 @@ function mapRecord(record: {
   };
 }
 
-// P2002 (índice parcial de idempotência de origem) → 409 source_already_launched (reservado às integrações;
-// o AJUSTE tem source_id NULL, nunca colide). P2003 (FK composta operator_profile inválida — perfil de outro
+// P2002 → 409 source_already_launched: índice parcial da origem (integrações) ou o da chave do pedido (AJUSTE, que não
+// tem origem; o serviço relê o dono da chave e responde 200 ou 409 próprio). P2003 (FK composta operator_profile inválida — perfil de outro
 // tenant/inexistente) → 400 invalid_operator_profile_reference (backstop; o pré-check do serviço já dá 404).
 function translatePersistenceError(error: unknown): unknown {
   if (isPrismaError(error, "P2002")) {

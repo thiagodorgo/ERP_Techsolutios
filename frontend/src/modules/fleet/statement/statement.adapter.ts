@@ -6,6 +6,8 @@ import type {
   ProfessionalStatementSummary,
   StatementAdjustmentDraft,
   StatementAdjustmentFieldError,
+  StatementAdjustmentNotice,
+  StatementAdjustmentResult,
   StatementSource,
 } from "./statement.types";
 
@@ -203,6 +205,11 @@ export function adaptStatementGroup(response: unknown): ProfessionalStatementGro
   };
 }
 
+// Resposta do POST do ajuste: { data } no lançamento novo e { data, replayed: true } quando o pedido já estava gravado.
+export function adaptStatementAdjustment(response: unknown): StatementAdjustmentResult {
+  return { group: adaptStatementGroup(response), replayed: readRecord(response)?.replayed === true };
+}
+
 function adaptEntry(input: unknown): ProfessionalStatementEntry | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -280,22 +287,62 @@ export function validateAdjustment(draft: StatementAdjustmentDraft): StatementAd
   return errors;
 }
 
-// RN-EXT-01 — mensagem do AutEM na trava de integridade. O ApiError não expõe o corpo cru; o único 409
-// documentado do extrato é a trava (parcela liquidada), então mapeamos status 409 → esta mensagem.
+// RN-EXT-01 — mensagem do AutEM na trava de integridade. Ao RETIRAR um lançamento, o único 409 documentado é a trava
+// (parcela liquidada), então mapeamos status 409 → esta mensagem.
 export const STATEMENT_LOCKED_MESSAGE =
   "O valor já se encontra no extrato do profissional. A exclusão e algumas alterações não podem ser feitas até que todas as parcelas sejam removidas do mesmo.";
 
 export function interpretRemoveError(error: unknown): string {
-  if (readErrorStatus(error) === 409) return STATEMENT_LOCKED_MESSAGE;
+  const status = readErrorStatus(error);
+  if (status === 409) return STATEMENT_LOCKED_MESSAGE;
+  if (status === 404) return "Este lançamento já tinha sido retirado do extrato.";
+  // Sem resposta do servidor (ou com falha dele), o lançamento pode ter saído: a página relê a lista e ela decide.
+  if (status === undefined || status >= 500) {
+    return "Não deu para confirmar se o lançamento foi retirado. Se ele ainda aparecer no extrato, tente de novo.";
+  }
   if (error instanceof Error && error.message) return error.message;
   return "Não foi possível retirar o lançamento do extrato. Tente novamente.";
 }
 
-export function interpretAdjustmentSubmitError(error: unknown): string {
+// B-GRV-EXTRATO-AJUSTE-REENVIO — o que dizer depois de enviar o ajuste. A tela nunca diz que falhou quando pode ter gravado.
+export const ADJUSTMENT_REPLAYED_NOTICE: StatementAdjustmentNotice = {
+  title: "Ajuste já registrado",
+  message: "Este ajuste já estava registrado; nada foi duplicado.",
+  tone: "info",
+  reload: true,
+};
+
+export const ADJUSTMENT_UNCERTAIN_NOTICE: StatementAdjustmentNotice = {
+  title: "Ajuste ainda não confirmado",
+  message: "Não deu para confirmar se o ajuste foi gravado. Tente de novo aqui: ele não será gravado duas vezes.",
+  tone: "warning",
+  reload: true,
+};
+
+// Os 409 se separam pela RAZÃO, nunca pelo status: `client_action_conflict` = o pedido já foi gravado com outros dados;
+// `statement_retry` = nada foi gravado. Outra colisão, rede, 5xx e resposta ilegível são incertas: reenviar daqui é seguro,
+// porque a chave do formulário se repete.
+export function interpretAdjustmentSubmitError(error: unknown): StatementAdjustmentNotice {
   const status = readErrorStatus(error);
-  if (status === 422) return "Valor muito baixo para o número de parcelas informado. Ajuste o valor ou as parcelas.";
-  if (error instanceof Error && error.message) return error.message;
-  return "Não foi possível registrar o ajuste. Tente novamente.";
+  const reason = readErrorReason(error);
+  if (reason === "client_action_conflict") {
+    return {
+      title: "Ajuste já registrado com outros dados",
+      message: "Este ajuste já foi registrado com outros dados. Confira o extrato antes de tentar de novo.",
+      tone: "danger",
+      reload: true,
+    };
+  }
+  if (reason === "statement_retry") {
+    return { title: "Ajuste não gravado", message: "Nada foi gravado; tente de novo.", tone: "warning", reload: true };
+  }
+  if (status === undefined || status === 409 || status >= 500) return ADJUSTMENT_UNCERTAIN_NOTICE;
+  const title = "Não foi possível registrar o ajuste";
+  if (status === 422) {
+    return { title, message: "Valor muito baixo para o número de parcelas informado. Ajuste o valor ou as parcelas.", tone: "danger", reload: false };
+  }
+  const message = error instanceof Error && error.message ? error.message : "Não foi possível registrar o ajuste. Tente novamente.";
+  return { title, message, tone: "danger", reload: false };
 }
 
 // ── leitores defensivos (o DTO já é allowlistado no backend; aqui só normalizamos tipos) ──
@@ -304,6 +351,14 @@ function readErrorStatus(error: unknown): number | undefined {
   if (error && typeof error === "object" && "status" in error) {
     const status = (error as { status?: unknown }).status;
     if (typeof status === "number") return status;
+  }
+  return undefined;
+}
+
+function readErrorReason(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "reason" in error) {
+    const reason = (error as { reason?: unknown }).reason;
+    if (typeof reason === "string") return reason;
   }
   return undefined;
 }

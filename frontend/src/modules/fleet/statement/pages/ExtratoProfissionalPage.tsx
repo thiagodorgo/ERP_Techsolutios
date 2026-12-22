@@ -135,6 +135,8 @@ export function ExtratoProfissionalPage() {
       } catch (removeError) {
         // RN-EXT-01 — 409 statement_entry_locked → mensagem do AutEM (trava de integridade).
         setActionError(interpretRemoveError(removeError));
+        // Falhou, mas pode ter saído (ou outra pessoa já o retirou): o extrato relido mostra o que vale.
+        await refresh();
       } finally {
         setBusyGroupId(null);
       }
@@ -416,6 +418,7 @@ export function ExtratoProfissionalPage() {
             setActionNotice("Ajuste registrado no extrato.");
             void refresh();
           }}
+          onReload={() => void refresh(true)}
         />
       ) : null}
     </section>

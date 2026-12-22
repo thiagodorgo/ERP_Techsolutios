@@ -224,3 +224,195 @@ test("extrato: deep-link por profissional mostra saldo corrente e estado vazio (
   assert.match(html, /Sem lançamentos/);
   assert.doesNotMatch(html, /CNH/i);
 });
+
+// ── B-GRV-EXTRATO-AJUSTE-REENVIO — a página real, com efeitos, no DOM mínimo do repositório; `fetch` é o único dublê ──
+
+type StatementCall = { readonly method: string; readonly url: string; readonly body?: Record<string, unknown> };
+
+test("T-06 a tela manda e repete a chave, explica o conflito e a incerteza, e relê ao falhar a exclusão", async () => {
+  // Instalado aqui, e não no topo: os testes acima rodam sobre o stub deles. Vem antes de carregar o react-dom/client.
+  const { installMiniDom, elements, propsOf, text } = await import("./helpers/mini-dom");
+  const previousMocks = process.env.VITE_USE_MOCKS;
+  const previousFetch = globalThis.fetch;
+  const dom = installMiniDom();
+  process.env.VITE_USE_MOCKS = "false";
+  process.env.VITE_API_BASE_URL = "/api/v1";
+
+  const calls: StatementCall[] = [];
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const refusal = (status: number, reason: string) => json(status, { error: { code: "PROFESSIONAL_STATEMENT_CONFLICT", reason, message: "english text" } });
+  const GROUP_ID = "bbbbbbbb-1111-4111-8111-111111111111";
+  const installment = {
+    id: "aaaaaaaa-1111-4111-8111-111111111111",
+    operatorProfileId: SAMPLE_ID,
+    groupId: GROUP_ID,
+    entryType: "adjustment",
+    direction: "debit",
+    description: "Adiantamento de dezembro",
+    amount: 100,
+    currency: "BRL",
+    installmentNumber: 1,
+    installmentTotal: 1,
+    dueDate: "2027-01-10T12:00:00.000Z",
+    competencia: "2027-01",
+    status: "pending",
+    runningBalance: -100,
+    createdAt: "2026-12-22T12:00:00.000Z",
+  };
+  const group = { groupId: GROUP_ID, operatorProfileId: SAMPLE_ID, installmentTotal: 1, totalAmount: 100, installments: [installment] };
+  let items: unknown[] = [];
+  let nextWrite: () => Response = () => json(599, {});
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined };
+    calls.push(call);
+    if (call.method !== "GET") return nextWrite();
+    if (call.url.includes("/professional-statements")) {
+      return json(200, {
+        operatorProfileId: SAMPLE_ID,
+        professionalName: "Profissional",
+        summary: { currentBalance: -100 * items.length, totalDebits: 100 * items.length, totalCredits: 0, count: items.length },
+        items,
+        pagination: { limit: 100, offset: 0, total: items.length },
+      });
+    }
+    return json(200, { data: [], items: [], pagination: { limit: 100, offset: 0, total: 0 } });
+  }) as typeof fetch;
+
+  const ledgerReads = () => calls.filter((call) => call.method === "GET" && call.url.includes("/professional-statements")).length;
+  const adjustmentsSent = () => calls.filter((call) => call.method === "POST" && call.url.endsWith("/professional-statements"));
+
+  const { createRoot } = await import("react-dom/client");
+  const { Routes, Route } = await import("react-router-dom");
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { ExtratoProfissionalPage } = await import("../src/modules/fleet/statement/pages/ExtratoProfissionalPage");
+
+  const permissions = ["professional_statements:read", "professional_statements:create", "professional_statements:update"];
+  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  dom.win.localStorage.setItem(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: "org-1", tenantName: "Organização", tenantStatus: "active", role: "Financeiro", permissions, enabledModules: [], scope: "tenant" }),
+  );
+
+  const act = (React as unknown as { act: (work: () => Promise<void> | void) => Promise<void> }).act;
+  const settle = async () => {
+    for (let turn = 0; turn < 8; turn += 1) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  };
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const screen = () => text(container);
+  const button = (label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+  const click = async (label: string) => {
+    const el = button(label);
+    assert.ok(el, `botão "${label}" ausente`);
+    await act(async () => void (propsOf(el).onClick as (event: unknown) => void)({ stopPropagation() {} }));
+    await settle();
+  };
+  const type = async (id: string, value: string) => {
+    const el = elements(container, (candidate) => candidate.getAttribute("id") === id)[0];
+    assert.ok(el, `campo ${id} ausente`);
+    await act(async () => void (propsOf(el).onChange as (event: unknown) => void)({ target: { value } }));
+  };
+  const send = async (respond: () => Response) => {
+    nextWrite = respond;
+    const form = elements(container, (el) => el.localName === "form")[0];
+    assert.ok(form, "o pop-up continua aberto");
+    const before = ledgerReads();
+    await act(async () => void (await (propsOf(form).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} })));
+    await settle();
+    return { reread: ledgerReads() > before, open: elements(container, (el) => el.localName === "form").length === 1 };
+  };
+  const fill = async () => {
+    await click("Novo ajuste");
+    await type("statement-adj-amount", "100,00");
+    await type("statement-adj-description", "Adiantamento de dezembro");
+    await type("statement-adj-first-due", "2027-01-10");
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[`/fleet/statement/${SAMPLE_ID}`]}>
+          <AuthProvider>
+            <TenantProvider>
+              <PermissionProvider>
+                <Routes>
+                  <Route path="/fleet/statement/:operatorProfileId" element={<ExtratoProfissionalPage />} />
+                </Routes>
+              </PermissionProvider>
+            </TenantProvider>
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    await fill();
+
+    const UNCERTAIN = "Não deu para confirmar se o ajuste foi gravado. Tente de novo aqui: ele não será gravado duas vezes.";
+    const CONFLICT = "Este ajuste já foi registrado com outros dados. Confira o extrato antes de tentar de novo.";
+    const RETRY = "Nada foi gravado; tente de novo.";
+    const REPLAYED = "Este ajuste já estava registrado; nada foi duplicado.";
+    const attempts: ReadonlyArray<readonly [string, () => Response, string]> = [
+      ["sem rede", () => { throw new TypeError("Failed to fetch"); }, UNCERTAIN],
+      ["500", () => json(500, { error: { code: "X", message: "x" } }), UNCERTAIN],
+      ["201 cortado", () => new Response("{", { status: 201 }), UNCERTAIN],
+      ["201 sem o ajuste", () => json(201, { data: {} }), UNCERTAIN],
+      ["409 statement_retry", () => refusal(409, "statement_retry"), RETRY],
+      ["409 client_action_conflict", () => refusal(409, "client_action_conflict"), CONFLICT],
+      ["200 repetido", () => json(200, { data: group, replayed: true }), REPLAYED],
+    ];
+    for (const [label, respond, message] of attempts) {
+      const outcome = await send(respond);
+      assert.deepEqual(outcome, { reread: true, open: true }, `${label}: relê o extrato sem fechar o pop-up`);
+      assert.deepEqual(
+        [UNCERTAIN, CONFLICT, RETRY, REPLAYED].filter((candidate) => screen().includes(candidate)),
+        [message],
+        `${label}: só a frase certa`,
+      );
+      assert.equal(screen().includes("Não foi possível registrar o ajuste"), false, `${label}: nunca diz que falhou quando pode ter gravado`);
+      assert.doesNotMatch(screen(), /Failed to fetch|english text/, `${label}: nada em inglês`);
+    }
+
+    const keys = adjustmentsSent().map((call) => call.body?.client_action_id);
+    assert.equal(keys.length, attempts.length);
+    assert.equal(typeof keys[0] === "string" && keys[0].length > 0, true, "o pedido leva a chave");
+    assert.deepEqual(new Set(keys).size, 1, "todo reenvio do mesmo formulário repete a mesma chave");
+
+    // Já gravado: não há mais o que registrar; só fechar.
+    assert.equal(button("Registrar ajuste"), undefined);
+    assert.equal(button("Cancelar"), undefined);
+    await click("Fechar");
+    assert.equal(elements(container, (el) => el.localName === "form").length, 0);
+
+    // Formulário novo = pedido novo; o 201 fecha e avisa, como sempre.
+    await fill();
+    items = [installment];
+    assert.deepEqual(await send(() => json(201, { data: group })), { reread: true, open: false });
+    assert.ok(screen().includes("Ajuste registrado no extrato."), "aviso do ajuste novo");
+    assert.notEqual(adjustmentsSent().at(-1)?.body?.client_action_id, keys[0], "outro formulário, outra chave");
+
+    // Exclusão que falha: a mensagem é em português e a lista é relida.
+    nextWrite = () => { throw new TypeError("Failed to fetch"); };
+    let before = ledgerReads();
+    await click("Retirar");
+    assert.ok(screen().includes("Não deu para confirmar se o lançamento foi retirado."), "sem rede: não afirma o que não sabe");
+    assert.doesNotMatch(screen(), /Failed to fetch/);
+    assert.equal(ledgerReads(), before + 1, "sem rede: relê a lista");
+    nextWrite = () => refusal(404, "statement_group_not_found");
+    items = [];
+    before = ledgerReads();
+    await click("Retirar");
+    assert.ok(screen().includes("Este lançamento já tinha sido retirado do extrato."), "404: diz o que aconteceu");
+    assert.equal(ledgerReads(), before + 1, "404: relê a lista");
+    assert.equal(button("Retirar"), undefined, "a linha retirada some da lista");
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.fetch = previousFetch;
+    if (previousMocks === undefined) delete process.env.VITE_USE_MOCKS;
+    else process.env.VITE_USE_MOCKS = previousMocks;
+  }
+});

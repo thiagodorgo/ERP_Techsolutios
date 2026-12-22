@@ -91,6 +91,15 @@ if (!connectionString) {
     return { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise", "auction:reclaim", "charging:settle", "release:process", "release:approve"] };
   }
 
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  async function closer(ctx: Ctx): Promise<ReturnType<typeof actor>> {
+    const [user] = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`,
+    );
+    return { ...actor(ctx), userId: user!.id };
+  }
+
   function ago(days: number, extraMs = 2 * HOUR): Date {
     return new Date(Date.now() - days * MS_PER_DAY - extraMs);
   }
@@ -504,13 +513,33 @@ if (!connectionString) {
   }
 
   // O mesmo caminho pelos ATÔMICOS do repositório, sem os portões do serviço (RV6: custódia incompleta; sem tarifa).
+  // B-LEG-M03-CONFERENCIA-PERIODO: a venda relê o livro sob a trava, então quem vende pelo repositório passa a base que o
+  // serviço passaria, no mesmo instante do arremate (só arranjo).
+  async function saleInstant(ctx: Ctx) {
+    const occurredAt = new Date();
+    const state = await (await createDefaultChargeService()).getReleaseChargeState(ctx.tenantId, ctx.processId, occurredAt);
+    return {
+      occurredAt, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt,
+      chargeBasis: { expectedDailyCount: state?.nAccrueAtFreeze ?? 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt },
+    };
+  }
+
+  // A mesma base, com o instante lido na hora em que a venda parte.
+  function sameInstant(sale: Awaited<ReturnType<typeof saleInstant>>) {
+    const occurredAt = new Date();
+    return { ...sale, occurredAt, debtSnapshotAt: occurredAt, chargeBasis: { ...sale.chargeBasis, frozenAt: occurredAt } };
+  }
+
   async function resaleViaRepository(label: string, options: SeedOptions = {}): Promise<Ctx> {
     const ctx = await seed(label, { status: "AUCTION_ELIGIBLE", ...options });
     const at = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: ctx.userId };
     await newRound(ctx, 1);
     await auctionRepo.prepareAuctionAtomic({ ...at, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });
     await auctionRepo.lotAuctionAtomic({ ...at, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
-    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1", occurredAt: new Date() });
+    // O livro em dia é condição da venda; depois dela as diárias saem do livro, que volta vazio como os casos RV6 esperam.
+    await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1", ...await saleInstant(ctx) });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.processCharge.deleteMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "DAILY" } }));
     await auctionRepo.defaultAuctionAtomic({ ...at, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
     return ctx;
   }
@@ -519,7 +548,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     const venda = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody(amount, round)));
     const congeladoAntesDoEncerramento = (await row(ctx)).frozen_at !== null;
-    const encerramento = await outcome(() => auction.closeAuction(actor(ctx), ctx.processId, { round_number: round, payment_confirmed: true }));
+    const encerramento = await outcome(async () => auction.closeAuction(await closer(ctx), ctx.processId, { round_number: round, payment_confirmed: true }));
     let dist: ReturnType<typeof cascadeOf> | string;
     try {
       dist = cascadeOf(await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {}));
@@ -1078,7 +1107,8 @@ if (!connectionString) {
         await newRound(ctx, 3);
         const seq = await readSeq(ctx);
         const relotNow = () => auctionRepo.relotAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, expectedCustodySeq: seq, actorId: ctx.userId, occurredAt: new Date() });
-        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", saleNoteReference: "NOTA-3", actorId: ctx.userId, occurredAt: new Date() });
+        const instant = await saleInstant(ctx);
+        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", saleNoteReference: "NOTA-3", actorId: ctx.userId, ...sameInstant(instant) });
         const [first, second] = order === "relote-primeiro" ? await inLockOrder(ctx, relotNow, saleNow) : await inLockOrder(ctx, saleNow, relotNow);
         orders.push(`${order}:${first}/${second}`);
         if (order === "venda-primeiro") saleFirstOutcomes.add(first);
@@ -1144,7 +1174,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos oito da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos nove da leitura", async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1154,7 +1184,7 @@ if (!connectionString) {
     const moments: Array<Record<string, unknown>> = [];
     const snap = async () => {
       const data = (await http(ctx, "GET", "")).data;
-      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), campos: Object.keys(data).sort() });
+      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), aviso: data.closeBlockedReason, campos: Object.keys(data).sort() });
     };
     await snap();
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -1164,7 +1194,10 @@ if (!connectionString) {
     await snap();
     const venda3 = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("7000.00", 3)));
     await snap();
+    // O nono campo (B-GRV-LEILAO-SEGREGACAO) avisa quem registrou o arremate de que outra pessoa confirma o pagamento.
+    // O valor é conferido exato em cada momento: só o código fixo ou nulo, nunca nome nem identificador de quem registrou.
     const campos = [
+      "closeBlockedReason",
       "custodySeq",
       "financialInstitutionId",
       "financialInstitutionName",
@@ -1174,7 +1207,9 @@ if (!connectionString) {
       "strikeCount",
       "strikesRemaining",
     ];
-    check({ venda3, moments }, { venda3: "aceito", moments: [false, true, false, false].map((pendente) => ({ pendente, seqInteiro: true, campos })) });
+    check({ venda3, moments }, { venda3: "aceito", moments: ([
+      [false, "self_confirmation_forbidden"], [true, null], [false, null], [false, "self_confirmation_forbidden"],
+    ] as const).map(([pendente, aviso]) => ({ pendente, seqInteiro: true, aviso, campos })) });
   });
 
   test("RV15 · relote da rodada 3 com s0 e depois resgate com a mesma leitura s0: relote 200; resgate 409 auction_reading_stale; segue LOTTED com o edital 3 em lote; nenhum STATUS_CHANGE de resgate", async () => {

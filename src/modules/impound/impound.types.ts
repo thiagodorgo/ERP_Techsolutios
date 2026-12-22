@@ -31,6 +31,16 @@ export const IMPOUND_STATUSES = [
 ] as const;
 export type ImpoundStatus = (typeof IMPOUND_STATUSES)[number];
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO — passagem ABERTA: o veículo ainda está (ou está chegando) sob a guarda. Fora dela:
+// liberado, leilão encerrado (arrematado e retirado), transferido, saída judicial, encerrado e anulado. Situação nova
+// nasce aberta de propósito: o aviso de placa repetida erra para o lado de avisar.
+const CLOSED_PROCESS_STATUSES: readonly ImpoundStatus[] = [
+  "RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
+];
+export const OPEN_PROCESS_STATUSES: ReadonlySet<ImpoundStatus> = new Set(
+  IMPOUND_STATUSES.filter((status) => !CLOSED_PROCESS_STATUSES.includes(status)),
+);
+
 export type ImpoundVoidAction = {
   readonly id: string;
   readonly tenantId: string;
@@ -415,6 +425,9 @@ export type ImpoundProcessExitSummary = {
   readonly courtCaseNumber?: string;
   readonly termIssued: boolean;
 };
+// B-GRV-PROCESSO-ENTRADA-REENVIO — a chave do envio da abertura (única por organização) e a impressão do pedido.
+export type ImpoundOpenAction = { readonly openActionId: string; readonly openRequestHash: string };
+
 export type CreateImpoundProcessInput = {
   readonly id?: string;
   readonly tenantId: string;
@@ -467,6 +480,8 @@ export type CreateImpoundProcessInput = {
   readonly updatedBy?: string;
   // B-LEG-M12-12C — data de entrada declarada na criação (coluna declared_entered_at; nunca entered_at aqui).
   readonly declaredEnteredAt?: Date;
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio e impressão digital do pedido; ausente nas portas sem chave.
+  readonly openAction?: ImpoundOpenAction;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
   readonly openingEvent: CustodyEventDraft;
   // B-LEG-M12-12C — itens de cobrança da entrada (t4-13), gravados na MESMA tx/unidade do processo, na ordem
@@ -897,6 +912,8 @@ export class ImpoundError extends Error {
     readonly reason: string,
     message: string,
     readonly field?: string,
+    // Só o que a tela precisa para o próximo passo (ids e situação); quem o serializa é a rota que o declara.
+    readonly details?: Readonly<Record<string, unknown>>,
   ) {
     super(message);
     this.name = "ImpoundError";

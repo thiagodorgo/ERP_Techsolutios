@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { clearUnreadPart, currentPage, reportUnreadPart } from "../../../services/api/screen-refusal";
 import { fetchReceivedDocuments } from "../notifications/notifications.service";
 import { getRelease } from "../release/release.service";
 import type { ReleaseView } from "../release/release.types";
@@ -16,11 +17,16 @@ import type { CustodyEventItem, InspectionView, ProcessDetail, ProcessesApiConte
 // mudança de comportamento na página: mesmas chamadas, mesma ordem, mesmo auto-refresh em segundo plano.
 export type CurrentSpot = { readonly id: string; readonly code: string };
 
+const INSPECTION_PART = "a vistoria";
+
 export type ProcessDossie = {
   readonly process: ProcessDetail | null;
   readonly events: CustodyEventItem[];
   readonly verify: VerifyResult | null;
   readonly inspection: InspectionView;
+  // B-GRV-TELA-OPERACAO-PATIO (F3) — a vistoria não pôde ser lida (recusa ou falha). `inspection: null` com isto falso é
+  // "não existe" (404 do servidor); com isto verdadeiro, não se sabe.
+  readonly inspectionUnread: boolean;
   readonly yardName: string | null;
   readonly currentSpot: CurrentSpot | null;
   readonly loading: boolean;
@@ -44,6 +50,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [events, setEvents] = useState<CustodyEventItem[]>([]);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [inspection, setInspection] = useState<InspectionView>(null);
+  const [inspectionUnread, setInspectionUnread] = useState(false);
   const [yardName, setYardName] = useState<string | null>(null);
   const [currentSpot, setCurrentSpot] = useState<CurrentSpot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -53,6 +60,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const loadedOnce = useRef(false);
+  const reloadRef = useRef<(background?: boolean) => Promise<void>>(async () => undefined);
 
   const context = useMemo<ProcessesApiContext>(
     () => ({
@@ -84,14 +92,26 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
 
-        const [eventList, verifyResult, inspectionView] = await Promise.all([
+        const page = currentPage();
+        const [eventList, verifyResult, inspectionRead] = await Promise.all([
           listEvents(context, processId).catch(() => []),
           verifyChain(context, processId).catch(() => null),
-          getInspection(context, processId).catch(() => null),
+          getInspection(context, processId).then(
+            (view) => ({ ok: true as const, view }),
+            () => ({ ok: false as const }),
+          ),
         ]);
         setEvents(eventList);
         setVerify(verifyResult);
-        setInspection(inspectionView);
+        setInspectionUnread(!inspectionRead.ok);
+        if (inspectionRead.ok) {
+          setInspection(inspectionRead.view);
+          clearUnreadPart(page, INSPECTION_PART);
+        } else {
+          // A vistoria já lida deste processo fica na tela; a que nunca foi lida não vira "não registrada" em silêncio.
+          setInspection((current) => (background ? current : null));
+          reportUnreadPart({ page, label: INSPECTION_PART, retry: () => void reloadRef.current(true) });
+        }
 
         // Nome do pátio + vaga atual (join client-side: a vaga onde currentProcessId === este processo).
         if (detail.yardId) {
@@ -121,13 +141,15 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
     [processId, activeContext, enabled, context],
   );
 
+  reloadRef.current = reload;
+
   useEffect(() => {
     void reload();
   }, [reload]);
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && enabled) });
 
-  return { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context };
+  return { process, events, verify, inspection, inspectionUnread, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context };
 }
 
 /**

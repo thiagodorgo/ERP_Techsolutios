@@ -34,9 +34,9 @@ const context = {
 
 test("M14-PROJ-M01 T-02/T-03: trabalho, histórico e de-paras produzem passos fechados", () => {
   const steps = planM01Projection([
-    { sourceKey: "W1", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-06-10", ve_hora_entrada: "14:30", ve_data_saida: null },
-    { sourceKey: "H1", ve_status: "2", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2018-05-01", ve_data_saida: "2019-01-01" },
-    { sourceKey: "NO-AUTH", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "OUTRA", ve_data_entrada: "2019-06-10" },
+    { sourceKey: "W1", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-06-10", ve_hora_entrada: "14:30", ve_data_saida: null },
+    { sourceKey: "H1", ve_apagado: "N", ve_status: "2", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2018-05-01", ve_data_saida: "2019-01-01" },
+    { sourceKey: "NO-AUTH", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "OUTRA", ve_data_entrada: "2019-06-10" },
   ], context);
   assert.deepEqual(steps.map((step) => step.kind), ["process", "process", "hold"]);
   assert.equal(steps[0]!.kind === "process" && steps[0]!.declaredEnteredAt, "2019-06-10T17:30:00.000Z");
@@ -50,8 +50,8 @@ test("M14-PROJ-M01 T-02/T-03: trabalho, histórico e de-paras produzem passos fe
 
 test("M14-PROJ-M01 T-04a/b: corte oficial é determinístico e linha posterior vira hold", () => {
   const records = [
-    { sourceKey: "AT", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2026-11-18" },
-    { sourceKey: "AFTER", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2026-11-19" },
+    { sourceKey: "AT", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2026-11-18" },
+    { sourceKey: "AFTER", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2026-11-19" },
   ];
   const first = planM01Projection(records, context);
   const second = planM01Projection(records, context);

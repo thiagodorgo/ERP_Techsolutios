@@ -8,7 +8,7 @@ import { ReleaseService } from "../src/modules/release/release.service.js";
 
 test("decideLegacyBilledPeriod falha fechada", () => {
   const checkedAt = new Date("2026-12-21T00:00:00.000Z");
-  const base = { checkedAt, legacyBilledThrough: new Date("2026-11-30T00:00:00.000Z") };
+  const base = { checkedAt, legacyBilledThrough: new Date("2026-11-30T00:00:00.000Z"), otherCharges: "none" };
   assert.deepEqual(decideLegacyBilledPeriod({ legacyMapped: false, promotedFromArchive: false, latest: null }), {
     applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null,
   });

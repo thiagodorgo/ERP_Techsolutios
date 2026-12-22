@@ -150,6 +150,7 @@ async function seedHistorico(db: any, seed: HistoricoSeed): Promise<string> {
     ve_veic_marca: "MARCA",
     ve_veic_modelo: "MODELO",
     ve_veic_cor: "COR",
+    ve_apagado: "N",
     ...(seed.extra ?? {}),
   };
   const rows = await db.$queryRaw<Array<{ id: string }>>`

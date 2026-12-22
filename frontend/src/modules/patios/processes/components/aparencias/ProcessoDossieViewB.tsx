@@ -5,6 +5,8 @@ import { KpiStatCard } from "../../../../../components/patterns";
 import { Card, Tabs } from "../../../../../components/ui";
 import { formatCount, NO_SERVER_DATA } from "../../processes.adapter";
 import type { InspectionView } from "../../processes.types";
+import { photoPositionLabel } from "../../recepcao.logic";
+import { InspectionAbsence } from "../RecepcaoPanel";
 import {
   activeRestrictions,
   daysInYard,
@@ -30,32 +32,26 @@ export const DOSSIE_TABS = [
 ] as const;
 type TabId = (typeof DOSSIE_TABS)[number]["id"];
 
-/** Situação das fotos obrigatórias: só o `complete` do servidor (sem vistoria, nada a afirmar). */
+/** Situação das fotos obrigatórias: só o `complete` do servidor (sem a vistoria, nada a afirmar: ela pode não existir ou não ter sido lida). */
 export function photosStatus(inspection: InspectionView): string {
-  if (!inspection) return "Sem vistoria";
+  if (!inspection) return "Sem dados";
   return inspection.complete ? "Completa" : "Incompleta";
-}
-
-/** Nome do conjunto exigido: o rótulo da posição que o servidor devolve; sem ele, o código em texto corrido. */
-export function requiredSetLabel(inspection: NonNullable<InspectionView>, code: string): string {
-  const label = inspection.positions.find((position) => position.code === code)?.label;
-  if (label) return label;
-  const words = code.toLowerCase().split("_").join(" ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function RequiredSetsCard({ inspection }: { readonly inspection: InspectionView }) {
   return (
     <Card title="Conjuntos exigidos">
       {!inspection ? (
-        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A vistoria de recepção ainda não foi registrada.</p>
+        <InspectionAbsence>
+          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A vistoria de recepção ainda não foi registrada.</p>
+        </InspectionAbsence>
       ) : inspection.requiredSets.length === 0 ? (
         <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>O servidor não exige conjunto de fotos para este processo.</p>
       ) : (
         <>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
             {inspection.requiredSets.map((code) => (
-              <li key={code}>{requiredSetLabel(inspection, code)}</li>
+              <li key={code}>{photoPositionLabel(inspection.positions, code)}</li>
             ))}
           </ul>
           <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>

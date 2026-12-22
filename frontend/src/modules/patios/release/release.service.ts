@@ -1,6 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
+  adaptCarrierCheck,
   adaptReleaseCheckResponse,
   adaptReleaseData,
   adaptReleaseTerm,
@@ -10,7 +11,9 @@ import {
 } from "./release.adapter";
 import type {
   ApproveInput,
+  CarrierCheckDto,
   ForRepairInput,
+  RecipientContactKey,
   RecipientInput,
   ReleaseApiContext,
   ReleaseCheckDto,
@@ -19,6 +22,7 @@ import type {
   ReleaseView,
   RevertInput,
   SettleResult,
+  TransportInput,
 } from "./release.types";
 
 // Ω5P PR-11 — cliente da Liberação I5. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO (`apiRequest`:
@@ -105,6 +109,32 @@ export async function startRelease(context: ReleaseApiContext, processId: string
 export async function setRecipient(context: ReleaseApiContext, processId: string, input: RecipientInput): Promise<ReleaseDto | null> {
   try {
     const response = await apiRequest<unknown>(releasePath(processId, "/recipient"), { ...context, method: "POST", body: toRecipientBody(input) });
+    return adaptReleaseData(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// GET /release/carrier-check (release:process) — situação do reboque pela placa, sem gravar nada. Resposta fora do contrato
+// é erro: a tela nunca pode ler "autorizado" de uma resposta que não entendeu.
+export async function checkCarrier(context: ReleaseApiContext, processId: string, plate: string): Promise<CarrierCheckDto> {
+  try {
+    const response = await apiRequest<unknown>(releasePath(processId, `/carrier-check?plate=${encodeURIComponent(plate)}`), context);
+    const check = adaptCarrierCheck(response);
+    if (!check) throw new ReleaseActionError(502, "carrier_check_contract_invalid");
+    return check;
+  } catch (error) {
+    if (error instanceof ReleaseActionError) throw error;
+    rethrow(error);
+  }
+}
+
+// POST /release/transport (release:process) — como o veículo sai (conveniado, ou terceiro com a placa do reboque).
+export async function setTransport(context: ReleaseApiContext, processId: string, input: TransportInput): Promise<ReleaseDto | null> {
+  try {
+    const body: Record<string, unknown> = { transport_mode: input.transportMode };
+    if (input.transportMode === "THIRD_PARTY" && input.carrierPlate) body.carrier_plate = input.carrierPlate;
+    const response = await apiRequest<unknown>(releasePath(processId, "/transport"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
   } catch (error) {
     rethrow(error);
@@ -203,6 +233,18 @@ export async function settleCharges(context: ReleaseApiContext, processId: strin
   }
 }
 
+const CONTACT_BODY_KEYS: Record<RecipientContactKey, string> = {
+  recipientPhone: "recipient_phone",
+  recipientPostalCode: "recipient_postal_code",
+  recipientStreet: "recipient_street",
+  recipientNumber: "recipient_number",
+  recipientComplement: "recipient_complement",
+  recipientNeighborhood: "recipient_neighborhood",
+  recipientCity: "recipient_city",
+  recipientState: "recipient_state",
+  releaseDateInformed: "release_date_informed",
+};
+
 // Corpo em snake_case (contrato REST do backend — release.service.ts). Só campos preenchidos.
 function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -212,5 +254,9 @@ function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   if (input.recipientPartyId) body.recipient_party_id = input.recipientPartyId;
   if (input.invoiceRecipient) body.invoice_recipient = input.invoiceRecipient;
   if (input.recipientAuthorization?.trim()) body.recipient_authorization = input.recipientAuthorization.trim();
+  for (const key of Object.keys(CONTACT_BODY_KEYS) as RecipientContactKey[]) {
+    const value = input[key]?.trim();
+    if (value) body[CONTACT_BODY_KEYS[key]] = value;
+  }
   return body;
 }

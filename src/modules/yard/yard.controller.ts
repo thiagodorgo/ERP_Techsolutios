@@ -13,6 +13,7 @@ import {
   toYardSpotListDto,
 } from "./yard.dto.js";
 import type { YardService } from "./yard.service.js";
+import { YardError, type Yard } from "./yard.types.js";
 
 export type YardServiceResolver = () => Promise<YardService>;
 
@@ -27,7 +28,9 @@ export class YardController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const yard = await service.create(actor, request.body ?? {});
+    const written = await writeOrSharedAccountNotice(() => service.create(actor, request.body ?? {}));
+    if (written.notice) return written.notice;
+    const { yard } = written;
     await recordRequestAuditBestEffort(request, {
       action: "yard.created",
       resourceType: "yard",
@@ -48,7 +51,9 @@ export class YardController {
   async update(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const yard = await service.update(actor, readRouteParam(request.params.yardId), body);
+    const written = await writeOrSharedAccountNotice(() => service.update(actor, readRouteParam(request.params.yardId), body));
+    if (written.notice) return written.notice;
+    const { yard } = written;
     const deactivating = body.active === false;
     await recordRequestAuditBestEffort(request, {
       action: deactivating ? "yard.deactivated" : "yard.updated",
@@ -150,6 +155,22 @@ export class YardController {
 
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
+  }
+}
+
+type SharedAccountNotice = { readonly status: number; readonly body: unknown };
+
+// B-GRV-PATIO-CONTA-ALHEIA — o tratador comum de erros não leva detalhe nenhum. Só o aviso da conta dividida sai daqui com
+// os nomes dos pátios, que o repositório já recortou pelo alcance da pessoa; toda outra recusa segue o caminho comum.
+async function writeOrSharedAccountNotice(
+  write: () => Promise<Yard>,
+): Promise<{ readonly yard: Yard; readonly notice?: undefined } | { readonly notice: SharedAccountNotice }> {
+  try {
+    return { yard: await write() };
+  } catch (error) {
+    if (!(error instanceof YardError) || !error.details) throw error;
+    const { code, reason, message, details } = error;
+    return { notice: { status: error.statusCode, body: { error: { code, reason, message, details } } } };
   }
 }
 
