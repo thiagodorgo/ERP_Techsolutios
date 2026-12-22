@@ -4,7 +4,7 @@ import { parseBank, parseChequeNumber, parseOptionalDueDate } from "../cheques/c
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { assertTitleDirection } from "../financial-titles/financial-title.access.js";
 import { deriveCompetencia, titleNotFoundError as titleNotFound404, type FinancialTitle } from "../financial-titles/index.js";
-import { accountNotLinkedToYardError } from "./financial-entry.repository.js";
+import { accountNotLinkedToYardError, requiresOpenCashSession } from "./financial-entry.repository.js";
 import {
   applyTitlePaymentInUnit,
   assertActiveHistoryCategory,
@@ -93,7 +93,7 @@ export class FinancialSettlementBatchService {
         if (!(await ctx.linkedYardIds(actor.tenantId, accountId)).includes(input.yardId)) throw accountNotLinkedToYardError();
       }
 
-      const cashSessions = await ctx.lockCashSessions(actor.tenantId, input.yardId, cashAccountIds);
+      const cashSessions = await ctx.lockCashSessions(actor.tenantId, input.yardId, cashAccountIds, requiresOpenCashSession(input.direction));
       await ctx.reserveAccounts(actor.tenantId, input.currency, allAccountIds);
 
       const status = parts.some((part) => part.paymentMethod === "check") ? "pending_cheque" : "settled";

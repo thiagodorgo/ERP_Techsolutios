@@ -21,8 +21,8 @@ export interface SettlementBatchTransaction {
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
   findReplay(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementBatch | undefined>;
   linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
-  /** Trava os caixas abertos por id e devolve conta → caixa. Conta sem caixa aberto: 422 cash_session_required. */
-  lockCashSessions(tenantId: string, yardId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /** Trava os caixas abertos por id e devolve conta → caixa. `required`: conta sem caixa aberto dá 422 cash_session_required. */
+  lockCashSessions(tenantId: string, yardId: string, accountIds: readonly string[], required: boolean): Promise<ReadonlyMap<string, string>>;
   /** Conta existente, ativa e na moeda do lote. */
   reserveAccounts(tenantId: string, currency: string, accountIds: readonly string[]): Promise<void>;
   createBatch(input: CreateSettlementBatchRecord): Promise<{ readonly id: string }>;

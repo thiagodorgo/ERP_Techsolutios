@@ -22,6 +22,7 @@ import {
   LEGACY_WITHOUT_YARD,
   cashSessionRequiredError,
   duplicatePaymentError,
+  requiresOpenCashSession,
   invalidAccountReferenceError,
   periodClosedError,
   toAggregateItem,
@@ -39,13 +40,15 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 /**
  * B-J4 (ET-3 a) — trava, por id, os caixas abertos do pátio para estas contas. Ordem global: depois de títulos,
- * cheque e lançamento, antes da conta. Caixa que fechou durante a espera não volta na lista, e a escrita é recusada.
+ * cheque e lançamento, antes da conta. Caixa que fechou durante a espera não volta na lista, e a escrita é recusada
+ * quando o caixa é obrigatório (`required`); quando não é, a conta sem caixa aberto só fica fora do mapa.
  */
 export async function lockOpenCashSessionsTx(
   client: PrismaExecutor,
   tenantId: string,
   yardId: string,
   accountIds: readonly string[],
+  required: boolean,
 ): Promise<ReadonlyMap<string, string>> {
   if (accountIds.length === 0) return new Map();
   const rows = await client.$queryRaw<Array<{ id: string; account_id: string }>>(Prisma.sql`
@@ -55,7 +58,7 @@ export async function lockOpenCashSessionsTx(
      ORDER BY id FOR UPDATE
   `);
   const byAccount = new Map(rows.map((row) => [row.account_id, row.id]));
-  if (accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
+  if (required && accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
   return byAccount;
 }
 
@@ -87,12 +90,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
-    // B-J4 (ET-3 a) — o único INSERT de lançamento: dinheiro físico com pátio exige caixa aberto, venha de onde vier.
+    // B-J4 (ET-3 a) — o único INSERT de lançamento: dinheiro físico com pátio entra no caixa aberto, e receber o exige.
+    // Quem já reservou (o lote) não trava de novo aqui, nem sem caixa: seria depois da conta, fora da ordem de travas.
+    const required = requiresOpenCashSession(input.direction, input.reversalOf);
     const cashSessionId =
-      input.reserved?.cashSessionId ??
-      (input.paymentMethod === "cash" && input.yardId !== undefined
-        ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId])).get(input.accountId)
-        : undefined);
+      input.reserved !== undefined
+        ? input.reserved.cashSessionId
+        : input.paymentMethod === "cash" && input.yardId !== undefined
+          ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId], required)).get(input.accountId)
+          : undefined;
     try {
       const record = await this.client.financialEntry.create({
         data: {

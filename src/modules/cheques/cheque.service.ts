@@ -179,7 +179,6 @@ export class ChequeService {
       tenantId: actor.tenantId,
       accountId: account.id,
       titleId,
-      yardId: await this.resolveChequeYard(actor, account.id, parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined, titleId !== undefined),
       direction,
       chequeNumber: parseChequeNumber(body.cheque_number ?? body.chequeNumber),
       bank: parseBank(body.bank),
@@ -190,13 +189,16 @@ export class ChequeService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    if (titleId === undefined) return this.repository.create(input);
+    const requestedYardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined;
+    if (titleId === undefined) {
+      return this.repository.create({ ...input, yardId: await this.resolveChequeYard(actor, account.id, requestedYardId) });
+    }
 
     // B-SAN3-12a (§4.2, R2-02) — VINCULAR trava a linha do título. Fast-fail pelo pool (precedência pública) e
     // re-validação SOB o lock, dentro da unidade: a baixa (`payTitle`) trava a MESMA linha antes de reler o conjunto
     // pendente, então vínculo e baixa do mesmo título se serializam.
     const title = await this.validateTitleLink(actor, titleId, direction, amount, currency);
-    const yardId = chequeYardWithTitle(input.yardId, title);
+    const yardId = await this.resolveChequeYard(actor, account.id, chequeYardWithTitle(requestedYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
       await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
@@ -248,7 +250,7 @@ export class ChequeService {
     // 1º vínculo = travar o título e revalidar sob o lock (§4.2, R2-02) e, na escrita, o CAS do título LIDO (A27): só
     // grava se o cheque continua SEM título — quem vinculou no meio vence, e este perde com 409.
     const title = await this.validateTitleLink(actor, titleId, current.direction, current.amount, current.currency);
-    const yardId = chequeYardWithTitle(current.yardId, title);
+    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(current.yardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
       await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
@@ -600,20 +602,18 @@ export class ChequeService {
     if (!retried) throw overpaymentError();
   }
 
-  // B-J4 (EC-5) — o cheque avulso guarda o pátio pedido ou o único da conta; com título, quem decide é o pátio do título
-  // (chequeYardWithTitle). Sem nenhum dos dois ele nasce sem pátio, e o dinheiro da compensação só aparece a quem vê a
-  // organização inteira.
+  // B-J4 (EC-5, E-2) — o cheque guarda o pátio pedido, o do título ou, na falta dos dois, o único da conta; o que valer tem
+  // de estar ao alcance de quem registra. Sem nenhum, ele nasce sem pátio, e o dinheiro da compensação só aparece a quem vê
+  // a organização inteira.
   private async resolveChequeYard(
     actor: ChequeActorContext,
     accountId: string,
     requestedYardId: string | undefined,
-    hasTitle: boolean,
   ): Promise<string | undefined> {
     if (this.yardAccess === undefined) return requestedYardId;
-    if (requestedYardId === undefined && hasTitle) return undefined;
     const linked = await this.yardAccess.linkedYardIds(actor.tenantId, accountId);
-    if (requestedYardId === undefined) return linked.length === 1 ? linked[0] : undefined;
-    const yardId = requestedYardId.toLowerCase();
+    const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
+    if (yardId === undefined) return undefined;
     await this.yardAccess.assertUsable(actor, yardId);
     if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
     return yardId;
@@ -637,7 +637,7 @@ function assertExactOpenBalance(title: FinancialTitle, chequeAmount: number): vo
 
 /** B-J4 — cheque e título do mesmo pátio: sem pátio, o cheque herda o do título; pátios diferentes não se vinculam. */
 function chequeYardWithTitle(chequeYardId: string | undefined, title: FinancialTitle): string | undefined {
-  if (chequeYardId !== undefined && title.yardId !== undefined && chequeYardId !== title.yardId) throw invalidTitleReferenceError();
+  if (chequeYardId !== undefined && title.yardId !== undefined && chequeYardId.toLowerCase() !== title.yardId) throw invalidTitleReferenceError();
   return chequeYardId ?? title.yardId;
 }
 

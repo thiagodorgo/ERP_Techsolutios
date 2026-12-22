@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — A23 do plano v3 (R2-06) contra o PostgreSQL REAL: os buckets do agregado são do FUSO DO NEGÓCIO
@@ -34,6 +35,7 @@ if (!connectionString) {
     try {
       const tz = (await client.$queryRaw`SELECT current_setting('TimeZone') AS tz`) as Array<{ tz: string }>;
       const user = await withTenantRls(client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Fin", email: `${mark}@example.com` } }));
+      await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
       const account = await withTenantRls(client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }));
       const actor = { tenantId: tenant.id, userId: user.id, roles: ["finance" as const], permissions: ["financial_entries:read" as const, "financial_entries:create" as const] };
       const service = await entries.createDefaultFinancialEntryService();
@@ -50,6 +52,7 @@ if (!connectionString) {
       assert.deepEqual(octoberLastDay.items, [{ bucket: null, count: 1, inflow: 10, outflow: 0, net: 10 }]);
     } finally {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenant.id);
+      await limparMontagem(client, tenant.id);
       await client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenant.id);
       await client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenant.id);
       await client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenant.id);

@@ -64,7 +64,7 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
         };
       },
       linkedYardIds: (tenantId, accountId) => linkedYardIdsTx(tx, tenantId, accountId),
-      lockCashSessions: (tenantId, yardId, accountIds) => lockOpenCashSessionsTx(tx, tenantId, yardId, accountIds),
+      lockCashSessions: (tenantId, yardId, accountIds, required) => lockOpenCashSessionsTx(tx, tenantId, yardId, accountIds, required),
       // Etapa A: só confere. Na etapa B esta leitura vira a reserva com trava que o Financeiro está pondo em create()
       // (ET-3 b), escrita uma vez só; até lá, a conta inativada DURANTE o lote não é vista.
       reserveAccounts: async (tenantId, currency, accountIds) => {

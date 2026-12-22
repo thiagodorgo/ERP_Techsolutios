@@ -43,6 +43,7 @@ if (!connectionString) {
   let role: EphemeralRole;
   let server: Server;
   let base = "";
+  const tenants: string[] = [];
 
   before(async () => {
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(withApplicationName(url, APP)));
@@ -76,6 +77,20 @@ if (!connectionString) {
   after(async () => {
     if (server) await closeServer(server);
     await role?.drop();
+    // Limpeza das organizações criadas: toda tabela com tenant_id, em modo réplica (há tabelas só-inserção), e a organização.
+    const tables = await admin.$queryRaw<Array<{ name: string }>>`
+      SELECT c.table_name AS name FROM information_schema.columns c
+        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+       WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'`;
+    await admin.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
+        for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);
+        await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
+      },
+      { timeout: 60_000 },
+    );
     await admin.$disconnect();
   });
 
@@ -93,10 +108,13 @@ if (!connectionString) {
   async function organization() {
     const slug = `j4-${randomUUID()}`;
     const tenantId = (await admin.tenant.create({ data: { name: slug, slug, modules: ["finance"] } })).id;
+    tenants.push(tenantId);
     const user = async (scopes: "org" | string[], permissions = FULL, denied: string[] = []): Promise<Actor> => {
       const userId = (await admin.user.create({ data: { tenant_id: tenantId, name: "F", email: `${randomUUID()}@example.invalid` } })).id;
-      const roleRow = await admin.role.create({ data: { tenant_id: tenantId, key: "finance", name: `F ${userId}`, scope: "tenant" } }).catch(async () =>
-        admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: "finance" } }),
+      // Papel só para o portão reconhecer um perfil: as permissões vêm por concessão individual. A chave não é uma das que as
+      // migrações de concessão procuram (finance, manager, tenant_admin): outra suíte as reaplica no mesmo banco e as conta.
+      const roleRow = await admin.role.create({ data: { tenant_id: tenantId, key: "auditor", name: `F ${userId}`, scope: "tenant" } }).catch(async () =>
+        admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: "auditor" } }),
       );
       // Um papel por organização; o que difere entre usuários entra por concessão individual.
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleRow.id } });
@@ -468,44 +486,160 @@ if (!connectionString) {
     assert.deepEqual(clash.map((reply) => reply.status).sort(), [201, 409], JSON.stringify(clash.map((reply) => reply.body)));
   });
 
-  test("T-J4-22 toda porta em dinheiro grava o caixa, e sem caixa recusa", async () => {
+  /** Quitação do pátio pelo serviço real: processo com uma cobrança, na conta cadastrada do pátio. */
+  async function yardSettlement(o: Awaited<ReturnType<typeof organization>>, actor: Actor, yardId: string, accountId: string, amount: string) {
+    const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+    const charge = await createDefaultChargeService();
+    await admin.yard.update({ where: { id: yardId }, data: { financial_account_id: accountId } });
+    const [profile] = await admin.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
+      VALUES (${o.tenantId}::uuid, ${`Perfil ${randomUUID()}`}, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
+    const [process] = await admin.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+      VALUES (${o.tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
+      RETURNING id`;
+    const who = { ...actor, roles: ["manager"], permissions: ["charging:create", "charging:settle", "impound:read"] } as never;
+    await charge.createManual(who, process!.id, { kind: "ADDITIONAL", quantity: "1", unit_amount: amount });
+    return charge.settle(who, process!.id, { account_id: accountId, payment_method: "cash", amount, client_action_id: randomUUID() });
+  }
+
+  test("T-J4-22 com caixa aberto todo dinheiro do pátio entra nele", async () => {
+    const o = await organization();
+    const actor = await o.user("org");
+    const yardId = await o.yard();
+    const a = await o.account([yardId]);
+    const session = await o.open(actor, yardId, a, 100);
+    const cash = { account_id: a, payment_method: "cash", yard_id: yardId };
+    const ok = async (reply: Reply) => {
+      assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      return reply.body.data;
+    };
+    await ok(await call(actor, "POST", "/financial-entries", { ...cash, direction: "in", amount: 5 }));
+    await ok(await call(actor, "POST", "/financial-entries", { ...cash, direction: "out", amount: 7 }));
+    const received = await ok(await call(actor, "POST", `/financial-titles/${await o.title(yardId)}/pay`, { ...cash, amount: 30 }));
+    await ok(await call(actor, "POST", `/financial-titles/${await o.title(yardId, 100, { direction: "payable" })}/pay`, { ...cash, amount: 11 }));
+    await ok(await settle(actor, yardId, [item(await o.title(yardId), part(60, a, "cash"), part(40, a))]));
+    await ok(await settle(actor, yardId, [item(await o.title(yardId, 13, { direction: "payable" }), part(13, a, "cash"))], { direction: "out" }));
+    await ok(await call(actor, "POST", `/financial-entries/${received.id}/reverse`, {}));
+    await yardSettlement(o, actor, yardId, a, "150.00");
+
+    const outside = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, cash_session_id: null }, select: { payment_method: true } });
+    assert.deepEqual(outside, [{ payment_method: "pix" }], "só o Pix fica fora do caixa");
+    const closed = await call(actor, "POST", `/financial-cash-sessions/${session}/close`, { counted_amount: 284 });
+    assert.deepEqual([closed.status, closed.body.data.expected_amount, closed.body.data.difference_amount], [200, 284, 0], "100+5-7+30-11+60-13-30+150");
+
+    // O estorno de um lançamento de caixa fechado entra no caixa aberto agora.
+    const now = await o.open(actor, yardId, a);
+    const [older] = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId, amount: 5, direction: "in" } });
+    const counter = await ok(await call(actor, "POST", `/financial-entries/${older!.id}/reverse`, {}));
+    assert.deepEqual([counter.cashSessionId, counter.yardId], [now, yardId]);
+  });
+
+  test("T-J4-30 sem caixa só o recebimento é recusado", async () => {
     const o = await organization();
     const actor = await o.user("org");
     const yardId = await o.yard();
     const a = await o.account([yardId]);
     const cash = { account_id: a, payment_method: "cash", yard_id: yardId };
-    const loose = () => call(actor, "POST", "/financial-entries", { ...cash, direction: "out", amount: 7 });
-    const pay = async () => call(actor, "POST", `/financial-titles/${await o.title(yardId)}/pay`, { ...cash, amount: 30 });
-    for (const reply of [await loose(), await pay()]) assert.deepEqual(reason(reply), [422, "cash_session_required"]);
-    assert.deepEqual(await o.rows(), { entries: 0, cheques: 0, batches: 0, paid: "0.00" });
+    const receivable = await o.title(yardId);
+    const was = await o.rows();
+    for (const reply of [
+      await call(actor, "POST", "/financial-entries", { ...cash, direction: "in", amount: 5 }),
+      await call(actor, "POST", `/financial-titles/${receivable}/pay`, { ...cash, amount: 30 }),
+      await settle(actor, yardId, [item(receivable, part(60, a), part(40, a, "cash"))]),
+    ]) {
+      assert.deepEqual(reason(reply), [422, "cash_session_required"]);
+    }
+    await assert.rejects(() => yardSettlement(o, actor, yardId, a, "150.00"), { statusCode: 422, reason: "cash_session_required" });
+    assert.deepEqual(await o.rows(), was, "nenhum recebimento recusado gravou");
 
-    const first = await o.open(actor, yardId, a, 100);
-    assert.equal((await loose()).status, 201);
-    const paid = await pay();
-    assert.equal(paid.status, 201, JSON.stringify(paid.body));
-    assert.equal((await settle(actor, yardId, [item(await o.title(yardId), part(60, a, "cash"), part(40, a))])).status, 201);
-    const stamped = await admin.financialEntry.findMany({ where: { tenant_id: o.tenantId }, select: { payment_method: true, cash_session_id: true } });
-    assert.deepEqual(
-      stamped.map((row) => [row.payment_method, row.cash_session_id]).sort(),
-      [["cash", first], ["cash", first], ["cash", first], ["pix", null]].sort(),
-    );
-    const closed = await call(actor, "POST", `/financial-cash-sessions/${first}/close`, { counted_amount: 183 });
-    assert.deepEqual([closed.status, closed.body.data.expected_amount], [200, 183], "100 + 30 + 60 - 7");
+    const free = async (reply: Reply) => {
+      assert.deepEqual([reply.status, reply.body.data.cashSessionId], [201, null], JSON.stringify(reply.body));
+      return reply.body.data.id as string;
+    };
+    const expense = await free(await call(actor, "POST", "/financial-entries", { ...cash, direction: "out", amount: 7 }));
+    await free(await call(actor, "POST", `/financial-titles/${await o.title(yardId, 11, { direction: "payable" })}/pay`, { ...cash, amount: 11 }));
+    const supplier = await settle(actor, yardId, [item(await o.title(yardId, 13, { direction: "payable" }), part(13, a, "cash"))], { direction: "out" });
+    assert.equal(supplier.status, 201, JSON.stringify(supplier.body));
+    const income = (
+      await admin.financialEntry.create({
+        data: { tenant_id: o.tenantId, yard_id: yardId, account_id: a, direction: "in", amount: 5, currency: "BRL", payment_method: "cash", occurred_at: new Date(), competencia: month },
+      })
+    ).id;
+    for (const id of [expense, income]) await free(await call(actor, "POST", `/financial-entries/${id}/reverse`, {}));
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: o.tenantId, cash_session_id: { not: null } } }), 0);
+  });
 
-    // O estorno entra no caixa aberto AGORA; sem caixa aberto, é recusado.
-    const reverse = () => call(actor, "POST", `/financial-entries/${paid.body.data.id}/reverse`, {});
-    assert.deepEqual(reason(await reverse()), [422, "cash_session_required"]);
-    const second = await o.open(actor, yardId, a);
-    const counter = await reverse();
-    assert.deepEqual([counter.status, counter.body.data.cashSessionId, counter.body.data.yardId], [201, second, yardId]);
+  test("T-J4-31 conta sem pátio segue como antes para quem vê a organização", async () => {
+    const o = await organization();
+    const wide = await o.user("org");
+    const [y1, y2] = [await o.yard(), await o.yard()];
+    const only1 = await o.user([y1]);
+    const [office, shared] = [await o.account([]), await o.account([y1, y2])];
+    const create = (who: Actor, account_id: string, extra: Record<string, unknown> = {}) =>
+      call(who, "POST", "/financial-entries", { account_id, direction: "in", amount: 10, payment_method: "cash", ...extra });
+    const pay = async (who: Actor, direction: string, payment_method: string) =>
+      call(who, "POST", `/financial-titles/${await o.title(null, 10, { direction })}/pay`, { account_id: office, amount: 10, payment_method });
+    const was = await o.rows();
+    assert.deepEqual(reason(await create(only1, office)), [400, "yard_id_required"]);
+    assert.deepEqual(reason(await pay(only1, "receivable", "pix")), [400, "yard_id_required"]);
+    for (const who of [wide, only1]) assert.deepEqual(reason(await create(who, shared)), [400, "yard_id_required"]);
+    assert.deepEqual(await o.rows(), was);
+    for (const method of ["cash", "pix"]) {
+      const replies = [
+        await create(wide, office, { payment_method: method }),
+        await create(wide, office, { payment_method: method, direction: "out" }),
+        await pay(wide, "receivable", method),
+        await pay(wide, "payable", method),
+      ];
+      for (const reply of replies) {
+        assert.deepEqual([reply.status, reply.body.data?.yardId, reply.body.data?.cashSessionId], [201, null, null], JSON.stringify(reply.body));
+      }
+    }
+  });
 
-    // Lançamento antigo sem pátio: o dinheiro dele nunca passou por caixa, e o estorno também não passa.
-    await call(actor, "POST", `/financial-cash-sessions/${second}/close`, { counted_amount: 0, difference_justification: "estorno" });
-    const legacy = await admin.financialEntry.create({
-      data: { tenant_id: o.tenantId, account_id: a, direction: "in", amount: 5, currency: "BRL", payment_method: "cash", occurred_at: new Date(), competencia: month },
+  test("T-J4-32 título sem pátio se paga com a conta do pátio do usuário", async () => {
+    const o = await organization();
+    const [y1, y2] = [await o.yard(), await o.yard()];
+    const [only1, nobody] = [await o.user([y1]), await o.user([])];
+    const [a1, a2, both, office] = [await o.account([y1]), await o.account([y2]), await o.account([y1, y2]), await o.account([])];
+    const [old, ofY2] = [await o.title(null), await o.title(y2)];
+    const pay = (who: Actor, titleId: string, account_id: string, extra: Record<string, unknown> = {}) =>
+      call(who, "POST", `/financial-titles/${titleId}/pay`, { account_id, amount: 40, payment_method: "pix", ...extra });
+    const was = await o.rows();
+    assert.deepEqual(reason(await pay(only1, old, a2)), [404, "yard_not_found"]);
+    assert.deepEqual(reason(await pay(only1, old, both, { yard_id: y2 })), [404, "yard_not_found"]);
+    assert.deepEqual(reason(await pay(only1, ofY2, both)), [404, "title_not_found"]);
+    assert.deepEqual(reason(await pay(nobody, old, a1)), [404, "yard_not_found"]);
+    assert.deepEqual(reason(await pay(nobody, old, office)), [400, "yard_id_required"]);
+    // E-2: registrar cheque segue o mesmo alcance, inclusive quando o pátio vem só da conta.
+    const byCheque = (account_id: string, extra: Record<string, unknown> = {}) =>
+      call(only1, "POST", "/cheques", { account_id, direction: "received", amount: 100, cheque_number: "1", bank: "001", ...extra });
+    assert.deepEqual(reason(await byCheque(a2, { title_id: old })), [404, "yard_not_found"]);
+    assert.deepEqual(reason(await byCheque(a2)), [404, "yard_not_found"]);
+    assert.deepEqual(reason(await byCheque(both, { title_id: ofY2 })), [404, "yard_not_found"]);
+    assert.deepEqual(await o.rows(), was, "nenhuma recusa gravou");
+
+    const paid = await pay(only1, old, a1);
+    assert.deepEqual([paid.status, paid.body.data?.yardId], [201, y1], JSON.stringify(paid.body));
+    const registered = await byCheque(a1, { title_id: await o.title(null) });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: registered.body.data.id } })).yard_id, y1);
+  });
+
+  test("T-J4-33 lista e detalhe do título trazem o pátio", async () => {
+    const o = await organization();
+    const actor = await o.user("org", [...FULL, "financial_titles:create"]);
+    const yardId = await o.yard();
+    const old = await o.title(null);
+    const created = await call(actor, "POST", "/financial-titles", {
+      direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 10, issue_date: `${month}-01`, due_date: `${month}-28`, yard_id: yardId,
     });
-    const old = await call(actor, "POST", `/financial-entries/${legacy.id}/reverse`, {});
-    assert.deepEqual([old.status, old.body.data.cashSessionId, old.body.data.yardId], [201, null, null]);
+    assert.deepEqual([created.status, created.body.data?.yardId], [201, yardId], JSON.stringify(created.body));
+    const detail = async (id: string) => (await call(actor, "GET", `/financial-titles/${id}`)).body.data.yardId;
+    assert.deepEqual([await detail(created.body.data.id), await detail(old)], [yardId, null]);
+    const list = (await call(actor, "GET", "/financial-titles")).body.items as Array<{ id: string; yardId: string | null }>;
+    assert.deepEqual(new Map(list.map((row) => [row.id, row.yardId])), new Map([[created.body.data.id, yardId], [old, null]]));
   });
 
   test("T-J4-24 lote recusa o lado que o usuário não vê, e cheque sem a chave de cheque", async () => {
@@ -606,7 +740,7 @@ if (!connectionString) {
     const replies = await Promise.all([timed("lote 1", batch(first)), timed("lote 2", batch(second)), timed("baixa", pay)]);
     const done = replies.map((reply) => (reply.status === 201 ? 1 : 0));
     const entries = done[0]! * 100 + done[1]! * 100 + done[2]!;
-    assert.deepEqual(await o.rows(), { entries, cheques: 0, batches: done[0]! + done[1]!, paid: `${entries * 100}${entries ? ".00" : ""}` });
+    assert.deepEqual(await o.rows(), { entries, cheques: 0, batches: done[0]! + done[1]!, paid: `${entries * 100}.00` });
     for (const reply of replies.slice(0, 2)) assert.ok([201, 503].includes(reply.status), JSON.stringify(reply.body));
   });
 
@@ -643,7 +777,7 @@ if (!connectionString) {
     await holding(yardLock, async () => {
       await assert.rejects(service({ lockTimeoutMs: 300 }).settleBatch(actor, raw), { statusCode: 503, reason: "settlement_batch_timeout" });
     });
-    assert.deepEqual(await o.rows(), { entries: 0, cheques: 0, batches: 0, paid: "0" });
+    assert.deepEqual(await o.rows(), { entries: 0, cheques: 0, batches: 0, paid: "0.00" });
     const saved = await service({}).settleBatch(actor, raw);
     assert.equal((await service({}).settleBatch(actor, raw)).id, saved.id);
     assert.deepEqual(await o.rows(), { entries: 1, cheques: 0, batches: 1, paid: "100.00" });

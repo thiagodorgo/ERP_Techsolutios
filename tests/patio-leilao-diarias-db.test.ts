@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte PostgreSQL, plano §5.1, §5.2 e Emendas 1 a 10). Cadeia REAL: os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -517,6 +518,7 @@ if (!connectionString) {
     const due = await charge.getSettleableDueCents(tenantId, processId);
     const accountId = await cashAccountIdDb(tenantId);
     await bindProcessYardAccountDb(tenantId, processId, accountId); // GRV-PI CA-05: só arranjo
+    await abrirCaixa(client, tenantId, accountId); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     return {
       account_id: accountId,
       payment_method: "cash",

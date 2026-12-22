@@ -18,6 +18,7 @@ import {
   LEGACY_WITHOUT_YARD,
   accountInactiveError,
   cashSessionRequiredError,
+  requiresOpenCashSession,
   yardNotFoundError,
   type FinancialYardAccess,
 } from "../src/modules/financial-entries/financial-entry.repository.js";
@@ -32,6 +33,7 @@ import {
   InMemoryFinancialPeriodCloseRepository,
   InMemoryFinancialTitleRepository,
 } from "../src/modules/financial-titles/financial-title.repository.js";
+import { toFinancialTitleDto, toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
 import { FinancialTitleService } from "../src/modules/financial-titles/financial-title.service.js";
 import { createMemoryFinancialUnitOfWork, type FinancialUnitOfWork } from "../src/modules/financial-uow/index.js";
 
@@ -101,8 +103,8 @@ function world() {
       };
     },
     linkedYardIds: async (_tenantId, accountId) => (accountId === ACCOUNT || accountId === INACTIVE ? [YARD_1] : [YARD_2]),
-    lockCashSessions: async (_tenantId, _yardId, accountIds) => {
-      if (accountIds.some((id) => !state.openSessions.has(id))) throw cashSessionRequiredError();
+    lockCashSessions: async (_tenantId, _yardId, accountIds, required) => {
+      if (required && accountIds.some((id) => !state.openSessions.has(id))) throw cashSessionRequiredError();
       return state.openSessions;
     },
     reserveAccounts: async (_tenantId, _currency, accountIds) => {
@@ -469,15 +471,66 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
     await assert.rejects(() => wide.entryService.create(who, { ...loose, yard_id: randomUUID() }), { statusCode: 404, reason: "yard_not_found" });
   });
 
-  it("T-J4-09 baixa de título de pátio alheio ou sem pátio é 404 igual ao inexistente; a do próprio carimba o pátio do título", async () => {
+  it("T-J4-09 baixa de título de pátio alheio é 404 igual ao inexistente; a do próprio carimba o pátio do título", async () => {
     const w = entryWorld(scope([YARD_1]));
-    for (const id of [await w.title(100, { yardId: YARD_2 }), await w.title(100, { yardId: undefined }), randomUUID()]) {
+    for (const id of [await w.title(100, { yardId: YARD_2 }), randomUUID()]) {
       await assert.rejects(() => w.entryService.payTitle(who, id, { ...pay, yard_id: YARD_1 }), { statusCode: 404, reason: "title_not_found" });
     }
+    // Sem pedir pátio: a recusa é a do título, igual à do inexistente, e não a do pátio.
+    const other = await w.title(100, { yardId: YARD_2 });
+    await assert.rejects(() => w.entryService.payTitle(who, other, pay), { statusCode: 404, reason: "title_not_found" });
     const mine = await w.title(100);
     await assert.rejects(() => w.entryService.payTitle(who, mine, { ...pay, yard_id: YARD_2 }), { statusCode: 404, reason: "title_not_found" });
     assert.equal(w.entries.snapshotTenantForUow(TENANT).length, 0);
     assert.equal((await w.entryService.payTitle(who, mine, pay)).yardId, YARD_1);
+  });
+
+  it("T-J4-30 só receber exige caixa: saída e estorno não", async () => {
+    assert.deepEqual(
+      [requiresOpenCashSession("in"), requiresOpenCashSession("out"), requiresOpenCashSession("in", "x"), requiresOpenCashSession("out", "x")],
+      [true, false, false, false],
+    );
+    const w = world();
+    w.state.openSessions = new Map();
+    const id = await w.title(100, { direction: "payable" });
+    const paid = await w.service.settleBatch(FULL, body([item(id, part(100, "cash"))], { direction: "out" }));
+    assert.equal(paid.status, "settled");
+    assert.equal(w.entries.snapshotTenantForUow(TENANT)[0]!.cashSessionId, undefined);
+  });
+
+  it("T-J4-31 conta sem pátio segue sem pátio, só para quem vê a organização inteira", async () => {
+    const wide = entryWorld(scope([], true), {});
+    assert.equal((await wide.entryService.create(who, loose)).yardId, undefined);
+    assert.equal((await wide.entryService.payTitle(who, await wide.title(100, { yardId: undefined }), pay)).yardId, undefined);
+    const restricted = entryWorld(scope([YARD_1]), {});
+    await assert.rejects(() => restricted.entryService.create(who, loose), { statusCode: 400, reason: "yard_id_required" });
+    const shared = entryWorld(scope([], true));
+    await assert.rejects(() => shared.entryService.create(who, loose), { statusCode: 400, reason: "yard_id_required" });
+  });
+
+  it("T-J4-32 título sem pátio se paga com a conta do pátio do usuário, em baixa e em cheque", async () => {
+    const other = randomUUID();
+    const w = entryWorld(scope([YARD_1]), { [ACCOUNT]: [YARD_1], [other]: [YARD_2] });
+    const old = await w.title(100, { yardId: undefined });
+    const raw = { direction: "received", amount: 100, cheque_number: "1", bank: "001" };
+    await assert.rejects(() => w.entryService.payTitle(who, old, { ...pay, account_id: other }), { statusCode: 404, reason: "yard_not_found" });
+    await assert.rejects(() => w.chequeService.create(who, { ...raw, account_id: other, title_id: old }), { statusCode: 404, reason: "yard_not_found" });
+    await assert.rejects(() => w.chequeService.create(who, { ...raw, account_id: other }), { statusCode: 404, reason: "yard_not_found" });
+    assert.equal(w.entries.snapshotTenantForUow(TENANT).length + w.cheques.snapshotTenantForUow(TENANT).length, 0);
+    assert.equal((await w.entryService.payTitle(who, old, pay)).yardId, YARD_1);
+    const cheque = await w.chequeService.create(who, { ...raw, account_id: ACCOUNT, title_id: await w.title(100, { yardId: undefined }) });
+    assert.equal(cheque.yardId, YARD_1);
+    const nobody = entryWorld(scope([]), { [ACCOUNT]: [YARD_1] });
+    const theirs = await nobody.title(100, { yardId: undefined });
+    await assert.rejects(() => nobody.entryService.payTitle(who, theirs, pay), { statusCode: 404, reason: "yard_not_found" });
+  });
+
+  it("T-J4-33 lista e detalhe do título trazem o pátio", async () => {
+    const w = world();
+    const [withYard, old] = [(await w.titles.findById(TENANT, await w.title()))!, (await w.titles.findById(TENANT, await w.title(10, { yardId: undefined })))!];
+    assert.deepEqual([withYard, old].map((row) => toFinancialTitleDto(row).yardId), [YARD_1, null]);
+    const list = toFinancialTitleListDto({ items: [withYard, old], total: 2, limit: 20, offset: 0 });
+    assert.deepEqual(list.items.map((row) => row.yardId), [YARD_1, null]);
   });
 
   it("T-J4-09 saldo e extrato: consolidado só para quem vê todos os pátios da conta", async () => {

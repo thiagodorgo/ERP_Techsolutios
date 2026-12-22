@@ -8,6 +8,7 @@ import test from "node:test";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // B-SAN3-12b — F18 do plano (CE-4 do `PLANO_SAN3.md:327`) contra o PostgreSQL REAL, pela HTTP REAL, com JWT real e as
 // permissões DO BANCO (`CORE_SAAS_PERSISTENCE=prisma`): a cadeia que a tela do Financeiro percorre, na ordem —
@@ -130,6 +131,7 @@ if (!connectionString) {
       for (const papel of PAPEIS) {
         const user = await client.user.create({ data: { tenant_id: tenant.id, name: `CE-4 ${papel}`, email: `san3-12-ce4-${papel}-${suffix}@example.com` } });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIdPorPapel.get(papel)! } });
+        await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
         tokenPor.set(papel, await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [papel] }));
       }
 
@@ -239,6 +241,7 @@ if (!connectionString) {
           await client.rolePermission.deleteMany({ where: { role_id: { in: createdRoleIds } } });
           await client.role.deleteMany({ where: { id: { in: createdRoleIds } } });
         }
+        await limparMontagem(client, tenantId);
         await client.user.deleteMany({ where: { tenant_id: tenantId } });
         await client.tenant.deleteMany({ where: { id: tenantId } });
       }

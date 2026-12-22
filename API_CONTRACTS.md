@@ -1248,9 +1248,10 @@ o acervo e para portas internas fora das duas telas.
 
 - **Pátio do lançamento.** Todo lançamento novo (`POST /financial-entries`, `/financial-titles/:id/pay` e o lote) carimba UM
   pátio em `yard_id`. Sem `yard_id` no pedido vale o pátio do título e, na falta dele, o único pátio da conta; conta de
-  vários pátios → `400 yard_id_required`. Pátio fora do alcance do usuário, de outra organização ou inexistente →
+  vários pátios → `400 yard_id_required`. Conta que não serve a pátio nenhum segue sem pátio e sem caixa para quem vê a
+  organização inteira; para os demais, `400 yard_id_required`. Título sem pátio se paga com a conta do pátio do usuário. Pátio fora do alcance do usuário, de outra organização ou inexistente →
   `404 yard_not_found`, sempre igual. Pátio visível a que a conta não serve → `422 account_not_linked_to_yard`.
-  `POST /financial-titles` e `POST /cheques` aceitam `yard_id` opcional, com a mesma conferência; o cheque vinculado herda o
+  `POST /financial-titles` e `POST /cheques` aceitam `yard_id` opcional, com a mesma conferência, e a lista e o detalhe do título trazem `yardId`; o cheque vinculado herda o
   pátio do título, e o dinheiro da compensação e da devolução herda o do cheque.
 - **Quem vê o quê.** Lista, detalhe, agregado, edição, exclusão, conciliação e estorno de lançamento só alcançam os pátios
   do usuário; fora deles, o mesmo 404 do inexistente. Lançamento antigo sem pátio só aparece a quem vê a organização
@@ -1270,9 +1271,10 @@ o acervo e para portas internas fora das duas telas.
     period_closed`, `account_inactive`, `currency_mismatch`, `title_cancelled`, `title_already_paid`, `title_has_pending_cheque`,
     mais `422 direction_mismatch` (título do outro lado) e `duplicate_title`.
   - Prazo estourado → `503 settlement_batch_timeout`: nada foi gravado, e a nova tentativa usa a mesma chave.
-- **Caixa do dia.** Dinheiro físico (`payment_method: "cash"`), venha da baixa, do avulso, do estorno, da quitação do pátio ou do
-  lote, exige caixa aberto do pátio e da conta: `422 cash_session_required`. Pix, cartão, transferência, boleto e cheque não
-  exigem. O estorno entra no caixa aberto agora, não no do lançamento original. Um caixa aberto por pátio e conta (`409
+- **Caixa do dia.** RECEBER em dinheiro físico (`payment_method: "cash"`) com pátio — baixa a receber, entrada avulsa, quitação do
+  pátio ou lote a receber — exige caixa aberto do pátio e da conta: `422 cash_session_required`. Saída (despesa, conta a pagar) e
+  estorno não exigem; com caixa aberto entram nele, e sem ele gravam sem caixa. Pix, cartão, transferência, boleto e cheque não
+  passam pelo caixa. O estorno entra no caixa aberto agora, não no do lançamento original. Um caixa aberto por pátio e conta (`409
   cash_session_already_open`). Fechar: esperado = abertura + entradas − saídas; contado diferente sem `difference_justification` →
   `422 cash_session_difference_justification_required`. O fechamento não cria lançamento. Caixa de outro pátio, fechado ou
   inexistente → `404 cash_session_not_found`.

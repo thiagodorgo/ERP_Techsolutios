@@ -1093,13 +1093,15 @@ export class FinancialEntryService {
     const access = this.extras.yardAccess;
     if (access === undefined) return undefined;
     const title = await (await this.resolveTitleService()).get(this.toTitleActor(actor), titleId);
-    if (!canAccessRequiredYard(await access.resolveScope(actor), title.yardId)) throw titleNotFoundError();
+    // Título sem pátio (todos os anteriores ao B-J4) não se recorta aqui: quem decide é o pátio da conta, em resolveEntryYard.
+    if (title.yardId !== undefined && !canAccessRequiredYard(await access.resolveScope(actor), title.yardId)) throw titleNotFoundError(); // patio do titulo
     if (requestedYardId !== undefined && title.yardId !== undefined && requestedYardId !== title.yardId) throw titleNotFoundError();
     return title.yardId;
   }
 
   // Todo lançamento novo carimba UM pátio: o pedido (ou o do título) ou, na falta dele, o único pátio da conta. Conta de
-  // vários pátios nunca decide sozinha.
+  // vários pátios nunca decide sozinha. Conta que não serve a pátio nenhum não tem o que carimbar: segue como sempre foi,
+  // só para quem vê a organização inteira (os demais não veriam o próprio lançamento).
   private async resolveEntryYard(
     actor: FinancialEntryActorContext,
     accountId: string,
@@ -1109,7 +1111,10 @@ export class FinancialEntryService {
     if (access === undefined) return requestedYardId;
     const linked = await access.linkedYardIds(actor.tenantId, accountId);
     const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
-    if (yardId === undefined) throw yardRequiredError();
+    if (yardId === undefined) {
+      if (linked.length === 0 && (await access.resolveScope(actor)).organizationWide) return undefined; // conta sem patio
+      throw yardRequiredError();
+    }
     await access.assertUsable(actor, yardId);
     if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
     return yardId;

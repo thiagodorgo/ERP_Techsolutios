@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { abrirCaixa, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const MS_PER_DAY = 86_400_000;
@@ -320,6 +321,7 @@ if (!connectionString) {
       }
       await tx.$executeRaw`UPDATE yards SET financial_account_id = ${account.id}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
     });
+    await abrirCaixa(client, tenantId, account.id); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     return charge.settle(actor(tenantId, userId), processId, {
       account_id: account.id,
       payment_method: "cash",
@@ -335,6 +337,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM impound_manual_settlement_lines WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_manual_settlements WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM financial_entries WHERE tenant_id = '${tenantId}'::uuid`);
+      await limparMontagem(tx, tenantId);
       await tx.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM financial_accounts WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);

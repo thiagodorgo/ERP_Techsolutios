@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import type { SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-DB-FUSO-UTC — F6 · a fábrica e a trava contra um banco/um papel em `America/Sao_Paulo`.
@@ -277,6 +278,7 @@ if (!connectionString) {
           data: { tenant_id: tenant.id, name: "Fin", email: `${mark}@example.com` },
         }),
       );
+      await concederOrganizacao(h.admin, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
       const account = await withTenantRls(h.admin, tenant.id, (tx) =>
         tx.financialAccount.create({
           data: {
@@ -322,6 +324,7 @@ if (!connectionString) {
       );
     } finally {
       await h.admin.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenant.id);
+      await limparMontagem(h.admin, tenant.id);
       await h.admin.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenant.id);
       await h.admin.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenant.id);
       await h.admin.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenant.id);

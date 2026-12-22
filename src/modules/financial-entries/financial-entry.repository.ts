@@ -122,6 +122,11 @@ export function accountNotLinkedToYardError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_not_linked_to_yard", "The financial account is not linked to the yard.");
 }
 
+/** D-DONO-2212-CINCO, item 3: receber em dinheiro exige caixa; a saída e o estorno entram no caixa se houver um aberto. */
+export function requiresOpenCashSession(direction: string, reversalOf?: string): boolean {
+  return direction === "in" && reversalOf === undefined; // receber no balcao
+}
+
 export function cashSessionRequiredError(): FinancialEntryError {
   return new FinancialEntryError(
     422,

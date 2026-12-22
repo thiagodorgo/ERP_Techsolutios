@@ -15,6 +15,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome unico desta suite (um processo por arquivo no `node --test`) - escopo da barreira (B-5).
@@ -458,6 +459,7 @@ async function seedTenant(h: Harness, tag: string) {
       data: { tenant_id: tenant.id, name: "Financeiro write-race", email: `write-race-${marca}@example.com` },
     }),
   );
+  await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
 
   // Permissão VEM DA TABELA (middleware persistente): papel de gestão com financial_entries:create.
   const papel = await client.role.create({
@@ -599,6 +601,7 @@ async function teardown(h: Harness): Promise<void> {
     }
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      await limparMontagem(client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
       await client.$transaction([

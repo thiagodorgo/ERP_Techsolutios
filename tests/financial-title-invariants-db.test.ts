@@ -16,6 +16,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome unico desta suite (um processo por arquivo no `node --test`) - escopo da barreira (B-5).
@@ -363,6 +364,7 @@ async function seedTenant(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `F6 ${mark}`, slug: `f6-${mark}`, modules: [...TODOS_OS_MODULOS] } }); // B-SAN3-18: o gate de módulo exige as áreas que o teste usa
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro F6", email: `f6-${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }));
   const now = new Date();
   const period = h.deriveCompetencia(now);
@@ -451,6 +453,7 @@ async function teardown(h: Harness) {
     for (const server of h.servers) await new Promise<void>((resolve) => server.close(() => resolve()));
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
       await h.client.$transaction([
