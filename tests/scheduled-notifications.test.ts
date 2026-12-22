@@ -9,6 +9,10 @@ import type { ScheduledNotificationService } from "../src/modules/notifications/
 import type {
   InMemoryScheduledNotificationRepository,
 } from "../src/modules/notifications/scheduled-notification.repository.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+// O aviso que nasce da manutenção só aparece a quem tem a tela da Frota liberada: aqui, todo ator já a tem.
+grantFleetScreensForRouteTests();
 
 // Ω4C PR-04 — motor de notificações agendáveis. CRUD da definição (201), disparo INLINE imediato (worker OFF),
 // idempotência do disparo (RN-NOTIF-01), visibilidade private/public/custom (RN-NOTIF-02), fuso de negócio
