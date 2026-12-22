@@ -1153,7 +1153,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos oito da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos nove da leitura", async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1163,7 +1163,7 @@ if (!connectionString) {
     const moments: Array<Record<string, unknown>> = [];
     const snap = async () => {
       const data = (await http(ctx, "GET", "")).data;
-      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), campos: Object.keys(data).sort() });
+      moments.push({ pendente: data.resalePending, seqInteiro: Number.isInteger(data.custodySeq), aviso: data.closeBlockedReason, campos: Object.keys(data).sort() });
     };
     await snap();
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -1173,7 +1173,10 @@ if (!connectionString) {
     await snap();
     const venda3 = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("7000.00", 3)));
     await snap();
+    // O nono campo (B-GRV-LEILAO-SEGREGACAO) avisa quem registrou o arremate de que outra pessoa confirma o pagamento.
+    // O valor é conferido exato em cada momento: só o código fixo ou nulo, nunca nome nem identificador de quem registrou.
     const campos = [
+      "closeBlockedReason",
       "custodySeq",
       "financialInstitutionId",
       "financialInstitutionName",
@@ -1183,7 +1186,9 @@ if (!connectionString) {
       "strikeCount",
       "strikesRemaining",
     ];
-    check({ venda3, moments }, { venda3: "aceito", moments: [false, true, false, false].map((pendente) => ({ pendente, seqInteiro: true, campos })) });
+    check({ venda3, moments }, { venda3: "aceito", moments: ([
+      [false, "self_confirmation_forbidden"], [true, null], [false, null], [false, "self_confirmation_forbidden"],
+    ] as const).map(([pendente, aviso]) => ({ pendente, seqInteiro: true, aviso, campos })) });
   });
 
   test("RV15 · relote da rodada 3 com s0 e depois resgate com a mesma leitura s0: relote 200; resgate 409 auction_reading_stale; segue LOTTED com o edital 3 em lote; nenhum STATUS_CHANGE de resgate", async () => {
