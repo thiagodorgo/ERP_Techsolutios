@@ -13,6 +13,10 @@ import '../domain/work_order_models.dart';
 /// confirmar, chama [WorkOrderRepository.assignRegistry] — que salva local
 /// (otimista, syncStatus pending) e enfileira `work_order.assign`.
 ///
+/// O envio leva SÓ o campo que a pessoa mudou. O servidor trata campo ausente
+/// como "não mexer"; reenviar o valor de quando a tela abriu desfaria uma troca
+/// feita lá nesse meio-tempo.
+///
 /// Se a OS não tem operador atribuído, os seletores ficam desabilitados com uma
 /// orientação. Tudo funciona offline: a ação vai para a fila e sincroniza depois.
 class RegistryAssignmentSection extends ConsumerStatefulWidget {
@@ -35,17 +39,44 @@ class _RegistryAssignmentSectionState
   String? _vehicleId;
   String? _teamId;
 
-  /// Equipe da OS ao abrir a tela — sem acesso às viaturas, o Salvar só acende
-  /// com equipe escolhida E mudada (evita reenviar o que já está no servidor).
-  String? _initialTeamId;
+  /// O que a OS tem hoje neste aparelho: a escolha só conta como mudança quando
+  /// é diferente daqui.
+  String? _currentVehicleId;
+  String? _currentTeamId;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _vehicleId = _emptyToNull(widget.workOrder.vehicleId);
-    _teamId = _emptyToNull(widget.workOrder.teamId);
-    _initialTeamId = _teamId;
+    _startFrom(widget.workOrder);
+  }
+
+  @override
+  void didUpdateWidget(RegistryAssignmentSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.workOrder;
+    final now = widget.workOrder;
+    if (before.localId != now.localId || before.tenantId != now.tenantId) {
+      _startFrom(now);
+      return;
+    }
+    // A mesma OS veio atualizada: o campo em que ninguém mexeu acompanha o valor
+    // novo; o que a pessoa já escolheu fica.
+    final vehicleId = _emptyToNull(now.vehicleId);
+    if (vehicleId != _emptyToNull(before.vehicleId)) {
+      if (_vehicleId == _currentVehicleId) _vehicleId = vehicleId;
+      _currentVehicleId = vehicleId;
+    }
+    final teamId = _emptyToNull(now.teamId);
+    if (teamId != _emptyToNull(before.teamId)) {
+      if (_teamId == _currentTeamId) _teamId = teamId;
+      _currentTeamId = teamId;
+    }
+  }
+
+  void _startFrom(WorkOrder workOrder) {
+    _vehicleId = _currentVehicleId = _emptyToNull(workOrder.vehicleId);
+    _teamId = _currentTeamId = _emptyToNull(workOrder.teamId);
   }
 
   bool get _hasOperator {
@@ -74,29 +105,42 @@ class _RegistryAssignmentSectionState
     return null;
   }
 
+  /// Viatura a enviar: escolhida na lista e diferente da atual. Lista recusada
+  /// ou que não carregou vem vazia, então o campo dela nunca vai no envio.
+  VehicleOption? _changedVehicle(RegistryOptions options) =>
+      _vehicleId == _currentVehicleId
+      ? null
+      : _vehicleById(options.vehicles, _vehicleId);
+
+  TeamOption? _changedTeam(RegistryOptions options) =>
+      _teamId == _currentTeamId ? null : _teamById(options.teams, _teamId);
+
+  void _retry() => ref.invalidate(registryOptionsControllerProvider);
+
   Future<void> _save(RegistryOptions options) async {
     if (_saving) return;
+    final vehicle = _changedVehicle(options);
+    final team = _changedTeam(options);
+    if (vehicle == null && team == null) return;
+    final localId = widget.workOrder.localId;
     setState(() => _saving = true);
     try {
       final repo = ref.read(workOrderRepositoryProvider);
-      // Sem acesso às viaturas (403): salva SÓ a equipe. `vehicleId: null` faz o
-      // repositório omitir a chave no payload (nunca envia null, que apagaria a
-      // viatura no servidor) e o copyWith local preserva a viatura existente.
-      final vehiclesDenied = options.vehiclesDenied;
-      final vehicle = vehiclesDenied
-          ? null
-          : _vehicleById(options.vehicles, _vehicleId);
-      final team = _teamById(options.teams, _teamId);
+      // Campo nulo: o repositório omite a chave no envio (nunca manda null, que
+      // apagaria o valor no servidor) e preserva o que a OS local já tinha.
       await repo.assignRegistry(
-        widget.workOrder.localId,
-        vehicleId: vehiclesDenied ? null : _vehicleId,
+        localId,
+        vehicleId: vehicle?.id,
         vehiclePlate: vehicle?.plate,
-        teamId: _teamId,
+        teamId: team?.id,
         teamName: team?.name,
       );
-      // Salvo: a equipe enviada passa a ser a inicial (o Salvar apaga de novo).
-      _initialTeamId = _teamId;
       if (!mounted) return;
+      // Salvo: o que foi enviado passa a ser o atual (o Salvar apaga de novo).
+      if (widget.workOrder.localId == localId) {
+        if (vehicle != null) _currentVehicleId = vehicle.id;
+        if (team != null) _currentTeamId = team.id;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Atribuição atualizada. Aguardando sincronização.'),
@@ -157,16 +201,32 @@ class _RegistryAssignmentSectionState
         padding: EdgeInsets.symmetric(vertical: 12),
         child: Center(child: CircularProgressIndicator.adaptive()),
       ),
-      error: (_, _) => _buildForm(context, RegistryOptions.empty),
-      data: (options) => _buildForm(context, options),
+      error: (_, _) => _buildForm(
+        context,
+        const RegistryOptions(
+          vehicles: [],
+          teams: [],
+          vehiclesFailed: true,
+          teamsFailed: true,
+        ),
+        reloading: optionsAsync.isLoading,
+      ),
+      data: (options) =>
+          _buildForm(context, options, reloading: optionsAsync.isLoading),
     );
   }
 
-  Widget _buildForm(BuildContext context, RegistryOptions options) {
+  Widget _buildForm(
+    BuildContext context,
+    RegistryOptions options, {
+    required bool reloading,
+  }) {
     final hasCatalog =
         options.vehicles.isNotEmpty ||
         options.teams.isNotEmpty ||
-        options.vehiclesDenied;
+        options.vehiclesDenied ||
+        options.vehiclesFailed ||
+        options.teamsFailed;
 
     // Garante que valores selecionados fora do catálogo atual não quebrem o
     // Dropdown (valor precisa existir entre os itens).
@@ -191,14 +251,9 @@ class _RegistryAssignmentSectionState
       );
     }
 
-    // Sem acesso às viaturas: só a equipe importa — Salvar acende apenas com
-    // equipe escolhida E diferente da inicial (GRAVE rev2-1107: a OS com
-    // viatura antiga não pode acender o Salvar sozinha).
     final canSave =
         !_saving &&
-        (options.vehiclesDenied
-            ? (_teamId != null && _teamId != _initialTeamId)
-            : (_vehicleId != null || _teamId != null));
+        (_changedVehicle(options) != null || _changedTeam(options) != null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -209,6 +264,13 @@ class _RegistryAssignmentSectionState
             'Peça ao administrador da organização.',
             key: const Key('registry-assignment-vehicles-denied'),
             style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+          )
+        else if (options.vehiclesFailed)
+          _ListLoadFailure(
+            key: const Key('registry-assignment-vehicles-failed'),
+            retryKey: const Key('registry-assignment-vehicles-retry'),
+            message: 'A lista de viaturas não carregou.',
+            onRetry: reloading ? null : _retry,
           )
         else
           DropdownButtonFormField<String>(
@@ -230,24 +292,32 @@ class _RegistryAssignmentSectionState
                 : (value) => setState(() => _vehicleId = value),
           ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: const Key('registry-assignment-team'),
-          initialValue: teamValue,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'Equipe',
-            prefixIcon: Icon(Icons.groups_outlined),
-            border: OutlineInputBorder(),
+        if (options.teamsFailed)
+          _ListLoadFailure(
+            key: const Key('registry-assignment-teams-failed'),
+            retryKey: const Key('registry-assignment-teams-retry'),
+            message: 'A lista de equipes não carregou.',
+            onRetry: reloading ? null : _retry,
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const Key('registry-assignment-team'),
+            initialValue: teamValue,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Equipe',
+              prefixIcon: Icon(Icons.groups_outlined),
+              border: OutlineInputBorder(),
+            ),
+            hint: const Text('Selecione a equipe'),
+            items: [
+              for (final t in options.teams)
+                DropdownMenuItem<String>(value: t.id, child: Text(t.label)),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _teamId = value),
           ),
-          hint: const Text('Selecione a equipe'),
-          items: [
-            for (final t in options.teams)
-              DropdownMenuItem<String>(value: t.id, child: Text(t.label)),
-          ],
-          onChanged: _saving
-              ? null
-              : (value) => setState(() => _teamId = value),
-        ),
         const SizedBox(height: 14),
         SizedBox(
           width: double.infinity,
@@ -287,6 +357,46 @@ class _RegistryAssignmentSectionState
             'Equipe atual: $team',
             style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
+      ],
+    );
+  }
+}
+
+/// No lugar do seletor cuja lista não carregou: diz o que houve e deixa tentar
+/// de novo. O valor da OS não muda.
+class _ListLoadFailure extends StatelessWidget {
+  const _ListLoadFailure({
+    required this.message,
+    required this.retryKey,
+    required this.onRetry,
+    super.key,
+  });
+
+  final String message;
+  final Key retryKey;
+
+  /// Nulo enquanto a nova busca está em andamento.
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          message,
+          style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+        ),
+        TextButton.icon(
+          key: retryKey,
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: Text(onRetry == null ? 'Carregando…' : 'Tentar de novo'),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+        ),
       ],
     );
   }

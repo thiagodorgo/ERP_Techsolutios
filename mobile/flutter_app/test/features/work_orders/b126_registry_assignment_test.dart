@@ -366,7 +366,7 @@ void main() {
       t,
     ) async {
       final queue = InMemorySyncQueueRepository();
-      // Pré-seleciona viatura+equipe (valores iniciais dos dropdowns).
+      // A OS já tem viatura e equipe; só o que a pessoa troca vai no envio.
       final wo = _makeWo(vehicleId: 'veh-1', teamId: 'team-1');
       final store = InMemoryWorkOrderLocalStore([wo]);
       final repo = _repo(wo, queue, store);
@@ -377,6 +377,16 @@ void main() {
 
       final saveBtn = find.byKey(const Key('registry-assignment-save'));
       expect(saveBtn, findsOneWidget);
+      expect(t.widget<FilledButton>(saveBtn).onPressed, isNull);
+
+      await t.tap(find.byKey(const Key('registry-assignment-vehicle')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('DEF-5678 · Sprinter').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('registry-assignment-team')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Equipe Bravo').last);
+      await t.pumpAndSettle();
 
       await t.tap(saveBtn);
       await t.pumpAndSettle();
@@ -384,8 +394,8 @@ void main() {
       final actions = await queue.pendingForTenant(_tenant);
       expect(actions, hasLength(1));
       expect(actions.single.type, WorkOrderSyncActionTypes.assign);
-      expect(actions.single.payload['vehicle_id'], 'veh-1');
-      expect(actions.single.payload['team_id'], 'team-1');
+      expect(actions.single.payload['vehicle_id'], 'veh-2');
+      expect(actions.single.payload['team_id'], 'team-2');
       expect(actions.single.payload['operator_id'], _operatorId);
     });
 

@@ -99,24 +99,30 @@ final registryOptionsControllerProvider = FutureProvider<RegistryOptions>((
 
   var vehicles = const <VehicleOption>[];
   var vehiclesDenied = false;
+  var vehiclesFailed = false;
   try {
     vehicles = await api.fetchVehicles();
   } on ApiForbiddenError {
     vehiclesDenied = true;
   } on ApiError {
-    // Falha conhecida só esvazia esta lista; equipes ainda são carregadas.
+    // Falha conhecida só atinge esta lista; equipes ainda são carregadas.
+    vehiclesFailed = true;
   } catch (e, stack) {
+    vehiclesFailed = true;
     if (kDebugMode) {
       debugPrint('registry vehicles load failed: $e\n$stack');
     }
   }
 
   var teams = const <TeamOption>[];
+  var teamsFailed = false;
   try {
     teams = await api.fetchTeams();
   } on ApiError {
-    // Falha conhecida só esvazia esta lista; viaturas permanecem disponíveis.
+    // Falha conhecida só atinge esta lista; viaturas permanecem disponíveis.
+    teamsFailed = true;
   } catch (e, stack) {
+    teamsFailed = true;
     if (kDebugMode) {
       debugPrint('registry teams load failed: $e\n$stack');
     }
@@ -126,5 +132,7 @@ final registryOptionsControllerProvider = FutureProvider<RegistryOptions>((
     vehicles: vehicles,
     teams: teams,
     vehiclesDenied: vehiclesDenied,
+    vehiclesFailed: vehiclesFailed,
+    teamsFailed: teamsFailed,
   );
 });
