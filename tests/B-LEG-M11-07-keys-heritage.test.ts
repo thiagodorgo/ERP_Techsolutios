@@ -31,6 +31,7 @@ const blocked = (): KeySet =>
     ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
+    ...AUCTION_PICKUP_REVOKE_INDIVIDUAL,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -55,6 +56,10 @@ const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 // B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de DEFAULT_ADMIN_PERMISSIONS: super_admin/platform_admin derivam
 // SEM a chave; tenant_admin a recebe nominalmente (B-PERM-LEILAO-ENVIO-ADMIN).
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
+
+// B-LEG-M06-05a (decisoes-dono.md:1129 e :1140) — `auction:pickup_authorization_revoke` é chave INDIVIDUAL: nenhum dos
+// três administradores a recebe por papel; só concessão individual vigente.
+const AUCTION_PICKUP_REVOKE_INDIVIDUAL: readonly string[] = ["auction:pickup_authorization_revoke"];
 
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
 // no efetivo final e fora de DEFAULT_ADMIN_PERMISSIONS); entra nominalmente SÓ em tenant_admin.
@@ -105,6 +110,7 @@ const expectedTenantAdmin = withoutFleetScreens(
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
       !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
+      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
   ),
 );
