@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 169
+  "n": 173
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 81
+  "n": 83
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -476,6 +476,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-accounts/:financialAccountId/statement": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-cash-sessions/current": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2211,6 +2215,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-cash-sessions/open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-categories": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2232,6 +2244,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-periods/:period/reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-title-settlement-batches": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3169,7 +3185,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 88
+  "n": 90
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
