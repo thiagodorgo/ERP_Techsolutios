@@ -118,6 +118,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "yards": ["patios"],
   "yard-areas": ["patios"],
   "yard-spots": ["patios"],
+  "yard-cash-sessions": ["patios"],
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],

@@ -19,3 +19,23 @@ export type FinancialCashSession = {
   readonly closedAt?: Date;
 };
 
+/** B-FECHA-BALCAO-CAIXA C1a — linha de leitura do quadro do balcão (um pátio por linha). */
+export type CounterBoardRow = {
+  readonly yardId: string;
+  readonly yardName: string;
+  readonly accountName: string | null;
+  readonly accountIsActive: boolean | null;
+  readonly openSessionId: string | null;
+  readonly openSessionOpenedAt: Date | null;
+  readonly openSessionOpenedBy: string | null;
+};
+
+/** B-FECHA-BALCAO-CAIXA C1a — linha de recibo do detalhe do caixa do balcão. */
+export type CounterReceiptRow = {
+  readonly id: string;
+  readonly amountCents: bigint;
+  readonly occurredAt: Date;
+  readonly createdBy: string;
+  readonly origin: "settlement" | "other";
+};
+
