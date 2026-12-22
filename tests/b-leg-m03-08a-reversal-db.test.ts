@@ -268,7 +268,9 @@ if (!connectionString) {
   }
 
   /** Segura o lançamento em modo compartilhado: pátio e Financeiro param no FOR UPDATE dele, na ordem em que chegam. */
-  async function holdEntry(entryId: string): Promise<() => Promise<void>> {
+  const holdEntry = (entryId: string) => holdRow("financial_entries", entryId);
+
+  async function holdRow(table: "financial_entries" | "impound_releases", id: string): Promise<() => Promise<void>> {
     let free!: () => void;
     let ready!: () => void;
     const freed = new Promise<void>((resolve) => { free = resolve; });
@@ -276,7 +278,7 @@ if (!connectionString) {
     const tx = captureSettled(
       admin.$transaction(
         async (inner: any) => {
-          await inner.$queryRawUnsafe(`SELECT id FROM financial_entries WHERE id = $1::uuid FOR SHARE`, entryId);
+          await inner.$queryRawUnsafe(`SELECT id FROM ${table} WHERE id = $1::uuid FOR SHARE`, id);
           ready();
           await freed;
         },
@@ -301,10 +303,10 @@ if (!connectionString) {
     }
   }
 
-  async function untilBlocked(count: number, label: string): Promise<void> {
-    await waitForOwnBlockedStatement(admin, { applicationName, fragment: "impound_processes", label });
+  async function untilBlocked(count: number, label: string, fragment = "impound_processes"): Promise<void> {
+    await waitForOwnBlockedStatement(admin, { applicationName, fragment, label });
     const deadline = Date.now() + 15_000;
-    while ((await countBlockedStatements(admin, { applicationName, fragment: "impound_processes" })) < count) {
+    while ((await countBlockedStatements(admin, { applicationName, fragment })) < count) {
       assert.ok(Date.now() < deadline, `${label}: ${count} atos parados na trava do processo`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -512,24 +514,26 @@ if (!connectionString) {
       ))[0]!;
 
     const a = await readyToLeave(w);
-    const gateA = await holdProcess(w, a.processId);
+    // A saída já tem a trava do processo e para na linha da liberação; o estorno chega depois e espera o processo.
+    const freeA = await holdRow("impound_releases", await one(`SELECT id FROM impound_releases WHERE process_id = $1::uuid`, a.processId));
     const leavingA = captureSettled(release.consume(releaseActor(w), a.processId));
-    await untilBlocked(1, "saída parada primeiro");
+    await untilBlocked(1, "saída parada na liberação", "impound_releases");
     const undoingA = undo(w.org, a.processId, a.act.id);
-    await untilBlocked(2, "saída × estorno");
-    await gateA.release();
+    await untilBlocked(1, "estorno espera a saída");
+    await freeA();
     const leftA = await leavingA;
     assert.equal(leftA.status, "fulfilled", `quitado, o veículo sai: ${String((leftA as { reason?: unknown }).reason)}`);
     assert.equal(said(await undoingA), "409 reversal_not_allowed");
     assert.deepEqual(await end(a.processId), { status: "RELEASED", open: 0 });
 
     const b = await readyToLeave(w);
-    const gateB = await holdProcess(w, b.processId);
+    // O estorno já tem a trava do processo e para no lançamento; a saída chega depois e espera o processo.
+    const freeB = await holdEntry(b.act.entryId);
     const undoingB = undo(w.org, b.processId, b.act.id);
-    await untilBlocked(1, "estorno parado primeiro");
+    await untilBlocked(1, "estorno parado no lançamento", "financial_entries");
     const leavingB = captureSettled(release.consume(releaseActor(w), b.processId));
-    await untilBlocked(2, "estorno × saída");
-    await gateB.release();
+    await untilBlocked(1, "saída espera o estorno");
+    await freeB();
     assert.equal((await undoingB).status, 201);
     assert.match(String((expectRejected(await leavingB, "a saída") as any).reason), /^release_(debts_unsettled|requirement_unmet)$/);
     assert.deepEqual(await end(b.processId), { status: "RELEASE_IN_PROGRESS", open: 1 });
