@@ -980,7 +980,7 @@ if (!connectionString) {
     assert.deepEqual(await vinculos(h, [home.tenantId, peer.tenantId]), beforeVinculos, "TA-05: vinculos e eventos");
   });
 
-  test("TA-06 senha contorno par plantado: finance + concessao cria em X o par do tenant_admin de Y e pede o reset -> 403, a senha de Y nao muda e nenhuma sessao de Y cai", async () => {
+  test("TA-06 senha contorno par plantado: finance + concessao nao da acesso (403, nada gravado); gestor de unidade cria em X o par do tenant_admin de Y e pede o reset -> 403, a senha de Y nao muda e nenhuma sessao de Y cai", async () => {
     const h = await harness();
     const suffix = `ta06-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const emailVitima = `vitima-${suffix}@example.test`;
@@ -1016,7 +1016,30 @@ if (!connectionString) {
 
     await armarPar(h, y);
 
-    const actor = await actorOf(h, x, "finance", ["users.manage"]);
+    // B2-SOMA (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO): `finance` com concessão nem chega a plantar o par.
+    const semPosicao = await actorOf(h, x, "finance", ["users.manage"]);
+    const fotoDosPatios = () =>
+      Promise.all(
+        [x.tenantId, y.tenantId].map(async (tenantId) => ({
+          usuarios: await h.admin.user.findMany({ where: { tenant_id: tenantId }, select: { id: true, updated_at: true }, orderBy: { id: "asc" } }),
+          papeis: await h.admin.userRoleAssignment.findMany({ where: { tenant_id: tenantId }, select: { id: true }, orderBy: { id: "asc" } }),
+          credenciais: await h.admin.localAuthCredential.count({ where: { tenant_id: tenantId } }),
+          vinculos: await h.admin.authIdentityLink.count({ where: { tenant_id: tenantId } }),
+          criacoes: await h.admin.userCreationLog.count({ where: { tenant_id: tenantId } }),
+          auditorias: await h.admin.auditLog.count({ where: { tenant_id: tenantId, action: { startsWith: "user." } } }),
+        })),
+      );
+    const antesDaRecusa = await fotoDosPatios();
+    const recusada = await call(h, GRANT_PATH, {
+      headers: semPosicao.headers,
+      body: { name: "Par recusado", email: emailVitima },
+    });
+
+    assert.equal(recusada.status, 403, `TA-06: finance com concessao nao da acesso: ${recusada.status}: ${recusada.text}`);
+    assert.equal(recusada.body.error?.reason, "role_not_assignable", "TA-06: motivo da recusa do dar acesso");
+    assert.deepEqual(await fotoDosPatios(), antesDaRecusa, "TA-06: recusa do dar acesso nao grava nada em X nem em Y");
+
+    const actor = await actorOf(h, x, "legacy_unit_manager", ["users.manage"]);
 
     // O contorno A-953-02: pela rota do "dar acesso" o atacante planta em X o par da MESMA identidade
     // do administrador de Y. A montagem é a do teste C3 da sonda `j806-cl-953-sonda-db.test.ts`, que o
