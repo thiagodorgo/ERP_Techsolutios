@@ -1516,12 +1516,14 @@ if (!connectionString) {
   test("TA-14 senha com perfil legado somado: o gestor de unidade alcanca quem esta abaixo; os demais, 403 e alvo intacto", async () => {
     const h = await harness();
 
-    for (const [tag, papeis] of [
-      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"]],
-      ["ta14b", ["operator", "legacy_complement_manage_users"]],
+    // `peloPerfil` grava `users.manage` em TODO perfil de quem age, naquele pátio: o alvo usa outro perfil, senão ele
+    // também passaria a cuidar de acessos e valeria como administrador.
+    for (const [tag, papeis, papelAlvo] of [
+      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"], "legacy_yard_supervisor"],
+      ["ta14b", ["operator", "legacy_complement_manage_users"], "legacy_yard_operator"],
     ] as const) {
       const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoTA14!", { roleKey: "viewer" });
-      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+      const alvo = await alvoArmado(h, org, [papelAlvo]);
       const actor = await atorComPapeis(h, org, papeis, { peloPerfil: ["users.manage"] });
       const before = await snapshot(h, org.tenantId, alvo.userId);
 
