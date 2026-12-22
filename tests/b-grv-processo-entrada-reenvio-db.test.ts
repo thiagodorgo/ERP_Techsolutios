@@ -93,7 +93,8 @@ if (!connectionString) {
     let roleId = (await admin.role.findFirst({ where: { tenant_id: roleKey.startsWith("legacy_") ? null : tenant_id, key: roleKey } }))?.id;
     if (!roleId) {
       roleId = (await admin.role.create({ data: { tenant_id, key: roleKey, name: roleKey, scope: "tenant" } })).id;
-      await grantCatalog(roleId, roleKey);
+      // Papel da organização do teste: só chaves de operação. As de tela entrariam na conta global de outra suíte (T-P4-a).
+      await grantCatalog(roleId, roleKey, (key) => !key.startsWith("screen:"));
     }
     await admin.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: roleId } });
     for (const scope of scopes) {
@@ -105,9 +106,9 @@ if (!connectionString) {
     }
     return { tenantId: tenant_id, userId: user.id, role: roleKey };
   }
-  async function grantCatalog(role_id: string, roleKey: string): Promise<void> {
+  async function grantCatalog(role_id: string, roleKey: string, wanted: (key: string) => boolean = () => true): Promise<void> {
     const ids: string[] = [];
-    for (const key of catalog[roleKey]!) ids.push((await ensurePermission(admin as never, key)).id);
+    for (const key of catalog[roleKey]!.filter(wanted)) ids.push((await ensurePermission(admin as never, key)).id);
     await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id, permission_id })), skipDuplicates: true });
   }
 
@@ -293,7 +294,7 @@ if (!connectionString) {
     assert.equal(first.status, 201, first.text);
     // Um valor válido e diferente do pedido, por campo. O teste sem banco repete a lista com TODOS os campos preenchidos.
     const special: Json = {
-      yard_id: orgA.yards[1], vehicle_unidentified: true, vehicle_year: 2021, vehicle_category: "MOTORCYCLE", removal_called_time: "08:01", removal_arrival_time: "09:01",
+      yard_id: orgA.yards[1], vehicle_unidentified: true, vehicle_renavam: "00123456780", vehicle_year: 2021, vehicle_category: "MOTORCYCLE", removal_called_time: "08:01", removal_arrival_time: "09:01",
       removal_distance_km: "10.6", owner_postal_code: "01001001", owner_state: "RJ", owner_ibge: "3304557", entered_at: new Date().toISOString(),
       charge_items: [{ kind: "REMOVAL", tariff_id: orgA.tariffId, service_catalog_id: orgA.catalogId, quantity: "1" }],
     };

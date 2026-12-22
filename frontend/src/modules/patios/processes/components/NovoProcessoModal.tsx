@@ -626,15 +626,6 @@ export function NovoProcessoModal({
             {serverError}
           </Alert>
         ) : null}
-        {notice ? (
-          <OpenNoticeAlert
-            notice={notice}
-            saving={saving}
-            onOpenProcess={onOpenProcess}
-            onSendAsNew={() => void sendAsNew()}
-            onConfirm={() => void send({ ...payload, confirmOpenProcess: true })}
-          />
-        ) : null}
         <StepList
           label="Novo processo"
           steps={STEP_NAMES.map((name, index) => ({
@@ -651,6 +642,18 @@ export function NovoProcessoModal({
             children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
           }))}
         />
+        {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
+        {notice ? (
+          <div role="alert" style={{ marginTop: "var(--space-16)" }}>
+            <OpenNoticeAlert
+              notice={notice}
+              saving={saving}
+              onOpenProcess={onOpenProcess}
+              onSendAsNew={() => void sendAsNew()}
+              onConfirm={() => void send({ ...payload, confirmOpenProcess: true })}
+            />
+          </div>
+        ) : null}
         <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
       </form>
     </Modal>

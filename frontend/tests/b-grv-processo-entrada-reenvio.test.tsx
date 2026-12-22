@@ -181,7 +181,7 @@ test("T-11c conflito com o processo da própria pessoa: abrir o processo ou, sen
 });
 
 test("T-11d conflito sem detalhes: a frase e Abrir novo, sem prometer processo nenhum", async () => {
-  start([refusal("client_action_conflict"), "queda"]);
+  start([refusal("client_action_conflict"), "queda", created]);
   const modal = await mount();
   await save(modal);
   says(modal, "Este envio já abriu um processo, com outros dados.");
@@ -189,6 +189,8 @@ test("T-11d conflito sem detalhes: a frase e Abrir novo, sem prometer processo n
   await click(modal, "Abrir novo");
   assert.notEqual(keys()[1], keys()[0]);
   assert.equal(storedDraft()!.actionId, keys()[1], "a chave nova está no rascunho: a queda seguinte não duplica");
+  await save(modal);
+  assert.equal(keys()[2], keys()[1], "e a nova tentativa usa a mesma chave nova");
   await modal.unmount();
 });
 
