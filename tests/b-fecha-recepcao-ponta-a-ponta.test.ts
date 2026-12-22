@@ -230,7 +230,13 @@ if (!connectionString) {
           const gravado = exigir(await passo("gravarVistoria", () => ({ ...campo, expected_draft_revision: revisao })), 200);
           revisao = gravado.data.draftRevision;
         }
-        for (const posicao of vista.requiredSets as string[]) exigir(await passo("foto", () => foto(posicao)), 201);
+        // Outro pátio e outra organização tentam a primeira e a última foto em todos os perfis, e todas as posições no
+        // primeiro perfil: a rota é a mesma, e repetir as do meio nos cinco só alongava o teste.
+        const posicoes = vista.requiredSets as string[];
+        for (const [ordem, posicao] of posicoes.entries()) {
+          const comAlheios = indice === 0 || ordem === 0 || ordem === posicoes.length - 1;
+          exigir(comAlheios ? await passo("foto", () => foto(posicao)) : await chamar("foto", quem, id, foto(posicao)), 201);
+        }
 
         exigir(await passo("concluir", () => ({})), 200);
         assert.equal(exigir(await passo("lerVistoria"), 200).complete, true);
