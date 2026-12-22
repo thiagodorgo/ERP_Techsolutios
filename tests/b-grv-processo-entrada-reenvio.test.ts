@@ -131,6 +131,27 @@ test("T-01d o mesmo pedido escrito de outro jeito (espaço, maiúscula, camelCas
   assert.deepEqual([again.status, again.body.data?.id], [200, first.body.data.id], again.text);
 });
 
+test("T-01e reenviar a chave de um processo anulado diz que ele foi anulado e não grava nada; com chave nova, abre outro", async () => {
+  const ctx = await scenario();
+  const body = entry(ctx);
+  const first = await open(ctx, body);
+  const processId = first.body.data.id as string;
+  const actor: ImpoundActorContext = { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["legacy_unit_manager"], permissions: ["impound:read", "impound:void"] };
+  await service().voidProcess(actor, processId, { reason: "Aberto por engano", client_action_id: randomUUID() });
+  const before = await recorded(ctx);
+  for (const again of [body, { ...body, vehicle_color: "Outra" }]) {
+    const reply = await open(ctx, again);
+    assert.deepEqual([reply.status, reply.body.error?.reason, reply.body.error?.details], [409, "open_process_voided", undefined], reply.text);
+    assert.equal(reply.body.error.message, "O processo aberto por este envio foi anulado. Para registrar a entrada, abra outro processo.");
+  }
+  const byOther = await open(ctx, body, randomUUID());
+  assert.equal(byOther.body.error?.reason, "client_action_conflict", "outra pessoa não fica sabendo da anulação");
+  assert.deepEqual(await recorded(ctx), before, "nada criado nem cobrado");
+  const other = await open(ctx, { ...body, client_action_id: randomUUID(), warn_open_process: true });
+  assert.equal(other.status, 201, other.text);
+  assert.notEqual(other.body.data.id, processId);
+});
+
 test("T-03 mesma chave com outro dado é recusada, campo a campo", async () => {
   const ctx = await scenario();
   const body = entry(ctx);

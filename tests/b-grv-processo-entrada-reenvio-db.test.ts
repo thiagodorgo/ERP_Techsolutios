@@ -215,6 +215,18 @@ if (!connectionString) {
     }
   });
 
+  test("T-01e reenviar a chave de um processo anulado: 409 com o motivo, nada criado nem cobrado; com chave nova, abre outro", { timeout: TIMEOUT }, async () => {
+    const body = keyed(orgA);
+    const first = await open(manager, body);
+    assert.equal(first.status, 201, first.text);
+    await setProcess(first.body.data.id, { status: "CANCELLED", voided_at: new Date() });
+    const replies = [await open(manager, body), ...(await Promise.all([open(manager, body), open(manager, body)]))];
+    assert.deepEqual(replies.map(reason), Array(3).fill([409, "open_process_voided"]), replies.map((reply) => reply.text).join("\n"));
+    assert.deepEqual(await recorded(orgA.id, body.vehicle_plate), ONCE);
+    assert.equal((await open(manager, { ...body, client_action_id: randomUUID(), warn_open_process: true })).status, 201);
+    assert.equal((await recorded(orgA.id, body.vehicle_plate)).processes, 2);
+  });
+
   /** Segura a tarifa numa transação à parte: a abertura para DEPOIS do INSERT do processo e do evento, na leitura da tarifa. */
   async function holdingTariff(run: (holderPid: number, release: () => void) => Promise<void>): Promise<void> {
     let release!: () => void;

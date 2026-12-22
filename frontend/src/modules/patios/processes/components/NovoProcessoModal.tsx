@@ -46,6 +46,7 @@ import type {
 type OpenNotice =
   | { readonly kind: "conflict"; readonly processes: readonly ApiErrorProcess[] }
   | { readonly kind: "same-plate"; readonly processes: readonly ApiErrorProcess[] }
+  | { readonly kind: "voided" }
   | { readonly kind: "uncertain" };
 
 // Entrada manual (R3, impound:create). B-LEG-M12-12b (Tela 4 do lote Cadastros, aprovada pelo dono em 03/12): três
@@ -329,6 +330,8 @@ export function NovoProcessoModal({
     } catch (error) {
       if (error instanceof ApiError && error.reason === "client_action_conflict") {
         setNotice({ kind: "conflict", processes: error.processes ?? [] });
+      } else if (error instanceof ApiError && error.reason === "open_process_voided") {
+        setNotice({ kind: "voided" });
       } else if (error instanceof ApiError && error.reason === "open_process_same_plate") {
         setNotice({ kind: "same-plate", processes: error.processes ?? [] });
       } else if (error instanceof ApiError && error.status !== 401 && error.status < 500) {
@@ -686,6 +689,16 @@ function OpenNoticeAlert({
     return (
       <Alert title="Sem confirmação do servidor" tone="warning">
         Não deu para confirmar se o processo foi aberto. Tente de novo aqui: ele não será aberto duas vezes.
+      </Alert>
+    );
+  }
+  if (notice.kind === "voided") {
+    return (
+      <Alert title="O processo aberto por este envio foi anulado." tone="warning">
+        <span>Para registrar a entrada, abra outro processo com estes dados.</span>
+        <span style={noticeActions}>
+          <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onSendAsNew}>Abrir novo</Button>
+        </span>
       </Alert>
     );
   }

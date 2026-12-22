@@ -499,6 +499,16 @@ function openActionConflictError(processId?: string): ImpoundError {
   );
 }
 
+// O envio abriu um processo que alguém anulou depois: repetir a chave não o traz de volta nem abre outro em silêncio.
+function openProcessVoidedError(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    "open_process_voided",
+    "O processo aberto por este envio foi anulado. Para registrar a entrada, abra outro processo.",
+  );
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -835,13 +845,14 @@ export class ImpoundService {
     }
   }
 
-  // A chave só devolve o processo ao MESMO autor, com o MESMO pedido e com o pátio ainda ao alcance. Fora disso, 409; o
+  // A chave só devolve o processo ao MESMO autor, com o MESMO pedido, com o pátio ainda ao alcance e se ele não foi anulado. Fora disso, 409; o
   // número do processo só vai a quem o abriu e ainda o vê.
   private async findOpenReplay(actor: ImpoundActorContext, scope: EffectiveUserAccessScope, key: ImpoundOpenAction): Promise<ImpoundProcess | undefined> {
     const found = await this.repository.findProcessByOpenAction(actor.tenantId, key.openActionId);
     if (found === undefined) return undefined;
     if (found.createdBy !== actor.userId) throw openActionConflictError();
     if (!canSeeOpenedProcess(scope, found)) throw openActionConflictError();
+    if (found.voidedAt !== undefined) throw openProcessVoidedError();
     if (found.openRequestHash !== key.openRequestHash) throw openActionConflictError(found.id);
     return this.withEntryBranchNames(actor.tenantId, found);
   }

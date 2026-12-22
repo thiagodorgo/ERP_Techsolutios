@@ -194,6 +194,20 @@ test("T-11d conflito sem detalhes: a frase e Abrir novo, sem prometer processo n
   await modal.unmount();
 });
 
+test("T-11j o processo do envio foi anulado: a tela diz isso, nunca que já estava aberto, e abre outro com chave nova", async () => {
+  start([refusal("open_process_voided"), created]);
+  const modal = await mount();
+  await save(modal);
+  says(modal, "O processo aberto por este envio foi anulado.");
+  assert.ok(!text(modal.container).includes("já estava aberto"));
+  assert.equal(button(modal, "Abrir o processo"), undefined);
+  await click(modal, "Abrir novo");
+  assert.match(keys()[1]!, UUID);
+  assert.notEqual(keys()[1], keys()[0]);
+  assert.deepEqual(modal.created, [OPENED]);
+  await modal.unmount();
+});
+
 test("T-11e placa já aberta: abrir o existente, ou abrir outro com a mesma chave e a confirmação", async () => {
   const openedAt = "2026-12-20T13:05:00.000Z";
   start([refusal("open_process_same_plate", { processes: [{ id: OPENED, status: "ACTIVE_CUSTODY", openedAt }, { id: OTHER, status: "RECEPTION", openedAt }] }), created]);
