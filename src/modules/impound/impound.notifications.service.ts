@@ -434,29 +434,53 @@ export class NotificationService {
 
   // Varredura de UM tenant (o sweep chama por tenant). try/catch POR candidato isola o raio de dano — um processo
   // que lance NÃO derruba a varredura dos demais.
+  // B-GRV-VARREDURA-DIARIA-500 — percorre TODAS as páginas (cursor por id). O já marcado continua candidato, então uma
+  // página só deixava o prazo legal do 501º veículo em diante sem marcação. O cursor avança mesmo quando o processo falha.
   async markDueTenantScan(
     tenantId: string,
     now: Date = new Date(),
   ): Promise<TenantNotifyScanResult> {
-    const candidates = await this.repository.listNotificationCandidates(
-      tenantId,
-      CANDIDATE_PAGE,
-    );
     let processed = 0;
     let marked = 0;
     let errors = 0;
-    for (const processId of candidates) {
-      try {
-        const result = await this.markDueProcess(tenantId, processId, now);
-        if (result.examined) processed += 1;
-        marked += result.marked;
-        errors += result.errors;
-      } catch {
-        errors += 1; // isola o candidato que lança; o scan segue
+    let failed = 0;
+    let firstFailure: { processId: string; reason: string } | undefined;
+    let afterId: string | undefined;
+    for (;;) {
+      const page = await this.repository.listNotificationCandidates(
+        tenantId,
+        CANDIDATE_PAGE,
+        afterId,
+      );
+      for (const processId of page) {
+        try {
+          const result = await this.markDueProcess(tenantId, processId, now);
+          if (result.examined) processed += 1;
+          marked += result.marked;
+          errors += result.errors;
+        } catch (error) {
+          errors += 1; // isola o candidato que lança; o scan segue
+          failed += 1;
+          firstFailure ??= { processId, reason: scanErrorReason(error) };
+        }
       }
+      if (page.length < CANDIDATE_PAGE) break;
+      afterId = page[page.length - 1];
+    }
+    if (failed > 0) {
+      logger.warn(
+        { tenantId, failed, processId: firstFailure?.processId, err: firstFailure?.reason },
+        "impound.notify-due: processos sem marcação nesta varredura; serão tentados na próxima",
+      );
     }
     return { processed, marked, errors };
   }
+}
+
+// Motivo SEM PII para o log: o `reason` do erro de domínio ou o nome da classe, nunca a mensagem.
+function scanErrorReason(error: unknown): string {
+  if (error instanceof NotificationError) return error.reason;
+  return error instanceof Error ? error.name : "error";
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts ─────────────────────────────────────────────

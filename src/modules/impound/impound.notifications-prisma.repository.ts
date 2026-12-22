@@ -282,7 +282,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
     };
   }
 
-  async listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
+  async listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
     // Processos com t0 (entered_at), AINDA correndo o rito (frozen_at NULL), NÃO suspensos (status != JUDICIAL_HOLD)
     // e de perfil PÚBLICO (scope=PUBLIC_AGREEMENT — o privado não roda o rito administrativo do art. 328).
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
@@ -292,7 +292,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
         AND ip.status <> 'JUDICIAL_HOLD'
         AND ip.regime_scope = 'PUBLIC_AGREEMENT'
-      ORDER BY ip.entered_at ASC
+        ${afterId ? Prisma.sql`AND ip.id > ${afterId}::uuid` : Prisma.empty}
+      ORDER BY ip.id ASC
       LIMIT ${limit}
     `;
     return rows.map((row) => row.id);
@@ -523,8 +524,8 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadScheduleContext(tenantId, processId));
   }
 
-  listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit));
+  listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit, afterId));
   }
 
   loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {

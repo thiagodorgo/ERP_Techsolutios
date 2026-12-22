@@ -267,10 +267,10 @@ export class PrismaPresentationRepository implements PresentationRepository {
     return (await this.findById(input.tenantId, input.processId, input.presentationId))!;
   }
 
-  async listOverdueCandidates(tenantId: string, now: Date, limit: number): Promise<readonly ImpoundPresentation[]> {
+  async listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]> {
     const rows = await this.client.impoundPresentation.findMany({
-      where: { tenant_id: tenantId, due_at: { lt: now }, presented_at: null, voided_at: null },
-      orderBy: { due_at: "asc" },
+      where: { tenant_id: tenantId, due_at: { lt: now }, presented_at: null, voided_at: null, ...(afterId ? { id: { gt: afterId } } : {}) },
+      orderBy: { id: "asc" },
       take: limit,
     });
     return rows.map(mapPresentation);
@@ -302,7 +302,7 @@ export class RlsPrismaPresentationRepository implements PresentationRepository {
     );
   }
   void(input: VoidPresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).void(input)); }
-  listOverdueCandidates(tenantId: string, now: Date, limit: number) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).listOverdueCandidates(tenantId, now, limit)); }
+  listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).listOverdueCandidates(tenantId, now, limit, afterId)); }
 }
 
 export async function createPrismaPresentationRepository(): Promise<RlsPrismaPresentationRepository> {
