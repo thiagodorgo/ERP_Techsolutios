@@ -1,27 +1,58 @@
-import { Building2, CheckCircle2, List, PauseCircle, Pencil, Plus } from "lucide-react";
+import { Building2, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
-import { formatReboqueDate, getReboqueStatusLabel, getReboqueStatusTone } from "../reboques.adapter";
-import { getReboque } from "../reboques.service";
+import {
+  addDays,
+  authorizationDay,
+  AUTHORIZATION_URL_VALUES,
+  authorizationUrlValue,
+  businessToday,
+  describeReboqueError,
+  formatAuthorizationDay,
+  formatReboqueDate,
+  getAuthorizationLabel,
+  getAuthorizationTone,
+  getReboqueStatusLabel,
+  getReboqueStatusTone,
+  isStaleRenewal,
+} from "../reboques.adapter";
+import { getReboque, renewReboqueAuthorization } from "../reboques.service";
 import { getProviderVehicleKindLabel } from "../reboques.types";
-import type { ReboqueItem, ReboquesFilters } from "../reboques.types";
+import type { ReboqueAuthorizationFilter, ReboqueItem, ReboquesFilters } from "../reboques.types";
 import { ReboqueFormModal } from "../components/ReboqueFormModal";
-import { useReboques } from "../useReboques";
+import { useReboqueAuthorizationBlocks, useReboques } from "../useReboques";
 
 // Filtros estáveis: a busca e a paginação client-side vivem na dense-list; o backend recebe só a
 // janela (`limit`). Espelha o padrão dos Cadastros irmãos (Fornecedores / Credenciais).
 const STABLE_FILTERS: ReboquesFilters = { search: "", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 type SummaryFilter = "all" | "active" | "inactive" | "withoutSupplier";
+
+const AUTHORIZATION_FILTER_LABELS: Record<ReboqueAuthorizationFilter, string> = {
+  valid: "Vigente",
+  expiring: "Vencendo",
+  expired: "Vencida",
+  none: "Sem autorização",
+};
+const SUMMARY_FILTER_LABELS: Record<Exclude<SummaryFilter, "all">, string> = { active: "Ativos", inactive: "Inativos", withoutSupplier: "Sem fornecedor" };
+const CHART_DAYS = 7;
+const AUTHORIZATION_BLOCK_META = {
+  valid: { icon: ShieldCheck, bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)", hint: "autorizado além de 2 dias" },
+  expiring: { icon: Clock, bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)", hint: "vence em até 2 dias" },
+  expired: { icon: CalendarX, bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)", hint: "não pode retirar veículo" },
+  none: { icon: ShieldAlert, bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)", hint: "informe a data para liberar" },
+} as const;
 
 export function ReboquesPage() {
   const { can } = usePermissions();
@@ -31,7 +62,18 @@ export function ReboquesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
 
+  // O filtro de validade mora no endereço (`?autorizacao=sem|vencendo|vencida|vigente`): é o link do aviso e do balcão.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const authorizationFilter: ReboqueAuthorizationFilter | null = AUTHORIZATION_URL_VALUES[searchParams.get("autorizacao") ?? ""] ?? null;
+
   const { items, pagination, loading, error, lastUpdatedAt, refresh } = useReboques(STABLE_FILTERS);
+  const serverFilters = useMemo<ReboquesFilters>(
+    () => ({ search: "", limit: DENSE_LIST_FETCH_LIMIT, isActive: true, ...(authorizationFilter ? { authorization: authorizationFilter } : {}) }),
+    [authorizationFilter],
+  );
+  // Com um bloco de validade selecionado a lista vem JÁ filtrada do servidor (a janela de 100 não esconde ninguém).
+  const filtered = useReboques(serverFilters, { enabled: authorizationFilter !== null });
+  const authorizationBlocks = useReboqueAuthorizationBlocks();
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -39,6 +81,9 @@ export function ReboquesPage() {
   const [editing, setEditing] = useState<ReboqueItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
   const [details, setDetails] = useState<Record<string, ReboqueItem>>({});
+  const [dayFilter, setDayFilter] = useState<string | null>(null);
+  const [renewing, setRenewing] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const counts = useMemo(() => ({
@@ -47,12 +92,61 @@ export function ReboquesPage() {
     inactive: items.filter((item) => !item.isActive).length,
     withoutSupplier: items.filter((item) => !item.supplierId).length,
   }), [items]);
-  const summarizedItems = useMemo(() => items.filter((item) => {
-    if (summaryFilter === "active") return item.isActive;
-    if (summaryFilter === "inactive") return !item.isActive;
-    if (summaryFilter === "withoutSupplier") return !item.supplierId;
-    return true;
-  }), [items, summaryFilter]);
+  const summarizedItems = useMemo(() => {
+    if (authorizationFilter) return filtered.items;
+    return items.filter((item) => {
+      if (dayFilter) return item.isActive && authorizationDay(item.authorizedUntil) === dayFilter;
+      if (summaryFilter === "active") return item.isActive;
+      if (summaryFilter === "inactive") return !item.isActive;
+      if (summaryFilter === "withoutSupplier") return !item.supplierId;
+      return true;
+    });
+  }, [authorizationFilter, dayFilter, filtered.items, items, summaryFilter]);
+
+  // Gráfico "Vencimentos nos próximos 7 dias": conta só reboque ativo e some quando o servidor tem mais reboques do que a
+  // tela carregou (um número menor que o real seria pior que nenhum).
+  const showExpiryChart = pagination.total <= items.length;
+  const today = businessToday();
+  const expiryColumns = useMemo<ColumnBarsItem[]>(() => Array.from({ length: CHART_DAYS }, (_, index) => {
+    const day = addDays(today, index);
+    const value = items.filter((item) => item.isActive && authorizationDay(item.authorizedUntil) === day).length;
+    const label = index === 0 ? "hoje" : formatAuthorizationDay(day).slice(0, 5);
+    return { key: day, label, ariaLabel: `${formatAuthorizationDay(day)}: ${value} reboque(s) vencem neste dia`, value, bars: [{ tone: index <= 2 ? "agenda-soon" as const : "agenda-later" as const, value }] };
+  }), [items, today]);
+
+  function selectAuthorization(next: ReboqueAuthorizationFilter | null) {
+    setSummaryFilter("all");
+    setDayFilter(null);
+    setExpandedId(null);
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set("autorizacao", authorizationUrlValue(next));
+    else params.delete("autorizacao");
+    setSearchParams(params, { replace: true });
+  }
+
+  function selectSummary(next: SummaryFilter) {
+    setDayFilter(null);
+    setExpandedId(null);
+    setSummaryFilter(next);
+    if (authorizationFilter) selectAuthorization(null);
+  }
+
+  function selectDay(day: string) {
+    const next = dayFilter === day ? null : day;
+    setExpandedId(null);
+    setSummaryFilter("all");
+    setDayFilter(next);
+    if (authorizationFilter) selectAuthorization(null);
+  }
+
+  const activeFilterLabel = authorizationFilter
+    ? AUTHORIZATION_FILTER_LABELS[authorizationFilter]
+    : dayFilter
+      ? `vencem em ${formatAuthorizationDay(dayFilter)}`
+      : summaryFilter !== "all"
+        ? SUMMARY_FILTER_LABELS[summaryFilter]
+        : null;
+  const anyFilter = activeFilterLabel !== null;
 
   const context = useMemo(
     () => ({
@@ -66,10 +160,12 @@ export function ReboquesPage() {
   );
 
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "22%", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
-    { key: "kind", header: "Tipo", width: "26%", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
-    { key: "isActive", header: "Situação", width: "16%", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
-    { key: "supplier", header: "Fornecedor", width: "28%", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    { key: "plate", header: "Placa", width: "14%", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
+    { key: "kind", header: "Tipo", width: "18%", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
+    { key: "isActive", header: "Situação", width: "11%", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
+    { key: "supplier", header: "Fornecedor", width: "20%", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    { key: "authorizedUntil", header: "Autorizado até", width: "17%", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
+    { key: "authorization", header: "Autorização", width: "20%", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
 
   const dense = useDenseList({
@@ -104,7 +200,38 @@ export function ReboquesPage() {
     return resolved;
   }
 
+  function refreshAll() {
+    void refresh();
+    void filtered.refresh();
+    void authorizationBlocks.refresh();
+  }
+
+  async function renew(item: ReboqueItem) {
+    setRenewing(true);
+    setRenewError(null);
+    try {
+      const renewed = await renewReboqueAuthorization(context, item.id);
+      if (renewed) setDetails((current) => ({ ...current, [item.id]: renewed }));
+      refreshAll();
+    } catch (cause) {
+      setRenewError(describeReboqueError(cause, "Não foi possível renovar a autorização."));
+      // A validade mudou no meio: relê a linha para a tela mostrar a data de agora.
+      if (isStaleRenewal(cause)) {
+        try {
+          const current = await getReboque(context, item.id);
+          if (current) setDetails((all) => ({ ...all, [item.id]: current }));
+        } catch {
+          // A mensagem acima já avisa; a lista é relida logo em seguida.
+        }
+        refreshAll();
+      }
+    } finally {
+      setRenewing(false);
+    }
+  }
+
   async function toggleDetail(item: ReboqueItem) {
+    setRenewError(null);
     if (expandedId === item.id) {
       setExpandedId(null);
       return;
@@ -157,13 +284,37 @@ export function ReboquesPage() {
           <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
         </div>
       ) : null}
-      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
-        <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="reboques cadastrados" pressed={summaryFilter === "all"} onClick={() => setSummaryFilter("all")} />
-        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.active} label="Ativos" hint="aptos para operação" pressed={summaryFilter === "active"} onClick={() => setSummaryFilter(summaryFilter === "active" ? "all" : "active")} />
-        <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={summaryFilter === "inactive"} onClick={() => setSummaryFilter(summaryFilter === "inactive" ? "all" : "inactive")} />
-        <KpiStatCard icon={Building2} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.withoutSupplier} label="Sem fornecedor" hint="cadastro incompleto" pressed={summaryFilter === "withoutSupplier"} onClick={() => setSummaryFilter(summaryFilter === "withoutSupplier" ? "all" : "withoutSupplier")} />
+      <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Cadastro" aria-busy={loading || undefined}>
+        <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="reboques cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.active} label="Ativos" hint="aptos para operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "active"} onClick={() => selectSummary(summaryFilter === "active" ? "all" : "active")} />
+        <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "inactive"} onClick={() => selectSummary(summaryFilter === "inactive" ? "all" : "inactive")} />
+        <KpiStatCard icon={Building2} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.withoutSupplier} label="Sem fornecedor" hint="cadastro incompleto" pressed={!authorizationFilter && !dayFilter && summaryFilter === "withoutSupplier"} onClick={() => selectSummary(summaryFilter === "withoutSupplier" ? "all" : "withoutSupplier")} />
       </div>
+      <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
+        {authorizationBlocks.blocks.map((block) => {
+          const meta = AUTHORIZATION_BLOCK_META[block.filter];
+          return (
+            <KpiStatCard
+              key={block.filter}
+              icon={meta.icon}
+              iconBg={meta.bg}
+              iconColor={meta.fg}
+              value={block.value ?? "—"}
+              label={AUTHORIZATION_FILTER_LABELS[block.filter]}
+              hint={meta.hint}
+              pressed={authorizationFilter === block.filter}
+              onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
+            />
+          );
+        })}
+      </div>
+      {showExpiryChart && !loading && !error && items.length > 0 ? (
+        <Card title="Vencimentos nos próximos 7 dias" action={<span>só reboques ativos · clique no dia para filtrar</span>}>
+          <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
+        </Card>
+      ) : null}
       <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+        <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />
         {loading && items.length === 0 ? (
           <>
             <span className="sr-only">Carregando</span>
@@ -174,7 +325,7 @@ export function ReboquesPage() {
           <StatePanel embedded tone="error" title="Não foi possível carregar os reboques" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} />
         ) : null}
         {!loading && !error && dense.total === 0 ? (
-          <StatePanel embedded tone="empty" title={dense.search || summaryFilter !== "all" ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={dense.search || summaryFilter !== "all" ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro reboque da frota."} />
+          <StatePanel embedded tone="empty" title={dense.search || anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={dense.search || anyFilter ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro reboque da frota."} />
         ) : null}
         {dense.total > 0 ? (
           <>
@@ -186,7 +337,7 @@ export function ReboquesPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} canUpdate={canUpdate} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewing} renewError={renewError} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
           </>
@@ -200,7 +351,9 @@ export function ReboquesPage() {
           onSaved={() => {
             setModalOpen(false);
             setEditing(null);
-            void refresh();
+            // O detalhe guardado ficou velho: editar de novo sem recarregar abriria a data antiga e a gravaria por cima.
+            setDetails({});
+            refreshAll();
           }}
         />
       ) : null}
@@ -208,7 +361,10 @@ export function ReboquesPage() {
   );
 }
 
-function ReboqueDetail({ item, supplierName, canUpdate, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly canUpdate: boolean; readonly onEdit: () => void }) {
+function ReboqueDetail({ item, supplierName, canUpdate, renewing, renewError, onRenew, onEdit }: { readonly item: ReboqueItem; readonly supplierName: string; readonly canUpdate: boolean; readonly renewing: boolean; readonly renewError: string | null; readonly onRenew: () => void; readonly onEdit: () => void }) {
+  // Sem data não há o que renovar: a primeira autorização se dá editando e informando o dia.
+  const canRenew = canUpdate && item.isActive && item.authorizationStatus !== "NONE";
+  const withoutAuthorization = item.authorizationStatus === "NONE";
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -219,14 +375,22 @@ function ReboqueDetail({ item, supplierName, canUpdate, onEdit }: { readonly ite
         </div>
         <div className="pat-ab-detail-col">
           <DetailField label="Fornecedor">{supplierName}</DetailField>
-          <DetailField label="Autorizado até">{item.authorizedUntil === undefined ? "Carregando…" : formatReboqueDate(item.authorizedUntil)}</DetailField>
+          <DetailField label="Autorizado até">{item.authorizedUntil === undefined ? "Carregando…" : withoutAuthorization ? "Sem autorização" : formatAuthorizationDay(item.authorizedUntil)}</DetailField>
+          <DetailField label="Autorização">{item.isActive ? getAuthorizationLabel(item.authorizationStatus) : "Reboque inativo"}</DetailField>
           <DetailField label="Criado em">{formatReboqueDate(item.createdAt)}</DetailField>
         </div>
       </div>
+      {withoutAuthorization && item.isActive ? <p role="note">Sem data, o reboque não pode retirar veículo. Edite e informe a data em Autorizado até.</p> : null}
+      {renewError ? <div role="alert"><Alert title="Não foi possível renovar" tone="danger">{renewError}</Alert></div> : null}
       <div className="pat-ab-detail-actions">
         {canUpdate ? (
           <Button size="sm" variant="secondary" onClick={onEdit}>
             <Pencil size={14} aria-hidden /> Editar
+          </Button>
+        ) : null}
+        {canRenew ? (
+          <Button size="sm" onClick={onRenew} disabled={renewing}>
+            <RefreshCw size={14} aria-hidden /> {renewing ? "Renovando…" : "Renovar por 7 dias"}
           </Button>
         ) : null}
       </div>
