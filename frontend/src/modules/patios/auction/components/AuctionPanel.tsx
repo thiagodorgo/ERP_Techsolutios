@@ -373,7 +373,7 @@ export function AuctionPanel({
             </Alert>
           ) : null}
           {canRecordResult ? (
-            <div style={actionRow}>
+            <div style={auction.closeBlockedReason ? { ...actionRow, marginTop: "var(--space-16)" } : actionRow}>
               <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
