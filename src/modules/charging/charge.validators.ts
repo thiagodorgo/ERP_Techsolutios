@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { parseBusinessDate } from "../../config/business-time.js";
+import { deriveBusinessDate, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { canonicalJson } from "../impound/impound.hashchain.js";
 import { CHARGE_KINDS, ChargeError, type ChargeKind } from "./charge.types.js";
 import { formatHundredths, multiplyQuantityMoney, toHundredths } from "./charge.item-terms.js";
@@ -271,7 +271,25 @@ function assertKnownSettlementKeys(body: Record<string, unknown>): void {
   }
 }
 
-export function parseSettlementBody(body: Record<string, unknown>): SettlementBody {
+// B-FECHA-BALCAO-QUITACAO-TELA — a data do pagamento também é o instante da conta das diárias. Só data (AAAA-MM-DD), no dia
+// do Financeiro (São Paulo, o mesmo que decide o mês do lançamento): hoje vale AGORA, dia passado vale o FIM daquele dia,
+// dia futuro é recusado. Lida como 00:00, ela tirava do devido as diárias do próprio dia. Ausente vale agora; instante
+// completo, de chamada direta, segue como veio. Data inexistente devolve Invalid Date e quem chama responde 400.
+export function resolveSettlementInstant(value: unknown, now: Date): Date {
+  if (value === undefined || value === null || value === "") return now;
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!dateOnlyPattern.test(raw)) return parseBusinessDate(value);
+  const today = deriveBusinessDate(now);
+  if (raw === today) return now; // SETTLE_TODAY_IS_NOW
+  const start = parseBusinessDate(raw);
+  if (Number.isNaN(start.getTime())) return start;
+  if (raw > today) {
+    throw new ChargeError(422, "CHARGE_INVALID", "settlement_date_in_future", "The payment date cannot be in the future.");
+  }
+  return endOfBusinessDay(start); // SETTLE_PAST_IS_DAY_END
+}
+
+export function parseSettlementBody(body: Record<string, unknown>, now: Date = new Date()): SettlementBody {
   // B-LEG-M03-09a — a fronteira de pagamento barra ANTES de qualquer normalização, leitura de valor/conta/meio ou
   // escrita: dado bruto de cartão e baixa agrupada multimeio nunca entram no ato singular. Cartão vence agrupado.
   const violation = detectM03PaymentBoundaryViolation(body); // M03-09 manual boundary
@@ -298,12 +316,9 @@ export function parseSettlementBody(body: Record<string, unknown>): SettlementBo
   const amount = parseMoney(body.amount, "amount");
   const amountCents = moneyToCents(amount);
   const rawOccurredAt = body.occurred_at ?? body.occurredAt;
-  let occurredAt = new Date();
-  if (rawOccurredAt !== undefined && rawOccurredAt !== null && rawOccurredAt !== "") {
-    occurredAt = parseBusinessDate(rawOccurredAt);
-    if (Number.isNaN(occurredAt.getTime())) {
-      throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "occurred_at must be a valid date.");
-    }
+  const occurredAt = resolveSettlementInstant(rawOccurredAt, now);
+  if (Number.isNaN(occurredAt.getTime())) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "occurred_at must be a valid date.");
   }
   const occurredAtRaw =
     typeof rawOccurredAt === "string" && rawOccurredAt.trim() !== "" ? rawOccurredAt.trim() : undefined;

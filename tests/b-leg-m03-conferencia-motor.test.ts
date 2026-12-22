@@ -200,7 +200,7 @@ test("conferencia: diaria estornada nao conta no fecho", async () => {
   const undone = (await lines(ctx)).filter((line) => line.kind === "DAILY" && line.refDate! <= "2026-06-16");
   assert.equal(undone.length, 2);
   await repo.reverseDailyCharges({
-    tenantId: ctx.tenantId, processId: ctx.processId, description: "Estorno da conferência", occurredAt: EXIT,
+    tenantId: ctx.tenantId, processId: ctx.processId, description: "Estorno: diária já cobrada pelo sistema antigo", occurredAt: EXIT,
     estornos: undone.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
   });
   const forward = await state();

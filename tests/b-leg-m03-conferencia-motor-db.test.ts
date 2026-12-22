@@ -206,7 +206,7 @@ if (!url) {
     await service.accrueProcess(tenantId, processId, EXIT);
     const [first, second] = await dailies(processId);
     await repo.reverseDailyCharges({
-      tenantId, processId, description: "Estorno da conferência", occurredAt: EXIT, actorId: userId,
+      tenantId, processId, description: "Estorno: diária já cobrada pelo sistema antigo", occurredAt: EXIT, actorId: userId,
       estornos: [{ dailyChargeId: first!.id, currency: "BRL" }],
     });
     const stamp = () => inTenant((tx) =>

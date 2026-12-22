@@ -21,10 +21,12 @@ import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prism
 import { readLegacyChargeBasisTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
+  assertSystemDailyReversalText,
   buildChargeEventPayload,
   buildSettlementEventPayload,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
+  SETTLEMENT_DAILY_REVERSAL_TEXT,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
   type ChargeRepository,
@@ -531,12 +533,13 @@ export class PrismaChargeRepository implements ChargeRepository {
       `;
       const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(SETTLEMENT_DAILY_REVERSAL_TEXT);
       const chargeRow = await this.client.processCharge.create({
         data: {
           tenant_id: input.tenantId,
           process_id: input.processId,
           kind: "ADJUSTMENT",
-          description: "Estorno de diária sobre-acumulada (reconciliação de liberação)",
+          description: SETTLEMENT_DAILY_REVERSAL_TEXT,
           quantity: "1.00",
           unit_amount: centsToMoney(Math.abs(residualCents)),
           total_amount: centsToMoney(residualCents),
@@ -604,6 +607,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
       if (residualCents !== 0 && reversed === 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_ENTRY_CORRECTION
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(input.description);
       const chargeRow = await this.client.processCharge.create({
         data: {
           tenant_id: input.tenantId,

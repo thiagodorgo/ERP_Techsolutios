@@ -175,12 +175,53 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
   return cents;
 }
 
+// B-FECHA-BALCAO-QUITACAO-TELA (Emenda 2) — os textos que o PRÓPRIO SISTEMA grava ao estornar uma diária inteira. O texto é
+// o único dado que separa "estornada pelo sistema" (o dia pode ser relançado) de "dispensada por pessoa" (o dia nunca volta
+// a ser cobrado).
+// ESTA LISTA SÓ CRESCE. Nunca edite nem retire um texto: as linhas já gravadas com o texto antigo passariam a contar como
+// dispensa de pessoa e o dia deixaria de ser cobrado. Texto novo entra como item novo, e o antigo fica.
+export const SETTLEMENT_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (reconciliação de liberação)";
+export const ENTRY_CORRECTION_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (correção da data de entrada)";
+export const SYSTEM_DAILY_REVERSAL_TEXTS: readonly string[] = [
+  SETTLEMENT_DAILY_REVERSAL_TEXT,
+  ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
+  // Gravado pela conferência do sistema antigo (src/modules/release/legacy-billed-period-check-prisma.repository.ts).
+  "Estorno: diária já cobrada pelo sistema antigo",
+];
+
+export function isSystemDailyReversalText(text: string | null | undefined): boolean {
+  return typeof text === "string" && SYSTEM_DAILY_REVERSAL_TEXTS.includes(text.trim());
+}
+
+// Estorno automático com texto fora da lista seria lido como dispensa de pessoa: quebra aqui, antes de gravar.
+export function assertSystemDailyReversalText(text: string): void {
+  if (!isSystemDailyReversalText(text)) {
+    throw new Error("charging: automatic daily reversal text is not in SYSTEM_DAILY_REVERSAL_TEXTS");
+  }
+}
+
 // B-LEG-M03-CONFERENCIA-PERIODO — diária desfeita por estorno: tem ajuste apontando para ela e líquido zero. Diária de
 // valor zero SEM ajuste continua contando (é diária lançada, só que grátis).
 export function isFullyReversedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
   return line.kind === "DAILY"
     && lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id)
     && dailyNetCents(line.id, lines) === 0;
+}
+
+// Diária dispensada INTEIRA por pessoa: zerada por ajuste, e nenhum dos ajustes é estorno do sistema.
+export function isWaivedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return isFullyReversedDaily(line, lines)
+    && !lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id
+      && isSystemDailyReversalText(other.description));
+}
+
+// Quem ocupa vaga na fila das diárias devidas: a não zerada sempre; a estornada pelo sistema nunca (contada, empurraria uma
+// diária boa para "a mais"); a dispensada por pessoa só quando o dia dela está entre os devidos (`dueDates`, as datas de
+// computeDuePeriods no mesmo instante da conta).
+export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): boolean {
+  if (line.kind !== "DAILY") return false;
+  if (!isFullyReversedDaily(line, lines)) return true;
+  return isWaivedDaily(line, lines) && line.refDate !== undefined && dueDates.has(line.refDate); // WAIVED_ONLY_INSIDE_PERIOD
 }
 
 // B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
@@ -201,7 +242,8 @@ export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
 }
 
 // A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
-// LÍQUIDO POSITIVO. DAILY zerada por estorno NÃO cobre (o período volta a ser devido); líquido NEGATIVO é estado
+// LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
+// cobre o dia dela para sempre; líquido NEGATIVO é estado
 // financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
 export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
   const coverage = new Map<string, number>();
@@ -211,7 +253,7 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
     if (netCents < 0) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
-    if (netCents === 0) continue;
+    if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
     coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
   }
   return coverage;
@@ -533,11 +575,12 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
       const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(SETTLEMENT_DAILY_REVERSAL_TEXT);
       await this.createManualCharge({
         tenantId: input.tenantId,
         processId: input.processId,
         kind: "ADJUSTMENT",
-        description: "Estorno de diária sobre-acumulada (reconciliação de liberação)",
+        description: SETTLEMENT_DAILY_REVERSAL_TEXT,
         quantity: "1.00",
         unitAmount: centsToMoney(Math.abs(residualCents)), // magnitude (CHECK unit_amount >= 0)
         totalAmount: centsToMoney(residualCents), // delta ASSINADO (append-only, cai na cadeia)
@@ -597,6 +640,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
       const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(input.description);
       await this.createManualCharge({
         tenantId: input.tenantId,
         processId: input.processId,
