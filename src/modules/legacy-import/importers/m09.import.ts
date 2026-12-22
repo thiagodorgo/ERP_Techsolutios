@@ -16,6 +16,7 @@ import {
   LEGACY_M09_KEY_COLUMNS,
   LEGACY_M09_TABLES,
   compileLegacyM09ColumnPlan,
+  consolidateLegacyProviderVehicleAuthorizations,
   planLegacyAuthorityCredentials,
   planLegacyAuthorityUnits,
   planLegacyProviderVehicleAuthorizations,
@@ -280,23 +281,43 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
   }
 
   // 4) Validade do transportador autorizado → ProviderVehicle do reboque (placa normalizada).
+  //    Reboque que nenhuma linha recebida autoriza nem autorizou mantém a data posta no ERP; havendo linha de
+  //    empresa com de-para, mesmo só apagada, a decisão do sistema velho vence a data do ERP (pode virar nula, sem aviso).
+  //    Limites, só em recarga: (a) `resolveMap` devolve o primeiro reboque da linha; se ela já trocou de placa numa carga
+  //    e deixa de valer na seguinte, o segundo reboque guarda a data até vencer; (b) carga só de reboques, sem as
+  //    autorizações, leva a data junto quando a placa do reboque muda. Carregue sempre os dois juntos.
   const authorizationPlan = planLegacyProviderVehicleAuthorizations(input.veiculoAutorizadoRows ?? []);
   for (const item of authorizationPlan.held) {
     await hold("veiculos_autorizados", item.sourceKey, `Autorização fora do domínio: ${item.reason}.`, item.reason === "date_impossible" ? "DATE_IMPOSSIBLE" : "UNKNOWN_CODE", item.reason === "date_impossible" ? "review" : "blocking");
   }
-  for (const authorization of authorizationPlan.authorizations) {
-    const ids = await input.target.findProviderVehicleIdsByPlate(authorization.plate);
-    if (ids.length === 0) {
-      await hold("veiculos_autorizados", authorization.sourceKey, "Reboque da autorização não encontrado pela placa normalizada.", "ORPHAN_PARENT");
+  // Recarga: o reboque que cada linha autorizou antes perde a data; a decisão desta carga vem depois.
+  for (const { sourceKey } of [...authorizationPlan.authorizations, ...authorizationPlan.held]) {
+    const previousId = await input.target.resolveMap("veiculos_autorizados", sourceKey, "ProviderVehicle");
+    if (previousId) await input.target.setProviderVehicleAuthorization(previousId, null);
+  }
+  const branchBySourceKey = new Map<string, string>();
+  for (const { sourceKey, companyCode } of authorizationPlan.authorizations) {
+    if (!companyCode) await hold("veiculos_autorizados", sourceKey, "Autorização sem empresa antiga: não autoriza.", "ORPHAN_PARENT");
+    const branchId = await branchIdFor("veiculos_autorizados", sourceKey, companyCode);
+    if (branchId) branchBySourceKey.set(sourceKey, branchId);
+  }
+  // A espera guarda um registro por linha e código: os avisos vão juntos em UNKNOWN_CODE e o que impede, em ORPHAN_PARENT.
+  for (const decision of consolidateLegacyProviderVehicleAuthorizations(authorizationPlan.authorizations, branchBySourceKey)) {
+    for (const review of decision.reviews) await hold("veiculos_autorizados", review.sourceKey, review.reason, "UNKNOWN_CODE", "review");
+    const vehicleIds = await input.target.findProviderVehicleIdsByPlate(decision.plate);
+    if (vehicleIds.length !== 1) {
+      const reason = vehicleIds.length === 0 ? "Reboque da autorização não encontrado pela placa normalizada." : "Mais de um reboque com a mesma placa normalizada.";
+      for (const sourceKey of decision.sourceKeys) await hold("veiculos_autorizados", sourceKey, reason, "ORPHAN_PARENT");
       continue;
     }
-    if (ids.length > 1) {
-      await hold("veiculos_autorizados", authorization.sourceKey, "Mais de um reboque com a mesma placa normalizada.", "ORPHAN_PARENT");
-      continue;
+    if (decision.branchConflict) {
+      for (const sourceKey of decision.sourceKeys) await hold("veiculos_autorizados", sourceKey, "Placa autorizada em filiais diferentes: nenhuma data foi gravada.", "ORPHAN_PARENT");
     }
-    await input.target.setProviderVehicleAuthorization(ids[0]!, authorization.revoked ? null : authorization.authorizedUntil);
-    await input.target.putMap({ sourceTable: "veiculos_autorizados", sourceKey: authorization.sourceKey, targetModel: "ProviderVehicle", targetId: ids[0]!, relationType: "1:1" });
-    result.authorizations += 1;
+    await input.target.setProviderVehicleAuthorization(vehicleIds[0]!, decision.authorizedUntil);
+    for (const sourceKey of decision.sourceKeys) {
+      await input.target.putMap({ sourceTable: "veiculos_autorizados", sourceKey, targetModel: "ProviderVehicle", targetId: vehicleIds[0]!, relationType: "1:1" });
+      result.authorizations += 1;
+    }
   }
 
   // 5) Motoristas terceirizados → TowDriver (conta de usuário opcional, por id).
