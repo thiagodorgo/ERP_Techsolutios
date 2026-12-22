@@ -5,6 +5,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
@@ -166,7 +167,7 @@ export class PrismaAccountStore implements AccountStore {
       // Apelido repetido: o nome e o apelido das OUTRAS pessoas ativas. Duas pessoas escolhendo o mesmo apelido ao mesmo
       // tempo se enfileiram numa trava por organização, que vale até o fim da transação; a segunda já enxerga a primeira.
       if (nickname !== undefined) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-nickname:${scope.tenantId}`}, 0))`;
+        await acquireNamedLockExclusive(tx, `account-alias:${scope.tenantId}`);
         const others = await tx.$queryRaw<NameRow[]>`
           SELECT name, ui_preferences -> 'account' ->> 'nickname' AS nickname
           FROM users
