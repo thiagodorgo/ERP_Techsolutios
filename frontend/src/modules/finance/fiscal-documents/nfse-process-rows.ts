@@ -8,6 +8,7 @@ import type { FiscalDocument } from "./fiscal-documents.types";
 //   - Serviço SEM nota, valor zero ou negativo: "Não gera nota" (ajuste e desconto; o servidor recusa `non_positive_amount`).
 //   - Serviço SEM nota, processo ainda não liberado ou serviço não quitado: "Aguarda a liberação".
 //   - Serviço SEM nota, quitado, positivo, processo liberado: "A emitir".
+//   - Serviço com nota CANCELADA, processo liberado: "Cancelada", com o gesto "Emitir de novo" só na própria linha (`reissuable`).
 // Sem a guia (perfil que não lê os débitos), as linhas vêm só das notas.
 
 export type NfseChargeLine = {
@@ -29,8 +30,13 @@ export type NfseRow = {
   readonly document: FiscalDocument | null;
   /** Por que não gera nota / por que ainda não sai (texto da tela). */
   readonly note: string | null;
-  /** Pode pedir a emissão desta linha (sem nota, ou nota rejeitada pela prefeitura). */
+  /** Pode entrar no LOTE de emissão (sem nota, ou nota rejeitada pela prefeitura). É ele que monta o lote. */
   readonly issuable: boolean;
+  /**
+   * Nota CANCELADA de processo liberado: pode ser emitida de novo, mas SÓ pelo gesto na própria linha, uma por vez.
+   * Nunca entra no lote, na contagem nem no "Próximo passo": alguém a cancelou de propósito (EM-NFSE-F5-REEMISSAO).
+   */
+  readonly reissuable: boolean;
 };
 
 export function serviceLabel(line: NfseChargeLine): string {
@@ -56,26 +62,27 @@ export function buildNfseRows(lines: readonly NfseChargeLine[] | null, documents
       document,
       note: null,
       issuable: false,
+      reissuable: false,
     }));
   }
   const rows: NfseRow[] = lines.map((line) => {
     const document = byCharge.get(line.id) ?? null;
     if (document) {
-      return { chargeId: line.id, service: serviceLabel(line), amount: document.totalAmount, situation: situationOf(document), document, note: null, issuable: released && document.status === "REJECTED" };
+      return { chargeId: line.id, service: serviceLabel(line), amount: document.totalAmount, situation: situationOf(document), document, note: null, issuable: released && document.status === "REJECTED", reissuable: released && document.status === "CANCELLED" };
     }
     if (!isPositiveAmount(line.totalAmount)) {
-      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "NONE", document: null, note: "valor zero ou negativo não gera nota", issuable: false };
+      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "NONE", document: null, note: "valor zero ou negativo não gera nota", issuable: false, reissuable: false };
     }
     if (!released || line.settledAt === null) {
-      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "WAITING", document: null, note: "a nota fica pronta quando a liberação for concluída, com a guia quitada", issuable: false };
+      return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "WAITING", document: null, note: "a nota fica pronta quando a liberação for concluída, com a guia quitada", issuable: false, reissuable: false };
     }
-    return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "TO_ISSUE", document: null, note: null, issuable: true };
+    return { chargeId: line.id, service: serviceLabel(line), amount: line.totalAmount, situation: "TO_ISSUE", document: null, note: null, issuable: true, reissuable: false };
   });
   // Nota de um serviço que não está mais na guia (raro): aparece no fim, para nada sumir da ficha.
   const known = new Set(lines.map((line) => line.id));
   for (const document of byCharge.values()) {
     if (!known.has(document.chargeId)) {
-      rows.push({ chargeId: document.chargeId, service: "Serviço da guia", amount: document.totalAmount, situation: situationOf(document), document, note: null, issuable: false });
+      rows.push({ chargeId: document.chargeId, service: "Serviço da guia", amount: document.totalAmount, situation: situationOf(document), document, note: null, issuable: false, reissuable: false });
     }
   }
   return rows;

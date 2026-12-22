@@ -120,6 +120,9 @@ export type ChargeCreateInput = {
   readonly currency?: string; // default BRL
 };
 
+// O envio do lançamento manual leva a chave que nasceu com o pop-up: repetida no reenvio, o servidor não lança de novo.
+export type ChargeSubmitInput = ChargeCreateInput & { readonly clientActionId: string };
+
 export type ChargeStatementSource = "api" | "mock" | "fallback";
 
 export type ChargeCommentView = {

@@ -16,12 +16,15 @@ export function AprovacaoAutoridade({
   canApprove,
   busy,
   error,
+  carrierWarning = null,
   onApprove,
 }: {
   readonly release: ReleaseDto;
   readonly canApprove: boolean;
   readonly busy: boolean;
   readonly error: string | null;
+  /** B-LEG-M01-06b — reboque recusado: avisa, não impede (o servidor também não impede; quem trava é a conclusão). */
+  readonly carrierWarning?: string | null;
   readonly onApprove: (input: ApproveInput) => void;
 }) {
   const [reference, setReference] = useState("");
@@ -34,6 +37,14 @@ export function AprovacaoAutoridade({
         <Alert title="Não foi possível registrar a autorização" tone="danger">
           {error}
         </Alert>
+      ) : null}
+
+      {carrierWarning ? (
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Alert title={carrierWarning} tone="warning">
+            Dá para registrar o ato agora, mas a liberação só conclui com o reboque resolvido em "Como o veículo sai".
+          </Alert>
+        </div>
       ) : null}
 
       {approved ? (

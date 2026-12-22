@@ -2,6 +2,8 @@ import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
 import { adaptReboqueResponse, adaptReboquesResponse } from "./reboques.adapter";
 import type {
+  ReboqueAuthorizationFilter,
+  ReboqueAuthorizationTotals,
   ReboqueCreatePayload,
   ReboqueItem,
   ReboqueUpdatePayload,
@@ -11,8 +13,8 @@ import type {
 } from "./reboques.types";
 
 // Colunas da LISTA (contrato publicado no smoke): o DTO de lista do backend expõe {id, plate, kind,
-// supplierId, isActive, createdAt}. `authorizedUntil` e `branchId` são do DETALHE, NUNCA colunas.
-export const REBOQUES_LIST_COLUMN_KEYS = ["plate", "kind", "isActive", "supplier"] as const;
+// supplierId, isActive, authorizedUntil, authorizationStatus, createdAt}. `branchId` é do DETALHE, NUNCA coluna.
+export const REBOQUES_LIST_COLUMN_KEYS = ["plate", "kind", "isActive", "supplier", "authorizedUntil", "authorization"] as const;
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
@@ -64,10 +66,33 @@ export async function updateReboque(context: ReboquesApiContext, id: string, pat
   return adaptReboqueResponse(response);
 }
 
+/** Renovar por 7 dias: o corpo leva só `renewAuthorization` (nada de reenviar situação ou outros campos). */
+export async function renewReboqueAuthorization(context: ReboquesApiContext, id: string): Promise<ReboqueItem | null> {
+  return updateReboque(context, id, { renewAuthorization: true });
+}
+
+/** O número de um bloco de validade vem do servidor (`total`), só de reboques ativos: a página carrega no máximo 100. */
+export async function countReboquesByAuthorization(context: ReboquesApiContext, authorization: ReboqueAuthorizationFilter): Promise<number> {
+  if (isMockMode()) return 0;
+  const response = await apiRequest<unknown>(`/provider-vehicles${buildQuery({ authorization, isActive: true, limit: 1 })}`, context);
+  return adaptReboquesResponse(response, "api").pagination.total;
+}
+
+export async function loadReboqueAuthorizationTotals(context: ReboquesApiContext): Promise<ReboqueAuthorizationTotals> {
+  const filters: readonly ReboqueAuthorizationFilter[] = ["valid", "expiring", "expired", "none"];
+  const entries = await Promise.all(
+    filters.map(async (filter) => [filter, await countReboquesByAuthorization(context, filter).catch(() => null)] as const),
+  );
+  return Object.fromEntries(entries) as ReboqueAuthorizationTotals;
+}
+
 function buildQuery(params: Partial<ReboquesFilters>): string {
-  const query = new URLSearchParams();
+  const searchParams = new URLSearchParams();
   const search = params.search?.trim();
-  if (search) query.set("search", search);
-  if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
-  return query.size ? `?${query.toString()}` : "";
+  if (search) searchParams.set("search", search);
+  if (params.limit && Number.isFinite(params.limit)) searchParams.set("limit", String(params.limit));
+  const filter = params.authorization;
+  if (filter) searchParams.set("authorization", filter);
+  if (params.isActive !== undefined) searchParams.set("is_active", String(params.isActive));
+  return searchParams.size ? `?${searchParams.toString()}` : "";
 }

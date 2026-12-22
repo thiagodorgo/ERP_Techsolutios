@@ -1,3 +1,4 @@
+import { entryDraftRevision } from "./impound.intake.js";
 import type { InspectionView } from "./impound.service.js";
 import type {
   InspectionPhoto,
@@ -84,6 +85,9 @@ export function toInspectionPhotoHistoryDto(photo: InspectionPhoto, processId: s
 export function toInspectionViewDto(view: InspectionView) {
   return {
     inspection: toIntakeInspectionDto(view.inspection),
+    // Valor opaco que o PUT compara em `expected_draft_revision` (B-FECHA-RECEPCAO-TELA): duas pessoas no mesmo
+    // rascunho deixam de se sobrescrever sem aviso.
+    draftRevision: entryDraftRevision(view.inspection),
     photos: view.photos.map((photo) => toInspectionPhotoDto(photo, view.inspection.processId)),
     requiredSets: [...view.requiredSets],
     complete: view.complete,

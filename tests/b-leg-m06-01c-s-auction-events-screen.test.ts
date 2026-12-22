@@ -430,6 +430,8 @@ test("[T-01c-P-01][memory] results fora da filial ou organização devolve 404 e
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+  await repo.addLot(tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
 
   const payload = { results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001" }] };
 
@@ -474,6 +476,8 @@ test("[T-01c-P-02][memory] result-import fora da filial ou organização devolve
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+  await repo.addLot(tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
 
   const content = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,SOLD,1,9000.00,ARREMATANTE-001,NF-2026/001,${ctx.processId}\n`;
   const payload = { content, file_name: "scope.csv" };

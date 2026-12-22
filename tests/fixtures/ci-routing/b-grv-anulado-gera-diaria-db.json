@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-anulado-gera-diaria-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte de dinheiro com trava de linha e RLS: exige PostgreSQL real e papel sem bypass, com zero testes pulados."
+}

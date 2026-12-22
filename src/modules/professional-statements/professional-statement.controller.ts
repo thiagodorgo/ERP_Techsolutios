@@ -39,7 +39,11 @@ export class ProfessionalStatementController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const group = await service.createAdjustment(actor, request.body ?? {});
+    const { group, replayed } = await service.createAdjustmentOrReplay(actor, request.body ?? {});
+    // Repetição do mesmo pedido: 200 com o ajuste já gravado, sem nova auditoria (nada novo aconteceu).
+    if (replayed) {
+      return { status: 200, body: { data: toProfessionalStatementGroupDto(group), replayed: true } };
+    }
     await this.audit(request, "professional_statement.created", group);
     return { status: 201, data: toProfessionalStatementGroupDto(group) };
   }

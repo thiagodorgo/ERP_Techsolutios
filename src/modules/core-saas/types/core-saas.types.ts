@@ -84,6 +84,11 @@ export type CreateUserInput = {
   readonly branchIds?: readonly string[];
   readonly status?: UserStatus;
   readonly actorUserId?: string;
+  // B-SEG-ADMIN-ESCOPO — só o console da plataforma preenche (nunca o corpo de uma rota): o administrador criado numa
+  // organização sem nenhum usuário ativo de alcance total nasce com ORGANIZATION. Exige o perfil `tenant_admin`.
+  readonly firstManagerScope?: "organization";
+  // Quem criou pelo console. Não é usuário da organização, por isso não cabe em `actorUserId`: vai só à auditoria.
+  readonly platformActorUserId?: string;
 };
 
 export type GrantUserAccessInput = {

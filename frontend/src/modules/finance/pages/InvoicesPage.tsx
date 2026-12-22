@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
 import { EMPTY_FISCAL_FILTER, type FiscalDetailState, type FiscalDocumentsViewModel, type FiscalFilter } from "../fiscal-documents/components/fiscal-documents.shared";
 import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
 import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
 import { FiscalDocumentsViewC } from "../fiscal-documents/components/FiscalDocumentsViewC";
 import { canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
 import { getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
-import type { FiscalDocument } from "../fiscal-documents/fiscal-documents.types";
+import type { FiscalDocument, FiscalDocumentDetail } from "../fiscal-documents/fiscal-documents.types";
 import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
 
 // B-NFSE-TELA (F2) — a tela canônica "Documentos fiscais" em `/finance/documentos-fiscais` (a rota antiga
@@ -19,7 +20,9 @@ import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
 // `screen-refs/nfse-3opcoes.reference.html`), no molde da tela-modelo `ChequesPage`/`WorkOrdersPage`: chama a rota UMA
 // vez por filtro/página, guarda o filtro e entrega dados a uma view PURA. Trocar de aparência não repete a chamada.
 // Estados §7: carregando, vazio, erro, acesso não permitido (rota guardada por `fiscal_documents:read`; 403 do servidor),
-// desatualizado. A tela só lê: emitir é na ficha do processo; cancelar, arquivar e reconsultar não são desta tela.
+// desatualizado. Emitir é na ficha do processo. F5: o detalhe da linha atualiza a situação, cancela e arquiva (cada botão só
+// com a `capability` do servidor); depois de cada ação a tela relê o detalhe e a lista, e só a leitura MAIS NOVA de cada
+// nota vale (a resposta atrasada de um pedido antigo nunca apaga o dado de agora).
 
 export const FISCAL_DOCUMENTS_APPEARANCE_KEY = "documentos-fiscais";
 const PAGE_SIZE = 25;
@@ -31,7 +34,7 @@ export function FiscalDocumentsPage() {
 
   const [filter, setFilter] = useState<FiscalFilter>(EMPTY_FISCAL_FILTER);
   const [page, setPage] = useState(1);
-  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId }), [page, filter]);
+  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId, archived: filter.archived }), [page, filter]);
   const list = useFiscalDocuments(query, { enabled: canRead });
   const context = list.context;
 
@@ -49,20 +52,41 @@ export function FiscalDocumentsPage() {
   }, [canReadYards, context]);
 
   const refresh = list.refresh;
-  useAutoRefresh(refresh, { enabled: canRead });
+  useAutoRefresh((background) => void refresh(background), { enabled: canRead });
 
   const [details, setDetails] = useState<Readonly<Record<string, FiscalDetailState>>>({});
-  const onOpen = useCallback(
-    async (document: FiscalDocument) => {
-      setDetails((current) => ({ ...current, [document.id]: { loading: true, detail: current[document.id]?.detail ?? null, failed: false } }));
+  // Só a leitura MAIS NOVA de cada nota vale: a resposta atrasada de uma abertura antiga, que chega depois da releitura
+  // de uma ação, não apaga o detalhe de agora.
+  const detailTickets = useRef(new Map<string, number>());
+  const loadDetail = useCallback(
+    async (documentId: string): Promise<FiscalDocumentDetail | null> => {
+      const ticket = (detailTickets.current.get(documentId) ?? 0) + 1;
+      detailTickets.current.set(documentId, ticket);
+      const latest = () => detailTickets.current.get(documentId) === ticket;
+      setDetails((current) => ({ ...current, [documentId]: { loading: true, detail: current[documentId]?.detail ?? null, failed: false } }));
       try {
-        const detail = await getFiscalDocument(context, document.id);
-        setDetails((current) => ({ ...current, [document.id]: { loading: false, detail, failed: false } }));
+        const detail = await getFiscalDocument(context, documentId);
+        if (latest()) setDetails((current) => ({ ...current, [documentId]: { loading: false, detail, failed: false } }));
+        return detail;
       } catch {
-        setDetails((current) => ({ ...current, [document.id]: { loading: false, detail: current[document.id]?.detail ?? null, failed: true } }));
+        if (latest()) setDetails((current) => ({ ...current, [documentId]: { loading: false, detail: current[documentId]?.detail ?? null, failed: true } }));
+        return null;
       }
     },
     [context],
+  );
+  const onOpen = useCallback((document: FiscalDocument) => loadDetail(document.id), [loadDetail]);
+
+  // Depois de TODA ação (feita, recusada ou de resultado desconhecido) a tela relê a lista e o detalhe do servidor.
+  const [notice, setNotice] = useState<FiscalNotice | null>(null);
+  // A janela de cancelar/arquivar é da página: a nota pode sair da lista (filtro ligado) sem levar o resultado junto.
+  const [dialog, setDialog] = useState<FiscalActionDialogState | null>(null);
+  const onChanged = useCallback(
+    async (documentId: string): Promise<FiscalReread> => {
+      const [reread, detail] = await Promise.all([refresh(true), loadDetail(documentId)]);
+      return { detail, listRead: reread !== null, listed: reread === null || reread.items.some((item) => item.id === documentId) };
+    },
+    [refresh, loadDetail],
   );
 
   const model: FiscalDocumentsViewModel = {
@@ -79,9 +103,19 @@ export function FiscalDocumentsPage() {
     details,
     onOpen: (document) => void onOpen(document),
     onRetry: () => void refresh(false),
+    context,
+    onChanged,
+    notice,
+    onNotice: setNotice,
+    onDialog: setDialog,
   };
 
-  return appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />;
+  return (
+    <>
+      {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
+    </>
+  );
 }
 
 /** Nome antigo do arquivo (a rota `/finance/invoices` agora só redireciona). */

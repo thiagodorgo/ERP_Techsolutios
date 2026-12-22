@@ -39,10 +39,12 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     try {
       if (input.reserveAccount) {
+        // FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
+        // Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT.
         const accounts = await this.client.$queryRaw<Array<{ id: string; is_active: boolean; currency: string }>>(Prisma.sql`
           SELECT id, is_active, currency FROM financial_accounts
           WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.accountId}::uuid
-          FOR UPDATE
+          FOR SHARE
         `);
         const account = accounts[0];
         if (!account) throw invalidAccountReferenceError();
@@ -151,6 +153,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       where: { tenant_id: tenantId, reversal_of: originalEntryId, deleted_at: null },
     });
     return record ? mapRecord(record) : undefined;
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — o vínculo mora no recibo da quitação do pátio, único por lançamento.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const settlement = await this.client.impoundManualSettlement.findFirst({
+      where: { tenant_id: tenantId, entry_id: entryId },
+      select: { id: true },
+    });
+    return settlement !== null;
   }
 
   // B-O6R-02 F4 — SELECT ... FOR UPDATE do lançamento (na transação corrente): o 2º estorno do mesmo
@@ -440,6 +451,9 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   }
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).findActiveReversalOf(tenantId, originalEntryId));
+  }
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).hasYardSettlement(tenantId, entryId));
   }
   // B-O6R-02 F4 — standalone abre a própria transação (o lock vale só até o commit imediato); o uso
   // REAL é via a porta UoW, onde `tx` é a transação da unidade do estorno.

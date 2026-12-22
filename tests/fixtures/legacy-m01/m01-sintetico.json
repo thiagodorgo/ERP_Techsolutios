@@ -16,6 +16,7 @@
  "vehicles": [
   {
    "sourceKey": "V-01-S",
+   "deletionMark": "N",
    "status": "1",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -32,6 +33,7 @@
   },
   {
    "sourceKey": "V-01-N",
+   "deletionMark": "N",
    "status": "1",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -48,6 +50,7 @@
   },
   {
    "sourceKey": "V-02-S",
+   "deletionMark": "N",
    "status": "2",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -63,6 +66,7 @@
   },
   {
    "sourceKey": "V-02-N",
+   "deletionMark": "N",
    "status": "2",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -78,6 +82,7 @@
   },
   {
    "sourceKey": "V-03-S",
+   "deletionMark": "N",
    "status": "3",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -93,6 +98,7 @@
   },
   {
    "sourceKey": "V-03-N",
+   "deletionMark": "N",
    "status": "3",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -108,6 +114,7 @@
   },
   {
    "sourceKey": "V-04-S",
+   "deletionMark": "N",
    "status": "4",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -123,6 +130,7 @@
   },
   {
    "sourceKey": "V-04-N",
+   "deletionMark": "N",
    "status": "4",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -138,6 +146,7 @@
   },
   {
    "sourceKey": "V-05-S",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -154,6 +163,7 @@
   },
   {
    "sourceKey": "V-05-N",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -170,6 +180,7 @@
   },
   {
    "sourceKey": "V-06-S",
+   "deletionMark": "N",
    "status": "6",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -184,6 +195,7 @@
   },
   {
    "sourceKey": "V-06-N",
+   "deletionMark": "N",
    "status": "6",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -199,6 +211,7 @@
   },
   {
    "sourceKey": "V-07-S",
+   "deletionMark": "N",
    "status": "7",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -215,6 +228,7 @@
   },
   {
    "sourceKey": "V-07-N",
+   "deletionMark": "N",
    "status": "7",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -231,6 +245,7 @@
   },
   {
    "sourceKey": "V-08-S",
+   "deletionMark": "N",
    "status": "8",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -247,6 +262,7 @@
   },
   {
    "sourceKey": "V-08-N",
+   "deletionMark": "N",
    "status": "8",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -263,6 +279,7 @@
   },
   {
    "sourceKey": "V-09-S",
+   "deletionMark": "N",
    "status": "9",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -279,6 +296,7 @@
   },
   {
    "sourceKey": "V-09-N",
+   "deletionMark": "N",
    "status": "9",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -295,6 +313,7 @@
   },
   {
    "sourceKey": "V-10-S",
+   "deletionMark": "N",
    "status": "10",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -309,6 +328,7 @@
   },
   {
    "sourceKey": "V-10-N",
+   "deletionMark": "N",
    "status": "10",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -324,6 +344,7 @@
   },
   {
    "sourceKey": "V-11-S",
+   "deletionMark": "N",
    "status": "11",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -338,6 +359,7 @@
   },
   {
    "sourceKey": "V-11-N",
+   "deletionMark": "N",
    "status": "11",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -353,6 +375,7 @@
   },
   {
    "sourceKey": "V-12-S",
+   "deletionMark": "N",
    "status": "12",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -369,6 +392,7 @@
   },
   {
    "sourceKey": "V-12-N",
+   "deletionMark": "N",
    "status": "12",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -385,6 +409,7 @@
   },
   {
    "sourceKey": "V-13-S",
+   "deletionMark": "N",
    "status": "13",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -401,6 +426,7 @@
   },
   {
    "sourceKey": "V-13-N",
+   "deletionMark": "N",
    "status": "13",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -417,6 +443,7 @@
   },
   {
    "sourceKey": "V-14-S",
+   "deletionMark": "N",
    "status": "14",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -432,6 +459,7 @@
   },
   {
    "sourceKey": "V-14-N",
+   "deletionMark": "N",
    "status": "14",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -447,6 +475,7 @@
   },
   {
    "sourceKey": "V-15-S",
+   "deletionMark": "N",
    "status": "15",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -463,6 +492,7 @@
   },
   {
    "sourceKey": "V-15-N",
+   "deletionMark": "N",
    "status": "15",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -479,6 +509,7 @@
   },
   {
    "sourceKey": "V-16-S",
+   "deletionMark": "N",
    "status": "16",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -495,6 +526,7 @@
   },
   {
    "sourceKey": "V-16-N",
+   "deletionMark": "N",
    "status": "16",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -511,6 +543,7 @@
   },
   {
    "sourceKey": "V-17-S",
+   "deletionMark": "N",
    "status": "17",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -525,6 +558,7 @@
   },
   {
    "sourceKey": "V-17-N",
+   "deletionMark": "N",
    "status": "17",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -540,6 +574,7 @@
   },
   {
    "sourceKey": "V-18-S",
+   "deletionMark": "N",
    "status": "18",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -554,6 +589,7 @@
   },
   {
    "sourceKey": "V-18-N",
+   "deletionMark": "N",
    "status": "18",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -569,6 +605,7 @@
   },
   {
    "sourceKey": "V-19-S",
+   "deletionMark": "N",
    "status": "19",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -584,6 +621,7 @@
   },
   {
    "sourceKey": "V-19-N",
+   "deletionMark": "N",
    "status": "19",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -599,6 +637,7 @@
   },
   {
    "sourceKey": "V-20-S",
+   "deletionMark": "N",
    "status": "20",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -613,6 +652,7 @@
   },
   {
    "sourceKey": "V-20-N",
+   "deletionMark": "N",
    "status": "20",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -628,6 +668,7 @@
   },
   {
    "sourceKey": "V-21-S",
+   "deletionMark": "N",
    "status": "21",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -642,6 +683,7 @@
   },
   {
    "sourceKey": "V-21-N",
+   "deletionMark": "N",
    "status": "21",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -657,6 +699,7 @@
   },
   {
    "sourceKey": "V-22-S",
+   "deletionMark": "N",
    "status": "22",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -672,6 +715,7 @@
   },
   {
    "sourceKey": "V-22-N",
+   "deletionMark": "N",
    "status": "22",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -687,6 +731,7 @@
   },
   {
    "sourceKey": "V-23-S",
+   "deletionMark": "N",
    "status": "23",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -701,6 +746,7 @@
   },
   {
    "sourceKey": "V-23-N",
+   "deletionMark": "N",
    "status": "23",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -716,6 +762,7 @@
   },
   {
    "sourceKey": "V-NULO",
+   "deletionMark": "N",
    "status": null,
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -732,6 +779,7 @@
   },
   {
    "sourceKey": "V-VAZIO",
+   "deletionMark": "N",
    "status": "",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -748,6 +796,7 @@
   },
   {
    "sourceKey": "V-99",
+   "deletionMark": "N",
    "status": "99",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -764,6 +813,7 @@
   },
   {
    "sourceKey": "V-TEXTO",
+   "deletionMark": "N",
    "status": "abc",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -780,6 +830,7 @@
   },
   {
    "sourceKey": "V-ZERO-A-ESQUERDA",
+   "deletionMark": "N",
    "status": "05",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -796,6 +847,7 @@
   },
   {
    "sourceKey": "V-PATIO-TESTE",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -812,6 +864,7 @@
   },
   {
    "sourceKey": "V-PATIO-TESTE-HIST",
+   "deletionMark": "N",
    "status": "6",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -828,6 +881,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-0000",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "0000-00-00",
@@ -844,6 +898,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-1899",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "1899-12-30",
@@ -860,6 +915,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-1970",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "1970-01-01",
@@ -876,6 +932,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-VAZIA",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "",
@@ -892,6 +949,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-30FEV",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-02-30",
@@ -908,6 +966,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-1434",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "1434-05-01",
@@ -924,6 +983,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-9930",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "9930-01-01",
@@ -940,6 +1000,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-TEXTO",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "10/03/2026",
@@ -956,6 +1017,7 @@
   },
   {
    "sourceKey": "V-ENTRADA-NULA",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": null,
@@ -972,6 +1034,7 @@
   },
   {
    "sourceKey": "V-SAIDA-0000",
+   "deletionMark": "N",
    "status": "6",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -988,6 +1051,7 @@
   },
   {
    "sourceKey": "V-SAIDA-VAZIA",
+   "deletionMark": "N",
    "status": "10",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -1004,6 +1068,7 @@
   },
   {
    "sourceKey": "V-HIST-ENTRADA-1970",
+   "deletionMark": "N",
    "status": "6",
    "confirmed": "S",
    "entryDate": "1970-01-01",
@@ -1018,6 +1083,7 @@
   },
   {
    "sourceKey": "V-NAO-CONFIRMADO",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "N",
    "entryDate": "2026-03-10",
@@ -1034,6 +1100,7 @@
   },
   {
    "sourceKey": "V-NAO-CONFIRMADO-TRANSITO",
+   "deletionMark": "N",
    "status": "13",
    "confirmed": "N",
    "entryDate": "2026-03-10",
@@ -1050,6 +1117,7 @@
   },
   {
    "sourceKey": "V-PATIO-SEM-MAPA",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -1066,6 +1134,7 @@
   },
   {
    "sourceKey": "V-PATIO-NULO",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -1082,6 +1151,7 @@
   },
   {
    "sourceKey": "V-FILIAL-SEM-MAPA",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -1098,6 +1168,7 @@
   },
   {
    "sourceKey": "V-MODO-A-COM-SAIDA-INVALIDA",
+   "deletionMark": "N",
    "status": "5",
    "confirmed": "S",
    "entryDate": "2026-03-10",
@@ -1114,6 +1185,7 @@
   },
   {
    "sourceKey": "V-PATIO-2",
+   "deletionMark": "N",
    "status": "1",
    "confirmed": "S",
    "entryDate": "2026-03-10",
