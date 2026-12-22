@@ -487,6 +487,7 @@ test("T-15 queda momentânea na atualização automática avisa e não apaga o q
   const before = server.calls.filter((call) => call === `GET ${BASE}`).length;
   await tick();
   assert.ok(server.calls.filter((call) => call === `GET ${BASE}`).length > before, "a atualização automática leu de novo");
+  assert.ok(byId(view.container, "release-contact-recipientNumber"), "o formulário continua na tela");
   assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "777", "o digitado continua");
   assert.match(text(view.container), /desatualizad/i);
   server.releaseStatus = 200;
