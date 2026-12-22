@@ -22,7 +22,7 @@ export type ChargeActorContext = {
 export const CHARGE_KINDS = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 
-export const ACCRUAL_RUN_STATUSES = ["running", "completed", "failed"] as const;
+export const ACCRUAL_RUN_STATUSES = ["running", "partial", "completed", "failed"] as const;
 export type AccrualRunStatus = (typeof ACCRUAL_RUN_STATUSES)[number];
 
 // Encargo do ledger. Money = string canônica "0.00" (Decimal(12,2)); refDate = "YYYY-MM-DD" (legenda local).
@@ -65,6 +65,9 @@ export type DailyAccrualRun = {
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+  // B-GRV-VARREDURA-DIARIA-500 — quantos processos faltavam quando a volta parou e em quantas fatias ela foi feita.
+  readonly remainingCount?: number;
+  readonly sliceCount: number;
   readonly startedAt: Date;
   readonly finishedAt?: Date;
   readonly createdAt: Date;

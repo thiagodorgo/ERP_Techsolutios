@@ -264,6 +264,8 @@ export function toDailyAccrualRunDto(run: DailyAccrualRun) {
     processedCount: run.processedCount,
     accruedCount: run.accruedCount,
     errorCount: run.errorCount,
+    remainingCount: run.remainingCount ?? null,
+    sliceCount: run.sliceCount,
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
     createdAt: run.createdAt.toISOString(),
