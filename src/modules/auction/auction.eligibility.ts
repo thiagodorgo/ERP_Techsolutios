@@ -77,7 +77,7 @@ export function auctionRestrictionReasons(
 ): string[] {
   const reasons: string[] = [];
   for (const alert of alerts) {
-    if (alert.type === "FINANCING") continue;
+    if (alert.type === "FINANCING" || alert.type === "RENAJUD") continue; // renajud apto com aviso
     if (alert.type === "THEFT") {
       reasons.push(AUCTION_ELIGIBILITY_REASONS.theft);
       continue;

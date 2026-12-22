@@ -308,6 +308,7 @@ export class AuctionService {
     };
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { auctionReclassify: gate });
+    await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito scrap
     const scrapThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const scrapChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyScrapAtomic({
@@ -352,6 +353,7 @@ export class AuctionService {
     };
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { unrecoverable: gate, reason });
+    await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito unrecoverable
     const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
@@ -1699,7 +1701,7 @@ export class AuctionEventService {
       if (auctionDateIsPast(auctionOnStr, now, c.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
       if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
       if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
-      // FINANCING não bloqueia (T-03); RENAJUD, THEFT, BLOCK, JUDICIAL_CASE bloqueiam
+      // FINANCING e RENAJUD não bloqueiam (T-03: apto com aviso); THEFT, BLOCK, JUDICIAL_CASE bloqueiam
       reasons.push(...auctionRestrictionReasons(c.restrictionAlerts));
       if (!c.notificationTrailComplete) reasons.push("notification_incomplete");
       if (!c.chainOk) reasons.push("chain_broken");

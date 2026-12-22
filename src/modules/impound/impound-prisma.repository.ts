@@ -12,6 +12,7 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
+import { assertPhysicalExitAllowedTx, rethrowPhysicalExit } from "./impound-renajud.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { entryDraftContentMatches, entryDraftRevision, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
@@ -1013,6 +1014,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }); // renajud transition prisma
     if (locked.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await this.client.impoundProcess.update({
       where: { id: input.processId },
@@ -1826,12 +1828,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const yard = await this.yardRepository();
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
     // (1) aloca a vaga: lock FOR UPDATE + FREE + FK dura em current_process_id (processo inexistente → rejeita AQUI).
-    await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
+    await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId }).catch(rethrowPhysicalExit); // renajud assign prisma
     // (2) lock do processo + yard_id.
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId } });
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: yardId, updated_by: input.actorId }) });
     // (3) append SPOT_ASSIGNED — falha aqui rola back a alocação (mesma tx; sem vaga órfã).
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
@@ -1845,7 +1849,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async vacateSpotAtomic(input: VacateSpotAtomicInput): Promise<ImpoundProcess> {
     const yard = await this.yardRepository();
-    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId });
+    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId });
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -1863,12 +1867,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const yard = await this.yardRepository();
     const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
     const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
-    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId });
+    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId, expectedProcessId: input.processId }).catch(rethrowPhysicalExit); // renajud move prisma
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId: toYardId } });
     if (crossYard) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: toYardId, updated_by: input.actorId }) });
     }
@@ -1896,6 +1902,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       foundation: input.foundation, activated_at: input.occurredAt, created_by: input.actorId,
     } });
     const nextStatus = locked.status === "AUCTION_CLOSED" ? locked.status : "JUDICIAL_HOLD";
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: nextStatus } }); // renajud hold prisma
     if (nextStatus !== locked.status) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: nextStatus } });
     }
@@ -1927,6 +1934,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       released_at: input.occurredAt, released_by: input.actorId,
       release_reason: input.reason, release_document_reference: input.documentReference,
     } });
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: active.origin_status as ImpoundStatus } }); // renajud unhold prisma
     if (locked.status !== active.origin_status) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: active.origin_status } });
     }
@@ -1986,6 +1994,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async finishVoidProcess(input: VoidProcessInput, locked: LockedProcessRow, voidAction: ImpoundVoidAction): Promise<ImpoundVoidResult> {
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "CANCELLED" } }); // renajud void prisma
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: {
       status: "CANCELLED", voided_at: input.occurredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anular congela as diárias no instante do ato; congelamento anterior é preservado.
@@ -2123,6 +2132,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_OTHER_DESTINATION
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "TRANSFERRED_OUT" } }); // renajud exits prisma
 
     let destinationYardId: string | undefined;
     let destinationSpotId: string | undefined;
@@ -2245,6 +2255,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       },
     });
 
+    // O ato acima já está gravado nesta transação: é ele, e não o nome da situação, que abre a exceção do Renajud.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "RELEASED_BY_COURT" } }); // renajud judicial prisma
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },
@@ -2262,7 +2274,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     `;
     const yard = await this.yardRepository();
     for (const spot of spots) {
-      await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
+      await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId, expectedProcessId: input.processId });
     }
 
     const processRow = await this.client.impoundProcess.findUnique({
@@ -2753,7 +2765,7 @@ export async function vacateAuctionPickupSpots(
   const { PrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
   const yard = new PrismaYardRepository(executor);
   for (const spot of spots) {
-    await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
+    await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId, expectedProcessId: input.processId });
   }
 }
 

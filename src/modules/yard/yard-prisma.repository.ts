@@ -25,7 +25,7 @@ import type {
   YardBranchRef,
   YardSpot,
 } from "./yard.types.js";
-import { YardError } from "./yard.types.js";
+import { spotProcessMismatchError, YardError } from "./yard.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -301,6 +301,7 @@ export class PrismaYardRepository implements YardRepository {
     if (locked.status !== "OCCUPIED") {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && locked.current_process_id !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo vacate prisma
     const updated = await this.client.yardSpot.update({
       where: { id: input.spotId },
       data: { status: "FREE", current_process_id: null, updated_by: input.actorId ?? null },
@@ -328,6 +329,7 @@ export class PrismaYardRepository implements YardRepository {
     if (from.status !== "OCCUPIED" || from.current_process_id === null) {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The source spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && from.current_process_id !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo move prisma
     if (to.status !== "FREE") {
       throw new YardError(409, "SPOT_NOT_FREE", "spot_not_free", "The destination spot is not free.");
     }

@@ -258,6 +258,8 @@ export type VacateSpotInput = {
   readonly tenantId: string;
   readonly actorId?: string;
   readonly spotId: string;
+  // Obrigatório dizer (sem `?`): o veículo que quem chama julga estar na vaga; `undefined` só para quem não tem processo.
+  readonly expectedProcessId: string | undefined;
 };
 
 export type MoveSpotInput = {
@@ -265,6 +267,7 @@ export type MoveSpotInput = {
   readonly actorId?: string;
   readonly fromSpotId: string;
   readonly toSpotId: string;
+  readonly expectedProcessId: string | undefined;
 };
 
 /** B-PATIO-FILIAL-OBRIGATORIA — o mínimo da filial que o serviço do pátio lê para validar o vínculo. */
@@ -284,4 +287,9 @@ export class YardError extends Error {
     super(message);
     this.name = "YardError";
   }
+}
+
+/** A vaga informada está com outro veículo: mover ou esvaziar por ela mexeria no veículo errado. */
+export function spotProcessMismatchError(): YardError {
+  return new YardError(409, "SPOT_PROCESS_MISMATCH", "spot_process_mismatch", "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.");
 }

@@ -89,6 +89,7 @@ import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_
 
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository, vacateAuctionPickupSpots } from "../impound/impound-prisma.repository.js";
+import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import type {
   AuctionActiveReleasePort,
@@ -352,6 +353,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "AUCTION_ELIGIBLE" }, to: { status: "DIRECT_RECYCLING" } }); // renajud scrap prisma
     // Re-verificação sob FOR UPDATE: rodadas 1..maxAttempts com strike DESERTED + edital COMPLETO (sequencial). Lê os
     // dados sob o lock e avalia com a MESMA função PURA do serviço/InMemory (evaluateScrapEdictGate) — reasons DISTINTOS.
     const desertedRows = await this.client.$queryRaw<Array<{ round_number: number }>>`
@@ -396,6 +398,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "DIRECT_RECYCLING" } }); // renajud unrecoverable prisma
     const activeRelease = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND status IN ('IN_PROGRESS', 'AUTHORIZED')
@@ -881,6 +884,10 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (rows.length === 0) throw lotNotInEventError();
   }
 
+  async assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void> {
+    await assertPhysicalExitAllowedTx(this.client, { tenantId, processId, from: { status: from }, to: { status: "DIRECT_RECYCLING" } }); // renajud recycling prisma
+  }
+
   // B-LEG-M06-04 — getLotById: leitura de um lote pelo id, com isolamento tenant.
   async getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
     const row = await this.client.auctionLot.findFirst({
@@ -1297,6 +1304,9 @@ export class PrismaAuctionRepository implements AuctionRepository {
     const activeHolds = await this.client.impoundHold.count({ where: { tenant_id: input.tenantId, process_id: input.processId, released_at: null } });
     if (activeHolds > 0) throw pickupError(409, "pickup_judicial_order_active");
     const decision = resolveTransition({ status: locked.status } as ImpoundProcess, "TRANSFERRED_OUT", { auctionPickup: { authorizationId: authorization.id } });
+    // B-FECHA-PATIO-RENAJUD — a retirada do arrematante também é saída: pergunta à mesma trava. O leiloado passa quando o
+    // arremate está registrado; quem confere o registro é o banco.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: decision.from }, to: { status: decision.to } }); // renajud auction pickup prisma
     let pickupRow;
     try {
       // ProcessExit ANTES do pickup (FK obrigatória process_exit_id) — R1 C3 item 4.
@@ -1648,6 +1658,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawSettledAtomic(input));
+  }
+
+  assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).assertRecyclingAllowed(tenantId, processId, from));
   }
 
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {

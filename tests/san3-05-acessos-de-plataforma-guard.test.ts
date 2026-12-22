@@ -1611,6 +1611,14 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×2"),
     "B-LEG-M03-CONFERENCIA-PERIODO F2: entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls): o repositório de cobrança recebe o MESMO tx, e cada método dele filtra tenant_id. Testes \"correcao estorna e relanca\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.assertPhysicalExitAllowedTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_bloqueia (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; decide se a saída do pátio é recusada. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-19 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.hasActiveRenajudTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_ativo (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; recusa abrir a liberação e montar o dossiê de reparo. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-05 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(

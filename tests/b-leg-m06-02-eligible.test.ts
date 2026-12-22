@@ -152,7 +152,6 @@ test("B-LEG-M06-02 T-02: cada trava individual vira reason distinto", async () =
 
   const cases: Array<[Partial<AuctionEligibilityCandidateData>, string]> = [
     [{ restrictionAlerts: [{ type: "THEFT", label: "Roubo" }] }, "theft_restriction"],
-    [{ restrictionAlerts: [{ type: "RENAJUD", label: "Renajud" }] }, "renajud_restriction"],
     [{ notificationTrailComplete: false }, "notification_incomplete"],
     [{ chainOk: false }, "chain_broken"],
     [{ hasActiveRelease: true }, "release_in_progress"],
@@ -174,8 +173,8 @@ test("B-LEG-M06-02 T-02: cada trava individual vira reason distinto", async () =
   }
 });
 
-// T-03 — FINANCING não bloqueia; RENAJUD e THEFT bloqueiam.
-test("B-LEG-M06-02 T-03: FINANCING não bloqueia; RENAJUD e THEFT bloqueiam", async () => {
+// T-03 — FINANCING e RENAJUD não bloqueiam (D-DONO-2212-CINCO-NA-RECOMENDACAO, item 4: apto com aviso); THEFT bloqueia.
+test("B-LEG-M06-02 T-03: FINANCING e RENAJUD não bloqueiam, com aviso; THEFT bloqueia", async () => {
   resetAll();
   const auctionOnStr = todayPlusDays(1);
   const repo = makeLocalEventRepo();
@@ -205,7 +204,8 @@ test("B-LEG-M06-02 T-03: FINANCING não bloqueia; RENAJUD e THEFT bloqueiam", as
 
   assert.ok(financing, "FINANCING candidate should appear in eligible list");
   assert.equal(financing?.eligible, true, "FINANCING should be eligible (does not block)");
-  assert.equal(renajud, undefined, "RENAJUD should be filtered out (ineligible)");
+  assert.equal(renajud?.eligible, true, "RENAJUD should be eligible (does not block)");
+  assert.deepEqual(renajud?.restriction_alerts, [{ type: "RENAJUD", label: "Renajud" }], "RENAJUD keeps its alert");
   assert.equal(theft, undefined, "THEFT should be filtered out (ineligible)");
 });
 

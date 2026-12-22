@@ -658,7 +658,7 @@ test("T-25 (rota): filtro por restrição ativa pela rota real, com total coeren
     assert.equal(afterClosure.body.pagination.total, 0, "restrição encerrada não qualifica");
   });
 });
-// ── T-26-A · P-D6 = A (D-DONO-0512-P-D6-RESTRICAO-SO-ALERTA): restrição é ALERTA, não trava ─────────────────
+// ── T-26-A · P-D6 = A (D-DONO-0512-P-D6-RESTRICAO-SO-ALERTA): restrição é ALERTA, não trava — salvo o RENAJUD ──
 async function makeReleasable(tenantId: string): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
@@ -700,7 +700,8 @@ async function makeReleasable(tenantId: string): Promise<string> {
   return process.id;
 }
 
-test("T-26-A: restrição ativa não muda o caminho de liberação e JUDICIAL_HOLD continua bloqueado", async () => {
+// Só o RENAJUD saiu da regra "restrição é alerta" (decisoes-dono.md:2411, "Bloquear, exceto leiloado").
+test("T-26-A: só o Renajud trava a liberação; as outras restrições seguem alerta e JUDICIAL_HOLD continua bloqueado", async () => {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetReleaseRuntimeForTests();
@@ -714,11 +715,11 @@ test("T-26-A: restrição ativa não muda o caminho de liberação e JUDICIAL_HO
 
   const restricted = await makeReleasable(tenantId);
   const control = await makeReleasable(tenantId);
-  for (const type of ["RENAJUD", "THEFT", "BLOCK"] as const) {
+  for (const type of ["THEFT", "BLOCK", "FINANCING", "JUDICIAL_CASE"] as const) {
     await service.createLegalRestriction(a, restricted, restrictionBody({ type }));
   }
   const row = toImpoundProcessListDto(await service.list(a, {})).items.find((item) => item.id === restricted);
-  assert.equal(row?.restrictionAlerts?.length, 3, "as três restrições ativas aparecem como alerta em texto");
+  assert.equal(row?.restrictionAlerts?.length, 4, "as quatro restrições ativas aparecem como alerta em texto");
 
   // Mesma aresta autorizada de antes: start funciona com restrição ativa (M22-A mata este teste).
   const started = await release.start(releaseActor, restricted, {});
@@ -728,6 +729,26 @@ test("T-26-A: restrição ativa não muda o caminho de liberação e JUDICIAL_HO
   const controlStarted = await release.start(releaseActor, control, {});
   assert.equal(controlStarted.release.status, started.release.status, "comportamento idêntico ao processo sem restrição");
   assert.equal((await service.get(a, control)).status, "RELEASE_IN_PROGRESS");
+
+  // Renajud ativo trava, inclusive com fim marcado para o futuro; encerrado ou ainda não iniciado, não.
+  const day = 24 * 3_600_000;
+  const at = (days: number) => new Date(Date.now() + days * day);
+  const renajudCases = [
+    { label: "ativo", from: at(-1), to: undefined, blocks: true },
+    { label: "ativo com fim futuro", from: at(-1), to: at(1), blocks: true },
+    { label: "encerrado", from: at(-3), to: at(-1), blocks: false },
+    { label: "ainda não iniciado", from: at(1), to: undefined, blocks: false },
+  ];
+  for (const { label, from, to, blocks } of renajudCases) {
+    const processId = await makeReleasable(tenantId);
+    await getMemoryImpoundRepositoryForTests().createLegalRestriction({
+      tenantId, processId, type: "RENAJUD", reason: "Restrição de trânsito", origin: "MANUAL", validFrom: from,
+      ...(to ? { validTo: to, closureReason: "Baixa" } : {}), createdBy: releaseActor.userId,
+    } as Parameters<ReturnType<typeof getMemoryImpoundRepositoryForTests>["createLegalRestriction"]>[0]);
+    const outcome = await release.start(releaseActor, processId, {}).then(() => "abriu", (error: { reason?: string }) => error.reason);
+    assert.equal(outcome, blocks ? "release_renajud_active" : "abriu", `Renajud ${label}`);
+    assert.equal((await service.get(a, processId)).status, blocks ? "ACTIVE_CUSTODY" : "RELEASE_IN_PROGRESS", `Renajud ${label}`);
+  }
 
   // JUDICIAL_HOLD permanece sem aresta de liberação — a restrição não cria nem remove trava.
   const held = seededProcess(tenantId, { status: "JUDICIAL_HOLD" });
