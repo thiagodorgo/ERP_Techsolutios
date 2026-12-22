@@ -325,7 +325,11 @@ if (!connectionString) {
       },
       {
         primeiroConfirma: { statuses: [201, 200], waited: true, groups: 1, installments: 3, balance: -100, audits: 1 },
-        primeiroDesfaz: { statuses: [500, 201], waited: true, groups: 1, installments: 3, balance: -100, audits: 1 },
+        // A falha injetada depois do INSERT do 1º envio é um Error cru: sob o regime saneado de erros da main
+        // (sendRouteError em src/modules/core-saas/routes/http.ts + classifyPublicError em
+        // src/infra/logging/public-error.ts), Error que não é infra caída responde 400 — o 500 é reservado à
+        // queda de infra. O rollback em si é afirmado por groups/installments/balance/audits e pelo 201 do 2º envio.
+        primeiroDesfaz: { statuses: [400, 201], waited: true, groups: 1, installments: 3, balance: -100, audits: 1 },
         parcelasDiferentes: { statuses: [201, 409], waited: true, groups: 1, installments: 3, balance: -100, audits: 1 },
       },
     );
