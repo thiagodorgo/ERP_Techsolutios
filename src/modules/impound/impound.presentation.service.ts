@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -25,6 +26,9 @@ import {
 } from "./impound.notifications.service.js";
 
 type RawRecord = Record<string, unknown>;
+
+const OVERDUE_PAGE = 500;
+const logger = createLogger();
 
 export class PresentationService {
   constructor(
@@ -149,23 +153,56 @@ export class PresentationService {
     });
   }
 
+  // B-GRV-VARREDURA-DIARIA-500 — percorre TODAS as páginas (cursor por id): a vencida já marcada continua candidata até
+  // a reapresentação, então uma página só deixava as demais sem marcação. A marcação segue a ordem do vencimento: a
+  // notificação é uma por processo, e quem tem duas obrigações vencidas recebe a do prazo mais antigo.
   async markOverdueTenant(tenantId: string, now = new Date()): Promise<number> {
     if (!this.notificationService) return 0;
-    const candidates = await this.repository.listOverdueCandidates(
-      tenantId,
-      now,
-      500,
-    );
+    const overdue: Array<Pick<ImpoundPresentation, "processId" | "dueAt">> = [];
+    let afterId: string | undefined;
+    for (;;) {
+      const page = await this.repository.listOverdueCandidates(
+        tenantId,
+        now,
+        OVERDUE_PAGE,
+        afterId,
+      );
+      for (const { processId, dueAt } of page) overdue.push({ processId, dueAt });
+      if (page.length < OVERDUE_PAGE) break;
+      afterId = page[page.length - 1].id;
+    }
+    overdue.sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime());
+
     let marked = 0;
-    for (const candidate of candidates) {
-      const result =
-        await this.notificationService.markRepairPresentationOverdue(
+    let failed = 0;
+    let firstFailure: { processId: string; error: unknown } | undefined;
+    for (const candidate of overdue) {
+      try {
+        const result =
+          await this.notificationService.markRepairPresentationOverdue(
+            tenantId,
+            candidate.processId,
+            candidate.dueAt,
+            now,
+          );
+        if (result) marked += 1;
+      } catch (error) {
+        failed += 1; // isola a obrigação que lança; as demais seguem
+        firstFailure ??= { processId: candidate.processId, error };
+      }
+    }
+    if (firstFailure) {
+      // Nenhuma passou: é falha geral (ex.: banco fora do ar). Sobe, e a varredura da organização não conta como feita.
+      if (failed === overdue.length) throw firstFailure.error;
+      logger.warn(
+        {
           tenantId,
-          candidate.processId,
-          candidate.dueAt,
-          now,
-        );
-      if (result) marked += 1;
+          failed,
+          processId: firstFailure.processId,
+          err: firstFailure.error instanceof Error ? firstFailure.error.name : "error",
+        },
+        "impound.notify-due: reapresentações vencidas sem marcação nesta varredura; serão tentadas na próxima",
+      );
     }
     return marked;
   }

@@ -81,7 +81,9 @@ export interface NotificationRepository {
   loadScheduleContext(tenantId: string, processId: string): Promise<NotificationScheduleContext | undefined>;
   // Candidatos do SWEEP: entered_at set, frozen_at NULL, status != JUDICIAL_HOLD, scope PUBLIC_AGREEMENT. Prisma-only
   // (o sweep é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam markDueProcess direto).
-  listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
+  // B-GRV-VARREDURA-DIARIA-500 — página por cursor: ordem por `id` (imutável) e só `id > afterId`, para a varredura
+  // alcançar todos os processos e não só os primeiros `limit`.
+  listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]>;
   // B-SEG-RECORTE-PATIO F07a — `scope` é OBRIGATÓRIO nas cinco leituras abaixo: quem chama decide o alcance.
   // `{}` = organização inteira; dimensões presentes e vazias = nenhuma linha.
   // B-LEG-M01-08 — filas da organização, só leitura. O retrato dos processos que correm o rito + a trilha
