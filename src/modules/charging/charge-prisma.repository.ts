@@ -52,6 +52,7 @@ import {
   type ListChargesInput,
   type ManualSettlementReceipt,
   type ManualSettlementStore,
+  type PeekedManualSettlement,
   type ReopenSettledChargesInput,
   type SettlementReversalStore,
   type StoredSettlementReversal,
@@ -1403,10 +1404,12 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     });
   }
 
-  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId),
-    );
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const stored = await new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId);
+      if (!stored) return undefined;
+      return { ...stored, reversed: (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
+    });
   }
 
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {

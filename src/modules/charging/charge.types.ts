@@ -603,6 +603,8 @@ export type StoredManualSettlement = {
   readonly createdAt: Date;
 };
 
+export type PeekedManualSettlement = StoredManualSettlement & { readonly reversed: boolean };
+
 export type InsertManualSettlementInput = {
   readonly id: string;
   readonly tenantId: string;
@@ -718,7 +720,8 @@ export type SettlementUnitContext = {
 export interface SettlementUnitRunner {
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
-  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-08a — traz, da MESMA leitura, se o ato já foi estornado (repetir uma quitação estornada recusa). */
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined>;
   /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
   /** B-LEG-M03-08a — leituras do estorno FORA da unidade (repetição, disputa e leitura do recibo). */

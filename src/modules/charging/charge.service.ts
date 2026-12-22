@@ -750,7 +750,7 @@ export class ChargeService {
         await assertChargeProcessInScope(actor, normalizedId, this.getProcess); // recorte-patio-03r replay-settle
         const winner = await runner.peekSettlement(actor.tenantId, actor.userId, parsed.clientActionId);
         if (winner && winner.requestFingerprint === fingerprint) {
-          if (await runner.findReversalBySettlement(actor.tenantId, winner.id)) throw settlementReversedError();
+          if (winner.reversed) throw settlementReversedError();
           return { kind: "settlement", replayed: true, receipt: winner.receipt };
         }
         throw duplicateSettlementActionError();

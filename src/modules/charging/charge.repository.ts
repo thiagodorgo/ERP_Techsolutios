@@ -1019,7 +1019,10 @@ export function createMemorySettlementUnitRunner(
         }),
       );
     },
-    peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+    async peekSettlement(tenantId, actorUserId, clientActionId) {
+      const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);
+      return stored && { ...stored, reversed: Boolean(await reversals.findBySettlement(tenantId, stored.id)) };
+    },
     findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
     peekReversal: (tenantId, actorUserId, clientActionId) => reversals.findByAction(tenantId, actorUserId, clientActionId),
     findReversalBySettlement: (tenantId, settlementId) => reversals.findBySettlement(tenantId, settlementId),

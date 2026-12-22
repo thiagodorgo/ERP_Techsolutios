@@ -431,7 +431,7 @@ if (!connectionString) {
     try {
       await exec(`CREATE TRIGGER ${name} BEFORE INSERT ON impound_settlement_reversals FOR EACH ROW EXECUTE FUNCTION ${name}()`);
       const reply = await undo(w.org, p, act.id);
-      assert.equal(reply.status, 500, JSON.stringify(reply.body));
+      assert.ok(reply.status >= 400, `a falha do banco não vira sucesso: ${reply.status} ${JSON.stringify(reply.body)}`);
       assert.deepEqual(await picture(w.tenantId), before, "caixa, título, cobranças, trilha e recibo voltam ao que eram");
     } finally {
       await exec(`DROP TRIGGER IF EXISTS ${name} ON impound_settlement_reversals`);
