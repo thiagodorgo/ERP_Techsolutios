@@ -501,6 +501,23 @@ export function applyFinancialEntriesReverseBornBlock<T extends string>(permissi
   return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-LEG-M03-08a — `charging:reverse_settlement` (estornar a quitação do pátio) segue a mesma regra do estorno do
+// Financeiro (D-DONO-2012-ESTORNO-PAPEL-MISTO): papel de plataforma SOZINHO não estorna, nem com concessão individual;
+// junto com um papel da organização que tem o estorno POR PAPEL, fica. `finance` e `legacy_finance` NÃO estão na lista:
+// eles não têm esta chave, e plataforma + Financeiro estornaria só com o que a plataforma dá.
+export const SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export const SETTLEMENT_REVERSE_KEEPER_ROLES: ReadonlySet<Role> = new Set<Role>([
+  "tenant_admin",
+  "manager",
+  "legacy_yard_supervisor",
+  "legacy_unit_manager",
+]);
+export function applySettlementReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  if (roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => permission !== "charging:reverse_settlement"); // SETTLEMENT_REVERSE_BORN_BLOCK
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -2008,8 +2025,11 @@ export function resolvePermissionsForRoles(
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
     applyLegacyMediaUploadBornBlock(
-      applyFinancialEntriesReverseBornBlock(
-        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+      applySettlementReverseBornBlock(
+        applyFinancialEntriesReverseBornBlock(
+          applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+          roles,
+        ),
         roles,
       ),
       roles,

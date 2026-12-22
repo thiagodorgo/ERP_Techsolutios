@@ -1624,7 +1624,9 @@ o estado atual não permite o salto.
 | POST | `/impound-processes/:id/charges` | `charging:create` | Encargo manual (remoção/adicional/ajuste). **B-LEG-M03-03b:** com `serviceCatalogId` (item do catálogo), corpo `{ kind: "REMOVAL" | "ADDITIONAL", serviceCatalogId, informedQuantity?, unitAmount? (só na modalidade AMOUNT), description?, refDate? }`: o servidor resolve a tarifa vigente na ENTRADA do processo e aplica os termos do item — franquia (`free_allowance`) só em DAILY, DISTANCE e HOURLY, nunca recusa (dentro da franquia cobra 0); teto por item (`quantity_cap`) sobre o já lançado do mesmo item no processo, pago ou não, lido sob a trava do processo (linha totalmente estornada fora); total = quantidade × unitário, meio centavo para cima, em aritmética inteira. UNIT sem quantidade = 1; AMOUNT = 1 × o valor do corpo. O encargo no DTO ganha `serviceCatalogId`, `billingMode`, `informedQuantity`, `franchiseApplied`, `capApplied`, `capReached` (nulos no lançamento manual sem item). Recusas: 400 `invalid_kind` (ADJUSTMENT com item); 422 `no_current_tariff` (item sem termos ou sem tarifa vigente), `billing_mode_unset`, `daily_is_engine_only`, `unit_amount_not_allowed`; 409 `removal_already_charged`. Auditoria `charging.charge.created` só com `{kind, hasCatalogItem}`: nunca valor nem texto livre. |
 | GET | `/impound-processes/:id/charge-comments[?chargeId=uuid]` | `charging:read` + `screen:impound_charges` | Observações do processo, com filtro opcional por encargo. Resposta `{data:[{id,processId,chargeId,authorName,body,alert,createdAt}]}`; 400 `invalid_uuid`, 404 `process_not_found`. |
 | POST | `/impound-processes/:id/charge-comments` | `charging:create` + `screen:impound_charges` | Cria observação imutável `{body,chargeId?,alert?}`; 201 com o mesmo DTO; 400 `required_field`/`field_too_long`, 422 `comment_charge_mismatch`, 404 `process_not_found`. `tenant_id` do corpo é ignorado. Auditoria `charging.comment.created` contém somente `hasChargeId` e `alert`. |
-| POST | `/impound-processes/:id/charges/settle` | `charging:settle` | Quitação dos encargos. |
+| POST | `/impound-processes/:id/charges/settle` | `charging:settle` | Quitação dos encargos. **B-LEG-M03-08a:** repetir o pedido de uma quitação já estornada responde 409 `settlement_reversed`. |
+| POST | `/impound-processes/:processId/settlement-receipt/:id/reverse` | `charging:reverse_settlement` + `screen:impound_settlement` | **B-LEG-M03-08a (fluxo 023).** Estorna a quitação de balcão lançada errada, com o veículo ainda no pátio. Ver §3.17.4. |
+| GET | `/impound-processes/:processId/settlement-receipt/:id` | `impound:read` + `screen:financial_receipt_detail` | Recibo da quitação (retrato gravado, nunca recalculado). **B-LEG-M03-08a:** ganha `reversal`, `null` ou `{ reversedAt, reversedByName, reason }`; o retrato não muda. |
 | GET/POST | `/impound-processes/:id/release` (+ `/start`, `/consume`, `/recipient`, `/checks`, `/approve`, `/for-repair/start`, `/for-repair/return`) | `impound:read`/`transition`, `release:process`/`approve` | Liberação do veículo (I5). |
 | GET | `/impound-processes/:id/release/legacy-billed-period` | `impound:read` | Conferência do período faturado no legado: `{ data: { applies, status, checkedAt, legacyBilledThrough } }`, com `status` em `not_applicable`, `pending`, `confirmed` ou `divergent`. Outra organização/pátio responde 404 uniforme. Falha de leitura responde 503 `legacy_billed_period_unavailable`. `start` e `consume` recusam origem legada não confirmada com 409 `legacy_billed_period_unconfirmed`, inclusive sob a trava transacional. |
 | GET | `/impound-processes/:id/release/term` | `impound:read` na rota; `release:process` e alçada do processo no serviço; perfil legado exige a tela Liberações | DTO em allowlist com emitente jurídico, timbre, veículo, destinatário, pátio e total quitado da liberação. Documento do proprietário e telefone de quem retira mascarados sem `parties:read_personal`; leitura em claro gera registro de acesso. Outra organização ou fora da alçada: 404 sem dados. Leitores ausentes: 503 `term_unavailable` antes da leitura. **B-LEG-IMPRESSOS-F2c-srv:** chave aditiva `charges` = `{ items: [{ name, billingModeLabel, quantity, maxQuantity, unitAmount, total, periodText }], showMaxQuantity, showPeriod, total, currency, observation }`, sem id nenhum; valores "0.00"; `billingModeLabel` no vocabulário do termo antigo (Diária, Unitária, Por KM Rodado, Por Hora, Por Valor); ordem de lançamento; `total` = soma de todas as linhas do livro e igual a Σ `items.total`. Todo perfil que lê o termo recebe `charges` (resposta do dono P-F2c-2 = A; as rotas de cobrança não mudam). Livro que não fecha: 409 `term_items_unbalanced` sem dados. |
@@ -1805,16 +1807,42 @@ As três leituras abaixo exigem `fiscal_documents:read`, organização do ator a
 
 Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo** — `DRAFT`, `PROCESSING`, `UNKNOWN`, `CONFIRMED` ou `CANCELLING` — exige o rito fiscal concluído antes de estornar, reabrir ou ajustar o ledger do processo (D7, opção A do dono). A tentativa **falha fechada** com `422` (`code: FISCAL_RITO_REQUIRED`, `reason: fiscal_rito_required`) e **não grava nada** — zero estorno, zero ADJUSTMENT, zero evento, zero carimbo. `REJECTED` e `CANCELLED` são terminais e **não** bloqueiam. A consulta usa somente `tenant_id` do ator autenticado + `process_id` sob RLS/FORCE (papel `NOSUPERUSER NOBYPASSRLS`); nunca lê `tenant_id`/`yard_id` de body, header ou parâmetro.
 
-**Onde a trava se aplica** (os quatro escritores de estorno/reabertura):
+**Onde a trava se aplica** (os escritores de estorno/reabertura):
 
 | Operação | Condição da D7 |
 |---|---|
 | `POST /impound-processes/:processId/charges/settle` (quitação/reconciliação) | somente quando há estorno de **líquido ≠ 0** (`estornosLiquidos.length > 0`); quitação comum e reconciliação sem estorno não consultam a D7 |
 | `POST /impound-processes/:processId/release/revert` | antes da primeira escrita de revogação |
+| `POST /impound-processes/:processId/settlement-receipt/:id/reverse` | sempre, antes da primeira escrita |
 | `POST /impound-processes/:processId/charges` com `kind: ADJUSTMENT` | `total_amount` **diferente de zero** (positivo ou negativo); zero, `REMOVAL` e `ADDITIONAL` não consultam |
 | `PATCH /impound-processes/:processId` (correção da data de entrada) | somente quando o recálculo gera estorno de líquido ≠ 0 |
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
+
+### 3.17.4 Estorno da quitação de balcão (B-LEG-M03-08a, fluxo `023`)
+
+`POST /impound-processes/:processId/settlement-receipt/:id/reverse` — corpo fechado `{ "client_action_id": "<1 a 120>", "reason": "<3 a 500 caracteres>" }`; outra chave dá 400 `unknown_field`, motivo vazio 400 `required_field`. O estorno é sempre do ato inteiro; não há campo de valor.
+
+Uma transação só: contra-lançamento de mesmo valor na mesma conta; o título da quitação vai a **cancelado** (aberto, cobraria a mesma dívida outra vez); todas as cobranças que o ato marcou, e só elas, voltam a ficar em aberto; o requisito de quitação da liberação em andamento volta a pendente, sem mexer na autorização; um evento `SETTLEMENT_REVERSAL` entra na trilha de custódia; o recibo original não muda e ganha um registro de estorno com motivo, autor e hora.
+
+Resposta 201 (200 na repetição do mesmo pedido, com `replayed: true`): `{ data: { id, settlementId, reversedAt, reversedByName, reason, amount, currency, reopenedChargeCount, replayed } }`. Sem organização, título, lançamento nem identificador do autor. Auditoria `charging.settlement_reversed`: só `{ reopenedCount, replayed }`.
+
+| Situação | Resposta |
+|---|---|
+| Recibo inexistente, de outro processo, de outro pátio ou de outra organização | 404 `settlement_not_found`, o mesmo corpo |
+| Mesma chave com outro recibo ou outro motivo | 409 `duplicate_action` |
+| Recibo já estornado por outro pedido | 409 `settlement_already_reversed` |
+| Veículo já saiu, foi a leilão a partir do lote, ou processo encerrado | 409 `reversal_not_allowed` |
+| Mês fechado (o de hoje ou o do recebimento) | 422 `period_closed` |
+| Recebimento conciliado com o banco | 422 `entry_reconciled` |
+| Nota fiscal viva | 422 `fiscal_rito_required` |
+| Título alterado, ou recebimento já desfeito, no Financeiro | 409 `settlement_title_changed` |
+| Cobranças ou título mudaram durante o ato | 409 `settlement_state_changed` |
+| Há diária sem valor dentro do período devido (a quitação a retirou, ou já estava zerada) | 409 `reversal_needs_daily_review` |
+
+Nada é gravado em nenhuma recusa. A última linha alcança também a quitação **parcial** com data anterior: ela zera diárias que não escolheu, e que por isso não aparecem no recibo.
+
+Efeitos declarados: relatórios de recebimentos por data deixam de listar o recebimento estornado, dentro de mês ainda aberto; com liberação em andamento, a contagem de diárias segue parada como em qualquer liberação não paga.
 
 ### 3.17.3 Reentrada no pátio e repetição segura do estorno (B-LEG-M01-05b)
 

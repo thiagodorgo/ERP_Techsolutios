@@ -299,6 +299,17 @@ export type ReverseDailyChargesInput = {
   readonly occurredAt: Date;
 };
 
+/** B-LEG-M03-08a — reabertura das cobranças de UM ato estornado: só os ids do recibo, só com o carimbo daquele ato. */
+export type ReopenSettledChargesInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly chargeIds: readonly string[];
+  readonly settledAt: Date; // `paid_at` do ato: carimbo diferente = o ledger mudou, e nada é reaberto
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
 export type SettleResult = {
   readonly settledTotal: string; // Σ net do ledger APÓS o estorno (canônico "0.00")
   readonly settledCount: number; // linhas exigíveis carimbadas settled_* neste passe
@@ -398,6 +409,11 @@ export interface SettlementChargePort {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   settleProcess(input: SettleProcessInput): Promise<SettleResult>;
+  /**
+   * B-LEG-M03-08a — tira o carimbo `settled_*` das cobranças do ato (nunca `amount`) e encadeia 1 evento
+   * SETTLEMENT_REVERSAL, sob a trava do processo. A contagem tem de bater com a do recibo; senão 409 e nada muda.
+   */
+  reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number>;
 }
 
 /** Recorte do processo travado (FOR UPDATE) que o ato precisa: status do corte de leilão + identificação do pagador. */
@@ -625,6 +641,51 @@ export interface ManualSettlementStore {
   findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
 }
 
+/** B-LEG-M03-08a — o estorno de um ato, como está gravado (impound_settlement_reversals, só-inserção). */
+export type StoredSettlementReversal = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly titleId: string;
+  readonly originalEntryId: string;
+  readonly counterEntryId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly reason: string;
+  readonly reopenedChargeCount: number;
+  readonly occurredAt: Date;
+};
+
+/** Violação de unicidade do estorno (recibo ou chave de ação): a transação caiu; o serviço relê fora dela. */
+export class SettlementReversalDuplicateError extends Error {
+  constructor(readonly constraint: string) {
+    super(`Settlement reversal unique violation: ${constraint}`);
+    this.name = "SettlementReversalDuplicateError";
+  }
+}
+
+/** Depósito do estorno, ligado à transação corrente (nunca abre tx própria). */
+export interface SettlementReversalStore {
+  insert(record: StoredSettlementReversal): Promise<StoredSettlementReversal>;
+  findBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined>;
+  findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined>;
+}
+
+export type SettlementReversalResult = {
+  readonly reversal: StoredSettlementReversal;
+  readonly amount: string;
+  readonly currency: string;
+  readonly replayed: boolean;
+};
+
+/** Recibo original (imutável) mais o estorno, quando houver. */
+export type ManualSettlementReceiptDetail = {
+  readonly receipt: ManualSettlementReceipt;
+  readonly reversal: StoredSettlementReversal | null;
+};
+
 /**
  * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
  * período in-tx), o ledger ligado ao MESMO tx e o depósito do ato. `findProcessForUpdate` trava o processo
@@ -634,6 +695,7 @@ export type SettlementUnitContext = {
   readonly fin: FinancialUowContext;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
+  readonly reversals: SettlementReversalStore; // B-LEG-M03-08a
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
@@ -648,6 +710,8 @@ export type SettlementUnitContext = {
    * (inexistente, apagado ou não armazenado): o recibo então sai sem logo.
    */
   retainReceiptLogo(tenantId: string, attachmentId: string): Promise<boolean>;
+  /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
+  resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
@@ -657,6 +721,9 @@ export interface SettlementUnitRunner {
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
   /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-08a — leituras do estorno FORA da unidade (repetição, disputa e leitura do recibo). */
+  peekReversal(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined>;
+  findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined>;
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

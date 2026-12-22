@@ -383,3 +383,48 @@ export function buildSettlementFingerprint(input: SettlementFingerprintInput): s
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
+
+// B-LEG-M03-08a — corpo do estorno da quitação: SÓ a chave de ação e o motivo. Nenhum campo de valor existe (o estorno
+// é sempre do ato inteiro). Tamanho em caracteres (code points), como o CHECK do banco conta.
+const SETTLEMENT_REVERSAL_BODY_FIELDS = new Set(["client_action_id", "reason"]);
+
+export type SettlementReversalBody = {
+  readonly clientActionId: string;
+  readonly reason: string;
+};
+
+export function parseSettlementReversalBody(body: unknown): SettlementReversalBody {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ChargeError(400, "CHARGE_INVALID", "required_field", "The request body is required.");
+  }
+  const fields = body as Record<string, unknown>;
+  if (Object.keys(fields).some((key) => !SETTLEMENT_REVERSAL_BODY_FIELDS.has(key))) {
+    throw new ChargeError(400, "CHARGE_INVALID", "unknown_field", "The request body has a field that is not accepted.");
+  }
+  const clientActionId = parseClientActionId(fields.client_action_id);
+  const reason = typeof fields.reason === "string" ? (maskRawPanInFreeText(fields.reason.trim()) ?? "") : "";
+  if (!reason) {
+    throw new ChargeError(400, "CHARGE_INVALID", "required_field", "reason is required.");
+  }
+  if ([clientActionId, reason].some((value) => value.includes("\u0000"))) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_field", "The request body has an invalid character.");
+  }
+  const length = [...reason].length;
+  if (length < 3) {
+    throw new ChargeError(400, "CHARGE_INVALID", "field_too_short", "reason must be at least 3 characters.");
+  }
+  if (length > 500) {
+    throw new ChargeError(400, "CHARGE_INVALID", "field_too_long", "reason must be at most 500 characters.");
+  }
+  return { clientActionId, reason };
+}
+
+/** Fingerprint do pedido de estorno: mesma chave + mesmo recibo + mesmo motivo ⇒ repetição; senão 409. */
+export function buildSettlementReversalFingerprint(input: {
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly reason: string;
+}): string {
+  const canonical = canonicalJson({ v: 1, processId: input.processId, settlementId: input.settlementId, reason: input.reason });
+  return createHash("sha256").update(canonical).digest("hex");
+}

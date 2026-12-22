@@ -140,6 +140,8 @@ export const CUSTODY_EVENT_TYPES = [
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
   "SETTLEMENT",
+  // B-LEG-M03-08a — estorno do ato de quitação: as cobranças do recibo voltaram a ficar em aberto.
+  "SETTLEMENT_REVERSAL",
   "AUCTION_PREP",
   "AUCTION_LOTTED",
   "AUCTION_SOLD",

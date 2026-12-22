@@ -1,0 +1,257 @@
+import { randomUUID } from "node:crypto";
+
+import { deriveCompetencia } from "../../config/business-time.js";
+import { assertTitlePaymentPeriodInUnit, reverseEntryInUnit } from "../financial-entries/financial-entry.service.js";
+import { FinancialEntryError, type FinancialEntry } from "../financial-entries/financial-entry.types.js";
+import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
+import type { FinancialUowContext } from "../financial-uow/index.js";
+import { dailyNetCents, settlementStateChangedError } from "./charge.repository.js";
+import {
+  ChargeError,
+  type AccrualContext,
+  type ChargeActorContext,
+  type ProcessCharge,
+  type SettlementReversalResult,
+  type SettlementUnitContext,
+  type StoredManualSettlement,
+  type StoredSettlementReversal,
+} from "./charge.types.js";
+import { moneyToCents, type SettlementReversalBody } from "./charge.validators.js";
+
+// ── B-LEG-M03-08a — ESTORNO da quitação de balcão lançada errada, com o veículo ainda no pátio (fluxo 023) ──────────
+// UMA transação por ato: o dinheiro sai do caixa (contra-lançamento), o título é CANCELADO (aberto, ele cobraria a
+// mesma dívida outra vez), as cobranças do ato voltam a ficar em aberto, o requisito de quitação da liberação volta a
+// pendente e o recibo ganha um registro de estorno (nunca é alterado). Falhou qualquer passo ⇒ nada fica gravado.
+// Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → lançamento → título. A mesma da
+// quitação e do estorno do Financeiro. NENHUMA escrita acontece antes do contra-lançamento.
+
+// Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu, foi a leilão a
+// partir do lote ou o processo acabou: é a fatia 08b.
+export const REVERSIBLE_PROCESS_STATUSES: ReadonlySet<string> = new Set([
+  "RECEPTION",
+  "ACTIVE_CUSTODY",
+  "JUDICIAL_HOLD",
+  "RELEASE_IN_PROGRESS",
+  "AUCTION_ELIGIBLE",
+  "AUCTION_PREP",
+]);
+
+export type SettlementReversalUnitInput = {
+  readonly actor: ChargeActorContext;
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly parsed: SettlementReversalBody;
+  readonly fingerprint: string;
+  /** Data do recebimento lida FORA da unidade: só define quais meses travar primeiro (o ato é imutável). */
+  readonly paidAt: Date;
+  readonly now: Date;
+  /** Quantas diárias o processo deve hoje (teto e congelamento), pela MESMA conta da liberação — vem do serviço. */
+  readonly countDueDailies: (accrual: AccrualContext, ledger: readonly ProcessCharge[], now: Date) => number;
+};
+
+export function settlementNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "settlement_not_found", "Settlement receipt was not found.");
+}
+
+export function settlementAlreadyReversedError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "settlement_already_reversed", "This settlement has already been reversed.");
+}
+
+/** Repetição de uma quitação JÁ ESTORNADA: devolver o recibo original diria "quitado" sem estar. */
+export function settlementReversedError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "settlement_reversed", "This settlement was reversed; start a new settlement.");
+}
+
+export function reversalDuplicateActionError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "duplicate_action",
+    "A settlement reversal with this client_action_id already exists for a different request.",
+  );
+}
+
+function reversalNotAllowedError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "reversal_not_allowed",
+    "The vehicle is no longer in the yard; this settlement cannot be reversed here.",
+  );
+}
+
+// E-03: a mesma frase serve à diária retirada por data anterior e à zerada por ajuste manual ou conferência.
+function reversalNeedsDailyReviewError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "reversal_needs_daily_review",
+    "There are daily charges with no amount within the period owed; review them before reversing this settlement.",
+  );
+}
+
+function settlementTitleChangedError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "settlement_title_changed",
+    "The title of this settlement was changed in the financial module; nothing was reversed.",
+  );
+}
+
+export async function runSettlementReversalInUnit(
+  unit: SettlementUnitContext,
+  input: SettlementReversalUnitInput,
+): Promise<SettlementReversalResult> {
+  const { tenantId, userId } = input.actor;
+  // (1) Período PRIMEIRO, sem repetir e em ordem crescente: o mês do recebimento (o título cancelado é dele) e o de
+  // hoje (o contra-lançamento é dele). Fechado, qualquer um dos dois ⇒ 422 period_closed.
+  const competencia = deriveCompetencia(input.now);
+  const months = [...new Set([deriveCompetencia(input.paidAt), competencia])].sort();
+  for (const month of months) await assertTitlePaymentPeriodInUnit(unit.fin, month); // REVERSAL_BOTH_MONTHS
+  // (2) Processo FOR UPDATE; depois pátio e ator, com o recorte decidido nesta transação.
+  const process = await unit.findProcessForUpdate(tenantId, input.processId);
+  if (!process) throw settlementNotFoundError();
+  await withSettlementNotFound(async () => {
+    await unit.assertActorScopeAfterProcessLock(input.actor, process); // recorte-patio tx-reverse
+  });
+  // (3) O ato, relido sob a trava. De outro processo = inexistente.
+  const settlement = await unit.settlements.findById(tenantId, input.settlementId);
+  if (!settlement || settlement.processId !== input.processId) throw settlementNotFoundError();
+  // (4) Repetição antes de qualquer regra: o mesmo pedido devolve o gravado, mesmo que o veículo já tenha saído depois.
+  const byAction = await unit.reversals.findByAction(tenantId, userId, input.parsed.clientActionId);
+  if (byAction) return replaySettlementReversal(byAction, input.fingerprint, settlement);
+  const previous = await unit.reversals.findBySettlement(tenantId, settlement.id);
+  if (previous) throw settlementAlreadyReversedError(); // REVERSAL_ONCE
+  // (5) Só com o veículo no pátio.
+  if (!REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
+  // (6) Nota fiscal viva recusa. Diária zerada que ainda é devida recusa: reabrir as cobranças não a traria de volta.
+  await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
+  const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
+  const accrual = await unit.charges.loadAccrualContext(tenantId, input.processId);
+  if (!accrual) throw settlementNotFoundError();
+  const ledger = await unit.charges.listCharges({ tenantId, processId: input.processId });
+  if (hasZeroedDailyStillDue(input.countDueDailies(accrual, ledger, input.now), ledger, settlement)) throw reversalNeedsDailyReviewError(); // REVERSAL_DAILY_REVIEW
+  // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro.
+  const { counter, restoredTitle } = await reverseSettlementEntry(unit.fin, {
+    tenantId,
+    userId,
+    entryId: settlement.entryId,
+    occurredAt: input.now,
+    competencia,
+  });
+  // (8) O título tem de estar como a quitação o deixou: aberto, nada pago, mesmo valor e sem cheque a compensar.
+  const isFullyRestored = (title: FinancialTitle | undefined): boolean =>
+    title?.status === "open" &&
+    title.paidAmount === 0 &&
+    title.abatementAmount === 0 &&
+    Math.round(title.amount * 100) === moneyToCents(settlement.amount);
+  if (!isFullyRestored(restoredTitle)) throw settlementTitleChangedError(); // REVERSAL_TITLE_OPEN
+  if ((await unit.fin.cheques.findPendingByTitle(tenantId, settlement.titleId)).length > 0) throw settlementTitleChangedError();
+  await cancelRestoredTitle(unit.fin, input, restoredTitle); // REVERSAL_CANCELS_TITLE
+  // (9) e (11) As cobranças do ato — todas as que ele marcou, e só elas — voltam a ficar em aberto; 1 evento na trilha.
+  const reopenedChargeCount = await unit.charges.reopenSettledCharges({
+    tenantId,
+    processId: input.processId,
+    settlementId: settlement.id,
+    chargeIds,
+    settledAt: settlement.paidAt,
+    actorId: userId,
+    occurredAt: input.now,
+  });
+  // (10) A liberação em andamento deixa de ter a quitação como atendida.
+  await unit.resetDebtsSettledRequirement(tenantId, input.processId);
+  // (12) O registro do estorno, por ÚLTIMO: a unicidade do banco é a última barreira e desfaz tudo acima.
+  const record: StoredSettlementReversal = {
+    id: randomUUID(),
+    tenantId,
+    processId: input.processId,
+    settlementId: settlement.id,
+    titleId: settlement.titleId,
+    originalEntryId: settlement.entryId,
+    counterEntryId: counter.id,
+    actorUserId: userId,
+    clientActionId: input.parsed.clientActionId,
+    requestFingerprint: input.fingerprint,
+    reason: input.parsed.reason,
+    reopenedChargeCount,
+    occurredAt: input.now,
+  };
+  await unit.reversals.insert(record); // REVERSAL_RECORD_IN_UNIT
+  return { reversal: record, amount: settlement.amount, currency: settlement.receipt.currency, replayed: false };
+}
+
+/** Mesma chave: o mesmo pedido devolve o estorno gravado; pedido diferente (outro recibo ou motivo) é recusado. */
+export function replaySettlementReversal(
+  stored: StoredSettlementReversal,
+  fingerprint: string,
+  settlement: Pick<StoredManualSettlement, "amount" | "receipt">,
+): SettlementReversalResult {
+  if (stored.requestFingerprint !== fingerprint) throw reversalDuplicateActionError();
+  return { reversal: stored, amount: settlement.amount, currency: settlement.receipt.currency, replayed: true };
+}
+
+// O recorte de pátio na transação responde "processo não encontrado"; nesta rota o 404 é um só, igual ao do recibo.
+async function withSettlementNotFound(check: () => Promise<void>): Promise<void> {
+  try {
+    await check();
+  } catch (error) {
+    if (error instanceof ChargeError && error.statusCode === 404) throw settlementNotFoundError();
+    throw error;
+  }
+}
+
+// Diária com líquido ZERO dentro do que o processo deve hoje (o teto e o congelamento no relógio do servidor). A diária
+// além do teto é zerada de propósito e pode reabrir. Dois motivos levam à recusa:
+//   · a quitação retirou diárias (`estornoCount` do recibo): alcança também a quitação PARCIAL, que zera diárias que não
+//     escolheu e por isso não aparecem em `chargeIds`;
+//   · o ato marcou uma diária já zerada por ajuste manual ou conferência.
+// A posição é a da ordem do ledger, sem olhar `settled_at`: `overAccruedDailyIds` só lista as NÃO quitadas e viria vazia.
+function hasZeroedDailyStillDue(dueCount: number, ledger: readonly ProcessCharge[], settlement: StoredManualSettlement): boolean {
+  const stamped = new Set(settlement.receipt.chargeIds);
+  return ledger
+    .filter((line) => line.kind === "DAILY")
+    .sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0))
+    .slice(0, dueCount)
+    .some((daily) => dailyNetCents(daily.id, ledger) === 0 && (settlement.receipt.estornoCount > 0 || stamped.has(daily.id)));
+}
+
+// O recebimento já desfeito, apagado ou com o título alterado pelo Financeiro é o mesmo caso para quem está no balcão:
+// "o título mudou no Financeiro". Conciliado e período fechado passam com o próprio motivo.
+const TITLE_CHANGED_REASONS: ReadonlySet<string> = new Set([
+  "already_reversed",
+  "entry_not_found",
+  "title_restore_conflict",
+  "title_has_active_abatement",
+]);
+
+async function reverseSettlementEntry(
+  fin: FinancialUowContext,
+  entry: Parameters<typeof reverseEntryInUnit>[1],
+): Promise<{ readonly counter: FinancialEntry; readonly restoredTitle?: FinancialTitle }> {
+  try {
+    return await reverseEntryInUnit(fin, { ...entry, description: "Estorno da quitação de débitos de custódia no balcão" });
+  } catch (error) {
+    if (error instanceof FinancialEntryError && TITLE_CHANGED_REASONS.has(error.reason)) throw settlementTitleChangedError();
+    throw error;
+  }
+}
+
+async function cancelRestoredTitle(
+  fin: FinancialUowContext,
+  input: SettlementReversalUnitInput,
+  title: FinancialTitle | undefined,
+): Promise<void> {
+  const { tenantId, userId } = input.actor;
+  const cancelled = title
+    ? await fin.titles.changeStatus({ tenantId, financialTitleId: title.id, fromStatus: "open", status: "cancelled", updatedBy: userId })
+    : undefined;
+  if (!cancelled) throw settlementStateChangedError();
+  await fin.titleChanges.record({
+    tenantId,
+    titleId: cancelled.id,
+    kind: "status_changed",
+    changes: { status: { from: "open", to: "cancelled" } },
+    actorUserId: userId,
+  });
+}

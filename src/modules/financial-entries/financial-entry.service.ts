@@ -543,70 +543,15 @@ export class FinancialEntryService {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
 
-      // FOR UPDATE do ORIGINAL: serializa estornos concorrentes do mesmo lançamento. A tupla travada
-      // é a fonte estável dos re-checks e dos valores copiados para a contrapartida.
-      const locked = await ctx.entries.findByIdForUpdate(actor.tenantId, original.id);
-      if (!locked || locked.deletedAt != null) {
-        throw entryNotFoundError();
-      }
-      this.assertMutable(locked);
-      // Re-check DENTRO da tx: quem perdeu a corrida acorda aqui vendo a contrapartida commitada → 409.
-      if (await ctx.entries.findActiveReversalOf(actor.tenantId, locked.id)) {
-        throw alreadyReversedError();
-      }
-
-      const counter = await ctx.entries.create({
+      // O miolo (trava do original, contrapartida, devolução ao título) é compartilhado com o estorno da quitação
+      // do pátio (B-LEG-M03-08a): uma só sequência de dinheiro, extraída, nunca copiada.
+      const { counter } = await reverseEntryInUnit(ctx, {
         tenantId: actor.tenantId,
-        accountId: locked.accountId,
-        direction: locked.direction === "in" ? "out" : "in",
-        amount: locked.amount,
-        currency: locked.currency,
-        paymentMethod: locked.paymentMethod,
-        category: locked.category,
-        financialCategoryId: locked.financialCategoryId,
+        userId: actor.userId,
+        entryId: original.id,
         occurredAt,
         competencia,
-        description: `Estorno de ${locked.id}`,
-        reversalOf: locked.id,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
       });
-
-      // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
-      // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
-      if (locked.titleId != null) {
-        const lockedTitle = await ctx.titles.findByIdForUpdate(actor.tenantId, locked.titleId);
-        const settlementAbatement = lockedTitle?.abatementAmount
-          ? await ctx.abatements.findActiveBySettlementEntry(actor.tenantId, locked.id)
-          : undefined;
-        const titleAbatement = lockedTitle?.abatementAmount
-          ? await ctx.abatements.findActiveByTitle(actor.tenantId, locked.titleId)
-          : undefined;
-        if (titleAbatement !== undefined && settlementAbatement === undefined) {
-          throw titleHasActiveAbatementError();
-        }
-        const restored = await ctx.titles.restorePaymentGuarded({
-          tenantId: actor.tenantId,
-          financialTitleId: locked.titleId,
-          amount: locked.amount,
-          abatementAmount: settlementAbatement?.amount,
-          updatedBy: actor.userId,
-        });
-        if (!restored) {
-          throw titleRestoreConflictError();
-        }
-        if (settlementAbatement !== undefined) {
-          await createAbatementInUnit(ctx, {
-            tenantId: actor.tenantId,
-            titleId: locked.titleId,
-            settlementEntryId: counter.id,
-            amount: settlementAbatement.amount,
-            reason: "Estorno do abatimento",
-            reversesAbatementId: settlementAbatement.id,
-            createdBy: actor.userId,
-          });
-        }
-      }
       return counter;
     });
   }
@@ -1033,9 +978,7 @@ export class FinancialEntryService {
   }
 
   private assertMutable(entry: FinancialEntry): void {
-    if (entry.reconciled) {
-      throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "entry_reconciled", "A reconciled financial entry is immutable.");
-    }
+    assertEntryMutable(entry);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1263,6 +1206,98 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     });
   }
   return entry;
+}
+
+export type ReverseEntryInUnitInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly entryId: string;
+  readonly occurredAt: Date;
+  readonly competencia: string;
+  readonly description?: string;
+};
+
+/**
+ * Sequência in-tx do ESTORNO (exatamente a do `reverse` antes da extração, B-LEG-M03-08a). O chamador garante que a
+ * trava SHARED do período de `competencia` já foi tomada na MESMA transação, antes de qualquer row lock, e que a
+ * política de desfazimento da sua porta foi aplicada — esta função não decide quem pode desfazer o quê.
+ */
+export async function reverseEntryInUnit(
+  ctx: FinancialUowContext,
+  input: ReverseEntryInUnitInput,
+): Promise<{ readonly counter: FinancialEntry; readonly restoredTitle?: FinancialTitle }> {
+  // FOR UPDATE do ORIGINAL: serializa estornos concorrentes do mesmo lançamento. A tupla travada
+  // é a fonte estável dos re-checks e dos valores copiados para a contrapartida.
+  const locked = await ctx.entries.findByIdForUpdate(input.tenantId, input.entryId);
+  if (!locked || locked.deletedAt != null) {
+    throw entryNotFoundError();
+  }
+  assertEntryMutable(locked);
+  // Re-check DENTRO da tx: quem perdeu a corrida acorda aqui vendo a contrapartida commitada → 409.
+  if (await ctx.entries.findActiveReversalOf(input.tenantId, locked.id)) {
+    throw alreadyReversedError();
+  }
+
+  const counter = await ctx.entries.create({
+    tenantId: input.tenantId,
+    accountId: locked.accountId,
+    direction: locked.direction === "in" ? "out" : "in",
+    amount: locked.amount,
+    currency: locked.currency,
+    paymentMethod: locked.paymentMethod,
+    category: locked.category,
+    financialCategoryId: locked.financialCategoryId,
+    occurredAt: input.occurredAt,
+    competencia: input.competencia,
+    description: input.description ?? `Estorno de ${locked.id}`,
+    reversalOf: locked.id,
+    createdBy: input.userId,
+    updatedBy: input.userId,
+  });
+
+  // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
+  // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
+  let restoredTitle: FinancialTitle | undefined;
+  if (locked.titleId != null) {
+    const lockedTitle = await ctx.titles.findByIdForUpdate(input.tenantId, locked.titleId);
+    const settlementAbatement = lockedTitle?.abatementAmount
+      ? await ctx.abatements.findActiveBySettlementEntry(input.tenantId, locked.id)
+      : undefined;
+    const titleAbatement = lockedTitle?.abatementAmount
+      ? await ctx.abatements.findActiveByTitle(input.tenantId, locked.titleId)
+      : undefined;
+    if (titleAbatement !== undefined && settlementAbatement === undefined) {
+      throw titleHasActiveAbatementError();
+    }
+    restoredTitle = await ctx.titles.restorePaymentGuarded({
+      tenantId: input.tenantId,
+      financialTitleId: locked.titleId,
+      amount: locked.amount,
+      abatementAmount: settlementAbatement?.amount,
+      updatedBy: input.userId,
+    });
+    if (!restoredTitle) {
+      throw titleRestoreConflictError();
+    }
+    if (settlementAbatement !== undefined) {
+      await createAbatementInUnit(ctx, {
+        tenantId: input.tenantId,
+        titleId: locked.titleId,
+        settlementEntryId: counter.id,
+        amount: settlementAbatement.amount,
+        reason: "Estorno do abatimento",
+        reversesAbatementId: settlementAbatement.id,
+        createdBy: input.userId,
+      });
+    }
+  }
+  return { counter, restoredTitle };
+}
+
+function assertEntryMutable(entry: FinancialEntry): void {
+  if (entry.reconciled) {
+    throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "entry_reconciled", "A reconciled financial entry is immutable.");
+  }
 }
 
 async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {

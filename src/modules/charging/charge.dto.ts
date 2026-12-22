@@ -5,6 +5,8 @@ import type {
   ManualSettlementReceipt,
   ManualSettlementReceiptV2,
   ManualSettlementResult,
+  SettlementReversalResult,
+  StoredSettlementReversal,
   ProcessCharge,
   RegisterEntryCompositionResult,
   SettleResult,
@@ -154,6 +156,36 @@ export function toManualSettlementDto(result: ManualSettlementResult) {
       currency: receipt.currency,
       paidAt: receipt.paidAt,
     },
+  };
+}
+
+// B-LEG-M03-08a — resposta do estorno da quitação. Allowlist fechada: sem organização, título, lançamento nem ator (só o
+// nome de quem estornou, já resolvido; sem nome, nulo — o identificador nunca sai).
+export function toSettlementReversalDto(result: SettlementReversalResult, reversedByName: string | null) {
+  return {
+    id: result.reversal.id,
+    settlementId: result.reversal.settlementId,
+    reversedAt: result.reversal.occurredAt.toISOString(),
+    reversedByName,
+    reason: result.reversal.reason,
+    amount: result.amount,
+    currency: result.currency,
+    reopenedChargeCount: result.reversal.reopenedChargeCount,
+    replayed: result.replayed,
+  };
+}
+
+// O recibo (retrato gravado, sem mudança) mais a marca do estorno: nula enquanto o ato vale.
+export function toManualSettlementReceiptDetailDto(
+  receipt: ManualSettlementReceipt,
+  reversal: StoredSettlementReversal | null,
+  reversedByName: string | null,
+) {
+  return {
+    ...toManualSettlementReceiptDto(receipt),
+    reversal: reversal
+      ? { reversedAt: reversal.occurredAt.toISOString(), reversedByName, reason: reversal.reason }
+      : null,
   };
 }
 
