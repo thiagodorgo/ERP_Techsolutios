@@ -47,6 +47,9 @@ const subtitle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 1
 const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 400px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
 const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8) var(--space-16)", margin: 0 };
 
+// Sem isto a coluna cresceria até o conteúdo mais largo e passaria da borda do cartão que a envolve.
+const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
+
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
 type ActionScope = "geral" | "quem-retira" | "transporte" | "quitacao" | "autoridade" | "conclusao" | "reparo";
 
@@ -273,7 +276,7 @@ export function LiberacaoPanel({
   ];
 
   return (
-    <div ref={rootRef} className="page-stack" data-liberacao="">
+    <div ref={rootRef} className="page-stack" style={fitColumn} data-liberacao="">
       <Card title="Liberação">
         {errorIn("geral") ? (
           <Alert title="Não foi possível concluir" tone="danger">
@@ -406,11 +409,11 @@ export function LiberacaoPanel({
         <>
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
-            <div data-liberacao-secao="quitacao" className="page-stack">
+            <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
               <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={errorIn("quitacao")} onSettle={handleSettle} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
-            <div data-liberacao-secao="autoridade" className="page-stack">
+            <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
               <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
               {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
