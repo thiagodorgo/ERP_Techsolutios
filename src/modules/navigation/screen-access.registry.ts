@@ -1,3 +1,4 @@
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
@@ -116,6 +117,8 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // no conjunto efetivo. Grants individuais vigentes são aplicados DEPOIS (o chamador descarta a chave
 // derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
+// EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
 export function deriveScreenPermissions(
   permissions: readonly string[],
   activeModules: readonly string[] | undefined | null,
@@ -133,18 +136,61 @@ export function deriveScreenPermissions(
       || entry.actionPermissions.some((permission) => permissionSet.has(permission));
     if (!actionGranted) continue;
 
-    for (const gateKey of entry.gatePermissions) derived.add(gateKey);
+    for (const gateKey of entry.gatePermissions) {
+      if (!NOMINAL_ONLY_SCREEN_KEYS.has(gateKey)) derived.add(gateKey);
+    }
   }
 
   return [...derived];
 }
 
-export function screensForOperation(method: string, fullPath: string): readonly ScreenAccessEntry[] {
+// B-GRV-TELA-OPERACAO-PATIO (F1) — operações ligadas a uma tela sem passar por `relatedEndpoints` (que é de menu e tem de
+// casar com o módulo). São as rotas de nome literal que só estavam ligadas porque o padrão `:processId` as engolia.
+// `entry-options` e `entry-charge-suggestion` nascem na F0 do acesso à entrada e já entram ligadas.
+export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
+  "patios.processes": [
+    "GET /api/v1/impound-processes/branch-options",
+    "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-options",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+  ],
+  "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel"],
+  "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
+  "patios.yardDetail": ["GET /api/v1/price-tables/yard-sheets"],
+  "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
+  "finance.receivables": ["GET /api/v1/financial-titles/next-document"],
+  "finance.payables": ["GET /api/v1/financial-titles/next-document"],
+  "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
+};
+
+// `routeTemplate: true` = o caminho é o molde da rota (`/x/:id`), como a trava recebe do Express: parâmetro do catálogo só
+// casa com parâmetro da rota, e nome literal só com nome literal. Sem a opção, o caminho é REAL (`/x/123`) e vale o
+// casamento de sempre, em que o parâmetro aceita qualquer trecho.
+export function screensForOperation(
+  method: string,
+  fullPath: string,
+  options: { readonly routeTemplate?: boolean } = {},
+): readonly ScreenAccessEntry[] {
   const operation = `${method.trim().toUpperCase()} ${normalizePath(fullPath)}`;
-  return SCREEN_ACCESS_CATALOG.filter((screen) =>
-    screen.relatedEndpoints.some((endpoint) => operationMatches(endpoint, operation)),
-  );
+  if (!options.routeTemplate) {
+    return SCREEN_ACCESS_CATALOG.filter((screen) =>
+      screen.relatedEndpoints.some((endpoint) => operationMatches(endpoint, operation, matchesRealPath)),
+    );
+  }
+  let screens = screensByRouteTemplate.get(operation);
+  if (!screens) {
+    screens = SCREEN_ACCESS_CATALOG.filter((screen) =>
+      [...screen.relatedEndpoints, ...(SCREEN_EMBEDDED_OPERATIONS[screen.id] ?? [])].some((endpoint) =>
+        operationMatches(endpoint, operation, matchesRouteTemplate),
+      ),
+    );
+    screensByRouteTemplate.set(operation, screens);
+  }
+  return screens;
 }
+
+// Os moldes de rota são os do código, em número fixo: a conta de cada um é feita uma vez por processo.
+const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 
 export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
   const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
@@ -176,15 +222,24 @@ function screen(
   };
 }
 
-function operationMatches(pattern: string, operation: string): boolean {
+type PathMatcher = (patternSegments: readonly string[], operationSegments: readonly string[]) => boolean;
+
+const isParam = (segment: string | undefined): boolean => segment?.startsWith(":") ?? false;
+
+const matchesRealPath: PathMatcher = (patternSegments, operationSegments) =>
+  patternSegments.every((segment, index) => isParam(segment) || segment === operationSegments[index]);
+
+const matchesRouteTemplate: PathMatcher = (patternSegments, operationSegments) =>
+  patternSegments.every((segment, index) =>
+    isParam(segment) ? isParam(operationSegments[index]) : segment === operationSegments[index]);
+
+function operationMatches(pattern: string, operation: string, matches: PathMatcher): boolean {
   const [patternMethod, patternPath = ""] = pattern.split(" ", 2);
   const [operationMethod, operationPath = ""] = operation.split(" ", 2);
   if (patternMethod !== operationMethod) return false;
   const patternSegments = normalizePath(patternPath).split("/").filter(Boolean);
   const operationSegments = normalizePath(operationPath).split("/").filter(Boolean);
-  return patternSegments.length === operationSegments.length && patternSegments.every(
-    (segment, index) => segment.startsWith(":") || segment === operationSegments[index],
-  );
+  return patternSegments.length === operationSegments.length && matches(patternSegments, operationSegments);
 }
 
 function normalizePath(path: string): string {

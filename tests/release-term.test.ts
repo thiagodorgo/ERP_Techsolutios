@@ -330,8 +330,12 @@ test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura"
 });
 
 test("T-F2a-16: perfil legado precisa da tela de liberações", async () => {
-  for (const path of ["", "/patios/processos"]) {
-    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+  for (const path of ["", "/patios/processos", "/patios/liberacoes"]) {
+    // B-GRV-TELA-OPERACAO-PATIO: com a chave da tela a trava abre de qualquer página; sem ela, de nenhuma.
+    const withKey = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+    assert.notEqual(withKey.body.error?.reason, "screen_permission_required", path);
+    const semTela = ROLE_PERMISSIONS.legacy_release_operator.filter((p) => !p.startsWith("screen:patios.")).join(",");
+    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path, "x-permissions": semTela });
     assert.equal(got.status, 403);
     assert.equal(got.body.error.reason, "screen_permission_required");
   }
@@ -341,4 +345,18 @@ test("T-F2a-17: módulo de liberação não contém ramo de organização inteir
   const { readFileSync } = await import("node:fs");
   const text = readFileSync(new URL("../src/modules/release/release.service.ts", import.meta.url), "utf8");
   assert.equal(text.includes("organizationWide"), false);
+});
+
+test("release term prefers current Party phone and falls back to recipient snapshot", async () => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const repo = getMemoryReleaseRepositoryForTests();
+  const gravar = async (row: Row, recipientPhone: string) => {
+    const view = await repo.getActiveReleaseView(ORG_A, row.processId);
+    await repo.setRecipient({ tenantId: ORG_A, releaseId: view!.release.id, recipientPhone });
+  };
+  await gravar(f.x1, "11988887777");
+  assert.equal((await getTerm(f.x1)).body.data.recipient.phone, "11999990011", "com contato corrente, vale o do cadastro");
+  await gravar(f.x2, "11988887777");
+  assert.equal((await getTerm(f.x2)).body.data.recipient.phone, "11988887777", "sem contato no cadastro, vale o retrato da liberação");
+  assert.equal((await getTerm(f.x2, ORG_A, "manager", SEM_PESSOAL)).body.data.recipient.phone, "********777", "o retrato segue a mesma máscara");
 });

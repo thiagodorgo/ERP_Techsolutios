@@ -623,7 +623,18 @@ export interface ManualSettlementStore {
   insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
   findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
   findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — atos do processo, do mais novo para o mais antigo (`paid_at` desc, `id` desc). */
+  listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
+
+/** B-LEG-M03-04d — item da lista de recibos: só o que a tela mostra na linha (sem organização, ator ou snapshot). */
+export type SettlementReceiptListItem = {
+  readonly id: string;
+  readonly paidAt: Date;
+  readonly amount: string;
+  readonly currency: string;
+  readonly paymentMethod: string;
+};
 
 /**
  * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
@@ -657,6 +668,8 @@ export interface SettlementUnitRunner {
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
   /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — leitura tenant-scoped dos atos de um processo, para a lista de recibos. */
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

@@ -303,6 +303,7 @@ if (!connectionString) {
       const s = await seedCustody(h, "t07-saida", new Date(Date.now() - (3 * MS_PER_DAY + 2 * 3_600_000)));
       await seedDailyPricing(h, s.tenantId, s.profileId, "40.00");
       await h.release.start(s.actor, s.processId, { recipient_name: "Quem Retira" });
+      await h.release.setRecipient(s.actor, s.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       await h.release.approve(s.actor, s.processId, { authority_reference: "AUT" });
       await assert.rejects(
         () => h.release.consume(s.actor, s.processId),

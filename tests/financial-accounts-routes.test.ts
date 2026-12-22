@@ -188,6 +188,50 @@ test("[RBAC] requisição anônima (sem headers) → 403", async () => {
   });
 });
 
+test("[F2 · CA-F2-DONO] PATCH de abertura com lançamento apagado → 422 account_has_movements pela rota; o ajuste avulso segue 201", async () => {
+  await withFinancialAccountApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, "finance");
+    const account = await requestJson(baseUrl, "/api/v1/financial-accounts", {
+      method: "POST",
+      headers,
+      body: { name: "Caixa F2 rota", opening_balance: 100 },
+    });
+    assert.equal(account.status, 201);
+    const accountId = account.body.data.id as string;
+    const entry = await requestJson(baseUrl, "/api/v1/financial-entries", {
+      method: "POST",
+      headers,
+      body: { account_id: accountId, direction: "in", amount: 10, payment_method: "pix" },
+    });
+    assert.equal(entry.status, 201);
+    const removed = await requestJson(baseUrl, `/api/v1/financial-entries/${entry.body.data.id}`, { method: "DELETE", headers });
+    assert.equal(removed.status, 200);
+
+    const before = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, { headers });
+    const patch = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, {
+      method: "PATCH",
+      headers,
+      body: { opening_balance: 200 },
+    });
+    assert.equal(patch.status, 422);
+    assert.equal(JSON.stringify(patch.body).includes("account_has_movements"), true, JSON.stringify(patch.body));
+    assert.equal(
+      JSON.stringify(patch.body).includes("Account has movements: correct the opening balance with an adjustment entry."),
+      true,
+      JSON.stringify(patch.body),
+    );
+    const after = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, { headers });
+    assert.deepEqual(after.body.data, before.body.data, "o 422 não grava nada");
+
+    const adjustment = await requestJson(baseUrl, "/api/v1/financial-entries", {
+      method: "POST",
+      headers,
+      body: { account_id: accountId, direction: "in", amount: 50, payment_method: "pix" },
+    });
+    assert.equal(adjustment.status, 201, "o ajuste avulso continua aberto (decisão do dono: correção por ajuste)");
+  });
+});
+
 // ---------- harness (espelho de tests/customers-routes.test.ts) ----------
 
 type SeedData = {

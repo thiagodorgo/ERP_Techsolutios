@@ -24,6 +24,7 @@ if (!connectionString) {
 
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { withTenantRls } = await import("../src/database/rls.js");
+  const { withRoleCatalogLock } = await import("./helpers/auth-identity-fixture.js");
   const { computeEventHash, genesisHash, verifyChain } = await import("../src/modules/impound/impound.hashchain.js");
   const { createPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { AuctionService, createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
@@ -1360,6 +1361,7 @@ ${thaw.out}`;
     assert.equal((await events(ctx)).some((event) => event.payload?.reason === "settled_before_auction"), true, "motivo na cadeia");
     const release = await createDefaultReleaseService();
     await release.start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" });
+    await release.setRecipient(actor(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1" });
     await release.consume(actor(ctx) as never, ctx.processId);
     assert.equal((await row(ctx)).status, "RELEASED");
@@ -1883,12 +1885,19 @@ ${thaw.out}`;
   test("teardown ignora tabela de teste irmã com tenant_id text (não uuid)", async () => {
     const suffix = `txt-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
     const guardTable = `teardown_guard_text_${suffix}`;
-    await client.$executeRawUnsafe(`CREATE TABLE "${guardTable}" (tenant_id text NOT NULL)`);
+    // Criar e apagar a tabela passam pela trava de catálogo do arnês: fora dela, a concessão em todas as tabelas de uma suíte
+    // irmã reescreve a tupla da tabela em pg_class e o DROP cai com XX000 "tuple concurrently updated" (a mesma causa
+    // e o mesmo conserto de tests/sweep-tenant-text-db.test.ts).
+    await withRoleCatalogLock(client, async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE TABLE "${guardTable}" (tenant_id text NOT NULL)`);
+    });
     try {
       const ctx = await seed("teardown-text", { tariff: false, yard: false, inspection: false, removal: false, trail: false });
       await teardown(ctx.tenantId);
     } finally {
-      await client.$executeRawUnsafe(`DROP TABLE IF EXISTS "${guardTable}"`);
+      await withRoleCatalogLock(client, async (tx) => {
+        await tx.$executeRawUnsafe(`DROP TABLE IF EXISTS "${guardTable}"`);
+      });
     }
   });
 }

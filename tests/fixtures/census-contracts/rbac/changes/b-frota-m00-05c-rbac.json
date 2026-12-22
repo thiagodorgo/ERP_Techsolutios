@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-m00-05c-rbac",
+  "reason": "B-FROTA-COMPRAS c1: registra somente purchase_orders:update, purchase_orders:receive e purchase_orders:approve e os seis grants decididos; super_admin e platform_admin permanecem sem as três chaves.",
+  "decisionRef": "D-DONO-2012-FROTA-COMPRAS-PERMISSOES",
+  "operations": [
+    { "kind": "catalog-only", "key": "purchase_orders:update", "after": "purchase_orders:create" },
+    { "kind": "catalog-only", "key": "purchase_orders:receive", "after": "purchase_orders:update" },
+    { "kind": "catalog-only", "key": "purchase_orders:approve", "after": "purchase_orders:receive" },
+    { "kind": "grant", "role": "operator", "permission": "purchase_orders:update", "after": "purchase_orders:create" },
+    { "kind": "grant", "role": "manager", "permission": "purchase_orders:update", "after": "purchase_orders:create" },
+    { "kind": "grant", "role": "inventory", "permission": "purchase_orders:receive", "after": "purchase_orders:create" },
+    { "kind": "grant", "role": "manager", "permission": "purchase_orders:receive", "after": "purchase_orders:update" },
+    { "kind": "grant", "role": "finance", "permission": "purchase_orders:approve", "after": "purchase_orders:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "purchase_orders:approve", "after": "purchase_orders:create" }
+  ]
+}

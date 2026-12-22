@@ -10,10 +10,10 @@ Uma diferença financeira só deixa de bloquear quando vem acompanhada de explic
 
 ## M08 — pessoas (B-LEG-M08-08)
 
-Cada linha das 19 tabelas recebe um destino primário, nesta precedência: `estrutura`, `histórico`, `trabalho` ou `espera`. A soma é conferida por tabela e por código da empresa antiga, dentro da mesma transação que grava o checkpoint. Linha repetida, sem chave ou sem destino recusa a partição antes do commit.
+Cada linha das 19 tabelas recebe um destino primário, nesta precedência: `estrutura`, `histórico`, `trabalho` ou `espera`. A soma é conferida por tabela e por código da empresa antiga, dentro da mesma transação que grava o checkpoint. Linha repetida, sem chave ou sem destino recusa a partição antes do commit. A chave de origem é única na tabela inteira, em qualquer empresa: a mesma chave em duas empresas da mesma tabela recusa a partição da segunda, e o lote não fecha.
 
 O ensaio informa por empresa somente oito agregados: entradas, pessoas tocadas, pessoas criadas, pessoas reaproveitadas, fusões automáticas por documento válido, sugestões sem fusão, esperas e esperas por motivo. O código da empresa antiga é a chave do agregado; nome, documento, contato e demais dados pessoais não entram no relatório.
 
-Enquanto a P-D3 não tiver decisão do dono, cada linha de `conta_corrente` fica no destino contábil `espera`, sem criar pendência, e é mostrada separadamente em `awaitingOwnerDecision`. Nenhum destino financeiro foi presumido.
+Enquanto a P-D3 não tiver decisão do dono, cada linha de `conta_corrente` sem outro destino fica no destino contábil `espera`, sem criar pendência, e é mostrada separadamente em `awaitingOwnerDecision`. Nenhum destino financeiro foi presumido.
 
 A carga real continua proibida até a virada e até o fechamento das travas do leitor legado. Esta reconciliação usa somente fixtures sintéticas no ensaio.

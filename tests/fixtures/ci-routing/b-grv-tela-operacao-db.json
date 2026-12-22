@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-tela-operacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A trava de tela é provada com perfis e negações lidos do banco, sob papel efêmero sem bypass de RLS, em duas organizações e dois pátios."
+}

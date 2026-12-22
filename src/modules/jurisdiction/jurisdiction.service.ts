@@ -1,5 +1,15 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProcessRegime } from "../impound/impound.types.js";
+import { createPrismaJurisdictionRepository } from "./jurisdiction-prisma.repository.js";
 import { resolveDefaults, type ResolvedDefaults } from "./jurisdiction.defaults.js";
 import { InMemoryJurisdictionRepository, type JurisdictionRepository, type ProfileUpdateResult } from "./jurisdiction.repository.js";
 import type {
@@ -49,11 +59,23 @@ export function portalPlanFromRegime(regime: ProcessRegime): PortalJurisdictionP
   };
 }
 
+function orgScopeForbidden(): JurisdictionError {
+  return new JurisdictionError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may create or change jurisdiction profiles.");
+}
+
+// B-SEG-RECORTE-PATIO F10d (PP-SEG-UNIDADE-PERFIL-VISIBILIDADE) — o perfil é cadastro da ORGANIZAÇÃO: quem tem a
+// permissão lê todos, inclusive quem só tem um pátio, uma filial ou uma autoridade; criar e alterar exige concessão
+// ORGANIZATION, porque o perfil define prazo, dia de leilão e teto de diárias de todos os pátios. O portão vem antes do
+// parse e da busca, então a recusa é a mesma para perfil existente ou não. Sem leitor de alcance só a escrita para (503):
+// a leitura e o portal do proprietário (`getPortalProfile`, sem ator) não dependem dele.
 export class JurisdictionService {
-  constructor(private readonly repository: JurisdictionRepository) {}
+  constructor(
+    private readonly repository: JurisdictionRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+  ) {}
 
   async list(actor: JurisdictionActorContext, query: RawRecord): Promise<ListJurisdictionProfileResult> {
-    return this.repository.listProfiles({
+    const result = await this.repository.listProfiles({
       tenantId: actor.tenantId,
       scope: parseOptionalScope(query.scope),
       active: readOptionalBoolean(query.active),
@@ -61,9 +83,11 @@ export class JurisdictionService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
+    return result; // segrecorte:F10d:read predicate
   }
 
   async create(actor: JurisdictionActorContext, body: RawRecord): Promise<JurisdictionProfile> {
+    if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:create predicate
     // Scope resolve os defaults federais que preenchem os campos omitidos (resolveDefaults, foundation I4/I6).
     const scope = parseScope(body.scope);
     const defaults = resolveDefaults(scope);
@@ -109,6 +133,7 @@ export class JurisdictionService {
   // B-O6R-12 (P-AUDIT) — a mesma edição, devolvendo também o que mudou (lido sob trava na mesma transação), para a
   // auditoria do PATCH registrar campo a campo.
   async updateWithChanges(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<ProfileUpdateResult> {
+    if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:update predicate
     const current = await this.get(actor, profileId);
     // B-LEG-M03-03a (R-6) — valida a combinação RESULTANTE (entrada explícita ?? valor atual): as regras de
     // data só com DATE_BASED e nunca as duas juntas. Trocar o modelo sem desligar a regra também cai aqui.
@@ -172,13 +197,30 @@ export class JurisdictionService {
     const scope = parseScope(query.scope);
     return { scope, defaults: resolveDefaults(scope) };
   }
+
+  private async resolveWriteScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
 }
+
+export function buildPrismaJurisdictionService(client: PrismaClient): JurisdictionService {
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10d wire
+  return new JurisdictionService(createPrismaJurisdictionRepository(client), scopeReader);
+}
+
+// O runtime em memória não persiste concessões: o alcance de organização é declarado aqui, nunca deduzido da falta de leitor.
+const memoryOrganizationScopeReader: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
 
 const memoryRepository = new InMemoryJurisdictionRepository();
 let defaultJurisdictionServicePromise: Promise<JurisdictionService> | undefined;
 
 export function createMemoryJurisdictionService(): JurisdictionService {
-  return new JurisdictionService(memoryRepository);
+  return new JurisdictionService(memoryRepository, memoryOrganizationScopeReader);
 }
 
 export function getMemoryJurisdictionRepositoryForTests(): InMemoryJurisdictionRepository {
@@ -199,6 +241,6 @@ export function resetJurisdictionRuntimeForTests(): void {
 }
 
 async function createPrismaJurisdictionService(): Promise<JurisdictionService> {
-  const { createPrismaJurisdictionRepository } = await import("./jurisdiction-prisma.repository.js");
-  return new JurisdictionService(await createPrismaJurisdictionRepository());
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaJurisdictionService(prisma);
 }

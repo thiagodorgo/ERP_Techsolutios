@@ -154,6 +154,7 @@ if (!connectionString) {
       const removalBefore = await removalSnapshot(h, seed);
       const started = await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" });
       assert.equal(started.status, 201);
+      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       const releaseRows = await h.client.$queryRawUnsafe<Array<{ id: string }>>(
         "SELECT id FROM impound_releases WHERE tenant_id=$1::uuid AND process_id=$2::uuid AND status IN ('IN_PROGRESS','AUTHORIZED')",
         seed.tenantId,
@@ -189,6 +190,7 @@ if (!connectionString) {
       const accountId = await seedAccount(h, seed.tenantId);
       assert.equal((await settleViaRoute(h, seed, accountId, "70.00", [seed.removalId])).status, 200);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" })).status, 201);
+      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C" })).status, 200);
       assert.deepEqual(await adjustmentRows(h, seed), []);
       await rezoneTariff(h, seed, "100.00");

@@ -1,6 +1,7 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
 import { clearStoredAuthSession, getStoredToken } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
+import { currentPage, reportScreenRefusal } from "./screen-refusal";
 
 /**
  * Erro de API com mensagem segura para a UI (não vaza corpo cru). `code`/`reason` são o discriminador
@@ -22,7 +23,10 @@ export class ApiError extends Error {
   }
 }
 
-function safeMessageFor(status: number): string {
+const SCREEN_REFUSED = "screen_permission_required";
+
+function safeMessageFor(status: number, reason?: string): string {
+  if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";
   if (status === 409) return "Conflito de dados. Recarregue e tente novamente.";
@@ -35,9 +39,12 @@ function safeMessageFor(status: number): string {
  * SEM vazar corpo cru: a `safeMessage` exibível continua genérica por status. Corpo não-JSON/ausente → sem
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
-async function buildApiError(response: Response): Promise<ApiError> {
+async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
   const { code, reason, field, details } = await readErrorEnvelope(response);
-  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field, details);
+  if (response.status === 403 && reason === SCREEN_REFUSED) {
+    reportScreenRefusal(call);
+  }
+  return new ApiError(response.status, safeMessageFor(response.status, reason), code, reason, field, details);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -97,6 +104,7 @@ type RequestOptions = {
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const call = { method: options.method ?? "GET", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: {
@@ -106,7 +114,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     body: options.body ? JSON.stringify(options.body) : undefined,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return response.json() as Promise<T>;
 }
@@ -118,25 +126,27 @@ export async function apiData<T>(path: string, options: RequestOptions = {}): Pr
 }
 
 export async function apiFormDataRequest<T>(path: string, options: Omit<RequestOptions, "body"> & { body: FormData }): Promise<T> {
+  const call = { method: options.method ?? "POST", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "POST",
     headers: buildAuthHeaders(options, forceStoredToken),
     body: options.body,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return response.json() as Promise<T>;
 }
 
 export async function apiBlobRequest(path: string, options: RequestOptions & { signal?: AbortSignal } = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
+  const call = { method: options.method ?? "GET", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: buildAuthHeaders(options, forceStoredToken),
     signal: options.signal,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return {
     blob: await response.blob(),

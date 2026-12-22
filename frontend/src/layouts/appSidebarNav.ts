@@ -41,6 +41,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  ShoppingCart,
   ShieldCheck,
   Smartphone,
   Tablet,
@@ -85,6 +86,7 @@ const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon
 const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
+const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
 const MULTAS: NavItem = { label: "Multas", path: "/fleet/fines", icon: Gavel };
 const SEGUROS: NavItem = { label: "Seguros", path: "/fleet/insurance", icon: ShieldCheck };
 const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTriangle };
@@ -184,13 +186,13 @@ const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
@@ -221,7 +223,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
-  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
@@ -266,7 +268,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // AUDITORIA sai: o guard da rota é audit:read, que a matriz (l.56, "scoped") não concede sem recorte — o item só
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
-    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
+    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
@@ -339,6 +341,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/tarifas",
   "/fleet/fuel",
   "/fleet/maintenance",
+  "/fleet/purchase-orders",
   "/fleet/fines",
   "/fleet/insurance",
   "/fleet/damages",

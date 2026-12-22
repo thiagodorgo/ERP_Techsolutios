@@ -63,7 +63,7 @@ test("T-26: rota preserva frozen_at e projecao financeira de processo ja congela
       regime_owner_notif_days: profile.owner_notif_days, regime_notice_edict_day: profile.notice_edict_day,
       regime_auction_eligible_day: profile.auction_eligible_day, regime_auction_edict_business_days: profile.auction_edict_business_days,
       regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: profile.release_requirements,
-      status: "AUCTION_CLOSED", entered_at: enteredAt, frozen_at: t0, origin_authority: "Autoridade T-26",
+      status: "DIRECT_RECYCLING", entered_at: enteredAt, frozen_at: t0, origin_authority: "Autoridade T-26",
       vehicle_unidentified: true, unidentified_reason: "T-26", custody_seq_head: 0,
     } });
     const beforeRow: FrozenRow = { entered_at: enteredAt, frozen_at: t0, status: process.status };

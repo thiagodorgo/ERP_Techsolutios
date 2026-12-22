@@ -91,7 +91,7 @@ test("filiais renderiza cabecalho, tabs de situacao, acao de criar e estado vazi
 
   assert.match(html, /Filiais/);
   // B-LEG-M12-11b — tela 3 da maquete lote-cadastros-m12: o subtítulo descreve as empresas do grupo.
-  assert.match(html, /As empresas do grupo: dados cadastrais, endereço, contatos, contador e marca usada nos documentos/);
+  assert.match(html, /Filiais, setores e UOPs da organização/);
   assert.match(html, /Nova filial/);
   assert.match(html, /Nenhuma filial cadastrada/);
   // Situação em PT-BR FEMININO nas tabs (linguagem de negócio; nunca "tenant").

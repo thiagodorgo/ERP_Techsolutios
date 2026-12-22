@@ -441,6 +441,9 @@
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/carrier-check": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -451,6 +454,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/settlement-receipts": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/verify": {
@@ -845,6 +851,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-vehicles/:vehicleId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-orders": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-orders/:purchaseOrderId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/purchase-quotes": {

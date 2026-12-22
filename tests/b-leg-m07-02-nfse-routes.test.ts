@@ -442,6 +442,7 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
     permissions: ["impound:read", "impound:transition", "release:process", "release:approve", "charging:settle"],
   };
   await deps.releaseService.start(who, process.id, { recipient_name: "Retirante Diferente" });
+  await deps.releaseService.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(deps.chargeService, tenantId, process.id, who);
   await deps.releaseService.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
   await deps.releaseService.consume(who, process.id);

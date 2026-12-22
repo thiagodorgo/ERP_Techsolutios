@@ -105,8 +105,8 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
       `;
       const [release] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
-        VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', ${user.id}::uuid, now())
+        INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, authority_approved_by, authority_approved_at)
+        VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', '11987654321', 'Rua Um', ${user.id}::uuid, now())
         RETURNING id
       `;
       return { profileId: profile.id, processId: process.id, releaseId: release.id, userId: user.id };
@@ -393,6 +393,7 @@ if (!connectionString) {
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 3);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
       await assert.rejects(
@@ -452,6 +453,7 @@ if (!connectionString) {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await addRemoval(ctx.tenantId, ctx.processId, false);
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
@@ -471,6 +473,7 @@ if (!connectionString) {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId), 4);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
       await assert.rejects(
@@ -493,6 +496,7 @@ if (!connectionString) {
     const release = await createDefaultReleaseService();
     try {
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
@@ -516,6 +520,7 @@ if (!connectionString) {
     try {
       await seedDailyPricing(ctx.tenantId, ctx.profileId, "40.00");
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 30);
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
@@ -566,6 +571,7 @@ if (!connectionString) {
       await addRemoval(ctx.tenantId, ctx.processId, true);
       await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
+      await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal((await latestFrozenAt(ctx.tenantId, ctx.processId))?.getTime(), frozenAt.getTime());
     } finally {
       await teardownTenant(ctx.tenantId);
