@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -20,6 +21,10 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 // B-GRV-EXTRATO-AJUSTE-REENVIO (T-01 a T-04) — reenviar o ajuste do extrato não desconta nem paga o profissional duas
 // vezes. Tudo pela ROTA HTTP, no PostgreSQL real, com o app inteiro rodando sob um papel efêmero NOSUPERUSER NOBYPASSRLS.
 //
+// O acesso é o de produção: token JWT, papel e permissões lidos do banco. As chaves de tela de Frota não vêm de papel nenhum
+// (B-FROTA-SEG), então o arranjo as dá por CONCESSÃO NOMINAL (`user_permission_grants`), junto com as três do extrato. Nada
+// depende da semente: o arquivo passa num banco só migrado, que é o do CI.
+//
 // A corrida (T-02) não usa relógio: o primeiro pedido fica parado DEPOIS do INSERT e ANTES do commit, por um portão no
 // cliente Prisma do teste (nenhum gatilho, nenhum DDL na base compartilhada); o segundo só é solto quando o próprio
 // Postgres mostra que ele espera o primeiro, ou quando ele já respondeu (o que acontece sem o índice).
@@ -27,7 +32,15 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 const connectionString = process.env.DATABASE_URL;
 const APPLICATION_NAME = buildApplicationName("extrato-ajuste-reenvio");
 
-type Actor = { readonly tenantId: string; readonly userId: string };
+const GRANTED = [
+  "professional_statements:read",
+  "professional_statements:create",
+  "professional_statements:update",
+  "screen:fleet.statement",
+  "screen:fleet.statementDetail",
+] as const;
+
+type Actor = { readonly tenantId: string; readonly userId: string; readonly token: string };
 type Reply = { readonly status: number; readonly body: Record<string, any> };
 type Org = { readonly tenantId: string; readonly author: Actor; readonly other: Actor };
 
@@ -95,16 +108,7 @@ if (!connectionString) {
       method,
       headers: {
         "content-type": "application/json",
-        "x-tenant-id": actor.tenantId,
-        "x-user-id": actor.userId,
-        "x-role": "finance",
-        "x-permissions": [
-          "professional_statements:read",
-          "professional_statements:create",
-          "professional_statements:update",
-          "screen:fleet.statement",
-          "screen:fleet.statementDetail",
-        ].join(","),
+        authorization: `Bearer ${actor.token}`,
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -173,12 +177,28 @@ if (!connectionString) {
 
   async function seedOrg(label: string): Promise<Org> {
     const slug = `extrato-reenvio-${label}-${randomUUID().slice(0, 8)}`;
-    const tenantId = await one(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
-    return {
-      tenantId,
-      author: { tenantId, userId: await seedUser(tenantId, "Autor") },
-      other: { tenantId, userId: await seedUser(tenantId, "Outra pessoa") },
-    };
+    const tenantId = await one(`INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, ARRAY['finance']) RETURNING id`, slug);
+    // Papel da organização SEM permissão nenhuma: tudo o que o ator pode vem da concessão nominal dele.
+    const roleId = await one(`INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'finance', 'Financeiro', 'tenant') RETURNING id`, tenantId);
+    return { tenantId, author: await seedActor(tenantId, roleId, "Autor"), other: await seedActor(tenantId, roleId, "Outra pessoa") };
+  }
+
+  async function seedActor(tenantId: string, roleId: string, name: string): Promise<Actor> {
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const userId = await seedUser(tenantId, name);
+    await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
+    for (const key of GRANTED) {
+      const permission = await ensurePermission(admin, key);
+      await admin.$executeRawUnsafe(
+        `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, reason, created_by, updated_by)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 minute', 'Arranjo do teste do extrato', $2::uuid, $2::uuid)`,
+        tenantId,
+        userId,
+        permission.id,
+      );
+    }
+    const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: `extrato-${userId}@example.invalid`, roles: ["finance"] });
+    return { tenantId, userId, token };
   }
 
   before(async () => {
@@ -263,7 +283,11 @@ if (!connectionString) {
       if (firstUndoes) throw new Error("falha provocada pelo teste depois do INSERT");
     };
     const winner = captureSettled(post(a.author, body));
-    const blockedBy = await inside;
+    // Se o 1º responder sem passar pelo INSERT, a corrida não existe: falha na hora com a resposta, em vez de esperar.
+    const blockedBy = await Promise.race([
+      inside,
+      winner.then((outcome) => assert.fail(`o 1º envio não chegou ao INSERT: ${JSON.stringify(outcome)}`)),
+    ]);
     const loser = captureSettled(post(a.author, second));
     let seen: string;
     try {
@@ -390,7 +414,7 @@ if (!connectionString) {
     const damaged = await professional(a);
     const { createDefaultProfessionalStatementService } = await import("../src/modules/professional-statements/professional-statement.service.js");
     const service = await createDefaultProfessionalStatementService();
-    const actor = { ...a.author, roles: [], permissions: [] };
+    const actor = { tenantId: a.tenantId, userId: a.author.userId, roles: [], permissions: [] };
     const launch = (sourceId: string) =>
       service.createForSource(actor, {
         operatorProfileId: damaged,
