@@ -130,17 +130,17 @@ export function tableCountersFromLedger(
   table: LegacyM08Table,
   rows: readonly LegacyM08Row[],
   ledger: RowLedger,
+  keysSeenInTable: Set<string>,
 ): LegacyImportCounters {
   let rowsWritten = 0n;
   let rowsHeld = 0n;
   let rowsSkippedStructureOnly = 0n;
-  const seen = new Set<string>();
   for (const row of rows) {
     const key = sourceKey(table, row);
-    const destination = key.trim().length === 0 || seen.has(key)
+    const destination = key.trim().length === 0 || keysSeenInTable.has(key)
       ? primaryLegacyM08Destination(undefined)
       : primaryLegacyM08Destination(ledger.get(key));
-    seen.add(key);
+    keysSeenInTable.add(key);
     if (destination === "historico" || destination === "trabalho") rowsWritten += 1n;
     else if (destination === "espera") rowsHeld += 1n;
     else if (destination === "estrutura") rowsSkippedStructureOnly += 1n;
@@ -270,6 +270,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       continue;
     }
     if (STRUCTURE_ONLY.has(table)) result.structureOnly += 1;
+    const keysSeenInTable = new Set<string>();
     for (const [branchCode, partitionRows] of partitionRowsByOrganization(table, rows)) {
       const organization = byOrganization.get(branchCode) ?? {
         entries: 0, partiesCreated: 0, partiesReused: 0, autoMerges: 0, suggestions: 0,
@@ -343,11 +344,13 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       if (table === "conta_corrente" && !LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO) {
         for (const row of partitionRows) {
-          mark(ledger, sourceKey(table, row), "espera");
+          const key = sourceKey(table, row);
+          if (primaryLegacyM08Destination(ledger.get(key)) !== "sem_destino") continue;
+          mark(ledger, key, "espera");
           result.awaitingOwnerDecision += 1;
         }
       }
-      const tableCounters = tableCountersFromLedger(table, partitionRows, ledger);
+      const tableCounters = tableCountersFromLedger(table, partitionRows, ledger, keysSeenInTable);
       reconcileLegacyImportCounters(tableCounters);
       reconciliationWritten += Number(tableCounters.rowsWritten);
       reconciliationHeld += Number(tableCounters.rowsHeld);
