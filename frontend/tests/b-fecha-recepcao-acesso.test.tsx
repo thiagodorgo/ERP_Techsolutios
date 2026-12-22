@@ -120,7 +120,7 @@ function draft(overrides: Partial<typeof EMPTY_PROCESS_DRAFT> = {}): void {
 }
 const button = (m: Mounted, label: string) => elements(m.container, (el) => el.localName === "button" && text(el).trim() === label)[0];
 const chargeBox = (m: Mounted) => elements(m.container, (el) => el.localName === "section" && el.getAttribute("aria-label") === "Itens de cobrança da entrada")[0]!;
-const checkbox = (m: Mounted) => elements(chargeBox(m), (el) => el.localName === "input" && el.getAttribute("type") === "checkbox")[0];
+const checkbox = (m: Mounted) => elements(chargeBox(m), (el) => el.localName === "input")[0];
 async function submit(m: Mounted): Promise<void> {
   const form = elements(m.container, (el) => el.localName === "form")[0]!;
   await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
