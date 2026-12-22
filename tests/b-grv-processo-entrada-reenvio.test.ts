@@ -137,13 +137,16 @@ test("T-03 mesma chave com outro dado é recusada, campo a campo", async () => {
   const first = await open(ctx, body);
   assert.equal(first.status, 201, first.text);
   const accepted: string[] = [];
-  for (const field of Object.keys(OPEN_REQUEST_FIELDS)) {
+  // Lista do TESTE (o pedido completo mais os vínculos), não a do código: campo tirado da impressão digital aparece aqui.
+  const fields = [...Object.keys(body).filter((field) => field !== "client_action_id"), "vehicle_type_id", "branch_id", "uop_id", "service_order_id", "financial_institution_id"];
+  for (const field of fields) {
     const value = field === "yard_id" ? ctx.otherYardId : field in SPECIAL ? SPECIAL[field] : field.endsWith("_id") ? randomUUID() : field === "vehicle_plate" ? "ZZZ9Z99" : "Outro valor";
     const reply = await open(ctx, { ...body, [field]: value });
     if (reply.status !== 409 || reply.body.error?.reason !== "client_action_conflict" || reply.body.error?.details?.processId !== first.body.data.id) accepted.push(`${field}: ${reply.status} ${reply.body.error?.reason ?? ""}`);
     else assert.equal(reply.body.error.message, "Este envio já abriu um processo, com outros dados.");
   }
   assert.deepEqual(accepted, []);
+  assert.deepEqual([...fields].sort(), Object.keys(OPEN_REQUEST_FIELDS).sort(), "as duas listas são a mesma");
   // Item a item da cobrança: descrição, quantidade e valor mostrado também contam.
   for (const patch of [{ quantity: "2" }, { description: "Outra" }, { unit_amount: "180.00" }]) {
     assert.equal((await open(ctx, { ...body, charge_items: [{ ...ctx.item, ...patch }] })).status, 409, JSON.stringify(patch));
