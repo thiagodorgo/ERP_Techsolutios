@@ -480,7 +480,7 @@ function ProcessReleasePanel({
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
             <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
-              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canSeeAmounts={canSeeAmounts} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>

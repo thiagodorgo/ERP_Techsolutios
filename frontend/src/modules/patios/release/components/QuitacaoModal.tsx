@@ -256,7 +256,7 @@ export function QuitacaoModal({
             {paying ? <p className="quitacao__valor">{money}</p> : null}
             <dl className="quitacao__fatos">
               {paying ? <Fact label="O que está sendo pago">{count(preview.chargeCount, "cobrança em aberto", "cobranças em aberto")}</Fact> : null}
-              {extraDailies > 0 ? (
+              {paying && extraDailies > 0 ? (
                 <Fact label="Fora do valor">{`${count(extraDailies, "diária a mais será acertada", "diárias a mais serão acertadas")} neste registro`}</Fact>
               ) : null}
               {!paying ? (
@@ -287,15 +287,15 @@ export function QuitacaoModal({
                       <Icon size={16} aria-hidden /> {label}
                     </label>
                   ))}
+                  {!cashEnabled ? (
+                    <p id="quitacao-dinheiro" className="quitacao__ajuda">
+                      {settlementRefusalMessage("cash_session_required")}
+                    </p>
+                  ) : null}
                 </div>
                 {missing === "method" ? (
                   <p className="quitacao__erro" role="alert">
                     Escolha como o pagamento entrou.
-                  </p>
-                ) : null}
-                {!cashEnabled ? (
-                  <p id="quitacao-dinheiro" className="quitacao__ajuda">
-                    {settlementRefusalMessage("cash_session_required")}
                   </p>
                 ) : null}
               </>
@@ -361,7 +361,7 @@ export function QuitacaoModal({
   }
 
   return (
-    <Modal title="Registrar quitação" open onClose={close} size="lg">
+    <Modal title={phase.name === "done" ? "Quitação" : "Registrar quitação"} open onClose={close} size="lg">
       <div ref={rootRef} className="quitacao" data-quitacao={phase.name} onKeyDown={keepFocusInside}>
         <p className="quitacao__veiculo">
           Veículo <strong>{vehicle}</strong>
