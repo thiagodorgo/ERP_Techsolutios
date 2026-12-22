@@ -1,5 +1,5 @@
 import { entryDateInputValue, entryDateToIso } from "./processes.adapter";
-import type { InspectionData, InspectionView } from "./processes.types";
+import type { InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — regras puras do painel "Recepção do veículo". O servidor é a autoridade: aqui só se diz o
 // que falta (a mesma regra de `hasMinimumIntakeData` e das posições obrigatórias que ele devolve), o que mudou no
@@ -51,6 +51,31 @@ export const SIGNATURE_OPTIONS = [
   { value: "REFUSED", label: "Recusou" },
   { value: "ABSENT", label: "Ausente" },
 ] as const;
+
+/** A assinatura por extenso na leitura da vistoria: "Ausente" solto, ao lado da situação, parecia falar da vistoria. */
+export function signatureSentence(status: SignatureStatus): string {
+  return `Assinatura do condutor: ${status === "SIGNED" ? "assinada" : status === "REFUSED" ? "recusada" : "ausente"}`;
+}
+
+export const UNKNOWN_PHOTO_POSITION = "Foto de posição não identificada";
+
+/**
+ * O nome da posição da foto em TODA a tela da vistoria: o rótulo em português que o servidor manda com a vistoria. O mesmo
+ * código existe em mais de uma etapa (Saída, Documentos, Reparos), por isso a etapa entra na busca. Posição que o servidor
+ * não descreve ganha um nome legível; o código nunca aparece.
+ */
+export function photoPositionLabel(positions: readonly InspectionPhotoPositionDescriptor[], code: string | null, stage: InspectionPhotoStage | null = "ENTRY"): string {
+  const position = positions.find((item) => item.code === code && (stage === null || item.stage === stage));
+  return position?.label.trim() || UNKNOWN_PHOTO_POSITION;
+}
+
+/** Hodômetro no formato brasileiro ("45210.5" → "45.210,5"); o que não for número volta como veio. */
+export function formatOdometer(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(number) : text;
+}
 
 // O que fotografar quando a parte não existe ou não abre (hoje o servidor exige as mesmas posições de todo veículo e não
 // confere o conteúdo). A chave só escolhe o texto; nunca aparece na tela. Posição sem texto próprio usa a orientação do servidor.
@@ -170,9 +195,8 @@ export function receptionGaps(view: NonNullable<InspectionView>, values: Recepti
     label: field.label,
   }));
   const filled = new Set(view.photos.filter((photo) => photo.stage === "ENTRY" && photo.status !== "invalidated").map((photo) => photo.position));
-  const labels = new Map(view.positions.filter((position) => position.stage === "ENTRY").map((position) => [position.code, position.label]));
   for (const code of new Set(view.requiredSets)) {
-    if (!filled.has(code)) gaps.push({ kind: "photo", target: code, label: labels.get(code) ?? "Foto obrigatória" });
+    if (!filled.has(code)) gaps.push({ kind: "photo", target: code, label: photoPositionLabel(view.positions, code) });
   }
   return gaps;
 }

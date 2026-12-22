@@ -137,6 +137,7 @@ function createServer(initial?: { inspection?: Json; photos?: string[]; status?:
     const base = `/impound-processes/${ID}`;
     if (path === `${base}/inspection` && method === "GET") return server.inspection ? json(200, server.view()) : refusal(404, "inspection_not_found");
     if (path === `${base}/inspection` && method === "PUT") return server.save(body);
+    if (path === `${base}/inspection/versions`) return json(200, { data: { currentVersion: 1, items: [] } });
     if (path === `${base}/inspection/complete`) {
       const missing = Object.keys(COMPLETE_DRAFT).some((key) => !server.inspection?.[key]) || SETS.some(([code]) => !server.photos.some((photo) => photo.position === code));
       if (missing) return refusal(409, "reception_inspection_incomplete");
@@ -635,8 +636,9 @@ const ACTIVE_CONTEXT = {
   scope: "tenant",
 };
 
-async function mountInApp(node: unknown, path = "/") {
+async function mountInApp(node: unknown, path = "/", appearance = "A") {
   dom.storage.clear();
+  dom.win.localStorage.setItem(`techsol.aparencia.${ACTIVE_CONTEXT.tenantId}.${mockSession.user.id}`, JSON.stringify({ "processo-dossie": appearance, "vistoria-correcao": appearance }));
   dom.intervals.length = 0;
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(ACTIVE_CONTEXT));
@@ -724,6 +726,57 @@ test("T-REC-04d leitura recusada pelo servidor: a tela diz o motivo, nunca que n
         }
         await page.unmount();
       });
+    }
+  }
+});
+
+// Os nomes que o servidor dá às posições (src/modules/impound/impound.intake.types.ts), mais uma que ele não descreve.
+const ALL_POSITIONS = [
+  ["FRONT", "Frente do veículo"], ["REAR", "Traseira do veículo"], ["LEFT", "Lateral esquerda"], ["RIGHT", "Lateral direita"], ["ROOF", "Teto"], ["DASH_PANEL", "Painel"],
+  ["ENGINE", "Compartimento do motor"], ["CHASSIS_ID", "Identificação do chassi"], ["ODOMETER", "Hodômetro"], ["INNER_OBJECTS", "Objetos no interior"], ["DAMAGES", "Avarias"],
+] as const;
+const TECHNICAL = /\b[A-Z0-9]+_[A-Z0-9_]+\b|\b(front|rear|left|right|roof|dash|panel|engine|chassis|odometer|inner|objects|damages|entry|exit|absent|signed|refused|unknown|general)\b/i;
+
+/** Tudo o que a pessoa lê ou o leitor de tela fala: texto, nome acessível, texto da imagem e dica. */
+function spoken(root: MiniDomNode): string {
+  const attributes = elements(root, () => true).flatMap((el) => ["aria-label", "alt", "title", "placeholder"].map((name) => el.getAttribute(name) ?? ""));
+  return [visible(root), ...attributes].join(" | ");
+}
+
+test("T-REC-04e a leitura da vistoria usa os nomes em português da janela, nas três aparências e na janela do veículo; código nunca aparece", async (t) => {
+  for (const appearance of ["A", "B", "C"]) {
+    for (const completed of [false, true]) {
+      for (const [name, node, path] of [
+        ["página do dossiê", h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}#vistoria-fotos`],
+        ["janela do veículo", h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+      ] as const) {
+        await t.test(`${name}, aparência ${appearance}, ${completed ? "concluída" : "aberta"}`, async () => {
+          const server = createServer({ inspection: { ...COMPLETE_DRAFT, odometerKm: "45210.5", ...(completed ? { completedAt: "2026-12-20T13:00:00.000Z" } : {}) }, photos: ["FRONT", "CHASSIS_ID", "ODD_PLACE"], status: completed ? "ACTIVE_CUSTODY" : "RECEPTION" });
+          server.intercept = (method, requested) => {
+            if (requested.endsWith("/download")) return new Response(new Uint8Array([1]), { status: 200, headers: { "content-type": "image/jpeg" } });
+            if (method !== "GET" || !requested.endsWith("/inspection")) return undefined;
+            return json(200, { ...server.view(), requiredSets: [...ALL_POSITIONS.map(([code]) => code), "ODD_PLACE"], positions: ALL_POSITIONS.map(([code, label]) => ({ stage: "ENTRY", code, label, howTo: "Enquadre com boa iluminação.", recommended: false, compareKey: code })) });
+          };
+          const page = await mountInApp(node, path, appearance);
+          if (name === "janela do veículo") await press(page.container, appearance === "A" ? /^Vistoria de Recepção/ : /^Vistorias e correções/);
+          const shown = spoken(page.container);
+          const leaked = TECHNICAL.exec(shown);
+          assert.equal(leaked, null, `apareceu "${leaked?.[0]}" em: ${shown.slice(Math.max(0, (leaked?.index ?? 0) - 80), (leaked?.index ?? 0) + 80)}`);
+          assert.doesNotMatch(shown, /45210\.5/, "hodômetro fora do formato brasileiro");
+          const readsSection = name === "página do dossiê" || appearance === "A";
+          if (readsSection) {
+            assert.match(shown, /45\.210,5/, "hodômetro no formato brasileiro");
+            for (const [, label] of ALL_POSITIONS) assert.ok(shown.includes(label), label);
+            assert.match(shown, /Frente do veículo · 1 foto/);
+            assert.match(shown, /Foto de posição não identificada/);
+            // A aba com versões (vistoria concluída na janela do veículo) não mostra a assinatura; nunca "Ausente" solto.
+            if (name === "página do dossiê" || !completed) assert.match(shown, /Assinatura do condutor: ausente/);
+            assert.doesNotMatch(shown, /Ausente/);
+            assert.ok(elements(page.container, (el) => el.localName === "img" && el.getAttribute("alt") === "Foto da vistoria: Frente do veículo").length > 0, "a foto carregou, com nome legível");
+          }
+          await page.unmount();
+        });
+      }
     }
   }
 });
