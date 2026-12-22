@@ -140,7 +140,9 @@ test("T-L20 os dois logos medem 709 × 259 e 709 × 258: nenhum tem a faixa do s
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — as guardas de arquivo da sidebar.
 //   T-S9  cor só por token: nenhum hexadecimal (nem rgb/rgba/hsl) em `components/shell/Sidebar.tsx` nem em
 //         `layouts/AppShell.tsx`;
-//   T-S15 a sidebar e o fundo do shell ficam em GRAFITE nas 3 cores (E3.r1.3): em `marca.css`, nenhuma regra das classes do
+//   T-S15 (reescrito na F3 do B-CONFIGURACOES-USUARIO: a sidebar e a moldura passaram a ter esquema próprio, mas SÓ nos blocos
+//         `:root[data-tema=…] .ps-palco`, provados em `b-config-usuario-esquemas.test.ts`; o que segue vale para os blocos `:root[data-tema=…]`
+//         da ENTRADA, que continuam sem nenhum `--ps-sb-*`) — antes: a sidebar e o fundo do shell ficavam em GRAFITE nas 3 cores (E3.r1.3): em `marca.css`, nenhuma regra das classes do
 //         shell e da sidebar (`.ps-palco`, `.ps-shell`, `.ps-sb`, `.ps-sb__*`, `.ps-conteudo`) lê um dos 7 tokens que trocam
 //         por `data-tema`; e em `tokens.css` nenhum `--ps-sb-*` é redefinido dentro de `:root[data-tema=…]`. Os tokens que
 //         essas classes leem existem no `:root`.
@@ -165,7 +167,7 @@ test("T-S9 guarda de cor: nenhum hexadecimal nem rgb/hsl solto no Sidebar.tsx ne
   }
 });
 
-test("T-S15 a sidebar e o shell só leem tokens fixos: nenhum dos 7 tokens que trocam, e nenhum --ps-sb-* num bloco data-tema", () => {
+test("T-S15 a sidebar e o shell não leem os 7 tokens da entrada que trocam, e nenhum --ps-sb-* mora num bloco data-tema da entrada", () => {
   const marca = read("styles/marca.css");
   const shellRules = rulesOf(marca).filter((rule) => SHELL_SELECTOR.test(rule.selector));
   assert.ok(shellRules.length >= 30, `regras do shell e da sidebar em marca.css: ${shellRules.length}`);
