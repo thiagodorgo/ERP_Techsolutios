@@ -89,7 +89,7 @@ async function scenario(options: { readonly withRemoval?: boolean } = {}): Promi
   const additionalCatalogId = await catalog("Adicional de pátio");
   const dailyCatalogId = await catalog("Diária");
   if (options.withRemoval !== false) getMemoryImpoundRepositoryForTests().linkRemovalCatalogForTests(tenantId, profileId, removalCatalogId);
-  getMemoryImpoundRepositoryForTests().setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId: dailyCatalogId, dailyServiceCatalogName: "Diária" });
+  getMemoryImpoundRepositoryForTests().setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId: dailyCatalogId });
   const removalTariffId = await seedTariff(tenantId, removalCatalogId, Number(REMOVAL_PRICE), "AMOUNT");
   const additionalTariffId = await seedTariff(tenantId, additionalCatalogId, 35.5, "AMOUNT");
   await seedTariff(tenantId, dailyCatalogId, Number(DAILY_PRICE), "DAILY");
