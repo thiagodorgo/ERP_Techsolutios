@@ -208,6 +208,8 @@ export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
 export type AccrualContext = {
   readonly tenantId: string;
   readonly processId: string;
+  // Situação do processo, lida junto do resto. `frozenAt` NÃO diz que a liberação está aberta: quem já saiu também o guarda.
+  readonly processStatus?: string;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
   readonly timezone: string;

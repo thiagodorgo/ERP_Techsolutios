@@ -801,6 +801,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       tenantId,
       processId,
       ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: process.status,
       enteredAt: process.enteredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
       frozenAt: process.frozenAt ?? process.voidedAt,
