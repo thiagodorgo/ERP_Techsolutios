@@ -111,6 +111,7 @@ if (!connectionString) {
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await services.release.setRecipient(world.operator, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await services.release.approve(world.operator, processId, { authority_reference: "AUT" });
+    await services.release.setRecipient(world.operator, processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return async () => (await services.release.consume(world.operator, processId)).release.status;
   }
 

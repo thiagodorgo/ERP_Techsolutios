@@ -1,7 +1,9 @@
 import {
   FISCAL_DOCUMENT_STATUSES,
   FISCAL_RECIPIENT_ROLES,
+  type FiscalActionResult,
   type FiscalDocument,
+  type FiscalDocumentCapabilities,
   type FiscalDocumentDetail,
   type FiscalDocumentsPage,
   type FiscalDocumentStatus,
@@ -104,6 +106,14 @@ export function adaptFiscalDocumentsPage(body: unknown): FiscalDocumentsPage {
   };
 }
 
+/** `capabilities` do detalhe: só vale se vier um objeto com os três booleanos; qualquer outra forma = sem botões. */
+function adaptCapabilities(value: unknown): FiscalDocumentCapabilities | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.canRefresh !== "boolean" || typeof raw.canCancel !== "boolean" || typeof raw.canArchive !== "boolean") return null;
+  return { canRefresh: raw.canRefresh, canCancel: raw.canCancel, canArchive: raw.canArchive };
+}
+
 /** `GET /fiscal/documents/:id` → detalhe. */
 export function adaptFiscalDocumentDetail(body: unknown): FiscalDocumentDetail {
   const data = record(unwrap(body), "nota");
@@ -117,7 +127,16 @@ export function adaptFiscalDocumentDetail(body: unknown): FiscalDocumentDetail {
     confirmedAt: optStr(data.confirmedAt),
     cancelledAt: optStr(data.cancelledAt),
     rejectionMessage: optStr(data.rejectionMessage),
+    cancelReason: optStr(data.cancelReason),
+    archivedAt: optStr(data.archivedAt),
+    capabilities: adaptCapabilities(data.capabilities),
   };
+}
+
+/** `POST …/refresh|cancel|archive` → a situação gravada. Nunca lê `capabilities` (vêm sempre falsas nesta resposta). */
+export function adaptFiscalActionResult(body: unknown): FiscalActionResult {
+  const data = record(unwrap(body), "resposta da ação");
+  return { id: str(data.id, "id"), status: adaptStatus(data.status), cancelReason: optStr(data.cancelReason) };
 }
 
 /** `POST …/nfse` → a nota que o servidor gravou (id + situação). */

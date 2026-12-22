@@ -444,6 +444,9 @@
   "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/legacy-billed-period/review": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/release/term": {
     "classe": "NAO-ALCANCADA"
   },
@@ -473,6 +476,9 @@
   },
   "GET /api/v1/impound-processes/exit-aggregates": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/legacy-billed-periods/queue": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"

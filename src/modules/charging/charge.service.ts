@@ -42,6 +42,7 @@ import {
   getMemoryManualSettlementStoreForTests,
   getMemorySettlementReversalStoreForTests,
   InMemoryChargeRepository,
+  clientActionConflictError,
   InMemoryRemovalUnitRunner,
   isFullyReversedDaily,
   isRemovalExitAdjustment,
@@ -83,6 +84,8 @@ import {
   type ProcessCharge,
   type CreateChargeWithItemInput,
   type EntryCompositionReceipt,
+  type ManualChargeKey,
+  type SubmitManualChargeResult,
   type RegisterEntryCompositionResult,
   type RemovalUnitRunner,
   type ReleaseChargeState,
@@ -94,6 +97,7 @@ import {
   buildSettlementFingerprint,
   buildSettlementReversalFingerprint,
   assertEntryChargeDecimal12_2,
+  manualRequestHash,
   moneyToCents,
   multiplyMoney,
   optionalString,
@@ -113,7 +117,14 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
-const CANDIDATE_PAGE = 500;
+// B-GRV-VARREDURA-DIARIA-500 — a volta percorre TODOS os processos por cursor, em páginas, e grava onde parou a cada
+// CHECKPOINT_PROCESSES processos ou CHECKPOINT_MS. A reserva vence sozinha se o servidor cair no meio.
+const CANDIDATE_PAGE = 200;
+const CHECKPOINT_PROCESSES = 25;
+const CHECKPOINT_MS = 30_000;
+const RUN_LEASE_MS = 600_000;
+// Linhas de aviso por volta; acima disso só o resumo por motivo, no fim (milhares de veículos sem tarifa a cada hora).
+const LAP_LOG_LINES = 20;
 // C4 — observabilidade do fail-closed POR PROCESSO (sem PII: só tenantId/processId/reason). O error_count no
 // DailyAccrualRun conta; o log warn torna a diária bloqueada RASTREÁVEL na operação.
 const logger = createLogger();
@@ -125,7 +136,47 @@ export type TenantAccrualScanResult = {
   readonly errors: number;
 };
 
+export type TenantAccrualSliceOptions = {
+  // Milissegundos; lido de novo a cada processo (a passada é longa e a diária leva a hora em que foi lançada).
+  readonly clock: () => number;
+  readonly maxProcesses: number;
+  readonly maxMs: number;
+  readonly minIntervalMs: number;
+};
+
+// Uma fatia da volta. As contagens são SÓ desta fatia; as da volta inteira ficam no DailyAccrualRun.
+//   completed  todos os processos visitados        partial  acabou a fatia; `remaining` diz quantos faltam
+//   busy       outra passada está com a volta      not_due  a última volta completa é recente demais
+//   lost       a reserva venceu e outra passada tomou a volta: esta parou sem gravar mais nada
+export type TenantAccrualSliceResult = {
+  readonly outcome: "completed" | "partial" | "busy" | "not_due" | "lost";
+  readonly runId?: string;
+  readonly processed: number;
+  readonly accrued: number;
+  readonly errors: number;
+  readonly remaining?: number;
+};
+
+type AccrualWarn = (fields: Record<string, unknown> & { readonly reason: string }, message: string) => void;
+const warnAccrual: AccrualWarn = (fields, message) => logger.warn(fields, message);
+
+// Avisos de UMA volta, em memória: quantas linhas já saíram e quantos avisos por motivo.
+class LapLog {
+  private lines = 0;
+  readonly reasons = new Map<string, number>();
+  constructor(readonly runId: string) {}
+
+  // Conta o motivo e diz se a linha ainda cabe no limite da volta.
+  admit(reason: string): boolean {
+    this.reasons.set(reason, (this.reasons.get(reason) ?? 0) + 1);
+    this.lines += 1;
+    return this.lines <= LAP_LOG_LINES;
+  }
+}
+
 export class ChargeService {
+  private readonly lapLogs = new Map<string, LapLog>();
+
   constructor(
     private readonly repository: ChargeRepository,
     private readonly resolveTariff: TariffResolver,
@@ -295,9 +346,44 @@ export class ChargeService {
     return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
+  // B-GRV-COBRANCA-MANUAL-REENVIO — a porta HTTP do lançamento à mão, com ou sem item. Com chave, o mesmo pedido devolve
+  // a cobrança já gravada (nenhuma linha, evento ou auditoria nova) e a chave com outro pedido é recusada. A chave é
+  // relida depois de QUALQUER recusa, com a transação já desfeita: o primeiro envio pode ter confirmado no meio. Sem
+  // chave, a via de hoje.
+  async submitManual(actor: ChargeActorContext, processId: string, body: RawRecord, hasItem: boolean): Promise<SubmitManualChargeResult> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r submit
+    const manualActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
+    const key = manualActionId === undefined ? undefined : { manualActionId, manualRequestHash: manualRequestHash(normalizedId, body, hasItem) };
+    const attempt = () => (hasItem ? this.createWithItem(actor, normalizedId, body, key) : this.createManual(actor, normalizedId, body, key));
+    if (key === undefined) return { charge: await attempt(), replayed: false };
+    const known = await this.findManualReplay(actor, normalizedId, key);
+    if (known !== undefined) return { charge: known, replayed: true };
+    try {
+      return { charge: await attempt().catch(rethrowKeyCollision), replayed: false };
+    } catch (error) {
+      const late = await this.findManualReplay(actor, normalizedId, key);
+      if (late === undefined) throw error;
+      return { charge: late, replayed: true };
+    }
+  }
+
+  // A cobrança já gravada com a chave, lida no recorte de pátio do ator (fora dele, 404). Outro pedido, outra pessoa ou
+  // outro processo com a mesma chave: 409 sem detalhes.
+  private async findManualReplay(actor: ChargeActorContext, processId: string, key: ManualChargeKey): Promise<ProcessCharge | undefined> {
+    const found = await this.withActorReadUnit(actor, processId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return scope.charges.findManualChargeByAction(actor.tenantId, key.manualActionId);
+    });
+    if (found === undefined) return undefined;
+    // O processo faz parte da impressão digital: a chave usada em outro processo também cai aqui.
+    if (found.createdBy !== actor.userId || found.manualRequestHash !== key.manualRequestHash) throw clientActionConflictError();
+    return found.charge;
+  }
+
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
   // do motor. ADJUSTMENT (RN-DIA-05) exige o encargo corrigido + carrega delta COM SINAL (append-only, nunca UPDATE).
-  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r manual
     const kind = parseManualValueChargeKind(body.kind);
@@ -344,6 +430,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -352,7 +439,7 @@ export class ChargeService {
   // aplica R-1 a R-3 (applyItemTerms). Nunca cobra zero em silêncio: sem tarifa → 422 no_current_tariff; tarifa sem
   // modalidade → 422 billing_mode_unset. A diária é privativa do motor (422 daily_is_engine_only). O unitário só vem
   // do corpo na modalidade AMOUNT (Por Valor, quantidade 1); fora dela → 422 unit_amount_not_allowed.
-  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r item
     const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
@@ -424,6 +511,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -1190,7 +1278,7 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
+  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
@@ -1217,7 +1305,7 @@ export class ChargeService {
       // contiguidade do period_seq) e sinaliza. O próximo run tenta de novo quando a config existir.
       if (!ctx.dailyServiceCatalogId) {
         errors += 1;
-        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
+        warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
         break;
       }
       const tariff = await this.resolveTariff({
@@ -1233,7 +1321,7 @@ export class ChargeService {
       // FAIL-CLOSED: sem tarifa vigente na refDate ⇒ NÃO cobra 0; PARA e sinaliza (catch-up quando publicada).
       if (!tariff) {
         errors += 1;
-        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
+        warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
         break;
       }
       try {
@@ -1254,7 +1342,7 @@ export class ChargeService {
       } catch (error) {
         if (error instanceof ChargeError && (error.reason === "daily_not_due_under_lock" || error.reason === "legacy_billed_period_unconfirmed")) {
           errors += 1;
-          logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: error.reason }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto ou conferência do sistema antigo); para o laço");
+          warn({ tenantId, processId, periodSeq: period.periodSeq, reason: error.reason }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto ou conferência do sistema antigo); para o laço");
           break;
         }
         throw error;
@@ -1272,32 +1360,145 @@ export class ChargeService {
     return { hold: false, errors: (await this.accrueProcess(tenantId, processId, exitAt, actorId)).errors };
   }
 
-  // Varredura de UM tenant (o sweep chama por tenant). Abre DailyAccrualRun(running) → acumula por candidato
-  // (try/catch POR candidato isola o raio de dano — F-4) → fecha (completed/failed + counts).
+  // Volta inteira de UMA organização, sem limite de fatia nem intervalo mínimo, com a hora fixa em `now`. Se ficou uma
+  // volta aberta, continua dela. A tarefa de hora em hora usa accrueTenantSlice.
   async accrueTenantScan(tenantId: string, now: Date = new Date()): Promise<TenantAccrualScanResult> {
-    const run = await this.repository.startRun({ tenantId, runDate: now.toISOString().slice(0, 10) });
+    const slice = await this.accrueTenantSlice(tenantId, {
+      clock: () => now.getTime(),
+      maxProcesses: Number.POSITIVE_INFINITY,
+      maxMs: Number.POSITIVE_INFINITY,
+      minIntervalMs: 0,
+    });
+    if (slice.outcome !== "completed" || !slice.runId) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "accrual_run_busy", "Another pass is accruing dailies for this organization.");
+    }
+    return { runId: slice.runId, processed: slice.processed, accrued: slice.accrued, errors: slice.errors };
+  }
+
+  // Uma FATIA da volta: toma a reserva, visita processos a partir do ponto gravado e para em `completed` ou `partial`.
+  // Uma transação por diária (accrueDailyCharge trava só aquele processo e confere a cobertura do dia sob a trava):
+  // refazer um trecho depois de uma queda não repete dia. try/catch POR processo isola o raio de dano (F-4).
+  async accrueTenantSlice(tenantId: string, options: TenantAccrualSliceOptions): Promise<TenantAccrualSliceResult> {
+    const { clock, maxProcesses, maxMs, minIntervalMs } = options;
+    const startedAt = clock();
+    const token = randomUUID();
+    const claim = await this.repository.claimRun({
+      tenantId,
+      runDate: new Date(startedAt).toISOString().slice(0, 10),
+      token,
+      leaseMs: RUN_LEASE_MS,
+      minIntervalMs,
+    });
+    if (claim.kind !== "claimed") return { outcome: claim.kind, processed: 0, accrued: 0, errors: 0 };
+
+    const lapLog = this.lapLogFor(tenantId, claim.runId);
+    const warn: AccrualWarn = (fields, message) => {
+      if (lapLog.admit(fields.reason)) logger.warn(fields, message);
+    };
+    const pageSize = CANDIDATE_PAGE;
+    let cursor = claim.cursorProcessId;
+    let visited = 0;
     let processed = 0;
     let accrued = 0;
     let errors = 0;
+    const progress = () => ({
+      tenantId,
+      runId: claim.runId,
+      token,
+      leaseMs: RUN_LEASE_MS,
+      cursorProcessId: cursor,
+      processedCount: claim.processedCount + processed,
+      accruedCount: claim.accruedCount + accrued,
+      errorCount: claim.errorCount + errors,
+    });
+    const lostLease = (runId: string): TenantAccrualSliceResult => {
+      this.lapLogs.delete(tenantId);
+      logger.warn({ tenantId, runId }, "charging.accrue-daily: outra passada tomou a volta; esta parou");
+      return { outcome: "lost", runId, processed, accrued, errors };
+    };
+    const sliceSpent = () => visited > 0 && (visited >= maxProcesses || clock() - startedAt >= maxMs);
+    const checkpointDue = (since: number, last: number) => since >= CHECKPOINT_PROCESSES || clock() - last >= CHECKPOINT_MS;
+
+    let saved = progress();
+    let sinceCheckpoint = 0;
+    let lastCheckpointAt = startedAt;
     try {
-      const candidates = await this.repository.listAccrualCandidates(tenantId, CANDIDATE_PAGE);
-      for (const processId of candidates) {
-        try {
-          const result = await this.accrueProcess(tenantId, processId, now);
-          if (result.examined) processed += 1;
-          accrued += result.accrued;
-          errors += result.errors;
-        } catch {
-          errors += 1; // isola o candidato que lança; o run segue
+      let lapDone = false;
+      let spent = false;
+      while (!lapDone) {
+        const page = await this.repository.listAccrualCandidates(tenantId, pageSize, cursor);
+        for (const processId of page) {
+          spent = sliceSpent();
+          if (spent) break;
+          try {
+            const result = await this.accrueProcess(tenantId, processId, new Date(clock()), undefined, warn);
+            if (result.examined) processed += 1;
+            accrued += result.accrued;
+            errors += result.errors;
+          } catch (error) {
+            errors += 1; // isola o processo que lança; ele é tentado de novo na volta seguinte
+            if (lapLog.admit(scanErrorReason(error))) {
+              logger.warn({ tenantId, processId, err: scanErrorReason(error) }, "charging.accrue-daily: processo falhou; a volta segue");
+            }
+          }
+          visited += 1;
+          sinceCheckpoint += 1;
+          cursor = processId;
+          if (checkpointDue(sinceCheckpoint, lastCheckpointAt)) {
+            const point = progress();
+            const kept = await this.repository.checkpointRun({ ...point, status: "running" });
+            if (!kept) return lostLease(claim.runId);
+            saved = point;
+            sinceCheckpoint = 0;
+            lastCheckpointAt = clock();
+          }
         }
+        if (spent) break; // parou no meio da página: quem não foi visitado conta como falta, mesmo na última página
+        if (page.length < pageSize) lapDone = true;
       }
-      await this.repository.finishRun({ tenantId, runId: run.id, status: "completed", processedCount: processed, accruedCount: accrued, errorCount: errors });
+
+      // Fim da fatia: a reserva é solta nos dois casos, para a fatia seguinte da mesma organização não achá-la ocupada.
+      const remaining = lapDone ? 0 : await this.repository.countAccrualCandidatesAfter(tenantId, cursor);
+      const outcome = remaining === 0 ? "completed" : "partial";
+      const closed = await this.repository.checkpointRun({ ...progress(), status: outcome, remainingCount: remaining });
+      if (!closed) return lostLease(claim.runId);
+      if (outcome === "completed") this.closeLapLog(tenantId, lapLog);
+      return { outcome, runId: claim.runId, processed, accrued, errors, remaining };
     } catch (error) {
-      await this.repository.finishRun({ tenantId, runId: run.id, status: "failed", processedCount: processed, accruedCount: accrued, errorCount: errors }).catch(() => undefined);
+      // Falha fora de um processo (ex.: banco fora do ar): solta a reserva no ÚLTIMO PONTO GRAVADO, para o trecho incerto
+      // ser revisitado. Se nem isto gravar, a reserva vence sozinha. A volta nunca se declara completa aqui.
+      await this.repository.checkpointRun({ ...saved, status: "partial" }).catch(() => undefined);
       throw error;
     }
-    return { runId: run.id, processed, accrued, errors };
   }
+
+  // Ordem de justiça da passada: quem está há mais tempo sem avançar vai primeiro.
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    return this.repository.lastAccrualProgressAt(tenantId);
+  }
+
+  private lapLogFor(tenantId: string, runId: string): LapLog {
+    const current = this.lapLogs.get(tenantId);
+    if (current?.runId === runId) return current;
+    const created = new LapLog(runId);
+    this.lapLogs.set(tenantId, created);
+    return created;
+  }
+
+  private closeLapLog(tenantId: string, lapLog: LapLog): void {
+    this.lapLogs.delete(tenantId);
+    if (lapLog.reasons.size === 0) return;
+    logger.warn(
+      { tenantId, runId: lapLog.runId, reasons: Object.fromEntries(lapLog.reasons) },
+      "charging.accrue-daily: volta completa com processos sem diária; resumo por motivo",
+    );
+  }
+}
+
+// Motivo SEM PII para o log: o `reason` do erro de domínio ou o nome da classe, nunca a mensagem.
+function scanErrorReason(error: unknown): string {
+  if (error instanceof ChargeError) return error.reason;
+  return error instanceof Error ? error.name : "error";
 }
 
 // TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
@@ -2166,4 +2367,10 @@ async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
   }
   const { createPrismaAccountReader } = await import("../financial-entries/financial-entry-prisma.repository.js");
   return createPrismaAccountReader();
+}
+
+// A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
+function rethrowKeyCollision(error: unknown): never {
+  if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
+  throw error;
 }

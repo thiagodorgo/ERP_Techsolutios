@@ -177,7 +177,7 @@ if (!url) {
     const consume = async (origin: "mapped" | "common", input: Check | undefined, expectedDailyCount = 0) => {
       const processId = await seed(origin, input, { status: "RELEASE_IN_PROGRESS", frozen_at: ENTRY });
       const release = await admin.impoundRelease.create({ data: {
-        tenant_id: tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira",
+        tenant_id: tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um",
         authority_approved_at: new Date(), authority_approved_by: userId,
       } });
       return releases.consumeReleaseAtomic({

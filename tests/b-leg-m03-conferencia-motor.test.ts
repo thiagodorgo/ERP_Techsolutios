@@ -251,6 +251,7 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
     const who = actor(ctx.tenantId);
     await release.start(who, ctx.processId, { recipient_name: "Quem retira" });
     await release.approve(who, ctx.processId, { authority_reference: "AUT" });
+    await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return { ctx, consume: () => release.consume(who, ctx.processId) };
   };
 

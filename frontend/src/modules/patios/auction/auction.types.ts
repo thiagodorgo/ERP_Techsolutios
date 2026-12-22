@@ -68,6 +68,8 @@ export type AuctionView = {
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
   readonly custodySeq: number;
+  // Por que quem está lendo não pode confirmar o pagamento (hoje, só por ter registrado o arremate). null = pode.
+  readonly closeBlockedReason: string | null;
   readonly attempts: readonly AuctionAttemptDto[];
   readonly edicts: readonly AuctionEdictDto[];
 };

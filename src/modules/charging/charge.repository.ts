@@ -12,7 +12,6 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
-  type AccrualRunStatus,
   type ChargeActorReadUnitRunner,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
@@ -40,6 +39,7 @@ import {
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
@@ -49,18 +49,40 @@ import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.j
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import { decideLegacyChargeBasis } from "../release/release-legacy-billed-period.js";
 
-export type StartRunInput = {
+// B-GRV-VARREDURA-DIARIA-500 — a volta de diárias de UMA organização. A reserva (`token`, `leaseMs`) diz quem está com
+// a volta; quem a perdeu para de gravar.
+export type ClaimRunInput = {
   readonly tenantId: string;
   readonly runDate: string; // "YYYY-MM-DD"
+  readonly token: string;
+  readonly leaseMs: number;
+  // Volta completa há menos que isto não se repete (0 = sempre pode).
+  readonly minIntervalMs: number;
 };
 
-export type FinishRunInput = {
-  readonly tenantId: string;
+export type ClaimedRun = {
+  readonly kind: "claimed";
   readonly runId: string;
-  readonly status: Exclude<AccrualRunStatus, "running">;
+  readonly cursorProcessId?: string;
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+};
+
+export type ClaimRunResult = ClaimedRun | { readonly kind: "busy" } | { readonly kind: "not_due" };
+
+export type CheckpointRunInput = {
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly token: string;
+  // `running` renova a reserva; `partial` e `completed` a soltam.
+  readonly status: "running" | "partial" | "completed";
+  readonly leaseMs: number;
+  readonly cursorProcessId?: string;
+  readonly processedCount: number;
+  readonly accruedCount: number;
+  readonly errorCount: number;
+  readonly remainingCount?: number;
 };
 
 export type ReconcileRemovalExitInput = {
@@ -97,6 +119,8 @@ export interface ChargeRepository {
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
   // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-GRV-COBRANCA-MANUAL-REENVIO: a cobrança que já ocupa a chave do lançamento à mão, na organização inteira.
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
   createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
   reconcileRemovalExit(
@@ -123,10 +147,15 @@ export interface ChargeRepository {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   // Candidatos do SWEEP: processos com t0 (entered_at) e AINDA acumulando (frozen_at NULL). Prisma-only (o sweep
   // é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam accrueProcess direto).
-  listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
-  // Bookkeeping do sweep.
-  startRun(input: StartRunInput): Promise<DailyAccrualRun>;
-  finishRun(input: FinishRunInput): Promise<void>;
+  // Página por cursor: ordem por `id` (imutável) e só `id > afterId`.
+  listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]>;
+  countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number>;
+  // Toma a volta aberta (ou abre uma): uma por vez em cada organização.
+  claimRun(input: ClaimRunInput): Promise<ClaimRunResult>;
+  // Grava o ponto da volta. `false` = a reserva não é mais de quem chamou: nada foi gravado.
+  checkpointRun(input: CheckpointRunInput): Promise<boolean>;
+  // Último avanço registrado da organização (ordem de justiça da passada).
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined>;
   reset?(): void;
 }
 
@@ -252,6 +281,12 @@ export function removalAlreadyChargedError(reversed: boolean): ChargeError {
     : "A removal charge already exists for this process.");
 }
 
+// B-GRV-COBRANCA-MANUAL-REENVIO — a chave do envio já foi usada: por outro pedido, outra pessoa ou outro processo. Sem
+// detalhes de propósito: a cobrança pode ser de um processo que a pessoa não vê.
+export function clientActionConflictError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "client_action_conflict", "This client action was already used by another charge request.");
+}
+
 export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
@@ -320,16 +355,25 @@ type StoredProfile = {
   readonly dailyItemCap?: number | null;
 };
 
+type MemoryAccrualRun = DailyAccrualRun & {
+  readonly cursorProcessId?: string;
+  readonly leaseToken?: string;
+  readonly leaseUntil?: number;
+  readonly lastProgressAt?: Date;
+};
+
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
 // impound repo de MEMÓRIA para (a) ler o processo (t0/frozen/yard/profile) e (b) ENCADEAR o CustodyEvent na cadeia
 // existente (reusa impound.appendEvent — NÃO duplica a lógica probatória). Perfis/timezone são injetados por teste.
 export class InMemoryChargeRepository implements ChargeRepository {
   private readonly charges: ProcessCharge[] = [];
-  private readonly runs: DailyAccrualRun[] = [];
+  private readonly runs: MemoryAccrualRun[] = [];
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
   private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
+  // Chave do lançamento à mão → cobrança (o par das colunas manual_action_id/manual_request_hash).
+  private readonly manualActions = new Map<string, { readonly chargeId: string; readonly manualRequestHash: string }>();
   private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
 
   constructor(
@@ -424,6 +468,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
         throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
       }
     }
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -431,6 +476,22 @@ export class InMemoryChargeRepository implements ChargeRepository {
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return charge;
+  }
+
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const claimed = this.manualActions.get(`${tenantId}:${manualActionId}`);
+    const charge = claimed && this.charges.find((line) => line.tenantId === tenantId && line.id === claimed.chargeId);
+    return claimed && charge
+      ? { charge, createdBy: charge.createdBy, manualRequestHash: claimed.manualRequestHash }
+      : undefined;
+  }
+
+  // Espelha o unique parcial (organização, chave): recusa ANTES da linha e do evento.
+  private claimManualAction(input: Pick<CreateManualChargeInput, "tenantId" | "manualActionId" | "manualRequestHash">, chargeId: string): void {
+    if (input.manualActionId === undefined || input.manualRequestHash === undefined) return;
+    const claim = `${input.tenantId}:${input.manualActionId}`;
+    if (this.manualActions.has(claim)) throw clientActionConflictError();
+    this.manualActions.set(claim, { chargeId, manualRequestHash: input.manualRequestHash });
   }
 
   async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -567,6 +628,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       createdAt: now,
       updatedAt: now,
     };
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -712,6 +774,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma.
+    if (process.status === "CANCELLED") return { created: false };
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
@@ -815,7 +879,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
       ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
       processStatus: process.status,
       enteredAt: process.enteredAt,
-      frozenAt: process.frozenAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
+      frozenAt: process.frozenAt ?? process.voidedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
@@ -845,9 +910,36 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return [];
   }
 
-  async startRun(input: StartRunInput): Promise<DailyAccrualRun> {
+  async countAccrualCandidatesAfter(): Promise<number> {
+    return 0;
+  }
+
+  async claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
     const now = new Date();
-    const run: DailyAccrualRun = {
+    const lease = { leaseToken: input.token, leaseUntil: now.getTime() + input.leaseMs, lastProgressAt: now };
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && (run.status === "running" || run.status === "partial"));
+    if (index >= 0) {
+      const open = this.runs[index];
+      if (open.leaseUntil !== undefined && open.leaseUntil > now.getTime()) return { kind: "busy" };
+      this.runs[index] = { ...open, ...lease, status: "running", remainingCount: undefined, sliceCount: open.sliceCount + 1 };
+      return {
+        kind: "claimed",
+        runId: open.id,
+        cursorProcessId: open.cursorProcessId,
+        processedCount: open.processedCount,
+        accruedCount: open.accruedCount,
+        errorCount: open.errorCount,
+      };
+    }
+    const tooRecent = this.runs.some(
+      (run) =>
+        run.tenantId === input.tenantId &&
+        run.status === "completed" &&
+        run.finishedAt !== undefined &&
+        run.finishedAt.getTime() > now.getTime() - input.minIntervalMs,
+    );
+    if (tooRecent) return { kind: "not_due" };
+    const run: MemoryAccrualRun = {
       id: randomUUID(),
       tenantId: input.tenantId,
       runDate: input.runDate,
@@ -855,24 +947,39 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processedCount: 0,
       accruedCount: 0,
       errorCount: 0,
+      sliceCount: 1,
       startedAt: now,
       createdAt: now,
+      ...lease,
     };
     this.runs.push(run);
-    return run;
+    return { kind: "claimed", runId: run.id, processedCount: 0, accruedCount: 0, errorCount: 0 };
   }
 
-  async finishRun(input: FinishRunInput): Promise<void> {
-    const index = this.runs.findIndex((r) => r.tenantId === input.tenantId && r.id === input.runId);
-    if (index < 0) return;
+  async checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && run.id === input.runId && run.leaseToken === input.token);
+    if (index < 0) return false;
+    const now = new Date();
+    const open = input.status === "running";
     this.runs[index] = {
       ...this.runs[index],
       status: input.status,
+      cursorProcessId: input.cursorProcessId,
       processedCount: input.processedCount,
       accruedCount: input.accruedCount,
       errorCount: input.errorCount,
-      finishedAt: new Date(),
+      remainingCount: input.remainingCount,
+      lastProgressAt: now,
+      leaseToken: open ? input.token : undefined,
+      leaseUntil: open ? now.getTime() + input.leaseMs : undefined,
+      finishedAt: input.status === "completed" ? now : undefined,
     };
+    return true;
+  }
+
+  async lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    const progress = this.runs.flatMap((run) => (run.tenantId === tenantId && run.lastProgressAt ? [run.lastProgressAt.getTime()] : []));
+    return progress.length > 0 ? new Date(Math.max(...progress)) : undefined;
   }
 
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────
@@ -1053,6 +1160,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
         reversedAt: (await this.reversals?.findBySettlement(tenantId, row.id))?.occurredAt ?? null,
       })),
     );
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
+  hasEntry(tenantId: string, entryId: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
   }
 
   reset(): void {

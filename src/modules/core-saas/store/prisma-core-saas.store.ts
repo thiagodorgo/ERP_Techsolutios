@@ -148,11 +148,22 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   }
 
   async createUser(input: CreateUserInput, credential?: InitialCredentialInput): Promise<User> {
+    if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
+      throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
+    }
+
     return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, async (tx) => {
       const txUsers = new UserRepository(tx);
       const txRoles = new RoleRepository(tx);
       const txUserRoles = new UserRoleRepository(tx);
       const txAudit = new AuditLogRepository(tx);
+
+      // Step 0 (B-SEG-ADMIN-ESCOPO): a TRAVA DA ORGANIZAÇÃO, a mesma linha e o mesmo modo de `updateUser` (FOR NO KEY
+      // UPDATE não segura as inserções que referenciam a organização). Vem antes de qualquer gravação, na ordem de
+      // `updateUser`: quem espera aqui ainda não segura nada da organização.
+      if (input.firstManagerScope) {
+        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+      }
 
       // B-APP-ORG-2S (S1) — a trava do e-mail unico no grupo: primeira gravacao e a linha 'em_curso'
       // (o indice unico parcial segura a outra criacao do mesmo e-mail), depois a volta patio a patio.
@@ -185,6 +196,30 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           role_id: roleRecord.id,
           branch_id: input.branchIds?.[0] ?? null,
         });
+      }
+
+      // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
+      // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
+      // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
+      // quem criou de fato, na plataforma, vai na auditoria abaixo.
+      let grantedOrganizationScope = false;
+      if (input.firstManagerScope) {
+        const activeOrganizationManagers = await tx.userAccessScope.count({
+          where: { tenant_id: input.tenantId, scope_type: "ORGANIZATION", user: { status: "active" } },
+        });
+
+        if (activeOrganizationManagers === 0) {
+          await tx.userAccessScope.create({
+            data: {
+              tenant_id: input.tenantId,
+              user_id: user.id,
+              scope_type: "ORGANIZATION",
+              created_by: user.id,
+              updated_by: user.id,
+            },
+          });
+          grantedOrganizationScope = true;
+        }
       }
 
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
@@ -233,6 +268,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           branchCount: input.branchIds?.length ?? 0,
           // S2/S8: só o FATO de que nasceu uma credencial provisória — nunca a senha nem o hash.
           temporaryCredential: credential !== undefined,
+          // B-SEG-ADMIN-ESCOPO — o alcance total que nasceu aqui e quem, na plataforma, criou o administrador.
+          accessScope: grantedOrganizationScope ? "ORGANIZATION" : undefined,
+          platformActorUserId: input.platformActorUserId,
         },
       });
 

@@ -4,6 +4,7 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
+import { isActiveRenajud, isPhysicalExit, physicalExitBlockedError, type MudancaDoProcesso } from "./impound-renajud.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
@@ -58,6 +59,7 @@ import type {
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   ImpoundProcessSummary,
+  ImpoundStatus,
   PersonGap,
   LegalRestrictionType,
   ProcessLegalRestriction,
@@ -71,8 +73,8 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
-import { assertHoldableOrigin } from "./impound.transitions.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
+import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -185,6 +187,19 @@ export function buildInspectionVersionSnapshot(
 
 // Snapshot íntegro da cadeia (I2) lido num ÚNICO ponto consistente (Prisma: REPEATABLE READ) → o verifyChain
 // nunca vê head/events/anchors de instantes diferentes sob append concorrente (verify-snapshot, D-Ω5P-REC-07).
+// B-GRV-CARGA-EXCLUIDOS (F3) — consulta por placa: a passagem ABERTA vem antes da encerrada e, entre iguais, a de
+// entrada mais recente. A data de criação não serve de régua: na carga do sistema antigo tudo é criado junto.
+export const PLATE_LOOKUP_FINAL_STATUSES: readonly ImpoundStatus[] = IMPOUND_STATUSES.filter(
+  (status) => IMPOUND_TRANSITIONS[status].length === 0,
+);
+
+const passageEntry = (process: ImpoundProcess): number =>
+  (process.declaredEnteredAt ?? process.enteredAt ?? process.createdAt).getTime();
+
+export function byMostRecentEntry(left: ImpoundProcess, right: ImpoundProcess): number {
+  return passageEntry(right) - passageEntry(left) || right.createdAt.getTime() - left.createdAt.getTime();
+}
+
 export type ChainSnapshot = {
   readonly head: { readonly seq: number; readonly hash: string | null };
   readonly events: readonly CustodyEvent[];
@@ -857,9 +872,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const target = normalizePlateKey(plate);
-    return [...this.processes.values()]
+    const passages = [...this.processes.values()]
       .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target)
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0];
+      .sort(byMostRecentEntry);
+    return passages.find((process) => !PLATE_LOOKUP_FINAL_STATUSES.includes(process.status)) ?? passages[0];
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
@@ -927,6 +943,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .map((anchor) => ({ seq: anchor.seq, hash: anchor.hash }));
   }
 
+  // A mesma regra do banco, para o runtime em memória (não roda em produção). A prova do arremate é só do banco.
+  private async assertPhysicalExitAllowed(process: ImpoundProcess, to: MudancaDoProcesso["to"]): Promise<void> {
+    if (!isPhysicalExit({ from: process, to })) return;
+    if (process.status === "AUCTION_CLOSED") return; // renajud leiloado memory
+    const now = new Date();
+    if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
+  }
+
   async applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -936,6 +960,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (process.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await this.assertPhysicalExitAllowed(process, { status: input.to }); // renajud transition memory
     if (process.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     const patched: ImpoundProcess = {
       ...process,
@@ -1055,12 +1080,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (facts.hasIssuedCharge || facts.hasSentNotification || facts.hasExit || ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"].includes(process.status)) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
     }
+    await this.assertPhysicalExitAllowed(process, { status: "CANCELLED" }); // renajud void memory
     const action: ImpoundVoidAction = {
       id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
       actorId: input.actorId, clientActionId: input.clientActionId, requestHash: input.requestHash,
       reason: input.reason, occurredAt: input.occurredAt,
     };
-    const appended = this.appendInternal({ ...process, status: "CANCELLED", voidedAt: input.occurredAt }, {
+    const appended = this.appendInternal({
+      ...process, status: "CANCELLED", voidedAt: input.occurredAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anular congela as diárias no instante do ato; congelamento anterior é preservado.
+      frozenAt: process.frozenAt ?? input.occurredAt,
+    }, {
       type: "STATUS_CHANGE", payload: { from: process.status, to: "CANCELLED", voidActionId: action.id },
       occurredAt: input.occurredAt, actorId: input.actorId,
     });
@@ -1129,6 +1159,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
     assertOtherDestinationExitOrigin(process.status);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
+    await this.assertPhysicalExitAllowed(process, { status: "TRANSFERRED_OUT" }); // renajud exits memory
     if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
     }
@@ -1176,7 +1207,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         (spot) => spot.currentProcessId === process.id,
       );
       if (occupiedSpot) {
-        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId, expectedProcessId: input.processId });
       }
     }
 
@@ -1258,7 +1289,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         (spot) => spot.currentProcessId === process.id,
       );
       if (occupiedSpot) {
-        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId, expectedProcessId: input.processId });
       }
     }
 
@@ -1646,6 +1677,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!inspection) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
     }
+    // B-FECHA-RECEPCAO-TELA (F1a) — mesma regra do Prisma: concluir é uma vez só, e os dados mínimos são
+    // conferidos no ponto da escrita (daqui em diante tudo é síncrono: nada entra no meio).
+    if (inspection.completedAt) return { inspection, process };
+    if (!hasMinimumIntakeData(inspection)) {
+      throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "reception_inspection_incomplete", "Reception inspection is incomplete: minimum_data_missing.");
+    }
     const completed: IntakeInspection = {
       ...inspection,
       completedAt: input.occurredAt,
@@ -1783,6 +1820,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
+    await this.assertPhysicalExitAllowed(process, { yardId }); // renajud assign memory
     // Alocação PRIMEIRO (I1a/I1b): erro aqui NÃO deixa evento órfão (nem entra no append).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
     try {
@@ -1797,7 +1835,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       return withEvent;
     } catch (error) {
       // Compensa (memória não tem tx real; a atomicidade REAL = 1 tx Postgres no teste DB-gated).
-      await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId }).catch(() => undefined);
+      await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId }).catch(() => undefined);
       throw error;
     }
   }
@@ -1808,7 +1846,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId });
+    await yard.vacate({ tenantId: input.tenantId, spotId: input.spotId, actorId: input.actorId, expectedProcessId: input.processId });
     const { process: withEvent } = this.appendInternal(process, {
       type: "SPOT_MOVED",
       payload: { from: input.spotId, to: null },
@@ -1826,7 +1864,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
     const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
     const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
-    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId });
+    await this.assertPhysicalExitAllowed(process, { yardId: toYardId }); // renajud move memory
+    await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId, expectedProcessId: input.processId });
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const moved: ImpoundProcess = crossYard ? { ...process, yardId: toYardId, updatedAt: new Date() } : process;
     if (crossYard) this.processes.set(moved.id, moved);
@@ -2088,7 +2127,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
   if (normalizedChassis.length > 0 && process.vehicleChassis !== undefined && normalizeChassisKey(process.vehicleChassis).includes(normalizedChassis)) {
     return true;
   }
-  const normalizedRenavam = normalizeRenavamKey(search);
+  const normalizedRenavam = /\p{L}/u.test(search) ? "" : normalizeRenavamKey(search); // placa e chassi não são RENAVAM
   if (normalizedRenavam.length > 0 && process.vehicleRenavam !== undefined && normalizeRenavamKey(process.vehicleRenavam).includes(normalizedRenavam)) {
     return true;
   }

@@ -568,6 +568,7 @@ async function start(w: World) {
   // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
   await release.setRecipient(releaseActor(w), w.processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(releaseActor(w), w.processId, { authority_reference: "AUT" });
+  await release.setRecipient(releaseActor(w), w.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   return async () => (await release.consume(releaseActor(w), w.processId)).release.status;
 }
 

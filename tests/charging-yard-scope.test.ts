@@ -130,6 +130,7 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
     "process_not_found",
     (w) => w.service.createWithItem(ACTOR, PROCESS_ID, { kind: "ADDITIONAL", serviceCatalogId: OTHER_ID, informedQuantity: "12.00" }),
   ],
+  ["14", "submitManual", "process_not_found", (w) => w.service.submitManual(ACTOR, PROCESS_ID, { kind: "ADDITIONAL", unit_amount: "40.00", client_action_id: OTHER_ID }, false)],
   ["04", "getStatement", "process_not_found", (w) => w.service.getStatement(ACTOR, PROCESS_ID)],
   ["05", "createRemoval", "process_not_found", (w) => w.service.createRemoval(ACTOR, PROCESS_ID, { client_action_id: OTHER_ID })],
   [
@@ -138,11 +139,11 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
     "process_not_found",
     (w) => w.service.settle(ACTOR, PROCESS_ID, { account_id: OTHER_ID, payment_method: "cash", amount: "40.00", client_action_id: OTHER_ID }),
   ],
-  ["13", "getSettlementPreview", "process_not_found", (w) => w.service.getSettlementPreview(ACTOR, PROCESS_ID)],
+  ["15", "getSettlementPreview", "process_not_found", (w) => w.service.getSettlementPreview(ACTOR, PROCESS_ID)],
   ["07", "getSettlementReceipt", "settlement_not_found", (w) => w.service.getSettlementReceipt(ACTOR, PROCESS_ID, OTHER_ID)],
-  ["15", "getSettlementReceiptDetail", "settlement_not_found", (w) => w.service.getSettlementReceiptDetail(ACTOR, PROCESS_ID, OTHER_ID)],
+  ["17", "getSettlementReceiptDetail", "settlement_not_found", (w) => w.service.getSettlementReceiptDetail(ACTOR, PROCESS_ID, OTHER_ID)],
   [
-    "14",
+    "16",
     "reverseSettlement",
     "settlement_not_found",
     (w) => w.service.reverseSettlement(ACTOR, PROCESS_ID, OTHER_ID, { client_action_id: OTHER_ID, reason: "Veículo errado" }),
@@ -220,8 +221,9 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "registerEntryComposition",
       "reverseSettlement",
       "settle",
+      "submitManual",
     ],
-    "os 14 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-08a: o estorno e o recibo com a marca dele)",
+    "os 15 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo; 04d: a lista de recibos; B-FECHA-BALCAO-QUITACAO-TELA: a prévia da quitação; B-GRV-COBRANCA-MANUAL-REENVIO: o envio que não duplica; B-LEG-M03-08a: o estorno e o recibo com a marca dele)",
   );
   assert.deepEqual(comments.map((method) => method.name).sort(), ["create", "list"], "os 2 métodos de ator da ChargeCommentsService");
   const withoutGate = [...service, ...comments].filter((method) => occurrences(method.body, "assertProcessInScope(") !== 1);

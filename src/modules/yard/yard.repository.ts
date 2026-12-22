@@ -18,9 +18,21 @@ import type {
   Yard,
   YardArea,
   YardBranchRef,
+  YardSharedAccountDetails,
   YardSpot,
 } from "./yard.types.js";
-import { YardError } from "./yard.types.js";
+import { spotProcessMismatchError, YardError } from "./yard.types.js";
+
+/** 409 da conta que já é de outro pátio: pede confirmação (conta e pátio são N:N, dividir é permitido). */
+export function sharedAccountError(details: YardSharedAccountDetails): YardError {
+  return new YardError(
+    409,
+    "YARD_ACCOUNT_SHARED",
+    "shared_account_confirmation_required",
+    "The financial account already serves another yard; confirm to share it.",
+    details,
+  );
+}
 
 export interface YardRepository {
   createYard(input: CreateYardInput): Promise<Yard>;
@@ -71,6 +83,7 @@ export class InMemoryYardRepository implements YardRepository {
   }
 
   async createYard(input: CreateYardInput): Promise<Yard> {
+    this.assertSharedAccountConfirmed(input);
     const now = new Date();
     const yard: Yard = {
       id: randomUUID(),
@@ -148,6 +161,7 @@ export class InMemoryYardRepository implements YardRepository {
     const current = await this.findYardById(input.tenantId, input.yardId);
     if (!current) return undefined;
 
+    this.assertSharedAccountConfirmed(input, current);
     const updated: Yard = {
       ...current,
       branchId: input.branchId ?? current.branchId,
@@ -186,6 +200,16 @@ export class InMemoryYardRepository implements YardRepository {
     };
     this.yards.set(updated.id, updated);
     return updated;
+  }
+
+  // Modo memória: sem leitor de concessão, quem edita vê a organização inteira; só a confirmação da conta dividida vale.
+  private assertSharedAccountConfirmed(input: CreateYardInput | UpdateYardInput, current?: Yard): void {
+    const accountId = input.financialAccountId;
+    if (!input.accountLink || !accountId || accountId === current?.financialAccountId || input.accountLink.confirmShared) return;
+    const others = [...this.yards.values()].filter(
+      (yard) => yard.tenantId === input.tenantId && yard.financialAccountId === accountId && yard.id !== current?.id,
+    );
+    if (others.length > 0) throw sharedAccountError({ yardNames: others.map((yard) => yard.name), yardCount: others.length });
   }
 
   async createArea(input: CreateYardAreaInput): Promise<YardArea> {
@@ -369,6 +393,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (spot.status !== "OCCUPIED") {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && spot.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo vacate memory
 
     const updated: YardSpot = {
       ...spot,
@@ -396,6 +421,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (from.status !== "OCCUPIED" || from.currentProcessId === undefined) {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The source spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && from.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo move memory
     if (to.status !== "FREE") {
       throw new YardError(409, "SPOT_NOT_FREE", "spot_not_free", "The destination spot is not free.");
     }

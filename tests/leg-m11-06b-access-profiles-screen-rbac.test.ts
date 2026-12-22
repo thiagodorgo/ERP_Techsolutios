@@ -171,17 +171,20 @@ test("T-22: quem não gerencia perfis recebe 403 permission_required e o serviç
 });
 
 for (const role of LEGACY_MANAGERS) {
-  test(`T-22: ${role} sem tela informada, em tela não classificada ou sem a chave da tela → 403 screen_permission_required`, async () => {
+  test(`T-22: ${role} sem nenhuma das telas ligadas → 403 screen_permission_required, com qualquer página; com uma delas → 200`, async () => {
     const actor = actorOf(role);
+    // B-GRV-TELA-OPERACAO-PATIO: a operação está ligada a Usuários e a Perfis de acesso; basta uma das chaves.
+    const linkedKeys = screensForOperation("GET", "/api/v1/roles").map((screen) => screen.permission as string);
+    const noKeys = { roles: actor.roles, permissions: actor.permissions.filter((permission) => !linkedKeys.includes(permission)) };
     const cases: Array<[string, Actor, string | null]> = [
-      ["sem o cabeçalho da tela", actor, null],
-      ["tela que não classifica a operação", actor, UNCLASSIFIED_PATH],
-      [
-        "sem a chave da tela nas permissões efetivas",
-        { roles: actor.roles, permissions: actor.permissions.filter((permission) => permission !== SCREEN_KEY) },
-        SCREEN_PATH,
-      ],
+      ["sem chave e sem o cabeçalho da tela", noKeys, null],
+      ["sem chave, em tela que não classifica a operação", noKeys, UNCLASSIFIED_PATH],
+      ["sem chave, na própria tela", noKeys, SCREEN_PATH],
     ];
+    for (const path of [null, UNCLASSIFIED_PATH]) {
+      const answer = await getRoles(actor, path);
+      assert.equal(answer.status, 200, `${role}, com a chave e página ${path}: HTTP ${answer.status} ${answer.reason}`);
+    }
     assert.ok(actor.permissions.includes(SCREEN_KEY), `${role} tem de ter a chave da tela no catálogo`);
     for (const [label, caseActor, screenPath] of cases) {
       const answer = await getRoles(caseActor, screenPath);

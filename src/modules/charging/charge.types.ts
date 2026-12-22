@@ -22,7 +22,7 @@ export type ChargeActorContext = {
 export const CHARGE_KINDS = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 
-export const ACCRUAL_RUN_STATUSES = ["running", "completed", "failed"] as const;
+export const ACCRUAL_RUN_STATUSES = ["running", "partial", "completed", "failed"] as const;
 export type AccrualRunStatus = (typeof ACCRUAL_RUN_STATUSES)[number];
 
 // Encargo do ledger. Money = string canônica "0.00" (Decimal(12,2)); refDate = "YYYY-MM-DD" (legenda local).
@@ -65,6 +65,9 @@ export type DailyAccrualRun = {
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+  // B-GRV-VARREDURA-DIARIA-500 — quantos processos faltavam quando a volta parou e em quantas fatias ela foi feita.
+  readonly remainingCount?: number;
+  readonly sliceCount: number;
   readonly startedAt: Date;
   readonly finishedAt?: Date;
   readonly createdAt: Date;
@@ -98,6 +101,9 @@ export type CreateManualChargeInput = {
   // B-LEG-M03-03r — o ator autenticado da rota: com ele, o repositório decide o recorte de pátio SOB a trava do
   // processo (guarda na transação). Ausente só nos ramos de SISTEMA (motor, jobs), que seguem a via de hoje.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
 
 export type CreateRemovalChargeInput = {
@@ -379,7 +385,25 @@ export type CreateChargeWithItemInput = {
   readonly occurredAt: Date;
   // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação); ausente nos ramos de SISTEMA.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — identidade do envio de um lançamento à mão. Não entra em DTO, evento nem auditoria.
+export type ManualChargeKey = {
+  readonly manualActionId: string;
+  readonly manualRequestHash: string;
+};
+
+/** A cobrança já gravada com a chave, com o que decide se o envio é o mesmo. */
+export type StoredManualCharge = {
+  readonly charge: ProcessCharge;
+  readonly createdBy?: string;
+  readonly manualRequestHash: string;
+};
+
+export type SubmitManualChargeResult = { readonly charge: ProcessCharge; readonly replayed: boolean };
 
 export type EntryCompositionReceipt = {
   readonly tenantId: string;
@@ -764,6 +788,7 @@ export interface ChargeLedgerReadPort {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
 }
 
 export type ChargeActorReadScope = {

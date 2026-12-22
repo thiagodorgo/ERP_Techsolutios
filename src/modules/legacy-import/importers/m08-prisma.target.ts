@@ -5,6 +5,8 @@ import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import type { M08ProjectionTarget, M08ProjectionTargetTx } from "./m08.import.js";
 import type { PlannedParty } from "./m08.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
+import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { LegacyImportError } from "../legacy-import.types.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -235,6 +237,8 @@ export async function createPrismaM08PeopleTarget(
     throw new Error("legacy_m08_batch_actor_mismatch");
   }
 
+  const archivedInThisRun = new Set<string>();
+
   const resolveMapOutside = (sourceTable: string, sourceKey: string, targetModel: string) =>
     withTenantRls(client, actor.tenantId, async (tx) => {
       const row = await tx.legacyRecordMap.findFirst({
@@ -302,7 +306,22 @@ export async function createPrismaM08PeopleTarget(
             await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
             await assertNoExistingLegacyVehicleArchiveVersion(tx, tenantId);
             const existingId = await resolveMap(record.sourceTable, record.sourceKey, "HistoricalRecord");
-            if (existingId) return;
+            if (existingId) {
+              // Chave repetida dentro da própria execução é da reconciliação da tabela (rows_not_reconciled).
+              if (archivedInThisRun.has(existingId)) return;
+              // O arquivo é imutável: a mesma linha volta calada, a linha que mudou no antigo é recusada.
+              const existing = await tx.historicalRecord.findFirst({
+                where: { tenant_id: actor.tenantId, id: existingId },
+                select: { integrity_sha256: true },
+              });
+              if (existing?.integrity_sha256 !== record.integritySha256) {
+                throw new LegacyImportError(
+                  "legacy_import_checkpoint_identity_mismatch",
+                  `source_record_changed:${record.sourceTable}:${legacyIssueKeyRef(record.sourceSystem, record.sourceTable, record.sourceKey)}`,
+                );
+              }
+              return;
+            }
             const historical = await tx.historicalRecord.create({ data: {
               tenant_id: actor.tenantId, source_system: record.sourceSystem, source_table: record.sourceTable,
               source_key: record.sourceKey, record_class: record.recordClass, period_state: record.periodState,
@@ -312,6 +331,7 @@ export async function createPrismaM08PeopleTarget(
               created_by: actor.userId, updated_by: actor.userId,
             } });
             await putMap({ sourceTable: record.sourceTable, sourceKey: record.sourceKey, targetModel: "HistoricalRecord", targetId: historical.id, relationType: "1:1" });
+            archivedInThisRun.add(historical.id);
             for (const map of record.recordMaps) {
               await putMap({ sourceTable: map.sourceTable, sourceKey: map.sourceKey, targetModel: "HistoricalRecord", targetId: historical.id, relationType: map.relationType });
             }
