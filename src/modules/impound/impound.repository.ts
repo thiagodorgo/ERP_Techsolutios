@@ -58,6 +58,7 @@ import type {
   ListImpoundProcessInput,
   ListImpoundProcessResult,
   ImpoundProcessSummary,
+  ImpoundStatus,
   PersonGap,
   LegalRestrictionType,
   ProcessLegalRestriction,
@@ -71,8 +72,8 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
-import { assertHoldableOrigin } from "./impound.transitions.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
+import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -185,6 +186,19 @@ export function buildInspectionVersionSnapshot(
 
 // Snapshot íntegro da cadeia (I2) lido num ÚNICO ponto consistente (Prisma: REPEATABLE READ) → o verifyChain
 // nunca vê head/events/anchors de instantes diferentes sob append concorrente (verify-snapshot, D-Ω5P-REC-07).
+// B-GRV-CARGA-EXCLUIDOS (F3) — consulta por placa: a passagem ABERTA vem antes da encerrada e, entre iguais, a de
+// entrada mais recente. A data de criação não serve de régua: na carga do sistema antigo tudo é criado junto.
+export const PLATE_LOOKUP_FINAL_STATUSES: readonly ImpoundStatus[] = IMPOUND_STATUSES.filter(
+  (status) => IMPOUND_TRANSITIONS[status].length === 0,
+);
+
+const passageEntry = (process: ImpoundProcess): number =>
+  (process.declaredEnteredAt ?? process.enteredAt ?? process.createdAt).getTime();
+
+export function byMostRecentEntry(left: ImpoundProcess, right: ImpoundProcess): number {
+  return passageEntry(right) - passageEntry(left) || right.createdAt.getTime() - left.createdAt.getTime();
+}
+
 export type ChainSnapshot = {
   readonly head: { readonly seq: number; readonly hash: string | null };
   readonly events: readonly CustodyEvent[];
@@ -857,9 +871,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
     const target = normalizePlateKey(plate);
-    return [...this.processes.values()]
+    const passages = [...this.processes.values()]
       .filter((process) => process.tenantId === tenantId && normalizePlateKey(process.vehiclePlate ?? "") === target)
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())[0];
+      .sort(byMostRecentEntry);
+    return passages.find((process) => !PLATE_LOOKUP_FINAL_STATUSES.includes(process.status)) ?? passages[0];
   }
 
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
@@ -2088,7 +2103,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
   if (normalizedChassis.length > 0 && process.vehicleChassis !== undefined && normalizeChassisKey(process.vehicleChassis).includes(normalizedChassis)) {
     return true;
   }
-  const normalizedRenavam = normalizeRenavamKey(search);
+  const normalizedRenavam = /\p{L}/u.test(search) ? "" : normalizeRenavamKey(search); // placa e chassi não são RENAVAM
   if (normalizedRenavam.length > 0 && process.vehicleRenavam !== undefined && normalizeRenavamKey(process.vehicleRenavam).includes(normalizedRenavam)) {
     return true;
   }

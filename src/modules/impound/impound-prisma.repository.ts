@@ -21,9 +21,11 @@ import {
   assertCorrectedInspectionHasMinimumData,
   assertExpectedInspectionVersion,
   buildInspectionVersionSnapshot,
+  byMostRecentEntry,
   inspectionAlreadyCompletedError,
   inspectionNotCompletedError,
   inspectionVersionStaleError,
+  PLATE_LOOKUP_FINAL_STATUSES,
   type AddInspectionPhotoResult,
   type ChainSnapshot,
   type CompleteInspectionResult,
@@ -883,15 +885,19 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return mapOperationalProfile(row);
   }
 
-  // Ω5P PR-16 — read-port do owner-portal: processo MAIS RECENTE por placa (índice tenant_id,vehicle_plate). RLS
+  // Ω5P PR-16 — read-port do owner-portal: a passagem ABERTA da placa; sem aberta, a de entrada mais recente (índice
+  // tenant_id,vehicle_plate; uma placa tem poucas passagens, e a ordem é a mesma função do repositório em memória). RLS
   // (wrapper) garante o tenant vinculado; o 2º fator (Renavam) é confrontado em tempo constante FORA do banco.
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
-    const process = await this.client.impoundProcess.findFirst({
-      where: { tenant_id: tenantId, vehicle_plate: plate },
-      orderBy: [{ created_at: "desc" }],
-      include: { financial_institution: { select: { id: true, name: true } } },
+    const include = { financial_institution: { select: { id: true, name: true } } } as const;
+    const open = await this.client.impoundProcess.findMany({
+      where: { tenant_id: tenantId, vehicle_plate: plate, status: { notIn: [...PLATE_LOOKUP_FINAL_STATUSES] } },
+      include,
     });
-    return process ? mapProcess(process) : undefined;
+    const passages = open.length > 0
+      ? open
+      : await this.client.impoundProcess.findMany({ where: { tenant_id: tenantId, vehicle_plate: plate }, include });
+    return passages.map(mapProcess).sort(byMostRecentEntry)[0];
   }
 
   // VOLTA conf-pr676-seg-7-559 (AT-01) — leitura do processo SOB a trava (FOR UPDATE), para a unidade de trabalho da
@@ -2853,7 +2859,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     if (normalizedChassis && normalizedChassis !== search) {
       searchOr.push({ vehicle_chassis: { contains: normalizedChassis, mode: "insensitive" } });
     }
-    const normalizedRenavam = search ? normalizeRenavamKey(search) : undefined;
+    const normalizedRenavam = search && !/\p{L}/u.test(search) ? normalizeRenavamKey(search) : undefined; // placa e chassi não são RENAVAM
     if (normalizedRenavam && normalizedRenavam !== search) {
       searchOr.push({ vehicle_renavam: { contains: normalizedRenavam, mode: "insensitive" } });
     }

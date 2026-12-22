@@ -246,6 +246,8 @@ export const M01_HOLD_REASONS = {
   vinculo_ambiguo: "ORPHAN_PARENT",
   patio_nao_mapeado: "ORPHAN_PARENT",
   filial_nao_mapeada: "ORPHAN_PARENT",
+  // B-GRV-CARGA-EXCLUIDOS: marca de exclusão vazia, nula ou fora do domínio não se adivinha.
+  marca_exclusao_indefinida: "AMBIGUOUS_OPEN_STATE",
 } as const satisfies Readonly<Record<string, LegacyImportIssueCode>>;
 export type M01HoldReason = keyof typeof M01_HOLD_REASONS;
 
@@ -568,6 +570,8 @@ export function resolveM01ReentryEntryDate(input: {
 export type M01VehicleRow = {
   readonly sourceKey: string;
   readonly status: unknown;
+  /** `veiculos.ve_apagado`. Obrigatória: quem monta a linha não pode esquecer a marca de exclusão. */
+  readonly deletionMark: unknown;
   readonly confirmed?: unknown;
   readonly entryDate?: unknown;
   readonly entryTime?: unknown;
@@ -612,6 +616,14 @@ export type M01VehicleDecision =
       readonly exitCivilDate: string;
     }
   | {
+      /** Excluído no sistema antigo: fica só no arquivo, nunca vira processo (B-GRV-CARGA-EXCLUIDOS). */
+      readonly kind: "excluded";
+      readonly tenantId: string;
+      readonly sourceKey: string;
+      readonly statusCode: string | null;
+      readonly originalPreserved: true;
+    }
+  | {
       readonly kind: "hold";
       readonly tenantId: string;
       readonly sourceKey: string;
@@ -643,9 +655,15 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
     recordClass,
     originalPreserved: true,
   });
+  const excluded = (): M01VehicleDecision => ({ kind: "excluded", tenantId, sourceKey, statusCode, originalPreserved: true });
 
   const yardKey = present(row.yardKey);
   if (yardKey !== null && context.testYardKeys.has(yardKey)) return hold("registro_de_teste", "test");
+
+  // A tela antiga só mostrava `ve_apagado = 'N'`; comparação exata, sem aparar nem trocar caixa.
+  const mark = row.deletionMark;
+  if (mark === "S") return excluded();
+  if (mark !== "N") return hold("marca_exclusao_indefinida");
 
   const entry = statusCode === null ? undefined : context.statusMap.get(statusCode);
   if (!entry || statusCode === null) return hold("status_desconhecido");
@@ -739,7 +757,7 @@ export function buildM01KeySnapshot(batchId: string, tables: Readonly<Record<str
   };
 }
 
-/** Distribui as decisões de veículo nos destinos da reconciliação: trabalho/histórico preservam, espera segura. */
+/** Distribui as decisões de veículo nos destinos da reconciliação: trabalho/histórico/excluído preservam, espera segura. */
 export function m01VehicleKeys(sourceKeys: readonly string[], decisions: readonly M01VehicleDecision[]): M01TableKeys {
   return {
     sourceKeys,
@@ -753,7 +771,7 @@ export type M01DimensionRecord = {
   readonly sourceKey: string;
   readonly statusCode: string | null;
   readonly yardKey: string | null;
-  readonly destination: "work" | "history" | "hold" | "test";
+  readonly destination: "work" | "history" | "excluded" | "hold" | "test";
 };
 
 export type M01DeclaredValueRecord = {
