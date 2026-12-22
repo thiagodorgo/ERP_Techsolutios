@@ -53,7 +53,7 @@ const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
 // street/city → maskText; number/complement/neighborhood → omitidos); carrierPlate é dado de veículo de
 // terceiro, visível ao operador autorizado (o velho exibia na lista do pátio). Nada disso entra em cadeia,
 // audit, log, telemetria ou resposta de erro.
-export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false) {
+export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false, chargingRead = false) {
   return {
     id: release.id,
     processId: release.processId,
@@ -92,7 +92,7 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     // Ω5P PR-10b — observabilidade do estouro do prazo (art. 23 §1º): now > repair_deadline. NÃO muda o estado
     // (o veículo permanece RELEASED_FOR_REPAIR); a coerção (reapreensão/leilão) é Fase 4. Calculado no ato.
     repairOverdue: release.repairDeadline ? Date.now() > release.repairDeadline.getTime() : false,
-    settledTotal: release.settledTotal ?? null,
+    settledTotal: chargingRead ? release.settledTotal ?? null : null,
     createdBy: release.createdBy ?? null,
     updatedBy: release.updatedBy ?? null,
     createdAt: release.createdAt.toISOString(),
@@ -117,14 +117,14 @@ export function toReleaseRequirementCheckDto(check: ReleaseRequirementCheck) {
   };
 }
 
-export function toReleaseViewDto(view: ReleaseView, personalDataRead = false) {
+export function toReleaseViewDto(view: ReleaseView, personalDataRead = false, chargingRead = false) {
   return {
-    data: toImpoundReleaseDto(view.release, personalDataRead),
+    data: toImpoundReleaseDto(view.release, personalDataRead, chargingRead),
     checks: view.checks.map(toReleaseRequirementCheckDto),
   };
 }
 
-export function toReleaseTermDto(term: ReleaseTerm) {
+export function toReleaseTermDto(term: ReleaseTerm, chargingRead = false) {
   const ownerDocument = term.vehicle.ownerDocument;
   const personalDataMasked = !term.personalDataRead;
   return {
@@ -154,7 +154,10 @@ export function toReleaseTermDto(term: ReleaseTerm) {
       phone: term.personalDataRead ? term.recipient.phone : (maskDocument(term.recipient.phone) ?? ""),
     },
     yard: term.yard,
-    amount: term.amount,
+    amount: {
+      ...term.amount,
+      receivedTotal: chargingRead ? term.amount.receivedTotal : null,
+    },
     // B-LEG-IMPRESSOS-F2c-srv — lista fechada de chaves, sem id nenhum (§2.8).
     charges: {
       items: term.charges.items.map((item) => ({
@@ -162,14 +165,14 @@ export function toReleaseTermDto(term: ReleaseTerm) {
         billingModeLabel: item.billingModeLabel,
         quantity: item.quantity,
         maxQuantity: item.maxQuantity,
-        unitAmount: item.unitAmount,
-        total: item.total,
+        unitAmount: chargingRead ? item.unitAmount : null,
+        total: chargingRead ? item.total : null,
         periodText: item.periodText,
       })),
       showMaxQuantity: term.charges.showMaxQuantity,
       showPeriod: term.charges.showPeriod,
-      total: term.charges.total,
-      currency: term.charges.currency,
+      total: chargingRead ? term.charges.total : null,
+      currency: chargingRead ? term.charges.currency : null,
       observation: term.charges.observation,
     },
     personalDataMasked, // release-term-allowlist

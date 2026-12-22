@@ -357,7 +357,7 @@ async function withEmissionController(callback: (context: EmissionControllerCont
         const request = {
           params: { processId, documentType },
           body,
-          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process"] },
+          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process", "charging:read"] },
         } as unknown as import("express").Request;
         const result = await controller.issueAndPrintDocument(request);
         return result as { status: number; data: { document: Record<string, any>; print: Record<string, any> } };

@@ -242,13 +242,13 @@ export function toImpoundExitAggregatesDto(result: ImpoundExitAggregates) {
 
 // Evento de custódia — hashes/seq/prev_hash são PROVA (expostos). payload é o dado do evento (canonicalizável,
 // sem PII sensível nesta fatia: STATUS_CHANGE {from,to,reason}, SPOT_ASSIGNED {spotId}). tenant_id NUNCA.
-export function toCustodyEventDto(event: CustodyEvent) {
+export function toCustodyEventDto(event: CustodyEvent, chargingRead = false) {
   return {
     id: event.id,
     seq: event.seq,
     type: event.type,
     typeLabel: EVENT_TYPE_LABELS[event.type],
-    payload: event.payload,
+    payload: redactCustodyEventPayload(event, chargingRead),
     occurredAt: event.occurredAt.toISOString(),
     actorId: event.actorId ?? null,
     prevHash: event.prevHash,
@@ -257,8 +257,40 @@ export function toCustodyEventDto(event: CustodyEvent) {
   };
 }
 
-export function toCustodyEventListDto(events: readonly CustodyEvent[]) {
-  return { items: events.map(toCustodyEventDto) };
+export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false) {
+  return { items: events.map((event) => toCustodyEventDto(event, chargingRead)) };
+}
+
+function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean) {
+  if (chargingRead || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+    return event.payload;
+  }
+
+  const payload = { ...event.payload } as Record<string, unknown>;
+  const fields = event.type === "CHARGE_ACCRUAL" || event.type === "ADJUSTMENT"
+    ? ["quantity", "unitAmount", "totalAmount", "currency"]
+    : event.type === "SETTLEMENT" || event.type === "RELEASE"
+      ? ["settledTotal"]
+      : event.type === "AUCTION_SOLD"
+        ? ["soldAmount"]
+        : event.type === "AUCTION_SETTLEMENT"
+          ? ["hammer", "ownerBalance"]
+          : [];
+
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(payload, field)) payload[field] = null;
+  }
+
+  if (event.type === "AUCTION_SETTLEMENT" && Array.isArray(payload.breakdown)) {
+    payload.breakdown = payload.breakdown.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const allocation = { ...item } as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(allocation, "amount")) allocation.amount = null;
+      return allocation;
+    });
+  }
+
+  return payload;
 }
 
 // Resultado da verificação da cadeia (I2). Determinístico, sem PII (só hashes/seq/reason).
