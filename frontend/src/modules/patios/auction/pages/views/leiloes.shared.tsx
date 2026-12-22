@@ -194,8 +194,12 @@ const TABS: readonly { readonly key: LeiloesTab; readonly label: string }[] = [
 ];
 
 export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) {
+  // Sem permissão, nenhum número aparece (a contagem some junto com a lista).
+  const noAccess = model.status === "forbidden" || (model.tab === "liberados" && model.released.status === "forbidden");
   const count =
-    model.tab === "veiculos"
+    noAccess
+      ? ""
+      : model.tab === "veiculos"
       ? `${model.funnelStage ? formatCountDash(model.funnelProcessesTotal) : formatCountDash(model.funnel.total)} veículos`
       : model.tab === "liberados"
         ? model.released.loading ? "…" : `${model.released.status === "ready" ? model.released.total : "—"} veículos`
@@ -611,7 +615,7 @@ function releasedColumns(narrow: boolean): DenseColumn<AuctionReleasedRow>[] {
     { key: "veiculo", header: "VEÍCULO", render: (row) => <span title={row.vehicleLabel}>{row.vehicleLabel}</span> },
     { key: "lote", header: "LOTE/LEILÃO", render: (row) => (row.auctionEventName ? <span title={row.auctionEventName}>{row.auctionEventName}</span> : <span style={{ color: NEUTRAL_FG }}>—</span>) },
     { key: "entrada", header: "ENTRADA", width: 92, tabular: true, render: (row) => <span className="pat-mono">{formatDateBr(row.enteredAt)}</span> },
-    { key: "dias", header: "DIAS", width: 48, align: "right", tabular: true, render: (row) => <strong>{formatCountDash(row.daysInYard)}</strong> },
+    { key: "dias", header: "DIAS", width: 76, align: "right", tabular: true, render: (row) => <strong title={String(row.daysInYard ?? "")}>{formatCountDash(row.daysInYard)}</strong> },
   ];
   return narrow ? all.filter((column) => column.key !== "lacre" && column.key !== "lote") : all;
 }

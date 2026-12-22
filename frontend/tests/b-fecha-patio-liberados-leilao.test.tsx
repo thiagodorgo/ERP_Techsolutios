@@ -401,3 +401,41 @@ test("T-LL-06: tela de Leilões com 403 mostra acesso não permitido também na 
     await unmount();
   }
 });
+
+// D1 (delta da revisão do #1060) — número nunca se corta: a coluna DIAS cabe 5 dígitos (99999) sem reticências.
+test("T-LL-07: a coluna DIAS cabe 1441 e 12345 inteiros (largura declarada e valor sem corte)", async () => {
+  const big = (n: number, days: number) => ({ ...releasedItem(n), enteredAt: new Date(Date.now() - days * 86_400_000).toISOString() });
+  mode = { released: () => json(200, { items: [big(1, 1441), big(2, 12345)], pagination: { limit: 20, offset: 0, total: 2 } }) };
+  const { container, unmount } = await mount();
+  try {
+    const region = tabRegion(container)!;
+    const rows = rowsOf(region);
+    assert.match(text(rows[0]), /1441/);
+    assert.match(text(rows[1]), /12345/);
+    const headers = elements(region, (el) => el.localName === "th").map((el) => text(el).trim());
+    const diasIndex = headers.findIndex((label) => /DIAS/.test(label));
+    assert.ok(diasIndex >= 0, "coluna DIAS");
+    const cols = elements(region, (el) => el.localName === "col");
+    const width = Number(String((cols[diasIndex] as MiniDomElement).style.width ?? (propsOf(cols[diasIndex]).style as { width?: unknown } | undefined)?.width).replace("px", ""));
+    assert.ok(width >= 76, `a coluna DIAS declara ${width}px; 5 dígitos pedem pelo menos 76`);
+  } finally {
+    await unmount();
+  }
+});
+
+// D2 (delta da revisão do #1060) — sem permissão, nenhum número aparece em lugar nenhum da tela.
+test("T-LL-08: tela de Leilões com 403 não mostra número de veículos em lugar nenhum", async () => {
+  mode = { released: () => json(200, releasedPage(0, 45, 20)) };
+  summaryForbidden = true;
+  const { container, unmount } = await mount();
+  try {
+    const all = text(container);
+    assert.match(all, /Acesso não permitido/);
+    assert.doesNotMatch(all, /\d+ veículos/, "nenhuma contagem de veículos no topo");
+    assert.doesNotMatch(all, /45/, "o total do servidor não aparece");
+    assert.equal(elements(container, (el) => el.localName === "nav" && el.getAttribute("aria-label") === "Paginação da lista").length, 0, "sem rodapé de paginação");
+  } finally {
+    summaryForbidden = false;
+    await unmount();
+  }
+});
