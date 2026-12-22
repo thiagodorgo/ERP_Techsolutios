@@ -453,6 +453,9 @@
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/settlement-receipts": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
   },

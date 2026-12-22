@@ -178,6 +178,7 @@
   "GET /api/v1/impound-processes/:processId/release/term": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
+  "GET /api/v1/impound-processes/:processId/settlement-receipts": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/verify": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/auction-funnel": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
