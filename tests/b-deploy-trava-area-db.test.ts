@@ -464,7 +464,7 @@ if (!connectionString) {
       for (const alguem of [gestor, operador]) {
         assert.notEqual(motivo(await chamar(alguem, "GET", "/work-orders/vehicle-options")), MOTIVO, "a lista de veículos da OS não nasce trancada");
       }
-      await passo(gestor, "POST", `/work-orders/${os.id}/assign`, { assignedUserId: tecnico.userId });
+      await passo(gestor, "POST", `/work-orders/${os.id}/assign`, { userId: tecnico.userId });
       await passo(despacha, "POST", "/operations/dispatches", { workOrderId: os.id, operatorUserId: tecnico.userId, status: "assigned" });
     }
 
@@ -524,6 +524,24 @@ if (!connectionString) {
       assert.equal(nova.status, 201, nova.texto);
       const senha = await chamar(segundo, "POST", `/auth/users/${nova.corpo.data.id}/reset-password`, {});
       assert.equal(senha.status, 200, senha.texto);
+
+      // Perfil somado (administrador + operador) e administrador criado antes desta regra: também sem linha, também inteiros.
+      const somado = await pessoa("admin-somado", "tenant_admin", []);
+      await pessoa("operador-somado", "operator", ROLE_PERMISSIONS.operator);
+      const operador = await admin.role.findFirstOrThrow({ where: { tenant_id: org, key: "operator" } });
+      await admin.userRoleAssignment.create({ data: { tenant_id: org, user_id: somado.userId, role_id: operador.id } });
+      const antigo = await pessoa("admin-antigo", "tenant_admin", []);
+      await admin.user.update({ where: { id: antigo.userId }, data: { created_at: new Date("2026-01-05T12:00:00.000Z") } });
+      for (const [nome, quem] of [["somado", somado], ["antigo", antigo]] as const) {
+        assert.equal(await linhas(quem.userId), 0, nome);
+        for (const caminho of ["/users", "/financial-titles?direction=receivable"]) {
+          const resposta = await chamar(quem, "GET", caminho);
+          assert.equal(resposta.status, 200, `${nome} · ${caminho}: ${resposta.texto}`);
+        }
+      }
+      // Somado e com pátio gravado: o alcance gravado é que vale.
+      await admin.userAccessScope.create({ data: { tenant_id: org, user_id: somado.userId, scope_type: "YARD", yard_id: a.patio, created_by: somado.userId, updated_by: somado.userId } });
+      assert.deepEqual((await chamar(somado, "GET", "/users")).corpo, RECUSA);
 
       // Filial só no cadastro (sem linha de alcance) também restringe: é a filial em que a pessoa foi criada.
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: a.filial } });
