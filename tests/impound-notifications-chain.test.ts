@@ -47,7 +47,8 @@ if (!connectionString) {
     });
     const stubResolver: TariffResolver = async () => makeTariff(10);
     const charge = new ChargeService(new RlsPrismaChargeRepository(client), stubResolver);
-    const notify = new NotificationService(new RlsPrismaNotificationRepository(client));
+    // B-SEG-RECORTE-PATIO F07a — leitor de alcance explícito (organização inteira), o que este cenário já supunha.
+    const notify = new NotificationService(new RlsPrismaNotificationRepository(client), undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
 
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     let tenantId: string | undefined;
@@ -190,7 +191,8 @@ if (!connectionString) {
 
     const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
     const impound = new ImpoundService(new RlsPrismaImpoundRepository(client));
-    const notify = new NotificationService(new RlsPrismaNotificationRepository(client));
+    // B-SEG-RECORTE-PATIO F07a — leitor de alcance explícito (organização inteira), o que este cenário já supunha.
+    const notify = new NotificationService(new RlsPrismaNotificationRepository(client), undefined, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     let tenantId: string | undefined;
 

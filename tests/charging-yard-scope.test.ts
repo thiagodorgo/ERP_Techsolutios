@@ -140,6 +140,7 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
   ],
   ["07", "getSettlementReceipt", "settlement_not_found", (w) => w.service.getSettlementReceipt(ACTOR, PROCESS_ID, OTHER_ID)],
   ["12", "getSettlementReceiptLogo", "settlement_not_found", (w) => w.service.getSettlementReceiptLogo(ACTOR, PROCESS_ID, OTHER_ID)],
+  ["13", "listSettlementReceipts", "process_not_found", (w) => w.service.listSettlementReceipts(ACTOR, PROCESS_ID)],
   ["08", "ChargeCommentsService.list", "process_not_found", (w) => w.comments.list(ACTOR, PROCESS_ID)],
   ["09", "ChargeCommentsService.create", "process_not_found", (w) => w.comments.create(ACTOR, PROCESS_ID, { body: "Observação" })],
   ["10", "getEntryComposition", "process_not_found", (w) => w.service.getEntryComposition(ACTOR, PROCESS_ID)],
@@ -205,10 +206,11 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "getSettlementReceiptLogo",
       "getStatement",
       "list",
+      "listSettlementReceipts",
       "registerEntryComposition",
       "settle",
     ],
-    "os 10 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo)",
+    "os 11 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo; 04d: a lista de recibos)",
   );
   assert.deepEqual(comments.map((method) => method.name).sort(), ["create", "list"], "os 2 métodos de ator da ChargeCommentsService");
   const withoutGate = [...service, ...comments].filter((method) => occurrences(method.body, "assertProcessInScope(") !== 1);
@@ -248,6 +250,8 @@ const EXPECTED_ROUTE_GATES = [
   "POST /impound-processes/:processId/charges/removal CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
   "POST /impound-processes/:processId/charges CHARGING_PERMISSIONS.create M03_SCREEN_PERMISSIONS.charges",
   "POST /impound-processes/:processId/charges/settle CHARGING_PERMISSIONS.settle M03_SCREEN_PERMISSIONS.settlement",
+  // B-LEG-M03-04d — a lista de recibos do processo: os mesmos dois portões da leitura por id, nenhuma chave nova.
+  'GET /impound-processes/:processId/settlement-receipts "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',
   'GET /impound-processes/:processId/settlement-receipt/:id "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',
   // B-LEG-M03-04b (F2b) — o logo congelado do recibo: os mesmos dois portões da leitura do recibo, nenhuma chave nova.
   'GET /impound-processes/:processId/settlement-receipt/:id/logo "impound:read" M03_SCREEN_PERMISSIONS.financialReceipt',

@@ -22,6 +22,15 @@ const moneyParsers = createFinancialItemParsers(
 export { roundMoney };
 export const assertMoneyInRange = moneyParsers.assertMoneyInRange;
 
+export function accountHasMovementsError(): FinancialAccountError {
+  return new FinancialAccountError(
+    422,
+    "FINANCIAL_ACCOUNT_UNPROCESSABLE",
+    "account_has_movements",
+    "Account has movements: correct the opening balance with an adjustment entry."
+  );
+}
+
 export function optionalString(value: unknown): string | undefined {
   const normalized = typeof value === "string" ? value.trim() : "";
   return normalized || undefined;

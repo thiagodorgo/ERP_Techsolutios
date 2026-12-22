@@ -75,8 +75,15 @@ if (!connectionString) {
     });
 
     const service = await createDefaultNotificationService();
-    const actorA: NotificationActorContext = { tenantId: tenantA.id, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:notify"] };
-    const actorB: NotificationActorContext = { tenantId: tenantB.id, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:notify"] };
+    // B-SEG-RECORTE-PATIO F07a — a fila recorta por alcance: os atores recebem a concessão de organização inteira.
+    const organizationUser = (tenantId: string) =>
+      withTenantRls(prisma, tenantId, async (tx) => {
+        const user = await tx.user.create({ data: { tenant_id: tenantId, name: "Operador sintético", email: `m0108b-${randomUUID()}@example.com` } });
+        await tx.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
+        return user.id;
+      });
+    const actorA: NotificationActorContext = { tenantId: tenantA.id, userId: await organizationUser(tenantA.id), roles: ["manager"], permissions: ["impound:read", "impound:notify"] };
+    const actorB: NotificationActorContext = { tenantId: tenantB.id, userId: await organizationUser(tenantB.id), roles: ["manager"], permissions: ["impound:read", "impound:notify"] };
 
     const beforeA = toToNotifyResultDto(await service.listToNotify(actorA, {}));
     assert.equal(beforeA.lastAutomaticRefreshAt, null, "antes da varredura não há horário");

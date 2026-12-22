@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import type {
   PriceTable,
   PriceTableStatus,
@@ -80,10 +81,10 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
     return items.map(mapPriceTableRecord);
   }
 
-  async update(input: UpdatePriceTableInput): Promise<PriceTable | undefined> {
+  async update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
     try {
       const updated = await this.client.priceTable.updateManyAndReturn({
-        where: { tenant_id: input.tenantId, id: input.priceTableId },
+        where: { tenant_id: input.tenantId, id: input.priceTableId, branch_id: expectedBranchId },
         data: compactRecord({
           name: input.name,
           description: nullable(input.description),
@@ -128,8 +129,8 @@ export class RlsPrismaPriceTableRepository implements PriceTableRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaPriceTableRepository(tx).findPublishedInBucket(input));
   }
 
-  update(input: UpdatePriceTableInput): Promise<PriceTable | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaPriceTableRepository(tx).update(input));
+  update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaPriceTableRepository(tx).update(input, expectedBranchId));
   }
 }
 
@@ -141,6 +142,7 @@ export async function createPrismaPriceTableRepository(): Promise<RlsPrismaPrice
 function buildWhere(input: ListPriceTableInput): Prisma.PriceTableWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.readable ? { AND: [readableBranchWhere(input.readable)] } : {}), // segrecorte:F02:list predicate
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
     ...(input.search
@@ -152,6 +154,17 @@ function buildWhere(input: ListPriceTableInput): Prisma.PriceTableWhereInput {
         }
       : {}),
   };
+}
+
+// O alcance entra em `AND` porque a busca textual já ocupa o `OR` do mesmo objeto. Sem alcance nenhum, o filtro é
+// impossível: `{ OR: [] }` dentro de `AND` pode casar todas as linhas no Prisma.
+function readableBranchWhere(readable: ReadableBranchResourceScope): Prisma.PriceTableWhereInput {
+  if (readable.organizationWide) return {};
+  const reachable: Prisma.PriceTableWhereInput[] = [];
+  if (readable.branchIds.size > 0) reachable.push({ branch_id: { in: [...readable.branchIds] } });
+  if (readable.includesGlobal) reachable.push({ branch_id: null });
+  if (reachable.length === 0) return { id: { in: [] } }; // segrecorte:F02:empty predicate
+  return { OR: reachable };
 }
 
 function mapPriceTableRecord(record: {

@@ -33,6 +33,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // Ω5P PR-13b — máquina de VENDA (InMemory). Prova a FSM da arrematação: AUCTION_ELIGIBLE→AUCTION_PREP→LOTTED→
 // AUCTIONED→AUCTION_CLOSED + inadimplência (AUCTIONED→LOTTED, frozen permanece) + reclamado (LOTTED→ACTIVE_CUSTODY).
@@ -249,6 +250,7 @@ test("sale: winner obrigatório, sold>=min_bid, nota obrigatória (3 reasons DIS
   await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9000.00" }), is409("sale_note_missing"));
 
   // Nada foi arrematado (ainda LOTTED, sem SOLD).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   const view = await auction.get(who, ctx.processId);
   assert.equal(view.status, "LOTTED");
   assert.equal(view.attempts.filter((a) => a.outcome === "SOLD").length, 0);
@@ -340,6 +342,7 @@ test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar
   assert.equal(process?.status, "LOTTED", "reintegra o lote");
   assert.equal(process?.frozenAt, undefined, "inadimplência descongela (clearLegacyFreeze): frozen_at volta a undefined após NO_PAYMENT");
   // A linha SOLD original permanece imutável (append-only I2): coexiste com a NO_PAYMENT.
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   const view = await auction.get(who, ctx.processId);
   assert.equal(view.attempts.filter((a) => a.outcome === "SOLD").length, 1);
   assert.equal(view.attempts.filter((a) => a.outcome === "NO_PAYMENT").length, 1);

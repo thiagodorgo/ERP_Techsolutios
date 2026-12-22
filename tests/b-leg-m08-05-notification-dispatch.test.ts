@@ -34,6 +34,8 @@ const MS_PER_DAY = 86_400_000;
 // Dublê da cadeia para os casos em que o processo é só um uuid (a notificação é um dublê): aceita o evento e não
 // guarda nada. Os casos que provam a cadeia usam o repositório de memória do impound.
 const semCadeia = { appendEvent: async () => ({}) as never };
+// B-SEG-RECORTE-PATIO F07a — leitor de alcance explícito (organização inteira), o que estes cenários já supunham.
+const organizationReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
 
 function actor(tenantId: string, userId: string = randomUUID()): NotificationActorContext {
   return { tenantId, userId, roles: ["tenant_admin"], permissions: ["impound:read", "impound:notify"] };
@@ -234,7 +236,7 @@ test("T-U5 novo envio: exige ISSUED; dispatch_open para a mesma pessoa (em qualq
           }
         : undefined,
   } as any;
-  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients);
+  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients, undefined, undefined, organizationReader);
   const a = actor(tenant);
   const body = (role: string, day: number) => ({ channel: "POSTAL", recipient_role_id: role, sent_at: `2026-11-0${day}T12:00:00Z` });
 
@@ -1041,7 +1043,7 @@ function stubbedDispatchService(options: { kind?: ProcessNotification["kind"]; p
     loadScheduleContext: async () => ({ status: options.processStatus?.() ?? "IN_YARD" }),
   } as any;
   const recipients = { resolve: async () => undefined, currentAddressContactIds: async () => new Map() } as any;
-  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients);
+  const service = new NotificationDispatchService(new InMemoryNotificationDispatchRepository(semCadeia), notifications, recipients, undefined, undefined, organizationReader);
   return { service, a: actor(tenant), processId, notificationId };
 }
 

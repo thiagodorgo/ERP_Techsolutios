@@ -626,7 +626,7 @@ export async function createDefaultImpoundChecklistLinkService(): Promise<Impoun
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryImpoundChecklistLinkService();
   }
-  defaultServicePromise ??= createPrismaImpoundChecklistLinkService();
+  defaultServicePromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaImpoundChecklistLinkService(prisma));
   return defaultServicePromise;
 }
 
@@ -635,18 +635,17 @@ export function resetImpoundChecklistLinkRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-async function createPrismaImpoundChecklistLinkService(): Promise<ImpoundChecklistLinkService> {
-  const [{ createPrismaImpoundChecklistLinkRepository }, { prisma }, { RlsUserAccessScopeRepository }] =
-    await Promise.all([
-      import("./impound.checklist-link-prisma.repository.js"),
-      import("../../database/prisma.js"),
-      import("../core-saas/repositories/user-access-scope.repository.js"),
-    ]);
+// B-SEG-RECORTE-PATIO (F06) — composição única do serviço em Prisma, exportada para a F12 reusar com o mesmo cliente.
+export async function buildPrismaImpoundChecklistLinkService(client: import("@prisma/client").PrismaClient): Promise<ImpoundChecklistLinkService> {
+  const [{ RlsPrismaImpoundChecklistLinkRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("./impound.checklist-link-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
 
   // B-LEG-M02-03a — o MESMO leitor de escopo que o `ImpoundService` usa: a lista de pátio e a criação da
   // vistoria respeitam a filial/UOP/pátio/órgão concedidos ao ator, e a ausência de grant falha fechada.
   const readRequiredPhotoSets: YardRequiredPhotoSetsReader = async (tenantId, processId) => {
-    return withTenantRls(prisma, tenantId, async (tx) => {
+    return withTenantRls(client, tenantId, async (tx) => {
       const process = await tx.impoundProcess.findFirst({
         where: { tenant_id: tenantId, id: processId },
         select: { profile_id: true },
@@ -662,9 +661,9 @@ async function createPrismaImpoundChecklistLinkService(): Promise<ImpoundCheckli
   };
 
   return new ImpoundChecklistLinkService(
-    await createPrismaImpoundChecklistLinkRepository(),
+    new RlsPrismaImpoundChecklistLinkRepository(client),
     createDefaultChecklistService,
-    new RlsUserAccessScopeRepository(prisma),
+    new RlsUserAccessScopeRepository(client),
     readRequiredPhotoSets,
   );
 }

@@ -8,12 +8,12 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-// B-MARCA-LOGIN-SIDEBAR (fatia L) — o login da marca Pátio Sul ERP, renderizado no servidor (molde: `smoke-flow.test.tsx`).
-//   T-L1  a marca: "Pátio Sul ERP", o slogan e a imagem com o texto alternativo "Pátio Sul Brasil"; "TechSolutions" não aparece;
+// B-MARCA-LOGIN-SIDEBAR (fatia L) — o login da marca Pátio Sul, renderizado no servidor (molde: `smoke-flow.test.tsx`).
+//   T-L1  a marca: "Pátio Sul", o slogan e a imagem com o texto alternativo "Pátio Sul Brasil"; "TechSolutions" não aparece;
 //   T-L2  sem o botão do Google e sem "ou continue com";
 //   T-L3  "E-mail" ligado a `login-email`, "Senha" ligado a `login-password`, os `autoComplete` de hoje e o botão "Entrar";
 //   T-L5  modo demonstração: com VITE_USE_MOCKS=true, a faixa e os campos preenchidos; sem ele, sem faixa e campos vazios;
-//   T-L14 o título do documento é "Pátio Sul ERP";
+//   T-L14 o título do documento é "Pátio Sul";
 //   T-L18 a Branca mostra o logo escuro; a Grafite e a Preta, o amarelo (as duas imagens na página e a folha que escolhe).
 // Alvo: docs/claude-code-handoff/screen-refs/login-patiosul.reference.html.
 
@@ -70,12 +70,13 @@ function attr(tag: string, name: string): string | null {
   return new RegExp(`\\s${name}="([^"]*)"`, "i").exec(tag)?.[1] ?? null;
 }
 
-test("T-L1 a marca: \"Pátio Sul ERP\", o slogan e o logo com o texto alternativo \"Pátio Sul Brasil\"; sem \"TechSolutions\"", async () => {
+test("T-L1 a marca: \"Pátio Sul\", o slogan e o logo com o texto alternativo \"Pátio Sul Brasil\"; sem \"TechSolutions\"", async () => {
   const html = await renderLogin(false);
   const text = visible(html);
-  assert.match(text, /Pátio Sul ERP/, "o nome do sistema");
+  assert.match(text, /Pátio Sul/, "o nome do sistema");
+  assert.doesNotMatch(text, /Pátio Sul ERP/, "sem o segundo nome");
   assert.match(text, /Gestão de pátio, guincho e leilão em um só sistema\./, "o slogan");
-  assert.match(text, /© Pátio Sul ERP/, "o rodapé do cartão");
+  assert.match(text, /© Pátio Sul\b(?! ERP)/, "o rodapé do cartão");
   const logos = tags(html, "img");
   assert.equal(logos.length, 2, "o logo de letras amarelas e o de letras pretas");
   for (const logo of logos) assert.equal(attr(logo, "alt"), "Pátio Sul Brasil");
@@ -127,9 +128,9 @@ test("T-L5 o modo demonstração: com VITE_USE_MOCKS=true, a faixa e os campos p
   assert.equal(attr(tags(real, "input").find((tag) => attr(tag, "id") === "login-password") ?? "", "value"), "", "a senha vem vazia");
 });
 
-test("T-L14 o título do documento é \"Pátio Sul ERP\"", () => {
+test("T-L14 o título do documento é \"Pátio Sul\"", () => {
   const index = readFileSync(resolve(FRONTEND, "index.html"), "utf8");
-  assert.equal(/<title>([^<]*)<\/title>/.exec(index)?.[1], "Pátio Sul ERP");
+  assert.equal(/<title>([^<]*)<\/title>/.exec(index)?.[1], "Pátio Sul");
 });
 
 test("T-L18 a Branca mostra o logo de letras pretas; a Grafite e a Preta, o de letras amarelas", async () => {

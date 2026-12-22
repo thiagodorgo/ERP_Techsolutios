@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { buildImpoundAccessScopeWhere, type ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import type { ImpoundCustodyHistoryRepository } from "./impound.custody-history.repository.js";
 import type { CustodyHistoryItem } from "./impound.custody-history.types.js";
 
@@ -9,9 +10,16 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 export class PrismaImpoundCustodyHistoryRepository implements ImpoundCustodyHistoryRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
-  async listCustodyHistory(tenantId: string, processId: string): Promise<readonly CustodyHistoryItem[]> {
+  async listCustodyHistory(
+    tenantId: string,
+    processId: string,
+    scope: ImpoundAccessScopeFilter = {},
+  ): Promise<readonly CustodyHistoryItem[]> {
+    // Recorte de pátio: um predicado só, somado por AND ao processo pedido e à lista. `undefined` = organização
+    // inteira; ator sem concessão recebe a negação explícita do construtor (`id in []`), nunca `{ OR: [] }`.
+    const scopeWhere = buildImpoundAccessScopeWhere(scope) ?? {}; // segrecorte:F07c scope
     const target = await this.client.impoundProcess.findFirst({
-      where: { tenant_id: tenantId, id: processId },
+      where: { AND: [{ tenant_id: tenantId, id: processId }, scopeWhere] }, // segrecorte:F07c:get predicate
       select: { id: true, identity_id: true },
     });
     if (!target) return [];
@@ -23,7 +31,7 @@ export class PrismaImpoundCustodyHistoryRepository implements ImpoundCustodyHist
       : { tenant_id: tenantId, id: processId };
 
     const rows = await this.client.impoundProcess.findMany({
-      where,
+      where: { AND: [where, scopeWhere] }, // segrecorte:F07c:items predicate
       orderBy: [{ entered_at: { sort: "desc", nulls: "last" } }, { created_at: "desc" }],
       select: {
         id: true,
@@ -51,12 +59,13 @@ export class PrismaImpoundCustodyHistoryRepository implements ImpoundCustodyHist
 export class RlsPrismaImpoundCustodyHistoryRepository implements ImpoundCustodyHistoryRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  listCustodyHistory(tenantId: string, processId: string): Promise<readonly CustodyHistoryItem[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundCustodyHistoryRepository(tx).listCustodyHistory(tenantId, processId));
+  listCustodyHistory(
+    tenantId: string,
+    processId: string,
+    scope: ImpoundAccessScopeFilter = {},
+  ): Promise<readonly CustodyHistoryItem[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundCustodyHistoryRepository(tx).listCustodyHistory(tenantId, processId, scope),
+    );
   }
-}
-
-export async function createPrismaImpoundCustodyHistoryRepository(): Promise<RlsPrismaImpoundCustodyHistoryRepository> {
-  const { prisma } = await import("../../database/prisma.js");
-  return new RlsPrismaImpoundCustodyHistoryRepository(prisma);
 }

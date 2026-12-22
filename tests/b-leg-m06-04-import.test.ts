@@ -230,6 +230,7 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   assert.ok(defaultResult.attempt.defaultedSaleRound, "NO_PAYMENT deve ter defaultedSaleRound apontando para a rodada SOLD");
 
   // SOLD original imutável: o attempt da rodada 1 ainda é SOLD
+  await grantOrg(tenantId, who.userId); // B-LEG-M06-05a: o GET aplica o alcance
   const view = await auction.get(who, ctx.processId);
   const soldAttempt = view.attempts.find((a) => a.outcome === "SOLD");
   assert.ok(soldAttempt, "attempt SOLD original deve permanecer na cadeia");

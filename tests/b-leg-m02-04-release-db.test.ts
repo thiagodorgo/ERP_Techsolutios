@@ -129,8 +129,8 @@ async function seedRelease(admin: any, exitStatus?: string, reopened = false, ac
   `;
   const recipientPartyId = recipientParty.id as string;
   const [release] = await admin.$queryRaw`
-    INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, recipient_party_id, authority_approved_by, authority_approved_at)
-    VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Retirante', ${recipientPartyId}::uuid, gen_random_uuid(), now()) RETURNING id
+    INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, recipient_party_id, authority_approved_by, authority_approved_at)
+    VALUES (${tenant.id}::uuid, ${process.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Retirante', '11987654321', 'Rua Um', ${recipientPartyId}::uuid, gen_random_uuid(), now()) RETURNING id
   `;
   await admin.$executeRaw`
     INSERT INTO release_requirement_checks (tenant_id, release_id, code, label, required, satisfied)

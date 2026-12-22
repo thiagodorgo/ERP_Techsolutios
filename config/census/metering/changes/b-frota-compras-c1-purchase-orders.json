@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-compras-c1-purchase-orders",
+  "reason": "B-FROTA-COMPRAS c1 cria quatro tabelas tenant-scoped com RLS forcado para pedidos e recebimentos; entram no censo de medicao.",
+  "decisionRef": "B-FROTA-COMPRAS-c1",
+  "operations": [
+    { "kind": "include", "table": "purchase_order_items" },
+    { "kind": "include", "table": "purchase_order_receipt_items" },
+    { "kind": "include", "table": "purchase_order_receipts" },
+    { "kind": "include", "table": "purchase_orders" }
+  ]
+}
