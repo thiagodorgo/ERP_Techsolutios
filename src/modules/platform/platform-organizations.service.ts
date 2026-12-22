@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
+import { sendCreationInvitation, withCreationInvitation, type CreationInvitationStatus } from "../auth/services/creation-invitation.js";
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
 import { InMemoryEconomicGroupsRepository } from "../subscription-billing/economic-groups/economic-groups.repository.js";
 import { EconomicGroupsService, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
@@ -84,6 +85,7 @@ export class PlatformOrganizationsService {
     const profile = await this.runOptional(input.profile, async () => { await this.profiles.upsert(row.id, input.profile!, new Date()); });
     const subscription = await this.runOptional(input.plan, async () => { await this.subscriptions.putSubscription(row.id, { planCode: input.plan!.code, validFrom: new Date() }); });
     let temporaryPassword: string | undefined;
+    let invitation: CreationInvitationStatus | undefined;
     let admin: ProvisioningStep;
     if (!input.admin) admin = { status: "skipped" };
     else if (group.status === "failed") admin = { status: "skipped", reason: "group_step_failed" };
@@ -91,11 +93,17 @@ export class PlatformOrganizationsService {
       try {
         if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
         const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
-        temporaryPassword = created.temporaryPassword; admin = { status: "done" };
+        // B-USUARIO-CONVITE-EMAIL (CA-04) — o convite nasce na organização NOVA (`row.id`); no modo memória a
+        // criação não gera provisória e nada muda.
+        if (created.temporaryPassword !== undefined) {
+          const invited = withCreationInvitation(created, await sendCreationInvitation({ tenantId: row.id, userId: created.id, actorUserId, active: true }));
+          temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status;
+        }
+        admin = { status: "done" };
       } catch (error) { admin = failed(error); }
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {
@@ -137,7 +145,10 @@ export class PlatformOrganizationsService {
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
     const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
-    return { user: { id: user.id, name: user.name, email: user.email }, ...(user.temporaryPassword ? { temporaryPassword: user.temporaryPassword } : {}) };
+    const base = { user: { id: user.id, name: user.name, email: user.email } };
+    if (user.temporaryPassword === undefined) return base;
+    const invited = withCreationInvitation(user, await sendCreationInvitation({ tenantId: id, userId: user.id, actorUserId, active: true }));
+    return { ...base, invitation: invited.invitation, ...(invited.temporaryPassword ? { temporaryPassword: invited.temporaryPassword } : {}) };
   }
 
   // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a

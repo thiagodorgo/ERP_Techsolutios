@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 
+import type { PrismaClient } from "@prisma/client";
+
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
 import {
+  canAccessScopedResource,
   resolveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
@@ -26,11 +29,12 @@ import {
   type NotificationRepository,
 } from "./impound.notifications.repository.js";
 import { InMemoryNotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
-import { NotificationDispatchService } from "./impound.notification-dispatch.service.js";
+import { NotificationDispatchService, scopeReaderUnavailable } from "./impound.notification-dispatch.service.js";
 import {
   NotificationDispatchError,
   type LetterIssuerPort,
 } from "./impound.notification-dispatch.types.js";
+import type { ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
@@ -64,13 +68,20 @@ function performedAlreadyRegistered(): NotificationError {
   return new NotificationError(409, "NOTIFICATION_CONFLICT", "already_registered", "An OWNER_INITIAL notification already exists for this process.");
 }
 
-const EMPTY_PERFORMED_SCOPE: EffectiveUserAccessScope = {
-  organizationWide: false,
-  branchIds: new Set(),
-  yardIds: new Set(),
-  teamIds: new Set(),
-  authorityIds: new Set(),
-};
+// B-SEG-RECORTE-PATIO F07a — o 404 único de processo: fora do alcance, de outra organização e inexistente.
+function processNotFound(): NotificationError {
+  return new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+// Alcance do ator no formato das consultas. Sem concessão ⇒ três dimensões vazias ⇒ nenhuma linha (nunca `{}`).
+function toScopeFilter(scope: EffectiveUserAccessScope): ImpoundAccessScopeFilter {
+  if (scope.organizationWide) return {};
+  return {
+    allowedBranchIds: [...scope.branchIds],
+    allowedYardIds: [...scope.yardIds],
+    allowedProfileIds: [...scope.authorityIds],
+  };
+}
 
 type RawRecord = Record<string, unknown>;
 
@@ -83,17 +94,21 @@ export class NotificationService {
   constructor(
     private readonly repository: NotificationRepository,
     readonly dispatchService?: NotificationDispatchService,
-    // B-LEG-M05-06 F1 (R-1874 NG-05) — leitor de escopo do ATO novo. Default fail-closed (sem grant ⇒ 404); NUNCA
-    // escopo universal. O GET da trilha NÃO usa este leitor (permanece organizacional — R2-1882).
+    // Leitor de alcance do ator (B-LEG-M05-06 F1; B-SEG-RECORTE-PATIO F07a). Vale para a trilha do processo, a fila,
+    // a trilha geral, a dispensa e o registro. Sem concessão ⇒ 404 ou lista vazia. Sem leitor ⇒ 503, NUNCA escopo
+    // universal. A varredura automática não tem ator e não passa por aqui.
     private readonly scopeReader?: UserAccessScopeReader,
   ) {}
 
-  // GET /impound-processes/:id/notifications — a trilha (impound:read).
+  // GET /impound-processes/:id/notifications — a trilha (impound:read), recortada pelo pátio/autoridade do processo.
   async list(
     actor: NotificationActorContext,
     processId: string,
   ): Promise<readonly ProcessNotification[]> {
+    this.requireScopeReader();
     const normalizedId = parseRequiredUuid(processId, "processId");
+    const canList = await this.canAccessProcess(actor, normalizedId); // segrecorte:F07a:list predicate
+    if (!canList) throw processNotFound();
     const rows = await this.repository.listNotifications({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -107,7 +122,8 @@ export class NotificationService {
   }
 
   // B-LEG-M01-08 — GET /impound-notifications/to-notify — fila "Veículos a Notificar" da organização (impound:read).
-  // A organização vem SEMPRE do ator autenticado; a querystring só filtra dentro dela.
+  // A organização vem SEMPRE do ator autenticado; a querystring só filtra dentro dela. F07a: a linha de pátio fora do
+  // alcance some, inclusive das contagens e do canal preferido.
   async listToNotify(
     actor: NotificationActorContext,
     rawQuery: RawRecord,
@@ -119,10 +135,12 @@ export class NotificationService {
       readonly preferredChannel?: ProcessNotification["channel"];
     }
   > {
+    const access = await this.resolveAccessScope(actor);
     const query = parseToNotifyQuery(rawQuery);
+    const scope = toScopeFilter(access); // segrecorte:F07a:queue-scope predicate
     const [snapshot, preferredChannel] = await Promise.all([
-      this.repository.loadToNotifySnapshot(actor.tenantId),
-      this.repository.preferredChannel(actor.tenantId),
+      this.repository.loadToNotifySnapshot(actor.tenantId, scope),
+      this.repository.preferredChannel(actor.tenantId, scope),
     ]);
     const sweep = readNotificationSweep(actor.tenantId);
     return {
@@ -138,12 +156,14 @@ export class NotificationService {
     actor: NotificationActorContext,
     rawQuery: RawRecord,
   ): Promise<TrailResult> {
+    const access = await this.resolveAccessScope(actor);
     const query = parseTrailQuery(rawQuery);
-    const scope = { kind: query.kind, plate: query.plate };
+    const scope = toScopeFilter(access); // segrecorte:F07a:trail-scope predicate
+    const filter = { kind: query.kind, plate: query.plate };
     const [page, counts, deliveryCounts] = await Promise.all([
-      this.repository.listTrail(actor.tenantId, query),
-      this.repository.countTrailByStatus(actor.tenantId, scope),
-      this.repository.countTrailByDelivery(actor.tenantId, scope),
+      this.repository.listTrail(actor.tenantId, query, scope),
+      this.repository.countTrailByStatus(actor.tenantId, filter, scope),
+      this.repository.countTrailByDelivery(actor.tenantId, filter, scope),
     ]);
     // O resumo de entrega da página inteira sai de UMA leitura (E4.5), não de uma por item.
     const delivery = await this.dispatchService?.summaries(
@@ -240,7 +260,7 @@ export class NotificationService {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const req = parseRegisterPerformedBody(body);
     // Autorização pré-lock (R1 C2): pátio/autoridade do processo. Recusa ⇒ 404 uniforme, sem revelar o negócio.
-    const performedScope = await this.resolvePerformedScope(actor);
+    const performedScope = await this.resolveAccessScope(actor);
     const location = await this.repository.loadProcessLocation(actor.tenantId, normalizedProcessId);
     if (!location || !canRegisterPerformedResource(performedScope, location)) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -322,9 +342,20 @@ export class NotificationService {
     return result.notification;
   }
 
-  private async resolvePerformedScope(actor: NotificationActorContext): Promise<EffectiveUserAccessScope> {
-    if (!this.scopeReader) return EMPTY_PERFORMED_SCOPE;
-    return resolveActorAccessScope(this.scopeReader, { userId: actor.userId, tenantId: actor.tenantId });
+  private requireScopeReader(): UserAccessScopeReader {
+    if (!this.scopeReader) throw scopeReaderUnavailable();
+    return this.scopeReader;
+  }
+
+  private async resolveAccessScope(actor: NotificationActorContext): Promise<EffectiveUserAccessScope> {
+    return resolveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
+  }
+
+  // F07a — portão do processo (pátio ou autoridade), o mesmo predicado do dossiê e dos envios.
+  private async canAccessProcess(actor: NotificationActorContext, processId: string): Promise<boolean> {
+    const scope = await this.resolveAccessScope(actor);
+    const location = await this.repository.loadProcessLocation(actor.tenantId, processId);
+    return location !== undefined && canAccessScopedResource(scope, { yardId: location.yardId, authorityId: location.authorityId });
   }
 
   // POST .../notifications/:id/waive — DUE→WAIVED com fundamento (impound:notify).
@@ -334,6 +365,7 @@ export class NotificationService {
     notificationId: string,
     body: RawRecord,
   ): Promise<ProcessNotification> {
+    this.requireScopeReader();
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedId = parseRequiredUuid(notificationId, "notificationId");
     const input: WaiveNotificationInput = {
@@ -344,6 +376,8 @@ export class NotificationService {
       actorId: actor.userId,
       occurredAt: new Date(),
     };
+    const canWaive = await this.canAccessProcess(actor, normalizedProcessId); // segrecorte:F07a:waive predicate
+    if (!canWaive) throw processNotFound();
     return this.repository.waive(input);
   }
 
@@ -434,29 +468,53 @@ export class NotificationService {
 
   // Varredura de UM tenant (o sweep chama por tenant). try/catch POR candidato isola o raio de dano — um processo
   // que lance NÃO derruba a varredura dos demais.
+  // B-GRV-VARREDURA-DIARIA-500 — percorre TODAS as páginas (cursor por id). O já marcado continua candidato, então uma
+  // página só deixava o prazo legal do 501º veículo em diante sem marcação. O cursor avança mesmo quando o processo falha.
   async markDueTenantScan(
     tenantId: string,
     now: Date = new Date(),
   ): Promise<TenantNotifyScanResult> {
-    const candidates = await this.repository.listNotificationCandidates(
-      tenantId,
-      CANDIDATE_PAGE,
-    );
     let processed = 0;
     let marked = 0;
     let errors = 0;
-    for (const processId of candidates) {
-      try {
-        const result = await this.markDueProcess(tenantId, processId, now);
-        if (result.examined) processed += 1;
-        marked += result.marked;
-        errors += result.errors;
-      } catch {
-        errors += 1; // isola o candidato que lança; o scan segue
+    let failed = 0;
+    let firstFailure: { processId: string; reason: string } | undefined;
+    let afterId: string | undefined;
+    for (;;) {
+      const page = await this.repository.listNotificationCandidates(
+        tenantId,
+        CANDIDATE_PAGE,
+        afterId,
+      );
+      for (const processId of page) {
+        try {
+          const result = await this.markDueProcess(tenantId, processId, now);
+          if (result.examined) processed += 1;
+          marked += result.marked;
+          errors += result.errors;
+        } catch (error) {
+          errors += 1; // isola o candidato que lança; o scan segue
+          failed += 1;
+          firstFailure ??= { processId, reason: scanErrorReason(error) };
+        }
       }
+      if (page.length < CANDIDATE_PAGE) break;
+      afterId = page[page.length - 1];
+    }
+    if (failed > 0) {
+      logger.warn(
+        { tenantId, failed, processId: firstFailure?.processId, err: firstFailure?.reason },
+        "impound.notify-due: processos sem marcação nesta varredura; serão tentados na próxima",
+      );
     }
     return { processed, marked, errors };
   }
+}
+
+// Motivo SEM PII para o log: o `reason` do erro de domínio ou o nome da classe, nunca a mensagem.
+function scanErrorReason(error: unknown): string {
+  if (error instanceof NotificationError) return error.reason;
+  return error instanceof Error ? error.name : "error";
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts ─────────────────────────────────────────────
@@ -485,7 +543,14 @@ export function createLetterIssuerPort(
   };
 }
 
-export function createMemoryNotificationService(scopeReader?: UserAccessScopeReader): NotificationService {
+// F07a — a composição em memória declara o alcance: organização inteira. Quem testa recorte passa o próprio leitor.
+const MEMORY_ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+
+export function createMemoryNotificationService(
+  scopeReader: UserAccessScopeReader = MEMORY_ORGANIZATION_SCOPE_READER,
+): NotificationService {
   const recipients = new NotificationRecipientAdapter(
     getMemoryProcessPartyRoleRepositoryForTests(),
     getMemoryPartyRepositoryForTests(),
@@ -498,9 +563,8 @@ export function createMemoryNotificationService(scopeReader?: UserAccessScopeRea
       recipients,
       createLetterIssuerPort(getMemoryImpoundRepositoryForTests(), getMemoryBranchRepositoryForTests()),
       getMemoryPartyRepositoryForTests(),
+      scopeReader,
     ),
-    // R-1874 NG-05 — o leitor de escopo do ATO é OPCIONAL e, por padrão, RECUSA (fail-closed). Os testes do ato novo
-    // fornecem os próprios grants; o GET da trilha segue válido sem leitor (R2-1882 AC-R2-03).
     scopeReader,
   );
 }
@@ -525,15 +589,20 @@ export function resetNotificationRuntimeForTests(): void {
 }
 
 async function createPrismaNotificationService(): Promise<NotificationService> {
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaNotificationService(prisma);
+}
+
+// B-SEG-RECORTE-PATIO F07a — composição de produção: todos os repositórios e o leitor de alcance no MESMO cliente.
+export async function buildPrismaNotificationService(client: PrismaClient): Promise<NotificationService> {
   const [
-    { createPrismaNotificationRepository },
-    { createPrismaNotificationDispatchRepository },
-    { createPrismaPartyRepository },
-    { createPrismaProcessPartyRoleRepository },
-    { createPrismaImpoundRepository },
-    { createPrismaBranchRepository },
+    { RlsPrismaNotificationRepository },
+    { RlsPrismaNotificationDispatchRepository },
+    { RlsPrismaPartyRepository },
+    { RlsPrismaProcessPartyRoleRepository },
+    { RlsPrismaImpoundRepository },
+    { RlsPrismaBranchRepository },
     { RlsUserAccessScopeRepository },
-    { prisma },
   ] = await Promise.all([
     import("./impound.notifications-prisma.repository.js"),
     import("./impound.notification-dispatch-prisma.repository.js"),
@@ -542,29 +611,22 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
     import("./impound-prisma.repository.js"),
     import("../branches/branch-prisma.repository.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
-    import("../../database/prisma.js"),
   ]);
-  const [notifications, dispatches, parties, roles, processes, branches] = await Promise.all([
-    createPrismaNotificationRepository(),
-    createPrismaNotificationDispatchRepository(),
-    createPrismaPartyRepository(),
-    createPrismaProcessPartyRoleRepository(),
-    createPrismaImpoundRepository(),
-    createPrismaBranchRepository(),
-  ]);
+  const notifications = new RlsPrismaNotificationRepository(client);
+  const parties = new RlsPrismaPartyRepository(client);
+  const roles = new RlsPrismaProcessPartyRoleRepository(client);
+  // Leitor canônico (RLS): o MESMO do dossiê, para a trilha, a fila, a dispensa, o registro e os envios (G1).
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F07a wire
   return new NotificationService(
     notifications,
     new NotificationDispatchService(
-      dispatches,
+      new RlsPrismaNotificationDispatchRepository(client),
       notifications,
       new NotificationRecipientAdapter(roles, parties),
-      createLetterIssuerPort(processes, branches),
+      createLetterIssuerPort(new RlsPrismaImpoundRepository(client), new RlsPrismaBranchRepository(client)),
       parties,
-      // G1 — as rotas de envio recortam por pátio com o mesmo leitor do dossiê.
-      new RlsUserAccessScopeRepository(prisma),
+      scopeReader,
     ),
-    // B-LEG-M05-06 F1 — leitor canônico de escopo (RLS) do ato novo. O recorte de pátio/autoridade re-verifica sob o
-    // lock no repositório (M-14); este leitor é a autorização pré-lock do serviço.
-    new RlsUserAccessScopeRepository(prisma),
+    scopeReader,
   );
 }

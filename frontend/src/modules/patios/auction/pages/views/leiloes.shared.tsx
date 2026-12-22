@@ -1,10 +1,12 @@
 import { AlertTriangle, Car, ChevronRight, Clock, FileText, Gavel, History, Info, Lock, PencilLine, Plus, Warehouse, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { ProportionBars } from "../../../../../components/charts";
 import type { CategoryDonutSegment, ColumnBarsItem, ProportionBarItem } from "../../../../../components/charts";
-import { DenseTable } from "../../../../../components/dense-list";
+import { DenseListPagination, DenseTable } from "../../../../../components/dense-list";
 import type { DenseColumn } from "../../../../../components/dense-list";
 import { KpiStatCard, StaleDataBanner, StatePanel } from "../../../../../components/patterns";
 import type { KpiStatTag } from "../../../../../components/patterns";
@@ -16,7 +18,7 @@ import {
   auctionEventSituationTone,
   computeAuctionSituation,
 } from "../../auction.adapter";
-import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow } from "../../auction.types";
+import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) — as peças que as três aparências de Leilões dividem (referência aprovada
@@ -188,18 +190,26 @@ const TABS: readonly { readonly key: LeiloesTab; readonly label: string }[] = [
   { key: "ativos", label: "Leilões ativos" },
   { key: "cancelados", label: "Cancelados" },
   { key: "veiculos", label: "Veículos no funil" },
+  { key: "liberados", label: "Liberados por leilão" },
 ];
 
 export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) {
+  // Sem permissão, nenhum número aparece (a contagem some junto com a lista).
+  const noAccess = model.status === "forbidden" || (model.tab === "liberados" && model.released.status === "forbidden");
   const count =
-    model.tab === "veiculos"
+    noAccess
+      ? ""
+      : model.tab === "veiculos"
       ? `${model.funnelStage ? formatCountDash(model.funnelProcessesTotal) : formatCountDash(model.funnel.total)} veículos`
-      : model.tab === "cancelados"
+      : model.tab === "liberados"
+        ? model.released.loading ? "…" : `${model.released.status === "ready" ? model.released.total : "—"} veículos`
+        : model.tab === "cancelados"
         ? `${formatCountDash(model.summary?.cancelled ?? null)} leilões`
         : `${model.filter ? `${model.eventsTotal} de ${formatCountDash(model.summary?.active ?? null)}` : formatCountDash(model.summary?.active ?? null)} leilões`;
   const tabCount = (key: LeiloesTab): string => {
     if (key === "ativos") return formatCountDash(model.summary?.active ?? null);
     if (key === "cancelados") return formatCountDash(model.summary?.cancelled ?? null);
+    if (key === "liberados") return formatCountDash(model.funnel.stages.find((stage) => stage.status === "AUCTION_CLOSED")?.count ?? null);
     return formatCountDash(model.funnel.total);
   };
   return (
@@ -590,6 +600,137 @@ function stageLabel(stage: string | null): string {
   return AUCTION_FUNNEL_STAGES.find((entry) => entry.status === stage)?.label ?? "Etapa";
 }
 
+// =============================== Aba "Liberados por leilão" (06L) ===============================
+// Veículos de leilão consumado (AUCTION_CLOSED), a lista que o servidor entrega paginada. Linha de uma altura, sem
+// botão, que abre o detalhe embaixo com "Abrir dossiê" (D-PADRAO-BLOCOS-CLICAVEIS). Sem proprietário (dado pessoal
+// fica no dossiê) e sem "Saída": a data de saída só existe depois da entrega ao arrematante (M06-05).
+
+// Abaixo desta largura (cartão da aparência C ao lado do painel), Lacre e Lote/leilão saem da linha: seguem no detalhe.
+const RELEASED_NARROW_PX = 560;
+
+function releasedColumns(narrow: boolean): DenseColumn<AuctionReleasedRow>[] {
+  const all: DenseColumn<AuctionReleasedRow>[] = [
+    { key: "placa", header: "PLACA", width: 92, render: (row) => <strong className="pat-mono">{row.plate ?? "—"}</strong> },
+    { key: "lacre", header: "LACRE", width: 96, render: (row) => <span className="pat-mono" title={row.sealNumber ?? undefined}>{row.sealNumber ?? "—"}</span> },
+    { key: "veiculo", header: "VEÍCULO", render: (row) => <span title={row.vehicleLabel}>{row.vehicleLabel}</span> },
+    { key: "lote", header: "LOTE/LEILÃO", render: (row) => (row.auctionEventName ? <span title={row.auctionEventName}>{row.auctionEventName}</span> : <span style={{ color: NEUTRAL_FG }}>—</span>) },
+    { key: "entrada", header: "ENTRADA", width: 92, tabular: true, render: (row) => <span className="pat-mono">{formatDateBr(row.enteredAt)}</span> },
+    { key: "dias", header: "DIAS", width: 76, align: "right", tabular: true, render: (row) => <strong title={String(row.daysInYard ?? "")}>{formatCountDash(row.daysInYard)}</strong> },
+  ];
+  return narrow ? all.filter((column) => column.key !== "lacre" && column.key !== "lote") : all;
+}
+
+export function ReleasedProcessTable({ model, narrow }: { readonly model: LeiloesViewModel; readonly narrow: boolean }) {
+  const { released } = model;
+  const totalPages = Math.max(1, Math.ceil(released.total / released.pageSize));
+  const pageStart = (released.page - 1) * released.pageSize + 1;
+  const pageEnd = Math.min(released.total, pageStart + released.rows.length - 1);
+  return (
+    <>
+      <DenseTable
+        rows={released.rows}
+        keyForRow={(row) => row.id}
+        columns={releasedColumns(narrow)}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(row) => model.onToggleRow(row.id)}
+        expandedKey={model.openId}
+        renderDetail={(row) => (
+          <div className="pat-ab-detail-content">
+            <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+              <div className="pat-ab-detail-col">
+                <div className="dcol-tit">
+                  <Car size={14} aria-hidden="true" /> Veículo
+                </div>
+                <Field label="Placa">{row.plate ?? "—"}</Field>
+                <Field label="Lacre">{row.sealNumber ?? "—"}</Field>
+                <Field label="Veículo">{row.vehicleLabel}</Field>
+                <Field label="Autoridade solicitante">{row.originAuthority || "—"}</Field>
+              </div>
+              <div className="pat-ab-detail-col">
+                <div className="dcol-tit">
+                  <Gavel size={14} aria-hidden="true" /> Leilão
+                </div>
+                <Field label="Situação do processo">{row.statusLabel || "—"}</Field>
+                <Field label="Lote/leilão">{row.auctionEventName ?? "—"}</Field>
+              </div>
+              <div className="pat-ab-detail-col">
+                <div className="dcol-tit">
+                  <Warehouse size={14} aria-hidden="true" /> Custódia
+                </div>
+                <Field label="Entrada">{formatDateBr(row.enteredAt)}</Field>
+                <Field label="Dias no pátio">{formatCountDash(row.daysInYard)}</Field>
+                <Field label="Setor · UOP">{row.sectorUop ?? "—"}</Field>
+              </div>
+            </div>
+            <div className="pat-ab-detail-actions">
+              <Link to={`/patios/processos/${encodeURIComponent(row.id)}`} className="pat-btn pat-btn--primary">
+                Abrir dossiê
+              </Link>
+              <span className="acao-dica">As ações do processo ficam no dossiê.</span>
+            </div>
+          </div>
+        )}
+      />
+      <div style={{ padding: "0 16px 12px" }}>
+        <DenseListPagination
+        page={released.page}
+        pageSize={released.pageSize}
+        pageSizeOptions={[released.pageSize]}
+        total={released.total}
+        totalPages={totalPages}
+        pageStart={pageStart}
+        pageEnd={pageEnd}
+        onPageChange={released.onPage}
+        onPageSizeChange={() => undefined}
+        />
+      </div>
+    </>
+  );
+}
+
+export function ReleasedTab({ model }: { readonly model: LeiloesViewModel }) {
+  const { released } = model;
+  const ref = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < RELEASED_NARROW_PX);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  let body: ReactNode;
+  if (released.status === "forbidden") {
+    body = <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os veículos liberados por leilão. Peça acesso ao administrador da organização." />;
+  } else if (released.loading && released.rows.length === 0) {
+    body = <LeiloesSkeleton label="Carregando os veículos liberados por leilão…" />;
+  } else if (released.status === "error") {
+    body = (
+      <StatePanel
+        tone="error"
+        embedded
+        title="Não foi possível carregar os veículos liberados"
+        detail="Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização."
+        actions={<button type="button" className="pat-btn pat-btn--primary" onClick={() => released.onRetry()}>Tentar novamente</button>}
+      />
+    );
+  } else if (released.rows.length === 0) {
+    body = <StatePanel tone="empty" embedded title="Nenhum veículo liberado por leilão" detail="Os veículos de leilões já concluídos aparecem aqui, do mais recente ao mais antigo." />;
+  } else {
+    body = <ReleasedProcessTable model={model} narrow={narrow} />;
+  }
+  return (
+    <div data-aba="liberados" ref={ref}>
+      {released.stale ? <StaleDataBanner lastUpdatedAt={released.lastUpdatedAt} onRetry={() => released.onRetry()} /> : null}
+      {body}
+    </div>
+  );
+}
+
 // =============================== Estados §7 ===============================
 
 export function LeiloesStateBanner({ model }: { readonly model: LeiloesViewModel }) {
@@ -597,7 +738,7 @@ export function LeiloesStateBanner({ model }: { readonly model: LeiloesViewModel
   return null;
 }
 
-export function LeiloesSkeleton() {
+export function LeiloesSkeleton({ label = "Carregando os leilões…" }: { readonly label?: string }) {
   return (
     <div className="pat-table" aria-busy="true">
       <div className="pat-table__topbar">
@@ -611,7 +752,7 @@ export function LeiloesSkeleton() {
           <span className="pat-skel" style={{ width: 100, height: 18, borderRadius: 99 }} />
         </div>
       ))}
-      <span className="ps-sr" role="status">Carregando os leilões…</span>
+      <span className="ps-sr" role="status">{label}</span>
     </div>
   );
 }
@@ -621,6 +762,7 @@ export function LeiloesListBody({ model }: { readonly model: LeiloesViewModel })
   if (model.status === "forbidden") {
     return <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os leilões. Peça acesso ao administrador da organização." />;
   }
+  if (model.tab === "liberados") return <ReleasedTab model={model} />;
   if (model.loading && model.events.length === 0 && model.tab !== "veiculos") return <LeiloesSkeleton />;
   if (model.status === "error") {
     return (

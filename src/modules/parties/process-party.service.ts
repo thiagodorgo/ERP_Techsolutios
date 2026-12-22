@@ -228,7 +228,8 @@ function snapshotFromParty(party: Party, procuracaoReference?: string): PartyRol
 }
 
 // Retrato da pessoa no momento do vínculo — consumido também pela liberação (terceiro autorizado).
-export function buildPartySnapshot(party: Party, extras: { procuracaoReference?: string; authorization?: string } = {}): PartyRoleSnapshot {
+// B-LEG-M06-05a: `recordedAt` opcional = instante do ato fotografado (relógio do servidor, um por ato); ausente = agora.
+export function buildPartySnapshot(party: Party, extras: { procuracaoReference?: string; authorization?: string; recordedAt?: Date } = {}): PartyRoleSnapshot {
   return {
     displayName: party.displayName,
     tradeName: party.tradeName,
@@ -239,7 +240,7 @@ export function buildPartySnapshot(party: Party, extras: { procuracaoReference?:
     contacts: party.contacts.filter((c) => c.isCurrent).map((c) => ({ kind: c.kind, source: c.source, street: c.street, number: c.number, complement: c.complement, neighborhood: c.neighborhood, city: c.city, state: c.state, postalCode: c.postalCode, ibgeCode: c.ibgeCode, phone: c.phone, email: c.email })),
     procuracaoReference: extras.procuracaoReference,
     authorization: extras.authorization,
-    recordedAt: new Date().toISOString(),
+    recordedAt: (extras.recordedAt ?? new Date()).toISOString(),
   };
 }
 

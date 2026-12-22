@@ -750,6 +750,7 @@ test("Q1 · em preparação e quitado: o lote recusa 409 auction_debts_settled; 
   assert.equal(events.some((event) => (event.payload as { reason?: unknown }).reason === "settled_before_auction"), true, "motivo settled_before_auction na cadeia");
   const release = createMemoryReleaseService();
   await release.start(who(ctx) as never, ctx.processId, { recipient_name: "Dono" });
+  await release.setRecipient(who(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who(ctx) as never, ctx.processId, { authority_reference: "AUT-1" });
   await release.consume(who(ctx) as never, ctx.processId);
   assert.equal((await processOf(ctx)).status, "RELEASED");

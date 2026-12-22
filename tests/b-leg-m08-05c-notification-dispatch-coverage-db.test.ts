@@ -41,7 +41,7 @@ if (!connection) {
       listProcessRoles: async () => [{ id: roleId, role: "OWNER" }],
       loadLetterRecipient: async () => ({ partyId: randomUUID(), role: "OWNER", roleLabel: "Proprietário", contactId: correctContactId, maskedLabel: "Proprietário · P. S.", hasAddress: true, addressIsCurrent: true, name: "Pessoa sintética", address: { street: "Rua sintética", number: "10" }, documentType: null, documentNumber: null, phone: null }),
     };
-    const service = new NotificationDispatchService({} as never, notifications as never, recipients as never, { loadForProcess: async () => undefined }, { findLegalParty: async () => undefined });
+    const service = new NotificationDispatchService({} as never, notifications as never, recipients as never, { loadForProcess: async () => undefined }, { findLegalParty: async () => undefined }, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
     const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:notify"] };
     await assert.rejects(() => service.letter(actor, processId, notificationId, { recipient_role_id: roleId, recipient_contact_id: foreignContactId }, true), (error: unknown) => {
       assert.equal((error as { statusCode?: number }).statusCode, 422);

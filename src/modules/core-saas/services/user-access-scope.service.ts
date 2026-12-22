@@ -188,6 +188,20 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       await tx.$queryRaw`
         SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.userId}::uuid FOR NO KEY UPDATE /* recorte-patio-03r scope-replace */
       `;
+      // B-FECHA-CADASTROS-USUARIO — departamento (equipe administrativa) não é escopo de acesso. O tipo NÃO entra no
+      // WHERE: filtrada no SQL, a equipe que um PATCH em voo está mudando ainda apareceria como operacional e passaria
+      // sem trava; sem o filtro, o FOR SHARE espera o PATCH e devolve o tipo confirmado. Equipe de outra organização
+      // não aparece e segue o caminho do UUID inexistente. Antes do deleteMany: a recusa não apaga o escopo vigente.
+      const teamIds = input.scopes.flatMap((scope) => (scope.scopeType === "TEAM" && scope.resourceId ? [scope.resourceId] : []));
+      if (teamIds.length > 0) {
+        const teams = await tx.$queryRaw<Array<{ id: string; type: string }>>`
+          SELECT id, type FROM teams WHERE tenant_id = ${input.tenantId}::uuid AND id = ANY(${teamIds}::uuid[]) ORDER BY id FOR SHARE /* fecha-cadusu team-type */
+        `;
+        const administrativeTeamIds = teams.filter((team) => team.type === "administrative").map((team) => team.id);
+        if (administrativeTeamIds.length > 0) {
+          throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "team_scope_administrative", "TEAM scope requires an operational team.");
+        }
+      }
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {
         await tx.userAccessScope.createMany({

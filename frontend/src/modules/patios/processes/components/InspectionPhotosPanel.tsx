@@ -12,6 +12,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
+import {
+  describeBatch,
+  invalidateInSequence,
+  photosToInvalidate,
+  positionsStillSelected,
+  requiredLeftEmpty,
+  resolveUnknown,
+  selectablePositions,
+  type BatchSummary,
+} from "../inspection-photos.selection";
 import { formatDateTime } from "../processes.adapter";
 import {
   findOpenRepairPresentationId,
@@ -74,6 +84,15 @@ export function InspectionPhotosPanel({
   const [repairPresentationId, setRepairPresentationId] = useState<string | null>(null);
   const [repairPresentationError, setRepairPresentationError] = useState<string | null>(null);
   const [repairPresentationBusy, setRepairPresentationBusy] = useState(false);
+  // F2 (B-FECHA-VISTORIA-FOTOS): "Selecionar itens". As chaves levam a etapa (`ENTRY:FRONT`) para a marcação de uma aba não valer na outra.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [batchReason, setBatchReason] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // O resultado do lote guarda a ETAPA onde ele nasceu: conferir de novo em outra aba nunca marca posição ali.
+  const [batchOutcome, setBatchOutcome] = useState<{ readonly stage: InspectionPhotoStage; readonly summary: BatchSummary } | null>(null);
+  const batchResult = batchOutcome?.summary ?? null;
+  const [historyReload, setHistoryReload] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => writePreference(preferenceKey, { stage, filter }), [filter, preferenceKey, stage]);
@@ -81,9 +100,9 @@ export function InspectionPhotosPanel({
     let active = true;
     void listInspectionPhotoHistory(context, processId)
       .then((items) => { if (active) { setHistory(items); setHistoryError(null); } })
-      .catch((error: unknown) => { if (active) setHistoryError(error instanceof Error ? error.message : "Não foi possível carregar o histórico."); });
+      .catch(() => { if (active) setHistoryError("Não foi possível carregar o histórico das fotos. Confira a conexão e tente de novo."); });
     return () => { active = false; };
-  }, [context, processId, view?.photos.length]);
+  }, [context, processId, view?.photos.length, historyReload]);
 
   const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history) : null, [history, stage, view]);
   const requiredProgress = useMemo(() => view ? buildRequiredEntryProgress(view) : null, [view]);
@@ -180,6 +199,69 @@ export function InspectionPhotosPanel({
     }
     setPendingFile(file);
   };
+  // Seleção em lote: só conta posição que ainda tem foto válida (depois de recarregar, a marcação velha cai sozinha).
+  const selectingNow = selecting && canInvalidate;
+  const selectableCodes = new Set(selectablePositions(data.rows));
+  const selectedCodes = new Set(data.rows.filter((row) => selected.has(`${stage}:${row.position.code}`) && selectableCodes.has(row.position.code)).map((row) => row.position.code));
+  const batchPhotos = photosToInvalidate(data.rows, selectedCodes);
+  const requiredEmptied = requiredLeftEmpty(data.rows, selectedCodes, stage);
+  const setSelectionOfStage = (target: InspectionPhotoStage, codes: readonly string[]) => setSelected((previous) => {
+    const next = new Set([...previous].filter((key) => !key.startsWith(`${target}:`)));
+    for (const code of codes) next.add(`${target}:${code}`);
+    return next;
+  });
+  const setStageSelection = (codes: readonly string[]) => setSelectionOfStage(stage, codes);
+  const toggleSelected = (code: string) => {
+    const next = new Set(selectedCodes);
+    if (next.has(code)) next.delete(code); else next.add(code);
+    setStageSelection([...next]);
+  };
+  const toggleSelecting = () => {
+    setSelecting((current) => !current);
+    setConfirmOpen(false);
+    setBatchOutcome(null);
+  };
+  // Releitura do que o servidor tem hoje (histórico de invalidadas). Se ela também falhar, nada é afirmado.
+  const rereadBatch = async (summary: BatchSummary): Promise<BatchSummary> => {
+    try {
+      const reread = await listInspectionPhotoHistory(context, processId);
+      return resolveUnknown(summary, new Set(reread.filter((item) => item.status === "invalidated").map((item) => item.id)));
+    } catch {
+      return summary;
+    }
+  };
+  const doRecheck = async () => {
+    if (!batchOutcome || batchOutcome.summary.unknown.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const final = await rereadBatch(batchOutcome.summary);
+      setBatchOutcome({ stage: batchOutcome.stage, summary: final });
+      setSelectionOfStage(batchOutcome.stage, positionsStillSelected(final));
+      if (final.unknown.length === 0) onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doBatchInvalidate = async () => {
+    const reasonText = batchReason.trim();
+    if (!reasonText || batchPhotos.length === 0 || busy) return;
+    const items = batchPhotos;
+    setConfirmOpen(false);
+    setBusy(true);
+    setActionError(null);
+    setBatchOutcome(null);
+    try {
+      const summary = await invalidateInSequence(items, (photoId) => invalidateInspectionPhoto(context, processId, photoId, reasonText));
+      const final = summary.unknown.length > 0 ? await rereadBatch(summary) : summary;
+      setBatchOutcome({ stage, summary: final });
+      setSelectionOfStage(stage, positionsStillSelected(final));
+      if (final.failed.length === 0 && final.unknown.length === 0) setBatchReason("");
+      // Com resultado desconhecido ou parcial a vistoria também é relida: a lista na tela tem de bater com o servidor.
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
   const doInvalidate = async (photoId: string) => {
     if (!reason.trim()) return;
     setBusy(true);
@@ -222,6 +304,25 @@ export function InspectionPhotosPanel({
         <Kpi label="Histórico invalidado" value={data.invalidated} active={filter === "invalidated"} onClick={() => setFilter("invalidated")} />
       </div>
 
+      {canInvalidate ? (
+        <PhotoSelectionBar
+          selecting={selectingNow}
+          busy={busy}
+          selectableCount={selectableCodes.size}
+          positionCount={selectedCodes.size}
+          photoCount={batchPhotos.length}
+          requiredEmptied={requiredEmptied}
+          reason={batchReason}
+          result={batchResult}
+          onToggle={toggleSelecting}
+          onSelectAll={() => setStageSelection(visibleRows.filter((row) => selectableCodes.has(row.position.code)).map((row) => row.position.code))}
+          onClear={() => setStageSelection([])}
+          onReasonChange={setBatchReason}
+          onSubmit={() => setConfirmOpen(true)}
+          onRecheck={() => void doRecheck()}
+        />
+      ) : null}
+
       {stage === "ENTRY" && requiredProgress ? <RequiredEntryProgress progress={requiredProgress} /> : null}
 
       {data.missingRequired > 0 ? (
@@ -236,7 +337,12 @@ export function InspectionPhotosPanel({
       {data.duplicates > 0 ? <Alert title="Possível imagem repetida" tone="danger">A mesma imagem aparece em posições diferentes. Confira os enquadramentos antes de concluir.</Alert> : null}
       <PhotoAbnormalHighlights items={highlights} />
       {actionError ? <Alert title="A ação não foi concluída" tone="danger">{actionError}</Alert> : null}
-      {historyError ? <Alert title="Histórico indisponível" tone="warning">{historyError}</Alert> : null}
+      {historyError ? (
+        <Alert title="Histórico indisponível" tone="warning">
+          {historyError}
+          <Button type="button" size="sm" variant="secondary" onClick={() => setHistoryReload((count) => count + 1)}>Tentar de novo</Button>
+        </Alert>
+      ) : null}
       {stage === "REPAIRS" && !repairPresentationId ? (
         <Alert title="Reparos sem obrigação aberta" tone="warning">
           {repairPresentationBusy
@@ -250,7 +356,18 @@ export function InspectionPhotosPanel({
           {visibleRows.length === 0 ? <EmptyState title="Nenhum item neste filtro" detail="Retire o filtro para consultar todas as posições desta etapa." /> : visibleRows.map((row) => {
             const open = expanded === row.position.code;
             return (
-              <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${row.required && row.photos.length === 0 ? " is-missing" : ""}`}>
+              <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${row.required && row.photos.length === 0 ? " is-missing" : ""}${selectingNow ? " inspection-photos__select-row" : ""}`}>
+                {selectingNow ? (
+                  <label className="inspection-photos__select-cell" title={selectableCodes.has(row.position.code) ? undefined : "Sem foto válida para invalidar"}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Selecionar ${row.position.label}`}
+                      checked={selectedCodes.has(row.position.code)}
+                      disabled={busy || !selectableCodes.has(row.position.code)}
+                      onChange={() => toggleSelected(row.position.code)}
+                    />
+                  </label>
+                ) : null}
                 <button type="button" className="inspection-photos__row-button" data-photo-position={row.position.code} aria-expanded={open} onClick={() => setExpanded(open ? null : row.position.code)}>
                   <span>{row.photos.length > 0 ? <CheckCircle2 size={17} aria-hidden /> : <AlertTriangle size={17} aria-hidden />}</span>
                   <strong title={row.position.label}>{row.position.label}</strong>
@@ -334,6 +451,22 @@ export function InspectionPhotosPanel({
           ))}</> : null}
         </aside>
       </div>
+
+      <Modal
+        title={`Invalidar ${batchPhotos.length} ${batchPhotos.length === 1 ? "foto" : "fotos"} de ${selectedCodes.size} ${selectedCodes.size === 1 ? "posição" : "posições"}?`}
+        open={confirmOpen && selectingNow}
+        onClose={() => setConfirmOpen(false)}
+      >
+        <div className="inspection-photos__confirm">
+          <p>As fotos não são apagadas: saem da contagem e da galeria e ficam no histórico com o seu nome, a data e o motivo.</p>
+          <p className="inspection-photos__confirm-reason"><strong>Motivo:</strong> {batchReason.trim()}</p>
+          {requiredEmptied.length > 0 ? <p className="inspection-photos__confirm-warning"><AlertTriangle size={14} aria-hidden /> {requiredEmptyText(requiredEmptied)}</p> : null}
+          <div className="inspection-photos__confirm-actions">
+            <Button type="button" variant="secondary" onClick={() => setConfirmOpen(false)}>Cancelar</Button>
+            <Button type="button" variant="danger" disabled={busy} onClick={() => void doBatchInvalidate()}>Confirmar invalidação</Button>
+          </div>
+        </div>
+      </Modal>
 
       {galleryIndex !== null && data.gallery[galleryIndex] ? (
         <PhotoGallery photos={data.gallery} index={galleryIndex} context={context} onIndex={setGalleryIndex} onClose={() => setGalleryIndex(null)} />
@@ -427,6 +560,87 @@ export function PhotoInvalidationActions({
         <label className="ui-field"><span>Motivo da invalidação (até 500 caracteres)</span><input className="ui-input" maxLength={500} value={reason} onChange={(event) => onReasonChange(event.target.value)} /></label>
         <Button type="button" size="sm" variant="danger" disabled={!reason.trim() || busy} onClick={onSubmit}>Invalidar foto selecionada</Button>
       </div>
+    </div>
+  );
+}
+
+function requiredEmptyText(labels: readonly string[]): string {
+  return `${joinPt(labels)} ${labels.length === 1 ? "é obrigatória e ficará sem foto válida" : "são obrigatórias e ficarão sem foto válida"}: a custódia só ativa quando chegarem outras.`;
+}
+
+/**
+ * F2: a barra do "Selecionar itens". Fechada, é só o botão. Aberta, marca posições com foto válida, pede UM motivo e
+ * invalida em lote (a foto não é apagada). O resultado diz quantas foram e quais ficaram — falha parcial nunca parece sucesso.
+ */
+export function PhotoSelectionBar({
+  selecting,
+  busy,
+  selectableCount,
+  positionCount,
+  photoCount,
+  requiredEmptied,
+  reason,
+  result,
+  onToggle,
+  onSelectAll,
+  onClear,
+  onReasonChange,
+  onSubmit,
+  onRecheck,
+}: {
+  readonly selecting: boolean;
+  readonly busy: boolean;
+  readonly selectableCount: number;
+  readonly positionCount: number;
+  readonly photoCount: number;
+  readonly requiredEmptied: readonly string[];
+  readonly reason: string;
+  readonly result: BatchSummary | null;
+  readonly onToggle: () => void;
+  readonly onSelectAll: () => void;
+  readonly onClear: () => void;
+  readonly onReasonChange: (value: string) => void;
+  readonly onSubmit: () => void;
+  readonly onRecheck: () => void;
+}) {
+  const summary = result ? describeBatch(result) : null;
+  return (
+    <div className="inspection-photos__select">
+      <div className="inspection-photos__select-head">
+        <Button type="button" size="sm" variant="secondary" aria-pressed={selecting} disabled={busy || (!selecting && selectableCount === 0)} title={!selecting && selectableCount === 0 ? "Nenhuma posição desta etapa tem foto válida" : undefined} onClick={onToggle}>
+          {selecting ? "Sair da seleção" : "Selecionar itens"}
+        </Button>
+        {selecting ? (
+          <>
+            <Button type="button" size="sm" variant="ghost" disabled={busy || selectableCount === 0} onClick={onSelectAll}>Selecionar todas</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy || positionCount === 0} onClick={onClear}>Limpar</Button>
+            <strong className="inspection-photos__select-count" aria-live="polite">
+              {positionCount} {positionCount === 1 ? "posição" : "posições"} · {photoCount} {photoCount === 1 ? "foto selecionada" : "fotos selecionadas"}
+            </strong>
+          </>
+        ) : null}
+      </div>
+      {selecting ? (
+        <div className="inspection-photos__select-panel">
+          <Alert title="A foto não é apagada." tone="info">Invalidar tira a foto da contagem e da galeria; ela fica no histórico com o seu nome, a data e o motivo.</Alert>
+          {requiredEmptied.length > 0 ? <Alert title="Posição obrigatória sem foto" tone="warning">{requiredEmptyText(requiredEmptied)}</Alert> : null}
+          <div className="inspection-photos__select-actions">
+            <label className="ui-field">
+              <span>Motivo da invalidação (obrigatório, até 500 caracteres)</span>
+              <input className="ui-input" aria-label="Motivo da invalidação em lote" maxLength={500} value={reason} disabled={busy} onChange={(event) => onReasonChange(event.target.value)} />
+            </label>
+            <Button type="button" size="sm" variant="danger" disabled={!reason.trim() || photoCount === 0 || busy} onClick={onSubmit}>
+              {busy ? "Invalidando…" : "Invalidar selecionadas"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {summary ? (
+        <div role="status">
+          <Alert title={summary.title} tone={summary.tone}>{summary.detail}</Alert>
+          {result && result.unknown.length > 0 ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onRecheck}>Conferir de novo</Button> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

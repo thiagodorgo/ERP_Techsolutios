@@ -22,6 +22,7 @@ import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } 
 import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
+  assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
@@ -474,6 +475,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       });
 
       assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
+      assertRoleAssignmentWithinHierarchy({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto

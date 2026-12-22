@@ -478,7 +478,7 @@
 .ps-sb[data-estado="recolhida"] .ps-sb__topo { flex-direction: column; gap: 8px; padding: 14px 0 6px; }
 .ps-sb__marca {
   flex-shrink: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px;
-  background: var(--ps-sb-marca-fundo); border: 1px solid var(--ps-sb-marca-borda);
+  background: transparent; border: 0;
 }
 .ps-sb__marca img { display: block; width: 32px; height: 32px; object-fit: contain; }
 .ps-sb__nome { flex: 1; min-width: 0; line-height: 1.15; }

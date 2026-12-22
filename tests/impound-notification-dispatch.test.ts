@@ -95,7 +95,7 @@ function fixture() {
   };
   const parties = { findLegalParty: async () => undefined };
   return {
-    service: new NotificationDispatchService(rows, notifications, recipients, issuers, parties),
+    service: new NotificationDispatchService(rows, notifications, recipients, issuers, parties, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }),
     rows,
     loads: () => loads,
   };

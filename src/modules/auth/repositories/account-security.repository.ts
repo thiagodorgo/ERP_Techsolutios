@@ -5,14 +5,18 @@ import {
   LOGIN_LOCKOUT_MINUTES,
 } from "../anonymous-login.constants.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
-import { withTenantRls } from "../../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
 import type {
   AccountSecurityRepository,
+  RecoveryPair,
   SecurityUser,
   StoredMfaEnrollment,
 } from "../services/account-security.service.js";
+import { readActorPasswordFamily } from "../services/password-family.js";
+import { AuthSessionRepository } from "./auth-session.repository.js";
+import { LocalAuthCredentialRepository } from "./local-auth-credential.repository.js";
 
 type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePasswordRecoveryAndSetPassword"]>[0];
 
@@ -36,6 +40,17 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         include: { tenant: { select: { status: true } } },
       });
       return user ? toSecurityUser(user) : null;
+    });
+  }
+
+  readPasswordSetupState(tenantId: string, userId: string): Promise<"none" | "provisional" | "own"> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const credential = await tx.localAuthCredential.findFirst({
+        where: { tenant_id: tenantId, user_id: userId },
+        select: { must_change_password: true },
+      });
+      if (!credential) return "none";
+      return credential.must_change_password ? "provisional" : "own";
     });
   }
 
@@ -149,7 +164,21 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       `;
       const row = rows[0];
       if (!row) return null;
-      return setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.password.recovered");
+      const result = await setPasswordAndRevoke(tx, input, row.user_id, row.email, "auth.password.recovered");
+      // B-FECHA-M11-05R — a senha recuperada vale na FAMÍLIA inteira do par do token (um login e uma senha em
+      // todos os pátios), na MESMA transação: ou todos os pares mudam, ou nenhum. O convite não muda.
+      await writeRecoveredPasswordToFamily(tx, { tenantId: input.tenantId, userId: row.user_id }, { password_hash: input.passwordHash, password_algorithm: input.passwordAlgorithm });
+      return result;
+    });
+  }
+
+  // B-FECHA-M11-05R — a família de senha de um par, lida sob o GUC de organização DELE e o de identidade do par
+  // (o leitor da troca de senha). Usada só para mandar um link por família no "esqueci a senha".
+  familyPairsOf(tenantId: string, userId: string): Promise<readonly RecoveryPair[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const pair: RecoveryPair = { tenantId, userId };
+      const family = await readActorPasswordFamily(tx, pair);
+      return family.map((link) => ({ tenantId: link.tenant_id, userId: link.user_id }));
     });
   }
 
@@ -422,6 +451,39 @@ async function lockUserSecurityFlow(
   flow: string,
 ): Promise<void> {
   await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:${flow}`);
+}
+
+// B-FECHA-M11-05R — o laço de `writePasswordToFamily` (identity-link.service.ts), para a recuperação: o par do token
+// já foi gravado por `setPasswordAndRevoke`; os outros pares da família recebem o mesmo hash, sob o GUC de
+// organização de cada um, e perdem as sessões ativas. Par `religacao` e par de outra identidade não são família
+// (`passwordFamilyOf`). O canário de identidade (`IdentityRowsLeakError`) não é capturado. O GUC volta ao pátio do
+// token no fim, aconteça o que acontecer.
+async function writeRecoveredPasswordToFamily(
+  tx: Prisma.TransactionClient,
+  own: RecoveryPair,
+  newPassword: { readonly password_hash: string; readonly password_algorithm: string },
+): Promise<void> {
+  const written: RecoveryPair[] = [own];
+  let pending: RecoveryPair[];
+
+  try {
+    do {
+      const family = await readActorPasswordFamily(tx, own);
+      pending = family
+        .map((link) => ({ tenantId: link.tenant_id, userId: link.user_id }))
+        .filter((pair) => !written.some((done) => done.tenantId === pair.tenantId && done.userId === pair.userId));
+
+      for (const pair of pending) {
+        await setTenantRlsContext(tx, pair.tenantId);
+        await new LocalAuthCredentialRepository(tx).updatePassword(pair.userId, pair.tenantId, newPassword);
+        await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
+      }
+
+      written.push(...pending);
+    } while (pending.length > 0);
+  } finally {
+    await setTenantRlsContext(tx, own.tenantId);
+  }
 }
 
 async function setPasswordAndRevoke(

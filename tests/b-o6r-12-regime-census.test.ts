@@ -149,6 +149,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "B-LEG-M09-03a: listagem de prestadores confere existência dos perfis normativos informados no escopo",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/legacy-import/importers/m01-projection.import.ts",
+    regra: "R2",
+    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
+    motivo: "B-LEG-M14-14: o projetor M01 lê o perfil da própria organização (tenant_id + id) para copiar o retrato regime_* no create do processo, como createProcess",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.

@@ -53,7 +53,7 @@ test("CI: todo arquivo selecionado precisa aparecer entre os executados", () => 
   assert.deepEqual(missingExecutedFiles(["tests/a.test.ts"], [{ file: "tests/a.test.ts" }]), []);
 });
 
-test("CI: selecionado precisa ser executado e cada processo inválido derruba a execução", async () => {
+test("CI: selecionado precisa ser executado e cada processo inválido derruba a execução", async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "census-postgres-runner-"));
   const fixtures = {
     green: 'import test from "node:test"; test("green", () => {});',
@@ -70,13 +70,28 @@ test("CI: selecionado precisa ser executado e cada processo inválido derruba a 
       return [name, file];
     }),
   );
+  // O limite de tempo do runner anda só quando o teste manda: com o relógio de verdade, a partida do `node --test`
+  // numa máquina disputada passava de 10 s e o runner matava o arquivo verde. Pelo mesmo motivo, um "vermelho" por
+  // tempo esgotado contava como se a guarda tivesse mordido; agora cada caso diz por que foi recusado.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const green = await runPostgresFile(paths.green!, { timeoutMs: 10_000 });
   assert.equal(green.ok, true, green.output);
+  const expected = {
+    red: { fail: 1, skipped: 0, todo: 0, silent: 0 },
+    skip: { fail: 0, skipped: 1, todo: 0, silent: 0 },
+    todo: { fail: 0, skipped: 0, todo: 1, silent: 0 },
+    silent: { fail: 0, skipped: 0, todo: 0, silent: 1 },
+  } as const;
   for (const name of ["red", "skip", "todo", "silent"] as const) {
     const result = await runPostgresFile(paths[name]!, { timeoutMs: 10_000 });
     assert.equal(result.ok, false, `${name} não pode retornar verde`);
+    assert.equal(result.timedOut, false, `${name}: recusado pela guarda, não pelo tempo`);
+    const { fail, skipped, todo } = result.summary!;
+    assert.deepEqual({ fail, skipped, todo, silent: result.silent!.length }, expected[name], `${name}: ${result.output}`);
   }
-  const timedOut = await runPostgresFile(paths.timeout!, { timeoutMs: 100 });
+  const pending = runPostgresFile(paths.timeout!, { timeoutMs: 100 });
+  t.mock.timers.tick(100);
+  const timedOut = await pending;
   assert.equal(timedOut.ok, false, "timeout não pode retornar verde");
   assert.equal(timedOut.timedOut, true);
 });

@@ -1,3 +1,4 @@
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import { PROFILE_SCOPES, type ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 
@@ -42,6 +43,9 @@ export type PriceTable = {
 
 export type ListPriceTableInput = {
   readonly tenantId: string;
+  // B-SEG-RECORTE-PATIO (F02) — alcance de leitura do ator, aplicado DENTRO da consulta. A rota sempre informa; só o
+  // uso interno (orçamento, cobrança) omite, porque resolve preço pela organização e não devolve a lista a ninguém.
+  readonly readable?: ReadableBranchResourceScope;
   readonly isActive?: boolean;
   readonly status?: PriceTableStatus;
   readonly search?: string;

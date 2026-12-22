@@ -258,7 +258,7 @@ if (!connectionString) {
         uopRows: [{ uop_id: 5, uop_nome: "UOP Sintetica", uop_delegacia: 7, uop_patio: 4, uop_apagado: "N" }],
       },
       reboqueRows: [{ rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" }],
-      veiculoAutorizadoRows: [{ va_id: 1, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
+      veiculoAutorizadoRows: [{ va_id: 1, va_empresa: 8, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
       motoristaRows: [{ mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "ABC1234" }],
       autoridadeRows: [{ au_id: 8, au_empresa: 8, au_descricao: "Agente Sintetico", au_registro: "12345", au_cart_funcional: "CF-1", au_orgao: 0, au_delegacia: 7, au_uop: 5, au_setor: 6, au_cidade: 1, au_uf: "SP", au_apagado: "N", au_liberado: "S", au_lanca_foto: "N", au_trv: null }],
       atendimentoRows: [{ at_id: 1, at_empresa: 8, at_data: "2026-01-15", at_hora: "10:30", at_aberto: "S", at_em_atendimento: "S", at_chegou: "N", at_status: "Em Aberto", at_tipo_ocorrencia: "Acidente", at_endereco: "Rua Sintetica, 100", at_autoridade: 8, at_motorista: 1, at_km_ate_entrega: 12, at_autoridade_latitude: "-23.5", at_autoridade_longitude: "-46.6", at_cidade: 1, at_motorista_latitude: "-23.6", at_motorista_longitude: "-46.7", at_motorista_latitude_atual: null, at_motorista_longitude_atual: null, at_km_ate_chegada: 3, at_setor: 6, at_delegacia: 7, at_uop: 5, at_veic_tipo: 1, at_usuario_visualizou: null, at_km_ate_chegada_atual: null, at_tempo_ate_chegada_atual: null, at_data_chegada: null, at_hora_chegada: null, at_data_entrega: null, at_hora_entrega: null, at_tipo_guincho: null, at_hora_visualizacao: null, at_veic_placa: null, at_veic_marca: null, at_veic_modelo: null, at_veic_obs: null, at_patio: null, at_quant_veic: null }],
@@ -411,6 +411,8 @@ async function dropLaterLetterCadastrosTables(db: ReturnType<typeof createPrisma
 
 async function removeM09Objects(db: ReturnType<typeof createPrismaClient>): Promise<void> {
   await db.$executeRawUnsafe('DROP TABLE "tow_drivers"');
+  // B-LEG-M01-06a é posterior ao M09-01 e sua FK para provider_vehicles não pertence ao drill histórico.
+  await db.$executeRawUnsafe('ALTER TABLE "impound_releases" DROP CONSTRAINT "impound_releases_tenant_id_carrier_vehicle_id_fkey"');
   await db.$executeRawUnsafe('DROP TABLE "provider_vehicles"');
   // B-LEG-M09-04a é posterior ao M09-01 e sua FK para authority_units não pertence ao drill histórico.
   await db.$executeRawUnsafe('ALTER TABLE "authority_removal_requests" DROP CONSTRAINT "authority_removal_requests_tenant_id_authority_unit_id_fkey"');
