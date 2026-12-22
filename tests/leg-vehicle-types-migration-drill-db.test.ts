@@ -8,6 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
+
+import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -157,28 +159,15 @@ if (!connectionString) {
     }
   });
 
+  // P-DRILL-CONTAGEM-GLOBAL: a idempotência é medida só nas linhas desta migração, numa transação REPEATABLE READ que
+  // termina em ROLLBACK (a contagem das concessões a papéis globais andava com os papéis que outros testes criam).
   test(`${GRANT_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
-    const db = await getPrisma();
-    const before = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*)::int FROM permissions WHERE key = ANY($1::text[])) AS p,
-              (SELECT count(*)::int FROM role_permissions rp
-                 JOIN roles r ON r.id = rp.role_id
-                 JOIN permissions p ON p.id = rp.permission_id
-                WHERE r.tenant_id IS NULL AND p.key = ANY($1::text[])) AS rp`,
-      [...KEYS],
-    )) as Array<{ p: number; rp: number }>;
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
-    await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
-    const afterRows = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*)::int FROM permissions WHERE key = ANY($1::text[])) AS p,
-              (SELECT count(*)::int FROM role_permissions rp
-                 JOIN roles r ON r.id = rp.role_id
-                 JOIN permissions p ON p.id = rp.permission_id
-                WHERE r.tenant_id IS NULL AND p.key = ANY($1::text[])) AS rp`,
-      [...KEYS],
-    )) as Array<{ p: number; rp: number }>;
-    assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
+    const report = await reapplyOwnRows(await getPrisma(), { permissionKeys: KEYS, statements, roleKeys: READ_ROLES });
+    assert.equal(report.before.filter((row) => row.kind === "permission").length, KEYS.length, "as permissões existem antes de reaplicar");
+    assert.deepEqual(report.lost, [], "reaplicar o corpo não apaga nem reescreve linha dela");
+    assert.deepEqual(report.unexpected, [], "reaplicar o corpo não cria linha que ela não deva criar");
   });
 
   test(`${YARD_CLASS_MIGRATION}: converte HEAVY→TRUCK em áreas/vagas e preserva ANY`, async () => {

@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
+
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M02-09 — drill da migração aditiva da tela "Conferência de vistorias", contra o banco aplicado:
 //   20261204150000_grant_inspection_review_screen → screen:patios.inspectionReview provisionada no banco.
@@ -80,17 +82,56 @@ if (!connectionString) {
     assert.deepEqual(roles, [...SCREEN_ROLES].slice().sort(), "distribuição de screen:patios.inspectionReview");
   });
 
+  // P-DRILL-CONTAGEM-GLOBAL: a idempotência é medida SÓ nas linhas desta migração (a permissão e as concessões dela),
+  // numa transação REPEATABLE READ que termina em ROLLBACK. A contagem do banco inteiro andava com os papéis que
+  // outros testes criam em paralelo (rp 2788 contra 2786) e derrubou PRs sem que a migração fizesse nada errado.
+  const roleKeys = ["platform_admin", ...SCREEN_ROLES];
+  const reapply = async (statements: readonly string[]) => reapplyOwnRows(await getPrisma(), { permissionKeys: [SCREEN_KEY], statements, roleKeys });
+
   test(`${SCREEN_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
-    const db = await getPrisma();
-    const before = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
-    )) as Array<{ p: number; rp: number }>;
     const statements = screenGrantBodyStatements();
     assert.ok(statements.length >= 2, `corpo da migração lido: ${statements.length} sentença(s)`);
-    await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
-    const afterRows = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
-    )) as Array<{ p: number; rp: number }>;
-    assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
+    const report = await reapply(statements);
+    assert.ok(report.before.some((row) => row.kind === "permission"), "a permissão da tela existe antes de reaplicar");
+    assert.ok(report.before.filter((row) => row.kind === "grant").length >= SCREEN_ROLES.length, "as concessões da tela existem antes de reaplicar");
+    assert.deepEqual(report.lost, [], "reaplicar o corpo não apaga nem reescreve linha dela");
+    assert.deepEqual(report.unexpected, [], "reaplicar o corpo não cria linha que ela não deva criar");
+  });
+
+  // Mutações: o medidor novo tem de acusar uma migração que apaga, reescreve, concede fora da lista ou duplica a chave.
+  const permissionId = `(SELECT id FROM permissions WHERE key = '${SCREEN_KEY}')`;
+
+  test(`${SCREEN_MIGRATION}: mutação — migração que APAGA uma concessão dela deixa o medidor vermelho`, async () => {
+    const report = await reapply([
+      ...screenGrantBodyStatements(),
+      `DELETE FROM role_permissions WHERE permission_id = ${permissionId} AND role_id = (SELECT id FROM roles WHERE tenant_id IS NULL AND key = 'super_admin')`,
+    ]);
+    assert.equal(report.lost.length, 1);
+  });
+
+  test(`${SCREEN_MIGRATION}: mutação — migração que REESCREVE as concessões (apaga e recria) deixa o medidor vermelho`, async () => {
+    const report = await reapply([
+      ...screenGrantBodyStatements(),
+      `WITH gone AS (DELETE FROM role_permissions WHERE permission_id = ${permissionId} RETURNING role_id)
+       INSERT INTO role_permissions (role_id, permission_id) SELECT role_id, ${permissionId} FROM gone`,
+    ]);
+    assert.ok(report.lost.length >= SCREEN_ROLES.length, `perdidas: ${report.lost.length}`);
+    assert.ok(report.unexpected.length >= SCREEN_ROLES.length, `inesperadas: ${report.unexpected.length}`);
+  });
+
+  test(`${SCREEN_MIGRATION}: mutação — migração que CONCEDE a papel fora da lista dela deixa o medidor vermelho`, async () => {
+    const report = await reapply([
+      ...screenGrantBodyStatements(),
+      `WITH r AS (INSERT INTO roles (key, name, scope) VALUES ('mut-fora-da-lista', 'mut', 'tenant') RETURNING id)
+       INSERT INTO role_permissions (role_id, permission_id) SELECT r.id, ${permissionId} FROM r`,
+    ]);
+    assert.equal(report.unexpected.length, 1);
+  });
+
+  test(`${SCREEN_MIGRATION}: mutação — migração que DUPLICA a permissão (sem ON CONFLICT) falha`, async () => {
+    await assert.rejects(
+      reapply([`INSERT INTO permissions (key, description) VALUES ('${SCREEN_KEY}', 'duplicada')`]),
+      /permissions_key_key|duplicate key|Unique constraint|unique/i,
+    );
   });
 }
