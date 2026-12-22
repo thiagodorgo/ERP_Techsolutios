@@ -25,6 +25,9 @@ if (!connectionString) {
   // publicava 1 teste e, quando caía, o painel não isolava qual caso tinha falhado. Cada caso tem agora
   // o seu `test()` de topo, com as asserções movidas 1:1 e seed próprio pela fixture abaixo (suffix
   // próprio, nenhum estado compartilhado). T-030-db e T-031-db são os casos novos do bloco.
+  // B-SEG-RECORTE-PATIO F10c — a escrita exige o leitor de alcance; estes casos supõem a organização inteira.
+  const ORGANIZATION_READER = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
   type UnitsFixture = {
     readonly admin: PrismaClient;
     readonly role: EphemeralRole | undefined;
@@ -278,7 +281,7 @@ if (!connectionString) {
 
       const units = new PrismaAuthorityUnitRepository(role.client);
       const actorA: AuthorityUnitActorContext = { tenantId: tenantA.id, userId: randomUUID() };
-      const service = new AuthorityUnitService(units);
+      const service = new AuthorityUnitService(units, ORGANIZATION_READER);
       const b1 = unitIds.b1!;
 
       // Caminho positivo: a escrita na PRÓPRIA organização passa e devolve a linha atualizada.
@@ -310,7 +313,7 @@ if (!connectionString) {
 
       const units = new PrismaAuthorityUnitRepository(admin);
       const actorA: AuthorityUnitActorContext = { tenantId: tenantA.id, userId: randomUUID() };
-      const service = new AuthorityUnitService(units);
+      const service = new AuthorityUnitService(units, ORGANIZATION_READER);
       const b1 = unitIds.b1!;
 
       const nomeOriginalDeB1 = (

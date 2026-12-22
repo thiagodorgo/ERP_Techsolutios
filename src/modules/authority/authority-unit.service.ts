@@ -1,7 +1,15 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
 import {
-  createPrismaAuthorityUnitRepository,
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import {
   getMemoryAuthorityUnitRepository,
+  PrismaAuthorityUnitRepository,
   type AuthorityUnitListFilter,
   type AuthorityUnitRepository,
   type CreateAuthorityUnitInput,
@@ -21,10 +29,20 @@ type RawRecord = Record<string, unknown>;
 // NÃO aceita self nem descendente como pai (422, ciclo); desativação é LÓGICA (is_active=false — nunca
 // DELETE físico); `descendantUnitIds` (self+filhos, teto+dedup) é a resolução de escopo do portal
 // (P-M09-05=C) — raiz inexistente/sem unidade ⇒ VAZIO (fail-closed, nunca "todas as unidades").
+//
+// B-SEG-RECORTE-PATIO F10c — a unidade é cadastro da ORGANIZAÇÃO: quem tem a permissão de leitura lê todas
+// (`default_yard_id` é só preferência e nunca vira filtro) e só o alcance de organização inteira cria, altera
+// ou desativa. O portão vem antes do parse e da busca, então a recusa é a mesma para id existente ou não. Sem
+// leitor de alcance a escrita falha fechada (503); a leitura e o `descendantUnitIds` do portal não o consultam.
 export class AuthorityUnitService {
-  constructor(private readonly repository: AuthorityUnitRepository) {}
+  constructor(
+    private readonly repository: AuthorityUnitRepository,
+    private readonly scopeReader?: UserAccessScopeReader,
+  ) {}
 
   async create(actor: AuthorityUnitActorContext, body: RawRecord): Promise<AuthorityUnit> {
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, {})) throw this.orgScopeForbidden(); // segrecorte:F10c:create predicate
     const parsed = parseCreateUnitBody(body);
     if (parsed.parentUnitId !== null) {
       const parent = await this.repository.findById(actor.tenantId, parsed.parentUnitId);
@@ -42,7 +60,7 @@ export class AuthorityUnitService {
   }
 
   async list(actor: AuthorityUnitActorContext, filter?: AuthorityUnitListFilter): Promise<readonly AuthorityUnit[]> {
-    return this.repository.list(actor.tenantId, filter);
+    return await this.repository.list(actor.tenantId, filter); // segrecorte:F10c:read predicate
   }
 
   async get(actor: AuthorityUnitActorContext, id: string): Promise<AuthorityUnit> {
@@ -52,6 +70,8 @@ export class AuthorityUnitService {
   }
 
   async update(actor: AuthorityUnitActorContext, id: string, body: RawRecord): Promise<AuthorityUnit> {
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, {})) throw this.orgScopeForbidden(); // segrecorte:F10c:update predicate
     const parsed = parseUpdateUnitBody(body);
     const current = await this.repository.findById(actor.tenantId, id);
     if (!current) throw this.notFound();
@@ -83,6 +103,8 @@ export class AuthorityUnitService {
   // Desativação LÓGICA (A-4): a linha permanece com is_active=false — nunca DELETE físico (FK RESTRICT de
   // credenciais/WorkOrders + histórico não se apaga).
   async deactivate(actor: AuthorityUnitActorContext, id: string): Promise<AuthorityUnit> {
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, {})) throw this.orgScopeForbidden(); // segrecorte:F10c:deactivate predicate
     const current = await this.repository.findById(actor.tenantId, id);
     if (!current) throw this.notFound();
     const updated = await this.repository.update(actor.tenantId, id, { isActive: false, updatedBy: actor.userId });
@@ -96,6 +118,17 @@ export class AuthorityUnitService {
     return this.repository.descendantUnitIds(tenantId, rootId);
   }
 
+  private async resolveScope(actor: AuthorityUnitActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.scopeReader) {
+      throw new AuthorityUnitError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    return resolveActorAccessScope(this.scopeReader, actor);
+  }
+
+  private orgScopeForbidden(): AuthorityUnitError {
+    return new AuthorityUnitError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may change authority units.");
+  }
+
   private notFound(reason = "not_found", message = "Authority unit was not found."): AuthorityUnitError {
     return new AuthorityUnitError(404, "AUTHORITY_UNIT_NOT_FOUND", reason, message);
   }
@@ -105,14 +138,22 @@ export class AuthorityUnitService {
 let defaultServicePromise: Promise<AuthorityUnitService> | undefined;
 
 export function createMemoryAuthorityUnitService(): AuthorityUnitService {
-  return new AuthorityUnitService(getMemoryAuthorityUnitRepository());
+  // Em memória não há concessão persistida: o leitor devolve ORGANIZATION de forma EXPLÍCITA (nunca por ausência).
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  return new AuthorityUnitService(getMemoryAuthorityUnitRepository(), scopeReader);
+}
+
+export async function buildPrismaAuthorityUnitService(client: PrismaClient): Promise<AuthorityUnitService> {
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10c wire
+  return new AuthorityUnitService(new PrismaAuthorityUnitRepository(client), scopeReader);
 }
 
 export async function createDefaultAuthorityUnitService(): Promise<AuthorityUnitService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryAuthorityUnitService();
   }
-  defaultServicePromise ??= (async () => new AuthorityUnitService(await createPrismaAuthorityUnitRepository()))();
+  defaultServicePromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaAuthorityUnitService(prisma));
   return defaultServicePromise;
 }
 
