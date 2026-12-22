@@ -407,6 +407,7 @@ if (!connectionString) {
     await addCharge(w, processId, "150.00");
     await release.start(releaseActor(w), processId, { recipient_name: "Quem Retira" });
     await release.approve(releaseActor(w), processId, { authority_reference: "AUT" });
+    await release.setRecipient(releaseActor(w), processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     const act = await pay(w, processId, "150.00");
     await exec(
       `INSERT INTO release_requirement_checks (tenant_id, release_id, code, label, required, satisfied, note, checked_by, checked_at, updated_at)
@@ -503,26 +504,35 @@ if (!connectionString) {
     const [pair] = await rows(`SELECT count(*)::int AS n FROM financial_entries WHERE reversal_of IN ($1::uuid, $2::uuid)`, aa.entryId, ab.entryId);
     assert.equal(pair!.n, 1, "o perdedor não deixou contra-lançamento");
 
-    // Estorno × saída ao mesmo tempo: ou o veículo sai quitado, ou fica com o débito aberto. Nunca os dois.
-    const r = await readyToLeave(w);
-    const gate = await holdProcess(w, r.processId);
-    const leaving = captureSettled(release.consume(releaseActor(w), r.processId));
-    const undoing = undo(w.org, r.processId, r.act.id);
+    // Estorno × saída, nas duas ordens de chegada: ou o veículo sai quitado, ou fica com o débito aberto. Nunca os dois.
+    const end = async (processId: string) =>
+      (await rows(
+        `SELECT p.status, (SELECT count(*)::int FROM process_charges c WHERE c.process_id = p.id AND c.settled_at IS NULL) AS open FROM impound_processes p WHERE p.id = $1::uuid`,
+        processId,
+      ))[0]!;
+
+    const a = await readyToLeave(w);
+    const gateA = await holdProcess(w, a.processId);
+    const leavingA = captureSettled(release.consume(releaseActor(w), a.processId));
+    await untilBlocked(1, "saída parada primeiro");
+    const undoingA = undo(w.org, a.processId, a.act.id);
+    await untilBlocked(2, "saída × estorno");
+    await gateA.release();
+    const leftA = await leavingA;
+    assert.equal(leftA.status, "fulfilled", `quitado, o veículo sai: ${String((leftA as { reason?: unknown }).reason)}`);
+    assert.equal(said(await undoingA), "409 reversal_not_allowed");
+    assert.deepEqual(await end(a.processId), { status: "RELEASED", open: 0 });
+
+    const b = await readyToLeave(w);
+    const gateB = await holdProcess(w, b.processId);
+    const undoingB = undo(w.org, b.processId, b.act.id);
+    await untilBlocked(1, "estorno parado primeiro");
+    const leavingB = captureSettled(release.consume(releaseActor(w), b.processId));
     await untilBlocked(2, "estorno × saída");
-    await gate.release();
-    const [left, undone] = [await leaving, await undoing];
-    const [end] = await rows(
-      `SELECT p.status, (SELECT count(*)::int FROM process_charges c WHERE c.process_id = p.id AND c.settled_at IS NULL) AS open FROM impound_processes p WHERE p.id = $1::uuid`,
-      r.processId,
-    );
-    if (left.status === "fulfilled") {
-      assert.equal(said(undone), "409 reversal_not_allowed");
-      assert.deepEqual(end, { status: "RELEASED", open: 0 });
-    } else {
-      assert.match(String((expectRejected(left, "a saída") as any).reason), /^release_|concurrent_custody_append/);
-      assert.equal(undone.status, 201);
-      assert.deepEqual(end, { status: "RELEASE_IN_PROGRESS", open: 1 });
-    }
+    await gateB.release();
+    assert.equal((await undoingB).status, 201);
+    assert.match(String((expectRejected(await leavingB, "a saída") as any).reason), /^release_(debts_unsettled|requirement_unmet)$/);
+    assert.deepEqual(await end(b.processId), { status: "RELEASE_IN_PROGRESS", open: 1 });
   });
 
   async function closeMonth(w: World, period: string): Promise<void> {
