@@ -180,7 +180,7 @@ if (!url) {
 
   test("saidas db: divergente registrado enquanto a saida espera a trava", async () => {
     // Reciclagem direta: a conta foi feita com "nada cobrado" (6 diárias no livro) e é idêntica depois de virar divergente;
-    // só o estado relido sob a trava pode recusar. É o mesmo leitor da venda, do encerramento e da liquidação do leilão.
+    // só o estado relido sob a trava pode recusar. É o mesmo leitor do encerramento e da liquidação do leilão.
     const recycle = (seeded: Seeded, occurredAt: Date) => new RlsPrismaAuctionRepository(role.client).reclassifyUnrecoverableAtomic({
       tenantId, processId: seeded.id, expectedFrom: "ACTIVE_CUSTODY", actorId: userId, occurredAt,
       chargeBasis: { expectedDailyCount: 6, enteredAt: seeded.enteredAt, frozenAt: occurredAt },
