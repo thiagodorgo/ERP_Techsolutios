@@ -107,6 +107,21 @@ export class PrismaTeamRepository implements TeamRepository {
 
   async update(input: UpdateTeamInput): Promise<Team | undefined> {
     try {
+      // B-FECHA-CADASTROS-USUARIO — equipe que é escopo de acesso não vira departamento. A trava vem ANTES e numa
+      // sentença separada da contagem: assim a contagem enxerga o escopo que acabou de confirmar, e a gravação de
+      // escopo concorrente (FOR SHARE em user-access-scope.service.ts) espera e relê o tipo novo.
+      if (input.type === "administrative") {
+        await this.client.$queryRaw`
+          SELECT id FROM teams WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.teamId}::uuid FOR UPDATE /* fecha-cadusu team-type-lock */
+        `;
+        const scopes = await this.client.userAccessScope.count({
+          where: { tenant_id: input.tenantId, team_id: input.teamId, scope_type: "TEAM" },
+        });
+        if (scopes > 0) {
+          throw new TeamError(409, "TEAM_CONFLICT", "team_in_access_scope", "Team is used as an access scope.");
+        }
+      }
+
       const updated = await this.client.team.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.teamId },
         data: compactRecord({
