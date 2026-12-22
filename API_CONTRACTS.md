@@ -1038,6 +1038,27 @@ Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `d
 
 **Desconto do dano — proposta × lançado (`D-DONO-1812-DANO-MOTORISTA-E-APROVACAO`).** O DTO do dano expõe `discountStatus` (`legacy`/`no_driver`/`pending`/`approved`/`rejected`), `discountProposedAmount`, `discountProposedInstallments`, `discountProposedFirstDueDate`, `discountDecidedBy`, `discountDecidedAt` e `discountDecisionReason`. `discountProposed*` é a PROPOSTA de quem registrou e não muda na aprovação; o valor, as parcelas e o 1º desconto DECIDIDOS (com ou sem ajuste) vivem só no extrato e saem em `statementDebit.totalAmount`, `statementDebit.installmentTotal` e `statementDebit.firstDueDate`. Nunca saem `discountDecisionActionId`, `tenant_id` nem `tenantId`. Replay da MESMA decisão pelo mesmo `client_action_id` devolve o estado atual (idempotente), sem efeito novo.
 
+### 3.9-bis Reboques — validade da autorização, renovação e retirada (B-FECHA-TRANSPORTE · F3a)
+
+Fonte: `src/modules/provider-vehicles/`. Sem rota nova: as 4 rotas de hoje (`GET`/`POST /provider-vehicles`, `GET`/`PATCH /provider-vehicles/:vehicleId`, permissões `provider_vehicles:read`/`create`/`update`) ganham campos, filtro e regras.
+
+**A validade é um DIA**, no fuso de negócio (São Paulo), e o último dia vale inteiro. **Sem data = não autorizado** (`NONE`): a situação `NONE` não é "sem vencimento" e não retira veículo.
+
+| Método | Caminho | Permissão | Contrato |
+|---|---|---|---|
+| GET | `/provider-vehicles?authorization=valid\|expiring\|expired\|none` | `provider_vehicles:read` | Filtro por situação, no servidor e paginado (`limit`/`offset`, `pagination.total` da situação filtrada). Outro valor → `400` `PROVIDER_VEHICLE_FILTER_INVALID` reason `invalid_authorization_filter`. Cada item traz `authorizedUntil` e `authorizationStatus`. |
+| GET | `/provider-vehicles/:vehicleId` | `provider_vehicles:read` | Traz `authorizedUntil` e `authorizationStatus`. |
+| POST | `/provider-vehicles` | `provider_vehicles:create` | `authorizedUntil` opcional: data (`2026-12-28`) ou data com hora, que vira o fim daquele dia de negócio (a hora enviada é ignorada). Sem data, nasce `NONE`. Data impossível → `400` `invalid_date`. |
+| PATCH | `/provider-vehicles/:vehicleId` | `provider_vehicles:update` | Ver abaixo. Reboque de outra organização → `404` `PROVIDER_VEHICLE_NOT_FOUND`. |
+
+- **`authorizedUntil` na resposta:** o fim do dia da validade com o fuso explícito (`2026-12-28T23:59:59.999-03:00`) ou `null`; os 10 primeiros caracteres são o dia. Devolver ao `PATCH` esses 10 caracteres, ou o texto inteiro, não muda o dia.
+- **`authorizationStatus`:** `NONE` sem data · `EXPIRED` se o dia da validade é anterior a hoje · `EXPIRING` de hoje até hoje + 2 · `VALID` no resto. Hoje = o dia de negócio (São Paulo) no relógio do servidor.
+- **`PATCH` e a validade.** `authorizedUntil` (ou `authorized_until`) **ausente** não mexe nela · `null` ou texto vazio **tira a autorização** (o reboque passa a `NONE`) · data válida grava o fim daquele dia · data impossível, número, objeto ou qualquer outro tipo → `400` `invalid_date` e a validade fica.
+- **Renovar por 7 dias:** `renewAuthorization: true` grava o fim do dia de negócio de hoje + 7. Recusas, nesta ordem: junto com `authorizedUntil` (mesmo `null`) → `400` `renewal_conflicting_fields` · valor que não é booleano → `400` `invalid_boolean` · reboque inativo → `422` `renewal_vehicle_inactive` · sem validade gravada → `422` `renewal_without_authorization` (a primeira autorização exige informar a data) · dia da validade atual depois do dia novo (a renovação encurtaria; comparado por dia, nunca por instante) → `422` `renewal_not_due`.
+- **Renovar sem atropelar:** a renovação só grava se a validade no banco ainda for a que ela leu (a comparação está no próprio `UPDATE`). Se outra pessoa mudou ou retirou a data nesse meio-tempo → `409` `PROVIDER_VEHICLE_CONFLICT` reason `renewal_stale`, mensagem em português, e nada é gravado. Renovar nunca encurta uma data maior.
+- **Auditoria:** a renovação grava `provider_vehicle.authorization_renewed`, com metadados só `{ plate, kind }`. Os demais `PATCH` seguem `provider_vehicle.updated` / `provider_vehicle.deactivated`.
+- **Subida:** esta fatia só vai para produção junto com o formulário novo da tela de Reboques (F5a), porque o formulário de hoje manda sempre todos os campos e, com a retirada pelo `null`, regravaria a data.
+
 ### 3.10 Estoque
 
 Fonte: `inventory/inventory.routes.ts` (+ `cycle-count.routes.ts`).
