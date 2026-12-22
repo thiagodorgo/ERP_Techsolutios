@@ -112,6 +112,12 @@ export function NovoProcessoModal({
   const [previewNonce, setPreviewNonce] = useState(0);
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  // O aviso cresce abaixo da dobra: a janela rola até ele e os botões ficarem à vista.
+  useEffect(() => {
+    if (notice) actionsRef.current?.scrollIntoView?.({ block: "end" });
+  }, [notice]);
 
   const set = <K extends keyof ProcessDraft>(field: K, value: ProcessDraft[K]) => setForm((current) => ({ ...current, [field]: value }));
 
@@ -642,19 +648,21 @@ export function NovoProcessoModal({
             children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
           }))}
         />
-        {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
-        {notice ? (
-          <div role="alert" style={{ marginTop: "var(--space-16)" }}>
-            <OpenNoticeAlert
-              notice={notice}
-              saving={saving}
-              onOpenProcess={onOpenProcess}
-              onSendAsNew={() => void sendAsNew()}
-              onConfirm={() => void send({ ...payload, confirmOpenProcess: true })}
-            />
-          </div>
-        ) : null}
-        <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
+        <div ref={actionsRef}>
+          {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
+          {notice ? (
+            <div role="alert" style={{ marginTop: "var(--space-16)" }}>
+              <OpenNoticeAlert
+                notice={notice}
+                saving={saving}
+                onOpenProcess={onOpenProcess}
+                onSendAsNew={() => void sendAsNew()}
+                onConfirm={() => void send({ ...payload, confirmOpenProcess: true })}
+              />
+            </div>
+          ) : null}
+          <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
+        </div>
       </form>
     </Modal>
   );
