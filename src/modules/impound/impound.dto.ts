@@ -2,6 +2,7 @@ import type { VerifyChainResult } from "./impound.hashchain.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import type {
+  CanonicalValue,
   CustodyEvent,
   CustodyEventType,
   ImpoundProcess,
@@ -428,9 +429,27 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
 }
 
 
+// B-GRV-VALOR-SEM-PERMISSAO — sem charging:read, o retrato do débito sai com a MESMA FORMA (as chaves que
+// existem no retrato persistem) e settledTotal nulo; com charging:read, o retrato é integral. Só mapeia
+// chaves existentes — nunca inventa chave nova.
+function redactDebtSnapshot(
+  snapshot: CanonicalValue | null | undefined,
+  chargingRead: boolean,
+): CanonicalValue | null {
+  if (snapshot === null || snapshot === undefined) return null;
+  if (chargingRead) return snapshot;
+  if (typeof snapshot !== "object" || Array.isArray(snapshot)) return null;
+  return Object.fromEntries(
+    Object.entries(snapshot).map(([key, value]) => [key, key === "settledTotal" ? null : value]),
+  );
+}
+
 // B-LEG-M01-01a ? detalhe autorizado do ato de saida para outro destino. Sem numero de ordem/placa/endereco
 // (esses vivem nos DTOs do processo, permissionados); destination_ref e opaca por contrato.
-export function toProcessExitDto(exit: ProcessExit) {
+// chargingRead = actor.permissions.includes("charging:read"): sem ela, os VALORES de dinheiro
+// (debtOpenAmount e settledTotal do retrato) saem nulos; a referência da ordem/vara/oficial e a FORMA
+// das chaves continuam iguais para todo mundo com release:process + impound:transition.
+export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
   return {
     id: exit.id,
     processId: exit.processId,
@@ -452,8 +471,8 @@ export function toProcessExitDto(exit: ProcessExit) {
           courtName: exit.courtName ?? null,
           officerName: exit.officerName ?? null,
           orderReference: exit.orderReference ?? null,
-          debtOpenAmount: exit.debtOpenAmount ?? null,
-          debtSnapshot: exit.debtSnapshot ?? null,
+          debtOpenAmount: chargingRead ? exit.debtOpenAmount ?? null : null,
+          debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }
       : {}),
     createdBy: exit.createdBy ?? null,

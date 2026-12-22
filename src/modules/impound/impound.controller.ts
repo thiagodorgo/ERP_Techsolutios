@@ -267,7 +267,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: toProcessExitDto(result.exit) };
+    return { status: 201, data: toProcessExitDto(result.exit, actor.permissions.includes("charging:read")) };
   }
 
   async holdProcess(request: Request) {
@@ -353,7 +353,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: { ...toProcessExitDto(result.exit), termDocumentId: result.termDocumentId ?? null } };
+    return { status: 201, data: { ...toProcessExitDto(result.exit, actor.permissions.includes("charging:read")), termDocumentId: result.termDocumentId ?? null } };
   }
 
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────

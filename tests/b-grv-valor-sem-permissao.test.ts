@@ -147,6 +147,55 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
         documentFixture(tenant.id, processId, "JUDICIAL_RELEASE_TERM", { courtCaseNumber: "0001", debtOpenAmount: "99.90" }),
       ];
 
+      // T-VAL-04 — forma honesta do registro JUDICIAL (impound.repository.ts performJudicialExit) e do
+      // debtSnapshot canonico (impound.exit.service.ts): mesmos campos, mesmas chaves, valores de fixture.
+      const debtSnapshotFixture = {
+        debtsSettled: false,
+        reconciliationConsistent: true,
+        settledTotal: "1500.00",
+        persistedDailyCount: 2,
+        nDueNow: 2,
+        nAccrueAtFreeze: 0,
+        dailyShortfall: 0,
+        exigibleCount: 2,
+        enteredAt: "2026-12-18T10:00:00.000Z",
+        frozenAt: null,
+      };
+      const judicialTermDocumentId = randomUUID();
+      const judicialExitFixture = {
+        id: randomUUID(),
+        tenantId: tenant.id,
+        processId,
+        kind: "JUDICIAL",
+        destinationType: "AUTHORITY",
+        destinationRef: "FUNC-1",
+        destinationLabel: "Orgao publico",
+        exitAt: new Date("2026-12-19T14:00:00.000Z"),
+        recordedAt: new Date("2026-12-19T14:05:00.000Z"),
+        courtCaseNumber: "0001234-56.2026.8.26.0100",
+        courtName: "Vara da Fazenda Publica",
+        officerName: "Oficial de Justica",
+        orderReference: "ORD-2026-001",
+        debtOpenAmount: "1500.00",
+        debtSnapshot: debtSnapshotFixture,
+        createdBy: randomUUID(),
+        createdAt: new Date("2026-12-19T14:05:00.000Z"),
+      };
+      const otherDestinationExitFixture = {
+        id: randomUUID(),
+        tenantId: tenant.id,
+        processId,
+        kind: "OTHER_DESTINATION",
+        destinationType: "OTHER",
+        destinationRef: "DEST-EXTERNO-1",
+        destinationLabel: "Outro destino",
+        exitAt: new Date("2026-12-19T15:00:00.000Z"),
+        recordedAt: new Date("2026-12-19T15:05:00.000Z"),
+        reason: "Transferencia autorizada",
+        createdBy: randomUUID(),
+        createdAt: new Date("2026-12-19T15:05:00.000Z"),
+      };
+
       const releaseService = {
         get: async () => view,
         getTerm: async () => term,
@@ -157,7 +206,11 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
         startForRepair: async () => ({ transitioned: true, view }),
         returnFromRepair: async () => view,
       };
-      const impoundService = { listEvents: async () => [chargeEvent, auctionSoldEvent, settlementEvent, auctionSettlementEvent, releaseEvent] };
+      const impoundService = {
+        listEvents: async () => [chargeEvent, auctionSoldEvent, settlementEvent, auctionSettlementEvent, releaseEvent],
+        exitByCourtOrder: async () => ({ exit: judicialExitFixture, termDocumentId: judicialTermDocumentId }),
+        exitToOtherDestination: async () => ({ exit: otherDestinationExitFixture }),
+      };
       const documentService = {
         listDocuments: async () => documents,
         getDocument: async () => documents[0],
@@ -184,11 +237,32 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
       await new Promise<void>((resolve) => server!.once("listening", resolve));
       const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-      const request = async (token: string, path: string, method = "GET", body?: unknown) => {
-        const screenPath = path.includes("/release") ? "/patios/liberacoes" : `/patios/processos/${processId}`;
+      const request = async (token: string, path: string, method = "GET", body?: unknown, screenOverride?: string) => {
+        const screenPath = screenOverride ?? (path.includes("/release") ? "/patios/liberacoes" : `/patios/processos/${processId}`);
         const response = await fetch(`${baseUrl}/api/v1${path}`, {
           method,
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": screenPath },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const text = await response.text();
+        return { status: response.status, body: text ? JSON.parse(text) as any : undefined, text };
+      };
+
+      // Ator por cabecalhos legados (authType legacy_headers, sem JWT): x-permissions INTERSECTA a
+      // expansao do papel (tenant-context.middleware resolveEffectivePermissions) — o cabecalho so
+      // remove, nunca acrescenta. Papel manager: expansao completa tem impound:transition,
+      // release:process e charging:read; a lista do cabecalho decide o que sobra. Mesmo padrao do
+      // teste impound-judicial-exit-db.test.ts (manager + as 3 permissoes da rota).
+      const requestLegacy = async (permissionsHeader: string, path: string, method = "GET", body?: unknown) => {
+        const response = await fetch(`${baseUrl}/api/v1${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            "x-tenant-id": tenant.id,
+            "x-user-id": randomUUID(),
+            "x-roles": "manager",
+            "x-permissions": permissionsHeader,
+          },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         const text = await response.text();
@@ -268,6 +342,45 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
           }
           assert.deepEqual(valuesForKey(visible.body, "settledTotal"), ["120.50"]);
         }
+      });
+      await t.test("T-VAL-04 · POST judicial-exit: debtOpenAmount e settledTotal nulos sem charging:read, forma igual", async () => {
+        // A porta de tela do rbac.middleware (403 screen_permission_required) so vale para papeis
+        // legacy_* e seleciona a tela cruzando as permissoes EXIGIDAS PELA ROTA (aqui:
+        // impound:transition e release:process) com as actionPermissions da tela
+        // /patios/ordens-judiciais (impound:read, impound:read_judicial_removals). A intersecao e
+        // vazia — logo TODO ator legacy_* leva 403 nesta rota, incluido o operador de patio
+        // (quirk pre-existente, fora do escopo deste bloco, registrado no diario e no PR). Atores
+        // NAO-legacy pulam a porta de tela: o par hidden/visible usa manager via cabecalhos legados,
+        // sem e com charging:read na intersecao. O operador de patio entra como controle na rota
+        // irma POST /exits (nao classificada, guarda so impound:transition — acessivel a ele).
+        const judicialPath = `/impound-processes/${processId}/judicial-exit`;
+        const hidden = await requestLegacy("impound:read,impound:transition,release:process", judicialPath, "POST", {});
+        const visible = await requestLegacy("impound:read,impound:transition,release:process,charging:read", judicialPath, "POST", {});
+        assert.equal(hidden.status, 201, hidden.text);
+        assert.equal(visible.status, 201, visible.text);
+        // dinheiro: null para quem nao tem charging:read; valor para quem tem (quem ve hoje continua vendo)
+        assert.equal(hidden.body.data.debtOpenAmount, null);
+        assert.equal(hidden.body.data.debtSnapshot.settledTotal, null);
+        assert.equal(visible.body.data.debtOpenAmount, "1500.00");
+        assert.equal(visible.body.data.debtSnapshot.settledTotal, "1500.00");
+        // forma igual: mesmas chaves no topo e dentro do retrato, para os dois atores
+        assert.deepEqual(Object.keys(hidden.body.data).sort(), Object.keys(visible.body.data).sort());
+        assert.deepEqual(Object.keys(hidden.body.data.debtSnapshot).sort(), Object.keys(visible.body.data.debtSnapshot).sort());
+        // o que nao e dinheiro continua visivel sem charging:read
+        assert.equal(hidden.body.data.kind, "JUDICIAL");
+        assert.equal(hidden.body.data.courtCaseNumber, "0001234-56.2026.8.26.0100");
+        assert.equal(hidden.body.data.debtSnapshot.debtsSettled, false);
+        assert.equal(hidden.body.data.debtSnapshot.exigibleCount, 2);
+        assert.equal(hidden.body.data.termDocumentId, judicialTermDocumentId);
+        assert.equal(visible.body.data.termDocumentId, judicialTermDocumentId);
+        // controle: operador de patio (JWT legacy_yard_operator) na rota irma POST /exits — nao
+        // classificada em tela nenhuma, guarda so impound:transition (que ele tem): 201 e nenhuma
+        // chave de dinheiro na resposta (a saida OTHER_DESTINATION nao carrega retrato de debito).
+        const sibling = await request(yardOnly.token, `/impound-processes/${processId}/exits`, "POST", {});
+        assert.equal(sibling.status, 201, sibling.text);
+        assert.deepEqual(valuesForKey(sibling.body, "debtOpenAmount"), []);
+        assert.deepEqual(valuesForKey(sibling.body, "settledTotal"), []);
+        assert.deepEqual(valuesForKey(sibling.body, "debtSnapshot"), []);
       });
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
