@@ -17,6 +17,7 @@ const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
+const { useRelease } = await import("../src/modules/patios/release/useRelease");
 const { deriveReleaseGate, isConsumeEnabled, releaseActionErrorMessage } = await import("../src/modules/patios/release/release.adapter");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -136,7 +137,8 @@ const PAID = statementWith("2026-12-22T11:00:00.000Z");
 
 const OPERATOR = ["impound:read", "impound:transition", "release:process", "release:approve", "parties:read_personal"];
 
-async function mount(permissions: readonly string[], options: { process?: Record<string, unknown>; statement?: unknown } = {}) {
+const STABLE_CONTEXT = {};
+async function mount(permissions: readonly string[], options: { process?: Record<string, unknown>; statement?: unknown; node?: (process: Record<string, unknown>) => React.ReactElement } = {}) {
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set(
     "erp-techsolutions.active-context",
@@ -145,11 +147,15 @@ async function mount(permissions: readonly string[], options: { process?: Record
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const statement = ("statement" in options ? options.statement : PAID) as never;
-  const panel = h(LiberacaoPanel, { process: { ...PROCESS, ...options.process } as never, statement, context: {}, onDone: () => undefined });
-  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, panel))))));
-  await settle();
+  const render = (node: React.ReactElement) => act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))))));
+  const go = async (process: Record<string, unknown> = {}) => {
+    await render(options.node?.(process) ?? h(LiberacaoPanel, { process: { ...PROCESS, ...process } as never, statement, context: STABLE_CONTEXT, onDone: () => undefined }));
+    await settle();
+  };
+  await go(options.process);
   return {
     container,
+    go,
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -393,4 +399,78 @@ test("T-15 operação não liberada na tela: o motivo aparece em português e na
   assert.match(text(section(fleet.container, "transporte")), DENIED);
   assert.doesNotMatch(text(section(fleet.container, "transporte")), /Reboque autorizado/);
   await fleet.unmount();
+});
+
+// ── Navegação de um processo para outro sem recarregar a página (volta do 2º revisor no #1098) ──────────────────
+const PID_B = "660e8400-e29b-41d4-a716-446655440000";
+const RELEASE_B = { ...RELEASE, id: "rel-2", processId: PID_B, recipientName: "Pessoa Bê", recipientPhone: "(81) 92222-2222", recipientStreet: "Rua Bê", carrierPlate: null, transportMode: null };
+/** Segura as leituras da liberação de cada processo até o teste mandar abrir. */
+function holdReleases(held: readonly string[]) {
+  const base = globalThis.fetch;
+  const open = new Map<string, () => void>();
+  const gates = new Map(held.map((id) => [id, new Promise<void>((resolve) => open.set(id, resolve))]));
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url.replace(/^.*\/api\/v1/, "")}`);
+    const id = /impound-processes\/([^/]+)\/release$/.exec(url)?.[1];
+    if (id) await gates.get(id);
+    if (id === PID_B) return json(200, { data: RELEASE_B, checks: [] });
+    if (url.includes(PID_B)) return url.endsWith("/parties") ? json(200, { data: PEOPLE }) : json(200, { data: [] });
+    return base(input, init);
+  }) as typeof fetch;
+  return { calls, open: async (id: string) => { open.get(id)!(); await settle(); } };
+}
+const inputValues = (root: MiniDomNode) => all(root, (el) => el.localName === "input").map((el) => String(propsOf(el).value ?? ""));
+
+test("T-13 de um processo para outro: nada da liberação anterior aparece nem se salva no novo", async () => {
+  serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" }, [vehicle("REB0A00", "2027-01-31")]);
+  const net = holdReleases([PID_B]);
+  const view = await mount(WITH_FLEET);
+  assert.ok(inputValues(view.container).includes("(81) 90000-0000"), "o processo A mostra o contato dele");
+  await view.go({ id: PID_B });
+  assert.equal(inputValues(view.container).some((value) => value === "(81) 90000-0000" || value === "Rua Exemplo"), false, "contato do processo A no processo B");
+  assert.doesNotMatch(text(view.container), /Pessoa Um|REB0A00/);
+  assert.equal(button(view.container, "Salvar quem retira"), undefined, "nada a salvar enquanto a liberação do B não chega");
+  assert.equal(net.calls.some((call) => call.includes(`${PID_B}/release/carrier-check`)), false, "placa do A consultada no B");
+  await net.open(PID_B);
+  assert.ok(inputValues(view.container).includes("(81) 92222-2222"));
+  await view.unmount();
+});
+
+test("T-13 de um processo para outro: rascunho e recusa do anterior não acompanham", async () => {
+  serve();
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (init?.method === "POST" ? refuse(422, "recipient_phone_invalid") : base(input, init))) as typeof fetch;
+  holdReleases([]);
+  const view = await mount(OPERATOR);
+  await type(byId(view.container, "release-contact-recipientPhone"), "123");
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  assert.match(text(view.container), /Telefone inválido/);
+  await view.go({ id: PID_B });
+  assert.doesNotMatch(text(view.container), /Telefone inválido/, "a recusa era do processo A");
+  assert.ok(inputValues(view.container).includes("(81) 92222-2222"));
+  assert.equal(inputValues(view.container).includes("123"), false);
+  await view.unmount();
+});
+
+test("T-13 leitura da liberação: a do processo anterior não vale para o novo, nem chegando atrasada", async () => {
+  serve();
+  const net = holdReleases([PID, PID_B]);
+  const seen: (string | null)[] = [];
+  function Probe({ id }: { readonly id: string }) {
+    const state = useRelease(id);
+    seen.push(state.release?.recipientPhone ?? null);
+    return h("output", null, `${state.release?.recipientPhone ?? "nada"}|${state.loaded}`);
+  }
+  const view = await mount(OPERATOR, { node: (process) => h(Probe, { id: String(process.id ?? PID) }) });
+  await view.go({ id: PID_B });
+  await net.open(PID_B);
+  assert.equal(text(view.container), "(81) 92222-2222|true");
+  await net.open(PID);
+  assert.equal(text(view.container), "(81) 92222-2222|true", "a resposta atrasada do A não substitui a do B");
+  seen.length = 0;
+  await view.go({ id: PID });
+  assert.equal(seen[0], null, "no primeiro desenho do outro processo não há dado do anterior");
+  await view.unmount();
 });

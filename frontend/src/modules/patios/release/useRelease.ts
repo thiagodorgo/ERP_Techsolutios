@@ -10,6 +10,8 @@ import { mergeReleaseCheck, SCREEN_OPERATION_DENIED_MESSAGE } from "./release.ad
 import { getRelease } from "./release.service";
 import type { ReleaseCheckDto, ReleaseDto } from "./release.types";
 
+const NO_CHECKS: ReleaseCheckDto[] = [];
+
 // Hook da liberação em curso. GET /impound-processes/:id/release (impound:read) + auto-refresh em segundo plano
 // (a diária acumula por job; o dossiê muda mesmo sem ação do operador). 404 release_not_found → null (EmptyState
 // honesto: "Nenhuma liberação em andamento"). D-007: mock → null.
@@ -20,13 +22,22 @@ export function useRelease(processId: string | undefined) {
 
   const canRead = can("impound:read");
 
+  // De qual organização e processo são os dados guardados. Ao navegar de um processo para outro sem recarregar, o que é
+  // do anterior (telefone e endereço inclusive) deixa de valer no mesmo desenho, sem esperar a resposta nova.
+  const identity = `${activeContext?.tenantId ?? ""}/${processId ?? ""}`;
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
+  const loadedRef = useRef<string | null>(null);
+  loadedRef.current = loadedIdentity;
+  const current = loadedIdentity === identity;
+
   const [release, setRelease] = useState<ReleaseDto | null>(null);
   const [checks, setChecks] = useState<ReleaseCheckDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const [deniedDetail, setDeniedDetail] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
   // Só a leitura mais nova vale: uma resposta antiga (auto-refresh, recarga anterior) que chega depois não pinta de
   // novo o estado de ANTES de uma gravação.
   const gate = useRef(createLatestRequestGate()).current;
@@ -45,17 +56,23 @@ export function useRelease(processId: string | undefined) {
   const reload = useCallback(
     async (background = false) => {
       if (!processId || !activeContext || !canRead) return;
+      // Recarga pedida por uma ação do processo anterior: não lê nem descarta a leitura do atual.
+      if (identity !== identityRef.current) return;
       const ticket = gate.begin();
       if (!background) setLoading(true);
       setError(null);
       try {
         const view = await getRelease(context, processId);
-        if (!gate.isLatest(ticket)) return;
+        if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
         setRelease(view?.data ?? null);
         setChecks(view?.checks ?? []);
         setDenied(false);
       } catch (err) {
-        if (!gate.isLatest(ticket)) return;
+        if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
+        if (loadedRef.current !== identity) {
+          setRelease(null);
+          setChecks([]);
+        }
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
           setDenied(true);
           setDeniedDetail(err.reason === "screen_permission_required" ? SCREEN_OPERATION_DENIED_MESSAGE : null);
@@ -63,11 +80,13 @@ export function useRelease(processId: string | undefined) {
           setError("Não foi possível carregar a liberação deste processo.");
         }
       } finally {
-        setLoading(false);
-        setLoaded(true);
+        if (gate.isLatest(ticket) && identity === identityRef.current) {
+          setLoading(false);
+          setLoadedIdentity(identity);
+        }
       }
     },
-    [processId, activeContext, canRead, context, gate],
+    [processId, activeContext, canRead, context, gate, identity],
   );
 
   // Aplica o requisito como o SERVIDOR o gravou (resposta do POST) e descarta as leituras que já estavam em voo.
@@ -85,5 +104,15 @@ export function useRelease(processId: string | undefined) {
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
-  return { release, checks, loading, error, denied: denied || !canRead, deniedDetail, loaded, reload, applyCheck };
+  return {
+    release: current ? release : null,
+    checks: current ? checks : NO_CHECKS,
+    loading: loading || (!current && canRead),
+    error: current ? error : null,
+    denied: (current && denied) || !canRead,
+    deniedDetail,
+    loaded: current,
+    reload,
+    applyCheck,
+  };
 }

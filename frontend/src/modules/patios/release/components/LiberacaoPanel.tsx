@@ -81,20 +81,27 @@ export async function saveRequirementAndReload({
   return { saved, error, automatic };
 }
 
-export function LiberacaoPanel({
-  process,
-  statement,
-  context,
-  onDone,
-  fiscalTrigger,
-}: {
+type LiberacaoPanelProps = {
   readonly process: ProcessDetail;
   readonly statement: ChargeStatementView | null;
   readonly context: ReleaseApiContext;
   readonly onDone: () => void;
   /** B-NFSE-TELA (F3) — o gatilho das notas de serviço, mostrado na liberação CONCLUÍDA (a ficha monta e passa). */
   readonly fiscalTrigger?: ReactNode;
-}) {
+};
+
+/** Um painel por processo: ao trocar de processo ou de organização, rascunho, recusa e consulta do anterior acabam. */
+export function LiberacaoPanel(props: LiberacaoPanelProps) {
+  return <ProcessReleasePanel key={`${props.context.tenantId ?? ""}/${props.process.id}`} {...props} />;
+}
+
+function ProcessReleasePanel({
+  process,
+  statement,
+  context,
+  onDone,
+  fiscalTrigger,
+}: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
   const { release, checks, loading, error, denied, deniedDetail, loaded, reload, applyCheck } = useRelease(process.id);
 
