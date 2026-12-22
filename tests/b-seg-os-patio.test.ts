@@ -68,7 +68,7 @@ test("T-07 sem leitor ou com falha dá 503; sem acesso gravado dá vazio", async
       assert.equal(pedidos.length, 0, "nada foi lido");
     }
 
-    const { service, pedidos } = servico({ resolveActorReach: async () => alcance() });
+    const { service, pedidos } = servico({ resolveActorReach: async () => ({ scope: alcance(), recorded: false }) });
     const operador = pessoa(["operator"]);
     const vazia = await service.list(operador, {});
     assert.deepEqual([vazia.items.length, vazia.total], [0, 0]);
@@ -80,7 +80,10 @@ test("T-07 sem leitor ou com falha dá 503; sem acesso gravado dá vazio", async
 test("T-07 empresa inteira, administrador, técnico e chamador interno não ganham recorte por pátio", async () => {
   await comPersistencia("prisma", async () => {
     const patio = randomUUID();
-    const casos: ReadonlyArray<readonly [string, WorkOrderActorContext, EffectiveUserAccessScope, boolean]> = [
+    const antiga = { scope: alcance({ branchIds: new Set([randomUUID()]), yardIds: new Set([patio]) }), recorded: false };
+    const casos: ReadonlyArray<readonly [string, WorkOrderActorContext, EffectiveUserAccessScope | typeof antiga, boolean]> = [
+      ["administrador só com a filial antiga do cadastro", pessoa(["tenant_admin"]), antiga, false],
+      ["operador só com a filial antiga do cadastro", pessoa(["operator"]), antiga, true],
       ["empresa inteira", pessoa(["operator"]), alcance({ organizationWide: true }), false],
       ["administrador com a empresa inteira", pessoa(["tenant_admin"]), alcance({ organizationWide: true }), false],
       ["administrador sem nada gravado", pessoa(["tenant_admin"]), alcance(), false],
@@ -92,7 +95,8 @@ test("T-07 empresa inteira, administrador, técnico e chamador interno não ganh
       ["pessoa sem papel, com permissão individual", pessoa([]), alcance(), true],
     ];
     for (const [nome, ator, reach, recortado] of casos) {
-      const { service } = servico({ resolveActorReach: async () => reach });
+      const gravado = "scope" in reach ? reach : { scope: reach, recorded: reach.organizationWide || reach.yardIds.size + reach.teamIds.size > 0 };
+      const { service } = servico({ resolveActorReach: async () => gravado });
       assert.equal((await service.yardReadScopeFor(ator)) !== undefined, recortado, nome);
     }
   });

@@ -231,8 +231,12 @@ export type WorkOrderReferenceResolvers = {
   // só significa "o ator não tem perfil". O guard de mutação segue na referência acima, intocado.
   readonly resolveActorOperatorProfileIdStrict?: (actor: WorkOrderActorContext) => Promise<string | undefined>;
   // B-SEG-OS-PATIO — o alcance gravado do ator (empresa inteira, filiais, pátios), lido no banco. SEM `catch`: erro propaga
-  // e a leitura responde 503. Montada só na raiz com banco; ausente com banco também é 503, nunca "vê tudo".
-  readonly resolveActorReach?: (actor: { readonly tenantId: string; readonly userId: string }) => Promise<EffectiveUserAccessScope>;
+  // e a leitura responde 503. Montada só na raiz com banco; ausente com banco também é 503, nunca "vê tudo". `recorded` diz
+  // se há linha de acesso gravada: a filial antiga do cadastro da pessoa entra no alcance, mas não é acesso gravado.
+  readonly resolveActorReach?: (actor: {
+    readonly tenantId: string;
+    readonly userId: string;
+  }) => Promise<{ readonly scope: EffectiveUserAccessScope; readonly recorded: boolean }>;
   // B-O6R-07c-b1 ciclo 2 (P-TRAVA) — existe despacho ATIVO desta OS em "No local" (`arrived`/`in_service`)? É a
   // metade do predicado "atendimento iniciado" que só o despacho sabe. AUSENTE = a trava RECUSA toda troca de técnico
   // (fail-closed por composição incompleta, como `assertMutationObjectScope`). Sem `catch`: erro de leitura propaga.
@@ -1162,7 +1166,7 @@ export class WorkOrderService {
    *  · papel de campo: já lê só as OS dele (`readScopeFor`), com ou sem pátio;
    *  · servidor em memória, só teste e desenvolvimento (`config/env.ts` o recusa em produção);
    *  · chamador interno, sem papel e sem permissão (uma sessão de pessoa sempre chega com permissão);
-   *  · empresa inteira gravada, ou administrador da organização sem nada gravado.
+   *  · empresa inteira gravada, ou administrador da organização sem acesso gravado (a filial antiga do cadastro não conta).
    * Os demais leem as OS dos pátios gravados para eles (a filial vale pelos pátios dela; equipe e autoridade não ampliam)
    * e as atribuídas a eles; sem pátio nenhum, só as atribuídas. Falha na leitura do alcance é 503: a lista não encolhe
    * calada, porque o app apaga do aparelho o que não veio.
@@ -1174,17 +1178,16 @@ export class WorkOrderService {
     if (actor.roles.length === 0 && actor.permissions.length === 0) return undefined;
     if (!resolver) throw yardScopeUnavailableError("scope_resolver_unavailable"); // OS-PATIO:sem-leitor
 
-    let reach: EffectiveUserAccessScope;
+    let reach: { readonly scope: EffectiveUserAccessScope; readonly recorded: boolean };
     try {
       reach = await resolver({ tenantId: actor.tenantId, userId: actor.userId });
     } catch {
       throw yardScopeUnavailableError("scope_resolution_failed"); // OS-PATIO:falha
     }
-    if (reach.organizationWide) return undefined;
-    const nothingRecorded = reach.branchIds.size + reach.yardIds.size + reach.teamIds.size + reach.authorityIds.size === 0;
-    if (nothingRecorded && actor.roles.includes("tenant_admin")) return undefined; // OS-PATIO:administrador
+    if (reach.scope.organizationWide) return undefined;
+    if (!reach.recorded && actor.roles.includes("tenant_admin")) return undefined; // OS-PATIO:administrador
 
-    return { yardIds: [...reach.yardIds], assignedToActor: await this.resolveListActorScope(actor) };
+    return { yardIds: [...reach.scope.yardIds], assignedToActor: await this.resolveListActorScope(actor) };
   }
 
   /** B-SEG-OS-PATIO — destas OS, as que o recorte por pátio do ator deixa ler; `undefined` = sem recorte. */
@@ -3071,10 +3074,13 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   const references: WorkOrderReferenceResolvers = {
     ...createDefaultReferenceResolvers(),
     // Id fora da forma de UUID (o `sub` de bancada, o ator do console) não tem linha gravada: alcance vazio, sem consultar.
-    resolveActorReach: async ({ tenantId, userId }) =>
-      isWorkOrderUuid(tenantId) && isWorkOrderUuid(userId)
-        ? resolveActorAccessScope(reachReader, { tenantId, userId })
-        : resolveUserAccessScope([]),
+    resolveActorReach: async ({ tenantId, userId }) => {
+      if (!isWorkOrderUuid(tenantId) || !isWorkOrderUuid(userId)) return { scope: resolveUserAccessScope([]), recorded: false };
+      const rows = await reachReader.listByUserForTenant(userId, tenantId);
+      const scope = await resolveActorAccessScope({ listByUserForTenant: async () => rows }, { tenantId, userId });
+      // O leitor devolve a filial antiga do cadastro como linha sintética, só quando não há nenhuma gravada.
+      return { scope, recorded: rows.length > 0 && !rows.some((row) => row.id.startsWith("legacy-branch:")) };
+    },
   };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).

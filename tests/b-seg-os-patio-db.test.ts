@@ -406,7 +406,15 @@ if (!connectionString) {
 
   test("T-10 empresa inteira e administrador, com ou sem alcance gravado, seguem vendo tudo", async () => {
     const m = await mundo();
+    // A filial antiga do cadastro não é acesso gravado: restringe o operador, não o administrador.
+    const filialAntiga = async (papel: string) => {
+      const quem = await pessoa(m, [papel], "nenhum");
+      await m.h.admin.user.update({ where: { id: quem.userId }, data: { branch_id: m.filial } });
+      return quem;
+    };
+    assert.deepEqual(await lista(m, await filialAntiga("operator")), conjunto(m.os.p1, m.os.p3));
     const veemTudo = [
+      ["administrador só com a filial antiga do cadastro", await filialAntiga("tenant_admin")],
       ["administrador sem alcance", await pessoa(m, ["tenant_admin"], "nenhum")],
       ["administrador com a empresa inteira", await pessoa(m, ["tenant_admin"], "empresa")],
       ["gestor com a empresa inteira", await pessoa(m, ["manager"], "empresa")],
