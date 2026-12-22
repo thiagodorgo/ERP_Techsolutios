@@ -121,6 +121,8 @@
   "abremPerfisSomados": [
     "GET /api/v1/field-locations/history",
     "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+    "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/legacy-archive/records",
     "GET /api/v1/legacy-import/issues",
     "GET /api/v1/service-catalog",
@@ -210,6 +212,8 @@
     "GET /api/v1/impound-processes/auction-funnel",
     "GET /api/v1/impound-processes/branch-options",
     "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+    "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
     "GET /api/v1/inventory-items",
     "GET /api/v1/inventory-items/:itemId",
