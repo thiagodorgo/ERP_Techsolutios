@@ -34,6 +34,10 @@ class _RegistryAssignmentSectionState
     extends ConsumerState<RegistryAssignmentSection> {
   String? _vehicleId;
   String? _teamId;
+
+  /// Equipe da OS ao abrir a tela — sem acesso às viaturas, o Salvar só acende
+  /// com equipe escolhida E mudada (evita reenviar o que já está no servidor).
+  String? _initialTeamId;
   bool _saving = false;
 
   @override
@@ -41,6 +45,7 @@ class _RegistryAssignmentSectionState
     super.initState();
     _vehicleId = _emptyToNull(widget.workOrder.vehicleId);
     _teamId = _emptyToNull(widget.workOrder.teamId);
+    _initialTeamId = _teamId;
   }
 
   bool get _hasOperator {
@@ -74,15 +79,23 @@ class _RegistryAssignmentSectionState
     setState(() => _saving = true);
     try {
       final repo = ref.read(workOrderRepositoryProvider);
-      final vehicle = _vehicleById(options.vehicles, _vehicleId);
+      // Sem acesso às viaturas (403): salva SÓ a equipe. `vehicleId: null` faz o
+      // repositório omitir a chave no payload (nunca envia null, que apagaria a
+      // viatura no servidor) e o copyWith local preserva a viatura existente.
+      final vehiclesDenied = options.vehiclesDenied;
+      final vehicle = vehiclesDenied
+          ? null
+          : _vehicleById(options.vehicles, _vehicleId);
       final team = _teamById(options.teams, _teamId);
       await repo.assignRegistry(
         widget.workOrder.localId,
-        vehicleId: _vehicleId,
+        vehicleId: vehiclesDenied ? null : _vehicleId,
         vehiclePlate: vehicle?.plate,
         teamId: _teamId,
         teamName: team?.name,
       );
+      // Salvo: a equipe enviada passa a ser a inicial (o Salvar apaga de novo).
+      _initialTeamId = _teamId;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -178,7 +191,14 @@ class _RegistryAssignmentSectionState
       );
     }
 
-    final canSave = !_saving && (_vehicleId != null || _teamId != null);
+    // Sem acesso às viaturas: só a equipe importa — Salvar acende apenas com
+    // equipe escolhida E diferente da inicial (GRAVE rev2-1107: a OS com
+    // viatura antiga não pode acender o Salvar sozinha).
+    final canSave =
+        !_saving &&
+        (options.vehiclesDenied
+            ? (_teamId != null && _teamId != _initialTeamId)
+            : (_vehicleId != null || _teamId != null));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
