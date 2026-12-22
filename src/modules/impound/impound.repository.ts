@@ -1646,6 +1646,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!inspection) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
     }
+    // B-FECHA-RECEPCAO-TELA (F1a) — mesma regra do Prisma: concluir é uma vez só, e os dados mínimos são
+    // conferidos no ponto da escrita (daqui em diante tudo é síncrono: nada entra no meio).
+    if (inspection.completedAt) return { inspection, process };
+    if (!hasMinimumIntakeData(inspection)) {
+      throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "reception_inspection_incomplete", "Reception inspection is incomplete: minimum_data_missing.");
+    }
     const completed: IntakeInspection = {
       ...inspection,
       completedAt: input.occurredAt,
