@@ -167,6 +167,9 @@ export type FiscalDocumentListQuery = {
   // B-NFSE-TELA F3 — o painel da ficha pede as notas de UM processo. Diferente de status/pátio (lentes que só filtram a
   // lista), o processo é o CONTEXTO: entra no universo, então o resumo também é só daquele processo, sob o mesmo escopo.
   readonly processId?: string;
+  // B-NFSE-TELA F5 — nota arquivada só aparece no filtro explícito (`P-07B-D4 = A`). Ausente/false: as arquivadas ficam
+  // fora dos itens, da contagem e do resumo; true: só elas. Entra no UNIVERSO, como o processo.
+  readonly archived?: boolean;
   // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
   // sem grant ORGANIZATION não enxerga nada.
   readonly scopeYardIds: readonly string[] | null;
@@ -444,6 +447,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       if (row.tenantId !== tenantId) return false;
       if (query.scopeYardIds !== null && !query.scopeYardIds.includes(row.yardId)) return false;
       if (query.processId && row.processId !== query.processId) return false;
+      if (query.archived ? !row.archivedAt : row.archivedAt) return false;
       return true;
     });
     return buildFiscalDocumentListPage(universe, query);

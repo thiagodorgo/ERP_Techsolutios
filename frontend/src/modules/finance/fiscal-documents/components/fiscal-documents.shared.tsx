@@ -8,8 +8,9 @@ import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../com
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { FISCAL_SITUATION, RECIPIENT_LABEL, formatBrl, formatDateTime, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
-import { FISCAL_DOCUMENT_STATUSES, type FiscalDocument, type FiscalDocumentDetail, type FiscalDocumentStatus } from "../fiscal-documents.types";
+import { FISCAL_DOCUMENT_STATUSES, type FiscalApiContext, type FiscalDocument, type FiscalDocumentDetail, type FiscalDocumentDetailWithCapabilities, type FiscalDocumentStatus } from "../fiscal-documents.types";
 import type { FiscalDocumentsState } from "../useFiscalDocuments";
+import { FiscalDocumentActions, type FiscalNotice } from "./FiscalDocumentActions";
 
 // B-NFSE-TELA (F2) — peças das 3 aparências da tela "Documentos fiscais" (`/finance/documentos-fiscais`), no padrão
 // `D-PADRAO-BLOCOS-CLICAVEIS` (referências `nfse-3opcoes.reference.html` e `financeiro-ab.reference.html`; tela-modelo
@@ -17,8 +18,8 @@ import type { FiscalDocumentsState } from "../useFiscalDocuments";
 // com um clique), linha de UMA altura sem botão, clique/Enter/Espaço abre o detalhe logo abaixo (um por vez). Só
 // composição: os números vêm do resumo do SERVIDOR (nunca somados aqui) e "Parada na prefeitura" é o `isStuck` dele.
 
-export type FiscalFilter = { readonly status: FiscalDocumentStatus | null; readonly yardId: string | null };
-export const EMPTY_FISCAL_FILTER: FiscalFilter = { status: null, yardId: null };
+export type FiscalFilter = { readonly status: FiscalDocumentStatus | null; readonly yardId: string | null; readonly archived: boolean };
+export const EMPTY_FISCAL_FILTER: FiscalFilter = { status: null, yardId: null, archived: false };
 
 export type FiscalDetailState = { readonly loading: boolean; readonly detail: FiscalDocumentDetail | null; readonly failed: boolean };
 
@@ -33,6 +34,12 @@ export type FiscalDocumentsViewModel = {
   readonly details: Readonly<Record<string, FiscalDetailState>>;
   readonly onOpen: (document: FiscalDocument) => void;
   readonly onRetry: () => void;
+  // F5 — atualizar, cancelar e arquivar. `context` fala com a API; `onChanged` relê a lista e o detalhe depois de cada
+  // ação; `notice` é o aviso da página (some quando a nota sai da lista, como no arquivar).
+  readonly context: FiscalApiContext;
+  readonly onChanged: (documentId: string) => Promise<FiscalDocumentDetail | null>;
+  readonly notice: FiscalNotice | null;
+  readonly onNotice: (notice: FiscalNotice | null) => void;
 };
 
 function plural(n: number, one: string, many: string): string {
@@ -66,7 +73,19 @@ export function FiscalHeader() {
 
 /** Faixa de desatualizado (§7): o dado anterior fica na tela. */
 export function FiscalStates({ model }: { readonly model: FiscalDocumentsViewModel }) {
-  return model.list.stale ? <StaleDataBanner lastUpdatedAt={model.list.lastUpdatedAt} onRetry={model.onRetry} /> : null;
+  return (
+    <>
+      {model.notice ? (
+        <div className={model.notice.tone === "warning" ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--info"} role="status" data-aviso-fiscal="">
+          <span style={{ flex: 1 }}>{model.notice.text}</span>
+          <button type="button" className="pat-link" onClick={() => model.onNotice(null)}>
+            Dispensar
+          </button>
+        </div>
+      ) : null}
+      {model.list.stale ? <StaleDataBanner lastUpdatedAt={model.list.lastUpdatedAt} onRetry={model.onRetry} /> : null}
+    </>
+  );
 }
 
 /** Erro sem dado e acesso não permitido (§7): substituem o corpo da tela. */
@@ -229,8 +248,25 @@ export function YardSelect({ model }: { readonly model: FiscalDocumentsViewModel
   );
 }
 
+/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). Ao lado do pátio; o chip sai num clique. */
+export function ArchivedToggle({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  const pressed = model.filter.archived;
+  return (
+    <button
+      type="button"
+      className="financeiro-bc__block"
+      aria-pressed={pressed}
+      aria-label={pressed ? "Arquivadas — mostrar as notas da lista normal" : "Arquivadas — mostrar só as notas arquivadas"}
+      onClick={() => model.onFilter({ ...model.filter, archived: !pressed })}
+    >
+      Arquivadas
+    </button>
+  );
+}
+
 export function filterLabel(model: FiscalDocumentsViewModel): string | null {
   const parts: string[] = [];
+  if (model.filter.archived) parts.push("arquivadas");
   if (model.filter.status) parts.push(FISCAL_SITUATION[model.filter.status].label.toLocaleLowerCase("pt-BR"));
   if (model.filter.yardId) parts.push(yardNameOf(model, model.filter.yardId));
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -266,6 +302,15 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
   const detail = state?.detail ?? null;
   const situation = situationOf(document);
   const pending = state?.loading ? "carregando…" : "—";
+  // A situação do detalhe (relida do servidor) vale mais que a da linha, que pode estar uma leitura atrás.
+  const shownStatus = detail?.status ?? document.status;
+  // F5 — os botões de ação só nascem com as `capabilities` do SERVIDOR, lidas do detalhe (sem o campo, nenhum aparece).
+  const actionsDetail: FiscalDocumentDetailWithCapabilities | null = detail && detail.capabilities ? { ...detail, capabilities: detail.capabilities } : null;
+  const ficha = (
+    <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(document.processId)}`}>
+      Abrir a ficha do processo
+    </Link>
+  );
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={document.id}>
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -283,6 +328,8 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
           {withProgress || document.status === "CONFIRMED" ? <Prop label="Confirmada em">{detail ? formatDateTime(detail.confirmedAt) : pending}</Prop> : null}
           {document.status === "CANCELLED" ? <Prop label="Cancelada em">{detail ? formatDateTime(detail.cancelledAt) : pending}</Prop> : null}
           {document.status === "REJECTED" ? <Prop label="Motivo da recusa">{detail ? (detail.rejectionMessage ?? "a prefeitura não informou") : pending}</Prop> : null}
+          {(shownStatus === "CANCELLED" || shownStatus === "CANCELLING") && detail?.cancelReason ? <Prop label="Motivo do cancelamento">{detail.cancelReason}</Prop> : null}
+          {detail?.archivedAt ? <Prop label="Arquivada em">{formatDateTime(detail.archivedAt)}</Prop> : null}
         </div>
       </div>
       {situation === "STUCK" ? (
@@ -296,16 +343,24 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
           O envio saiu, mas a prefeitura não confirmou. O sistema consulta a prefeitura antes de qualquer novo envio: a nota não sai duas vezes.
         </p>
       ) : null}
+      {shownStatus === "CONFIRMED" && detail?.cancelReason ? (
+        <p role="note" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--color-status-warning)", margin: "8px 0 0" }}>
+          <AlertTriangle size={13} aria-hidden="true" />
+          Há um pedido de cancelamento sem confirmação da prefeitura. Confira antes de usar esta nota.
+        </p>
+      ) : null}
       {state?.failed ? (
         <p role="alert" style={{ fontSize: 12, color: "var(--color-status-danger)", margin: "8px 0 0" }}>
           Não foi possível carregar o detalhe desta nota. Os dados da linha seguem valendo.
         </p>
       ) : null}
-      <div className="pat-ab-detail-actions">
-        <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(document.processId)}`}>
-          Abrir a ficha do processo
-        </Link>
-      </div>
+      {actionsDetail ? (
+        <FiscalDocumentActions host={model} document={document} detail={actionsDetail}>
+          {ficha}
+        </FiscalDocumentActions>
+      ) : (
+        <div className="pat-ab-detail-actions">{ficha}</div>
+      )}
     </div>
   );
 }
@@ -397,6 +452,7 @@ export function FiscalListPanel({ model, title, withBlocks = true, withProgress 
       <div className="financeiro-bc__toolbar">
         {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
         <YardSelect model={model} />
+        <ArchivedToggle model={model} />
         <span className="pat-os-count" style={{ marginLeft: "auto" }} aria-busy={model.list.loading ? true : undefined}>
           {model.list.loading || total === undefined ? <CountSkeleton width={64} /> : plural(total, "nota", "notas")}
         </span>

@@ -1,7 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
-import { adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, type FiscalProcessSummary } from "./fiscal-documents.adapter";
-import type { FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
+import { adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, type FiscalProcessSummary } from "./fiscal-documents.adapter";
+import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
 
 // B-NFSE-TELA (F2) — cada função é a rota REAL de `src/modules/fiscal/fiscal.routes.ts`. Todo filtro vai ao servidor; o
 // front não filtra nem soma dinheiro. Erros propagam o `ApiError` (a tela precisa do `status`/`reason` para falar).
@@ -17,6 +17,7 @@ export function fiscalDocumentsPath(query: FiscalDocumentsQuery): string {
   if (query.status) params.set("status", query.status);
   if (query.yardId) params.set("yardId", query.yardId);
   if (query.processId) params.set("processId", query.processId);
+  if (query.archived === true) params.set("archived", "true");
   return `/fiscal/documents?${params}`;
 }
 
@@ -26,13 +27,33 @@ const EMPTY_PAGE: FiscalDocumentsPage = {
   pagination: { page: 1, pageSize: 0, totalItems: 0, totalPages: 1 },
 };
 
+const documentPath = (documentId: string) => `/fiscal/documents/${encodeURIComponent(documentId)}`;
+
 export async function listFiscalDocuments(context: FiscalApiContext, query: FiscalDocumentsQuery): Promise<FiscalDocumentsPage> {
   if (isMockMode()) return EMPTY_PAGE;
   return adaptFiscalDocumentsPage(await apiRequest<unknown>(fiscalDocumentsPath(query), context));
 }
 
 export async function getFiscalDocument(context: FiscalApiContext, documentId: string): Promise<FiscalDocumentDetail> {
-  return adaptFiscalDocumentDetail(await apiRequest<unknown>(`/fiscal/documents/${encodeURIComponent(documentId)}`, context));
+  return adaptFiscalDocumentDetail(await apiRequest<unknown>(documentPath(documentId), context));
+}
+
+/** `POST /fiscal/documents/:id/refresh` — consulta a prefeitura de novo. Sem corpo. */
+export async function refreshFiscalDocument(context: FiscalApiContext, documentId: string): Promise<FiscalActionResult> {
+  return adaptFiscalActionResult(await apiRequest<unknown>(`${documentPath(documentId)}/refresh`, { ...context, method: "POST" }));
+}
+
+/**
+ * `POST /fiscal/documents/:id/cancel` — pede o cancelamento (202). `clientActionId` é a chave de idempotência da JANELA:
+ * repetir depois de falha de rede reusa a chave e o motivo, e o servidor não duplica o pedido.
+ */
+export async function cancelFiscalDocument(context: FiscalApiContext, documentId: string, body: { readonly reason: string; readonly clientActionId: string }): Promise<FiscalActionResult> {
+  return adaptFiscalActionResult(await apiRequest<unknown>(`${documentPath(documentId)}/cancel`, { ...context, method: "POST", body: { reason: body.reason, client_action_id: body.clientActionId } }));
+}
+
+/** `POST /fiscal/documents/:id/archive` — tira a nota REJEITADA da lista (o histórico fica). */
+export async function archiveFiscalDocument(context: FiscalApiContext, documentId: string, body: { readonly clientActionId: string }): Promise<FiscalActionResult> {
+  return adaptFiscalActionResult(await apiRequest<unknown>(`${documentPath(documentId)}/archive`, { ...context, method: "POST", body: { client_action_id: body.clientActionId } }));
 }
 
 /**
