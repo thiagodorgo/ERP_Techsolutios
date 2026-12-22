@@ -765,6 +765,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       tenantId,
       processId,
       ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: process.status,
       enteredAt: process.enteredAt,
       frozenAt: process.frozenAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",

@@ -9,7 +9,7 @@ import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChar
 import type { ChargeActorContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
-import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { IMPOUND_STATUSES, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
@@ -99,6 +99,7 @@ async function open(entry: string, options: Options = {}) {
       adjustment_of_charge_id: (await lines()).find((line) => line.kind === "DAILY" && line.refDate === date)!.id,
     }),
     consume: async () => (await release.consume(who as never, processId)).release.status,
+    setStatus: async (status: string) => impound.seedProcessForTests({ ...(await current()), status } as never),
     dropTariff: () => getMemoryTariffRepositoryForTests().update({ tenantId, tariffId: tariff.id, isActive: false, status: "inactive" } as never),
   };
   return w;
@@ -204,5 +205,67 @@ test("entrada: sem como lancar a diaria, a correcao e recusada inteira", async (
     await w.correct("2026-06-12T00:00");
     assert.equal((await w.current()).enteredAt?.toISOString(), at("2026-06-12T00:00").toISOString());
     assert.equal((await w.dates()).length, before);
+  });
+});
+
+// Quem já saiu também guarda o congelamento. Nele a correção da entrada fica como era antes deste bloco: o conserto acima é só
+// da liberação ABERTA. As saídas estão por extenso; as demais situações entram pela lista do sistema, para situação nova não
+// nascer lançando.
+const EXITS = ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "DIRECT_RECYCLING", "AUCTIONED", "AUCTION_CLOSED", "CLOSED"] as const;
+
+test("saida: so a liberacao aberta ganha o lancamento novo", async (t) => {
+  assert.deepEqual(EXITS.filter((status) => !(IMPOUND_STATUSES as readonly string[]).includes(status)), []);
+  const others = IMPOUND_STATUSES.filter((status) => !["IN_REMOVAL", "RELEASE_IN_PROGRESS", ...EXITS].includes(status));
+  for (const status of [...EXITS, ...others]) {
+    await t.test(`${status}: só a hora, 14/06 15:00 → 14/06 08:00, não cria diária nem evento de cobrança`, async () => {
+      const w = await open("2026-06-14T15:00");
+      await w.setStatus(status);
+      const before = { dates: await w.dates(), due: await w.due(), seq: (await w.current()).custodySeqHead };
+      assert.deepEqual(before.dates, june(14, 20));
+      await w.correct("2026-06-14T08:00");
+      assert.deepEqual(await w.dates(), before.dates);
+      assert.equal(await w.due(), before.due);
+      assert.equal((await w.current()).custodySeqHead, before.seq + 1, "na trilha entra só o evento da correção");
+    });
+    await t.test(`${status}: teto cheio, 01/04 → 03/04, estorna os dois dias e não lança o fim do teto`, async () => {
+      const w = await open("2026-04-01T09:00", { cap: "THIRTY_DAYS_LEGACY" });
+      await w.setStatus(status);
+      await w.correct("2026-04-03T09:00");
+      assert.equal((await w.dates()).length, 30);
+    });
+    await t.test(`${status}: sem tarifa, a correção passa como antes`, async () => {
+      const w = await open("2026-06-14T15:00");
+      await w.setStatus(status);
+      await w.dropTariff();
+      await w.correct("2026-06-14T08:00");
+      assert.equal((await w.current()).enteredAt?.toISOString(), at("2026-06-14T08:00").toISOString());
+    });
+  }
+
+  await t.test("veículo pago e liberado de verdade: só a hora não cria cobrança", async () => {
+    const w = await open("2026-06-14T15:00");
+    await w.pay("550.00");
+    assert.equal(await w.consume(), "COMPLETED");
+    assert.equal((await w.current()).status, "RELEASED");
+    await w.correct("2026-06-14T08:00");
+    assert.deepEqual([await w.due(), await w.dates()], [0, june(14, 20)]);
+  });
+
+  await t.test("veículo liberado no teto, com o dia retirado já dispensado: não cria cobrança", async () => {
+    const w = await open("2026-04-01T09:00", { cap: "THIRTY_DAYS_LEGACY" });
+    await w.adjust("2026-04-01");
+    await w.pay("1650.00");
+    assert.equal(await w.consume(), "COMPLETED");
+    await w.correct("2026-04-02T09:00");
+    assert.deepEqual([await w.due(), (await w.dates()).length], [0, 30]);
+  });
+
+  // P-CORRECAO-DEPOIS-DA-SAIDA — retrato do que JÁ acontecia antes deste bloco, à espera do dono; não é regra escolhida aqui.
+  await t.test("P-CORRECAO-DEPOIS-DA-SAIDA: dia anterior em veículo liberado ainda lança os dias do começo, e só eles", async () => {
+    const w = await open("2026-06-14T15:00");
+    await w.pay("550.00");
+    await w.consume();
+    await w.correct("2026-06-12T00:00");
+    assert.deepEqual([await w.due(), await w.dates()], [10_000, june(12, 20)], "12 e 13/06 em aberto; 21/06 não");
   });
 });

@@ -986,7 +986,8 @@ export class ChargeService {
   //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
   // - Entrada para MAIS CEDO: acumula as diárias faltantes do novo início do horizonte pela COBERTURA líquida por
   //   refDate. Nenhum period_seq persistido é renumerado: a cadeia de custódia antiga não é reescrita.
-  // - Processo CONGELADO, em qualquer sentido (outro dia ou só a hora): lança tudo o que ficou devido até o congelamento.
+  // - LIBERAÇÃO ABERTA, em qualquer sentido (outro dia ou só a hora): lança tudo o que ficou devido até o congelamento.
+  //   Processo que já saiu também guarda o congelamento, mas fica fora: nele a correção não ganha lançamento novo.
   async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return 0;
@@ -1016,7 +1017,8 @@ export class ChargeService {
     // lançado aqui; senão a prévia cobraria a menos e o consumo recusaria a saída. Se a correção estornou diária JÁ PAGA,
     // não lança (o acerto é estornar a quitação).
     const reversesPaidDaily = overAccrued.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, lines) !== 0); // PAID_REVERSAL_DOES_NOT_REPOST
-    if (ctx.frozenAt && !reversesPaidDaily) { // FROZEN_CORRECTION_POSTS_ALL_DUE
+    const releaseOpen = ctx.frozenAt !== undefined && ctx.processStatus === "RELEASE_IN_PROGRESS"; // OPEN_RELEASE_ONLY
+    if (releaseOpen && !reversesPaidDaily) { // OPEN_RELEASE_CORRECTION_POSTS_ALL_DUE
       const posted = await this.accrueProcess(tenantId, processId, now, actorId);
       // Dia devido que não pôde ser lançado (sem tarifa vigente, por exemplo) prenderia o veículo em silêncio: a correção
       // inteira é recusada e desfeita. Em conferência do sistema antigo nada é lançado, e isso não é falha da correção.

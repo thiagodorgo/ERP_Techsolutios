@@ -178,4 +178,30 @@ if (!connectionString) {
     assert.equal((await correctByRoute(processId, at("2026-06-12T00:00").toISOString())).status, 200);
     assert.equal((await charge.getSettleableDueCents(tenantId, processId))!.dueCents, 70_000);
   });
+
+  // Quem já saiu também guarda o congelamento: a correção não pode criar cobrança nele. Situação lida na mesma transação.
+  const openCharges = async (processId: string) => (await admin.$queryRawUnsafe(
+    `SELECT (SELECT count(*)::int FROM process_charges WHERE process_id = $1::uuid) AS charges,
+            (SELECT count(*)::int FROM process_charges WHERE process_id = $1::uuid AND kind = 'DAILY' AND settled_at IS NULL) AS open_dailies,
+            (SELECT count(*)::int FROM custody_events WHERE process_id = $1::uuid AND type = 'CHARGE_ACCRUAL') AS accruals`, processId))[0];
+
+  test("saida: veiculo pago e liberado, so a hora nao cria cobranca no banco", async () => {
+    const processId = await openRelease();
+    await pay(processId, "550.00");
+    assert.equal((await release.consume(operator, processId)).release.status, "COMPLETED");
+    const before = await openCharges(processId);
+    assert.equal(before.open_dailies, 0);
+    assert.equal((await correctByRoute(processId, at("2026-06-14T08:00").toISOString())).status, 200);
+    assert.deepEqual(await openCharges(processId), before);
+  });
+
+  for (const status of ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "DIRECT_RECYCLING", "AUCTIONED", "AUCTION_CLOSED", "CLOSED"]) {
+    test(`saida: ${status} congelado, so a hora nao cria cobranca no banco`, async () => {
+      const processId = await openRelease();
+      await admin.$executeRawUnsafe(`UPDATE impound_processes SET status = $2 WHERE id = $1::uuid`, processId, status);
+      const before = await openCharges(processId);
+      assert.equal((await correctByRoute(processId, at("2026-06-14T08:00").toISOString())).status, 200);
+      assert.deepEqual(await openCharges(processId), before);
+    });
+  }
 }

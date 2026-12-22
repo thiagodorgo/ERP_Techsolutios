@@ -747,6 +747,7 @@ export class PrismaChargeRepository implements ChargeRepository {
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const rows = await this.client.$queryRaw<
       Array<{
+        status: string;
         entered_at: Date | null;
         frozen_at: Date | null;
         timezone: string;
@@ -762,7 +763,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_quantity_cap: unknown;
       }>
     >`
-      SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ip.status, ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
@@ -786,6 +787,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       tenantId,
       processId,
       ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,
       timezone: row.timezone,
