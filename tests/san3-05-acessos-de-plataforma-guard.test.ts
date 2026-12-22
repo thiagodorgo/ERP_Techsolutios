@@ -1563,6 +1563,22 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(executor)", "PARAMETRO(executor)", "×1"),
     "B-LEG-M06-05a: o repositório de pátio recebe o mesmo executor transacional do helper vacateAuctionPickupSpots (tx de withTenantRls do chamador) e libera a vaga por tenant_id + spot_id; não abre client raiz nem transação interna.",
   ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; SELECT id … FOR NO KEY UPDATE só da linha da própria organização em `tenants` (que não tem RLS), com bind de input.tenantId; não escreve e só enfileira duas criações do primeiro administrador. Provado por T-02. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; conta, com tenant_id explícito, quem já tem alcance ORGANIZATION nesta organização, depois da trava. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count.where.user", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; filtro da mesma contagem: só usuário ativo da própria organização conta, pela relação e sob a RLS dela. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.create", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; grava uma única linha ORGANIZATION, do próprio usuário recém-criado e com tenant_id da organização, só quando a contagem deu zero. Provado por T-01, T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(
