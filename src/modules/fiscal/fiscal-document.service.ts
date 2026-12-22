@@ -369,6 +369,7 @@ export class FiscalDocumentService {
       tenantId: actor.tenantId,
       actorId: actor.userId,
       clientActionId: parsed.clientActionId,
+      reissue: parsed.reissue,
       processId: target.processId,
       chargeId: target.chargeId,
       recipient,

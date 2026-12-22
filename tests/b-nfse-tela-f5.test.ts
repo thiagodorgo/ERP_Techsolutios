@@ -97,3 +97,109 @@ test("T-51 memória: o pátio fora do recorte continua fora nos dois modos", asy
   const live = await service.listFiscalDocuments(who, { yardId: yardA });
   assert.equal(live.pagination.totalItems, 0, "a arquivada do pátio A não volta no modo normal");
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// T-58 (G-1 da revisão do PR 1083) — a regra da reemissão mora no SERVIDOR: emitir para um serviço cuja última nota foi
+// cancelada só passa com `reissue: true`. O serviço e o repositório são os do produto; só o ledger e a configuração
+// fiscal são dublês. Vermelho-controle: no head da revisão, o pedido comum grava a segunda nota.
+
+const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
+const { InMemoryFiscalDocumentRepository, assertChargeAcceptsNewDocument } = await import("../src/modules/fiscal/fiscal-document.repository.js");
+const { parseNfseIssueBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
+
+function issueHarness() {
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const yardId = randomUUID();
+  const who = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["fiscal_documents:issue"] };
+  const documents = new InMemoryFiscalDocumentRepository({
+    loadProcess: async () => ({ status: "RELEASED", yardId, removalDocumentNumber: null }),
+    loadCharge: async (_tenant, _process, chargeId) => ({ id: chargeId, kind: "REMOVAL", totalAmount: "150.00", currency: "BRL", description: null, refDate: null, settledAt: new Date() }),
+    loadYard: async () => ({ id: yardId, cityIbgeCode: "3550308" }),
+  });
+  const active = { status: "ACTIVE", approvedBy: who.userId, approvedAt: new Date() };
+  const classification = { ...active, id: randomUUID(), serviceCode: "06.04", description: "Remoção", isCte: false };
+  const taxRule = { ...active, id: randomUUID(), yardId, scopeType: "YARD", taxLevel: "MUNICIPAL", regime: "1", ratePercent: "5", taxCode: "ISS" };
+  const issuer = { ...active, id: randomUUID(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/ensaio" };
+  const role = {
+    role: "OWNER", partyId: randomUUID(), effectiveAt: new Date(),
+    snapshot: {
+      displayName: "Tomador Sintético", documentType: "CPF", documentKey: "39053344705",
+      contacts: [{ kind: "ADDRESS", street: "Rua das Flores", number: "120", neighborhood: "Centro", city: "São Paulo", state: "SP", postalCode: "01310000", ibgeCode: "3550308" }],
+    },
+  };
+  const service = new FiscalDocumentService(
+    documents,
+    { list: async () => ({ serviceClassifications: [classification], taxRules: [taxRule], issuerSettings: [issuer] }), resolveIssuerSetting: async () => issuer } as never,
+    { findActiveByRole: async () => [role] } as never,
+    { assertAccess: async () => undefined } as never,
+  );
+  const issue = (chargeId: string, extra: Record<string, unknown> = {}) =>
+    service.issue(who, { processId, chargeId }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}`, ...extra });
+  const setStatus = (documentId: string, status: string, extra: Record<string, unknown> = {}) =>
+    assert.ok(documents.applyActionAtomically(tenantId, documentId, () => true, (current) => ({ ...current, status: status as never, ...extra })));
+  const count = async () => (await documents.listPaginated(tenantId, { page: 1, pageSize: 100, scopeYardIds: null, now: new Date() })).summary.total;
+  return { issue, setStatus, count };
+}
+
+const reasonIs = (reason: string, statusCode: number) => (error: { reason?: string; statusCode?: number }) => error.reason === reason && error.statusCode === statusCode;
+
+test("T-58 memória: última nota cancelada — o pedido comum recebe 409 reissue_required e não grava; com reissue: true, passa (M60)", async () => {
+  const { issue, setStatus, count } = issueHarness();
+  const chargeId = randomUUID();
+  const first = (await issue(chargeId)).document;
+  assert.equal(first.status, "DRAFT", "a primeira nota sai sem reissue, como hoje");
+  setStatus(first.id, "CANCELLED");
+  await assert.rejects(issue(chargeId), reasonIs("reissue_required", 409), "sem a intenção");
+  await assert.rejects(issue(chargeId, { reissue: false }), reasonIs("reissue_required", 409), "reissue: false é o pedido comum");
+  assert.equal(await count(), 1, "a recusa não grava nada");
+  const second = await issue(chargeId, { reissue: true });
+  assert.equal(second.document.status, "DRAFT");
+  assert.notEqual(second.document.id, first.id);
+  await assert.rejects(issue(chargeId, { reissue: true }), reasonIs("document_exists", 409), "a intenção não fura a nota viva");
+  assert.equal(await count(), 2);
+});
+
+test("T-58 memória: a recusa é só daquele serviço; os outros do lote saem", async () => {
+  const { issue, setStatus } = issueHarness();
+  const [cancelled, fresh, rejected] = [randomUUID(), randomUUID(), randomUUID()];
+  setStatus((await issue(cancelled)).document.id, "CANCELLED");
+  setStatus((await issue(rejected)).document.id, "REJECTED");
+  const results = await Promise.allSettled([issue(cancelled), issue(fresh), issue(rejected)]);
+  assert.deepEqual(results.map((result) => result.status), ["rejected", "fulfilled", "fulfilled"]);
+});
+
+test("T-58 memória: a repetição da mesma chave devolve a mesma nota, mesmo depois de cancelada; não nasce outra", async () => {
+  const { issue, setStatus, count } = issueHarness();
+  const chargeId = randomUUID();
+  const key = { client_action_id: `ca-${randomUUID()}` };
+  const first = await issue(chargeId, key);
+  setStatus(first.document.id, "CANCELLED");
+  const replay = await issue(chargeId, key);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.document.id, first.document.id);
+  assert.equal(await count(), 1);
+});
+
+test("T-58 puro: 'última nota' é a mais nova não arquivada, e qualquer viva recusa antes", () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 22, 10, minutes));
+  const row = (id: string, status: string, minutes: number, archivedAt: Date | null = null) => ({ id, status: status as never, createdAt: at(minutes), archivedAt });
+  assert.doesNotThrow(() => assertChargeAcceptsNewDocument([], false), "sem nota nenhuma");
+  assert.doesNotThrow(() => assertChargeAcceptsNewDocument([row("a", "REJECTED", 1)], false), "rejeitada segue como hoje");
+  assert.doesNotThrow(() => assertChargeAcceptsNewDocument([row("a", "CANCELLED", 1), row("b", "REJECTED", 2)], false), "a última é a rejeitada");
+  assert.throws(() => assertChargeAcceptsNewDocument([row("b", "CANCELLED", 2), row("a", "REJECTED", 1)], false), reasonIs("reissue_required", 409), "a última é a cancelada");
+  assert.throws(() => assertChargeAcceptsNewDocument([row("a", "CANCELLED", 1), row("b", "REJECTED", 2, at(3))], false), reasonIs("reissue_required", 409), "a rejeitada arquivada saiu da lista: vale a cancelada");
+  for (const status of ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"]) {
+    assert.throws(() => assertChargeAcceptsNewDocument([row("b", status, 1), row("a", "CANCELLED", 2)], true), reasonIs("document_exists", 409), status);
+  }
+});
+
+test("T-58 validador: reissue só aceita booleano; ausente é pedido comum", () => {
+  const body = { recipientRole: "OWNER", client_action_id: "ca-12345678" };
+  assert.equal(parseNfseIssueBody(body).reissue, false);
+  assert.equal(parseNfseIssueBody({ ...body, reissue: false }).reissue, false);
+  assert.equal(parseNfseIssueBody({ ...body, reissue: true }).reissue, true);
+  for (const bad of ["true", 1, null, {}, []]) {
+    assert.throws(() => parseNfseIssueBody({ ...body, reissue: bad }), reasonIs("reissue_invalid", 400), JSON.stringify(bad));
+  }
+});

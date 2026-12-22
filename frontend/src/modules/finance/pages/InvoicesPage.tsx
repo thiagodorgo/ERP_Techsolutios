@@ -4,7 +4,7 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
-import type { FiscalNotice } from "../fiscal-documents/components/FiscalDocumentActions";
+import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
 import { EMPTY_FISCAL_FILTER, type FiscalDetailState, type FiscalDocumentsViewModel, type FiscalFilter } from "../fiscal-documents/components/fiscal-documents.shared";
 import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
 import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
@@ -52,7 +52,7 @@ export function FiscalDocumentsPage() {
   }, [canReadYards, context]);
 
   const refresh = list.refresh;
-  useAutoRefresh(refresh, { enabled: canRead });
+  useAutoRefresh((background) => void refresh(background), { enabled: canRead });
 
   const [details, setDetails] = useState<Readonly<Record<string, FiscalDetailState>>>({});
   // Só a leitura MAIS NOVA de cada nota vale: a resposta atrasada de uma abertura antiga, que chega depois da releitura
@@ -79,10 +79,12 @@ export function FiscalDocumentsPage() {
 
   // Depois de TODA ação (feita, recusada ou de resultado desconhecido) a tela relê a lista e o detalhe do servidor.
   const [notice, setNotice] = useState<FiscalNotice | null>(null);
+  // A janela de cancelar/arquivar é da página: a nota pode sair da lista (filtro ligado) sem levar o resultado junto.
+  const [dialog, setDialog] = useState<FiscalActionDialogState | null>(null);
   const onChanged = useCallback(
-    async (documentId: string): Promise<FiscalDocumentDetail | null> => {
-      const [, detail] = await Promise.all([refresh(true), loadDetail(documentId)]);
-      return detail;
+    async (documentId: string): Promise<FiscalReread> => {
+      const [reread, detail] = await Promise.all([refresh(true), loadDetail(documentId)]);
+      return { detail, listRead: reread !== null, listed: reread === null || reread.items.some((item) => item.id === documentId) };
     },
     [refresh, loadDetail],
   );
@@ -105,9 +107,15 @@ export function FiscalDocumentsPage() {
     onChanged,
     notice,
     onNotice: setNotice,
+    onDialog: setDialog,
   };
 
-  return appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />;
+  return (
+    <>
+      {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
+    </>
+  );
 }
 
 /** Nome antigo do arquivo (a rota `/finance/invoices` agora só redireciona). */

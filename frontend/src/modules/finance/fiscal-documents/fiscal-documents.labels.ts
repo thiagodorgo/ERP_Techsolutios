@@ -1,4 +1,4 @@
-import type { FiscalDocument, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
+import type { FiscalDocument, FiscalDocumentsPage, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
 
 // B-NFSE-TELA — rótulos, tons, formato de dinheiro, mensagens de recusa e os PREDICADOS de permissão da tela (CA-03).
 // Tudo puro (sem React): o teste do bloco chama estas funções direto, e as 3 aparências usam as mesmas.
@@ -86,6 +86,7 @@ const ISSUE_REFUSALS: Readonly<Record<string, string>> = {
   ambiguous_tax_rule: "Há mais de uma regra fiscal vigente para o pátio. Peça ao responsável fiscal para corrigir.",
   ambiguous_issuer_setting: "Há mais de uma configuração de emissão vigente. Peça ao responsável fiscal para corrigir.",
   document_exists: "Este serviço já tem nota. A lista foi atualizada.",
+  reissue_required: 'A última nota deste serviço foi cancelada; por isso nenhuma nota nova saiu. Para emitir outra, abra a linha do serviço e use "Emitir de novo".',
   idempotency_conflict: "Este pedido já foi usado com outros dados. Feche e emita de novo.",
   yard_scope_forbidden: "O seu perfil não atende o pátio deste processo.",
   nfse_dispatch_closed: "O envio de notas à prefeitura está desligado no momento. A nota não foi criada.",
@@ -93,20 +94,40 @@ const ISSUE_REFUSALS: Readonly<Record<string, string>> = {
   issuer_unavailable: "A prefeitura não respondeu agora. Tente de novo em instantes.",
 };
 
-/** A frase da recusa do servidor. Nunca diz "emitida" quando o servidor recusou (CA-06). */
+/** A frase da RECUSA do servidor (resultado conhecido). Queda de rede e 5xx não passam aqui: ver `issueUnknownOutcome`. */
 export function issueRefusalMessage(error: unknown): string {
   const reason = (error as { reason?: unknown } | null)?.reason;
   const status = (error as { status?: unknown } | null)?.status;
   if (typeof reason === "string" && ISSUE_REFUSALS[reason]) return ISSUE_REFUSALS[reason]!;
   if (status === 403) return "O seu perfil não pode emitir esta nota.";
   if (status === 404) return "O processo ou o serviço não foi encontrado.";
-  return "A nota não foi enviada. Tente de novo em instantes.";
+  return "O servidor recusou o pedido e a nota não foi criada. Confira os dados e tente de novo.";
 }
 
-/** A recusa que muda a lista (a nota já existe): fecha a emissão e relê. */
+/** Recusas em que repetir a MESMA chave não adianta: a próxima tentativa leva uma chave nova. */
 export function isIssueConflict(error: unknown): boolean {
   const reason = (error as { reason?: unknown } | null)?.reason;
-  return reason === "document_exists";
+  return reason === "document_exists" || reason === "idempotency_conflict";
+}
+
+/** Enquanto a tela relê o servidor depois de um pedido sem resposta. */
+export const ISSUE_CHECKING = "A resposta do servidor não chegou. Conferindo se a nota foi registrada…";
+
+/**
+ * O pedido de emissão saiu e a resposta não chegou: o que a tela pode afirmar com o que o servidor mostra AGORA (`page`
+ * `null` = a releitura também caiu). `before` é a nota que o serviço tinha quando o pedido saiu. `followUp` = o que falta:
+ * "confirm", conferir de novo; "retry", conferir ou repetir o MESMO pedido (mesma chave: o servidor não cria duas notas).
+ */
+export function issueUnknownOutcome(page: FiscalDocumentsPage | null, chargeId: string, before: string | null): { readonly ok: boolean; readonly text: string; readonly followUp: "confirm" | "retry" | null } {
+  if (page === null) return { ok: false, followUp: "confirm", text: "Não deu para confirmar se a nota foi registrada: a resposta do servidor não chegou. Confira de novo antes de emitir outra." }; // FISCAL_ISSUE_UNCONFIRMED
+  const latest = page.items.find((document) => document.chargeId === chargeId) ?? null;
+  if (latest === null || latest.id === before) {
+    return { ok: false, followUp: "retry", text: "A resposta do servidor não chegou, e a nota nova não aparece no servidor. Confira de novo ou repita o pedido: repetir não cria duas notas." };
+  }
+  const situation = FISCAL_SITUATION[situationOf(latest)].label;
+  if (latest.status === "CANCELLED") return { ok: false, followUp: null, text: `A resposta do servidor não chegou. No servidor, a última nota deste serviço está "${situation}". Para emitir outra, abra a linha do serviço e use "Emitir de novo".` };
+  if (latest.status === "REJECTED") return { ok: false, followUp: null, text: `A resposta do servidor não chegou. No servidor, a última nota deste serviço está "${situation}". Confira o motivo antes de emitir de novo.` };
+  return { ok: true, followUp: null, text: `a resposta do servidor não chegou, mas a nota deste serviço está registrada. Situação: ${situation}.` };
 }
 
 /** Chave de idempotência nova para um pedido de emissão (reusada nas novas tentativas do MESMO pedido). */
@@ -137,6 +158,13 @@ const ACTION_REFUSALS: Readonly<Record<string, string>> = {
   nfse_dispatch_closed: "O envio de notas à prefeitura está desligado no momento. Nada foi alterado.",
 };
 
+const LIST_UPDATED = "A lista foi atualizada.";
+
+/** "A lista foi atualizada" só vale se a releitura trouxe a lista. */
+export function aboutList(text: string, listRead: boolean): string {
+  return listRead ? text : text.replace(LIST_UPDATED, "Não deu para atualizar a lista agora.");
+}
+
 /** A recusa do servidor, em português. 403 e 404 sem detalhe técnico. */
 export function fiscalActionRefusalMessage(error: unknown): string {
   const reason = (error as { reason?: unknown } | null)?.reason;
@@ -147,16 +175,20 @@ export function fiscalActionRefusalMessage(error: unknown): string {
   return "A ação não foi concluída. Confira a situação da nota e tente de novo.";
 }
 
+/** Os 5xx em que o servidor DIZ que nada foi gravado. Qualquer outro 5xx é resultado desconhecido. */
+const NOTHING_DONE_REASONS: ReadonlySet<string> = new Set(["nfse_dispatch_closed", "issuer_closed"]);
+
 /**
- * O pedido saiu e a resposta não veio inteira: queda de rede (sem `status`) ou erro do servidor (5xx) SEM um motivo que
- * diga que nada foi feito. Nesse caso o resultado é DESCONHECIDO: a tela relê o servidor antes de dizer qualquer coisa.
+ * O pedido saiu e a resposta não veio inteira: queda de rede (sem `status`), 408 ou erro do servidor (5xx) SEM um motivo
+ * que diga que nada foi feito. Nesse caso o resultado é DESCONHECIDO: a tela relê o servidor antes de dizer qualquer
+ * coisa. Vale para TODA ação da tela: emitir, lote, cancelar, arquivar e atualizar.
  */
 export function isUnknownActionOutcome(error: unknown): boolean {
   const reason = (error as { reason?: unknown } | null)?.reason;
   const status = (error as { status?: unknown } | null)?.status;
   if (typeof status !== "number") return true;
-  if (status < 500) return false;
-  return !(typeof reason === "string" && ACTION_REFUSALS[reason]);
+  if (status < 500) return status === 408;
+  return !(typeof reason === "string" && NOTHING_DONE_REASONS.has(reason));
 }
 
 /** Frase depois de PEDIR o cancelamento, pela situação devolvida (e o motivo). Nunca "cancelada" sem o servidor dizer. */
@@ -171,18 +203,26 @@ export function cancelResultMessage(status: FiscalDocumentStatus, cancelReason: 
 /**
  * Frase depois de um cancelamento de resultado DESCONHECIDO, pela situação RELIDA do servidor (`null` = a releitura
  * também falhou). Só diz que o pedido chegou quando o servidor mostra que chegou.
+ * Nota emitida sem motivo tem DOIS passados possíveis (o pedido não chegou, ou chegou e a prefeitura recusou), e o detalhe
+ * não os separa: a frase diz o que vale nos dois.
  */
 export function cancelUnknownMessage(reread: { readonly status: FiscalDocumentStatus; readonly cancelReason: string | null } | null): { readonly text: string; readonly settled: boolean } {
   if (reread === null) {
-    return { text: "Não foi possível saber se o cancelamento chegou à prefeitura. Não use esta nota até conferir; tente de novo com o mesmo motivo.", settled: false };
+    return { text: "Não deu para confirmar se o pedido de cancelamento foi registrado. Não use esta nota até conferir de novo.", settled: false };
   }
   if (reread.status === "CANCELLING" || reread.status === "CANCELLED" || (reread.status === "CONFIRMED" && reread.cancelReason !== null)) {
     return { text: cancelResultMessage(reread.status, reread.cancelReason), settled: true };
   }
   if (reread.status === "CONFIRMED") {
-    return { text: "Não foi possível confirmar o pedido de cancelamento: o servidor não o registrou. A nota continua valendo; tente de novo com o mesmo motivo.", settled: false };
+    return { text: "A resposta do servidor não chegou. No servidor, a nota segue emitida e sem pedido de cancelamento em aberto: ela continua valendo. Para cancelar, tente de novo com o mesmo motivo.", settled: false };
   }
   return { text: cancelResultMessage(reread.status, reread.cancelReason), settled: true };
+}
+
+/** Frase depois de um arquivamento de resultado DESCONHECIDO em que a releitura não mostra a nota arquivada. */
+export function archiveUnknownMessage(reread: { readonly status: FiscalDocumentStatus } | null): string {
+  if (reread === null) return "Não deu para confirmar se a nota foi arquivada. Confira de novo.";
+  return "A resposta do servidor não chegou, e no servidor a nota ainda não está arquivada. Confira ou tente de novo.";
 }
 
 /** Frase da consulta que andou (200): compara a situação de antes com a devolvida. */
@@ -207,6 +247,6 @@ export function refreshInvalidMessage(reread: { readonly status: FiscalDocumentS
 
 /** Frase da consulta de resultado DESCONHECIDO, pela situação relida. */
 export function refreshUnknownMessage(reread: { readonly status: FiscalDocumentStatus } | null): string {
-  if (reread === null) return "Não foi possível consultar a prefeitura agora e nem reler a nota. Tente de novo em instantes.";
-  return `Não foi possível consultar a prefeitura agora. No nosso servidor a situação é "${FISCAL_SITUATION[reread.status].label}".`;
+  if (reread === null) return "Não deu para confirmar o resultado da consulta à prefeitura, e a nota não pôde ser relida. Confira de novo.";
+  return `A resposta da consulta não chegou. No nosso servidor a situação é "${FISCAL_SITUATION[reread.status].label}".`;
 }

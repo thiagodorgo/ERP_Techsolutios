@@ -1,11 +1,13 @@
 import { Archive, Ban, RefreshCw } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Modal } from "../../../../components/ui";
 import { archiveFiscalDocument, cancelFiscalDocument, refreshFiscalDocument } from "../fiscal-documents.service";
 import {
   CANCEL_REASON_MAX,
   RECIPIENT_LABEL,
+  aboutList,
+  archiveUnknownMessage,
   cancelResultMessage,
   cancelUnknownMessage,
   fiscalActionRefusalMessage,
@@ -22,19 +24,40 @@ import type { FiscalApiContext, FiscalDocument, FiscalDocumentDetail, FiscalDocu
 // (o mesmo nas 3 aparências). Cada botão só aparece quando a `capability` do SERVIDOR, lida do DETALHE, é verdadeira: a
 // tela não testa permissão no cliente e nunca usa as `capabilities` da resposta de uma ação (vêm sempre falsas). Depois
 // de TODA ação a tela relê o detalhe e a lista (`host.onChanged`). A frase vem da situação devolvida pelo servidor: nunca
-// "cancelada" sem ele dizer; e queda de rede ou 5xx é resultado DESCONHECIDO — relê o servidor antes de afirmar que falhou.
+// "cancelada" sem ele dizer; e queda de rede ou 5xx é resultado DESCONHECIDO — relê o servidor antes de afirmar que falhou e,
+// se a releitura também cair, diz que não deu para confirmar e oferece "Conferir de novo". As janelas são da PÁGINA, não da
+// linha: a nota pode sair da lista com a ação (filtro ligado, arquivada), e quem pediu precisa ler o resultado.
 
 export type FiscalNotice = { readonly tone: "info" | "warning"; readonly text: string };
 
-/** O que a tela-mãe empresta às ações: o contexto da API, a releitura e o aviso da página. */
+/** O que a releitura trouxe: o detalhe (`null` = caiu), se a lista veio, e se a nota ainda está na lista mostrada. */
+export type FiscalReread = { readonly detail: FiscalDocumentDetail | null; readonly listRead: boolean; readonly listed: boolean };
+
+/** A janela aberta na página: cancelar ou arquivar UMA nota. */
+export type FiscalActionDialogState = { readonly kind: "cancel" | "archive"; readonly document: FiscalDocument };
+
+/** O que a tela-mãe empresta às ações: o contexto da API, a releitura, o aviso e a janela da página. */
 export type FiscalActionsHost = {
   readonly context: FiscalApiContext;
-  /** Relê a lista e o detalhe da nota; devolve o detalhe relido (`null` = a releitura falhou). */
-  readonly onChanged: (documentId: string) => Promise<FiscalDocumentDetail | null>;
+  /** Relê a lista e o detalhe da nota. */
+  readonly onChanged: (documentId: string) => Promise<FiscalReread>;
   readonly onNotice: (notice: FiscalNotice | null) => void;
+  readonly onDialog: (dialog: FiscalActionDialogState | null) => void;
 };
 
-type Outcome = { readonly tone: "info" | "warning"; readonly text: string };
+type Outcome = { readonly tone: "info" | "warning"; readonly text: string; readonly unconfirmed?: boolean };
+
+/** Quem pediu já fechou a janela? O resultado que chega depois vai para o aviso da página, em vez de sumir. */
+function useClosed(): { readonly current: boolean } {
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+  return closed;
+}
 
 export function FiscalDocumentActions({
   host,
@@ -51,10 +74,29 @@ export function FiscalDocumentActions({
   const showRefresh = detail.capabilities.canRefresh; // FISCAL_ACTION_REFRESH
   const showCancel = detail.capabilities.canCancel; // FISCAL_ACTION_CANCEL
   const showArchive = detail.capabilities.canArchive; // FISCAL_ACTION_ARCHIVE
-  const [dialog, setDialog] = useState<"cancel" | "archive" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const inflight = useRef(false);
+
+  // Com um filtro ligado, a consulta pode tirar a nota da lista e a linha fecha: a frase vai para o aviso da página.
+  function say(next: Outcome, reread: FiscalReread) {
+    if (reread.listed) setOutcome(next);
+    else host.onNotice({ tone: next.tone, text: next.text });
+  }
+
+  /** Resultado desconhecido: só relê o servidor. */
+  async function recheck() {
+    if (inflight.current) return;
+    inflight.current = true;
+    setRefreshing(true);
+    try {
+      const reread = await host.onChanged(document.id);
+      say({ tone: reread.detail ? "info" : "warning", text: refreshUnknownMessage(reread.detail), unconfirmed: reread.detail === null }, reread);
+    } finally {
+      inflight.current = false;
+      setRefreshing(false);
+    }
+  }
 
   async function refresh() {
     if (inflight.current) return;
@@ -63,18 +105,18 @@ export function FiscalDocumentActions({
     setOutcome(null);
     try {
       const result = await refreshFiscalDocument(host.context, document.id);
-      await host.onChanged(document.id);
-      setOutcome({ tone: "info", text: refreshResultMessage(detail.status, result.status) });
+      const reread = await host.onChanged(document.id);
+      say({ tone: "info", text: refreshResultMessage(detail.status, result.status) }, reread);
     } catch (error) {
       // Releia o servidor ANTES de escolher a frase: a nota pode ter mudado por outra pessoa.
       const reread = await host.onChanged(document.id);
       const reason = (error as { reason?: unknown } | null)?.reason;
       if (reason === "refresh_invalid_state") {
-        setOutcome({ tone: "info", text: refreshInvalidMessage(reread ? { status: reread.status, archivedAt: reread.archivedAt } : null) });
+        say({ tone: "info", text: aboutList(refreshInvalidMessage(reread.detail), reread.listRead) }, reread);
       } else if (isUnknownActionOutcome(error)) {
-        setOutcome({ tone: "warning", text: refreshUnknownMessage(reread ? { status: reread.status } : null) });
+        say({ tone: "warning", text: refreshUnknownMessage(reread.detail), unconfirmed: reread.detail === null }, reread);
       } else {
-        setOutcome({ tone: "warning", text: fiscalActionRefusalMessage(error) });
+        say({ tone: "warning", text: aboutList(fiscalActionRefusalMessage(error), reread.listRead) }, reread);
       }
     } finally {
       inflight.current = false;
@@ -82,8 +124,7 @@ export function FiscalDocumentActions({
     }
   }
 
-  // As janelas e a frase do resultado ficam montadas MESMO quando a releitura tira todos os botões (ex.: a nota virou
-  // "Cancelada"): quem pediu precisa ler o resultado.
+  // A frase do resultado fica MESMO quando a releitura tira todos os botões (ex.: a nota virou "Cancelada").
   return (
     <>
       <div className="pat-ab-detail-actions">
@@ -94,13 +135,13 @@ export function FiscalDocumentActions({
           </button>
         ) : null}
         {showCancel ? (
-          <button type="button" className="pat-btn pat-btn--perigo" onClick={() => setDialog("cancel")}>
+          <button type="button" className="pat-btn pat-btn--perigo" onClick={() => host.onDialog({ kind: "cancel", document })}>
             <Ban size={14} aria-hidden="true" />
             Cancelar nota
           </button>
         ) : null}
         {showArchive ? (
-          <button type="button" className="pat-btn" onClick={() => setDialog("archive")}>
+          <button type="button" className="pat-btn" onClick={() => host.onDialog({ kind: "archive", document })}>
             <Archive size={14} aria-hidden="true" />
             Arquivar
           </button>
@@ -109,14 +150,25 @@ export function FiscalDocumentActions({
       </div>
       {outcome ? (
         <p role="status" data-acao-resultado="" style={{ fontSize: 12.5, margin: "8px 0 0", color: outcome.tone === "warning" ? "var(--color-status-warning)" : "var(--color-neutral-700)" }}>
-          {outcome.text}
+          {outcome.text}{" "}
+          {outcome.unconfirmed ? (
+            <button type="button" className="pat-link" disabled={refreshing} onClick={() => void recheck()}>
+              Conferir de novo
+            </button>
+          ) : null}
         </p>
       ) : null}
-      {dialog === "cancel" ? <CancelDialog host={host} document={document} onClose={() => setDialog(null)} /> : null}
-      {dialog === "archive" ? <ArchiveDialog host={host} document={document} onClose={() => setDialog(null)} /> : null}
     </>
   );
 }
+
+/** A janela de cancelar ou de arquivar, montada pela PÁGINA: não some quando a nota sai da lista. */
+export function FiscalActionDialog({ host, dialog }: { readonly host: FiscalActionsHost; readonly dialog: FiscalActionDialogState }) {
+  const onClose = () => host.onDialog(null);
+  return dialog.kind === "cancel" ? <CancelDialog host={host} document={dialog.document} onClose={onClose} /> : <ArchiveDialog host={host} document={dialog.document} onClose={onClose} />;
+}
+
+type ActionResult = FiscalNotice & { readonly final: boolean };
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
@@ -140,7 +192,27 @@ function CancelDialog({ host, document, onClose }: { readonly host: FiscalAction
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [result, setResult] = useState<{ readonly text: string; readonly tone: "info" | "warning"; readonly final: boolean } | null>(null);
+  const [result, setResult] = useState<ActionResult | null>(null);
+  const closed = useClosed();
+  const report = (next: ActionResult) => (closed.current ? host.onNotice({ tone: next.tone, text: next.text }) : setResult(next));
+
+  function reportUnknown(reread: FiscalReread) {
+    const unknown = cancelUnknownMessage(reread.detail);
+    report({ text: unknown.text, tone: unknown.settled ? "info" : "warning", final: unknown.settled });
+  }
+
+  /** "Conferir de novo": só relê o servidor. */
+  async function recheck() {
+    if (inflight.current) return;
+    inflight.current = true;
+    setBusy(true);
+    try {
+      reportUnknown(await host.onChanged(document.id));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
 
   async function submit() {
     if (inflight.current) return;
@@ -161,15 +233,11 @@ function CancelDialog({ host, document, onClose }: { readonly host: FiscalAction
     try {
       const response = await cancelFiscalDocument(host.context, document.id, { reason: text, clientActionId });
       await host.onChanged(document.id);
-      setResult({ text: cancelResultMessage(response.status, response.cancelReason), tone: response.status === "CONFIRMED" ? "warning" : "info", final: true });
+      report({ text: cancelResultMessage(response.status, response.cancelReason), tone: response.status === "CONFIRMED" ? "warning" : "info", final: true });
     } catch (error) {
       const reread = await host.onChanged(document.id);
-      if (isUnknownActionOutcome(error)) {
-        const unknown = cancelUnknownMessage(reread ? { status: reread.status, cancelReason: reread.cancelReason } : null);
-        setResult({ text: unknown.text, tone: unknown.settled ? "info" : "warning", final: unknown.settled });
-      } else {
-        setResult({ text: fiscalActionRefusalMessage(error), tone: "warning", final: true });
-      }
+      if (isUnknownActionOutcome(error)) reportUnknown(reread);
+      else report({ text: aboutList(fiscalActionRefusalMessage(error), reread.listRead), tone: "warning", final: true });
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -224,6 +292,11 @@ function CancelDialog({ host, document, onClose }: { readonly host: FiscalAction
             <button type="button" className="pat-btn" onClick={onClose}>
               {final ? "Fechar" : "Voltar"}
             </button>
+            {result && !final ? (
+              <button type="button" className="pat-btn" disabled={busy} onClick={() => void recheck()}>
+                Conferir de novo
+              </button>
+            ) : null}
             {final ? null : (
               <button type="submit" className="pat-btn pat-btn--perigo" disabled={busy}>
                 {busy ? "Enviando…" : result ? "Tentar de novo" : "Cancelar nota"}
@@ -241,32 +314,46 @@ function ArchiveDialog({ host, document, onClose }: { readonly host: FiscalActio
   const clientActionId = useRef(newClientActionId()).current;
   const inflight = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ readonly text: string; readonly final: boolean } | null>(null);
+  const [result, setResult] = useState<ActionResult | null>(null);
+  const closed = useClosed();
+  const report = (next: ActionResult) => (closed.current ? host.onNotice({ tone: next.tone, text: next.text }) : setResult(next));
+
+  function done() {
+    host.onNotice({ tone: "info", text: "Nota arquivada. Ela sai da lista; o histórico continua guardado." });
+    if (!closed.current) onClose();
+  }
+
+  function reportUnknown(reread: FiscalReread) {
+    if (reread.detail?.archivedAt) done();
+    else report({ text: archiveUnknownMessage(reread.detail), tone: "warning", final: false });
+  }
+
+  /** "Conferir de novo": só relê o servidor. */
+  async function recheck() {
+    if (inflight.current) return;
+    inflight.current = true;
+    setBusy(true);
+    try {
+      reportUnknown(await host.onChanged(document.id));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
 
   async function submit() {
     if (inflight.current) return;
     inflight.current = true;
     setBusy(true);
     setResult(null);
-    const done = () => {
-      host.onNotice({ tone: "info", text: "Nota arquivada. Ela sai da lista; o histórico continua guardado." });
-      onClose();
-    };
     try {
       await archiveFiscalDocument(host.context, document.id, { clientActionId });
       await host.onChanged(document.id);
       done();
     } catch (error) {
       const reread = await host.onChanged(document.id);
-      if (isUnknownActionOutcome(error)) {
-        if (reread?.archivedAt) {
-          done();
-        } else {
-          setResult({ text: "Não foi possível confirmar se a nota foi arquivada. Ela continua na lista; tente de novo.", final: false });
-        }
-      } else {
-        setResult({ text: fiscalActionRefusalMessage(error), final: true });
-      }
+      if (isUnknownActionOutcome(error)) reportUnknown(reread);
+      else report({ text: aboutList(fiscalActionRefusalMessage(error), reread.listRead), tone: "warning", final: true });
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -289,6 +376,11 @@ function ArchiveDialog({ host, document, onClose }: { readonly host: FiscalActio
           <button type="button" className="pat-btn" onClick={onClose}>
             {final ? "Fechar" : "Voltar"}
           </button>
+          {result && !final ? (
+            <button type="button" className="pat-btn" disabled={busy} onClick={() => void recheck()}>
+              Conferir de novo
+            </button>
+          ) : null}
           {final ? null : (
             <button type="button" className="pat-btn pat-btn--primary" disabled={busy} onClick={() => void submit()}>
               {busy ? "Arquivando…" : result ? "Tentar de novo" : "Arquivar"}

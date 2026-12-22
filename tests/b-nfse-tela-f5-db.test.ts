@@ -222,4 +222,89 @@ if (!connectionString) {
       await role.drop();
     }
   });
+
+  // T-58 (G-1 da revisão do PR 1083) — a regra da reemissão no Postgres, dentro da transação da reserva.
+  const issueInput = (ctx: Ctx, chargeId: string, extra: Record<string, unknown> = {}) =>
+    ({
+      tenantId: ctx.tenantId, actorId: ctx.userId, clientActionId: `ca-${randomUUID()}`, processId: ctx.processId, chargeId, now: new Date(),
+      recipient: recipient(),
+      classification: { id: ctx.classificationId, serviceCode: "06.04", description: "Remocao" },
+      taxRule: { id: ctx.taxRuleId, status: "ACTIVE", approvedBy: ctx.userId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
+      issuerSetting: { id: ctx.issuerSettingId, issuerMunicipalityCode: "3550308" },
+      ...extra,
+    }) as never;
+  const statuses = async (ctx: Ctx, chargeId: string) =>
+    (await client.$queryRawUnsafe<Array<{ status: string }>>("SELECT status FROM fiscal_documents WHERE tenant_id = $1::uuid AND charge_id = $2::uuid ORDER BY created_at, id", ctx.tenantId, chargeId)).map((row) => row.status);
+  const reasonOf = (promise: Promise<unknown>) => promise.then(() => "gravou", (error: { reason?: string }) => error.reason ?? String(error));
+  const toCancelling = (ctx: Ctx, chargeId: string) =>
+    client.$executeRawUnsafe("UPDATE fiscal_documents SET status = 'CANCELLING', cancel_reason = 'Motivo', cancel_requested_at = now() WHERE tenant_id = $1::uuid AND charge_id = $2::uuid", ctx.tenantId, chargeId);
+
+  test("T-58 db: última nota cancelada — sem reissue, 409 reissue_required e nada gravado; com reissue, passa; o outro serviço não muda", async () => {
+    const ctx = await seed("f5-reissue");
+    const [chargeId, other] = [ctx.chargeIds[0]!, ctx.chargeIds[1]!];
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId, status: "CANCELLED", totalAmount: "150.00", createdAt: new Date(Date.now() - 60_000) });
+    const role = await createEphemeralRole(client, connectionString);
+    try {
+      const repository = new PrismaFiscalDocumentRepository(role.client);
+      assert.equal(await reasonOf(repository.reserve(issueInput(ctx, chargeId))), "reissue_required");
+      assert.deepEqual(await statuses(ctx, chargeId), ["CANCELLED"], "a recusa não grava");
+      assert.equal((await repository.reserve(issueInput(ctx, other))).document.status, "DRAFT", "a primeira nota do outro serviço sai como hoje");
+      assert.equal((await repository.reserve(issueInput(ctx, chargeId, { reissue: true }))).document.status, "DRAFT");
+      assert.equal(await reasonOf(repository.reserve(issueInput(ctx, chargeId, { reissue: true }))), "document_exists");
+      assert.deepEqual(await statuses(ctx, chargeId), ["CANCELLED", "DRAFT"]);
+    } finally {
+      await role.drop();
+    }
+  });
+
+  test("T-58 db (corrida): o cancelamento termina enquanto o pedido do lote espera a trava do processo — nenhuma nota nova", async () => {
+    const ctx = await seed("f5-corrida");
+    const chargeId = ctx.chargeIds[0]!;
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId, status: "CONFIRMED", totalAmount: "150.00", createdAt: new Date(Date.now() - 60_000) });
+    await toCancelling(ctx, chargeId);
+    const role = await createEphemeralRole(client, connectionString);
+    try {
+      const repository = new PrismaFiscalDocumentRepository(role.client);
+      let batch: Promise<string> | undefined;
+      await client.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE", ctx.processId);
+        batch = reasonOf(repository.reserve(issueInput(ctx, chargeId)));
+        // Barreira: só segue quando o pedido está MESMO parado na trava, visto pelo próprio banco.
+        const deadline = Date.now() + 20_000;
+        for (;;) {
+          const [row] = await client.$queryRawUnsafe<Array<{ waiting: number }>>(
+            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%D7_PROCESS_LOCK%' AND pid <> pg_backend_pid()");
+          if (row!.waiting > 0) break;
+          assert.ok(Date.now() < deadline, "o pedido não chegou à trava do processo");
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await tx.$executeRawUnsafe("UPDATE fiscal_documents SET status = 'CANCELLED', cancelled_at = now() WHERE tenant_id = $1::uuid AND charge_id = $2::uuid", ctx.tenantId, chargeId);
+      }, { timeout: 30_000 });
+      assert.equal(await batch, "reissue_required");
+      assert.deepEqual(await statuses(ctx, chargeId), ["CANCELLED"]);
+    } finally {
+      await role.drop();
+    }
+  });
+
+  test("T-58 db (corrida): 25 rodadas de cancelamento e pedido do lote ao mesmo tempo — nunca nasce nota", async () => {
+    const ctx = await seed("f5-rodadas");
+    const chargeId = ctx.chargeIds[0]!;
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId, status: "CONFIRMED", totalAmount: "150.00", createdAt: new Date(Date.now() - 60_000) });
+    const role = await createEphemeralRole(client, connectionString);
+    try {
+      const repository = new PrismaFiscalDocumentRepository(role.client);
+      for (let round = 0; round < 25; round += 1) {
+        await toCancelling(ctx, chargeId);
+        const [reason] = await Promise.all([
+          reasonOf(repository.reserve(issueInput(ctx, chargeId))),
+          client.$executeRawUnsafe("UPDATE fiscal_documents SET status = 'CANCELLED', cancelled_at = now() WHERE tenant_id = $1::uuid AND charge_id = $2::uuid", ctx.tenantId, chargeId),
+        ]);
+        assert.ok(["document_exists", "reissue_required"].includes(reason), `rodada ${round}: ${reason}`);
+        assert.deepEqual(await statuses(ctx, chargeId), ["CANCELLED"], `rodada ${round}`);
+      }
+    } finally {
+      await role.drop();
+    }
+  });
 }

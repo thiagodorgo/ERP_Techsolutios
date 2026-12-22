@@ -25,6 +25,11 @@ export type ReserveFiscalDocumentInput = {
   readonly tenantId: string;
   readonly actorId: string;
   readonly clientActionId: string;
+  /**
+   * Intenção explícita de emitir outra nota depois de uma cancelada. Ausente = pedido comum (falha fechada). Não entra no
+   * digest: o das notas já gravadas não muda, e repetir a mesma chave devolve a mesma nota com ou sem a intenção.
+   */
+  readonly reissue?: boolean;
   readonly processId: string;
   readonly chargeId: string;
   readonly recipient: FiscalDocumentRecipient;
@@ -305,6 +310,24 @@ export function assertLedgerEligibility(context: LedgerEligibilityContext): void
   }
 }
 
+export type ChargeDocumentState = Pick<FiscalDocument, "id" | "status" | "createdAt"> & { readonly archivedAt?: Date | null };
+
+// B-NFSE-TELA F5 (G-1) — o serviço pode receber uma nota nova? `documents` são TODAS as notas do serviço, lidas de uma vez
+// só dentro da transação da reserva: com uma viva, 409 `document_exists`; com a última cancelada, só passa com a intenção
+// explícita (`reissue`), senão 409 `reissue_required`. Uma leitura só, porque um cancelamento que termina entre duas leituras
+// deixaria a nota escapar das duas. "Última" é a da lista da tela: a mais nova que não foi arquivada.
+export function assertChargeAcceptsNewDocument(documents: readonly ChargeDocumentState[], reissue: boolean): void {
+  if (documents.some((row) => (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))) {
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
+  }
+  const latest = documents
+    .filter((row) => !row.archivedAt)
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];
+  if (latest?.status === "CANCELLED" && !reissue) { // FISCAL_REISSUE_INTENT
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "reissue_required", "The latest NFS-e of this charge was cancelled; issuing another one requires an explicit reissue.");
+  }
+}
+
 export function buildFiscalDocumentRecord(
   input: ReserveFiscalDocumentInput,
   context: LedgerEligibilityContext,
@@ -492,9 +515,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     }
     const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
     assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
-    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))) {
-      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
-    }
+    assertChargeAcceptsNewDocument(
+      this.rows.filter((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
+      input.reissue === true,
+    );
     const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
     this.rows.push(document);
     return { document, replayed: false };

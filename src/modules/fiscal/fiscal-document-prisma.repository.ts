@@ -18,6 +18,7 @@ import {
   type FiscalDocumentStatus,
 } from "./fiscal-document.types.js";
 import {
+  assertChargeAcceptsNewDocument,
   assertLedgerEligibility,
   buildFiscalDocumentListPage,
   buildFiscalDocumentRecord,
@@ -402,13 +403,16 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             settledAt: charge.settled_at ?? null,
           },
         });
-        const existingDocument = await tx.fiscalDocument.findFirst({
-          where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { in: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
-          select: { id: true },
+        // Uma leitura só (B-NFSE-TELA F5, G-1): notas novas do serviço esperam a trava do processo acima, e nota encerrada não
+        // volta a ser viva; então o que esta leitura mostra encerrado continua encerrado até o fim desta transação.
+        const chargeDocuments = await tx.fiscalDocument.findMany({
+          where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+          select: { id: true, status: true, created_at: true, archived_at: true },
         });
-        if (existingDocument) {
-          throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
-        }
+        assertChargeAcceptsNewDocument(
+          chargeDocuments.map((row) => ({ id: row.id, status: row.status as FiscalDocumentStatus, createdAt: row.created_at, archivedAt: row.archived_at })),
+          input.reissue === true,
+        );
         const record = buildFiscalDocumentRecord(input, {
           process: { status: process.status, yardId: process.yard_id, removalDocumentNumber: process.removal_document_number },
           yardCityIbgeCode: yard!.city_ibge_code!,

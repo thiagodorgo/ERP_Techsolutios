@@ -9,20 +9,24 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import {
   FISCAL_SITUATION,
+  ISSUE_CHECKING,
   RECIPIENT_LABEL,
+  aboutList,
   canIssueNfse,
   canReadFiscalDocuments,
   formatBrl,
   formatDateTime,
   isIssueConflict,
+  isUnknownActionOutcome,
   issueRefusalMessage,
+  issueUnknownOutcome,
   newClientActionId,
 } from "../fiscal-documents.labels";
 import { issueNfse } from "../fiscal-documents.service";
-import type { FiscalRecipientRole } from "../fiscal-documents.types";
+import type { FiscalDocumentsPage, FiscalRecipientRole } from "../fiscal-documents.types";
 import { buildNfseRows, countRows, type NfseChargeLine, type NfseRow } from "../nfse-process-rows";
 import { useFiscalDocuments } from "../useFiscalDocuments";
-import { NfseIssueForm, acceptedText, type NfseIssueOutcome } from "./NfseIssueForm";
+import { NfseIssueForm, NfseIssueResults, acceptedText, type NfseIssueOutcome } from "./NfseIssueForm";
 
 // B-NFSE-TELA (F3) — o painel "Notas fiscais de serviço" da ficha do processo, logo depois da Liberação (referência
 // `screen-refs/nfse-3opcoes.reference.html`; tela-modelo `ProcessoDossiePage`/`LiberacaoPanel`). Uma linha por serviço
@@ -50,6 +54,15 @@ function Pill({ row }: { readonly row: NfseRow }) {
   return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
 }
 
+/** Troca "conferindo…" pelo que o servidor mostra; os resultados já conhecidos ficam como estão. */
+function settleOutcomes(outcomes: readonly NfseIssueOutcome[], page: FiscalDocumentsPage | null): readonly NfseIssueOutcome[] {
+  return outcomes.map((outcome) => {
+    if (!outcome.followUp) return { ...outcome, text: aboutList(outcome.text, page !== null) };
+    const { ok, text, followUp } = issueUnknownOutcome(page, outcome.chargeId, outcome.followUp.before);
+    return { ...outcome, ok, text, followUp: followUp ? { ...outcome.followUp, kind: followUp } : undefined };
+  });
+}
+
 export function NfseProcessPanel({
   processId,
   released,
@@ -68,7 +81,7 @@ export function NfseProcessPanel({
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });
-  useAutoRefresh(list.refresh, { enabled: canRead });
+  useAutoRefresh((background) => void list.refresh(background), { enabled: canRead });
 
   const documents = list.data?.items ?? [];
   // Antes da liberação, sem nenhuma nota, o painel mostra o vazio honesto ("Nenhuma nota ainda"), não uma lista de espera.
@@ -86,56 +99,123 @@ export function NfseProcessPanel({
   const [outcomes, setOutcomes] = useState<readonly NfseIssueOutcome[] | null>(null);
   const [reissueBusy, setReissueBusy] = useState(false);
   const [reissueOutcomes, setReissueOutcomes] = useState<readonly NfseIssueOutcome[] | null>(null);
-  // Uma chave por serviço no MESMO pedido: repetir depois de uma falha de rede reusa a chave e o servidor não duplica.
+  // Uma chave por serviço, papel e nota que o serviço tinha quando o pedido saiu: repetir depois de uma queda de rede, até
+  // fechando e abrindo a janela, reusa a chave e o servidor não duplica. Quando a nota do serviço muda, a chave também muda.
   const keys = useRef(new Map<string, string>());
   const reissueKeys = useRef(new Map<string, string>());
-  // As linhas de AGORA (a lista pode mudar com a janela aberta): o envio do lote confere a linha antes de postar.
+  const inflight = useRef({ batch: false, reissue: false });
   const rowsNow = useRef<readonly NfseRow[]>([]);
   rowsNow.current = rows;
 
   const context = list.context;
   const refresh = list.refresh;
+  // Quem decide se a nota sai é o SERVIDOR: a lista desta tela pode estar atrasada. A intenção de reemitir (`reissue`) só
+  // sai do gesto na própria linha; o lote nunca a manda, e o servidor recusa o serviço cuja última nota foi cancelada.
   const submit = useCallback(
-    async (role: FiscalRecipientRole, requested: readonly string[], reissue: boolean) => {
+    async (requests: readonly { readonly chargeId: string; readonly role: FiscalRecipientRole }[], reissue: boolean, previous: readonly NfseIssueOutcome[]) => {
+      const scope = reissue ? "reissue" : "batch";
+      if (inflight.current[scope] || requests.length === 0) return;
+      inflight.current[scope] = true;
       const sendKeys = reissue ? reissueKeys : keys;
       const setSending = reissue ? setReissueBusy : setBusy;
       const setResults = reissue ? setReissueOutcomes : setOutcomes;
-      // Nota cancelada nunca sai no lote, nem se a janela já estava aberta quando ela foi cancelada.
-      const chargeIds = reissue ? requested : requested.filter((id) => rowsNow.current.find((row) => row.chargeId === id)?.reissuable !== true);
-      if (chargeIds.length === 0) return;
       setSending(true);
-      const results: NfseIssueOutcome[] = [];
-      for (const chargeId of chargeIds) {
-        const keyId = `${chargeId}:${role}`;
-        const clientActionId = sendKeys.current.get(keyId) ?? newClientActionId();
-        sendKeys.current.set(keyId, clientActionId);
-        try {
-          const issued = await issueNfse(context, { processId, chargeId }, { recipientRole: role, clientActionId });
-          results.push({ chargeId, ok: true, text: acceptedText(issued.status) });
-        } catch (error) {
-          results.push({ chargeId, ok: false, text: issueRefusalMessage(error) });
-          if (isIssueConflict(error)) sendKeys.current.delete(keyId);
+      let results = previous;
+      const put = (outcome: NfseIssueOutcome) => {
+        results = results.some((item) => item.chargeId === outcome.chargeId) ? results.map((item) => (item.chargeId === outcome.chargeId ? outcome : item)) : [...results, outcome];
+        setResults(results);
+      };
+      try {
+        for (const { chargeId, role } of requests) {
+          const row = rowsNow.current.find((item) => item.chargeId === chargeId);
+          const before = row?.document?.id ?? null;
+          const service = row?.service;
+          const keyId = `${chargeId}:${role}:${before ?? "sem-nota"}`;
+          const clientActionId = sendKeys.current.get(keyId) ?? newClientActionId();
+          sendKeys.current.set(keyId, clientActionId);
+          try {
+            const issued = await issueNfse(context, { processId, chargeId }, { recipientRole: role, clientActionId, reissue });
+            put({ chargeId, service, ok: issued.status !== "CANCELLED" && issued.status !== "REJECTED", text: acceptedText(issued.status) });
+          } catch (error) {
+            if (isUnknownActionOutcome(error)) {
+              // Queda de rede ou 5xx: a nota pode ter sido gravada. Nada se afirma antes de reler o servidor.
+              put({ chargeId, service, ok: false, text: ISSUE_CHECKING, followUp: { kind: "confirm", before, role } });
+            } else {
+              put({ chargeId, service, ok: false, text: issueRefusalMessage(error) });
+              if (isIssueConflict(error)) sendKeys.current.delete(keyId);
+            }
+          }
         }
-        setResults([...results]);
+        // A lista se relê do servidor: a situação mostrada é a dele, nunca uma suposição desta tela (CA-06).
+        setResults(settleOutcomes(results, await refresh(true)));
+      } finally {
+        inflight.current[scope] = false;
+        setSending(false);
       }
-      setSending(false);
-      // A lista se relê do servidor: a situação mostrada é a dele, nunca uma suposição desta tela (CA-06).
-      await refresh(true);
     },
     [context, processId, refresh],
   );
 
+  /** "Conferir de novo": só relê o servidor; nenhum pedido de emissão sai daqui. */
+  const recheck = async (reissue: boolean) => {
+    const scope = reissue ? "reissue" : "batch";
+    const current = reissue ? reissueOutcomes : outcomes;
+    if (inflight.current[scope] || !current) return;
+    inflight.current[scope] = true;
+    const setSending = reissue ? setReissueBusy : setBusy;
+    setSending(true);
+    try {
+      (reissue ? setReissueOutcomes : setOutcomes)(settleOutcomes(current, await refresh(true)));
+    } finally {
+      inflight.current[scope] = false;
+      setSending(false);
+    }
+  };
+
+  /** "Tentar de novo": repete só os pedidos que o servidor não mostra, com a mesma chave; os outros resultados ficam. */
+  const retry = (reissue: boolean) => {
+    const current = (reissue ? reissueOutcomes : outcomes) ?? [];
+    const requests = current.flatMap((outcome) => (outcome.followUp?.kind === "retry" ? [{ chargeId: outcome.chargeId, role: outcome.followUp.role }] : []));
+    void submit(requests, reissue, current);
+  };
+
   const openIssue = (chargeIds: readonly string[]) => {
-    keys.current = new Map();
-    setOutcomes(null);
+    if (!busy) setOutcomes(null);
     setDialog({ chargeIds });
   };
 
-  // Só a chave e o resultado do serviço reemitido: o lote (e o formulário inline da C) ficam como estão.
+  // Só o resultado do serviço reemitido: o lote (e o formulário inline da C) ficam como estão.
   const openReissue = (chargeId: string) => {
-    reissueKeys.current = new Map();
-    setReissueOutcomes(null);
+    if (!reissueBusy) setReissueOutcomes(null);
     setDialog({ chargeIds: [chargeId], reissue: true });
+  };
+
+  // Fechar a janela com o pedido no ar, ou com um resultado ainda por conferir, não some com ele: ele passa para o painel.
+  const closeDialog = () => {
+    const unresolved = (list: readonly NfseIssueOutcome[] | null) => list?.some((outcome) => outcome.followUp) === true;
+    if (dialog?.reissue) {
+      if (!reissueBusy && !unresolved(reissueOutcomes)) setReissueOutcomes(null);
+    } else if (!busy && !unresolved(outcomes)) {
+      setOutcomes(null);
+    }
+    setDialog(null);
+  };
+
+  const resultsBox = (reissue: boolean) => {
+    const current = reissue ? reissueOutcomes : outcomes;
+    const inDialog = dialog !== null && (dialog.reissue === true) === reissue;
+    if (!current || inDialog) return null;
+    const sending = reissue ? reissueBusy : busy;
+    return (
+      <div role="group" aria-label={reissue ? "Resultado da nova nota" : "Resultado da emissão"} style={{ marginBottom: 12 }}>
+        <NfseIssueResults rows={rows} outcomes={current} busy={sending} onRecheck={() => void recheck(reissue)} onRetry={() => retry(reissue)} />
+        {sending ? null : (
+          <button type="button" className="pat-link" onClick={() => (reissue ? setReissueOutcomes : setOutcomes)(null)}>
+            Dispensar
+          </button>
+        )}
+      </div>
+    );
   };
 
   const header = (
@@ -332,25 +412,29 @@ export function NfseProcessPanel({
             <Send size={15} aria-hidden="true" />
             Próximo passo: emitir {issuable.length > 1 ? `${issuable.length} notas` : "1 nota"}
           </b>
-          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={outcomes} onSubmit={(role, ids) => void submit(role, ids, false)} />
+          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={null} onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), false, [])} />
         </div>
       ) : null}
+      {resultsBox(false)}
+      {resultsBox(true)}
       {body}
       {dialog ? (
-        <Modal title={dialog.reissue ? "Emitir nota de novo" : appearance === "B" ? "Emitir notas de serviço" : "Emitir nota fiscal de serviço"} open onClose={() => setDialog(null)}>
+        <Modal title={dialog.reissue ? "Emitir nota de novo" : appearance === "B" ? "Emitir notas de serviço" : "Emitir nota fiscal de serviço"} open onClose={closeDialog}>
           {dialog.reissue ? (
             <p role="note" data-reemissao="" className="pat-banner pat-banner--warning" style={{ margin: "0 0 10px" }}>
               A nota anterior deste serviço foi cancelada. Emitir de novo cria outra nota, com novo imposto.
             </p>
           ) : null}
           <NfseIssueForm
-            rows={dialog.reissue ? rows.filter((row) => row.chargeId === dialog.chargeIds[0]) : rows.filter((row) => !row.reissuable && (dialog.chargeIds.includes(row.chargeId) || (appearance === "B" && row.issuable)))}
+            rows={dialog.reissue ? rows.filter((row) => row.chargeId === dialog.chargeIds[0]) : rows.filter((row) => (!row.reissuable || outcomes?.some((outcome) => outcome.chargeId === row.chargeId)) && (dialog.chargeIds.includes(row.chargeId) || (appearance === "B" && row.issuable)))}
             initialSelected={dialog.chargeIds}
             mode={appearance === "B" && !dialog.reissue ? "steps" : "single"}
             busy={dialog.reissue ? reissueBusy : busy}
             outcomes={dialog.reissue ? reissueOutcomes : outcomes}
-            onSubmit={(role, ids) => void submit(role, ids, dialog.reissue === true)}
-            onClose={() => setDialog(null)}
+            onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), dialog.reissue === true, [])}
+            onClose={closeDialog}
+            onRecheck={() => void recheck(dialog.reissue === true)}
+            onRetry={() => retry(dialog.reissue === true)}
           />
         </Modal>
       ) : null}

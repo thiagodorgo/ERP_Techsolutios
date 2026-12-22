@@ -8,9 +8,9 @@ import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../com
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { FISCAL_SITUATION, RECIPIENT_LABEL, formatBrl, formatDateTime, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
-import { FISCAL_DOCUMENT_STATUSES, type FiscalApiContext, type FiscalDocument, type FiscalDocumentDetail, type FiscalDocumentDetailWithCapabilities, type FiscalDocumentStatus } from "../fiscal-documents.types";
+import { FISCAL_DOCUMENT_STATUSES, type FiscalDocument, type FiscalDocumentDetail, type FiscalDocumentDetailWithCapabilities, type FiscalDocumentStatus } from "../fiscal-documents.types";
 import type { FiscalDocumentsState } from "../useFiscalDocuments";
-import { FiscalDocumentActions, type FiscalNotice } from "./FiscalDocumentActions";
+import { FiscalDocumentActions, type FiscalActionsHost, type FiscalNotice } from "./FiscalDocumentActions";
 
 // B-NFSE-TELA (F2) — peças das 3 aparências da tela "Documentos fiscais" (`/finance/documentos-fiscais`), no padrão
 // `D-PADRAO-BLOCOS-CLICAVEIS` (referências `nfse-3opcoes.reference.html` e `financeiro-ab.reference.html`; tela-modelo
@@ -23,7 +23,7 @@ export const EMPTY_FISCAL_FILTER: FiscalFilter = { status: null, yardId: null, a
 
 export type FiscalDetailState = { readonly loading: boolean; readonly detail: FiscalDocumentDetail | null; readonly failed: boolean };
 
-export type FiscalDocumentsViewModel = {
+export type FiscalDocumentsViewModel = FiscalActionsHost & {
   readonly list: FiscalDocumentsState;
   readonly filter: FiscalFilter;
   readonly onFilter: (next: FiscalFilter) => void;
@@ -34,12 +34,8 @@ export type FiscalDocumentsViewModel = {
   readonly details: Readonly<Record<string, FiscalDetailState>>;
   readonly onOpen: (document: FiscalDocument) => void;
   readonly onRetry: () => void;
-  // F5 — atualizar, cancelar e arquivar. `context` fala com a API; `onChanged` relê a lista e o detalhe depois de cada
-  // ação; `notice` é o aviso da página (some quando a nota sai da lista, como no arquivar).
-  readonly context: FiscalApiContext;
-  readonly onChanged: (documentId: string) => Promise<FiscalDocumentDetail | null>;
+  // F5 — o aviso da página: leva o resultado de uma ação quando a linha já saiu da lista. As ações vêm de `FiscalActionsHost`.
   readonly notice: FiscalNotice | null;
-  readonly onNotice: (notice: FiscalNotice | null) => void;
 };
 
 function plural(n: number, one: string, many: string): string {

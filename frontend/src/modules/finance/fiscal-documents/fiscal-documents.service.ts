@@ -59,15 +59,17 @@ export async function archiveFiscalDocument(context: FiscalApiContext, documentI
 /**
  * Emitir a nota de UM serviço. `clientActionId` é a chave de idempotência: reenviar com a mesma chave devolve a mesma
  * nota (o servidor não duplica). O servidor responde 202 com a situação gravada — normalmente "na fila de envio", nunca
- * "emitida": a confirmação vem da prefeitura, depois.
+ * "emitida": a confirmação vem da prefeitura, depois. `reissue` é a intenção explícita de emitir OUTRA nota para um
+ * serviço cuja última nota foi cancelada: só o gesto na própria linha a manda. Sem ela, o servidor recusa
+ * (`reissue_required`); o lote nunca a manda.
  */
 export async function issueNfse(
   context: FiscalApiContext,
   target: { readonly processId: string; readonly chargeId: string },
-  body: { readonly recipientRole: FiscalRecipientRole; readonly clientActionId: string },
+  body: { readonly recipientRole: FiscalRecipientRole; readonly clientActionId: string; readonly reissue?: boolean },
 ): Promise<{ readonly id: string; readonly status: FiscalDocumentStatus }> {
   const path = `/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse`;
-  return adaptIssuedDocument(await apiRequest<unknown>(path, { ...context, method: "POST", body: { recipientRole: body.recipientRole, client_action_id: body.clientActionId } }));
+  return adaptIssuedDocument(await apiRequest<unknown>(path, { ...context, method: "POST", body: { recipientRole: body.recipientRole, client_action_id: body.clientActionId, ...(body.reissue === true ? { reissue: true } : {}) } }));
 }
 
 /** Teto de processos por pedido de resumo (o servidor aceita 1..100). */
