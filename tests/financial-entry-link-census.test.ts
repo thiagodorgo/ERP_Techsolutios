@@ -56,6 +56,13 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   // bancário realizado). A relação espelha o backstop RESTRICT; o lançamento é dono da FK e a
   // categoria não é dona-de-desfazer (estorno copia o id, nunca apaga a categoria).
   "FinancialCategory.entries",
+  // B-J4 — reversos estruturais das FKs `yard_id`, `settlement_batch_id` e `cash_session_id` do próprio lançamento
+  // (migração 20261222150000). Nenhum é dono de desfazer: o pátio e o lote só dizem de onde o dinheiro veio, e o estorno
+  // do lançamento de um lote é o de qualquer liquidação. O caixa não reclama o lançamento, mas dinheiro de caixa FECHADO
+  // não se exclui: a conferência é por situação do caixa, sob trava, dentro do próprio `delete`.
+  "Yard.financial_entries",
+  "FinancialSettlementBatch.entries",
+  "FinancialCashSession.entries",
 ]);
 
 type ParsedModel = { readonly name: string; readonly fields: readonly ParsedField[] };

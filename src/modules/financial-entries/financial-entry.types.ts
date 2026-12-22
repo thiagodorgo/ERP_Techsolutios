@@ -34,6 +34,9 @@ export type FinancialEntry = {
   readonly tenantId: string;
   readonly accountId: string;
   readonly titleId?: string;
+  readonly yardId?: string;
+  readonly settlementBatchId?: string;
+  readonly cashSessionId?: string;
   readonly direction: string;
   readonly amount: number;
   readonly currency: string;
@@ -69,10 +72,18 @@ export type FinancialEntryReplayDetails = {
 
 // title_id/reversal_of NÃO entram pelo create público (avulso). title_id vem só da liquidação
 // (payTitle); reversal_of vem só do estorno (reverse). reconciled nasce false (Ω4-5).
+/** B-J4 — o que a unidade do lote já travou, para não repetir por parte. */
+export type LedgerReservation = { readonly cashSessionId?: string; readonly accountsReserved: true };
+
 export type CreateFinancialEntryInput = {
   readonly tenantId: string;
   readonly accountId: string;
   readonly titleId?: string;
+  readonly yardId?: string;
+  readonly settlementBatchId?: string;
+  // B-J4 — reservas que a unidade do lote já fez (uma vez por lote). Uso interno: nenhuma rota preenche. Sem isto, a
+  // escrita em dinheiro trava sozinha o caixa aberto do pátio e da conta; ninguém de fora escolhe o caixa.
+  readonly reserved?: LedgerReservation;
   readonly direction: string;
   readonly amount: number;
   readonly currency: string;
@@ -119,6 +130,9 @@ export type ListFinancialEntryInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
   readonly accountId?: string;
+  // B-J4 — recorte de pátio do ator. Ausente = organização inteira (inclui o legado sem pátio); presente = só esses
+  // pátios, e lista vazia não casa nada.
+  readonly yardIds?: readonly string[];
   readonly direction?: string;
   readonly category?: string;
   // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, por igualdade, aplicado no servidor (o
@@ -144,6 +158,7 @@ export type AggregateFinancialEntryInput = {
   readonly direction?: string;
   readonly reconciled?: boolean;
   readonly divergenceType?: string;
+  readonly yardIds?: readonly string[]; // B-J4 — mesmo recorte de ListFinancialEntryInput
   // Datas CIVIS do negócio (inclusivas), comparadas com a data civil de `occurred_at` em BUSINESS_TIMEZONE.
   readonly fromDate?: string;
   readonly toDate?: string;
@@ -181,10 +196,12 @@ export type ListFinancialEntryResult = {
 export type FinancialAccountBalance = {
   readonly accountId: string;
   readonly currency: string;
-  readonly openingBalance: number;
-  readonly in: number;
-  readonly out: number;
-  readonly balance: number;
+  // B-J4 (EJ-1.4) — quem não vê todos os pátios da conta recebe null, nunca um número parcial com cara de saldo.
+  readonly openingBalance: number | null;
+  readonly in: number | null;
+  readonly out: number | null;
+  readonly balance: number | null;
+  readonly consolidated: boolean;
 };
 
 // B-LEG-M04-04 F1 — extrato com SALDO CORRENTE por linha e totais do recorte (A2). `saldo_corrente_cents`
@@ -205,6 +222,7 @@ export type FinancialStatementInput = {
   readonly divergenceType?: string;
   readonly paymentMethod?: string;
   readonly category?: string;
+  readonly yardIds?: readonly string[]; // B-J4 — mesmo recorte de ListFinancialEntryInput
   readonly limit: number;
   readonly offset: number;
   readonly ordering: FinancialStatementOrdering;
@@ -242,13 +260,16 @@ export type FinancialStatementPage = {
   readonly boundaryBalanceCents: number;
 };
 
+// B-J4 (EJ-1.4) — `consolidated: false`: o ator vê só parte dos pátios da conta. As linhas são as dele; abertura, saldo
+// por linha, totais e saldos da conta saem null.
 export type FinancialStatementResult = {
-  readonly account: FinancialStatementAccount;
-  readonly openingBalanceCents: number;
-  readonly items: readonly FinancialStatementItem[];
-  readonly totals: FinancialStatementTotals;
-  readonly closingBalanceCents: number;
-  readonly accountBalanceCents: number;
+  readonly consolidated: boolean;
+  readonly account: Omit<FinancialStatementAccount, "openingBalance"> & { readonly openingBalance: number | null };
+  readonly openingBalanceCents: number | null;
+  readonly items: readonly { readonly entry: FinancialEntry; readonly saldoCorrenteCents: number | null }[];
+  readonly totals: FinancialStatementTotals | null;
+  readonly closingBalanceCents: number | null;
+  readonly accountBalanceCents: number | null;
   readonly limit: number;
   readonly offset: number;
   readonly total: number;

@@ -1072,6 +1072,10 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | GET/POST/DELETE | `/financial-titles/:id/payable` | `financial_titles:read`/`create`/`update` | Vínculo conta-a-pagar do título. |
 | POST | `/financial-titles/:id/pay` | `financial_entries:create` | Liquida título → gera lançamento no caixa (chokepoint de competência); `payment_method=check` → `422 cheque_required`. B-SAN3-12a: título com cheque vinculado pendente → `422 title_has_pending_cheque` com `details` (contrato abaixo). B-LEG-M04-03b: a baixa aplica a regra de lado — 404 do título na organização primeiro, depois `403 direction_forbidden` quando o ator não pode ler aquele lado, e as regras de negócio (422) por último; o mesmo vale para `POST /cheques` com `title_id`, `PATCH /cheques/:id` que vincula e `POST /cheques/:id/clear` de cheque vinculado; cheque sem título não passa pela regra. |
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-entries` | `financial_entries:read`/`create`/`update` | Lançamentos de caixa/extrato; criação avulsa com `payment_method=check` → `422 cheque_required`. |
+| POST | `/financial-title-settlement-batches` | `financial_entries:create` (+ `cheques:create` se houver parte em cheque; + leitura do lado do título) | B-J4: baixa agrupada, vários títulos e meios num ato só (contrato abaixo). |
+| GET | `/financial-cash-sessions/current` | `financial_entries:read` | B-J4: caixa aberto do pátio e da conta (`yard_id`, `account_id`), ou `null`. |
+| POST | `/financial-cash-sessions/open` | `financial_entries:create` | B-J4: abre o caixa do pátio e da conta. |
+| POST | `/financial-cash-sessions/:id/close` | `financial_entries:update` | B-J4: fecha com o valor contado; diferença exige justificativa. |
 | POST | `/financial-entries/:id/reverse` | `financial_entries:reverse` | Estorna lançamento. Se houver `title_id`, conserva a autorização de lado do título; o 404 do lançamento precede o 403 `direction_forbidden`. |
 | PATCH | `/financial-entries/:id/reconcile` | `financial_entries:update` (+ `financial_entries:unreconcile` ou a política da organização para `reconciled:false`) | Concilia/desconcilia lançamento. B-SAN3-12a: CAS OBRIGATÓRIO por estado lógico (`expected_reconciled` + `expected_reconciled_at`). |
 | GET | `/financial-entries/reconciliation-policy` | `financial_entries:read` | B-SAN3-12a: `{ canUnreconcile, delegatedToFinance }` calculado para o ator. |
@@ -1239,6 +1243,41 @@ baixa grava o lançamento e o abatimento/status do título na MESMA transação;
 estorno copia o inancialCategoryId do original. A UI das duas telas exige a escolha; a coluna continua anulável para
 o acervo e para portas internas fora das duas telas.
 **Permissões de título (`financial_title_permissions@2026-12-04.b-leg-m04-02a`):**
+
+**Baixa agrupada, caixa do dia e pátio do dinheiro (`financial_settlement_batch@2026-12-22.b-j4`):**
+
+- **Pátio do lançamento.** Todo lançamento novo (`POST /financial-entries`, `/financial-titles/:id/pay` e o lote) carimba UM
+  pátio em `yard_id`. Sem `yard_id` no pedido vale o pátio do título e, na falta dele, o único pátio da conta; conta de
+  vários pátios → `400 yard_id_required`. Pátio fora do alcance do usuário, de outra organização ou inexistente →
+  `404 yard_not_found`, sempre igual. Pátio visível a que a conta não serve → `422 account_not_linked_to_yard`.
+  `POST /financial-titles` e `POST /cheques` aceitam `yard_id` opcional, com a mesma conferência; o cheque vinculado herda o
+  pátio do título, e o dinheiro da compensação e da devolução herda o do cheque.
+- **Quem vê o quê.** Lista, detalhe, agregado, edição, exclusão, conciliação e estorno de lançamento só alcançam os pátios
+  do usuário; fora deles, o mesmo 404 do inexistente. Lançamento antigo sem pátio só aparece a quem vê a organização
+  inteira. Em `GET /financial-accounts/:id/balance` e `/statement`, `consolidated: true` só quando o usuário vê todos os
+  pátios da conta; quem vê parte recebe `consolidated: false`, as linhas dos pátios dele e `null` em abertura, saldos (também
+  o de cada linha) e totais. O número parcial nunca sai com cara de saldo da conta.
+- **`POST /financial-title-settlement-batches`** — `{ yard_id, client_action_id, occurred_at, direction: "in"|"out", titles: [{
+  financial_title_id, parts: [{ amount, payment_method, account_id, financial_category_id?, cheque?: { bank, cheque_number,
+  due_date? } }] }] }`. Tudo ou nada: qualquer recusa não grava nada. As partes de cada título somam exatamente o saldo aberto
+  (`422 settlement_amount_mismatch`). Resposta `201` com `{ id, yardId, status, clientActionId, occurredAt, titleIds, entryIds,
+  chequeIds, replayed }`; `status` é `settled` ou `pending_cheque` (o cheque não paga o título antes de compensar). Repetir o
+  mesmo pedido com a mesma chave devolve `200` e o mesmo lote; a mesma chave com outro pedido → `409 client_action_collision`.
+  - Até 100 pagamentos por lote, somando as partes (`422 settlement_batch_too_large`), e até 10 por título.
+  - Cheque cobre um título só (`422 check_shared_across_titles`) e sozinho (`422 check_must_cover_title_alone`). Registrar cheque
+    no lote pede a mesma chave de `POST /cheques`: sem `cheques:create` → `403 cheque_create_forbidden`.
+  - Valem as recusas da baixa: `404 title_not_found`, `403 direction_forbidden`, `400 invalid_financial_category_reference`, `422
+    period_closed`, `account_inactive`, `currency_mismatch`, `title_cancelled`, `title_already_paid`, `title_has_pending_cheque`,
+    mais `422 direction_mismatch` (título do outro lado) e `duplicate_title`.
+  - Prazo estourado → `503 settlement_batch_timeout`: nada foi gravado, e a nova tentativa usa a mesma chave.
+- **Caixa do dia.** Dinheiro físico (`payment_method: "cash"`), venha da baixa, do avulso, do estorno, da quitação do pátio ou do
+  lote, exige caixa aberto do pátio e da conta: `422 cash_session_required`. Pix, cartão, transferência, boleto e cheque não
+  exigem. O estorno entra no caixa aberto agora, não no do lançamento original. Um caixa aberto por pátio e conta (`409
+  cash_session_already_open`). Fechar: esperado = abertura + entradas − saídas; contado diferente sem `difference_justification` →
+  `422 cash_session_difference_justification_required`. O fechamento não cria lançamento. Caixa de outro pátio, fechado ou
+  inexistente → `404 cash_session_not_found`.
+- **Excluir dinheiro já contado.** `DELETE /financial-entries/:id` de lançamento de caixa fechado → `409 cash_session_closed`;
+  corrige-se com estorno.
 
 - Nove chaves novas: `financial_titles:delete` e `financial_receivables:read|create|update|delete` /
   `financial_payables:read|create|update|delete`. A chave `financial_titles:<ação>` continua GERAL (vale

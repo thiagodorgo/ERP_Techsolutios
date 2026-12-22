@@ -61,6 +61,8 @@ export const M03_FLOW_CONTRACTS = {
     errorCodes: [
       "account_inactive",
       "amount_mismatch",
+      // B-J4 — quitar em dinheiro no balcão exige o caixa do pátio aberto.
+      "cash_session_required",
       "cheque_required",
       "currency_mismatch",
       "duplicate_action",

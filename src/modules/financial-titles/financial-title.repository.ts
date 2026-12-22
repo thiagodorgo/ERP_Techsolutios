@@ -120,6 +120,11 @@ export function invalidAccountReferenceError(): FinancialTitleError {
   );
 }
 
+/** B-J4 — pátio fora do alcance do ator, de outra organização ou inexistente: a mesma resposta. */
+export function titleYardNotFoundError(): FinancialTitleError {
+  return new FinancialTitleError(404, "FINANCIAL_TITLE_NOT_FOUND", "yard_not_found", "Yard was not found.");
+}
+
 export function invalidCostCenterReferenceError(): FinancialTitleError {
   return new FinancialTitleError(
     400,

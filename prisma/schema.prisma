@@ -139,12 +139,15 @@ model Tenant {
   release_authority_reversals                ReleaseAuthorityReversal[]
   suppliers                                 Supplier[]
   financial_accounts                        FinancialAccount[]
+  financial_account_yards                   FinancialAccountYard[]
   financial_titles                          FinancialTitle[]
   financial_title_launches                  FinancialTitleLaunch[]
   financial_title_changes                   FinancialTitleChange[]
   financial_title_abatements                FinancialTitleAbatement[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
+  financial_settlement_batches              FinancialSettlementBatch[]
+  financial_cash_sessions                   FinancialCashSession[]
   cheques                                   Cheque[]
   tags                                      Tag[]
   vehicle_types                             VehicleType[]
@@ -2770,6 +2773,8 @@ model FinancialAccount {
   financial_titles  FinancialTitle[]
   financial_entries FinancialEntry[]
   cheques           Cheque[]
+  yard_links        FinancialAccountYard[]
+  cash_sessions     FinancialCashSession[]
   manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
   @@unique([tenant_id, id])
@@ -2807,6 +2812,7 @@ model FinancialTitle {
   status            String                   @default("open") // open|scheduled|partially_paid|paid|in_dispute|cancelled
   competencia       String // 'YYYY-MM' derivado do issue_date (server-side)
   account_id        String?                  @db.Uuid // conta de liquidação prevista (FK composta)
+  yard_id           String?                  @db.Uuid // pátio do título; legado ambíguo permanece NULL
   work_order_id     String?                  @db.Uuid // proveniência (setado no Ω4-3; sem idempotência aqui)
   service_quote_id  String?                  @db.Uuid // proveniência
   // Ω4C PR-02 (Contas a Pagar por origem) — par GENÉRICO de proveniência para fontes de frota
@@ -2837,6 +2843,7 @@ model FinancialTitle {
   deleted_at        DateTime?                @db.Timestamptz(6)
   tenant            Tenant                   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account           FinancialAccount?        @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
+  yard              Yard?                    @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   work_order        WorkOrder?               @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
   // Ω4-3 (D-Ω4-C1) — itens do Financeiro da OS carimbados por este título no faturamento.
   invoiced_items    WorkOrderFinancialItem[]
@@ -2870,6 +2877,7 @@ model FinancialTitle {
   // B-LEG-M04-02b — uma parcela por número dentro do lançamento (launch_id NULL não colide: título sem lançamento fica fora).
   @@unique([tenant_id, launch_id, installment_number], map: "financial_titles_tenant_launch_installment_key")
   @@index([tenant_id, direction, status])
+  @@index([tenant_id, yard_id])
   @@index([tenant_id, cost_center_id])
   @@index([tenant_id, financial_category_id])
   @@index([tenant_id, due_date])
@@ -2987,6 +2995,9 @@ model FinancialEntry {
   tenant_id          String           @db.Uuid
   account_id         String           @db.Uuid // conta obrigatória
   title_id           String?          @db.Uuid // liquidação de título (opcional)
+  yard_id            String?          @db.Uuid // obrigatório para lançamentos novos; NULL somente legado
+  settlement_batch_id String?         @db.Uuid
+  cash_session_id    String?          @db.Uuid
   direction          String // in|out (app-level)
   amount             Decimal          @db.Decimal(12, 2) // > 0
   currency           String           @default("BRL")
@@ -3011,6 +3022,9 @@ model FinancialEntry {
   tenant             Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account            FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  yard               Yard?            @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  settlement_batch   FinancialSettlementBatch? @relation(fields: [tenant_id, settlement_batch_id], references: [tenant_id, id], onDelete: Restrict)
+  cash_session       FinancialCashSession? @relation(fields: [tenant_id, cash_session_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory? @relation("FinancialEntryHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
   title_abatements     FinancialTitleAbatement[]
@@ -3021,6 +3035,9 @@ model FinancialEntry {
   @@unique([tenant_id, id])
   @@index([tenant_id, account_id, occurred_at])
   @@index([tenant_id, title_id])
+  @@index([tenant_id, yard_id, occurred_at])
+  @@index([tenant_id, settlement_batch_id])
+  @@index([tenant_id, cash_session_id])
   @@index([tenant_id, financial_category_id])
   @@index([tenant_id, deleted_at])
   @@index([tenant_id, reconciled])
@@ -3046,6 +3063,8 @@ model Cheque {
   due_date         DateTime?        @db.Date // "bom para"/pré-datado — MEMO (não entra na competência)
   status           String           @default("registered") // registered|deposited|cleared|bounced|cancelled
   title_id         String?          @db.Uuid // título liquidado pela compensação deste cheque (opcional)
+  yard_id          String?          @db.Uuid
+  settlement_batch_id String?       @db.Uuid
   cleared_entry_id String?          @db.Uuid // lançamento postado ao compensar (app-level)
   bounce_entry_id  String?          @db.Uuid // contra-lançamento postado ao devolver-após-compensar (app-level)
   bounce_reason    String? // motivo da devolução (auditoria)
@@ -3058,13 +3077,82 @@ model Cheque {
   tenant           Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   account          FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   title            FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  yard             Yard?            @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  settlement_batch FinancialSettlementBatch? @relation(fields: [tenant_id, settlement_batch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, account_id, due_date])
   @@index([tenant_id, title_id])
+  @@index([tenant_id, yard_id])
+  @@index([tenant_id, settlement_batch_id])
   @@index([tenant_id, status])
   @@index([tenant_id, deleted_at])
   @@map("cheques")
+}
+
+// B-J4 — conta ↔ pátio N:N (D-DONO-2112-PERGUNTAS-FINANCEIRO, item 4).
+model FinancialAccountYard {
+  tenant_id  String   @db.Uuid
+  account_id String   @db.Uuid
+  yard_id    String   @db.Uuid
+  created_by String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  account    FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
+  yard       Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@id([tenant_id, account_id, yard_id], map: "financial_account_yards_tenant_account_yard_key")
+  @@index([tenant_id, yard_id, account_id], map: "financial_account_yards_tenant_yard_account_idx")
+  @@map("financial_account_yards")
+}
+
+// B-J4 — um ato de baixa agrupada: os lançamentos e cheques que nasceram dele apontam para cá.
+model FinancialSettlementBatch {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  yard_id             String   @db.Uuid
+  actor_user_id       String   @db.Uuid
+  client_action_id    String
+  request_fingerprint String
+  direction           String
+  currency            String   @default("BRL")
+  status              String   @default("settled")
+  occurred_at         DateTime @db.Timestamptz(6)
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+  tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yard                Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  entries             FinancialEntry[]
+  cheques             Cheque[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, yard_id, created_at])
+  @@map("financial_settlement_batches")
+}
+
+// B-J4 — caixa do dia: um aberto por pátio e conta. Só dinheiro físico entra nele.
+model FinancialCashSession {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String    @db.Uuid
+  yard_id                  String    @db.Uuid
+  account_id               String    @db.Uuid
+  status                   String    @default("open")
+  opening_amount           Decimal   @db.Decimal(12, 2)
+  expected_amount          Decimal?  @db.Decimal(12, 2)
+  counted_amount           Decimal?  @db.Decimal(12, 2)
+  difference_amount        Decimal?  @db.Decimal(12, 2)
+  difference_justification String?   @db.VarChar(500)
+  opened_by                String    @db.Uuid
+  opened_at                DateTime  @default(now()) @db.Timestamptz(6)
+  closed_by                String?   @db.Uuid
+  closed_at                DateTime? @db.Timestamptz(6)
+  tenant                    Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yard                      Yard      @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  account                   FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
+  entries                   FinancialEntry[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, yard_id, account_id, status])
+  @@map("financial_cash_sessions")
 }
 
 // Ω2-d — Tag (marcador/etiqueta). Chave natural [tenant_id, name]; desativação lógica via is_active.
@@ -4406,6 +4494,12 @@ model Yard {
   uop_branches         Branch[]          @relation("BranchUopYard")
   police_station       Poi?              @relation(fields: [tenant_id, police_station_id], references: [tenant_id, id], onDelete: Restrict)
   financial_account    FinancialAccount? @relation(fields: [tenant_id, financial_account_id], references: [tenant_id, id], onDelete: Restrict)
+  financial_account_links FinancialAccountYard[]
+  financial_titles     FinancialTitle[]
+  financial_entries    FinancialEntry[]
+  financial_cheques    Cheque[]
+  settlement_batches  FinancialSettlementBatch[]
+  cash_sessions       FinancialCashSession[]
   price_sheets         YardPriceSheet[]
   areas                YardArea[]
   impound_processes    ImpoundProcess[]

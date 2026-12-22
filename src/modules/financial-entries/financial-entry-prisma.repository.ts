@@ -4,6 +4,8 @@ import type { PrismaClient } from "@prisma/client";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
+import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -17,6 +19,8 @@ import type {
   UpdateFinancialEntryInput,
 } from "./financial-entry.types.js";
 import {
+  LEGACY_WITHOUT_YARD,
+  cashSessionRequiredError,
   duplicatePaymentError,
   invalidAccountReferenceError,
   periodClosedError,
@@ -27,20 +31,76 @@ import {
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
   type FinancialStatementReader,
+  type FinancialYardAccess,
 } from "./financial-entry.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * B-J4 (ET-3 a) — trava, por id, os caixas abertos do pátio para estas contas. Ordem global: depois de títulos,
+ * cheque e lançamento, antes da conta. Caixa que fechou durante a espera não volta na lista, e a escrita é recusada.
+ */
+export async function lockOpenCashSessionsTx(
+  client: PrismaExecutor,
+  tenantId: string,
+  yardId: string,
+  accountIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (accountIds.length === 0) return new Map();
+  const rows = await client.$queryRaw<Array<{ id: string; account_id: string }>>(Prisma.sql`
+    SELECT id, account_id FROM financial_cash_sessions
+     WHERE tenant_id = ${tenantId}::uuid AND yard_id = ${yardId}::uuid AND status = 'open'
+       AND account_id IN (${Prisma.join([...new Set(accountIds)].map((id) => Prisma.sql`${id}::uuid`))})
+     ORDER BY id FOR UPDATE
+  `);
+  const byAccount = new Map(rows.map((row) => [row.account_id, row.id]));
+  if (accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
+  return byAccount;
+}
+
+/** B-J4 (EC-4) — trava o caixa do lançamento; false = já fechado. O fechamento trava a mesma linha antes de somar. */
+export async function lockCashSessionIfOpenTx(client: PrismaExecutor, tenantId: string, cashSessionId: string): Promise<boolean> {
+  const rows = await client.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM financial_cash_sessions
+     WHERE tenant_id = ${tenantId}::uuid AND id = ${cashSessionId}::uuid AND status = 'open'
+     FOR UPDATE
+  `;
+  return rows.length === 1;
+}
+
+/**
+ * B-J4 (EJ-1) — os pátios de uma conta: o vínculo N:N ou a conta de recebimento cadastrada no pátio (que pode ter sido
+ * trocada depois da carga da migração e já é a conta que a quitação do balcão usa).
+ */
+export async function linkedYardIdsTx(client: PrismaExecutor, tenantId: string, accountId: string): Promise<readonly string[]> {
+  const rows = await client.$queryRaw<Array<{ yard_id: string }>>`
+    SELECT yard_id FROM financial_account_yards WHERE tenant_id = ${tenantId}::uuid AND account_id = ${accountId}::uuid
+    UNION
+    SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND financial_account_id = ${accountId}::uuid
+    ORDER BY 1
+  `;
+  return rows.map((row) => row.yard_id);
+}
 
 export class PrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
+    // B-J4 (ET-3 a) — o único INSERT de lançamento: dinheiro físico com pátio exige caixa aberto, venha de onde vier.
+    const cashSessionId =
+      input.reserved?.cashSessionId ??
+      (input.paymentMethod === "cash" && input.yardId !== undefined
+        ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId])).get(input.accountId)
+        : undefined);
     try {
       const record = await this.client.financialEntry.create({
         data: {
           tenant_id: input.tenantId,
           account_id: input.accountId,
           title_id: input.titleId ?? null,
+          yard_id: input.yardId ?? null,
+          settlement_batch_id: input.settlementBatchId ?? null,
+          cash_session_id: cashSessionId ?? null,
           direction: input.direction,
           amount: input.amount,
           currency: input.currency,
@@ -170,6 +230,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     if (input.direction !== undefined) filters.push(Prisma.sql`direction = ${input.direction}`);
     if (input.reconciled !== undefined) filters.push(Prisma.sql`reconciled = ${input.reconciled}`);
     if (input.divergenceType !== undefined) filters.push(Prisma.sql`divergence_type = ${input.divergenceType}`);
+    if (input.yardIds !== undefined) filters.push(yardFilter(input.yardIds));
     if (input.fromDate !== undefined) filters.push(Prisma.sql`${businessDay} >= ${input.fromDate}::date`);
     if (input.toDate !== undefined) filters.push(Prisma.sql`${businessDay} <= ${input.toDate}::date`);
     const rows = await this.client.$queryRaw<Array<{ bucket: string | null; count: number; inflow: string; outflow: string }>>`
@@ -250,6 +311,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     if (input.divergenceType !== undefined) recorte.push(Prisma.sql`divergence_type = ${input.divergenceType}`);
     if (input.paymentMethod !== undefined) recorte.push(Prisma.sql`payment_method = ${input.paymentMethod}`);
     if (input.category !== undefined) recorte.push(Prisma.sql`category = ${input.category}`);
+    if (input.yardIds !== undefined) recorte.push(yardFilter(input.yardIds));
     if (input.from !== undefined) recorte.push(Prisma.sql`${businessDay} >= ${input.from}::date`);
     if (input.to !== undefined) recorte.push(Prisma.sql`${businessDay} <= ${input.to}::date`);
     const whereRecorte = Prisma.join(recorte, " AND ");
@@ -264,6 +326,9 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
       readonly tenant_id: string;
       readonly account_id: string;
       readonly title_id: string | null;
+      readonly yard_id: string | null;
+      readonly settlement_batch_id: string | null;
+      readonly cash_session_id: string | null;
       readonly direction: string;
       readonly amount: string;
       readonly currency: string;
@@ -293,7 +358,8 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
 
     const [rows, totalsRows, accountRows] = await Promise.all([
       this.client.$queryRaw<StatementRow[]>`
-        SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.direction, w.amount::text AS amount,
+        SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.yard_id, w.settlement_batch_id,
+               w.cash_session_id, w.direction, w.amount::text AS amount,
                w.currency, w.payment_method, w.category, w.financial_category_id, w.occurred_at,
                w.competencia, w.description, w.reversal_of, w.reconciled, w.divergence_type,
                w.reconciliation_ref, w.reconciled_at, w.reconciled_by, w.client_action_id, w.created_by,
@@ -449,6 +515,33 @@ export class RlsPrismaAccountReader implements AccountReader {
   }
 }
 
+/** B-J4 (F1) — concessões, vínculos e pátios lidos do banco, cada leitura na sua transação com RLS. */
+export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  resolveScope(actor: { readonly tenantId: string; readonly userId: string }) {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) =>
+      resolveActorAccessScope({ listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) }, actor),
+    );
+  }
+  yardExists(tenantId: string, yardId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => (await tx.yard.count({ where: { tenant_id: tenantId, id: yardId } })) === 1);
+  }
+  linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => linkedYardIdsTx(tx, tenantId, accountId));
+  }
+  involvedYardIds(tenantId: string, accountId: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const linked = await linkedYardIdsTx(tx, tenantId, accountId);
+      const stamped = await tx.financialEntry.groupBy({
+        by: ["yard_id"],
+        where: { tenant_id: tenantId, account_id: accountId, deleted_at: null },
+      });
+      return [...new Set([...linked, ...stamped.map((row) => row.yard_id ?? LEGACY_WITHOUT_YARD)])];
+    });
+  }
+}
+
 export async function createPrismaFinancialEntryRepository(): Promise<RlsPrismaFinancialEntryRepository> {
   const { prisma } = await import("../../database/prisma.js");
   return new RlsPrismaFinancialEntryRepository(prisma);
@@ -467,6 +560,7 @@ export async function createPrismaFinancialStatementReader(): Promise<RlsPrismaF
 function buildWhere(input: ListFinancialEntryInput): Prisma.FinancialEntryWhereInput {
   const and: Prisma.FinancialEntryWhereInput[] = [];
   if (input.accountId !== undefined) and.push({ account_id: input.accountId });
+  if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.category !== undefined) and.push({ category: input.category });
   if (input.paymentMethod !== undefined) and.push({ payment_method: input.paymentMethod });
@@ -482,11 +576,20 @@ function buildWhere(input: ListFinancialEntryInput): Prisma.FinancialEntryWhereI
   };
 }
 
+// Lista vazia não casa nada (ator sem pátio nenhum), e lançamento sem pátio nunca casa.
+function yardFilter(yardIds: readonly string[]): Prisma.Sql {
+  if (yardIds.length === 0) return Prisma.sql`FALSE`;
+  return Prisma.sql`yard_id IN (${Prisma.join(yardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
+}
+
 function mapRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly account_id: string;
   readonly title_id: string | null;
+  readonly yard_id: string | null;
+  readonly settlement_batch_id: string | null;
+  readonly cash_session_id: string | null;
   readonly direction: string;
   readonly amount: Prisma.Decimal | string;
   readonly currency: string;
@@ -514,6 +617,9 @@ function mapRecord(record: {
     tenantId: record.tenant_id,
     accountId: record.account_id,
     titleId: record.title_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
+    settlementBatchId: record.settlement_batch_id ?? undefined,
+    cashSessionId: record.cash_session_id ?? undefined,
     direction: record.direction,
     amount: Number(record.amount),
     currency: record.currency,

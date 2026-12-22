@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
-import { PrismaFinancialEntryRepository } from "../financial-entries/financial-entry-prisma.repository.js";
+import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
   PrismaFinancialTitleRepository,
@@ -47,6 +47,7 @@ export function createFinancialUowContextForTx(
     // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
     customers: new PrismaCustomerRepository(tx),
     suppliers: new PrismaSupplierRepository(tx, rootClient),
+    lockCashSessionIfOpen: (cashSessionId) => lockCashSessionIfOpenTx(tx, tenantId, cashSessionId),
     assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
   };
 }

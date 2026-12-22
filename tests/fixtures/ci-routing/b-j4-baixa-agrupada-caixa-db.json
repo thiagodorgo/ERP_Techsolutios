@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-j4-baixa-agrupada-caixa-db.test.ts",
+  "destination": "postgres",
+  "reason": "Corridas entre lote, caixa e fechamento, índices parciais e recorte de pátio exigem PostgreSQL com FORCE RLS e papel efêmero NOSUPERUSER NOBYPASSRLS."
+}

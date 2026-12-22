@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
   createMemoryFinancialTitleService,
@@ -42,7 +43,9 @@ import {
   InMemoryFinancialEntryRepository,
   accountInactiveError,
   accountNotFoundError,
+  accountNotLinkedToYardError,
   alreadyReversedError,
+  cashSessionClosedError,
   chequeEntryImmutableError,
   clientActionConflictError,
   reversalPairImmutableError,
@@ -55,12 +58,15 @@ import {
   reconciliationStaleError,
   settlementEntryImmutableError,
   titleRestoreConflictError,
+  yardNotFoundError,
+  yardRequiredError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
   type FinancialStatementReader,
+  type FinancialYardAccess,
 } from "./financial-entry.repository.js";
 import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import {
@@ -81,6 +87,7 @@ import type {
   FinancialEntryReplayDetails,
   FinancialStatementInput,
   FinancialStatementResult,
+  LedgerReservation,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -186,6 +193,8 @@ export type FinancialEntryServiceExtras = {
   readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
   /** B-LEG-M04-04 F1 — fonte do extrato com saldo corrente. Default: o próprio repositório, quando ele o implementa. */
   readonly statementReader?: FinancialStatementReader;
+  /** B-J4 (F1) — recorte de pátio. Ausente só nas fábricas de memória; a de produção sempre injeta. */
+  readonly yardAccess?: FinancialYardAccess;
 };
 
 function abatementMustSettleError(): FinancialEntryError {
@@ -368,6 +377,7 @@ export class FinancialEntryService {
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
     const input: ListFinancialEntryInput = {
       tenantId: actor.tenantId,
+      ...(await this.yardSlice(actor)),
       includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
       accountId: parseOptionalFilterUuid(query.account_id ?? query.accountId),
       direction: parseFilterToken(query.direction),
@@ -405,6 +415,7 @@ export class FinancialEntryService {
     if (financialCategoryId !== undefined) {
       await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
     }
+    const yardId = await this.resolveEntryYard(actor, account.id, parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"));
 
     // CHOKEPOINT (D-Ω4-A3) — toda escrita de lançamento atravessa ANTES de gravar (competência fechada
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
@@ -413,6 +424,7 @@ export class FinancialEntryService {
     return this.repository.create({
       tenantId: actor.tenantId,
       accountId: account.id,
+      yardId,
       direction,
       amount,
       currency,
@@ -430,7 +442,7 @@ export class FinancialEntryService {
 
   async get(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
     const entry = await this.repository.findById(actor.tenantId, parseRequiredUuid(financialEntryId, "financialEntryId"));
-    if (!entry) {
+    if (!entry || !(await this.canSeeEntry(actor, entry))) {
       throw entryNotFoundError();
     }
     return entry;
@@ -491,6 +503,9 @@ export class FinancialEntryService {
       // leitura tem de ser da tx). Quem perdeu a corrida vê a contrapartida/estado commitado do
       // vencedor e recebe os MESMOS erros do controle sequencial (422 reversal_pair_immutable / 404).
       await this.assertUndoAllowed("delete", DELETE_UNDO_ORDER, actor, locked, this.unitUndoReaders(ctx));
+      // B-J4 (EC-4) — dinheiro já contado num caixa fechado não se exclui: corrige-se com estorno. A trava é a mesma do
+      // fechamento, então ou a exclusão entra antes e o fechamento não a soma, ou ela espera e é recusada.
+      if (locked.cashSessionId !== undefined && !(await ctx.lockCashSessionIfOpen(locked.cashSessionId))) throw cashSessionClosedError(); // exclusao no caixa
 
       const removed = await ctx.entries.softDelete(actor.tenantId, locked.id, actor.userId);
       if (!removed) {
@@ -558,6 +573,9 @@ export class FinancialEntryService {
       const counter = await ctx.entries.create({
         tenantId: actor.tenantId,
         accountId: locked.accountId,
+        // B-J4 (ET-3 d) — o pátio é o do original e o caixa é o aberto AGORA (o do original pode já ter fechado).
+        // Lançamento antigo sem pátio estorna sem caixa: o dinheiro dele nunca passou por caixa nenhum.
+        yardId: locked.yardId,
         direction: locked.direction === "in" ? "out" : "in",
         amount: locked.amount,
         currency: locked.currency,
@@ -717,6 +735,7 @@ export class FinancialEntryService {
     const input: AggregateFinancialEntryInput = {
       tenantId: actor.tenantId,
       groupBy,
+      ...(await this.yardSlice(actor)),
       accountId: parseOptionalFilterUuid(query.account_id ?? query.accountId),
       direction: parseFilterToken(query.direction),
       reconciled: parseOptionalFilterBoolean(query.reconciled),
@@ -772,6 +791,10 @@ export class FinancialEntryService {
             paymentMethod,
             occurredAtMs: occurredAtProvided ? occurredAt.getTime() : undefined,
           };
+    // B-J4 (F1) — o acesso ao pátio decide ANTES de repetição, saldo e situação: título de pátio alheio responde igual
+    // ao inexistente, e nada sobre ele aparece numa recusa posterior.
+    const requestedYardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const titleYardId = await this.assertTitleYardVisible(actor, titleId, requestedYardId);
     if (attempt !== undefined) {
       await this.classifyPaymentReplayBeforePayability(actor, attempt);
     }
@@ -805,6 +828,7 @@ export class FinancialEntryService {
     if (financialCategoryId !== undefined) {
       await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
     }
+    const yardId = await this.resolveEntryYard(actor, account.id, requestedYardId ?? titleYardId);
 
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
@@ -821,6 +845,7 @@ export class FinancialEntryService {
           userId: actor.userId,
           title,
           account,
+          yardId,
           amount,
           abatementAmount,
           abatementReason,
@@ -925,6 +950,9 @@ export class FinancialEntryService {
     if (!account) {
       throw accountNotFoundError();
     }
+    if (!(await this.accountView(actor, account.id)).consolidated) {
+      return { accountId: account.id, currency: account.currency, openingBalance: null, in: null, out: null, balance: null, consolidated: false };
+    }
     const { inflow, outflow } = await this.repository.sumByAccount(actor.tenantId, account.id);
     return {
       accountId: account.id,
@@ -935,6 +963,7 @@ export class FinancialEntryService {
       in: roundMoney(inflow),
       out: roundMoney(outflow),
       balance: roundMoney(roundMoney(account.openingBalance) + roundMoney(inflow) - roundMoney(outflow)),
+      consolidated: true,
     };
   }
 
@@ -949,9 +978,11 @@ export class FinancialEntryService {
     if (!account) {
       throw accountNotFoundError();
     }
+    const view = await this.accountView(actor, account.id);
 
     const input: FinancialStatementInput = {
       tenantId: actor.tenantId,
+      ...(view.consolidated ? {} : { yardIds: view.visibleYardIds }),
       accountId: account.id,
       // Datas CIVIS do negócio (YYYY-MM-DD), inclusivas; inválida → 400 invalid_from/invalid_to (mesmo
       // parser ESTRITO do agregado — não o leniente do filtro de listagem).
@@ -971,10 +1002,26 @@ export class FinancialEntryService {
     const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
     const page = await reader.listStatement(input, openingBalanceCents);
 
+    if (!view.consolidated) {
+      return {
+        consolidated: false,
+        account: { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: null },
+        openingBalanceCents: null,
+        items: page.items.map((item) => ({ entry: item.entry, saldoCorrenteCents: null })),
+        totals: null,
+        closingBalanceCents: null,
+        accountBalanceCents: null,
+        limit: input.limit,
+        offset: input.offset,
+        total: page.total,
+      };
+    }
+
     const closingBalanceCents =
       page.items.length > 0 ? page.items[page.items.length - 1]!.saldoCorrenteCents : page.boundaryBalanceCents;
 
     return {
+      consolidated: true,
       account: {
         id: account.id,
         name: account.name,
@@ -1010,10 +1057,65 @@ export class FinancialEntryService {
   // que o chokepoint consulta antes de qualquer mutação (update/delete/reverse).
   private async getWritable(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
     const current = await this.repository.findById(actor.tenantId, parseRequiredUuid(financialEntryId, "financialEntryId"));
-    if (!current || current.deletedAt != null) {
+    if (!current || current.deletedAt != null || !(await this.canSeeEntry(actor, current))) {
       throw entryNotFoundError();
     }
     return current;
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // B-J4 (F1, EJ-1) — PÁTIO. A concessão vem do banco a cada chamada; sem concessão nenhuma o ator não vê nada.
+  // Lançamento antigo sem pátio só aparece a quem vê a organização inteira (decisão do dono, 21/12).
+  // -----------------------------------------------------------------------------------------------
+  private async yardSlice(actor: FinancialEntryActorContext): Promise<{ readonly yardIds?: readonly string[] }> {
+    const scope = await this.extras.yardAccess?.resolveScope(actor);
+    return scope === undefined || scope.organizationWide ? {} : { yardIds: [...scope.yardIds] };
+  }
+
+  private async canSeeEntry(actor: FinancialEntryActorContext, entry: FinancialEntry): Promise<boolean> {
+    const scope = await this.extras.yardAccess?.resolveScope(actor);
+    return scope === undefined || canAccessRequiredYard(scope, entry.yardId);
+  }
+
+  private async accountView(
+    actor: FinancialEntryActorContext,
+    accountId: string,
+  ): Promise<{ readonly consolidated: boolean; readonly visibleYardIds: readonly string[] }> {
+    const access = this.extras.yardAccess;
+    if (access === undefined) return { consolidated: true, visibleYardIds: [] };
+    return consolidatedAccountView(await access.resolveScope(actor), await access.involvedYardIds(actor.tenantId, accountId));
+  }
+
+  private async assertTitleYardVisible(
+    actor: FinancialEntryActorContext,
+    titleId: string,
+    requestedYardId: string | undefined,
+  ): Promise<string | undefined> {
+    const access = this.extras.yardAccess;
+    if (access === undefined) return undefined;
+    const title = await (await this.resolveTitleService()).get(this.toTitleActor(actor), titleId);
+    if (!canAccessRequiredYard(await access.resolveScope(actor), title.yardId)) throw titleNotFoundError();
+    if (requestedYardId !== undefined && title.yardId !== undefined && requestedYardId !== title.yardId) throw titleNotFoundError();
+    return title.yardId;
+  }
+
+  // Todo lançamento novo carimba UM pátio: o pedido (ou o do título) ou, na falta dele, o único pátio da conta. Conta de
+  // vários pátios nunca decide sozinha.
+  private async resolveEntryYard(
+    actor: FinancialEntryActorContext,
+    accountId: string,
+    requestedYardId: string | undefined,
+  ): Promise<string | undefined> {
+    const access = this.extras.yardAccess;
+    if (access === undefined) return requestedYardId;
+    const linked = await access.linkedYardIds(actor.tenantId, accountId);
+    const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
+    if (yardId === undefined) throw yardRequiredError();
+    if (!canAccessRequiredYard(await access.resolveScope(actor), yardId) || !(await access.yardExists(actor.tenantId, yardId))) {
+      throw yardNotFoundError();
+    }
+    if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
+    return yardId;
   }
 
   private async assertNoPendingCheque(pending: readonly { readonly id: string; readonly amount: number }[]): Promise<void> {
@@ -1022,14 +1124,7 @@ export class FinancialEntryService {
 
   // B-LEG-M12-08H — a lista fechada do histórico: categoria visível (global ou do tenant), ativa e kind=HISTORICO.
   private async resolveActiveHistoryCategory(tenantId: string, financialCategoryId: string): Promise<void> {
-    const resolver = this.extras.financialCategoryResolver;
-    if (!resolver) {
-      throw invalidFinancialCategoryReferenceError();
-    }
-    const item = await resolver.financialCategory(tenantId, financialCategoryId);
-    if (!(item !== undefined && item.isActive && item.kind === "HISTORICO")) {
-      throw invalidFinancialCategoryReferenceError();
-    }
+    await assertActiveHistoryCategory(this.extras.financialCategoryResolver, tenantId, financialCategoryId);
   }
 
   private assertMutable(entry: FinancialEntry): void {
@@ -1150,11 +1245,46 @@ export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, c
   await ctx.assertPeriodOpenShared(competencia, periodClosedError);
 }
 
+/** B-J4 (EJ-1.4) — quem vê todos os pátios da conta vê o consolidado; quem vê parte, só as linhas dos dele. */
+export function consolidatedAccountView(
+  scope: EffectiveUserAccessScope,
+  involvedYardIds: readonly string[],
+): { readonly consolidated: boolean; readonly visibleYardIds: readonly string[] } {
+  const visibleYardIds = involvedYardIds.filter((yardId) => scope.yardIds.has(yardId));
+  if (!scope.organizationWide && visibleYardIds.length === 0) throw accountNotFoundError();
+  const consolidated = scope.organizationWide || involvedYardIds.every((yardId) => scope.yardIds.has(yardId));
+  return { consolidated, visibleYardIds };
+}
+
+/** B-J4 (EC-2) — a regra única da categoria do histórico, para a baixa, o avulso e o lote. Sem resolvedor, recusa. */
+export async function assertActiveHistoryCategory(
+  resolver: FinancialEntryClassificationResolver | undefined,
+  tenantId: string,
+  financialCategoryId: string,
+): Promise<void> {
+  const item = await resolver?.financialCategory(tenantId, financialCategoryId);
+  if (!(item !== undefined && item.isActive && item.kind === "HISTORICO")) {
+    throw invalidFinancialCategoryReferenceError();
+  }
+}
+
+/** B-J4 (ET-3 c) — título já travado pela unidade: cancelado, pago ou com cheque pendente não entra no lote. */
+export async function assertTitleSettleableInUnit(ctx: FinancialUowContext, tenantId: string, title: FinancialTitle): Promise<void> {
+  if (title.status === "cancelled") throw titleCancelledError();
+  if (title.status === "paid") throw titleAlreadyPaidError();
+  const pendingCheques = await ctx.cheques.findPendingByTitle(tenantId, title.id);
+  if (pendingCheques.length > 0) throw titleHasPendingChequeError(pendingCheques);
+}
+
 export type TitlePaymentInUnitInput = {
   readonly tenantId: string;
   readonly userId: string;
   readonly title: FinancialTitle;
-  readonly account: FinancialAccountRef;
+  readonly account: Pick<FinancialAccountRef, "id" | "currency">;
+  readonly yardId?: string;
+  readonly settlementBatchId?: string;
+  // B-J4 — presente só no lote, que já travou o título, conferiu a situação dele e reservou caixa e conta.
+  readonly reserved?: LedgerReservation;
   readonly amount: number;
   readonly abatementAmount?: number;
   readonly abatementReason?: string;
@@ -1178,10 +1308,12 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
   // B-SAN3-12a (§4.2, R2-02) — trava a linha do TÍTULO antes de reler o conjunto pendente: o vínculo de cheque
   // (create/update com title_id) trava a MESMA linha. Vínculo que commitou depois do fast-fail e antes deste lock
   // é visto aqui → 422; vínculo que chega depois espera este lock e relê o título pago → title_already_paid.
-  await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
-  const pendingCheques = await ctx.cheques.findPendingByTitle(input.tenantId, input.title.id);
-  if (pendingCheques.length > 0) {
-    throw titleHasPendingChequeError(pendingCheques);
+  if (input.reserved === undefined) {
+    await ctx.titles.findByIdForUpdate(input.tenantId, input.title.id);
+    const pendingCheques = await ctx.cheques.findPendingByTitle(input.tenantId, input.title.id);
+    if (pendingCheques.length > 0) {
+      throw titleHasPendingChequeError(pendingCheques);
+    }
   }
 
   // Lançamento PRIMEIRO: o replay do client_action_id estoura P2002 → 409 AQUI, com o título
@@ -1190,6 +1322,9 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     tenantId: input.tenantId,
     accountId: input.account.id,
     titleId: input.title.id,
+    yardId: input.yardId,
+    settlementBatchId: input.settlementBatchId,
+    reserved: input.reserved,
     direction: input.direction,
     amount: input.amount,
     currency: input.account.currency,
@@ -1332,7 +1467,7 @@ export function resetFinancialEntryRuntimeForTests(): void {
 
 async function createPrismaFinancialEntryService(): Promise<FinancialEntryService> {
   const [
-  { createPrismaFinancialEntryRepository, createPrismaAccountReader, createPrismaFinancialStatementReader },
+  { createPrismaFinancialEntryRepository, createPrismaAccountReader, createPrismaFinancialStatementReader, RlsPrismaFinancialYardAccess },
   { createPrismaFinancialPeriodCloseRepository },
   { createDefaultFinancialTitleService },
   { createPrismaFinancialCategoryRepository },
@@ -1363,5 +1498,6 @@ async function createPrismaFinancialEntryService(): Promise<FinancialEntryServic
     abatementReader,
     financialCategoryResolver,
     statementReader,
+    yardAccess: new RlsPrismaFinancialYardAccess(prisma),
   });
 }

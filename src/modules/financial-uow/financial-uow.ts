@@ -106,6 +106,11 @@ export interface FinancialUowContext {
    * Período fechado → lança `onClosed(period)` e a unidade inteira desfaz.
    */
   assertPeriodOpenShared(period: string, onClosed: (period: string) => Error): Promise<void>;
+  /**
+   * B-J4 (EC-4) — trava o caixa do lançamento; false = já fechado. Na memória não existe caixa: quem chega aqui com um
+   * é dado montado à mão, e a resposta fecha (false).
+   */
+  lockCashSessionIfOpen(cashSessionId: string): Promise<boolean>;
 }
 
 export interface FinancialUnitOfWork {
@@ -166,6 +171,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         workOrderItems: journaledWorkOrderItems(this.deps.workOrderItems, workOrderItemJournal, tenantId),
         customers: journaledCustomers(this.deps.customers, customerJournal),
         suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
+        lockCashSessionIfOpen: async () => false,
         assertPeriodOpenShared: async (period, onClosed) => {
           // Memória não tem advisory lock — o mutex por tenant serializa as UNIDADES entre si (e só
           // isso: escrita direta no repositório não passa por ele). Aqui fica o re-check, que é a
