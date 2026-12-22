@@ -7739,6 +7739,8 @@ model LegacyBilledPeriodCheck {
   status                String
   legacy_billed_through DateTime?      @db.Date
   note                  String?
+  other_charges         String?
+  other_charge_ids      String[]       @default([]) @db.Uuid
   checked_by            String         @db.Uuid
   checked_at            DateTime       @default(now()) @db.Timestamptz(6)
   created_at            DateTime       @default(now()) @db.Timestamptz(6)

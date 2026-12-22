@@ -1531,12 +1531,16 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-LEG-M03-04-SERVIDOR: lê somente o vínculo de promoção do tenant e processo explícitos no tx recebido de withTenantRls; T-13 prova promovido pendente e o controle sem origem.",
   ],
   [
-    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock.",
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLatestCheckTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma leitura virou função única, usada também pelo motor de diárias e pela trava de saída, sempre com o tx de withTenantRls.",
   ],
   [
-    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.legacyOtherChargesAnsweredTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.count", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F1: conta os registros com resposta sobre as outras cobranças, com tenant e processo explícitos, no tx de withTenantRls de quem chama; provado em tests/b-leg-m03-conferencia-motor-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.countLegacyMapTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma contagem virou função única, usada também pelo motor de diárias e pela trava de saída.",
   ],
 ]);
 

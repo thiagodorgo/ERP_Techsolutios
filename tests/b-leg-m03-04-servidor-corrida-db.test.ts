@@ -51,7 +51,7 @@ if (!url) {
       relation_type: "1:1", import_batch_id: batch.id,
     } });
     await admin.legacyBilledPeriodCheck.create({ data: {
-      tenant_id: TENANT, impound_process_id: processId, status: "confirmed", checked_by: TENANT,
+      tenant_id: TENANT, impound_process_id: processId, status: "confirmed", other_charges: "none", checked_by: TENANT,
     } });
     const release = await admin.impoundRelease.create({ data: {
       tenant_id: TENANT, process_id: processId, kind: "STANDARD", status: "AUTHORIZED",

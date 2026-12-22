@@ -80,6 +80,12 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
+import {
+  closeLegacyDailiesByDefault,
+  legacyConferencePendingError,
+  legacyDailiesUnpostableError,
+  type LegacyExitDailiesCloser,
+} from "./legacy-exit-guard.js";
 import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
@@ -488,6 +494,8 @@ export class ImpoundService {
     private readonly entryCompositionReader?: {
       getEntryComposition(tenantId: string, processId: string): Promise<unknown | undefined>;
     },
+    // B-LEG-M03-CONFERENCIA-PERIODO — DI opcional (testes); fica no FIM para não deslocar nenhum chamador posicional.
+    private readonly closeLegacyDailies: LegacyExitDailiesCloser = closeLegacyDailiesByDefault,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -1673,6 +1681,10 @@ export class ImpoundService {
       destinationYardId = parseRequiredUuid(body.destination_yard_id ?? body.destinationYardId, "destinationYardId");
       destinationSpotId = parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId");
     }
+    // Veículo do sistema antigo: a varredura pode estar atrasada, e depois da saída ninguém lança mais. Processo comum: nada.
+    const closing = await this.closeLegacyDailies(actor.tenantId, process.id, draft.exitAt, actor.userId);
+    if (closing.hold) throw legacyConferencePendingError();
+    if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
     return this.repository.performOtherDestinationExit({
       tenantId: actor.tenantId,
       processId: process.id,

@@ -11,6 +11,7 @@ import { custodyDocumentRequirementRule } from "./release-document-requirements.
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
   decideLegacyBilledPeriod,
+  isLegacyPaidInFull,
   type LegacyBilledPeriodResult,
   unconfirmedError,
 } from "./release-legacy-billed-period.js";
@@ -80,7 +81,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   private readonly legacyBilledPeriodByProcess = new Map<string, {
     legacyMapped: boolean;
     promotedFromArchive: boolean;
-    latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+    latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges: string | null } | null;
   }>();
 
   constructor(
@@ -272,7 +273,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
-    this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
+    const legacyBilledPeriod = this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
     // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
     // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
     // DB-authoritative do charging-side vive no Prisma repo). Aqui re-checa o release-side (autoridade/quem-retira/
@@ -301,7 +302,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       if (chargeState.persistedDailyCount < input.chargeBasis.expectedDailyCount) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
       }
-      if (chargeState.exigibleCount === 0) {
+      const legacyPaidInFull = isLegacyPaidInFull(legacyBilledPeriod, input.chargeBasis.expectedDailyCount);
+      if (chargeState.exigibleCount === 0 && !legacyPaidInFull) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
       }
       if (!chargeState.debtsSettled) {
@@ -608,13 +610,13 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     input: {
       legacyMapped: boolean;
       promotedFromArchive?: boolean;
-      latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+      latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges?: string | null } | null;
     },
   ): void {
     this.legacyBilledPeriodByProcess.set(`${tenantId}:${processId}`, {
       legacyMapped: input.legacyMapped,
       promotedFromArchive: input.promotedFromArchive ?? false,
-      latest: input.latest ?? null,
+      latest: input.latest ? { ...input.latest, otherCharges: input.latest.otherCharges ?? null } : null,
     });
   }
 
@@ -631,8 +633,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     tenantId: string,
     processId: string,
     _gesture: "start" | "consume",
-  ): void {
+  ): LegacyBilledPeriodResult {
     const result = this.readLegacyBilledPeriodForTests(tenantId, processId);
     if (result.applies && result.status !== "confirmed") throw unconfirmedError();
+    return result;
   }
 }

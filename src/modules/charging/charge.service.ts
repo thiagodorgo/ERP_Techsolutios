@@ -32,6 +32,7 @@ import {
   getMemoryManualSettlementStoreForTests,
   InMemoryChargeRepository,
   InMemoryRemovalUnitRunner,
+  isFullyReversedDaily,
   isRemovalExitAdjustment,
   type ChargeRepository,
   type ReconcileRemovalExitInput,
@@ -592,7 +593,7 @@ export class ChargeService {
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
       // retroativo / queda de teto). O ledger é append-only → NÃO estorna aqui; só sinaliza (reconciliação = PR-10).
-      const persistedDailies = lines.filter((line) => line.kind === "DAILY").length;
+      const persistedDailies = lines.filter((line) => line.kind === "DAILY" && (ctx.legacyBilledThrough === undefined || !isFullyReversedDaily(line, lines))).length;
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
       if (requested) {
         projection = await this.projectDailies(actor.tenantId, ctx, lines, params, balanceCents);
@@ -629,6 +630,8 @@ export class ChargeService {
     balanceCents: number,
   ): Promise<NonNullable<ChargeStatement["projection"]>> {
     const blocked = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff" as const };
+    // Em conferência não há o que simular: quantas diárias são do ERP só se sabe depois dela.
+    if (ctx.legacyHold) return { ...blocked, blockedBy: "legacy_billed_period_unconfirmed" };
     const periods = computeDuePeriods(params);
     const uncovered = dailyUncoveredPeriodSeqs(lines, periods);
     const pending = periods.filter((period) => uncovered.has(period.periodSeq));
@@ -912,9 +915,10 @@ export class ChargeService {
     processId: string,
     now: Date = new Date(),
   ): Promise<{ dueCents: number; overAccruedUnreconciled: boolean; currency: string } | undefined> {
-    const state = await this.getReleaseChargeState(tenantId, processId, now);
-    if (!state) return undefined;
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx) return undefined;
     const lines = await this.repository.listCharges({ tenantId, processId });
+    const state = computeReleaseChargeState(ctx, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const overAccrued = new Set(state.overAccruedDailyIds);
     let dueCents = 0;
@@ -924,7 +928,10 @@ export class ChargeService {
       if (overAccrued.has(line.id)) continue;
       dueCents += dailyNetCents(line.id, lines);
     }
-    const overAccruedUnreconciled = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
+    const hasUnreconciledOverAccrual = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
+    // Veículo do sistema antigo em conferência: o valor ainda não está fechado, então a cobrança on-line recusa.
+    const legacyHold = ctx.legacyHold === true;
+    const overAccruedUnreconciled = legacyHold ? true : hasUnreconciledOverAccrual;
     return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
   }
 
@@ -973,6 +980,7 @@ export class ChargeService {
     actorId: string | undefined,
     now: Date,
   ): Promise<number> {
+    if (ctx.legacyHold) return 0; // em conferência: a correção da entrada não falha nem lança; a diária sai depois
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
     const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
@@ -1026,6 +1034,9 @@ export class ChargeService {
   async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
+    // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
+    // liberação e o leilão recusarem. Nenhum dia se perde: a diária é lançada depois, por data que falta.
+    if (ctx.legacyHold) return { examined: true, accrued: 0, errors: 1 }; // LEGACY_HOLD_ACCRUAL
 
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
@@ -1080,15 +1091,24 @@ export class ChargeService {
         });
         if (result.created) accrued += 1;
       } catch (error) {
-        if (error instanceof ChargeError && error.reason === "daily_not_due_under_lock") {
+        if (error instanceof ChargeError && (error.reason === "daily_not_due_under_lock" || error.reason === "legacy_billed_period_unconfirmed")) {
           errors += 1;
-          logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "daily_not_due_under_lock" }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto); para o laço");
+          logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: error.reason }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto ou conferência do sistema antigo); para o laço");
           break;
         }
         throw error;
       }
     }
     return { examined: true, accrued, errors };
+  }
+
+  // B-LEG-M03-CONFERENCIA-PERIODO — fecha as diárias de um veículo do sistema ANTIGO antes da saída para outro destino.
+  // Processo comum ou só promovido: não faz nada (hold false, errors 0), como antes deste bloco.
+  async closeLegacyDailiesForExit(tenantId: string, processId: string, exitAt: Date, actorId?: string): Promise<{ readonly hold: boolean; readonly errors: number }> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (ctx?.legacyHold === undefined) return { hold: false, errors: 0 };
+    if (ctx.legacyHold) return { hold: true, errors: 0 };
+    return { hold: false, errors: (await this.accrueProcess(tenantId, processId, exitAt, actorId)).errors };
   }
 
   // Varredura de UM tenant (o sweep chama por tenant). Abre DailyAccrualRun(running) → acumula por candidato
@@ -1179,7 +1199,9 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  const dailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  const postedDailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  // Do sistema antigo, a diária que a correção da conferência zerou não conta: contada, empurraria diária boa para "a mais".
+  const dailies = ctx.legacyBilledThrough === undefined ? postedDailies : postedDailies.filter((line) => !isFullyReversedDaily(line, lines));
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];
   let nDueNow = 0;
@@ -1187,7 +1209,9 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   if (ctx.enteredAt) {
     // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
-    nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
+    // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
+    const summaryNow = summarizeAccrual(buildAccrualParams(ctx, now));
+    nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
     const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
@@ -1266,6 +1290,10 @@ type SettlementSelection =
 
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function legacyHoldSettlementError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before settling charges.");
 }
 
 function settlementNotFoundError(): ChargeError {
@@ -1426,6 +1454,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (!accrual) {
     throw processNotFoundError();
   }
+  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
+  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
   const ledger = await unit.charges.listCharges({ tenantId, processId });
   const state = computeReleaseChargeState(accrual, ledger, parsed.occurredAt);
   const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;

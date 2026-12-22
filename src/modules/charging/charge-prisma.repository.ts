@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
@@ -18,12 +18,15 @@ import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { readLegacyChargeBasisTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
+  legacyHoldUnderLockError,
+  removalAlreadyChargedError,
   type ChargeRepository,
   type FinishRunInput,
   type ReconcileRemovalExitInput,
@@ -90,6 +93,23 @@ function toTermNumber(value: unknown): number | null {
   const asNumber = Number(String(value));
   return Number.isFinite(asNumber) ? asNumber : null;
 }
+
+// B-LEG-M03-CONFERENCIA-PERIODO — a MESMA regra de decideLegacyChargeBasis, em SQL, para a varredura: processo mapeado do
+// sistema antigo cujo último registro não é "conferido" COM resposta. Comum e só promovido do arquivo ficam de fora. A
+// varredura lê uma página dos mais antigos; sem isto os parados ocupariam as vagas dela.
+const legacyHoldPredicate = Prisma.sql`
+  EXISTS (
+    SELECT 1 FROM legacy_record_maps lrm
+    WHERE lrm.tenant_id = impound_processes.tenant_id AND lrm.source_system = 'patio_legacy'
+      AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = impound_processes.id
+  )
+  AND NOT COALESCE((
+    SELECT lbc.status = 'confirmed' AND lbc.other_charges IS NOT NULL
+    FROM legacy_billed_period_checks lbc
+    WHERE lbc.tenant_id = impound_processes.tenant_id AND lbc.impound_process_id = impound_processes.id
+    ORDER BY lbc.seq DESC
+    LIMIT 1
+  ), false)`;
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
 // INSERT do encargo + append do CustodyEvent (REPLICA FIEL de insertEventTx reusando só as PURAS computeEventHash/
@@ -227,13 +247,18 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
-      const clash = await this.client.$queryRaw<Array<{ one: number }>>`
-        SELECT 1 AS one FROM process_charges
-        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = 'REMOVAL'
+      const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`
+        SELECT r.total_amount <> 0 AND r.total_amount + COALESCE((
+          SELECT SUM(a.total_amount) FROM process_charges a
+          WHERE a.tenant_id = r.tenant_id AND a.process_id = r.process_id
+            AND a.kind = 'ADJUSTMENT' AND a.client_action_id IS NULL AND a.adjustment_of_charge_id = r.id
+        ), 0) = 0 AS reversed
+        FROM process_charges r
+        WHERE r.tenant_id = ${input.tenantId}::uuid AND r.process_id = ${input.processId}::uuid AND r.kind = 'REMOVAL'
         LIMIT 1
       `;
       if (clash.length > 0) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+        throw removalAlreadyChargedError(clash[0]?.reversed === true);
       }
     }
     const chargeRow = await this.client.processCharge.create({
@@ -607,6 +632,27 @@ export class PrismaChargeRepository implements ChargeRepository {
     return reversed;
   }
 
+  // B-LEG-M03-CONFERENCIA-PERIODO — a liberação exige quitação em TODA linha exigível; a diária que a correção da
+  // conferência zerou não tem o que pagar. Carimba só diária NÃO quitada, com ajuste apontando para ela e líquido zero.
+  async stampReversedDailies(tenantId: string, processId: string, chargeIds: readonly string[], note: string, occurredAt: Date, actorId?: string): Promise<number> {
+    if (chargeIds.length === 0) return 0;
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    return this.client.$executeRaw`
+      UPDATE process_charges d
+      SET settled_at = ${occurredAt}, settlement_note = ${note}, updated_by = ${actorId ?? null}::uuid, updated_at = now()
+      WHERE d.tenant_id = ${tenantId}::uuid AND d.process_id = ${processId}::uuid
+        AND d.id = ANY(${[...chargeIds]}::uuid[]) AND d.kind = 'DAILY' AND d.settled_at IS NULL
+        AND d.total_amount + (
+          SELECT SUM(a.total_amount) FROM process_charges a
+          WHERE a.tenant_id = d.tenant_id AND a.process_id = d.process_id
+            AND a.kind = 'ADJUSTMENT' AND a.client_action_id IS NULL AND a.adjustment_of_charge_id = d.id
+        ) = 0
+    `;
+  }
+
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -656,6 +702,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     `;
     if (existing.length > 0) return undefined;
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
+    if (lockedCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (lockedCtx?.enteredAt) {
       const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
       const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
@@ -680,6 +727,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!lockedCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
+    if (lockedCtx.legacyHold) throw legacyHoldUnderLockError(); // LEGACY_HOLD_LOCK
     const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
     const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
@@ -729,9 +777,11 @@ export class PrismaChargeRepository implements ChargeRepository {
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
       ORDER BY started_at ASC
     `;
+    const legacyBasis = await readLegacyChargeBasisTx(this.client as Prisma.TransactionClient, tenantId, processId);
     return {
       tenantId,
       processId,
+      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,
       timezone: row.timezone,
@@ -757,6 +807,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')
+        AND NOT (${legacyHoldPredicate}) -- LEGACY_HOLD_SWEEP
       ORDER BY entered_at ASC
       LIMIT ${limit}
     `;

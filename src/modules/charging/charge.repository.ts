@@ -42,6 +42,7 @@ import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
+import { decideLegacyChargeBasis } from "../release/release-legacy-billed-period.js";
 
 export type StartRunInput = {
   readonly tenantId: string;
@@ -174,6 +175,27 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
   return cents;
 }
 
+// B-LEG-M03-CONFERENCIA-PERIODO — diária desfeita por estorno: tem ajuste apontando para ela e líquido zero. Diária de
+// valor zero SEM ajuste continua contando (é diária lançada, só que grátis).
+export function isFullyReversedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return line.kind === "DAILY"
+    && lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id)
+    && dailyNetCents(line.id, lines) === 0;
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
+export function legacyHoldUnderLockError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before daily charges are posted.");
+}
+
+// Só cabe uma linha de reboque por processo, mesmo estornada. Estornada, ela não se relança nem se aponta: o caminho é
+// lançar como adicional.
+export function removalAlreadyChargedError(reversed: boolean): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", reversed
+    ? "O reboque deste processo foi estornado. Lance de novo como adicional, com a descrição \"Reboque\"."
+    : "A removal charge already exists for this process.");
+}
+
 export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
@@ -223,6 +245,11 @@ export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], period
   return new Set(uncovered.slice(orphanCount));
 }
 
+type LegacyConferenceForTests = {
+  readonly legacyMapped: boolean;
+  readonly latest: Parameters<typeof decideLegacyChargeBasis>[1];
+};
+
 type StoredProfile = {
   readonly scope: ProfileScope;
   readonly model: DailyModel;
@@ -246,6 +273,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
   private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
+  private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
 
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
@@ -333,9 +361,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
     // REMOVAL só 1 por processo (espelha o partial-unique process_charges_removal_once_key).
     if (charge.kind === "REMOVAL") {
-      const clash = this.charges.some((c) => c.tenantId === charge.tenantId && c.processId === charge.processId && c.kind === "REMOVAL");
+      const lines = this.charges.filter((c) => c.tenantId === charge.tenantId && c.processId === charge.processId);
+      const clash = lines.find((c) => c.kind === "REMOVAL");
       if (clash) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+        throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
       }
     }
     this.charges.push(charge);
@@ -634,6 +663,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     );
     if (exists) return undefined;
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (memoryCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (memoryCtx?.enteredAt) {
       const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
       const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
@@ -659,6 +689,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!memoryCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
+    if (memoryCtx.legacyHold) throw legacyHoldUnderLockError();
     const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
     const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
@@ -683,9 +714,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
+    // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
+    const conference = this.legacyConference.get(`${tenantId}:${processId}`);
+    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null);
     return {
       tenantId,
       processId,
+      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
       enteredAt: process.enteredAt,
       frozenAt: process.frozenAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
@@ -756,6 +791,11 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.timezones.set(`${tenantId}:${processId}`, timezone);
   }
 
+  // Conferência do sistema antigo: legacyMapped=false cobre o processo comum e o SÓ promovido do arquivo.
+  setLegacyConferenceForTests(tenantId: string, processId: string, conference: LegacyConferenceForTests): void {
+    this.legacyConference.set(`${tenantId}:${processId}`, conference);
+  }
+
   getRunsForTests(): readonly DailyAccrualRun[] {
     return [...this.runs];
   }
@@ -780,6 +820,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.regimeByProcess.clear();
     this.timezones.clear();
     this.entryReceipts.clear();
+    this.legacyConference.clear();
   }
 }
 
