@@ -36,7 +36,7 @@ if (!connectionString) {
   async function seed(): Promise<Fixture> {
     const tag = randomUUID().slice(0, 8);
     const one = async (sql: string, ...args: unknown[]) => (await q<{ id: string }>(sql, ...args))[0]!.id;
-    const tenant = await one("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f06-${tag}`);
+    const tenant = await one("INSERT INTO tenants (name,slug,modules) VALUES ($1,$1,ARRAY['patios']) RETURNING id::text", `f06-${tag}`);
     const otherTenant = await one("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f06-other-${tag}`);
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F06',$2) RETURNING id::text", tenant, `B${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
@@ -78,7 +78,8 @@ if (!connectionString) {
   }
 
   // Token assinado, não cabeçalho de desenvolvimento: só pelo token o app resolve papel, chaves e concessão individual
-  // DO BANCO. Pelo cabeçalho as chaves viriam do catálogo do papel, que nunca inclui a de impressão (403 no lugar do 404).
+  // DO BANCO e o portão de módulo lê a organização (`patios`). Pelo cabeçalho as chaves viriam do catálogo do papel,
+  // que nunca inclui a de impressão: a rota de emissão responderia 403 antes de chegar ao recorte.
   async function request(user: string, method: string, path: string, body?: unknown) {
     const token = await signToken!({ user_id: user, tenant_id: fixture.tenant, email: "f06@example.invalid", roles: ["tenant_admin"] as never });
     const response = await fetch(`${base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -152,11 +153,11 @@ if (!connectionString) {
     process.env.LOG_LEVEL = "silent";
     process.env.JWT_SECRET ||= "dev-only-change-me";
     process.env.JWT_EXPIRES_IN ||= "15m";
-    const [{ createApp }, { signAccessToken }, { MemoryCoreSaasAdapter }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }] = await Promise.all([
-      import("../src/app.js"), import("../src/modules/auth/index.js"), import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/services/core-saas.service.js"), import("../src/modules/core-saas/store/core-saas.store.js"),
+    const [{ createApp }, { signAccessToken }, { createCoreSaasService }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/auth/index.js"), import("../src/modules/core-saas/core-saas-runtime.js"),
     ]);
     signToken = signAccessToken as never;
-    server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
+    server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
