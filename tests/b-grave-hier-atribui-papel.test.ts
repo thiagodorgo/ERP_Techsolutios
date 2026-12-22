@@ -13,13 +13,14 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
-// B-GRAVE-HIERARQUIA-ACESSO, Fatia B2 (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1;
-// D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO) — quem não é administrador não dá perfil igual ou
-// maior que o seu, nem perfil que cuida de acessos. TC-01..TC-05: função pura e caminho MEMÓRIA;
-// TC-06 e TC-07 (suíte -db): a rota real sobre o Postgres.
+// B-GRAVE-HIERARQUIA-ACESSO, Fatia B2 + EMENDA B2-SOMA (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1;
+// D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO; D-DONO-2212-PERFIS-SOMAM-SEM-BOTAO) — só o administrador, a
+// plataforma e o gestor de unidade dão perfil; o gestor, só perfil abaixo do dele e que não cuida de acessos, tenha
+// ou não outro perfil somado. Aqui: função pura e caminho MEMÓRIA; na suíte -db, a rota real sobre o Postgres.
 // -----------------------------------------------------------------------------------------------
 
 const MENSAGEM = "Você só pode dar perfis abaixo do seu. Peça ao administrador da organização.";
+const MENSAGEM_SEM_POSICAO = "Só o administrador ou o gestor de unidade pode dar perfis. Peça a um deles.";
 
 // Oráculo do teste, escrito à mão a partir da decisão: 0 = mais alto. Não vem do módulo sob teste.
 const DEGRAU: Record<string, number> = {
@@ -68,9 +69,6 @@ const GESTORES_DE_UNIDADE = new Set(["legacy_unit_manager", "legacy_unit_authori
 const cuidaDeAcesso = (role: Role): boolean =>
   getRolePermissions(role).some((permission) => GESTAO_DE_ACESSO.includes(permission));
 
-const degrauDoAtor = (role: string): number =>
-  role.startsWith("legacy_") && !GESTORES_DE_UNIDADE.has(role) ? 11 : DEGRAU[role]!;
-
 function ator(tenantId: string, userId: string, roles: string[]): AuthenticatedActor {
   return {
     tenantId,
@@ -81,10 +79,16 @@ function ator(tenantId: string, userId: string, roles: string[]): AuthenticatedA
   };
 }
 
-function recusaDePerfil(error: unknown): boolean {
+function recusaCom(error: unknown, mensagem: string): boolean {
   const candidate = error as { statusCode?: unknown; reason?: unknown; message?: unknown };
-  return candidate.statusCode === 403 && candidate.reason === "role_not_assignable" && candidate.message === MENSAGEM;
+  return candidate.statusCode === 403 && candidate.reason === "role_not_assignable" && candidate.message === mensagem;
 }
+
+const recusaDePerfil = (error: unknown): boolean => recusaCom(error, MENSAGEM);
+const recusaSemPosicao = (error: unknown): boolean => recusaCom(error, MENSAGEM_SEM_POSICAO);
+
+// Quem DÁ perfil, pela decisão do dono: administrador e gestor de unidade.
+const semPosicao = (role: string): boolean => role !== "tenant_admin" && !GESTORES_DE_UNIDADE.has(role);
 
 function montar(rolesDoAtor: Role[]) {
   const service = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -109,13 +113,15 @@ test("TC-01 tabela ator x atual x pedido gerada do catalogo", async () => {
       const caso = `${atorRole} dá ${pedido}`;
       const dar = () =>
         assertRoleAssignmentWithinHierarchy({ actorRoles: [atorRole], currentRoles: [], nextRoles: [pedido] });
-      const pode = atorRole === "tenant_admin" || (!cuidaDeAcesso(pedido) && DEGRAU[pedido]! > degrauDoAtor(atorRole));
+      const pode =
+        atorRole === "tenant_admin" ||
+        (GESTORES_DE_UNIDADE.has(atorRole) && !cuidaDeAcesso(pedido) && DEGRAU[pedido]! > DEGRAU[atorRole]!);
 
       if (pode) {
         assert.doesNotThrow(dar, caso);
         aceitos += 1;
       } else {
-        assert.throws(dar, recusaDePerfil, caso);
+        assert.throws(dar, semPosicao(atorRole) ? recusaSemPosicao : recusaDePerfil, caso);
         recusados += 1;
       }
 
@@ -141,37 +147,41 @@ test("TC-01 tabela ator x atual x pedido gerada do catalogo", async () => {
   );
   assert.throws(
     () => assertRoleAssignmentWithinHierarchy({ actorRoles: [], currentRoles: [], nextRoles: ["support"] }),
-    recusaDePerfil,
+    recusaSemPosicao,
     "ator sem papel não dá perfil a ninguém",
   );
   assert.throws(
     () =>
-      assertRoleAssignmentWithinHierarchy({ actorRoles: ["finance"], currentRoles: ["viewer"], nextRoles: ["viewer", "auditor", "manager"] }),
+      assertRoleAssignmentWithinHierarchy({
+        actorRoles: ["legacy_unit_manager"],
+        currentRoles: ["viewer"],
+        nextRoles: ["viewer", "auditor", "manager"],
+      }),
     recusaDePerfil,
     "um perfil alto no meio dos baixos recusa o pedido inteiro",
   );
 });
 
-test("TC-02 finance com concessao nao da perfil igual, maior ou que cuida de acessos", () => {
+test("TC-02 finance com concessao nao da perfil a ninguem, nem o abaixo do dele", () => {
   const { service, tenantId, eu, outro, actor } = montar(["finance"]);
   const antes = service.listUsersForTenant(tenantId).length;
 
-  for (const pedido of ["manager", "legacy_finance", "legacy_unit_manager", "legacy_complement_manage_users"] as Role[]) {
+  for (const pedido of ["manager", "legacy_finance", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"] as Role[]) {
     assert.throws(
       () => service.updateUser({ userId: eu.id, tenantId, roles: ["finance", pedido] }, actor),
-      recusaDePerfil,
+      recusaSemPosicao,
       `para si: ${pedido}`,
     );
   }
-  for (const pedido of ["manager", "finance", "legacy_unit_manager", "legacy_complement_manage_users"] as Role[]) {
+  for (const pedido of ["manager", "finance", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"] as Role[]) {
     assert.throws(
       () => service.updateUser({ userId: outro.id, tenantId, roles: ["viewer", pedido] }, actor),
-      recusaDePerfil,
+      recusaSemPosicao,
       `para outro: ${pedido}`,
     );
     assert.throws(
       () => service.createUser({ tenantId, name: "Novo", email: `novo-${pedido}@example.com`, roles: [pedido] }, actor),
-      recusaDePerfil,
+      recusaSemPosicao,
       `criação: ${pedido}`,
     );
   }
@@ -180,11 +190,6 @@ test("TC-02 finance com concessao nao da perfil igual, maior ou que cuida de ace
   assert.deepEqual(service.getUserForTenant(outro.id, tenantId).roles, ["viewer"]);
   assert.equal(service.listUsersForTenant(tenantId).length, antes, "nenhum usuário novo");
 
-  assert.deepEqual(service.updateUser({ userId: outro.id, tenantId, roles: ["viewer", "auditor"] }, actor).roles, ["viewer", "auditor"]);
-  assert.deepEqual(
-    service.createUser({ tenantId, name: "Auditoria", email: "auditoria@example.com", roles: ["auditor"] }, actor).roles,
-    ["auditor"],
-  );
 });
 
 test("TC-02b so o complemento Gestao de usuarios nao cria nem promove ninguem", () => {
@@ -199,18 +204,18 @@ test("TC-02b so o complemento Gestao de usuarios nao cria nem promove ninguem", 
     for (const pedido of ["support", "legacy_consultation", "field_technician"] as Role[]) {
       assert.throws(
         () => service.createUser({ tenantId, name: "Novo", email: "novo@example.com", roles: [pedido] }, actor),
-        recusaDePerfil,
+        recusaSemPosicao,
         `${papeis.join("+")} cria ${pedido}`,
       );
       assert.throws(
         () => service.updateUser({ userId: outro.id, tenantId, roles: ["viewer", pedido] }, actor),
-        recusaDePerfil,
+        recusaSemPosicao,
         `${papeis.join("+")} promove a ${pedido}`,
       );
     }
     assert.throws(
       () => service.grantUserAccess({ tenantId, name: "Pessoa", email: "pessoa@example.com" }, actor),
-      recusaDePerfil,
+      recusaSemPosicao,
       `${papeis.join("+")} dá acesso`,
     );
     assert.equal(service.listUsersForTenant(tenantId).length, antes);
@@ -229,31 +234,32 @@ test("TC-03 manter perfil alto trocando o nome, e tirar perfil, seguem permitido
   assert.deepEqual(renomeado.roles, ["manager", "viewer"]);
 
   assert.deepEqual(
-    service.updateUser({ userId: gestor.id, tenantId, roles: ["manager", "viewer", "auditor"] }, actor).roles,
-    ["manager", "viewer", "auditor"],
+    service.updateUser(
+      { userId: gestor.id, tenantId, roles: ["manager", "viewer", "legacy_consultation"] },
+      ator(tenantId, "gestor-de-unidade", ["legacy_unit_manager"]),
+    ).roles,
+    ["manager", "viewer", "legacy_consultation"],
     "só o papel acrescentado conta",
+  );
+  assert.deepEqual(
+    service.updateUser({ userId: gestor.id, tenantId, roles: ["viewer"] }, actor).roles,
+    ["viewer"],
+    "tirar perfil não é dar",
   );
 });
 
-test("TC-04 dar acesso segue o degrau do Tecnico de Campo", () => {
-  const apoio = montar(["support"]);
-  assert.throws(
-    () => apoio.service.grantUserAccess({ tenantId: apoio.tenantId, name: "Pessoa", email: "pessoa@example.com" }, apoio.actor),
-    recusaDePerfil,
-  );
-
-  const mesmoDegrau = montar(["field_technician"]);
-  assert.throws(
-    () =>
-      mesmoDegrau.service.grantUserAccess(
-        { tenantId: mesmoDegrau.tenantId, name: "Pessoa", email: "pessoa@example.com" },
-        mesmoDegrau.actor,
-      ),
-    recusaDePerfil,
-  );
+test("TC-04 dar acesso so por administrador ou gestor de unidade", () => {
+  for (const papel of ["support", "field_technician", "operator"] as Role[]) {
+    const { service, tenantId, actor } = montar([papel]);
+    assert.throws(
+      () => service.grantUserAccess({ tenantId, name: "Pessoa", email: "pessoa@example.com" }, actor),
+      recusaSemPosicao,
+      papel,
+    );
+  }
 
   // No modo memória não há grupo econômico: seguir o fluxo é chegar ao 404 de sempre.
-  for (const papel of ["operator", "legacy_unit_manager", "tenant_admin"] as Role[]) {
+  for (const papel of ["legacy_unit_manager", "legacy_unit_authority_manager", "tenant_admin"] as Role[]) {
     const { service, tenantId, actor } = montar([papel]);
     assert.throws(
       () => service.grantUserAccess({ tenantId, name: "Pessoa", email: "pessoa@example.com" }, actor),
@@ -267,4 +273,145 @@ test("TC-05 role-hierarchy so importa os dois catalogos", () => {
   const source = readFileSync(new URL("../src/modules/core-saas/permissions/role-hierarchy.ts", import.meta.url), "utf8");
   const imports = [...source.matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*)["']([^"']+)["']/g)].map((match) => match[1]);
   assert.deepEqual(imports.sort(), ["./catalog.js", "./legacy-access.catalog.js"]);
+});
+
+const ESTRANHO = "papel_inventado" as Role;
+const LEGADOS_SEM_ALCANCE = TENANT_ASSIGNABLE_ROLES.filter(
+  (role) => role.startsWith("legacy_") && !GESTORES_DE_UNIDADE.has(role),
+);
+
+test("TD-01 outro perfil somado nao tira nem aumenta a posicao do gestor de unidade", async () => {
+  const [{ assertRoleAssignmentWithinHierarchy }, { minActorRoleRank }] = await Promise.all([
+    import("../src/modules/core-saas/services/tenant-admin-guard.js"),
+    import("../src/modules/core-saas/permissions/role-hierarchy.js"),
+  ]);
+  assert.equal(LEGADOS_SEM_ALCANCE.length, 16);
+
+  for (const gestor of GESTORES_DE_UNIDADE) {
+    for (const outro of [...LEGADOS_SEM_ALCANCE, ESTRANHO]) {
+      for (const actorRoles of [[gestor, outro], [outro, gestor]]) {
+        const caso = actorRoles.join("+");
+        assert.doesNotThrow(
+          () => assertRoleAssignmentWithinHierarchy({ actorRoles, currentRoles: [], nextRoles: ["legacy_consultation"] }),
+          `${caso} dá legacy_consultation`,
+        );
+        assert.throws(
+          () => assertRoleAssignmentWithinHierarchy({ actorRoles, currentRoles: [], nextRoles: ["manager"] }),
+          recusaDePerfil,
+          `${caso} dá manager`,
+        );
+        assert.equal(minActorRoleRank(actorRoles), 11, `${caso}: os resets seguem sem alcance`);
+      }
+    }
+  }
+});
+
+test("TD-02 gestor de unidade com outro perfil somado cria, promove e da acesso", () => {
+  for (const papeis of [
+    ["legacy_unit_manager", "legacy_yard_operator"],
+    ["legacy_yard_operator", "legacy_unit_manager"],
+    ["legacy_unit_manager", "legacy_complement_manage_users"],
+    ["legacy_complement_manage_users", "legacy_unit_manager"],
+  ] as Role[][]) {
+    const caso = papeis.join("+");
+    const { service, tenantId, eu, outro, actor } = montar(papeis);
+
+    assert.deepEqual(
+      service.createUser({ tenantId, name: "Consulta", email: "consulta@example.com", roles: ["legacy_consultation"] }, actor).roles,
+      ["legacy_consultation"],
+      caso,
+    );
+    assert.deepEqual(
+      service.updateUser({ userId: outro.id, tenantId, roles: ["viewer", "legacy_yard_operator"] }, actor).roles,
+      ["viewer", "legacy_yard_operator"],
+      caso,
+    );
+    assert.deepEqual(
+      service.updateUser({ userId: eu.id, tenantId, roles: [...papeis, "legacy_finance"] }, actor).roles,
+      [...papeis, "legacy_finance"],
+      `${caso}: perfil abaixo do dele para si mesmo`,
+    );
+    assert.throws(
+      () => service.grantUserAccess({ tenantId, name: "Pessoa", email: "pessoa@example.com" }, actor),
+      (error: unknown) => (error as { reason?: string }).reason === "login_not_found_in_group",
+      `${caso}: a guarda deixa seguir`,
+    );
+    for (const pedido of ["manager", "legacy_complement_manage_users"] as Role[]) {
+      assert.throws(
+        () => service.createUser({ tenantId, name: "Novo", email: `novo-${pedido}@example.com`, roles: [pedido] }, actor),
+        recusaDePerfil,
+        `${caso} cria ${pedido}`,
+      );
+    }
+  }
+});
+
+test("TD-03 concessao individual de Gestao de usuarios nao da perfil, mas ainda edita o nome", () => {
+  for (const papel of ["finance", "operator", "manager", "support"] as Role[]) {
+    const { service, tenantId, outro, actor } = montar([papel]);
+    const antes = service.listUsersForTenant(tenantId).length;
+
+    assert.throws(
+      () => service.createUser({ tenantId, name: "Novo", email: "novo@example.com", roles: ["support"] }, actor),
+      recusaSemPosicao,
+      `${papel} cria`,
+    );
+    assert.throws(
+      () => service.updateUser({ userId: outro.id, tenantId, roles: ["viewer", "support"] }, actor),
+      recusaSemPosicao,
+      `${papel} acrescenta`,
+    );
+    assert.throws(
+      () => service.grantUserAccess({ tenantId, name: "Pessoa", email: "pessoa@example.com" }, actor),
+      recusaSemPosicao,
+      `${papel} dá acesso`,
+    );
+    assert.equal(service.listUsersForTenant(tenantId).length, antes, "nada criado");
+    assert.deepEqual(service.getUserForTenant(outro.id, tenantId).roles, ["viewer"]);
+
+    const renomeado = service.updateUser({ userId: outro.id, tenantId, name: "Outro Nome", roles: ["viewer"] }, actor);
+    assert.equal(renomeado.name, "Outro Nome");
+    assert.deepEqual(renomeado.roles, ["viewer"]);
+  }
+});
+
+// EMENDA B2-SOMA — os resets de senha e de 2º fator ficam como estavam: a posição pelo melhor perfil entra só na
+// guarda de dar perfil. A comparação é a de `identity-link.service.ts`; o oráculo é o escrito à mão neste arquivo.
+test("TR-01 tabela par a par de quem pode redefinir o acesso de quem", async () => {
+  const { minActorRoleRank, resetTargetRank } = await import("../src/modules/core-saas/permissions/role-hierarchy.js");
+  const papeis = [...TENANT_ASSIGNABLE_ROLES];
+  const conjuntos: Role[][] = [
+    ...papeis.map((papel) => [papel]),
+    ...papeis.flatMap((primeiro, indice) => papeis.slice(indice + 1).map((segundo) => [primeiro, segundo])),
+  ];
+  const degrauDoConjunto = (ator: readonly Role[]): number =>
+    ator.some((papel) => papel.startsWith("legacy_") && !GESTORES_DE_UNIDADE.has(papel))
+      ? 11
+      : Math.min(...ator.map((papel) => DEGRAU[papel]!));
+
+  for (const ordem of ["direta", "inversa"]) {
+    let decisoes = 0;
+    let permitidas = 0;
+
+    for (const conjunto of conjuntos) {
+      const ator = ordem === "direta" ? conjunto : [...conjunto].reverse();
+      for (const alvo of papeis) {
+        const obtido = resetTargetRank([alvo], []) > minActorRoleRank(ator);
+        const esperado = (cuidaDeAcesso(alvo) ? 0 : DEGRAU[alvo]!) > degrauDoConjunto(ator);
+        assert.equal(obtido, esperado, `${ator.join("+")} redefine ${alvo}: obtido ${obtido}, esperado ${esperado}`);
+        decisoes += 1;
+        if (obtido) permitidas += 1;
+      }
+    }
+
+    assert.equal(decisoes, 12_615, `decisões, ordem ${ordem}`);
+    assert.equal(permitidas, 1_893, `permitidas, ordem ${ordem}`);
+  }
+
+  for (const estranho of ["papel_inventado", ...PLATFORM_ROLES]) {
+    for (const papel of papeis) {
+      assert.equal(minActorRoleRank([estranho, papel]), 11, `${estranho}+${papel}`);
+      assert.equal(minActorRoleRank([papel, estranho]), 11, `${papel}+${estranho}`);
+    }
+  }
 });

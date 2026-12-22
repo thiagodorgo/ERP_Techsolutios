@@ -88,11 +88,25 @@ class RoleAboveActorError extends RoleNotAssignableError {
   }
 }
 
-// B-GRAVE-HIERARQUIA-ACESSO B2 (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1) — quem não é administrador nem
-// plataforma só ATRIBUI perfil de degrau MENOR que o seu, e nunca perfil que também cuida de acessos (degrau 0
-// em `resetTargetRank`). Vale para o ato de dar o perfil: papel que o alvo já tem não conta. Perfil legado que não
-// é gestor de unidade não alcança ninguém, nem com o complemento "Gestão de usuários"
-// (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO). Chamada sem ator é fluxo interno de plataforma (censo TB-09).
+// Quem não tem posição para dar perfil nenhum: mesma forma, outra frase.
+class ActorCannotGrantRolesError extends RoleNotAssignableError {
+  constructor(role: string) {
+    super(role);
+    this.message = "Só o administrador ou o gestor de unidade pode dar perfis. Peça a um deles.";
+  }
+}
+
+// Enumeração FECHADA de quem dá perfil além do administrador e da plataforma. Perfil novo nasce sem poder.
+const ROLE_GRANTING_ROLES = new Set<string>(["legacy_unit_manager", "legacy_unit_authority_manager"]);
+
+// B-GRAVE-HIERARQUIA-ACESSO B2 + EMENDA B2-SOMA — só o administrador, a plataforma e o gestor de unidade dão perfil
+// (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO); o gestor, só perfil de degrau MENOR que o dele e nunca perfil que
+// também cuida de acessos (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1). Os perfis da pessoa se somam
+// (D-DONO-2212-PERFIS-SOMAM-SEM-BOTAO): a posição vem só dos perfis de gestor, e qualquer outro perfil dela não
+// aumenta nem tira. `actor.permissions` não entra: concessão individual e complemento não abrem a porta. Vale para o
+// ato de dar o perfil: papel que o alvo já tem não conta. A posição pelo melhor perfil é SÓ desta guarda; os resets
+// de senha e de 2º fator seguem com `minActorRoleRank` sobre todos os papéis. Chamada sem ator é fluxo interno de
+// plataforma (censo TB-09).
 export function assertRoleAssignmentWithinHierarchy(input: {
   readonly actorRoles: readonly string[] | undefined;
   readonly currentRoles: readonly string[];
@@ -100,8 +114,11 @@ export function assertRoleAssignmentWithinHierarchy(input: {
 }): void {
   if (input.actorRoles === undefined || input.nextRoles === undefined) return;
   if (actorAssignsTenantAdmin(input.actorRoles)) return;
-  const actorRank = minActorRoleRank(input.actorRoles);
   const added = input.nextRoles.filter((role) => !input.currentRoles.includes(role));
+  if (added.length === 0) return;
+  const granting = input.actorRoles.filter((role) => ROLE_GRANTING_ROLES.has(role));
+  if (granting.length === 0) throw new ActorCannotGrantRolesError(added[0]!);
+  const actorRank = minActorRoleRank(granting);
   const refused = added.find((role) => resetTargetRank([role], []) <= actorRank);
   if (refused !== undefined) throw new RoleAboveActorError(refused);
 }

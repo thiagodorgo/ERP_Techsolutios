@@ -20,6 +20,7 @@ import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/sha
 
 const connectionString = process.env.DATABASE_URL;
 const MENSAGEM = "Você só pode dar perfis abaixo do seu. Peça ao administrador da organização.";
+const MENSAGEM_SEM_POSICAO = "Só o administrador ou o gestor de unidade pode dar perfis. Peça a um deles.";
 
 if (!connectionString) {
   test("B-GRAVE-HIER B2 db exige DATABASE_URL e um PostgreSQL migrado", {
@@ -102,6 +103,21 @@ if (!connectionString) {
         });
         tenantIds.push(org.tenantId);
         return org;
+      };
+
+      // Os dois pátios no mesmo grupo, com o login da origem ligado a uma identidade: é o que o "dar acesso" procura.
+      const mesmoGrupo = async (destinoId: string, origem: { tenantId: string; userId: string }): Promise<void> => {
+        const identity = await admin.authIdentity.create({ data: { id: randomUUID() } });
+        await admin.authIdentityLink.create({
+          data: { identity_id: identity.id, tenant_id: origem.tenantId, user_id: origem.userId, attached_via: "backfill" },
+        });
+        const group = await admin.economicGroup.create({ data: { name: `Grupo B2 ${next()}` } });
+        groupIds.push(group.id);
+        for (const tenantId of [destinoId, origem.tenantId]) {
+          await admin.economicGroupMember.create({
+            data: { tenant_id: tenantId, group_id: group.id, valid_from: new Date("2026-01-01T00:00:00Z"), valid_to: null },
+          });
+        }
       };
 
       const papelDoPatio = async (tenantId: string, key: string): Promise<string> =>
@@ -187,12 +203,13 @@ if (!connectionString) {
         rotulo: string,
         patios: readonly string[],
         pedir: () => ReturnType<typeof chamar>,
+        mensagem: string = MENSAGEM,
       ): Promise<void> => {
         const antes = await Promise.all(patios.map(foto));
         const response = await pedir();
         assert.equal(response.status, 403, `${rotulo}: ${JSON.stringify(response.body)}`);
         assert.equal(response.body.error?.reason, "role_not_assignable", rotulo);
-        assert.equal(response.body.error?.message, MENSAGEM, rotulo);
+        assert.equal(response.body.error?.message, mensagem, rotulo);
         assert.deepEqual(await Promise.all(patios.map(foto)), antes, `${rotulo}: banco intacto`);
       };
 
@@ -204,23 +221,28 @@ if (!connectionString) {
           await papelDoPatio(tenantId, key);
         }
 
-        for (const pedido of ["manager", "legacy_unit_manager", "legacy_complement_manage_users"]) {
-          await recusa(`para si: ${pedido}`, [tenantId], () =>
-            chamar("PATCH", `/${actor.id}`, actor.headers, { roles: ["finance", pedido] }),
+        for (const pedido of ["manager", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"]) {
+          await recusa(
+            `para si: ${pedido}`,
+            [tenantId],
+            () => chamar("PATCH", `/${actor.id}`, actor.headers, { roles: ["finance", pedido] }),
+            MENSAGEM_SEM_POSICAO,
           );
         }
-        for (const pedido of ["manager", "finance", "legacy_unit_manager", "legacy_complement_manage_users"]) {
-          await recusa(`para outro: ${pedido}`, [tenantId], () =>
-            chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", pedido] }),
+        for (const pedido of ["manager", "finance", "legacy_unit_manager", "legacy_complement_manage_users", "auditor"]) {
+          await recusa(
+            `para outro: ${pedido}`,
+            [tenantId],
+            () => chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", pedido] }),
+            MENSAGEM_SEM_POSICAO,
           );
-          await recusa(`criação: ${pedido}`, [tenantId], () =>
-            chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+          await recusa(
+            `criação: ${pedido}`,
+            [tenantId],
+            () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+            MENSAGEM_SEM_POSICAO,
           );
         }
-
-        const permitido = await chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "auditor"] });
-        assert.equal(permitido.status, 200, JSON.stringify(permitido.body));
-        assert.deepEqual(await papeisDe(tenantId, outro.id), ["auditor", "viewer"]);
 
         const gestor = await pessoa(tenantId, ["manager"]);
         const renomeado = await chamar("PATCH", `/${gestor.id}`, actor.headers, { name: "Gestor Renomeado", roles: ["manager"] });
@@ -228,35 +250,31 @@ if (!connectionString) {
         assert.deepEqual(await papeisDe(tenantId, gestor.id), ["manager"]);
       });
 
-      await t.test("TC-06 dar acesso pela rota: degrau maior ou igual ao do Tecnico recusado, nada criado nos dois patios", async () => {
+      await t.test("TC-06 dar acesso pela rota: so o gestor de unidade; os demais recusados, nada criado nos dois patios", async () => {
         const x = await patio("destino");
         const y = await patio("origem");
-        const identity = await admin.authIdentity.create({ data: { id: randomUUID() } });
-        await admin.authIdentityLink.create({
-          data: { identity_id: identity.id, tenant_id: y.tenantId, user_id: y.userId, attached_via: "backfill" },
-        });
-        const group = await admin.economicGroup.create({ data: { name: `Grupo B2 ${next()}` } });
-        groupIds.push(group.id);
-        for (const tenantId of [x.tenantId, y.tenantId]) {
-          await admin.economicGroupMember.create({
-            data: { tenant_id: tenantId, group_id: group.id, valid_from: new Date("2026-01-01T00:00:00Z"), valid_to: null },
-          });
-        }
+        await mesmoGrupo(x.tenantId, y);
         const pedido = { name: "Pessoa do grupo", email: y.email };
 
-        for (const roles of [["support"], ["field_technician"]]) {
+        for (const roles of [["support"], ["field_technician"], ["operator"]]) {
           const actor = await atorCom(x.tenantId, roles, "concessao");
-          await recusa(`dar acesso: ${roles[0]}`, [x.tenantId, y.tenantId], () =>
-            chamar("POST", "/access-grants", actor.headers, pedido),
+          await recusa(
+            `dar acesso: ${roles[0]}`,
+            [x.tenantId, y.tenantId],
+            () => chamar("POST", "/access-grants", actor.headers, pedido),
+            MENSAGEM_SEM_POSICAO,
           );
         }
         const complemento = await atorCom(x.tenantId, ["legacy_yard_operator", "legacy_complement_manage_users"], "perfil");
-        await recusa("dar acesso: operador de pátio + gestão de usuários", [x.tenantId, y.tenantId], () =>
-          chamar("POST", "/access-grants", complemento.headers, pedido),
+        await recusa(
+          "dar acesso: operador de pátio + gestão de usuários",
+          [x.tenantId, y.tenantId],
+          () => chamar("POST", "/access-grants", complemento.headers, pedido),
+          MENSAGEM_SEM_POSICAO,
         );
 
-        const operator = await atorCom(x.tenantId, ["operator"], "concessao");
-        const concedido = await chamar("POST", "/access-grants", operator.headers, pedido);
+        const gestor = await atorCom(x.tenantId, ["legacy_unit_manager"], "perfil");
+        const concedido = await chamar("POST", "/access-grants", gestor.headers, pedido);
         assert.equal(concedido.status, 201, JSON.stringify(concedido.body));
         assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
       });
@@ -297,17 +315,116 @@ if (!connectionString) {
         const outro = await pessoa(tenantId, ["viewer"]);
         await papelDoPatio(tenantId, "legacy_consultation");
 
-        await recusa("complemento cria", [tenantId], () =>
-          chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
+        await recusa(
+          "complemento cria",
+          [tenantId],
+          () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: ["legacy_consultation"] }),
+          MENSAGEM_SEM_POSICAO,
         );
-        await recusa("complemento promove", [tenantId], () =>
-          chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "legacy_consultation"] }),
+        await recusa(
+          "complemento promove",
+          [tenantId],
+          () => chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "legacy_consultation"] }),
+          MENSAGEM_SEM_POSICAO,
         );
         assert.deepEqual(
           await papeisDe(tenantId, actor.id),
           ["legacy_complement_manage_users", "legacy_yard_operator"],
           "quem já tem o perfil não o perde",
         );
+      });
+
+      await t.test("TD-04 gestor de unidade com outro perfil somado cria, promove e da acesso pela rota", async () => {
+        for (const papeis of [
+          ["legacy_yard_operator", "legacy_unit_manager"],
+          ["legacy_unit_manager", "legacy_complement_manage_users"],
+        ]) {
+          const caso = papeis.join("+");
+          const x = await patio("soma");
+          const y = await patio("soma-origem");
+          await mesmoGrupo(x.tenantId, y);
+          const actor = await atorCom(x.tenantId, papeis, "perfil");
+          const outro = await pessoa(x.tenantId, ["viewer"]);
+          for (const key of ["legacy_consultation", "legacy_yard_operator", "legacy_finance", "manager", "legacy_complement_manage_users"]) {
+            await papelDoPatio(x.tenantId, key);
+          }
+
+          const criado = await chamar("POST", "", actor.headers, {
+            name: "Consulta",
+            email: `c-${next()}@example.test`,
+            roles: ["legacy_consultation"],
+          });
+          assert.equal(criado.status, 201, `${caso}: ${JSON.stringify(criado.body)}`);
+
+          const promovido = await chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "legacy_yard_operator"] });
+          assert.equal(promovido.status, 200, `${caso}: ${JSON.stringify(promovido.body)}`);
+          assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["legacy_yard_operator", "viewer"]);
+
+          const concedido = await chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", email: y.email });
+          assert.equal(concedido.status, 201, `${caso}: ${JSON.stringify(concedido.body)}`);
+          assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
+
+          for (const pedido of ["manager", "legacy_complement_manage_users"]) {
+            await recusa(`${caso} cria ${pedido}`, [x.tenantId, y.tenantId], () =>
+              chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: [pedido] }),
+            );
+          }
+
+          // Por último: trocar os próprios perfis encerra as sessões da pessoa.
+          const paraSi = await chamar("PATCH", `/${actor.id}`, actor.headers, { roles: [...papeis, "legacy_finance"] });
+          assert.equal(paraSi.status, 200, `${caso}: ${JSON.stringify(paraSi.body)}`);
+          assert.deepEqual(await papeisDe(x.tenantId, actor.id), [...papeis, "legacy_finance"].sort());
+        }
+      });
+
+      await t.test("TD-05 concessao individual nao da perfil pela rota, com o banco intacto, e ainda edita o nome", async () => {
+        for (const papeis of [
+          ["finance"],
+          ["operator"],
+          ["manager"],
+          ["support"],
+          ["legacy_yard_operator", "legacy_complement_manage_users"],
+        ]) {
+          const caso = papeis.join("+");
+          const x = await patio("concessao");
+          const y = await patio("concessao-origem");
+          await mesmoGrupo(x.tenantId, y);
+          const actor = await atorCom(x.tenantId, papeis, "concessao");
+          if (papeis.length > 1) {
+            await admin.rolePermission.create({
+              data: {
+                role_id: await papelDoPatio(x.tenantId, papeis[0]!),
+                permission_id: await permissionId("screen:tenant.usersWeb"),
+              },
+            });
+          }
+          const outro = await pessoa(x.tenantId, ["viewer"]);
+          await papelDoPatio(x.tenantId, "support");
+          const patios = [x.tenantId, y.tenantId];
+
+          await recusa(
+            `${caso} cria`,
+            patios,
+            () => chamar("POST", "", actor.headers, { name: "Novo", email: `n-${next()}@example.test`, roles: ["support"] }),
+            MENSAGEM_SEM_POSICAO,
+          );
+          await recusa(
+            `${caso} acrescenta`,
+            patios,
+            () => chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "support"] }),
+            MENSAGEM_SEM_POSICAO,
+          );
+          await recusa(
+            `${caso} dá acesso`,
+            patios,
+            () => chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", email: y.email }),
+            MENSAGEM_SEM_POSICAO,
+          );
+
+          const renomeado = await chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Outro Nome", roles: ["viewer"] });
+          assert.equal(renomeado.status, 200, `${caso}: ${JSON.stringify(renomeado.body)}`);
+          assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["viewer"]);
+        }
       });
     } finally {
       if (server) await closeServer(server);

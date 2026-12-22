@@ -1487,4 +1487,24 @@ if (!connectionString) {
       assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "TA-13(f)");
     }
   });
+
+  // EMENDA B2-SOMA — a soma de perfis entra só na guarda de dar perfil; a régua dos resets não mudou.
+  test("TA-14 senha com perfil legado somado segue sem alcance: 403 e alvo intacto", async () => {
+    const h = await harness();
+
+    for (const [tag, papeis] of [
+      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"]],
+      ["ta14b", ["operator", "legacy_complement_manage_users"]],
+    ] as const) {
+      const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoTA14!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+      const actor = await atorComPapeis(h, org, papeis, { peloPerfil: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, `TA-14 ${papeis.join("+")}`);
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, `TA-14 ${papeis.join("+")}`);
+    }
+  });
 }
