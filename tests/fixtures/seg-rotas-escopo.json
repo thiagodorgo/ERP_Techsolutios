@@ -184,6 +184,8 @@
   "GET /api/v1/impound-processes/auction-funnel": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/branch-options": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/entry-charge-preview": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/impound-processes/entry-charge-suggestion": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#canAccessRequiredYard(await this.resolveScope(actor), yardId)"},
+  "GET /api/v1/impound-processes/entry-options": {"escopo":"PATIO","prova":"src/modules/impound/impound.entry-options.ts#canAccessScopedResource(scope, { yardId: yard.id })"},
   "GET /api/v1/impound-processes/exit-aggregates": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-qr/:code": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/insurance-policies": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
