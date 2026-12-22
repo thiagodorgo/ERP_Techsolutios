@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-cobranca-manual-reenvio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Reenvio da cobranca manual: corridas, travas e RLS exigem PostgreSQL com papel NOSUPERUSER NOBYPASSRLS."
+}

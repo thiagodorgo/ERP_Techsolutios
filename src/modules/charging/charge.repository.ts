@@ -35,6 +35,7 @@ import {
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
@@ -92,6 +93,8 @@ export interface ChargeRepository {
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
   // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-GRV-COBRANCA-MANUAL-REENVIO: a cobrança que já ocupa a chave do lançamento à mão, na organização inteira.
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
   createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
   reconcileRemovalExit(
@@ -196,6 +199,12 @@ export function removalAlreadyChargedError(reversed: boolean): ChargeError {
     : "A removal charge already exists for this process.");
 }
 
+// B-GRV-COBRANCA-MANUAL-REENVIO — a chave do envio já foi usada: por outro pedido, outra pessoa ou outro processo. Sem
+// detalhes de propósito: a cobrança pode ser de um processo que a pessoa não vê.
+export function clientActionConflictError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "client_action_conflict", "This client action was already used by another charge request.");
+}
+
 export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
@@ -273,6 +282,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
   private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
+  // Chave do lançamento à mão → cobrança (o par das colunas manual_action_id/manual_request_hash).
+  private readonly manualActions = new Map<string, { readonly chargeId: string; readonly manualRequestHash: string }>();
   private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
 
   constructor(
@@ -367,6 +378,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
         throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
       }
     }
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -374,6 +386,22 @@ export class InMemoryChargeRepository implements ChargeRepository {
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return charge;
+  }
+
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const claimed = this.manualActions.get(`${tenantId}:${manualActionId}`);
+    const charge = claimed && this.charges.find((line) => line.tenantId === tenantId && line.id === claimed.chargeId);
+    return claimed && charge
+      ? { charge, createdBy: charge.createdBy, manualRequestHash: claimed.manualRequestHash }
+      : undefined;
+  }
+
+  // Espelha o unique parcial (organização, chave): recusa ANTES da linha e do evento.
+  private claimManualAction(input: Pick<CreateManualChargeInput, "tenantId" | "manualActionId" | "manualRequestHash">, chargeId: string): void {
+    if (input.manualActionId === undefined || input.manualRequestHash === undefined) return;
+    const claim = `${input.tenantId}:${input.manualActionId}`;
+    if (this.manualActions.has(claim)) throw clientActionConflictError();
+    this.manualActions.set(claim, { chargeId, manualRequestHash: input.manualRequestHash });
   }
 
   async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -510,6 +538,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       createdAt: now,
       updatedAt: now,
     };
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,

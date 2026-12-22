@@ -26,6 +26,7 @@ import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryCompositi
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
+  clientActionConflictError,
   createMemorySettlementUnitRunner,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
@@ -67,6 +68,8 @@ import {
   type ProcessCharge,
   type CreateChargeWithItemInput,
   type EntryCompositionReceipt,
+  type ManualChargeKey,
+  type SubmitManualChargeResult,
   type RegisterEntryCompositionResult,
   type RemovalUnitRunner,
   type ReleaseChargeState,
@@ -77,6 +80,7 @@ import {
 import {
   buildSettlementFingerprint,
   assertEntryChargeDecimal12_2,
+  manualRequestHash,
   moneyToCents,
   multiplyMoney,
   optionalString,
@@ -277,9 +281,44 @@ export class ChargeService {
     return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
+  // B-GRV-COBRANCA-MANUAL-REENVIO — a porta HTTP do lançamento à mão, com ou sem item. Com chave, o mesmo pedido devolve
+  // a cobrança já gravada (nenhuma linha, evento ou auditoria nova) e a chave com outro pedido é recusada. A chave é
+  // relida depois de QUALQUER recusa, com a transação já desfeita: o primeiro envio pode ter confirmado no meio. Sem
+  // chave, a via de hoje.
+  async submitManual(actor: ChargeActorContext, processId: string, body: RawRecord, hasItem: boolean): Promise<SubmitManualChargeResult> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r submit
+    const manualActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
+    const key = manualActionId === undefined ? undefined : { manualActionId, manualRequestHash: manualRequestHash(normalizedId, body, hasItem) };
+    const attempt = () => (hasItem ? this.createWithItem(actor, normalizedId, body, key) : this.createManual(actor, normalizedId, body, key));
+    if (key === undefined) return { charge: await attempt(), replayed: false };
+    const known = await this.findManualReplay(actor, normalizedId, key);
+    if (known !== undefined) return { charge: known, replayed: true };
+    try {
+      return { charge: await attempt().catch(rethrowKeyCollision), replayed: false };
+    } catch (error) {
+      const late = await this.findManualReplay(actor, normalizedId, key);
+      if (late === undefined) throw error;
+      return { charge: late, replayed: true };
+    }
+  }
+
+  // A cobrança já gravada com a chave, lida no recorte de pátio do ator (fora dele, 404). Outro pedido, outra pessoa ou
+  // outro processo com a mesma chave: 409 sem detalhes.
+  private async findManualReplay(actor: ChargeActorContext, processId: string, key: ManualChargeKey): Promise<ProcessCharge | undefined> {
+    const found = await this.withActorReadUnit(actor, processId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return scope.charges.findManualChargeByAction(actor.tenantId, key.manualActionId);
+    });
+    if (found === undefined) return undefined;
+    // O processo faz parte da impressão digital: a chave usada em outro processo também cai aqui.
+    if (found.createdBy !== actor.userId || found.manualRequestHash !== key.manualRequestHash) throw clientActionConflictError();
+    return found.charge;
+  }
+
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
   // do motor. ADJUSTMENT (RN-DIA-05) exige o encargo corrigido + carrega delta COM SINAL (append-only, nunca UPDATE).
-  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r manual
     const kind = parseManualValueChargeKind(body.kind);
@@ -324,6 +363,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -332,7 +372,7 @@ export class ChargeService {
   // aplica R-1 a R-3 (applyItemTerms). Nunca cobra zero em silêncio: sem tarifa → 422 no_current_tariff; tarifa sem
   // modalidade → 422 billing_mode_unset. A diária é privativa do motor (422 daily_is_engine_only). O unitário só vem
   // do corpo na modalidade AMOUNT (Por Valor, quantidade 1); fora dela → 422 unit_amount_not_allowed.
-  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r item
     const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
@@ -404,6 +444,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -1301,6 +1342,12 @@ type SettlementSelection =
 
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+// A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
+function rethrowKeyCollision(error: unknown): never {
+  if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
+  throw error;
 }
 
 function legacyHoldSettlementError(): ChargeError {

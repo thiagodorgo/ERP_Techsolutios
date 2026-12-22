@@ -130,6 +130,7 @@ const SERVICE_CASES: ReadonlyArray<readonly [string, string, string, (w: ReturnT
     "process_not_found",
     (w) => w.service.createWithItem(ACTOR, PROCESS_ID, { kind: "ADDITIONAL", serviceCatalogId: OTHER_ID, informedQuantity: "12.00" }),
   ],
+  ["14", "submitManual", "process_not_found", (w) => w.service.submitManual(ACTOR, PROCESS_ID, { kind: "ADDITIONAL", unit_amount: "40.00", client_action_id: OTHER_ID }, false)],
   ["04", "getStatement", "process_not_found", (w) => w.service.getStatement(ACTOR, PROCESS_ID)],
   ["05", "createRemoval", "process_not_found", (w) => w.service.createRemoval(ACTOR, PROCESS_ID, { client_action_id: OTHER_ID })],
   [
@@ -207,8 +208,9 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
       "list",
       "registerEntryComposition",
       "settle",
+      "submitManual",
     ],
-    "os 10 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo)",
+    "os 11 métodos de ator da ChargeService (método novo de ator entra na catraca; B-LEG-M03-04b: o logo do recibo)",
   );
   assert.deepEqual(comments.map((method) => method.name).sort(), ["create", "list"], "os 2 métodos de ator da ChargeCommentsService");
   const withoutGate = [...service, ...comments].filter((method) => occurrences(method.body, "assertProcessInScope(") !== 1);

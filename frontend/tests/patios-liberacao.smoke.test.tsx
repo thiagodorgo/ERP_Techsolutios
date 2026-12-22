@@ -508,7 +508,7 @@ test("demo 02/11 — defeito 2: depois de 'Registrar encargo' a Guia recarrega A
 
   // O modal espera o onDone (a recarga da Guia) ainda em "Registrando…", com o botão desabilitado.
   const modal = read("../src/modules/patios/charges/components/LancamentoChargeModal.tsx");
-  assert.match(modal, /await createCharge\(context, processId, input\);\s*await onDone\(\);/);
+  assert.match(modal, /await createCharge\(context, processId, \{ \.\.\.input, clientActionId \}\);[\s\S]*?await onDone\(\);/);
   assert.match(modal, /onDone: \(\) => void \| Promise<void>/);
 
   // As duas portas do dossiê (página e modal do pátio) recarregam a Guia e SÓ ENTÃO fecham o modal.

@@ -66,6 +66,7 @@ import {
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
   type StoredManualSettlement,
   type StoredManualSettlementLine,
 } from "./charge.types.js";
@@ -273,6 +274,9 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.totalAmount,
         currency: input.currency,
         adjustment_of_charge_id: input.adjustmentOfChargeId ?? null,
+        // B-GRV-COBRANCA-MANUAL-REENVIO: coluna PRÓPRIA; client_action_id em ajuste é a marca do reajuste de saída.
+        manual_action_id: input.manualActionId ?? null, // ajuste e adicional
+        manual_request_hash: input.manualRequestHash ?? null,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -285,6 +289,12 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return charge;
+  }
+
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const row = await this.client.processCharge.findFirst({ where: { tenant_id: tenantId, manual_action_id: manualActionId } });
+    if (!row || row.manual_request_hash === null) return undefined;
+    return { charge: mapCharge(row), createdBy: row.created_by ?? undefined, manualRequestHash: row.manual_request_hash };
   }
 
   async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -494,6 +504,8 @@ export class PrismaChargeRepository implements ChargeRepository {
         franchise_applied: terms.franchiseApplied,
         cap_applied: terms.capApplied,
         cap_base_quantity: terms.capBaseQuantity,
+        manual_action_id: input.manualActionId ?? null, // item do catálogo
+        manual_request_hash: input.manualRequestHash ?? null,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -988,6 +1000,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
 
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
+  }
+
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).findManualChargeByAction(tenantId, manualActionId));
   }
 
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {

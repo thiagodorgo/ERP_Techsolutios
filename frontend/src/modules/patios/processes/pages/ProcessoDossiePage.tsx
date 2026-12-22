@@ -451,6 +451,7 @@ export function ProcessoDossiePage() {
             await reloadStatement();
             setChargeModalOpen(false);
           }}
+          onRefresh={() => reloadStatement()}
         />
       ) : null}
 

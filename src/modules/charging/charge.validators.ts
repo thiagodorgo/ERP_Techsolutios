@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { canonicalJson } from "../impound/impound.hashchain.js";
 import { CHARGE_KINDS, ChargeError, type ChargeKind } from "./charge.types.js";
+import { canonicalEntryRequestHash } from "./charge.entry.js";
 import { formatHundredths, multiplyQuantityMoney, toHundredths } from "./charge.item-terms.js";
 import { detectM03PaymentBoundaryViolation, maskRawPanInFreeText } from "./m03-payment-boundaries.js";
 
@@ -180,6 +181,46 @@ export function parseInformedQuantity(value: unknown, field: string): string {
     throw new ChargeError(400, "CHARGE_INVALID", "invalid_quantity", `${field} must be a non-negative decimal with up to 2 places.`);
   }
   return formatHundredths(toHundredths(raw));
+}
+
+// ── B-GRV-COBRANCA-MANUAL-REENVIO — impressão digital do PEDIDO de lançamento à mão ─────────────────────────────
+// Do pedido, nunca do resultado: o reenvio de um item segue igual mesmo com a tarifa trocada. Os valores passam pelos
+// mesmos validadores do lançamento ("1" e "1.00" são iguais); corpo inválido recusa aqui, antes de tudo. O autor é
+// comparado à parte.
+export function manualRequestHash(processId: string, body: Record<string, unknown>, hasItem: boolean): string {
+  const common = {
+    processId: processId.toLowerCase(),
+    description: optionalString(body.description) ?? null,
+    refDate: parseOptionalDateOnly(body.ref_date ?? body.refDate, "refDate") ?? null,
+  };
+  if (hasItem) {
+    const rawInformed = body.informedQuantity ?? body.informed_quantity;
+    const rawUnitAmount = body.unitAmount ?? body.unit_amount;
+    return canonicalEntryRequestHash({
+      ...common,
+      kind: parseManualChargeKind(body.kind),
+      serviceCatalogId: parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId").toLowerCase(),
+      informedQuantity: isBlank(rawInformed) ? "1.00" : parseInformedQuantity(rawInformed, "informedQuantity"),
+      unitAmount: isBlank(rawUnitAmount) ? null : parseMoney(rawUnitAmount, "unitAmount"),
+    });
+  }
+  const kind = parseManualValueChargeKind(body.kind);
+  const quantity = parseMoney(body.quantity ?? "1", "quantity");
+  const unitAmount = parseMoney(body.unit_amount ?? body.unitAmount, "unitAmount");
+  const rawTotal = body.total_amount ?? body.totalAmount;
+  return canonicalEntryRequestHash({
+    ...common,
+    kind,
+    quantity,
+    unitAmount,
+    totalAmount: isBlank(rawTotal) ? multiplyMoney(quantity, unitAmount) : parseMoney(rawTotal, "totalAmount", kind === "ADJUSTMENT"),
+    currency: parseCurrency(body.currency),
+    adjustmentOfChargeId: parseOptionalUuid(body.adjustment_of_charge_id ?? body.adjustmentOfChargeId, "adjustmentOfChargeId")?.toLowerCase() ?? null,
+  });
+}
+
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === "";
 }
 
 // ── B-LEG-M03-04a — corpo do ATO de quitação manual no balcão (dinheiro) ─────────────────────────────────
