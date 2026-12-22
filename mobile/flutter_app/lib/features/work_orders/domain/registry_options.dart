@@ -45,10 +45,15 @@ class TeamOption extends Equatable {
 
 /// Conjunto de opções de cadastro para a tela de seleção viatura/equipe.
 class RegistryOptions extends Equatable {
-  const RegistryOptions({required this.vehicles, required this.teams});
+  const RegistryOptions({
+    required this.vehicles,
+    required this.teams,
+    this.vehiclesDenied = false,
+  });
 
   final List<VehicleOption> vehicles;
   final List<TeamOption> teams;
+  final bool vehiclesDenied;
 
   static const RegistryOptions empty = RegistryOptions(
     vehicles: <VehicleOption>[],
@@ -56,5 +61,5 @@ class RegistryOptions extends Equatable {
   );
 
   @override
-  List<Object?> get props => [vehicles, teams];
+  List<Object?> get props => [vehicles, teams, vehiclesDenied];
 }

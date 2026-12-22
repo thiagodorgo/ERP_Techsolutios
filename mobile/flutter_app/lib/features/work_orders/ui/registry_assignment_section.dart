@@ -150,7 +150,10 @@ class _RegistryAssignmentSectionState
   }
 
   Widget _buildForm(BuildContext context, RegistryOptions options) {
-    final hasCatalog = options.vehicles.isNotEmpty || options.teams.isNotEmpty;
+    final hasCatalog =
+        options.vehicles.isNotEmpty ||
+        options.teams.isNotEmpty ||
+        options.vehiclesDenied;
 
     // Garante que valores selecionados fora do catálogo atual não quebrem o
     // Dropdown (valor precisa existir entre os itens).
@@ -180,24 +183,32 @@ class _RegistryAssignmentSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DropdownButtonFormField<String>(
-          key: const Key('registry-assignment-vehicle'),
-          initialValue: vehicleValue,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'Viatura',
-            prefixIcon: Icon(Icons.directions_car_outlined),
-            border: OutlineInputBorder(),
+        if (options.vehiclesDenied)
+          Text(
+            'Você não tem acesso às viaturas. '
+            'Peça ao administrador da organização.',
+            key: const Key('registry-assignment-vehicles-denied'),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const Key('registry-assignment-vehicle'),
+            initialValue: vehicleValue,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Viatura',
+              prefixIcon: Icon(Icons.directions_car_outlined),
+              border: OutlineInputBorder(),
+            ),
+            hint: const Text('Selecione a viatura'),
+            items: [
+              for (final v in options.vehicles)
+                DropdownMenuItem<String>(value: v.id, child: Text(v.label)),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _vehicleId = value),
           ),
-          hint: const Text('Selecione a viatura'),
-          items: [
-            for (final v in options.vehicles)
-              DropdownMenuItem<String>(value: v.id, child: Text(v.label)),
-          ],
-          onChanged: _saving
-              ? null
-              : (value) => setState(() => _vehicleId = value),
-        ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           key: const Key('registry-assignment-team'),
