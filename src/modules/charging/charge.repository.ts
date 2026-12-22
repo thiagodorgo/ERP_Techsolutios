@@ -31,8 +31,8 @@ import {
   type RemovalUnitContext,
   type RemovalUnitRunner,
   type ReverseDailyChargesInput,
-  type SettlementChargePort,
   type ChargeLockedYardScope,
+  type DailyPoster,
   type SettlementProcessRef,
   type SettlementReceiptListItem,
   type SettlementReceiptSources,
@@ -1013,6 +1013,11 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
   }
 
+  // B-LEG-M03-08a — a unidade de memória recusou: tira as linhas que ela mesma lançou.
+  discardUnitCharges(ids: ReadonlySet<string>): void {
+    for (let index = this.charges.length - 1; index >= 0; index -= 1) if (ids.has(this.charges[index]!.id)) this.charges.splice(index, 1);
+  }
+
   reset(): void {
     this.charges.length = 0;
     this.runs.length = 0;
@@ -1187,8 +1192,10 @@ export function getMemoryManualSettlementStoreForTests(): InMemoryManualSettleme
 // ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
 // single-thread; corrida real só no Postgres).
 export function createMemorySettlementUnitRunner(
-  charges: SettlementChargePort,
+  charges: InMemoryChargeRepository,
   impound: Pick<ImpoundRepository, "findProcessById">,
+  // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
+  postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
   // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
   yards?: Pick<YardRepository, "findYardById">,
@@ -1197,12 +1204,21 @@ export function createMemorySettlementUnitRunner(
   return {
     async run(tenantId, work) {
       const uow = await createDefaultFinancialUnitOfWork();
+      // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
+      // de memória não volta atrás; no banco volta.
+      const posted = new Set<string>();
       return uow.run(tenantId, async (fin) =>
         work({
           fin,
           charges,
           settlements,
           reversals,
+          async postDueDailies(tenant, processId, now, actorId) {
+            const before = new Set((await charges.listCharges({ tenantId: tenant, processId })).map((line) => line.id));
+            const result = await postDailies(tenant, processId, now, actorId);
+            for (const line of await charges.listCharges({ tenantId: tenant, processId })) if (!before.has(line.id)) posted.add(line.id);
+            return result;
+          },
           // B-LEG-M03-08a — em memória não faz nada: a liberação de memória não tem a linha do requisito nesta unidade.
           // A prova de que `DEBTS_SETTLED` volta a pendente é o T-02, no banco.
           resetDebtsSettledRequirement: async () => undefined,
@@ -1232,7 +1248,10 @@ export function createMemorySettlementUnitRunner(
             return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
           },
         }),
-      );
+      ).catch((error: unknown) => {
+        charges.discardUnitCharges(posted);
+        throw error;
+      });
     },
     async peekSettlement(tenantId, actorUserId, clientActionId) {
       const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);

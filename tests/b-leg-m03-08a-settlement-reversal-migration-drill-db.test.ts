@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20261223090000_m03_08a_settlement_reversal";
+const MIGRATION_NAME = "20261223130000_m03_08a_settlement_reversal";
 const REVERSALS = "impound_settlement_reversals";
 const LINES = "impound_manual_settlement_lines";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql"), "utf8").replace(/\r\n/g, "\n");

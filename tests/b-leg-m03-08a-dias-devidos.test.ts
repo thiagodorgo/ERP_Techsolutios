@@ -14,11 +14,12 @@ import {
   getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
-import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
+import { SETTLEMENT_DAILY_REVERSAL_TEXT, dailyNetCents } from "../src/modules/charging/charge.repository.js";
+import { deriveCompetencia } from "../src/config/business-time.js";
 import type { ChargeActorContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { getMemoryFinancialAccountRepositoryForTests, resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
-import { getMemoryFinancialEntryRepositoryForTests, resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
-import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/financial-title.service.js";
+import { createDefaultFinancialEntryService, getMemoryFinancialEntryRepositoryForTests, resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
+import { getMemoryFinancialPeriodCloseRepositoryForTests, resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/financial-title.service.js";
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
@@ -42,10 +43,13 @@ async function open(options: Options = {}) {
   resetFinancialUowRuntimeForTests();
   const tenantId = randomUUID();
   const who: ChargeActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] };
-  const tariff = { published: true };
-  const service = createChargeServiceWithResolver(
-    async () => (tariff.published ? { id: randomUUID(), unitPrice: 50, currency: "BRL" } : undefined) as never,
-  );
+  // 50 na entrada; quando `raisedOn` existe, 60 para quem consultar a tarifa DAQUELE dia em diante.
+  const tariff: { published: boolean; raisedOn?: string } = { published: true };
+  const service = createChargeServiceWithResolver(async ({ date }) => {
+    if (!tariff.published) return undefined;
+    const raised = tariff.raisedOn !== undefined && new Date(date as never).getTime() >= at(`${tariff.raisedOn}T00:00`).getTime();
+    return { id: randomUUID(), unitPrice: raised ? 60 : 50, currency: "BRL" } as never;
+  });
   const impound = getMemoryImpoundRepositoryForTests();
   const repo = getMemoryChargeRepositoryForTests();
   const entry = at(options.entry ?? "2026-12-12T09:00");
@@ -85,6 +89,7 @@ async function open(options: Options = {}) {
     return current.enteredAt;
   };
   const w = {
+    tenantId,
     tariff,
     conference,
     lines,
@@ -104,9 +109,19 @@ async function open(options: Options = {}) {
         kind: "ADJUSTMENT", unit_amount: value, total_amount: `-${value}`, adjustment_of_charge_id: target.id, description,
       });
     },
-    pay: async (amount: string, occurredAt?: string): Promise<string> => {
+    /** O que a versão antiga fazia na quitação PARCIAL com data para trás: zerava diárias que o recibo não cita. */
+    zeroAsOldPartial: async (dates: readonly string[]) => {
+      const all = await lines();
+      const estornos = all.filter((line) => line.kind === "DAILY" && dates.includes(line.refDate!)).map((line) => ({ dailyChargeId: line.id, currency: "BRL" }));
+      assert.equal(await repo.reverseDailyCharges({ tenantId, processId, estornos, description: SETTLEMENT_DAILY_REVERSAL_TEXT, occurredAt: new Date() }), dates.length);
+    },
+    removalId: async () => (await lines()).find((line) => line.kind === "REMOVAL")!.id,
+    month: (local: string, status: "closed" | "reopened") =>
+      getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(tenantId, deriveCompetencia(at(local)), status),
+    pay: async (amount: string, occurredAt?: string, chargeIds?: readonly string[]): Promise<string> => {
       const result = await service.settle(who, processId, {
-        client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "cash", ...(occurredAt ? { occurred_at: occurredAt } : {}),
+        client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "cash",
+        ...(occurredAt ? { occurred_at: occurredAt } : {}), ...(chargeIds ? { charge_ids: chargeIds } : {}),
       });
       assert.equal(result.kind, "settlement");
       return result.kind === "settlement" ? result.receipt.settlementId : "";
@@ -261,6 +276,76 @@ test("caso 12: conferência do antigo reaberta depois de pagar — estorna, e n�
   await w.undo(paid);
   assert.deepEqual([await w.openLedger(), await w.cash()], [35_000, 0]);
   assert.deepEqual(await w.chargedDays(), december(15, 21));
+});
+
+test("caso 12-B: conferência reaberta com a liberação aberta — o que falta lançar é da conferência, e não recusa", async () => {
+  const w = await open({ removal: false, legacyThrough: "2026-12-14" });
+  await w.freeze();
+  const paid = await w.pay("350.00");
+  w.conference("2026-12-14", "divergent");
+  await w.undo(paid);
+  assert.deepEqual([await w.openLedger(), await w.cash()], [35_000, 0]);
+  assert.deepEqual(await w.chargedDays(), december(15, 21));
+});
+
+test("caso C-N1: a diária que volta usa a tarifa da entrada, como a varredura", async () => {
+  const w = await open();
+  await w.sweep();
+  const paid = await w.pay("450.00", "2026-12-17");
+  w.tariff.raisedOn = "2026-12-18"; // 60 de 18/12 em diante: o veículo que já estava no pátio segue em 50
+  await w.undo(paid);
+  assert.deepEqual([await w.due(), await w.openLedger()], [70_000, 70_000], "e não 740");
+});
+
+test("caso C-N2: mês fechado recusa inteiro e nenhum dia é lançado", async () => {
+  const w = await open({ entry: "2026-11-25T09:00" }); // 25/11 a 21/12: 27 dias
+  await w.sweep();
+  const paid = await w.pay("450.00", "2026-11-30"); // 25 a 29/11: 5 dias; os outros 22 foram zerados
+  const before = JSON.stringify([await w.lines(), await w.cash()]);
+  for (const month of [NOW, "2026-11-30T10:00"]) {
+    w.month(month, "closed");
+    await assert.rejects(w.undo(paid), (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "period_closed");
+    assert.equal(JSON.stringify([await w.lines(), await w.cash()]), before);
+    w.month(month, "reopened");
+  }
+  await w.undo(paid);
+  assert.equal(await w.due(), 155_000, "200 + 27 diárias");
+});
+
+test("caso C-N3: parcial antiga que zerou diárias, e depois a total", async () => {
+  const w = await open();
+  await w.sweep();
+  const partial = await w.pay("200.00", undefined, [await w.removalId()]);
+  await w.zeroAsOldPartial(december(17, 21));
+  assert.equal((await w.sweep()).accrued, 5);
+  const total = await w.pay("500.00");
+  await w.undo(partial);
+  assert.deepEqual([await w.due(), await w.openLedger(), await w.cash()], [20_000, 20_000, 50_000], "as diárias seguem pagas na total");
+  await w.undo(total);
+  assert.deepEqual([await w.due(), await w.openLedger(), await w.cash()], [70_000, 70_000, 0]);
+  assert.deepEqual(await w.chargedDays(), december(12, 21));
+});
+
+test("caso C-N4: estorna a segunda quitação com a primeira em pé", async () => {
+  const w = await open();
+  await w.sweep();
+  await w.pay("200.00", undefined, [await w.removalId()]);
+  const second = await w.pay("500.00");
+  await w.undo(second);
+  assert.deepEqual([await w.due(), await w.openLedger(), await w.cash()], [50_000, 50_000, 20_000]);
+  assert.deepEqual(await w.chargedDays(), december(12, 21));
+});
+
+test("o ato que recusa depois de lançar os dias desfaz também os dias", async () => {
+  const w = await open();
+  await w.sweep();
+  const paid = await w.pay("450.00", "2026-12-17");
+  const before = JSON.stringify([await w.lines(), await w.cash()]);
+  const { items } = await getMemoryFinancialEntryRepositoryForTests().list({ tenantId: w.tenantId, includeDeleted: false, limit: 10, offset: 0 });
+  const finance = { tenantId: w.tenantId, userId: randomUUID(), roles: ["finance"], permissions: [] };
+  await (await createDefaultFinancialEntryService()).reconcile(finance, items[0]!.id, { reconciled: true, expected_reconciled: false, expected_reconciled_at: null });
+  await assert.rejects(w.undo(paid), (error: { reason?: string }) => error.reason === "entry_reconciled");
+  assert.equal(JSON.stringify([await w.lines(), await w.cash()]), before);
 });
 
 for (const [label, prepare] of [

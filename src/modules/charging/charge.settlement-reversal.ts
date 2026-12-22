@@ -5,7 +5,8 @@ import { assertTitlePaymentPeriodInUnit, reverseEntryInUnit } from "../financial
 import { FinancialEntryError, type FinancialEntry } from "../financial-entries/financial-entry.types.js";
 import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/index.js";
-import { dailyNetCents, settlementStateChangedError } from "./charge.repository.js";
+import { buildAccrualParams, computeDuePeriods } from "./charge.accrual.js";
+import { dailyUncoveredPeriodSeqs, isFullyReversedDaily, isWaivedDaily, settlementStateChangedError } from "./charge.repository.js";
 import {
   ChargeError,
   type AccrualContext,
@@ -23,7 +24,7 @@ import { moneyToCents, type SettlementReversalBody } from "./charge.validators.j
 // mesma dívida outra vez), as cobranças do ato voltam a ficar em aberto, o requisito de quitação da liberação volta a
 // pendente e o recibo ganha um registro de estorno (nunca é alterado). Falhou qualquer passo ⇒ nada fica gravado.
 // Ordem das travas: período(s) SHARED, em ordem crescente → processo → pátio/ator → lançamento → título. A mesma da
-// quitação e do estorno do Financeiro. NENHUMA escrita acontece antes do contra-lançamento.
+// quitação e do estorno do Financeiro. A única escrita antes do dinheiro são os dias devidos que faltavam no livro.
 
 // Lista do que PODE (nunca do que não pode): situação nova nasce recusada. Fora daqui o veículo já saiu, foi a leilão a
 // partir do lote ou o processo acabou: é a fatia 08b.
@@ -45,8 +46,6 @@ export type SettlementReversalUnitInput = {
   /** Data do recebimento lida FORA da unidade: só define quais meses travar primeiro (o ato é imutável). */
   readonly paidAt: Date;
   readonly now: Date;
-  /** Quantas diárias o processo deve hoje (teto e congelamento), pela MESMA conta da liberação — vem do serviço. */
-  readonly countDueDailies: (accrual: AccrualContext, ledger: readonly ProcessCharge[], now: Date) => number;
 };
 
 export function settlementNotFoundError(): ChargeError {
@@ -80,13 +79,12 @@ function reversalNotAllowedError(): ChargeError {
   );
 }
 
-// E-03: a mesma frase serve à diária retirada por data anterior e à zerada por ajuste manual ou conferência.
 function reversalNeedsDailyReviewError(): ChargeError {
   return new ChargeError(
     409,
     "CHARGE_CONFLICT",
     "reversal_needs_daily_review",
-    "There are daily charges with no amount within the period owed; review them before reversing this settlement.",
+    "There are days owed that could not be charged (no daily service or tariff in force); review them before reversing this settlement.",
   );
 }
 
@@ -125,13 +123,11 @@ export async function runSettlementReversalInUnit(
   if (previous) throw settlementAlreadyReversedError(); // REVERSAL_ONCE
   // (5) Só com o veículo no pátio.
   if (!REVERSIBLE_PROCESS_STATUSES.has(process.status)) throw reversalNotAllowedError(); // REVERSAL_IN_YARD_ONLY
-  // (6) Nota fiscal viva recusa. Diária zerada que ainda é devida recusa: reabrir as cobranças não a traria de volta.
+  // (6) Nota fiscal viva recusa. Depois, os dias devidos que o livro não tem entram pelo motor da varredura: reabrir as
+  // cobranças do ato não traria de volta o dia que o sistema zerou.
   await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
   const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
-  const accrual = await unit.charges.loadAccrualContext(tenantId, input.processId);
-  if (!accrual) throw settlementNotFoundError();
-  const ledger = await unit.charges.listCharges({ tenantId, processId: input.processId });
-  if (hasZeroedDailyStillDue(input.countDueDailies(accrual, ledger, input.now), ledger, settlement)) throw reversalNeedsDailyReviewError(); // REVERSAL_DAILY_REVIEW
+  await postDueDailiesOrRefuse(unit, input);
   // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro.
   const { counter, restoredTitle } = await reverseSettlementEntry(unit.fin, {
     tenantId,
@@ -201,19 +197,29 @@ async function withSettlementNotFound(check: () => Promise<void>): Promise<void>
   }
 }
 
-// Diária com líquido ZERO dentro do que o processo deve hoje (o teto e o congelamento no relógio do servidor). A diária
-// além do teto é zerada de propósito e pode reabrir. Dois motivos levam à recusa:
-//   · a quitação retirou diárias (`estornoCount` do recibo): alcança também a quitação PARCIAL, que zera diárias que não
-//     escolheu e por isso não aparecem em `chargeIds`;
-//   · o ato marcou uma diária já zerada por ajuste manual ou conferência.
-// A posição é a da ordem do ledger, sem olhar `settled_at`: `overAccruedDailyIds` só lista as NÃO quitadas e viria vazia.
-function hasZeroedDailyStillDue(dueCount: number, ledger: readonly ProcessCharge[], settlement: StoredManualSettlement): boolean {
-  const stamped = new Set(settlement.receipt.chargeIds);
-  return ledger
-    .filter((line) => line.kind === "DAILY")
-    .sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0))
-    .slice(0, dueCount)
-    .some((daily) => dailyNetCents(daily.id, ledger) === 0 && (settlement.receipt.estornoCount > 0 || stamped.has(daily.id)));
+// Lança o que falta e recusa se o devido ficaria menor do que é:
+//   · um dia devido, que o sistema tinha estornado, segue sem cobrança (faltou tarifa ou serviço de diária);
+//   · a liberação está aberta (ninguém mais varre o processo) e algum dia devido não pôde ser lançado.
+// Diária dispensada por pessoa cobre o dia dela. Veículo do sistema antigo em conferência não lança nem recusa: quem lança
+// é a conferência. Fora da liberação, o dia comum que falta (sem estorno) fica com a varredura, como já ficava.
+async function postDueDailiesOrRefuse(unit: SettlementUnitContext, input: SettlementReversalUnitInput): Promise<void> {
+  const { tenantId, userId } = input.actor;
+  const accrual = await unit.charges.loadAccrualContext(tenantId, input.processId);
+  if (!accrual) throw settlementNotFoundError();
+  const posted = await unit.postDueDailies(tenantId, input.processId, input.now, userId); // REVERSAL_POSTS_DUE_DAYS
+  if (accrual.legacyHold || !accrual.enteredAt) return; // REVERSAL_LEGACY_HOLD
+  const releaseOpen = accrual.frozenAt !== undefined && accrual.processStatus === "RELEASE_IN_PROGRESS";
+  if (releaseOpen && posted.errors > 0) throw reversalNeedsDailyReviewError(); // REVERSAL_OPEN_RELEASE
+  const ledger = await unit.charges.listCharges({ tenantId, processId: input.processId });
+  if (hasReversedDayStillDue(accrual, ledger, input.now)) throw reversalNeedsDailyReviewError(); // REVERSAL_REVERSED_DAY
+}
+
+function hasReversedDayStillDue(accrual: AccrualContext, ledger: readonly ProcessCharge[], now: Date): boolean {
+  const asOf = accrual.frozenAt && accrual.frozenAt.getTime() < now.getTime() ? accrual.frozenAt : now;
+  const periods = computeDuePeriods(buildAccrualParams(accrual, asOf));
+  const uncovered = dailyUncoveredPeriodSeqs(ledger, periods);
+  const reversedDays = new Set(ledger.filter((line) => isFullyReversedDaily(line, ledger) && !isWaivedDaily(line, ledger)).map((line) => line.refDate));
+  return periods.some((period) => uncovered.has(period.periodSeq) && reversedDays.has(period.refDate));
 }
 
 // O recebimento já desfeito, apagado ou com o título alterado pelo Financeiro é o mesmo caso para quem está no balcão:

@@ -1908,9 +1908,9 @@ Resposta 201 (200 na repetição do mesmo pedido, com `replayed: true`): `{ data
 | Nota fiscal viva | 422 `fiscal_rito_required` |
 | Título alterado, ou recebimento já desfeito, no Financeiro | 409 `settlement_title_changed` |
 | Cobranças ou título mudaram durante o ato | 409 `settlement_state_changed` |
-| Há diária sem valor dentro do período devido (a quitação a retirou, ou já estava zerada) | 409 `reversal_needs_daily_review` |
+| Há dia devido que não pôde ser lançado (sem serviço de diária ou sem tarifa vigente na entrada): dia que o sistema tinha estornado, ou qualquer dia quando a liberação está aberta | 409 `reversal_needs_daily_review` |
 
-Nada é gravado em nenhuma recusa. A última linha alcança também a quitação **parcial** com data anterior: ela zera diárias que não escolheu, e que por isso não aparecem no recibo.
+Nada é gravado em nenhuma recusa. Antes do dinheiro, na mesma transação, o ato lança os dias devidos que estão sem cobrança, com o motor e a tarifa da varredura (a vigente na entrada): o devido depois do estorno já traz os dias que correram e os que a quitação tinha retirado, sem repetir dia já lançado. Dia dispensado por pessoa continua dispensado. Veículo do sistema antigo em conferência não lança nem recusa por isso; quem lança é a conferência.
 
 Efeitos declarados: relatórios de recebimentos por data deixam de listar o recebimento estornado, dentro de mês ainda aberto; com liberação em andamento, a contagem de diárias segue parada como em qualquer liberação não paga.
 

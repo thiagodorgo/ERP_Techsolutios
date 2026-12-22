@@ -430,7 +430,7 @@ if (!connectionString) {
     db = createPrismaClient(targetUrl);
     // B-LEG-M03-08a trocou o índice "uma baixa por linha" por um gatilho. Esta suíte é o drill da 04a: a volta escrita no
     // rodapé da 08a devolve o estado que a 04a criou (e é provada aqui de novo); as definições da 08a têm o drill delas.
-    const later = readFileSync(path.join(ROOT, "prisma/migrations/20261223090000_m03_08a_settlement_reversal/migration.sql"), "utf8").replace(/\r\n/g, "\n");
+    const later = readFileSync(path.join(ROOT, "prisma/migrations/20261223130000_m03_08a_settlement_reversal/migration.sql"), "utf8").replace(/\r\n/g, "\n");
     const undoLater = later.slice(later.indexOf("-- ROLLBACK")).split("\n").filter((line) => /^-- (DROP|CREATE) /.test(line)).map((line) => line.slice(3).replace(/;\s*$/, ""));
     assert.equal(undoLater.length, 7, "o rodapé da 08a");
     await db.$transaction(undoLater.map((sql: string) => db!.$executeRawUnsafe(sql)));

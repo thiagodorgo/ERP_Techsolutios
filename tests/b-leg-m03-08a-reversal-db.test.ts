@@ -3,6 +3,7 @@
 //   meio não grava nada · T-04 repetição e disputa dão um estorno só (estorno × estorno, × saída, × nova quitação) ·
 //   T-05 outra organização e outro pátio recebem 404 · T-07 cada recusa tem seu motivo e não grava · T-08 quitar de
 //   novo funciona e o banco não aceita dois atos vigentes para a mesma cobrança.
+//   Emenda 1 — o estorno lança os dias devidos que faltavam, com o motor da varredura, na mesma transação.
 // T-06 (quem pode) está na suíte de memória. T-11 (pátio e caixa do contra-lançamento) nasce com o caixa do dia (#1081).
 // Corrida é barreira observada em pg_stat_activity, nunca relógio. Tudo o que o teste usa, ele semeia: passa em banco só
 // migrado, sem seed.
@@ -55,6 +56,7 @@ if (!connectionString) {
   let baseUrl = "";
   let release: any;
   let hooks: any;
+  const services: { charge?: any; impound?: any } = {};
   let deriveCompetencia: (at: Date) => string;
   const tenants: string[] = [];
 
@@ -82,6 +84,8 @@ if (!connectionString) {
     (envModule.env as unknown as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
     deriveCompetencia = time.deriveCompetencia;
     release = await releaseModule.createDefaultReleaseService();
+    services.charge = await (await import("../src/modules/charging/charge.service.js")).createDefaultChargeService();
+    services.impound = await (await import("../src/modules/impound/impound.service.js")).createDefaultImpoundService();
     hooks = await import("../src/modules/charging/charge.process-access.js");
     server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
@@ -649,17 +653,6 @@ if (!connectionString) {
     );
     await refuses("recebimento já estornado no Financeiro", undoneElsewhere, elsewhere.id, "409 settlement_title_changed");
 
-    // Diária retirada por data anterior: na total e na PARCIAL (as retiradas não estão no recibo).
-    for (const partial of [false, true]) {
-      const p = await newProcess(w, new Date(Date.now() - 10.5 * DAY));
-      const removal = await addCharge(w, p, "200.00");
-      await addDailies(w, p, 1, 10);
-      const occurred_at = new Date(Date.now() - 5 * DAY).toISOString();
-      const act = partial ? await pay(w, p, "200.00", { occurred_at, charge_ids: [removal] }) : await pay(w, p, "450.00", { occurred_at });
-      if (partial) assert.deepEqual(act.chargeIds, [removal]);
-      await refuses(partial ? "parcial com data anterior" : "total com data anterior", p, act.id, "409 reversal_needs_daily_review");
-    }
-
     // Já estornado.
     const twice = await newProcess(w);
     await addCharge(w, twice, "150.00");
@@ -846,14 +839,158 @@ if (!connectionString) {
     assert.equal(active!.n, 1);
   });
 
+  // ── Emenda 1: os dias devidos ────────────────────────────────────────────────────────────────────────────────────
+  // Remoção 200 e diária 50, voltas de 24 horas. Toda entrada fica meia volta depois do dia cheio: há 10,5 dias = 10 diárias.
+
+  async function seedTariffed(tag: string) {
+    const w = await seedWorld(tag);
+    const catalog = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, w.tenantId);
+    const table = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, w.tenantId);
+    const tariff = await one(
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test') RETURNING id`,
+      w.tenantId, table, catalog,
+    );
+    const profile = (cap: string) =>
+      one(
+        `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id)
+         VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT', 'ROLLING_24H', $2, $3::uuid) RETURNING id`,
+        w.tenantId, cap, catalog,
+      );
+    return { ...w, catalog, table, tariff, profile: await profile("SIX_MONTHS"), capped: { ...w, profile: await profile("THIRTY_DAYS_LEGACY") } };
+  }
+  type Tariffed = Awaited<ReturnType<typeof seedTariffed>>;
+
+  const daysAgo = (days: number): Date => new Date(Date.now() - days * DAY);
+  const sweep = (w: World, processId: string) => services.charge.accrueProcess(w.tenantId, processId, new Date());
+  const setTariff = (w: Tariffed, active: boolean) =>
+    exec(`UPDATE tariffs SET is_active = $2, status = $3 WHERE id = $1::uuid`, w.tariff, active, active ? "active" : "inactive");
+
+  async function parked(w: World, days: number): Promise<string> {
+    const processId = await newProcess(w, daysAgo(days));
+    await addCharge(w, processId, "200.00");
+    await sweep(w, processId);
+    return processId;
+  }
+
+  async function correctEntry(w: World, processId: string, entry: Date): Promise<void> {
+    const who = (actor: Actor) => ({ ...actor, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date", "late_entry:grant"] });
+    await services.impound.grantLateEntry(who(w.org2), { requester_user_id: w.org.userId, reason: "Documento recebido após conferência" });
+    await services.impound.update(who(w.org), processId, { entered_at: entry.toISOString(), entry_date_reason: "Correção documental" });
+  }
+
+  /** Teto de 30 diárias cheio, liberação aberta e entrada corrigida DEPOIS de pagar: faltam 2 dias que ninguém mais varre. */
+  async function paidThenCorrectedInRelease(w: Tariffed): Promise<{ processId: string; settlementId: string }> {
+    const processId = await parked(w.capped, 200.5);
+    await release.start(releaseActor(w), processId, { recipient_name: "Quem Retira" });
+    await release.approve(releaseActor(w), processId, { authority_reference: "AUT" });
+    await release.setRecipient(releaseActor(w), processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+    const act = await pay(w, processId, "1700.00");
+    await correctEntry(w, processId, daysAgo(198.5));
+    return { processId, settlementId: act.id };
+  }
+
+  /** O devido, e os dias com diária de valor: cada dia uma vez só. */
+  async function owed(w: World, processId: string): Promise<{ due: string; days: number }> {
+    const [row] = await rows(
+      `SELECT count(*)::int AS days, count(DISTINCT d.ref_date)::int AS distinct_days FROM process_charges d
+       WHERE d.tenant_id = $1::uuid AND d.process_id = $2::uuid AND d.kind = 'DAILY'
+         AND d.total_amount + COALESCE((SELECT SUM(a.total_amount) FROM process_charges a WHERE a.adjustment_of_charge_id = d.id), 0) > 0`,
+      w.tenantId, processId,
+    );
+    assert.equal(row!.days, row!.distinct_days, "nenhum dia em dobro");
+    return { due: (await services.charge.getSettlementPreview(releaseActor(w), processId)).amount, days: row!.days };
+  }
+
+  test("estorno: os dias devidos que faltavam entram no mesmo ato", async () => {
+    const w = await seedTariffed("e1a");
+    // Caso 3: total com data para trás, antes da varredura. Pagou 5 dias; os outros 5 foram zerados.
+    const p = await parked(w, 10.5);
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    // C-N2: mês fechado recusa inteiro, e nenhum dia é lançado.
+    const before = await picture(w.tenantId);
+    await closeMonth(w, deriveCompetencia(new Date()));
+    assert.equal(said(await undo(w.org, p, act.id)), "422 period_closed");
+    assert.deepEqual(await picture(w.tenantId), before);
+    await reopenMonths(w);
+    // Conciliado recusa DEPOIS de os dias serem lançados: a transação desfaz tudo, inclusive a trilha.
+    await exec(`UPDATE financial_entries SET reconciled = true, reconciled_at = now() WHERE id = $1::uuid`, act.entryId);
+    const conciliated = await picture(w.tenantId);
+    assert.equal(said(await undo(w.org, p, act.id)), "422 entry_reconciled");
+    assert.deepEqual(await picture(w.tenantId), conciliated, "os dias lançados somem com a recusa");
+    await exec(`UPDATE financial_entries SET reconciled = false, reconciled_at = NULL WHERE id = $1::uuid`, act.entryId);
+    assert.equal((await undo(w.org, p, act.id)).status, 201);
+    assert.deepEqual([await owed(w, p), (await money(w, p)).cash], [{ due: "700.00", days: 10 }, "0.00"]);
+    assert.equal((await sweep(w, p)).accrued, 0, "a varredura seguinte não repete dia");
+
+    // Caso 6: entrada corrigida 2 dias para a frente depois de pagar. Ficam 8 dias.
+    const q = await parked(w, 10.5);
+    const paid = await pay(w, q, "700.00");
+    await correctEntry(w, q, daysAgo(8.5));
+    assert.equal((await undo(w.org, q, paid.id)).status, 201);
+    assert.deepEqual(await owed(w, q), { due: "600.00", days: 8 });
+
+    // Caso 7: teto cheio e liberação aberta. Volta a dever 30 diárias, paga de novo e sai.
+    const r = await paidThenCorrectedInRelease(w);
+    assert.equal((await undo(w.org, r.processId, r.settlementId)).status, 201);
+    assert.deepEqual(await owed(w, r.processId), { due: "1700.00", days: 30 });
+    await pay(w, r.processId, "1700.00");
+    assert.equal((await release.consume(releaseActor(w), r.processId)).release.status, "COMPLETED", "quitado de novo, o veículo sai");
+  });
+
+  test("estorno: o dia que volta usa a tarifa da entrada", async () => {
+    const w = await seedTariffed("e1b");
+    const p = await parked(w, 10.5);
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    // De 7 dias para cá a diária é 60: o veículo que já estava no pátio segue em 50 (com a tarifa do dia seriam 750).
+    await exec(`UPDATE tariffs SET valid_to = $2 WHERE id = $1::uuid`, w.tariff, daysAgo(7));
+    await exec(
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, valid_from) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária nova', 60, 'test', $4)`,
+      w.tenantId, w.table, w.catalog, daysAgo(7),
+    );
+    assert.equal((await undo(w.org, p, act.id)).status, 201);
+    assert.deepEqual(await owed(w, p), { due: "700.00", days: 10 });
+  });
+
+  test("estorno: dia devido sem tarifa recusa e nao grava", async () => {
+    const w = await seedTariffed("e1c");
+    const p = await parked(w, 10.5); // caso 13
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const r = await paidThenCorrectedInRelease(w); // caso 14
+    await setTariff(w, false);
+    for (const [processId, settlementId] of [[p, act.id], [r.processId, r.settlementId]] as const) {
+      const before = await picture(w.tenantId);
+      assert.equal(said(await undo(w.org, processId, settlementId)), "409 reversal_needs_daily_review");
+      assert.deepEqual(await picture(w.tenantId), before);
+    }
+    await setTariff(w, true);
+    assert.equal((await undo(w.org, p, act.id)).status, 201, "com a tarifa de volta, o mesmo estorno passa");
+    assert.equal((await undo(w.org, r.processId, r.settlementId)).status, 201);
+    assert.deepEqual([await owed(w, p), await owed(w, r.processId)], [{ due: "700.00", days: 10 }, { due: "1700.00", days: 30 }]);
+  });
+
+  test("estorno: ao mesmo tempo que a varredura, cada dia entra uma vez so", async () => {
+    const w = await seedTariffed("e1d");
+    const p = await parked(w, 10.5);
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const holder = await holdProcess(w, p);
+    const undoing = undo(w.org, p, act.id);
+    await untilBlocked(1, "estorno parado no processo");
+    const sweeping = sweep(w, p); // já leu os 5 dias sem cobrança e espera a mesma trava
+    await untilBlocked(2, "varredura parada no processo");
+    await holder.release();
+    assert.equal((await undoing).status, 201);
+    await sweeping;
+    assert.deepEqual(await owed(w, p), { due: "700.00", days: 10 });
+  });
+
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "impound_releases", "process_charges", "impound_outbox_events", "custody_events", "impound_processes",
-        "yards", "branches", "financial_accounts", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs",
+        "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes",
+        "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
       }

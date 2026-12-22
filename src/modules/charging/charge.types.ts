@@ -760,6 +760,11 @@ export type SettlementUnitContext = {
    * (inexistente, apagado ou não armazenado): o recibo então sai sem logo.
    */
   retainReceiptLogo(tenantId: string, attachmentId: string): Promise<boolean>;
+  /**
+   * B-LEG-M03-08a — lança, NESTA unidade, os dias devidos sem cobrança, com o motor da varredura (mesma tarifa, mesmo
+   * teto, mesma cobertura). Se o ato recusar depois, os dias lançados somem com ele.
+   */
+  postDueDailies(tenantId: string, processId: string, now: Date, actorId: string): Promise<AccrueProcessResult>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
 };
@@ -779,7 +784,9 @@ export interface SettlementUnitRunner {
   listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
 
-export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;
+/** O motor da varredura do próprio serviço. Só a unidade de memória o usa: no banco, o motor é montado na transação. */
+export type DailyPoster = SettlementUnitContext["postDueDailies"];
+export type SettlementUnitResolver = (postDailies: DailyPoster) => Promise<SettlementUnitRunner>;
 
 // ── B-LEG-M03-03r — unidade de LEITURA de dinheiro de um ator (ledger e memória de cálculo) ─────────────────────
 // Processo FOR SHARE → pátio FOR SHARE → ator FOR SHARE → recorte decidido NA transação; a consulta ao ledger

@@ -1566,6 +1566,10 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         charges,
         settlements: new PrismaManualSettlementStore(tx),
         reversals: new PrismaSettlementReversalStore(tx),
+        postDueDailies: async (tenant, processId, now, actorId) => {
+          const { closeDailiesInReleaseTransaction } = await import("./charge.accrual.service.js");
+          return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);
+        },
         resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),

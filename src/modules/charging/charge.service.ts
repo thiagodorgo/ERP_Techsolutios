@@ -70,6 +70,7 @@ import {
   type ChargeKind,
   type ChargeStatement,
   type ChargeStatementCap,
+  type DailyPoster,
   type EstornoInstruction,
   type ManualSettlementReceipt,
   type ManualSettlementReceiptDetail,
@@ -91,6 +92,7 @@ import {
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
   type SettlementUnitContext,
+  type SettlementUnitResolver,
   type SettlementUnitRunner,
 } from "./charge.types.js";
 import {
@@ -187,7 +189,7 @@ export class ChargeService {
     // B-LEG-M03-04a — unidade do ato de quitação (UMA transação por ato) e leitor de contas do fast-fail de
     // pool; injetáveis para teste, default pelo env-gate memory×prisma (createDefaultSettlement* abaixo).
     // Ficam DEPOIS de catalogForNames (posição vinda da main) para não deslocar nenhum chamador posicional.
-    private readonly resolveSettlementUnit: () => Promise<SettlementUnitRunner> = createDefaultSettlementUnitRunner,
+    private readonly resolveSettlementUnit: SettlementUnitResolver = createDefaultSettlementUnitRunner,
     private readonly resolveAccountReader: () => Promise<AccountReader> = createDefaultSettlementAccountReader,
     private readonly resolveRemovalUnit: () => Promise<RemovalUnitRunner> = createDefaultRemovalUnitRunner,
     // B-LEG-M03-03r — o leitor do portão de pátio (o `ImpoundService.get`, que aplica o predicado canônico). Fica no
@@ -197,6 +199,9 @@ export class ChargeService {
     // para não deslocar nenhum chamador posicional; injetável para teste.
     private readonly resolveReceiptLogoReader: () => Promise<ReceiptLogoReader> = defaultReceiptLogoReader,
   ) {}
+
+  // B-LEG-M03-08a — o motor da varredura deste serviço, entregue à unidade do ato.
+  private readonly postDailies: DailyPoster = (tenantId, processId, now, actorId) => this.accrueProcess(tenantId, processId, now, actorId);
 
   // B-LEG-M03-03r — portão de pátio de TODO método de ator da cobrança (rejeição antecipada, antes de replay, trava,
   // unidade ou leitura de dinheiro): fora do recorte = processo de id desconhecido (404 uniforme).
@@ -827,7 +832,7 @@ export class ChargeService {
       account = found;
     }
     const competencia = deriveCompetencia(parsed.occurredAt);
-    const runner = await this.resolveSettlementUnit();
+    const runner = await this.resolveSettlementUnit(this.postDailies);
     try {
       return await runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
@@ -866,7 +871,7 @@ export class ChargeService {
   async getSettlementPreview(actor: ChargeActorContext, processId: string, now: Date = new Date()): Promise<SettlementPreview> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r settlement-preview
-    const runner = await this.resolveSettlementUnit();
+    const runner = await this.resolveSettlementUnit(this.postDailies);
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
     const settleable = computeSettleable(state, ledger);
@@ -909,7 +914,7 @@ export class ChargeService {
       settlementId: normalizedSettlementId,
       reason: parsed.reason,
     });
-    const runner = await this.resolveSettlementUnit();
+    const runner = await this.resolveSettlementUnit(this.postDailies);
     // Fora da unidade: o ato (só para saber o mês do recebimento) e a repetição do MESMO pedido, que devolve o gravado
     // sem exigir mês aberto. O recorte é decidido sob a trava desta leitura.
     const seen = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
@@ -932,7 +937,6 @@ export class ChargeService {
           fingerprint,
           paidAt: settlement.paidAt,
           now: new Date(),
-          countDueDailies: (accrual, ledger, now) => computeReleaseChargeState(accrual, ledger, now).nAccrueAtFreeze,
         }),
       );
     } catch (error) {
@@ -978,7 +982,7 @@ export class ChargeService {
   async listSettlementReceipts(actor: ChargeActorContext, processId: string): Promise<readonly SettlementReceiptListItem[]> {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedProcessId); // recorte-patio-03r receipt-list
-    const runner = await this.resolveSettlementUnit();
+    const runner = await this.resolveSettlementUnit(this.postDailies);
     return this.withActorReadUnit(actor, normalizedProcessId, processNotFoundError, async (scope) => {
       await scope.assertActorInScope();
       return runner.listSettlementsByProcess(actor.tenantId, normalizedProcessId);
@@ -991,7 +995,7 @@ export class ChargeService {
     normalizedProcessId: string,
     normalizedSettlementId: string,
   ): Promise<ManualSettlementReceiptDetail> {
-    const runner = await this.resolveSettlementUnit();
+    const runner = await this.resolveSettlementUnit(this.postDailies);
     // B-LEG-M03-03r — o recibo é lido enquanto a unidade segura processo, pátio e ator com o recorte decidido.
     const stored = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
       await scope.assertActorInScope();
@@ -2338,11 +2342,12 @@ async function createDefaultRemovalUnitRunner(): Promise<RemovalUnitRunner> {
 // B-LEG-M03-04a — defaults do ato de quitação (env-gate memory×prisma, mesmo idioma dos resolvers acima).
 // Memória: unidade financeira dublê + ledger singleton + depósito de memória. Prisma: TUDO ligado à mesma
 // transação RLS (charge-prisma.repository.ts). Function declaration (hoisted) — o default do construtor refere-a.
-async function createDefaultSettlementUnitRunner(): Promise<SettlementUnitRunner> {
+async function createDefaultSettlementUnitRunner(postDailies: DailyPoster): Promise<SettlementUnitRunner> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemorySettlementUnitRunner(
       memoryRepository,
       getMemoryImpoundRepositoryForTests(),
+      postDailies,
       getMemoryManualSettlementStoreForTests(),
       getMemoryYardRepositoryForTests(),
     );

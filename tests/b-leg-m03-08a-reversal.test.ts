@@ -239,24 +239,6 @@ test("estorno: quitar de novo cobra também os dias que correram", async () => {
   }
 });
 
-test("estorno: diária retirada por data anterior recusa, na quitação total e na PARCIAL", async () => {
-  for (const partial of [false, true]) {
-    const enteredAt = new Date(Date.now() - 10.5 * DAY);
-    const w = await world(enteredAt);
-    const removal = await addCharge(w, "200.00");
-    await addDailies(w, enteredAt, 1, 10);
-    const occurred_at = new Date(Date.now() - 5 * DAY).toISOString();
-    const { receipt } = partial
-      ? await pay(w, "200.00", { occurred_at, charge_ids: [removal.id] })
-      : await pay(w, "450.00", { occurred_at });
-    assert.equal(receipt.estornoCount, 5, "a data anterior retirou 5 diárias");
-    if (partial) assert.deepEqual(receipt.chargeIds, [removal.id], "as diárias retiradas não aparecem no recibo");
-    const before = await picture(w);
-    assert.equal(await reasonOf(() => undo(w, receipt.settlementId)), "409 reversal_needs_daily_review");
-    assert.deepEqual(await picture(w), before, "nada gravado");
-  }
-});
-
 test("estorno: diária além do teto, zerada pela quitação, reabre junto", async () => {
   const enteredAt = new Date(Date.now() - 2.5 * DAY);
   const w = await world(enteredAt);
@@ -270,7 +252,7 @@ test("estorno: diária além do teto, zerada pela quitação, reabre junto", asy
   assert.equal(await due(w), 10_000);
 });
 
-test("estorno: diária já zerada por ajuste e marcada pelo ato também recusa", async () => {
+test("estorno: diária dispensada por pessoa continua dispensada", async () => {
   const enteredAt = new Date(Date.now() - 2.5 * DAY);
   const w = await world(enteredAt);
   await addDailies(w, enteredAt, 1, 2);
@@ -280,7 +262,8 @@ test("estorno: diária já zerada por ajuste e marcada pelo ato também recusa",
   });
   const { receipt } = await pay(w, "50.00");
   assert.equal(receipt.estornoCount, 0);
-  assert.equal(await reasonOf(() => undo(w, receipt.settlementId)), "409 reversal_needs_daily_review");
+  await undo(w, receipt.settlementId);
+  assert.equal(await due(w), 5_000, "a dispensa vale: só a outra diária volta a ser devida");
 });
 
 test("estorno: repetir devolve o mesmo; chave com outro pedido e segundo estorno recusam", async () => {
