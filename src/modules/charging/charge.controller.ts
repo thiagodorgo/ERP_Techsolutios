@@ -14,6 +14,7 @@ import {
   toManualSettlementReceiptDto,
   toProcessChargeDto,
   toProcessChargeListDto,
+  toSettlementReceiptListItemDto,
 } from "./charge.dto.js";
 import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
@@ -181,6 +182,22 @@ export class ChargeController {
             },
     });
     return { body: { data: toManualSettlementDto(result) } };
+  }
+
+  // B-LEG-M03-04d — lista de recibos do processo. Auditoria por allowlist: só a contagem.
+  async listSettlementReceipts(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const items = await service.listSettlementReceipts(actor, processId);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_receipt.list",
+      resourceType: "process_charge_settlement",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { count: items.length },
+    });
+    return { body: { data: items.map(toSettlementReceiptListItemDto) } };
   }
 
   async getSettlementReceipt(request: Request) {
