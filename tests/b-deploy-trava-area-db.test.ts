@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import type { Server } from "node:http";
 import path from "node:path";
 import test, { after, before } from "node:test";
 
+import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
@@ -16,11 +18,13 @@ import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsu
 // superusuário e sem bypass de RLS. A classe de cada rota vem de `src/modules/navigation/yard-areas.ts`.
 //   T-23  · toda rota FECHADA recusa quem é de um pátio, de uma filial ou de pátio nenhum, com a mesma resposta fixa e sem
 //           gravar nada; quem vê a empresa inteira não recebe essa recusa;
-//   T-23b · nenhuma rota das outras classes responde com essa recusa, e o que é do pátio B responde como o inexistente;
+//   T-23b · a trava deixa passar toda rota das outras classes; o que é do pátio B responde como o inexistente nas áreas que
+//           têm este arquivo como prova;
 //   T-23c · o balcão INTEIRO passa com pessoa restrita: entrada, vistoria, diárias, liberação, quitação, saída e OS;
 //   T-25  · administrador restrito não cria nem redefine pessoa de outro pátio; o da empresa inteira faz as seis ações.
 // A pessoa das T-23, T-23b e T-25 tem TODAS as permissões do catálogo gravadas: a recusa medida é a do alcance.
 const connectionString = process.env.DATABASE_URL;
+const ESTE_ARQUIVO = "tests/b-deploy-trava-area-db.test.ts";
 const MOTIVO = "area_needs_whole_company";
 const RECUSA = {
   error: { code: "FORBIDDEN", reason: MOTIVO, message: "Esta área ainda não separa por pátio. Só quem vê a empresa inteira entra." },
@@ -49,6 +53,9 @@ if (!connectionString) {
   let a: Local;
   let b: Local;
   let perfil = "";
+  let autor = "";
+  let porta = "";
+  let servidorDaPorta: Server | undefined;
   let areas: typeof import("../src/modules/navigation/yard-areas.js");
   const restritos: Record<string, Pessoa> = {};
   let amplo: Pessoa;
@@ -68,6 +75,13 @@ if (!connectionString) {
     }
     const texto = await resposta.text();
     return { status: resposta.status, corpo: texto ? JSON.parse(texto) : {}, texto };
+  }
+  /** Só a trava, com a sessão e o banco de verdade e um 204 no lugar da rota: no app inteiro cada pedido que passa custa
+   *  segundos, e aqui passam mais de mil. Que a trava está montada, as recusas e o balcão medem no app inteiro. */
+  async function naPorta(quem: Pessoa, linha: { method: string; pattern: string }): Promise<{ readonly status: number }> {
+    const resposta = await fetch(`${porta}/api/v1${preencher(linha)}`, { method: linha.method, headers: quem.headers });
+    await resposta.body?.cancel();
+    return { status: resposta.status };
   }
   const motivo = (resposta: Resposta): string | undefined => resposta.corpo.error?.reason;
 
@@ -112,8 +126,9 @@ if (!connectionString) {
     const tabela = await admin.priceTable.create({ data: { tenant_id: org, branch_id: filial.id, name: `Tabela ${sinal}`, currency: "BRL", status: "published", is_active: true } });
     const unidade = await admin.authorityUnit.create({ data: { tenant_id: org, kind: "UOP", name: `Unidade ${letra}`, default_yard_id: patio.id } });
     const [evento] = (await admin.$queryRawUnsafe(
-      `INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, client_action_id) VALUES ($1::uuid, $2::uuid, $3, now()::date + 30, gen_random_uuid()) RETURNING id::text`,
-      org, filial.id, `Leilão ${sinal}`,
+      `INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, client_action_id, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, $3, now()::date + 30, gen_random_uuid(), $4::uuid, $4::uuid) RETURNING id::text`,
+      org, filial.id, `Leilão ${sinal}`, autor,
     )) as Json[];
     return {
       filial: filial.id, patio: patio.id, area: area.id, vaga: vaga.id, conta: conta.id, processo: processo!.id, equipe: equipe.id,
@@ -166,7 +181,17 @@ if (!connectionString) {
     const [postura] = (await h.client.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Json[];
     assert.deepEqual(postura, { rolsuper: false, rolbypassrls: false });
 
-    org = (await novaOrganizacao(h, "trava-area")).tenantId;
+    const [{ default: express }, { attachAuthenticatedActor }, { createYardAreaGate }] = await Promise.all([
+      import("express"),
+      import("../src/modules/auth/index.js"),
+      import("../src/modules/navigation/yard-area-gate.middleware.js"),
+    ]);
+    const soATrava = express();
+    soATrava.use("/api/v1", attachAuthenticatedActor(), createYardAreaGate(), (_pedido, resposta) => { resposta.status(204).end(); });
+    servidorDaPorta = soATrava.listen(0);
+    porta = await getBaseUrl(servidorDaPorta);
+
+    ({ tenantId: org, userId: autor } = await novaOrganizacao(h, "trava-area"));
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
     const diaria = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Diaria" } });
     perfil = (await admin.jurisdictionProfile.create({
@@ -195,6 +220,7 @@ if (!connectionString) {
   });
 
   after(async () => {
+    servidorDaPorta?.close();
     if (h) await desmontarSessaoReal(h);
     rmSync(pastaDeFotos, { recursive: true, force: true });
   });
@@ -223,7 +249,7 @@ if (!connectionString) {
     await t.test("cancelar o leilão da filial B: recusado, a situação fica igual; a empresa inteira cancela", async () => {
       const situacao = async () => ((await admin.$queryRawUnsafe(`SELECT status FROM auction_events WHERE id = $1::uuid`, b.evento)) as Json[])[0]!.status;
       const antes = await situacao();
-      const corpo = { reason: "motivo do teste", version: 1, client_action_id: randomUUID() };
+      const corpo = { reason: "motivo do teste", expectedVersion: 1, client_action_id: randomUUID() };
       for (const quem of Object.values(restritos)) {
         assert.deepEqual((await chamar(quem, "POST", `/auction-events/${b.evento}/cancel`, corpo)).corpo, RECUSA);
       }
@@ -291,35 +317,25 @@ if (!connectionString) {
       assert.deepEqual([status, corpo.error?.reason, passou], [503, "access_scope_unavailable", false]);
     });
 
-    await t.test("a empresa inteira não recebe essa recusa em nenhuma rota trancada", async () => {
-      const erros: string[] = [];
-      for (const linha of fechadas) {
-        const resposta = await chamar(amplo, linha.method, preencher(linha), linha.method === "GET" ? undefined : {});
-        if (motivo(resposta) === MOTIVO) erros.push(`${linha.method} ${linha.pattern}`);
-      }
-      assert.deepEqual(erros, []);
+    await t.test("a empresa inteira passa pela trava em toda rota trancada", async () => {
+      for (const linha of fechadas) assert.equal((await naPorta(amplo, linha)).status, 204, `${linha.method} ${linha.pattern}`);
     });
   });
 
   test("T-23b as outras áreas não recebem a recusa, e o pátio B responde como o inexistente onde a área já separa", async (t) => {
     const outras = areas.YARD_AREAS.filter((linha) => linha.class !== "FECHADA" && linha.class !== "FORA_DA_TRAVA");
 
-    await t.test("nenhuma rota SEPARA, DA_ORGANIZACAO ou ABERTA responde com a recusa da área a quem é restrito", async () => {
-      const erros: string[] = [];
-      for (const nome of ["só do pátio A", "sem pátio"]) {
-        for (const linha of outras) {
-          const resposta = await chamar(restritos[nome]!, linha.method, preencher(linha), linha.method === "GET" ? undefined : {});
-          if (motivo(resposta) === MOTIVO) erros.push(`${nome} · ${linha.method} ${linha.pattern}`);
-        }
+    await t.test("nenhuma rota SEPARA, DA_ORGANIZACAO ou ABERTA é recusada pela trava a quem é restrito", async () => {
+      for (const [nome, quem] of Object.entries(restritos)) {
+        for (const linha of outras) assert.equal((await naPorta(quem, linha)).status, 204, `${nome} · ${linha.method} ${linha.pattern}`);
       }
-      assert.deepEqual(erros, []);
     });
 
-    await t.test("SEPARA: recurso do pátio B = inexistente, e nenhuma leitura traz o pátio B", async () => {
+    await t.test("áreas provadas aqui (apresentações e equipes): recurso do pátio B = inexistente, e nenhuma leitura o traz", async () => {
       const quem = restritos["só do pátio A"]!;
       const erros: string[] = [];
       let comparadas = 0;
-      for (const linha of outras.filter((item) => item.class === "SEPARA")) {
+      for (const linha of outras.filter((item) => item.evidence === ESTE_ARQUIVO)) {
         const corpo = linha.method === "GET" ? undefined : {};
         const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
         if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
@@ -332,7 +348,7 @@ if (!connectionString) {
           erros.push(`${linha.method} ${linha.pattern}: B ${deB.status} ${motivo(deB)} × inexistente ${inexistente.status} ${motivo(inexistente)}`);
         }
       }
-      assert.ok(comparadas > 100, `rotas comparadas: ${comparadas}`);
+      assert.ok(comparadas >= 6, `rotas comparadas: ${comparadas}`);
       assert.deepEqual(erros, []);
       // Controle: a mesma pessoa abre o que é do pátio dela, e a lista de apresentações traz a de A.
       assert.equal((await chamar(quem, "GET", `/impound-processes/${a.processo}`)).status, 200);
