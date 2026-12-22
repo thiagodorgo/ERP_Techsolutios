@@ -1,4 +1,5 @@
 import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
+import { minActorRoleRank, resetTargetRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -76,4 +77,31 @@ export function assertTenantAdminAssignmentAllowed(input: {
   if (input.currentRoles.includes(TENANT_ADMIN_ROLE)) return;
   if (actorAssignsTenantAdmin(input.actorRoles)) return;
   throw new RoleNotAssignableError(TENANT_ADMIN_ROLE);
+}
+
+// Mesmo status e mesmo `reason` da recusa da B1; só a frase muda: português simples, sem a chave do perfil, e diz
+// a quem pedir.
+class RoleAboveActorError extends RoleNotAssignableError {
+  constructor(role: string) {
+    super(role);
+    this.message = "Você só pode dar perfis abaixo do seu. Peça ao administrador da organização.";
+  }
+}
+
+// B-GRAVE-HIERARQUIA-ACESSO B2 (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1) — quem não é administrador nem
+// plataforma só ATRIBUI perfil de degrau MENOR que o seu, e nunca perfil que também cuida de acessos (degrau 0
+// em `resetTargetRank`). Vale para o ato de dar o perfil: papel que o alvo já tem não conta. Perfil legado que não
+// é gestor de unidade não alcança ninguém, nem com o complemento "Gestão de usuários"
+// (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO). Chamada sem ator é fluxo interno de plataforma (censo TB-09).
+export function assertRoleAssignmentWithinHierarchy(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly currentRoles: readonly string[];
+  readonly nextRoles: readonly string[] | undefined;
+}): void {
+  if (input.actorRoles === undefined || input.nextRoles === undefined) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return;
+  const actorRank = minActorRoleRank(input.actorRoles);
+  const added = input.nextRoles.filter((role) => !input.currentRoles.includes(role));
+  const refused = added.find((role) => resetTargetRank([role], []) <= actorRank);
+  if (refused !== undefined) throw new RoleAboveActorError(refused);
 }
