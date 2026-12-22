@@ -228,7 +228,7 @@ test("T-R-GUARD todo método de ator da cobrança passa pelo portão", () => {
     ["src/modules/charging/charge-prisma.repository.ts", "// recorte-patio-03r tx-entry"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r tx-removal"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r tx-settle"],
-    ["src/modules/charging/charge.service.ts", "// recorte-patio-03r tx-settlement-preview"],
+    ["src/modules/charging/charge.service.ts", "// recorte-patio-03r preview-tx"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r replay-removal"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r replay-settle"],
     ["src/modules/charging/charge.service.ts", "// recorte-patio-03r read-ledger"],

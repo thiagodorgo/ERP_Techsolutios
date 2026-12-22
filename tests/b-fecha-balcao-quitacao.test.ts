@@ -527,17 +527,17 @@ test("previa: o valor mostrado e o valor aceito", async (t) => {
   await t.test("problema na conta do pátio: a conta não aparece e o valor continua", async () => {
     const yards = getMemoryYardRepositoryForTests();
     const accounts = getMemoryFinancialAccountRepositoryForTests();
-    const withAccount = async (fields: { currency: string; status: string } | null) => {
+    const withAccount = async (fields: { currency: string; isActive: boolean } | null) => {
       const w = await frozenFrom("2026-12-20T09:00");
       const yardId = (await getMemoryImpoundRepositoryForTests().findProcessById(w.tenantId, w.processId))!.yardId!;
-      const account = fields && (await accounts.create({ tenantId: w.tenantId, name: `Outra ${randomUUID()}`, kind: "bank", openingBalance: 0, ...fields } as never));
+      const account = fields && (await accounts.create({ tenantId: w.tenantId, name: `Outra ${randomUUID()}`, kind: "bank", openingBalance: 0, status: "active", ...fields } as never));
       await yards.updateYard({ tenantId: w.tenantId, yardId, financialAccountId: account ? account.id : null } as never);
       const preview = await w.preview();
       return [preview.account, preview.accountProblem, preview.amount];
     };
     assert.deepEqual(await withAccount(null), [null, "yard_account_missing", "300.00"]);
-    assert.deepEqual(await withAccount({ currency: "BRL", status: "inactive" }), [null, "yard_account_inactive", "300.00"]);
-    assert.deepEqual(await withAccount({ currency: "USD", status: "active" }), [null, "account_currency_mismatch", "300.00"]);
+    assert.deepEqual(await withAccount({ currency: "BRL", isActive: false }), [null, "yard_account_inactive", "300.00"]);
+    assert.deepEqual(await withAccount({ currency: "USD", isActive: true }), [null, "account_currency_mismatch", "300.00"]);
   });
 
   await t.test("processo na lista do leilão", async () => {

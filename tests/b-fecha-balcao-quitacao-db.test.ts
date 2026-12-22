@@ -243,8 +243,9 @@ if (!connectionString) {
 
     // Parcial: a remoção sai e a diária a mais FICA; o ato final cobra as 7 e estorna 1.
     const removal = (await services.charge.list(world.operator, processId)).find((line) => line.kind === "REMOVAL")!;
-    const partial = await pay(processId, "200.00", { ...account, charge_ids: [removal.id] }, PAY);
-    assert.equal(partial.kind === "settlement" && partial.receipt.estornoCount, 0);
+    const partial = await pay(processId, "200.00", { ...account, charge_ids: [removal.id], occurred_at: "2026-06-22" }, PAY);
+    assert.ok(partial.kind === "settlement");
+    assert.deepEqual([partial.receipt.estornoCount, partial.receipt.paidAt], [0, PAY.toISOString()], "nada é estornado, e hoje vale agora");
     const final = await pay(processId, "350.00", { ...account, occurred_at: "2026-06-22" }, at("2026-06-23T08:00"));
     assert.ok(final.kind === "settlement" && final.receipt.version === 2);
     assert.deepEqual(
@@ -259,6 +260,40 @@ if (!connectionString) {
       "Estorno de diária sobre-acumulada (correção da data de entrada)",
       "Estorno de diária sobre-acumulada (reconciliação de liberação)",
     ]);
+  });
+
+  test("dispensa: fora do periodo novo nao ocupa vaga, no banco", async () => {
+    // 13/06 dispensada; entrada 12 → 14/06 com a liberação aberta: 14 a 21/06, 8 diárias e a remoção.
+    const processId = await seedProcess(world, at("2026-06-12T09:00"));
+    await services.charge.accrueProcess(world.tenantId, processId, FROZEN);
+    await waive(processId, 1, "Dispensa autorizada");
+    await admin.$executeRawUnsafe(`UPDATE impound_processes SET status = 'RELEASE_IN_PROGRESS', frozen_at = $2 WHERE id = $1::uuid`, processId, FROZEN);
+    await correctEntry(processId, at("2026-06-14T09:00"));
+    assert.equal((await services.charge.getSettleableDueCents(world.tenantId, processId, PAY))!.dueCents, 60_000);
+  });
+
+  test("dispensa: linha ja gravada com texto do sistema libera o dia; com outro texto, nao", async () => {
+    // Os três textos por extenso, como estão no banco. Entrada 12/06, 10 diárias até 22/06, a de 15/06 zerada.
+    for (const [text, accrued, due] of [
+      ["Estorno de diária sobre-acumulada (reconciliação de liberação)", 1, 70_000],
+      ["Estorno de diária sobre-acumulada (correção da data de entrada)", 1, 70_000],
+      ["Estorno: diária já cobrada pelo sistema antigo", 1, 70_000],
+      ["Dispensa autorizada", 0, 65_000],
+      [null, 0, 65_000],
+    ] as const) {
+      const processId = await seedProcess(world, at("2026-06-12T09:00"));
+      await services.charge.accrueProcess(world.tenantId, processId, FROZEN);
+      if (text !== null && accrued === 1) {
+        const refused = await failure(() => waive(processId, 3, text));
+        assert.deepEqual([refused.status, refused.reason], [422, "reserved_description"], text);
+      }
+      await admin.$executeRawUnsafe(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, description, quantity, unit_amount, total_amount, currency, adjustment_of_charge_id)
+         SELECT tenant_id, process_id, 'ADJUSTMENT', $2, 1, 50, -50, 'BRL', id FROM process_charges
+          WHERE process_id = $1::uuid AND kind = 'DAILY' AND ref_date = '2026-06-15'`, processId, text);
+      assert.equal((await services.charge.accrueProcess(world.tenantId, processId, FROZEN)).accrued, accrued, String(text));
+      assert.equal((await services.charge.getSettleableDueCents(world.tenantId, processId, FROZEN))!.dueCents, due, String(text));
+    }
   });
 
   test("dispensa: o estorno automatico no banco recusa texto fora da lista", async () => {

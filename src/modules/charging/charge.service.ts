@@ -598,7 +598,7 @@ export class ChargeService {
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
       // retroativo / queda de teto). O ledger é append-only → NÃO estorna aqui; só sinaliza (reconciliação = PR-10).
-      const dueDates = dueRefDates(params);
+      const dueDates = dueRefDates(ctx, asOf);
       const persistedDailies = lines.filter((line) => countsInDailyQueue(line, lines, dueDates)).length; // REVERSED_NOT_COUNTED_GUIDE
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
       if (requested) {
@@ -1202,9 +1202,11 @@ export function publicDueCents(lines: readonly ProcessCharge[]): number {
   return Math.max(0, cents);
 }
 
-// As datas das diárias devidas no instante de `params`: é o que diz se a diária dispensada por pessoa ocupa vaga na fila.
-function dueRefDates(params: ReturnType<typeof buildAccrualParams>): ReadonlySet<string> {
-  return new Set(computeDuePeriods(params).map((period) => period.refDate));
+// As datas das diárias devidas em `asOf`: é o que diz se a diária dispensada por pessoa ocupa vaga na fila. Sem data de
+// entrada não há diária devida.
+function dueRefDates(ctx: AccrualContext, asOf: Date): ReadonlySet<string> {
+  if (!ctx.enteredAt) return new Set();
+  return new Set(computeDuePeriods(buildAccrualParams(ctx, asOf)).map((period) => period.refDate));
 }
 
 function centsToMoneyString(cents: number): string {
@@ -1258,21 +1260,20 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const postedDailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
   // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
   const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
-  const freezeParams = ctx.enteredAt ? buildAccrualParams(ctx, freezeAsOf) : undefined;
-  const dueDates = freezeParams ? dueRefDates(freezeParams) : new Set<string>();
+  const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
   const dailies = postedDailies.filter((line) => countsInDailyQueue(line, lines, dueDates)); // REVERSED_NOT_COUNTED_STATE
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];
   let nDueNow = 0;
   let nAccrueAtFreezeValue = 0;
-  if (freezeParams) {
+  if (ctx.enteredAt) {
     // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
     // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
     const summaryNow = summarizeAccrual(buildAccrualParams(ctx, now));
     nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
-    const freezeSummary = summarizeAccrual(freezeParams);
+    const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;
     const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
     overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
@@ -1557,7 +1558,7 @@ async function readSettlementPreviewInUnit(
   const { tenantId } = actor;
   const process = await unit.findProcessForUpdate(tenantId, processId);
   if (!process) throw processNotFoundError();
-  const scope = await unit.assertActorScopeAfterProcessLock(actor, process); // recorte-patio-03r tx-settlement-preview
+  const scope = await unit.assertActorScopeAfterProcessLock(actor, process); // recorte-patio-03r preview-tx
   assertSettlementBeforeAuctionList(process.status);
   const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
   if (!accrual) throw processNotFoundError();
