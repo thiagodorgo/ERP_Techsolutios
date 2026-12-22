@@ -10,6 +10,7 @@ import {
 } from "./financial-entries.adapter";
 import type {
   CreateFinancialEntryPayload,
+  CreateFinancialEntryResult,
   EntriesAggregate,
   EntriesAggregateQuery,
   FinanceApiContext,
@@ -54,12 +55,17 @@ export async function listFinancialEntries(context: FinanceApiContext, filters: 
   }
 }
 
-export async function createFinancialEntry(context: FinanceApiContext, payload: CreateFinancialEntryPayload): Promise<FinancialEntry> {
-  const entry = adaptFinancialEntryResponse(
-    await apiRequest<unknown>("/financial-entries", { ...context, method: "POST", body: payload }),
-  );
+export async function createFinancialEntry(
+  context: FinanceApiContext,
+  payload: CreateFinancialEntryPayload,
+): Promise<CreateFinancialEntryResult> {
+  const raw = await apiRequest<unknown>("/financial-entries", { ...context, method: "POST", body: payload });
+  const entry = adaptFinancialEntryResponse(raw);
   if (!entry) throw new Error("invalid_financial_entry_response");
-  return entry;
+  // B-GRV-AVULSO-REENVIO — o servidor devolve 200 com `replayed: true` no TOPO do corpo quando a chave de envio
+  // já existia: nada foi gravado duas vezes. O adaptador não muda; a marca é lida da resposta crua.
+  const replayed = typeof raw === "object" && raw !== null && (raw as { replayed?: unknown }).replayed === true;
+  return { entry, replayed };
 }
 
 export async function getFinancialEntry(context: FinanceApiContext, entryId: string): Promise<FinancialEntry> {

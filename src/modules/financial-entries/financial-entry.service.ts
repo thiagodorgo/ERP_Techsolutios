@@ -51,6 +51,7 @@ import {
   entryNotFoundError,
   invalidAccountReferenceError,
   invalidFinancialCategoryReferenceError,
+  ledgerConflictError,
   periodClosedError,
   reconciliationStaleError,
   settlementEntryImmutableError,
@@ -65,7 +66,7 @@ import {
 } from "./financial-entry.repository.js";
 import { runLedgerWrite } from "./ledger-conflict-retry.js";
 import { registerMemoryFinancialAccountEntryReader } from "../financial-accounts/financial-account.repository.js";
-import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
+import { isSameActorSameAction, isSameLooseEntry, type LooseEntryAttempt, type LooseEntryFacts, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import {
   InMemoryFinancialAbatementRepository,
   type FinancialAbatementReplayReader,
@@ -437,6 +438,77 @@ export class FinancialEntryService {
       updatedBy: actor.userId,
       reserveAccount: true,
     }));
+  }
+
+  // B-GRV-AVULSO-REENVIO — reenvio de lançamento AVULSO (title_id NULL) com o mesmo client_action_id
+  // NÃO cria um segundo lançamento: se a chave já tem detentor ativo, devolve o vencedor com
+  // replayed=true (HTTP 200); dados diferentes na mesma chave → 409 client_action_conflict OPACO
+  // (nunca details). As validações de domínio rodam DENTRO do try (via create): E-02 — depois de
+  // QUALQUER recusa de domínio a chave é relida, pois o vencedor da corrida pode ter commitado.
+  async createOrReplay(
+    actor: FinancialEntryActorContext,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: boolean }> {
+    const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    const known = clientActionId === undefined ? undefined : await this.findLooseHolder(actor.tenantId, clientActionId);
+    if (known !== undefined) return this.replayLooseEntry(actor, known, body);
+    try {
+      const entry = await this.create(actor, body);
+      return { entry, replayed: false };
+    } catch (error) {
+      if (clientActionId === undefined || !(error instanceof FinancialEntryError)) throw error;
+      const winner = await this.findLooseHolder(actor.tenantId, clientActionId);
+      if (winner === undefined) throw error.reason === "duplicate_payment" ? ledgerConflictError() : error;
+      return this.replayLooseEntry(actor, winner, body);
+    }
+  }
+
+  // O replay do avulso usa SÓ parsers puros (nunca resolveActiveAccount/assertPeriodOpen): conta
+  // inativa ou competência fechada NÃO impedem devolver o detentor já gravado (T-02/T-13A/B).
+  // "Mesmos dados" = ator, conta, direção, valor, meio, categoria, categoria financeira, descrição e
+  // data de ocorrência (só quando presente na tentativa; ausente → não comparada). UUIDs em
+  // minúsculas dos dois lados (os parsers não normalizam caixa). Sem ator no detentor (legado) →
+  // nunca é replay: 409 (fail-closed).
+  private async replayLooseEntry(
+    actor: FinancialEntryActorContext,
+    stored: FinancialEntry,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: true }> {
+    const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+    const attempt: LooseEntryAttempt = {
+      actorUserId: actor.userId.toLowerCase(),
+      accountId: parseRequiredUuid(body.account_id ?? body.accountId, "accountId").toLowerCase(),
+      direction: parseDirection(body.direction),
+      looseAmountCents: parseAmount(body.amount),
+      paymentMethod: parsePaymentMethod(body.payment_method ?? body.paymentMethod),
+      category: parseOptionalCategory(body.category),
+      financialCategoryId: parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId")?.toLowerCase(),
+      description: parseOptionalDescription(body.description),
+      occurredAtMs:
+        rawOccurredAt === undefined || rawOccurredAt === null || rawOccurredAt === ""
+          ? undefined
+          : parseOccurredAt(rawOccurredAt).getTime(),
+    };
+    const facts: LooseEntryFacts = {
+      createdBy: stored.createdBy?.toLowerCase(),
+      accountId: stored.accountId.toLowerCase(),
+      direction: stored.direction,
+      looseAmountCents: stored.amount,
+      paymentMethod: stored.paymentMethod,
+      category: stored.category ?? undefined,
+      financialCategoryId: stored.financialCategoryId?.toLowerCase(),
+      description: stored.description ?? undefined,
+      occurredAtMs: stored.occurredAt.getTime(),
+    };
+    if (!isSameLooseEntry(facts, attempt)) throw clientActionConflictError();
+    return { entry: stored, replayed: true };
+  }
+
+  // Detentor do avulso pela chave. SEM catch (diferente do readReplayHolderFailClosed do título):
+  // falha de leitura → 5xx pelo handler global, NUNCA 409 (o plano proíbe converter leitura em conflito).
+  private async findLooseHolder(tenantId: string, clientActionId: string): Promise<FinancialEntry | undefined> {
+    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
+    return reader.findActiveLooseEntryByClientActionId(tenantId, clientActionId);
   }
 
   async get(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {

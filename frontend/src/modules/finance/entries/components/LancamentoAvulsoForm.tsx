@@ -1,16 +1,20 @@
 import { useState, type FormEvent } from "react";
 
 import { Modal } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import type { HistoryCategory } from "../../classifications/financial-categories.types";
-import { financeErrorMessage } from "../finance-errors";
-import type { CreateFinancialEntryPayload, FinancialEntry } from "../financial-entries.types";
+import { financeErrorMessage, isNetworkError } from "../finance-errors";
+import type { CreateFinancialEntryPayload, CreateFinancialEntryResult, FinancialEntry } from "../financial-entries.types";
 import { BAIXA_PAYMENT_METHODS, formatMoneyInput, newClientActionId, parseMoneyInput } from "../useFinanceActions";
 import { localIsoDate } from "../../pages/financeiro.state";
 
 // B-LEG-M12-08H — LANÇAMENTO AVULSO (POST /financial-entries). Pop-up paisagem (D-POPUP-PAISAGEM): grade 2 colunas,
 // ações visíveis, sem overflow no viewport. O `client_action_id` nasce ao abrir e se repete em todo reenvio; o fluxo
 // só fecha no sucesso (erro mantém o formulário e não altera a lista).
+// B-GRV-AVULSO-REENVIO — reenvio com a mesma chave devolve 200 `replayed: true`: o formulário AVISA que nada foi
+// duplicado e troca a ação por "Fechar" (E-01); a recusa 409 `client_action_conflict` (mesma chave, outros dados)
+// sai pela mensagem da lista fechada; rede/5xx chama `onUncertain` (a página relê a lista) e mantém o formulário aberto.
 
 type EntryDirection = "in" | "out";
 
@@ -19,6 +23,7 @@ export function LancamentoAvulsoForm({
   history,
   onCreate,
   onCreated,
+  onUncertain,
   onClose,
 }: {
   readonly accounts: readonly FinancialAccount[];
@@ -28,8 +33,10 @@ export function LancamentoAvulsoForm({
     readonly error: string | null;
     readonly forbidden: boolean;
   };
-  readonly onCreate: (payload: CreateFinancialEntryPayload) => Promise<FinancialEntry>;
+  readonly onCreate: (payload: CreateFinancialEntryPayload) => Promise<CreateFinancialEntryResult>;
   readonly onCreated: (entry: FinancialEntry) => void;
+  /** B-GRV-AVULSO-REENVIO — rede/5xx: nada foi confirmado; a página relê a lista sem fechar o formulário. */
+  readonly onUncertain: () => void;
   readonly onClose: () => void;
 }) {
   const activeAccounts = accounts.filter((account) => account.active);
@@ -43,6 +50,8 @@ export function LancamentoAvulsoForm({
   const [description, setDescription] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // B-GRV-AVULSO-REENVIO (E-01) — a chave de envio já existia: o servidor repetiu a resposta, não gravou de novo.
+  const [replayed, setReplayed] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -77,9 +86,22 @@ export function LancamentoAvulsoForm({
     setSending(true);
     setError(null);
     try {
-      const entry = await onCreate(payload);
-      onCreated(entry);
+      const outcome = await onCreate(payload);
+      if (outcome.replayed) {
+        // B-GRV-AVULSO-REENVIO (E-01): a mesma chave de envio já existia — nada foi duplicado. O formulário
+        // continua aberto com o aviso e a ação vira "Fechar" (não há linha nova: sem refresh, sem fechar sozinho).
+        setReplayed(true);
+        setSending(false);
+        return;
+      }
+      onCreated(outcome.entry);
     } catch (caught) {
+      // B-GRV-AVULSO-REENVIO: falha de rede ou 5xx = desfecho incerto (pode ter gravado). A página relê a lista
+      // para o operador; o formulário segue aberto e o reenvio repete a MESMA chave de envio.
+      setReplayed(false);
+      if (isNetworkError(caught) || (caught instanceof ApiError && caught.status >= 500)) {
+        onUncertain();
+      }
       setError(financeErrorMessage(caught));
       setSending(false);
     }
@@ -145,18 +167,31 @@ export function LancamentoAvulsoForm({
           <span>Descrição</span>
           <input className="ui-input" name="descricao" value={description} maxLength={2000} disabled={sending} onChange={(event) => setDescription(event.target.value)} placeholder="Opcional" />
         </label>
+        {replayed ? (
+          <div className="ui-alert ui-alert--warning" role="status" style={{ gridColumn: "1 / -1" }}>
+            Este lançamento já estava gravado; nada foi duplicado.
+          </div>
+        ) : null}
         {error ? (
           <div className="ui-alert ui-alert--danger" role="alert" style={{ gridColumn: "1 / -1" }}>
             {error}
           </div>
         ) : null}
         <div className="pat-ab-detail-actions" style={{ gridColumn: "1 / -1", justifyContent: "flex-end" }}>
-          <button type="button" className="pat-btn" onClick={onClose} disabled={sending}>
-            Cancelar
-          </button>
-          <button type="submit" className="pat-btn pat-btn--primary" disabled={sending || history.loading}>
-            {sending ? "Lançando…" : "Registrar lançamento"}
-          </button>
+          {replayed ? null : (
+            <button type="button" className="pat-btn" onClick={onClose} disabled={sending}>
+              Cancelar
+            </button>
+          )}
+          {replayed ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={onClose}>
+              Fechar
+            </button>
+          ) : (
+            <button type="submit" className="pat-btn pat-btn--primary" disabled={sending || history.loading}>
+              {sending ? "Lançando…" : "Registrar lançamento"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

@@ -405,6 +405,8 @@ if (!adminUrl) {
       ["payment_method", () => o.avulso(accountId, chave, { payment_method: "cash" })],
       ["account_id", () => o.avulso(conta2, chave)],
       ["direction", () => o.avulso(accountId, chave, { direction: "out" })],
+      ["category", () => o.avulso(accountId, chave, { category: "outra categoria" })],
+      ["financial_category_id", () => o.avulso(accountId, chave, { financial_category_id: "11111111-2222-4333-8444-555555555555" })],
     ];
     for (const [nome, enviar] of variantes) {
       const r = await enviar();

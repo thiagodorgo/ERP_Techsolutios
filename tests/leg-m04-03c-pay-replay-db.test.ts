@@ -150,7 +150,7 @@ if (!connectionString) {
     }
   });
 
-  test("T11: R6.1/A13 — índice de repetição por nome e texto inteiro; nenhum outro índice único com client_action_id", async () => {
+  test("T11: R6.1/A13 — índice de repetição por nome e texto inteiro; únicos com client_action_id só as duas travas declaradas", async () => {
     const h = await bootstrap(connectionString);
     try {
       const rows = (await h.client.$queryRawUnsafe(
@@ -160,9 +160,13 @@ if (!connectionString) {
       assert.equal(rows[0]!.indexdef, EXPECTED_INDEXDEF, "o indexdef INTEIRO é o da main (R6.1 não troca a trava)");
 
       const uniques = (await h.client.$queryRawUnsafe(
-        "select count(*)::int as n from pg_indexes where tablename = 'financial_entries' and indexdef ilike '%unique%' and indexdef ilike '%client_action_id%'",
-      )) as Array<{ n: number }>;
-      assert.equal(uniques[0]!.n, 1, "não nasceu outro índice único com client_action_id");
+        "select indexname from pg_indexes where tablename = 'financial_entries' and indexdef ilike '%unique%' and indexdef ilike '%client_action_id%' order by indexname",
+      )) as Array<{ indexname: string }>;
+      assert.deepEqual(
+        uniques.map((row) => row.indexname),
+        ["financial_entries_avulso_client_action_active_key", "financial_entries_title_client_action_active_key"],
+        "índices únicos com client_action_id: só a trava do título e a trava do avulso (B-GRV-AVULSO-REENVIO)",
+      );
     } finally {
       await h.client.$disconnect();
     }

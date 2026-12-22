@@ -21,9 +21,15 @@ export class FinancialEntryController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.create(actor, request.body ?? {});
-    await this.audit(request, "financial_entry.created", item);
-    return { status: 201, data: toFinancialEntryDto(item) };
+    // B-GRV-AVULSO-REENVIO — reenvio da mesma chave devolve o detentor (200 + replayed:true) em vez
+    // de duplicar dinheiro; dados diferentes na mesma chave → 409 client_action_conflict opaco.
+    const outcome = await service.createOrReplay(actor, request.body ?? {});
+    // Auditoria só do lançamento CRIADO: o replay não gera uma segunda auditoria (T-01 conta 1).
+    if (!outcome.replayed) await this.audit(request, "financial_entry.created", outcome.entry);
+    const data = toFinancialEntryDto(outcome.entry);
+    // O sendResult serializa `body ?? { data }` — `replayed` só chega ao cliente DENTRO de body
+    // (o arquivo de rotas está fora do escopo deste bloco).
+    return outcome.replayed ? { status: 200, body: { data, replayed: true } } : { status: 201, data };
   }
 
   async get(request: Request) {

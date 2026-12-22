@@ -60,6 +60,13 @@ export interface FinancialEntryReplayReader {
     titleId: string,
     clientActionId: string,
   ): Promise<FinancialEntry | undefined>;
+  // B-GRV-AVULSO-REENVIO — leitor do avulso (title_id NULL) pela chave: espelho do novo índice
+  // parcial unique (tenant_id, client_action_id) WHERE title_id IS NULL AND client_action_id IS
+  // NOT NULL AND deleted_at IS NULL. Nunca atravessa organização.
+  findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined>;
 }
 
 // B-LEG-M04-04 F1 — leitor do extrato com saldo corrente por linha (A2). FORA do contrato
@@ -140,7 +147,7 @@ export function duplicatePaymentError(): FinancialEntryError {
 // valor/conta/meio/data, lançamento antigo sem created_by, ou leitura de classificação falha/ausente).
 // O conflito é OPACO: nunca `details` (não revela lançamento, ator nem organização do detentor).
 export function clientActionConflictError(): FinancialEntryError {
-  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "A payment with this client action id conflicts with another payment for this title.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "This client action id was already used with different data.");
 }
 
 // Estornar o MESMO lançamento 2× → 409 (idempotência por reversal_of).
@@ -243,6 +250,11 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     // client_action_id IS NOT NULL AND deleted_at IS NULL): rejeita um replay do mesmo pagamento. NULLs são
     // distintos no índice → só vale para liquidação (title_id preenchido); avulso (title_id NULL) não colide.
     if (input.clientActionId != null && input.titleId != null && this.findActiveByClientAction(input.tenantId, input.titleId, input.clientActionId)) {
+      throw duplicatePaymentError();
+    }
+    // B-GRV-AVULSO-REENVIO — SIMULA também o novo índice parcial unique (tenant_id, client_action_id)
+    // WHERE title_id IS NULL: o avulso colide no reenvio com a mesma chave, igual à liquidação.
+    if (input.clientActionId != null && input.titleId == null && (await this.findActiveLooseEntryByClientActionId(input.tenantId, input.clientActionId)) !== undefined) {
       throw duplicatePaymentError();
     }
 
@@ -508,6 +520,21 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       (entry) =>
         entry.tenantId === tenantId &&
         entry.titleId === titleId &&
+        entry.clientActionId === clientActionId &&
+        entry.deletedAt == null,
+    );
+  }
+
+  // B-GRV-AVULSO-REENVIO — o detentor do avulso (title_id NULL) pela chave, com o MESMO filtro do
+  // índice parcial: organização + avulso + chave + ativo. Nunca atravessa organização.
+  async findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return [...this.entries.values()].find(
+      (entry) =>
+        entry.tenantId === tenantId &&
+        entry.titleId == null &&
         entry.clientActionId === clientActionId &&
         entry.deletedAt == null,
     );

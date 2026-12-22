@@ -286,12 +286,13 @@ test("T-25 falha da baixa conserva releitura, não mente sucesso e reenvio conse
 // T-26 / T-27
 // -----------------------------------------------------------------------------------------------------
 
-function avulsoProps(onCreate: (payload: unknown) => Promise<unknown>, onCreated: (entry: unknown) => void) {
+function avulsoProps(onCreate: (payload: unknown) => Promise<unknown>, onCreated: (entry: unknown) => void, onUncertain: () => void = () => undefined) {
   return {
     accounts: ACCOUNTS,
     history: HISTORY,
     onCreate,
     onCreated,
+    onUncertain,
     onClose: () => undefined,
   };
 }
@@ -304,7 +305,7 @@ test("T-26 lançamento avulso valida os campos e envia o corpo correto, repetind
       async (payload) => {
         calls.push(payload);
         if (calls.length === 1) throw new ApiError(422, "x", "FINANCIAL_ENTRY_UNPROCESSABLE", "invalid_account_reference");
-        return ENTRY_FIXTURE.data;
+        return { entry: ENTRY_FIXTURE.data, replayed: false };
       },
       (entry) => { created.push(entry); },
     )),
@@ -351,7 +352,7 @@ test("T-27 sucesso avulso aciona onCreated (gatilho de refresh); falha mantém o
   let fail = true;
   const onCreate = async (payload: unknown) => {
     if (fail) throw new ApiError(500, "x", "INTERNAL", "boom");
-    return { ...ENTRY_FIXTURE.data, id: payload && (payload as { client_action_id: string }).client_action_id };
+    return { entry: { ...ENTRY_FIXTURE.data, id: payload && (payload as { client_action_id: string }).client_action_id }, replayed: false };
   };
   const onCreated = (entry: unknown) => { created.push(entry); };
   const m = await mount(
@@ -374,6 +375,71 @@ test("T-27 sucesso avulso aciona onCreated (gatilho de refresh); falha mantém o
     assert.equal(created.length, 1, "sucesso aciona onCreated/refresh");
     assert.equal(closeCalls, 0, "o componente avulso delega o fechamento ao onCreated");
     assert.equal((created[0] as { financial_category_id: string }).financial_category_id, "cat-historico-1");
+  } finally {
+    await m.unmount();
+  }
+});
+
+// -----------------------------------------------------------------------------------------------------
+// T-11 (B-GRV-AVULSO-REENVIO) — reenvio do lançamento avulso: replay avisa sem duplicar (E-01), 409
+// `client_action_conflict` traduz a mensagem da lista fechada, falha de rede chama onUncertain sem fechar.
+// -----------------------------------------------------------------------------------------------------
+
+test("T-11 reenvio avulso: replay avisa sem duplicar, conflito traduz a mensagem fechada, rede chama onUncertain", async () => {
+  const calls: unknown[] = [];
+  const created: unknown[] = [];
+  let uncertainCalls = 0;
+  const m = await mount(
+    React.createElement(LancamentoAvulsoForm, avulsoProps(
+      async (payload) => {
+        calls.push(payload);
+        if (calls.length === 3) throw new ApiError(409, "x", "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict");
+        if (calls.length === 4) throw new Error("network down");
+        return { entry: ENTRY_FIXTURE.data, replayed: true };
+      },
+      (entry) => { created.push(entry); },
+      () => { uncertainCalls += 1; },
+    )),
+  );
+  try {
+    // (a) REPLAY: o servidor respondeu 200 `replayed: true` — a mesma chave de envio já estava registrada.
+    await change(byName(m.container, "conta"), "acc-1");
+    await change(byInput(m.container, "valor"), "10,00");
+    await change(byName(m.container, "historico"), "cat-historico-1");
+    await submit(formOf(m.container));
+
+    assert.deepEqual(created, [], "replay não aciona onCreated: nada novo foi gravado");
+    assert.equal(uncertainCalls, 0, "replay é resposta confirmada, não incerteza");
+    assert.match(text(m.container), /Este lançamento já estava gravado; nada foi duplicado\./, "aviso E-01 visível");
+    buttonByText(m.container, "Fechar"); // ação primária vira Fechar no replay (falha sozinho se ausente)
+
+    // Reenvio após editar o valor conserva a MESMA chave de envio (M-10 morre aqui).
+    await change(byInput(m.container, "valor"), "20,00");
+    await submit(formOf(m.container));
+    assert.equal(calls.length, 2, "formulário segue aberto após o replay e aceita reenvio");
+    const first = calls[0] as { client_action_id: string };
+    const second = calls[1] as { client_action_id: string };
+    assert.equal(second.client_action_id, first.client_action_id, "reenvio conserva o MESMO client_action_id");
+    assert.deepEqual(created, [], "replay nunca aciona refresh");
+
+    // (b) CONFLITO: mesma chave com outros dados → 409 `client_action_conflict` traduz a mensagem fechada (M-14 morre aqui).
+    await submit(formOf(m.container));
+    assert.equal(calls.length, 3);
+    assert.match(
+      text(m.container),
+      /Este envio já foi registrado com outros dados\. Confira o extrato antes de tentar de novo\./,
+      "mensagem fechada do client_action_conflict (M-14)",
+    );
+    assert.equal(uncertainCalls, 0, "409 é recusa confirmada, não incerteza");
+    assert.ok(formOf(m.container), "conflito mantém o formulário aberto");
+
+    // (c) REDE: falha sem resposta HTTP = desfecho incerto → a página relê a lista (onUncertain) e o formulário fica aberto.
+    await submit(formOf(m.container));
+    assert.equal(calls.length, 4);
+    assert.equal(uncertainCalls, 1, "falha de rede chama onUncertain uma única vez");
+    assert.match(text(m.container), /Sem conexão com o servidor\. Nada foi confirmado; confira e tente de novo\./);
+    assert.ok(formOf(m.container), "incerteza mantém o formulário aberto para reenvio");
+    assert.deepEqual(created, [], "incerteza não confirma criação");
   } finally {
     await m.unmount();
   }
@@ -455,7 +521,7 @@ test("T-28 aparências A, B e C exibem/escondem Lançamento avulso pelo gate e c
 
 test("T-29 lançamento avulso usa Modal paisagem e grade de 2 colunas", () => {
   const html = renderToStaticMarkup(
-    React.createElement(LancamentoAvulsoForm, avulsoProps(async () => ENTRY_FIXTURE.data, () => undefined)),
+    React.createElement(LancamentoAvulsoForm, avulsoProps(async () => ({ entry: ENTRY_FIXTURE.data, replayed: false }), () => undefined)),
   );
   assert.match(html, /financeiro-entry-popup/);
   assert.match(html, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);

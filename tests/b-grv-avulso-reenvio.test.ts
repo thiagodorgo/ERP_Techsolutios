@@ -189,13 +189,18 @@ test("T-10 em memória: mesma regra, sem auditoria repetida, e detentor sumido p
 // ------------------------------------------------------------------ T-12 (CA-06): censo estático
 const CHAVES = ["client_action_id", "idempotency_key"];
 
-/** Exceção razoada — C-08 do plano (verbatim) + §5 para field_dispatches e notifications. */
+/**
+ * Exceção razoada — C-08 do plano (verbatim) + §5 para field_dispatches e notifications.
+ * `professional_statement_entries` SAIU da lista como a própria exceção previa: a migração
+ * 20261222230000_professional_statement_action_key (entrada pelo merge do trem-2212c, 24dd3f001)
+ * criou índice único sólido em (tenant_id, client_action_id, installment_number) com a chave
+ * pinçada no WHERE — o censo passa a medi-la como protegida.
+ */
 const EXCECOES: Readonly<Record<string, string>> = {
   financial_entries: "por título (o avulso tem índice próprio)",
   field_dispatches: "a rota sempre tem ator; não é dinheiro",
   notifications: "a rota exige a chave; não é dinheiro",
   release_authority_reversals: "a rota exige os dois",
-  professional_statement_entries: "sai da lista quando o bloco do ajuste do profissional entrar",
   financial_titles: "a trava vive em financial_title_launches",
 };
 
@@ -390,7 +395,8 @@ test("T-12 toda chave de repetição tem índice sem coluna que pode ser nula", 
 
   // 1) A lista viva é EXATAMENTE a exceção razonada (C-08 + §5). Tabela nova furada, ou chave nova
   //    sem índice, reprova aqui — é a classe que não pode voltar (CA-06). M-15 (tirar
-  //    professional_statement_entries da lista) mata este teste.
+  //    financial_titles da lista) mata este teste — a mutação era sobre
+  //    professional_statement_entries até o merge do trem-2212c tirá-la do censo (ver EXCECOES).
   assert.deepEqual(
     uniao,
     Object.keys(EXCECOES).sort(),
@@ -405,12 +411,12 @@ test("T-12 toda chave de repetição tem índice sem coluna que pode ser nula", 
   );
   assert.deepEqual(
     censo.semIndice,
-    ["financial_titles", "professional_statement_entries"],
-    "chaves sem índice medidas pela sonda de 22/12",
+    ["financial_titles"],
+    "chaves sem índice medidas pela sonda de 22/12 (professional_statement_entries ganhou índice em 20261222230000)",
   );
 
   // 3) O índice citado no motivo de financial_entries EXISTE, é sólido e cobre a chave do avulso.
-  //    Controle vermelho: antes da migração C-03 (20261223010000) ele não existe.
+  //    Controle vermelho: antes da migração C-03 (20261224050000) ele não existe.
   const avulso = vivos.get("financial_entries_avulso_client_action_active_key");
   assert.ok(avulso, "o índice do avulso citado na exceção de financial_entries não existe nas migrações");
   assert.equal(avulso.tabela, "financial_entries");
