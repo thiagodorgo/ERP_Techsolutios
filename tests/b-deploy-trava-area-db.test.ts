@@ -22,6 +22,7 @@ import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsu
 //           têm este arquivo como prova;
 //   T-23c · o balcão INTEIRO passa com pessoa restrita: entrada, vistoria, diárias, liberação, quitação, saída e OS;
 //   T-25  · administrador restrito não cria nem redefine pessoa de outro pátio; o da empresa inteira faz as seis ações.
+//           O administrador sem alcance gravado (o segundo da organização) vale como empresa inteira.
 // A pessoa das T-23, T-23b e T-25 tem TODAS as permissões do catálogo gravadas: a recusa medida é a do alcance.
 const connectionString = process.env.DATABASE_URL;
 const ESTE_ARQUIVO = "tests/b-deploy-trava-area-db.test.ts";
@@ -215,7 +216,7 @@ if (!connectionString) {
     b = await novoLocal("B");
     restritos["só do pátio A"] = await pessoa("admin-patio", "tenant_admin", PERMISSION_CATALOG, { tipo: "YARD", id: a.patio });
     restritos["só da filial A"] = await pessoa("admin-filial", "tenant_admin", PERMISSION_CATALOG, { tipo: "BRANCH", id: a.filial });
-    restritos["sem pátio"] = await pessoa("admin-sem-patio", "tenant_admin", PERMISSION_CATALOG);
+    restritos["sem pátio"] = await pessoa("auditor-sem-patio", "auditor", PERMISSION_CATALOG);
     amplo = await pessoa("admin-amplo", "tenant_admin", PERMISSION_CATALOG, { tipo: "ORGANIZATION" });
   });
 
@@ -504,6 +505,35 @@ if (!connectionString) {
       assert.deepEqual(await contas(), antesContas);
       assert.deepEqual(await retrato(), antes);
       assert.equal((await chamar(deB, "GET", "/me")).status, 200, "a sessão da pessoa de B segue viva");
+    });
+
+    await t.test("administrador sem alcance gravado vale como empresa inteira; com pátio ou filial gravados, ou sem o perfil no banco, não", async () => {
+      // O segundo administrador, criado pela tela de usuários: nasce sem linha de alcance.
+      const criado = await chamar(amplo, "POST", "/users", { name: "Segundo administrador", email: `segundo-${tag}@example.com`, roles: ["tenant_admin"] });
+      assert.equal(criado.status, 201, criado.texto);
+      const linhas = (userId: string) => admin.userAccessScope.count({ where: { tenant_id: org, user_id: userId } });
+      assert.equal(await linhas(criado.corpo.data.id), 0, "o segundo administrador nasce sem alcance gravado");
+
+      const segundo = await pessoa("segundo-admin", "tenant_admin", []);
+      assert.equal(await linhas(segundo.userId), 0);
+      for (const caminho of ["/users", "/sessions", "/audit-events", "/financial-titles?direction=receivable", "/auction-events"]) {
+        const resposta = await chamar(segundo, "GET", caminho);
+        assert.equal(resposta.status, 200, `${caminho}: ${resposta.texto}`);
+      }
+      const nova = await chamar(segundo, "POST", "/users", { name: "Criada pelo segundo", email: `criada-segundo-${tag}@example.com`, roles: ["operator"] });
+      assert.equal(nova.status, 201, nova.texto);
+      const senha = await chamar(segundo, "POST", `/auth/users/${nova.corpo.data.id}/reset-password`, {});
+      assert.equal(senha.status, 200, senha.texto);
+
+      // Filial só no cadastro (sem linha de alcance) também restringe: é a filial em que a pessoa foi criada.
+      await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: a.filial } });
+      assert.deepEqual((await chamar(segundo, "GET", "/users")).corpo, RECUSA);
+      await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: null } });
+      assert.equal((await chamar(segundo, "GET", "/users")).status, 200);
+
+      // O token ainda diz administrador; o banco, não.
+      await admin.userRoleAssignment.deleteMany({ where: { tenant_id: org, user_id: segundo.userId } });
+      assert.deepEqual((await chamar(segundo, "GET", "/users")).corpo, RECUSA);
     });
 
     await t.test("o que já separa segue: convidar e ler o alcance de quem é do pátio dela; o de B é 404", async () => {

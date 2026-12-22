@@ -14,6 +14,7 @@ import { classifyYardArea } from "./yard-areas.js";
 //   2. a classe sai do caminho COMPLETO (`baseUrl` + `path`): dentro de uma montagem o `path` chega sem o começo;
 //   3. só a FECHADA lê o banco. Empresa inteira segue; qualquer outro alcance, inclusive nenhum, recebe 403 antes de o
 //      recurso ser lido, e por isso a recusa não diz se ele existe;
+//      o administrador da organização sem alcance gravado vale como empresa inteira (`resolveActorReach`);
 //   4. falha na leitura do alcance: 503. Nunca passa por falha.
 // Com o servidor em memória (só teste e desenvolvimento; `src/config/env.ts` recusa em produção) não há alcance gravado.
 export function createYardAreaGate(): RequestHandler {

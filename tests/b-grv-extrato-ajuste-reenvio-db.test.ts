@@ -191,6 +191,8 @@ if (!connectionString) {
     const { signAccessToken } = await import("../src/modules/auth/index.js");
     const userId = await seedUser(tenantId, name);
     await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
+    // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+    await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
     for (const key of GRANTED) {
       const permission = await ensurePermission(admin, key);
       await admin.$executeRawUnsafe(
