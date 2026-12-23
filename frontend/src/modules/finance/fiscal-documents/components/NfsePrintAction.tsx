@@ -49,7 +49,7 @@ export function NfseRowNotes({ processId }: { readonly processId: string }) {
   const print = useNfsePrint(list.context, reread);
   const notes = list.data ? [...latestByCharge(list.data.items).values()] : [];
   return (
-    <section aria-label="Notas fiscais do processo" data-notas-da-linha="" style={{ marginTop: 10 }}>
+    <section aria-label="Notas fiscais do processo" data-notas-da-linha="" style={{ margin: "10px 0 12px" }}>
       <strong>Notas fiscais</strong>
       {!list.data ? (
         list.forbidden ? (
@@ -73,7 +73,7 @@ export function NfseRowNotes({ processId }: { readonly processId: string }) {
             const tone = FISCAL_SITUATION[situationOf(note)];
             return (
               <div key={note.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
-                <span>{note.number ? `Nota nº ${note.number}` : "Nota de serviço"}</span>
+                <span style={{ fontSize: 12.5 }}>{note.number ? `Nota nº ${note.number}` : "Nota de serviço"}</span>
                 <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />
                 <NfsePrintAction document={note} print={print} describe />
               </div>
