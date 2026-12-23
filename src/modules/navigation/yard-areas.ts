@@ -1158,6 +1158,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /operations/dispatches/:dispatchId/reassign",
     "PATCH /operations/dispatches/:dispatchId/status",
   ]),
+  ...area({
+    area: "vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:read"],
+    evidence: "tests/b-seg-os-patio-vistoria-db.test.ts",
+  }, [
+    "GET /mobile/checklist-runs",
+  ]),
 
   // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
   ...area({
@@ -1207,7 +1214,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /mobile/checklist-runs",
     "POST /mobile/checklist-runs",
     "PATCH /mobile/checklist-runs/:runId",
     "POST /mobile/checklist-runs/:runId/acknowledgement",

@@ -437,7 +437,7 @@ async function handleRunCreate(
   const existing = await service.findRunByClientKey(actor, localRunId);
 
   if (existing) {
-    const details = await service.getRun(actor, existing.id);
+    const details = await service.getRunWithinYards(actor, existing.id);
     return alreadyAppliedResult(action, details);
   }
 
@@ -552,7 +552,7 @@ async function handleAnswer(
   canonicalType: "checklist.item_answer" | "checklist.item_note",
 ): Promise<MobileChecklistActionResult> {
   const runId = await resolveRunId(service, actor, action);
-  const details = await service.getRun(actor, runId);
+  const details = await service.getRunWithinYards(actor, runId);
   const componentId = parseRequiredString(readComponentId(action), "component_id");
 
   const duplicate = details.answers.find(
@@ -584,7 +584,7 @@ async function handleMarkerCreate(
   action: MobileChecklistAction,
 ): Promise<MobileChecklistActionResult> {
   const runId = await resolveRunId(service, actor, action);
-  const details = await service.getRun(actor, runId);
+  const details = await service.getRunWithinYards(actor, runId);
 
   const duplicate = details.markers.find(
     (marker) => readSyncClientActionId(marker.metadata) === action.client_action_id,
@@ -668,7 +668,7 @@ async function handleAcknowledgementCreate(
   action: MobileChecklistAction,
 ): Promise<MobileChecklistActionResult> {
   const runId = await resolveRunId(service, actor, action);
-  const details = await service.getRun(actor, runId);
+  const details = await service.getRunWithinYards(actor, runId);
 
   const duplicate = details.acknowledgements.find(
     (acknowledgement) => readSyncClientActionId(acknowledgement.metadata) === action.client_action_id,

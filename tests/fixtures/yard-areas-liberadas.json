@@ -12,7 +12,6 @@
   "GET /expense-reports/:reportId/items/:itemId/receipt/file",
   "GET /field-locations/history",
   "GET /field-locations/latest",
-  "GET /mobile/checklist-runs",
   "GET /mobile/checklist-runs/:runId/attachments/:attachmentId/download",
   "GET /mobile/checklist-runs/:runId/comparison",
   "GET /mobile/checklists/:checklistId/render",
