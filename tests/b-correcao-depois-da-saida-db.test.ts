@@ -188,8 +188,24 @@ if (!connectionString) {
     const id = await inYard();
     const area = await admin.yardArea.create({ data: { tenant_id: own.id, yard_id: own.yards[1]!, kind: "BLOCK", name: `Q-${id.slice(0, 8)}` } });
     const spot = await admin.yardSpot.create({ data: { tenant_id: own.id, area_id: area.id, code: `V-${id.slice(0, 8)}` } });
-    await ok(request(boss, "POST", `${id}/exits`, { destination_type: "SAME_TENANT_YARD", destination_yard_id: own.yards[1], destination_spot_id: spot.id, exit_at: EXIT.toISOString(), reason: "Falta de vaga" }));
-    const next = await admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: own.id, origin_process_id: id } });
+    // A rota não abre mais passagem em outro pátio; as que já existem continuam. Aqui se monta uma, com os campos que ela gravava.
+    const source = await admin.impoundProcess.findUniqueOrThrow({ where: { id } });
+    await admin.processExit.create({ data: {
+      tenant_id: own.id, process_id: id, kind: "OTHER_DESTINATION", destination_type: "SAME_TENANT_YARD", destination_label: "Pátio da mesma organização",
+      destination_yard_id: own.yards[1]!, exit_at: EXIT, recorded_at: new Date(), reason: "Falta de vaga", created_by: boss.userId,
+    } });
+    await admin.impoundProcess.update({ where: { id }, data: { status: "TRANSFERRED_OUT", frozen_at: EXIT } });
+    await event(id, "STATUS_CHANGE", { from: "ACTIVE_CUSTODY", to: "TRANSFERRED_OUT", reason: "Falta de vaga" });
+    const next = await admin.impoundProcess.create({ data: {
+      tenant_id: own.id, vehicle_plate: source.vehicle_plate, yard_id: own.yards[1]!, profile_id: source.profile_id, status: "IN_REMOVAL",
+      origin_authority: source.origin_authority, origin_process_id: id, created_by: boss.userId, updated_by: boss.userId,
+      regime_scope: source.regime_scope, regime_owner_notif_days: source.regime_owner_notif_days, regime_notice_edict_day: source.regime_notice_edict_day,
+      regime_auction_eligible_day: source.regime_auction_eligible_day, regime_auction_edict_business_days: source.regime_auction_edict_business_days,
+      regime_daily_model: source.regime_daily_model, regime_daily_cap: source.regime_daily_cap, regime_release_requirements: source.regime_release_requirements,
+      regime_daily_service_catalog_id: source.regime_daily_service_catalog_id,
+    } });
+    await event(next.id, "STATUS_CHANGE", { from: null, to: "IN_REMOVAL", reason: null });
+    await admin.yardSpot.update({ where: { id: spot.id }, data: { status: "OCCUPIED", current_process_id: next.id, updated_by: boss.userId } });
     return { id, next: next.id };
   }
   const event = (processId: string, type: string, payload: Json) =>

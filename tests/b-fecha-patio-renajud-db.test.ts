@@ -14,6 +14,7 @@ import type { Prisma } from "@prisma/client";
 import type { ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { buildApplicationName, captureSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import type { EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
 
 const baseUrl = process.env.DATABASE_URL;
 
@@ -170,8 +171,9 @@ if (!baseUrl) {
     outcomeOf(impound().moveSpotAtomic({ tenantId: org.tenantId, processId, fromSpotId, toSpotId, occurredAt: new Date() }));
   const vacate = (org: Organization, processId: string, spotId: string) =>
     outcomeOf(impound().vacateSpotAtomic({ tenantId: org.tenantId, processId, spotId, occurredAt: new Date() }));
-  const otherDestination = (org: Organization, processId: string) => outcomeOf(impound().performOtherDestinationExit({
+  const otherDestination = async (org: Organization, processId: string) => outcomeOf(impound().performOtherDestinationExit({
     tenantId: org.tenantId, processId, destinationType: "OTHER", exitAt: new Date(), recordedAt: new Date(), reason: "Retirada documentada", actorId: org.userId,
+    authorization: await exitAuthorization({ tenantId: org.tenantId }, processId, admin),
   }));
 
   const RELEASE = "409 release_renajud_active";
@@ -657,7 +659,7 @@ if (!baseUrl) {
       const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${withoutSale}/exits`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-tenant-id": org.tenantId, "x-user-id": org.userId, "x-role": "manager" },
-        body: JSON.stringify({ destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", sold_amount: "100.00", winner_ref: "Arrematante 1", outcome: "SOLD" }),
+        body: JSON.stringify({ destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", ...(await authorizedExit({ tenantId: org.tenantId }, withoutSale, admin)), sold_amount: "100.00", winner_ref: "Arrematante 1", outcome: "SOLD" }),
       });
       const body = await response.json() as { error?: { reason?: string } };
       assert.equal(`${response.status} ${body.error?.reason}`, PICKUP);

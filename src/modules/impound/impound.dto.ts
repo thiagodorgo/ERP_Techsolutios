@@ -484,6 +484,8 @@ export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
           debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }
       : {}),
+    // Só O QUE o documento é. Dívida, número e quem mandou ficam no ato, fora da resposta.
+    ...(exit.kind === "OTHER_DESTINATION" ? { authorizationDocumentKind: exit.authorization?.kind ?? null } : {}),
     createdBy: exit.createdBy ?? null,
     createdAt: exit.createdAt.toISOString(),
   };

@@ -119,6 +119,8 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     if (current.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
       const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
       if (getMemoryReleaseRepositoryForTests().documentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
+      const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
+      if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
     }
     // Delete LÓGICO (RN-ANEXO-05): carimba deletedAt; some dos reads.
     const removed: Attachment = { ...current, deletedAt: new Date() };

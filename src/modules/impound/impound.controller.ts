@@ -302,6 +302,8 @@ export class ImpoundController {
         exitId: result.exit.id,
         kind: result.exit.kind,
         destinationType: result.exit.destinationType,
+        authorized: true,
+        documentKind: result.exit.authorization?.kind ?? null,
         actorId: actor.userId,
         occurredAt: result.exit.exitAt.toISOString(),
       },

@@ -209,8 +209,15 @@ if (!connectionString) {
     return { id, spotX, spotY };
   }
 
+  // A troca de pátio pela vaga está fechada. O que se mede aqui é a cobrança: o administrador do teste troca o pátio por
+  // comando direto, com as mesmas travas e na mesma ordem (vagas, processo).
   const moveToY = (w: World, p: { id: string; spotX: string; spotY: string }) =>
-    impoundRepo.moveSpotAtomic({ tenantId: w.tenantId, processId: p.id, fromSpotId: p.spotX, toSpotId: p.spotY, actorId: w.ao.userId, occurredAt: new Date() });
+    admin.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM yard_spots WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [p.spotX, p.spotY]);
+      await tx.$executeRawUnsafe(`UPDATE yard_spots SET status = 'FREE', current_process_id = NULL WHERE id = $1::uuid`, p.spotX);
+      await tx.$executeRawUnsafe(`UPDATE yard_spots SET status = 'OCCUPIED', current_process_id = $2::uuid WHERE id = $1::uuid`, p.spotY, p.id);
+      await tx.$executeRawUnsafe(`UPDATE impound_processes SET yard_id = $2::uuid WHERE id = $1::uuid AND tenant_id = $3::uuid`, p.id, w.yardY, w.tenantId);
+    });
   const setA1Yard = (w: World, yardId: string) =>
     scopeStore.replace({ tenantId: w.tenantId, userId: w.a1.userId, actorUserId: w.ao.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
 

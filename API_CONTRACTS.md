@@ -2326,3 +2326,30 @@ Nenhuma rota nova. **Quebra declarada:** autorizar sem `document_id` responde 42
 - `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` quando o documento sustenta uma autorização não revogada.
 - `POST /api/v1/attachments` — o console passa a mandar `document_type` no documento de custódia, campo que o servidor já lia.
 - Aviso `release.same_person_approval` a quem mais autoriza naquele pátio, com placa e nome; o motivo fica só na liberação.
+
+# Saída para outro destino e troca de pátio — B-SAIDA-SEM-AUTORIZACAO, 1ª entrega
+
+Nenhuma rota nova. **Quebra declarada:** a saída para outro destino passa a exigir quem autorize e documento guardado, e ninguém
+muda o veículo de pátio pela vaga depois da chegada.
+
+- `POST /api/v1/impound-processes/:processId/exits` (`impound:transition` **e** `release:approve`) — além de `destination_type`,
+  `destination_ref?`, `exit_at` e `reason`, o corpo leva `{ document_id, document_kind, authority_reference, issuer_name?,
+  issuer_body?, same_person_reason? }`:
+  - `document_kind`: `RELEASE_DOCUMENT` (documento de liberação; só com tudo pago), `WRITTEN_ORDER` (ordem escrita; pode sair devendo;
+    exige `issuer_name` e `issuer_body`, quem mandou e o órgão) ou `POLICE_REPORT` (boletim; só furto, e furto só com ele; exige
+    `issuer_body`, a delegacia; pode sair devendo);
+  - 403 `exit_authorization_required`; 404 `not_found`; 409 `repair_uses_release_flow` (reparo usa a liberação) e
+    `yard_transfer_unavailable` (outro pátio); 422 `authority_reference_required`, `release_document_required`,
+    `exit_document_kind_mismatch`, `order_issuer_required`, `police_report_station_required`;
+  - conferidos na gravação, sob a trava: o alcance (404), as travas que já existiam, o documento (ofício ou mandado deste processo;
+    para o boletim, ofício), 422 `police_report_is_seizure_number` (o número é o da apreensão da ficha), 409
+    `release_second_person_required`, 409 `charges_missing` (não há como calcular a diária, nem com ordem), 409
+    `exit_no_charges_posted` e 409 `exit_debts_unsettled`;
+  - a dívida é a da liberação: diárias vencidas e diferença do guincho até a **hora do registro**; `exit_at` fica no ato como
+    informação. Em `exit_debts_unsettled`, o que faltava lançar entra no extrato logo depois da recusa, uma vez só;
+  - a resposta traz `authorizationDocumentKind`. Dívida, número e quem mandou ficam no ato e não saem;
+  - 409 `concurrent_custody_append`: a vaga mudou durante o registro; repetir.
+- `POST /api/v1/impound-processes/:processId/spot` e `/spot/move` (`impound:allocate`) — 409 `yard_transfer_unavailable` quando a vaga é
+  de outro pátio e o veículo já chegou. Em remoção, primeira vaga e vaga do mesmo pátio não mudam. 409 `process_left_yard` em
+  `/spot`: o veículo já saiu para outro destino.
+- `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` também para o documento de um ato de saída.

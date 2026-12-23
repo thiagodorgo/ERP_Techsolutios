@@ -16,6 +16,7 @@ import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prism
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F1) — T-22: veículo do sistema antigo não sai sem conferência, e o conferido sai com as
 // diárias até o instante. Semeadura própria (banco só migrado); papel SEM contorno de RLS.
@@ -30,7 +31,7 @@ if (!url) {
   const tenantId = randomUUID();
   const userId = randomUUID();
   const actor: ImpoundActorContext = {
-    tenantId, userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] as ImpoundActorContext["permissions"],
+    tenantId, userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process", "release:approve"] as ImpoundActorContext["permissions"],
   };
   let role: EphemeralRole;
   let repository: RlsPrismaImpoundRepository;
@@ -97,17 +98,14 @@ if (!url) {
     return { status: process.status, frozen: process.frozen_at, head: process.custody_hash_head, spot: spot.current_process_id, exits, events, posted, linked };
   }
 
-  const otherDestination = (processId: string, extra: Record<string, unknown> = {}) =>
-    impound.exitToOtherDestination(actor, processId, { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Saída de teste", ...extra });
-
-  async function otherYard(processId: string) {
-    const spot = await admin.yardSpot.create({ data: { tenant_id: tenantId, area_id: destinationAreaId, code: randomUUID().slice(0, 8), status: "FREE" } });
-    return otherDestination(processId, { destination_type: "SAME_TENANT_YARD", destination_yard_id: destinationYardId, destination_spot_id: spot.id });
-  }
+  const otherDestination = async (processId: string) => impound.exitToOtherDestination(actor, processId, {
+    destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Saída de teste", ...(await authorizedExit({ tenantId }, processId, admin)),
+  });
 
   // As duas saídas direto no repositório: a trava que vale é a de dentro da transação.
-  const lockedOtherDestination = (processId: string) => repository.performOtherDestinationExit({
+  const lockedOtherDestination = async (processId: string) => repository.performOtherDestinationExit({
     tenantId, processId, destinationType: "OTHER", exitAt: new Date(), reason: "Saída de teste", actorId: userId, recordedAt: new Date(),
+    authorization: await exitAuthorization({ tenantId }, processId, admin),
   });
   const lockedJudicial = (processId: string) => repository.performJudicialExit({
     tenantId, processId, courtCaseNumber: "0001234-56.2026.8.26.0100", courtName: "1ª Vara Cível", officerName: "Oficial de Justiça",
@@ -155,7 +153,7 @@ if (!url) {
       if (status === "divergent") await confer(seeded.id, "divergent", localDay(new Date()));
       const untouched = await snapshot(seeded);
       for (const [label, exit] of [
-        ["outro destino", otherDestination], ["outro pátio da organização", otherYard],
+        ["outro destino", otherDestination],
         ["outro destino, sob a trava", lockedOtherDestination], ["ordem judicial, sob a trava", lockedJudicial],
       ] as const) {
         await assert.rejects(exit(seeded.id), reasonIs("legacy_billed_period_unconfirmed"), `${status}: ${label}`);
@@ -176,7 +174,7 @@ if (!url) {
     } finally {
       priced = true;
     }
-    assert.equal((await otherYard(seeded.id)).process.status, "TRANSFERRED_OUT");
+    assert.equal((await otherDestination(seeded.id)).process.status, "TRANSFERRED_OUT");
     assert.equal(await dailies(seeded.id), 4);
   });
 
@@ -289,8 +287,7 @@ if (!url) {
     for (const origin of ["common", "promoted"] as const) {
       const leaving = await seed(origin);
       assert.equal((await otherDestination(leaving.id)).process.status, "TRANSFERRED_OUT", origin);
-      assert.equal(await dailies(leaving.id), 0, "a saída não lança diária para quem não veio do mapa do antigo");
-      assert.equal((await otherYard((await seed(origin)).id)).process.status, "TRANSFERRED_OUT", origin);
+      assert.equal(await dailies(leaving.id), 6, "a saída lança os dias vencidos de todo veículo: eles entram na dívida gravada");
 
       const ordered = await seed(origin);
       assert.deepEqual(await charges.accrueProcess(tenantId, ordered.id, new Date()), { examined: true, accrued: 6, errors: 0 }, origin);

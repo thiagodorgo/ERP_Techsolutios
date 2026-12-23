@@ -390,8 +390,29 @@ export type ProcessExit = {
   readonly orderReference?: string;
   readonly debtOpenAmount?: string;
   readonly debtSnapshot?: CanonicalValue | null;
+  readonly authorization?: ExitAuthorization;
   readonly createdBy?: string;
   readonly createdAt: Date;
+};
+
+/** O que o documento que autoriza a saída é, declarado por quem a registra. */
+export type ExitDocumentKind = "RELEASE_DOCUMENT" | "WRITTEN_ORDER" | "POLICE_REPORT";
+
+/** `issuerBody`: o órgão que mandou, na ordem escrita; a delegacia, no boletim. */
+export type ExitAuthorization = {
+  readonly documentId: string;
+  readonly kind: ExitDocumentKind;
+  readonly reference: string;
+  readonly issuerName?: string;
+  readonly issuerBody?: string;
+  readonly samePersonReason?: string;
+};
+
+export type RefusedExitDebtInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
 };
 
 export type OtherDestinationExitInput = {
@@ -403,6 +424,7 @@ export type OtherDestinationExitInput = {
   readonly destinationSpotId?: string;
   readonly exitAt: Date;
   readonly reason: string;
+  readonly authorization: ExitAuthorization;
   readonly actorId: string;
   readonly recordedAt: Date;
 };
