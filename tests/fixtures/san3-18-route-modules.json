@@ -163,6 +163,8 @@
  "GET /api/v1/impound-processes/:processId/inspection/photos/history": "{patios}",
  "GET /api/v1/impound-processes/:processId/inspection/versions": "{patios}",
  "GET /api/v1/impound-processes/:processId/issuing-letterhead": "{patios}",
+ "GET /api/v1/impound-processes/:processId/legacy-photos": "{patios}",
+ "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file": "{patios}",
  "GET /api/v1/impound-processes/:processId/legal-restrictions": "{patios}",
  "GET /api/v1/impound-processes/:processId/notifications": "{patios}",
  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": "{patios}",

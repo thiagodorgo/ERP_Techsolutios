@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-fotos-antigo-processo-db.test.ts",
+  "destination": "postgres",
+  "reason": "As fotos do sistema antigo no processo leem permissão e alcance gravados no banco e provam o recorte entre pátios, convênios e organizações sob papel sem superusuário e sem bypass de RLS."
+}

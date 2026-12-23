@@ -102,7 +102,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
   // + 2 da abertura do processo (B-FECHA-RECEPCAO-TELA F0): GET /impound-processes/entry-options e GET
   // /impound-processes/entry-charge-suggestion. O recorte é provado em tests/b-fecha-recepcao-acesso-db.test.ts (T-REC-11b e 11c).
-  assert.equal(patio.length, 24, "24 rotas PATIO (12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a)");
+  // + 2 das fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1), provadas em tests/leg-fotos-antigo-processo-db.test.ts.
+  assert.equal(patio.length, 26, "26 rotas PATIO (12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1)");
   for (const valor of patio) assert.ok(censo.provaConfere(valor.prova), `prova ${valor.prova} existe no código`);
 });
 
