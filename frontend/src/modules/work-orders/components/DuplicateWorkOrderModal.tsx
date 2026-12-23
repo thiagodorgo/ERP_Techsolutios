@@ -16,10 +16,11 @@ import { WorkOrderYardField } from "./WorkOrderForm";
 // ambos desmarcados por padrão. A nota abaixo diz isso ao gestor em PT-BR de negócio, antes de ele clicar.
 
 const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
-const yardStyle: CSSProperties = { marginBottom: "var(--space-16)" };
+// Janela em paisagem: pátio, o que copiar e o aviso lado a lado; a tela estreita quebra as colunas.
+const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
 const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 8 };
-const noteStyle: CSSProperties = { marginTop: 14, padding: "10px 13px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 9, fontSize: 12.5, color: "#475569" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
+const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 9, fontSize: 12.5, color: "#475569" };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 
 // Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
 // cliques no mesmo modal nunca viram duas OS.
@@ -84,7 +85,7 @@ export function DuplicateWorkOrderModal({
   }
 
   return (
-    <Modal title="Duplicar ordem de serviço" open onClose={onClose}>
+    <Modal title="Duplicar ordem de serviço" size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {error ? (
           <Alert title="Não foi possível duplicar" tone="danger">
@@ -99,31 +100,31 @@ export function DuplicateWorkOrderModal({
         ) : null}
 
         <p style={introStyle}>
-          Uma nova ordem de serviço será criada a partir da OS {workOrderCode}, com protocolo próprio.
+          Uma nova ordem de serviço será criada a partir da {workOrderCode}, com protocolo próprio.
         </p>
 
-        <div style={yardStyle}>
+        <div style={columnsStyle}>
           <WorkOrderYardField yard={yard} id="duplicate-work-order-yard" error={yard.yardId ? null : yardError} />
+
+          <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
+            <legend style={legendStyle}>O que copiar junto</legend>
+            <Checkbox
+              label="Copiar comentários"
+              checked={copyComments}
+              onChange={(event) => setCopyComments(event.target.checked)}
+            />
+            <Checkbox
+              label="Copiar checklist"
+              checked={copyChecklist}
+              onChange={(event) => setCopyChecklist(event.target.checked)}
+            />
+          </fieldset>
+
+          <p style={noteStyle}>
+            A nova ordem nasce sem os valores financeiros e sem o orçamento da original: preços são
+            congelados no lançamento e não passam para a cópia. Lance os valores da nova ordem quando ela abrir.
+          </p>
         </div>
-
-        <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
-          <legend style={legendStyle}>O que copiar junto</legend>
-          <Checkbox
-            label="Copiar comentários"
-            checked={copyComments}
-            onChange={(event) => setCopyComments(event.target.checked)}
-          />
-          <Checkbox
-            label="Copiar checklist"
-            checked={copyChecklist}
-            onChange={(event) => setCopyChecklist(event.target.checked)}
-          />
-        </fieldset>
-
-        <p style={noteStyle}>
-          A nova ordem nasce sem os valores financeiros e sem o orçamento da original: preços são
-          congelados no lançamento e não passam para a cópia. Lance os valores da nova ordem quando ela abrir.
-        </p>
 
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>

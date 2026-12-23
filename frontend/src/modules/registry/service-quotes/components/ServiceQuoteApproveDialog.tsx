@@ -47,10 +47,15 @@ const FIELD_ID: Record<FieldKey, string> = {
 const YARD_FIELD_ID = "approve-field-yard";
 const RULE_TIMEOUT_MS = 8000;
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "var(--space-8) var(--space-12)", alignItems: "start" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const bodyStyle: CSSProperties = { display: "grid", gap: "var(--space-12)", maxHeight: "min(64vh, 560px)", overflowY: "auto", paddingRight: "var(--space-4)" };
+const twoThirds: CSSProperties = { gridColumn: "span 4" };
+const oneThird: CSSProperties = { gridColumn: "span 2" };
+// Janela em paisagem: três colunas quando cabem (pátio, origem, destino); a tela estreita quebra em duas ou uma.
+const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
+const columnStyle: CSSProperties = { display: "grid", gap: "var(--space-8)", alignContent: "start", minWidth: 0 };
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-8)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
+const bodyStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
 const sectionTitleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: ".04em" };
 const summaryStyle: CSSProperties = { margin: "0 0 var(--space-12)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const statusStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
@@ -173,6 +178,29 @@ export function ServiceQuoteApproveDialog({
     applyOutcome(result.outcome);
   }
 
+  const originFields = (
+    <div style={gridStyle}>
+      <div style={fullWidth}>
+        <Field id={FIELD_ID.serviceAddress} label="Endereço de origem" value={form.serviceAddress ?? ""} onChange={(value) => update("serviceAddress", value)} />
+      </div>
+      <div style={twoThirds}>
+        <Field id={FIELD_ID.serviceCity} label="Cidade" value={form.serviceCity ?? ""} onChange={(value) => update("serviceCity", value)} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.serviceState} label="Estado" value={form.serviceState ?? ""} onChange={(value) => update("serviceState", value)} maxLength={2} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.serviceZipCode} label="CEP" value={form.serviceZipCode ?? ""} onChange={(value) => update("serviceZipCode", value)} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.serviceLatitude} label="Latitude" value={form.serviceLatitude ?? ""} onChange={(value) => update("serviceLatitude", value)} error={fieldErrors.serviceLatitude} inputMode="decimal" />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.serviceLongitude} label="Longitude" value={form.serviceLongitude ?? ""} onChange={(value) => update("serviceLongitude", value)} error={fieldErrors.serviceLongitude} inputMode="decimal" />
+      </div>
+    </div>
+  );
+
   const destinationFields = (
     <div style={gridStyle}>
       <div style={fullWidth}>
@@ -186,31 +214,26 @@ export function ServiceQuoteApproveDialog({
           helper={destinationRequired ? "Informe o endereço ou a latitude e a longitude do destino." : undefined}
         />
       </div>
-      <Field id={FIELD_ID.destinationCity} label="Cidade" value={form.destinationCity ?? ""} onChange={(value) => update("destinationCity", value)} />
-      <Field id={FIELD_ID.destinationState} label="Estado" value={form.destinationState ?? ""} onChange={(value) => update("destinationState", value)} maxLength={2} />
-      <Field id={FIELD_ID.destinationZipCode} label="CEP" value={form.destinationZipCode ?? ""} onChange={(value) => update("destinationZipCode", value)} />
-      <div />
-      <Field
-        id={FIELD_ID.destinationLatitude}
-        label="Latitude"
-        value={form.destinationLatitude ?? ""}
-        onChange={(value) => update("destinationLatitude", value)}
-        error={fieldErrors.destinationLatitude}
-        inputMode="decimal"
-      />
-      <Field
-        id={FIELD_ID.destinationLongitude}
-        label="Longitude"
-        value={form.destinationLongitude ?? ""}
-        onChange={(value) => update("destinationLongitude", value)}
-        error={fieldErrors.destinationLongitude}
-        inputMode="decimal"
-      />
+      <div style={twoThirds}>
+        <Field id={FIELD_ID.destinationCity} label="Cidade" value={form.destinationCity ?? ""} onChange={(value) => update("destinationCity", value)} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.destinationState} label="Estado" value={form.destinationState ?? ""} onChange={(value) => update("destinationState", value)} maxLength={2} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.destinationZipCode} label="CEP" value={form.destinationZipCode ?? ""} onChange={(value) => update("destinationZipCode", value)} />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.destinationLatitude} label="Latitude" value={form.destinationLatitude ?? ""} onChange={(value) => update("destinationLatitude", value)} error={fieldErrors.destinationLatitude} inputMode="decimal" />
+      </div>
+      <div style={oneThird}>
+        <Field id={FIELD_ID.destinationLongitude} label="Longitude" value={form.destinationLongitude ?? ""} onChange={(value) => update("destinationLongitude", value)} error={fieldErrors.destinationLongitude} inputMode="decimal" />
+      </div>
     </div>
   );
 
   return (
-    <Modal title="Aprovar orçamento" open onClose={saving ? () => undefined : onClose}>
+    <Modal title="Aprovar orçamento" size="lg" open onClose={saving ? () => undefined : onClose}>
       <form onSubmit={handleSubmit} noValidate>
         <p style={summaryStyle}>
           {quote.number ?? "Orçamento sem número"} · Total {formatMoney(quote.frozenTotal, quote.frozenCurrency)}
@@ -229,64 +252,42 @@ export function ServiceQuoteApproveDialog({
             </div>
           ) : null}
 
-          <WorkOrderYardField yard={yard} id={YARD_FIELD_ID} error={yard.yardId ? null : fieldErrors.yardId} />
-
-          {loadingRule ? (
-            <p style={statusStyle} role="status">
-              Conferindo se este serviço exige endereço de destino…
-            </p>
-          ) : null}
-
           {rule === "unknown" ? (
             <Alert title="Não foi possível confirmar se este serviço exige destino" tone="warning">
               Se exigir, a aprovação vai pedir o endereço de destino antes de criar a ordem de serviço.
             </Alert>
           ) : null}
 
-          <h3 style={sectionTitleStyle}>Origem do atendimento</h3>
-          <div style={gridStyle}>
-            <div style={fullWidth}>
-              <Field id={FIELD_ID.serviceAddress} label="Endereço de origem" value={form.serviceAddress ?? ""} onChange={(value) => update("serviceAddress", value)} />
-            </div>
-            <Field id={FIELD_ID.serviceCity} label="Cidade" value={form.serviceCity ?? ""} onChange={(value) => update("serviceCity", value)} />
-            <Field id={FIELD_ID.serviceState} label="Estado" value={form.serviceState ?? ""} onChange={(value) => update("serviceState", value)} maxLength={2} />
-            <Field id={FIELD_ID.serviceZipCode} label="CEP" value={form.serviceZipCode ?? ""} onChange={(value) => update("serviceZipCode", value)} />
-            <div />
-            <Field
-              id={FIELD_ID.serviceLatitude}
-              label="Latitude"
-              value={form.serviceLatitude ?? ""}
-              onChange={(value) => update("serviceLatitude", value)}
-              error={fieldErrors.serviceLatitude}
-              inputMode="decimal"
-            />
-            <Field
-              id={FIELD_ID.serviceLongitude}
-              label="Longitude"
-              value={form.serviceLongitude ?? ""}
-              onChange={(value) => update("serviceLongitude", value)}
-              error={fieldErrors.serviceLongitude}
-              inputMode="decimal"
-            />
-          </div>
-
-          {rule === "optional" ? (
-            <Accordion title="Adicionar destino">{destinationFields}</Accordion>
-          ) : loadingRule ? null : (
-            <>
+          <div style={columnsStyle}>
+            <section style={columnStyle}>
+              <h3 style={sectionTitleStyle}>Atendimento</h3>
+              <WorkOrderYardField yard={yard} id={YARD_FIELD_ID} error={yard.yardId ? null : fieldErrors.yardId} />
+              <Input
+                id={FIELD_ID.activationMode}
+                label="Modo de acionamento (opcional)"
+                value={form.activationMode ?? ""}
+                maxLength={120}
+                helper="Texto livre, até 120 caracteres."
+                onChange={(event) => update("activationMode", event.target.value)}
+              />
+            </section>
+            <section style={columnStyle}>
+              <h3 style={sectionTitleStyle}>Origem do atendimento</h3>
+              {originFields}
+            </section>
+            <section style={columnStyle}>
               <h3 style={sectionTitleStyle}>Destino</h3>
-              {destinationFields}
-            </>
-          )}
-
-          <Input
-            id={FIELD_ID.activationMode}
-            label="Modo de acionamento (opcional)"
-            value={form.activationMode ?? ""}
-            maxLength={120}
-            helper="Texto livre, até 120 caracteres."
-            onChange={(event) => update("activationMode", event.target.value)}
-          />
+              {loadingRule ? (
+                <p style={statusStyle} role="status">
+                  Conferindo se este serviço exige endereço de destino…
+                </p>
+              ) : rule === "optional" ? (
+                <Accordion title="Adicionar destino">{destinationFields}</Accordion>
+              ) : (
+                destinationFields
+              )}
+            </section>
+          </div>
         </div>
 
         <footer style={footerStyle}>
