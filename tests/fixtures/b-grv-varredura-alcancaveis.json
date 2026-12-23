@@ -1,0 +1,73 @@
+{
+  "alcancaveis": [
+    "DELETE /api/v1/attachments/:attachmentId",
+    "GET /api/v1/attachments",
+    "GET /api/v1/attachments/:attachmentId/download",
+    "GET /api/v1/auth/identity-links",
+    "GET /api/v1/branches/:branchId/logo",
+    "GET /api/v1/branches/logo-by-yard/:yardId",
+    "GET /api/v1/dashboard/summary",
+    "GET /api/v1/faq",
+    "GET /api/v1/faq/:faqId",
+    "GET /api/v1/health",
+    "GET /api/v1/health/ready",
+    "GET /api/v1/health/worker",
+    "GET /api/v1/legacy-archive/records/:recordId",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file",
+    "GET /api/v1/legacy-archive/summary",
+    "GET /api/v1/me",
+    "GET /api/v1/me/tenants",
+    "GET /api/v1/mobile/bootstrap",
+    "GET /api/v1/navigation",
+    "GET /api/v1/navigation/menu",
+    "GET /api/v1/parties",
+    "GET /api/v1/parties/:partyId",
+    "GET /api/v1/parties/:partyId/personal-data",
+    "GET /api/v1/parties/external-lookups/me",
+    "GET /api/v1/parties/process-filters/preferences",
+    "GET /api/v1/platform",
+    "GET /api/v1/reference-documents",
+    "GET /api/v1/reference-documents/:documentId",
+    "POST /api/v1/attachments",
+    "POST /api/v1/auth/active-tenant",
+    "POST /api/v1/auth/identity-links",
+    "POST /api/v1/auth/invitations/accept",
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/mfa/challenge/confirm",
+    "POST /api/v1/auth/mfa/challenge/enroll",
+    "POST /api/v1/auth/mfa/confirm",
+    "POST /api/v1/auth/mfa/enroll",
+    "POST /api/v1/auth/mfa/verify",
+    "POST /api/v1/auth/password",
+    "POST /api/v1/auth/password-recovery/complete",
+    "POST /api/v1/auth/password-recovery/request",
+    "POST /api/v1/auth/refresh",
+    "POST /api/v1/mobile/location-consent/revoke",
+    "POST /api/v1/webhooks/billing/:provider"
+  ],
+  "quarentena": [
+    {
+      "rota": "GET /api/v1/impound-processes/auction-funnel",
+      "chave": "total",
+      "motivo": "Contagem de processos por etapa do leilão, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/auction-funnel",
+      "chave": "eligible_without_lot.total",
+      "motivo": "Contagem de processos por etapa do leilão, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId",
+      "chave": "data.operationalProfile.declaredVehicleValue",
+      "motivo": "Valor declarado do veículo sai no perfil operacional sem charging:read. Pendente de decisão e de conserto em PR próprio; não é aceite."
+    },
+    {
+      "rota": "PATCH /api/v1/impound-processes/:processId/operational-profile",
+      "chave": "data.declaredVehicleValue",
+      "motivo": "Valor declarado do veículo sai no perfil operacional sem charging:read. Pendente de decisão e de conserto em PR próprio; não é aceite."
+    }
+  ],
+  "foraDoEscopo": []
+}
