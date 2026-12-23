@@ -531,6 +531,8 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
   readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
+  /** Só quando a entrada foi corrigida depois da saída: o recibo mostra a data nova com as diárias da antiga. */
+  readonly entryNotice?: string;
   readonly call: { readonly origin: string; readonly removalDocumentNumber: string | null };
   readonly vehicle: {
     readonly type: string | null;
@@ -551,6 +553,7 @@ export type ManualSettlementReceipt = ManualSettlementReceiptV1 | ManualSettleme
 export type SettlementReceiptSources = {
   readonly process: {
     readonly enteredAt: Date | null;
+    readonly entryNotice?: string;
     readonly originAuthority: string;
     readonly removalDocumentNumber: string | null;
     readonly vehicleTypeName: string | null;

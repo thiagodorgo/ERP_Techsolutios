@@ -948,6 +948,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ownerState: apply(current.ownerState, input.ownerState),
       ownerIbge: apply(current.ownerIbge, input.ownerIbge),
       enteredAt: input.enteredAt ?? current.enteredAt,
+      ...(input.billingEntryLock === undefined ? {} : {
+        billingEntryLockedAt: input.billingEntryLock?.lockedAt,
+        billingEnteredAt: input.billingEntryLock?.enteredAt ?? undefined,
+      }),
       originAgentName: apply(current.originAgentName, input.originAgentName),
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),

@@ -49,6 +49,12 @@ export function ProcessIdentityCard({
           {!process.enteredAt && process.declaredEnteredAt ? (
             <Info label="Entrada informada" value={`${formatDateTime(process.declaredEnteredAt)} — confirma na recepção`} />
           ) : null}
+          {process.entryRecordOnly ? (
+            <Info
+              label="Entrada usada na cobrança"
+              value={`${process.billingEnteredAt ? formatDateTime(process.billingEnteredAt) : "Sem data"} — a correção não mudou a cobrança`}
+            />
+          ) : null}
           {process.frozenAt ? <Info label="Congelamento" value={formatDateTime(process.frozenAt)} /> : null}
           {process.vehicleUnidentified && process.unidentifiedReason ? <Info label="Justificativa (não identificado)" value={process.unidentifiedReason} /> : null}
           {process.removalCalledTime ? <Info label="Hora do chamado" value={process.removalCalledTime} /> : null}

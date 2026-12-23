@@ -244,6 +244,7 @@ function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
       signatoryName: letterhead.legalName, // 32 — a mesma filial, sem segunda resolução
     },
     entry: { date: receipt.entry.date, time: receipt.entry.time, timezone: receipt.entry.timezone }, // 9, 10
+    ...(receipt.entryNotice ? { entryNotice: receipt.entryNotice } : {}),
     call: { origin: receipt.call.origin, removalDocumentNumber: receipt.call.removalDocumentNumber }, // 11, 12
     vehicle: {
       type: receipt.vehicle.type, // 13

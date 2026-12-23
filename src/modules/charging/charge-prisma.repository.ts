@@ -4,6 +4,7 @@ import { acquireNamedLockExclusive } from "../../database/financial-period-lock.
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -30,6 +31,7 @@ import {
   SETTLEMENT_DAILY_REVERSAL_TEXT,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
+  withReceiptEntryNotice,
   type ChargeRepository,
   type CheckpointRunInput,
   type ClaimRunInput,
@@ -805,7 +807,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_quantity_cap: unknown;
       }>
     >`
-      SELECT ip.entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
@@ -1458,11 +1460,11 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
       return work({
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
-        settlements: new PrismaManualSettlementStore(tx),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
-        loadReceiptSources: (tenant, processId, catalogIds) => loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds),
+        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), (tenant, processId, catalogIds) =>
+          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds)),
         retainReceiptLogo: (tenant, attachmentId) =>
           new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
       });
@@ -1502,6 +1504,8 @@ export async function loadSettlementReceiptSourcesInTx(
     where: { tenant_id: tenantId, id: processId },
     select: {
       entered_at: true,
+      billing_entry_locked_at: true,
+      billing_entered_at: true,
       origin_authority: true,
       removal_document_number: true,
       vehicle_category: true,
@@ -1535,6 +1539,11 @@ export async function loadSettlementReceiptSourcesInTx(
   return {
     process: {
       enteredAt: process.entered_at,
+      entryNotice: entryCorrectedNotice({
+        enteredAt: process.entered_at ?? undefined,
+        billingEntryLockedAt: process.billing_entry_locked_at ?? undefined,
+        billingEnteredAt: process.billing_entered_at ?? undefined,
+      }),
       originAuthority: process.origin_authority,
       removalDocumentNumber: process.removal_document_number,
       vehicleTypeName: process.vehicle_type?.name ?? null,

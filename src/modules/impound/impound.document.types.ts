@@ -70,6 +70,7 @@ export type JudicialReleaseDocumentSubject = {
   readonly vehicleBrand?: string;
   readonly vehicleModel?: string;
   readonly enteredAt?: Date;
+  readonly entryNotice?: string;
   readonly exitAt: Date;
   readonly courtCaseNumber: string;
   readonly courtName: string;

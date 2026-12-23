@@ -5306,6 +5306,10 @@ model ImpoundProcess {
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). Não alimenta o motor de diárias nem o de
   // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
   declared_entered_at                DateTime?                     @db.Timestamptz(6)
+  // B-CORRECAO-DEPOIS-DA-SAIDA — entrada que vale para a cobrança, presa na 1ª correção depois do encerramento.
+  // Vazias em todo processo comum. Regra de leitura em src/modules/impound/impound-billing-entry.ts.
+  billing_entry_locked_at            DateTime?                     @db.Timestamptz(6)
+  billing_entered_at                 DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
   voided_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String

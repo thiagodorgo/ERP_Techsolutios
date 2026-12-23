@@ -235,6 +235,9 @@ export type ImpoundProcess = {
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
   // notificações (esses leem enteredAt): vira enteredAt na recepção (IN_REMOVAL → RECEPTION).
   readonly declaredEnteredAt?: Date;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — presa: a cobrança usa billingEnteredAt (que pode ser vazia), e não enteredAt.
+  readonly billingEntryLockedAt?: Date;
+  readonly billingEnteredAt?: Date;
   readonly frozenAt?: Date;
   readonly voidedAt?: Date;
   readonly originAuthority: string;
@@ -552,6 +555,8 @@ export type UpdateImpoundProcessInput = {
   // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
   readonly financialInstitutionId?: string | null;
   readonly financialInstitutionName?: string | null;
+  // Prende a data da cobrança; `null` solta; ausente não mexe. Só a correção da entrada usa.
+  readonly billingEntryLock?: { readonly lockedAt: Date; readonly enteredAt: Date | null } | null;
   readonly updatedBy?: string;
   // Correção e evento ADJUSTMENT são persistidos na mesma operação/tx.
   readonly event: CustodyEventDraft;
