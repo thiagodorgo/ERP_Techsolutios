@@ -473,6 +473,39 @@ test("bounce cleared→bounced (received): posta CONTRA-lançamento 'out', saldo
 });
 
 // REGRESSÃO do achado ALTA do ataque: bounce-após-clear NÃO pode ser travado por lançamento CONCILIADO.
+// B-GRV-FIN-DEADLOCK F2 (decisão do dono, 22/12) — conta desativada deixa DESFAZER, só com o motivo escrito.
+test("conta desativada: devolver, estornar e excluir recusam sem motivo e concluem com ele, uma vez só", async () => {
+  const { cheques, accounts, entries } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const cheque = await cheques.create(ctx, chequeBody(account.id, { amount: 100 }));
+  await cheques.deposit(ctx, cheque.id);
+  await cheques.clear(ctx, cheque.id);
+  const avulso = async () => (await entries.create(ctx, { account_id: account.id, direction: "in", amount: 10, payment_method: "pix" })).id;
+  const [estornar, excluir] = [await avulso(), await avulso()];
+  await accounts.delete(ctx, account.id);
+  const saldo = async () => (await entries.balance(ctx, account.id)).balance;
+  const antes = await saldo();
+  const motivo = { reason: "lançado na conta errada" };
+
+  for (const corpo of [{}, { reason: "  " }]) {
+    expectRefused(await capture(() => cheques.bounce(ctx, cheque.id, corpo)), 422, "undo_reason_required", "devolver sem motivo");
+    expectRefused(await capture(() => entries.reverse(ctx, estornar, corpo)), 422, "undo_reason_required", "estornar sem motivo");
+    expectRefused(await capture(() => entries.delete(ctx, excluir, corpo)), 422, "undo_reason_required", "excluir sem motivo");
+  }
+  assert.equal(await saldo(), antes, "recusa não mexe no saldo");
+
+  assert.equal((await cheques.bounce(ctx, cheque.id, motivo)).status, "bounced");
+  const contra = await entries.reverse(ctx, estornar, motivo);
+  assert.match(contra.description ?? "", /Motivo: lançado na conta errada$/);
+  assert.equal("undo" in contra, false, "o motivo não vira campo do lançamento");
+  assert.match((await entries.delete(ctx, excluir, motivo)).description ?? "", /Motivo: lançado na conta errada$/);
+  assert.equal(await saldo(), antes - 120);
+  expectRefused(await capture(() => cheques.bounce(ctx, cheque.id, motivo)), 422, "invalid_transition", "devolver de novo");
+  expectRefused(await capture(() => entries.reverse(ctx, estornar, motivo)), 409, "already_reversed", "estornar de novo");
+  assert.equal(await saldo(), antes - 120);
+});
+
 test("bounce cleared→bounced FUNCIONA mesmo com o lançamento de compensação CONCILIADO (não usa reverse)", async () => {
   const { cheques, accounts, entries } = setup();
   const ctx = actor();

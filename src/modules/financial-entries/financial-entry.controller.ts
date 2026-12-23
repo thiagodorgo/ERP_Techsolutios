@@ -7,6 +7,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialAccountBalanceDto, toFinancialEntryDto, toFinancialEntryListDto, toFinancialStatementDto } from "./financial-entry.dto.js";
 import { FinancialEntryError, type FinancialEntry } from "./financial-entry.types.js";
 import type { FinancialEntryService } from "./financial-entry.service.js";
+import { parseOptionalUndoReason } from "./financial-entry.validators.js";
 
 export type FinancialEntryServiceResolver = () => Promise<FinancialEntryService>;
 
@@ -43,16 +44,18 @@ export class FinancialEntryController {
   async delete(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     // DELETE = exclusão LÓGICA: 200 com o registro já com deleted_at carimbado (active=false).
-    const item = await service.delete(actor, readRouteParam(request.params.financialEntryId));
-    await this.audit(request, "financial_entry.deleted", item);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const item = await service.delete(actor, readRouteParam(request.params.financialEntryId), body);
+    await this.audit(request, "financial_entry.deleted", item, parseOptionalUndoReason(body.reason));
     return { data: toFinancialEntryDto(item) };
   }
 
   async reverse(request: Request) {
     const [service, context] = await this.resolveServiceWithActor(request);
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    const item = await service.reverse(actor, readRouteParam(request.params.financialEntryId));
-    await this.audit(request, "financial_entry.reversed", item);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const item = await service.reverse(actor, readRouteParam(request.params.financialEntryId), body);
+    await this.audit(request, "financial_entry.reversed", item, parseOptionalUndoReason(body.reason));
     return { status: 201, data: toFinancialEntryDto(item) };
   }
 
@@ -113,15 +116,15 @@ export class FinancialEntryController {
   }
 
   // §2.8 — metadados SEM tenant_id nem valores sensíveis (nada de amount/description). Só a "forma" do
-  // lançamento: {direction, payment_method}.
-  private async audit(request: Request, action: string, item: FinancialEntry): Promise<void> {
+  // lançamento: {direction, payment_method} e, ao desfazer com motivo escrito, a justificativa (molde de `cheque.title_unlinked`).
+  private async audit(request: Request, action: string, item: FinancialEntry, justification?: string): Promise<void> {
     await recordRequestAuditBestEffort(request, {
       action,
       resourceType: "financial_entry",
       resourceId: item.id,
       outcome: "success",
-      severity: "info",
-      metadata: { direction: item.direction, payment_method: item.paymentMethod },
+      severity: justification === undefined ? "info" : "warning",
+      metadata: { direction: item.direction, payment_method: item.paymentMethod, ...(justification === undefined ? {} : { justification }) },
     });
   }
 

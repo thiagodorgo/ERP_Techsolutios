@@ -118,6 +118,16 @@ export function accountInactiveError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_inactive", "The referenced financial account is inactive.");
 }
 
+// B-GRV-FIN-DEADLOCK F2 (decisão do dono, 22/12) — conta desativada aceita DESFAZER, só com o motivo escrito.
+export function undoReasonRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "undo_reason_required",
+    "Undoing an entry of an inactive financial account requires a written reason.",
+  );
+}
+
 export function currencyMismatchError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "currency_mismatch", "currency must match the account currency.");
 }
@@ -247,8 +257,9 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     }
 
     const now = new Date();
+    const { undo: _undo, ...fields } = input;
     const entry: FinancialEntry = {
-      ...input,
+      ...fields,
       id: randomUUID(),
       titleId: input.titleId,
       category: input.category,

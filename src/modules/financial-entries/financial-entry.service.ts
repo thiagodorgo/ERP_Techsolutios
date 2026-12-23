@@ -41,6 +41,7 @@ import {
 import {
   InMemoryFinancialEntryRepository,
   accountInactiveError,
+  undoReasonRequiredError,
   accountNotFoundError,
   alreadyReversedError,
   chequeEntryImmutableError,
@@ -102,6 +103,7 @@ import {
   parseOptionalCategory,
   parseOptionalClientActionId,
   parseOptionalDescription,
+  parseOptionalUndoReason,
   parseOptionalDivergenceType,
   parseOptionalFilterBoolean,
   parseOptionalFilterDate,
@@ -466,7 +468,8 @@ export class FinancialEntryService {
     return updated;
   }
 
-  async delete(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
+  async delete(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
+    const undoReason = parseOptionalUndoReason(body.reason);
     const current = await this.getWritable(actor, financialEntryId);
     this.assertMutable(current);
     // B-O6R-02 ciclo 3 · C2 (P5) — os guards de VÍNCULO DE AGREGADO deixaram de ser uma sequência de
@@ -484,6 +487,7 @@ export class FinancialEntryService {
     // re-check, e a corrida fabricava saldo — medido 19/20 em memória, §0.1 do plano).
     await this.assertUndoAllowed("delete", DELETE_UNDO_ORDER, actor, current, this.poolUndoReaders());
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
+    await this.assertUndoableAccount(actor.tenantId, current.accountId, undoReason);
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
@@ -503,6 +507,15 @@ export class FinancialEntryService {
       // vencedor e recebe os MESMOS erros do controle sequencial (422 reversal_pair_immutable / 404).
       await this.assertUndoAllowed("delete", DELETE_UNDO_ORDER, actor, locked, this.unitUndoReaders(ctx));
 
+      // F2 — o motivo fica na própria linha excluída, na mesma transação (a auditoria grava depois, fora dela).
+      if (undoReason !== undefined) {
+        await ctx.entries.update({
+          tenantId: actor.tenantId,
+          financialEntryId: locked.id,
+          description: [locked.description, `Excluído. Motivo: ${undoReason}`].filter(Boolean).join(" | "),
+          updatedBy: actor.userId,
+        });
+      }
       const removed = await ctx.entries.softDelete(actor.tenantId, locked.id, actor.userId);
       if (!removed) {
         throw entryNotFoundError();
@@ -520,7 +533,8 @@ export class FinancialEntryService {
   // original é lido com FOR UPDATE — o 2º estorno bloqueia nesse row lock e o re-check de reversão
   // ativa (na mesma tx) o mata; o índice parcial financial_entries_reversal_of_active_key é backstop.
   // O contra-lançamento nasce SEM title_id (não duplica contagem da liquidação).
-  async reverse(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
+  async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
+    const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
@@ -548,6 +562,7 @@ export class FinancialEntryService {
     const occurredAt = new Date();
     const competencia = deriveCompetencia(occurredAt);
     await this.assertPeriodOpen(actor.tenantId, competencia);
+    await this.assertUndoableAccount(actor.tenantId, original.accountId, undoReason);
 
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
@@ -581,10 +596,11 @@ export class FinancialEntryService {
         financialCategoryId: locked.financialCategoryId,
         occurredAt,
         competencia,
-        description: `Estorno de ${locked.id}`,
+        description: undoReason === undefined ? `Estorno de ${locked.id}` : `Estorno de ${locked.id}. Motivo: ${undoReason}`,
         reversalOf: locked.id,
         createdBy: actor.userId,
         updatedBy: actor.userId,
+        undo: { reason: undoReason },
       });
 
       // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
@@ -1019,6 +1035,14 @@ export class FinancialEntryService {
       throw accountInactiveError();
     }
     return account;
+  }
+
+  // F2 (decisão do dono, 22/12) — DESFAZER em conta desativada: só com o motivo escrito. Checagem antecipada; no estorno a
+  // conta é relida sob trava no INSERT. Dinheiro novo segue em `resolveActiveAccount`.
+  private async assertUndoableAccount(tenantId: string, accountId: string, reason: string | undefined): Promise<void> {
+    if (reason !== undefined) return;
+    const account = await this.accountReader.findAccount(tenantId, accountId);
+    if (account && !account.isActive) throw undoReasonRequiredError();
   }
 
   // Localiza um lançamento ESCREVÍVEL (existe, do tenant, não deletado). Fonte do 404 e da competência

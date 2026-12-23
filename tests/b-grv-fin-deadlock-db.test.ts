@@ -95,7 +95,7 @@ if (!adminUrl) {
       // Recibo e cadeia de custódia são append-only por gatilho: só a limpeza do arnês passa por cima.
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
-        "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_entries", "financial_titles", "process_charges",
+        "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_period_closes", "financial_entries", "financial_titles", "process_charges",
         "impound_outbox_events", "custody_events", "impound_processes", "yards", "branches", "jurisdiction_profiles", "financial_accounts",
         "user_access_scopes", "audit_logs", "cloud_usage_events", "users",
       ]) {
@@ -532,30 +532,38 @@ if (!adminUrl) {
     }
   });
 
-  test("T-05 conta inativada na corrida recusa compensar e devolver", async (t) => {
+  test("T-05 conta desativada na corrida: compensar recusa; devolver e estornar só com o motivo", async (t) => {
     const o = await semear();
-    for (const [nome, antes, rota] of [["compensar", "deposited", "clear"], ["devolver", "cleared", "bounce"]] as const) {
+    const motivo = { reason: "sem fundos" };
+    for (const [nome, antes, rota, corpo, recusa] of [
+      ["compensar", "deposited", "clear", motivo, "account_inactive"],
+      ["devolver sem motivo", "cleared", "bounce", {}, "undo_reason_required"],
+      ["devolver com motivo", "cleared", "bounce", motivo, null],
+      ["estornar sem motivo", null, "reverse", {}, "undo_reason_required"],
+      ["estornar com motivo", null, "reverse", motivo, null],
+    ] as const) {
       await t.test(nome, async () => {
         const accountId = await o.conta();
         const titleId = await o.titulo(100);
-        const chequeId = antes === "deposited" ? await o.chequeDepositado(accountId, titleId) : await o.chequeCompensado(accountId, titleId);
+        const chequeId = antes === null ? null : antes === "deposited" ? await o.chequeDepositado(accountId, titleId) : await o.chequeCompensado(accountId, titleId);
+        const alvo = chequeId === null ? `/financial-entries/${await o.baixaFeita(titleId, accountId, 100)}` : `/cheques/${chequeId}`;
         const previo = { n: await lancamentos(accountId), dinheiro: await dinheiro(titleId, accountId) };
         await comPortao(o.tenantId, { quando: "BEFORE UPDATE", tabela: "financial_accounts" }, async (key, soltar) => {
           const inativar = captureSettled(o.chamar("DELETE", `/financial-accounts/${accountId}`));
           await waitForOwnAdvisoryWaiters(admin, { applicationName, lockKey: key, minWaiters: 1, label: "inativação no portão do UPDATE" });
           const pid = await pidNoPortao(key);
-          const porta = captureSettled(o.chamar("POST", `/cheques/${chequeId}/${rota}`, { reason: "sem fundos" }));
+          const porta = captureSettled(o.chamar("POST", `${alvo}/${rota}`, corpo));
           await waitForOwnBlockedOrSettled(admin, { applicationName, blockedBy: pid, loser: porta, label: `${nome} atrás da inativação` });
           await soltar();
           const [i, p] = await Promise.all([inativar, porta]);
           assert.equal(i.status === "fulfilled" && i.value.status, 200);
           assert.ok(p.status === "fulfilled");
           assert.deepEqual(
-            { status: p.value.status, reason: p.value.reason, cheque: (await cheque(chequeId)).status, novos: (await lancamentos(accountId)) - previo.n },
-            { status: 422, reason: "account_inactive", cheque: antes, novos: 0 },
+            { ok: p.value.status < 300, reason: p.value.reason, cheque: chequeId && (await cheque(chequeId)).status, novos: (await lancamentos(accountId)) - previo.n },
+            recusa ? { ok: false, reason: recusa, cheque: antes, novos: 0 } : { ok: true, reason: null, cheque: antes && "bounced", novos: 1 },
           );
         });
-        assert.deepEqual(await dinheiro(titleId, accountId), previo.dinheiro);
+        assert.deepEqual(await dinheiro(titleId, accountId), recusa ? previo.dinheiro : { pago: 0, liquido: 0 });
       });
     }
   });
@@ -583,16 +591,108 @@ if (!adminUrl) {
     assert.deepEqual(await dinheiro(titleId, accountId), { pago: 0, liquido: 0 });
   });
 
-  test("T-08 estorno em conta inativa continua como hoje", async () => {
+  // F2 — decisão do dono (22/12): conta desativada deixa DESFAZER, só com o motivo escrito; dinheiro novo segue proibido.
+  test("T-08 conta desativada: desfazer só com motivo, uma vez; dinheiro novo não entra", async (t) => {
+    const MOTIVO = "baixa lançada na conta errada";
+    const SEM = { status: 422, reason: "undo_reason_required" };
+    const so = (r: Resposta) => ({ status: r.status, reason: r.reason });
     const o = await semear();
-    const accountId = await o.conta();
-    const titleId = await o.titulo(100);
-    const entryId = await o.baixaFeita(titleId, accountId, 100);
-    assert.equal((await o.chamar("DELETE", `/financial-accounts/${accountId}`)).status, 200);
-    const r = await o.chamar("POST", `/financial-entries/${entryId}/reverse`, {});
-    assert.equal(r.status, 201, JSON.stringify(r));
-    assert.equal(await lancamentos(accountId), 2, "a baixa e UM contra-lançamento");
-    assert.deepEqual(await dinheiro(titleId, accountId), { pago: 0, liquido: 0 });
+    const desativar = async (id: string) => assert.equal((await o.chamar("DELETE", `/financial-accounts/${id}`)).status, 200);
+    const saldo = async (id: string) => (await o.chamar("GET", `/financial-accounts/${id}/balance`)).data.balance;
+
+    await t.test("T-08a baixa errada de R$ 100: sem motivo recusa; com motivo o saldo e o título voltam; a 2ª vez não devolve de novo", async () => {
+      const accountId = await o.conta();
+      const titleId = await o.titulo(100);
+      const entryId = await o.baixaFeita(titleId, accountId, 100);
+      await desativar(accountId);
+      assert.equal(await saldo(accountId), 1100);
+      for (const corpo of [undefined, {}, { reason: "   " }]) {
+        assert.deepEqual(so(await o.chamar("POST", `/financial-entries/${entryId}/reverse`, corpo)), SEM);
+      }
+      assert.deepEqual(so(await o.chamar("POST", `/financial-entries/${entryId}/reverse`, { reason: "x".repeat(501) })), { status: 400, reason: "invalid_reason" });
+      assert.deepEqual({ n: await lancamentos(accountId), ...(await dinheiro(titleId, accountId)) }, { n: 1, pago: 100, liquido: 100 });
+
+      const feito = await o.chamar("POST", `/financial-entries/${entryId}/reverse`, { reason: MOTIVO });
+      assert.equal(feito.status, 201, JSON.stringify(feito));
+      const contra = await um<{ description: string; amount: number }>("SELECT description, amount::float AS amount FROM financial_entries WHERE reversal_of = $1::uuid", entryId);
+      assert.deepEqual(contra, { description: `Estorno de ${entryId}. Motivo: ${MOTIVO}`, amount: 100 });
+      const trilha = await um<{ metadata: any }>("SELECT metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'financial_entry.reversed' AND entity_id = $2", o.tenantId, feito.data.id);
+      assert.deepEqual({ severity: trilha.metadata.severity, justification: trilha.metadata.justification }, { severity: "warning", justification: MOTIVO });
+
+      for (const corpo of [{}, { reason: MOTIVO }]) {
+        assert.deepEqual(so(await o.chamar("POST", `/financial-entries/${entryId}/reverse`, corpo)), { status: 409, reason: "already_reversed" });
+      }
+      assert.equal(await lancamentos(accountId), 2, "a baixa e UM contra-lançamento");
+      assert.deepEqual({ saldo: await saldo(accountId), ...(await dinheiro(titleId, accountId)) }, { saldo: 1000, pago: 0, liquido: 0 });
+    });
+
+    await t.test("T-08b excluir avulso: sem motivo recusa; com motivo sai do saldo e o motivo fica na linha", async () => {
+      const accountId = await o.conta();
+      const entryId = await o.avulsoFeito(accountId);
+      await desativar(accountId);
+      assert.deepEqual(so(await o.chamar("DELETE", `/financial-entries/${entryId}`)), SEM);
+      assert.equal(await saldo(accountId), 1005);
+      assert.equal((await o.chamar("DELETE", `/financial-entries/${entryId}`, { reason: MOTIVO })).status, 200);
+      assert.equal(await saldo(accountId), 1000);
+      const linha = await um<{ description: string; excluido: boolean }>("SELECT description, deleted_at IS NOT NULL AS excluido FROM financial_entries WHERE id = $1::uuid", entryId);
+      assert.deepEqual(linha, { description: `Excluído. Motivo: ${MOTIVO}`, excluido: true });
+      assert.equal((await o.chamar("DELETE", `/financial-entries/${entryId}`, { reason: MOTIVO })).status, 404, "excluir de novo não acha a linha");
+    });
+
+    await t.test("T-08c devolver cheque compensado: sem motivo recusa; com motivo devolve uma vez", async () => {
+      const accountId = await o.conta();
+      const titleId = await o.titulo(100);
+      const chequeId = await o.chequeCompensado(accountId, titleId);
+      await desativar(accountId);
+      assert.deepEqual(so(await o.chamar("POST", `/cheques/${chequeId}/bounce`, {})), SEM);
+      assert.equal((await cheque(chequeId)).status, "cleared");
+      assert.equal((await o.chamar("POST", `/cheques/${chequeId}/bounce`, { reason: MOTIVO })).status, 200);
+      const gravado = await um<{ status: string; bounce_reason: string }>("SELECT status, bounce_reason FROM cheques WHERE id = $1::uuid", chequeId);
+      assert.deepEqual(gravado, { status: "bounced", bounce_reason: MOTIVO });
+      assert.equal((await o.chamar("POST", `/cheques/${chequeId}/bounce`, { reason: MOTIVO })).reason, "invalid_transition");
+      assert.deepEqual({ saldo: await saldo(accountId), ...(await dinheiro(titleId, accountId)) }, { saldo: 1000, pago: 0, liquido: 0 });
+    });
+
+    await t.test("T-08d dinheiro novo segue recusado, mesmo com motivo no corpo", async () => {
+      const accountId = await o.conta();
+      const titleId = await o.titulo(100);
+      const chequeId = await o.chequeDepositado(accountId, await o.titulo(100));
+      await desativar(accountId);
+      const novo = { account_id: accountId, amount: 10, payment_method: "pix", reason: MOTIVO };
+      const recusa = { status: 422, reason: "account_inactive" };
+      assert.deepEqual(so(await o.chamar("POST", "/financial-entries", { ...novo, direction: "in" })), recusa);
+      assert.deepEqual(so(await o.chamar("POST", `/financial-titles/${titleId}/pay`, novo)), recusa);
+      assert.deepEqual(so(await o.chamar("POST", `/cheques/${chequeId}/clear`, { reason: MOTIVO })), recusa);
+      assert.equal(await lancamentos(accountId), 0);
+    });
+
+    await t.test("T-08e outra organização não desfaz, com ou sem motivo", async () => {
+      const outra = await semear();
+      const accountId = await o.conta();
+      const titleId = await o.titulo(100);
+      const entryId = await o.baixaFeita(titleId, accountId, 100);
+      await desativar(accountId);
+      for (const corpo of [{}, { reason: MOTIVO }]) {
+        assert.equal((await outra.chamar("POST", `/financial-entries/${entryId}/reverse`, corpo)).status, 404);
+        assert.equal((await outra.chamar("DELETE", `/financial-entries/${entryId}`, corpo)).status, 404);
+      }
+      assert.deepEqual(await dinheiro(titleId, accountId), { pago: 100, liquido: 100 });
+    });
+
+    await t.test("T-08f mês fechado segue recusando, com e sem motivo; conta ativa segue sem exigir motivo", async () => {
+      const fechado = await semear();
+      const accountId = await fechado.conta();
+      const entryId = await fechado.avulsoFeito(accountId);
+      const naAtiva = await o.avulsoFeito(await o.conta());
+      assert.equal((await o.chamar("POST", `/financial-entries/${naAtiva}/reverse`)).status, 201);
+      await admin.financialPeriodClose.create({ data: { tenant_id: fechado.tenantId, period: deriveCompetencia(new Date()), status: "closed" } });
+      assert.equal((await fechado.chamar("DELETE", `/financial-accounts/${accountId}`)).status, 200);
+      for (const corpo of [{}, { reason: MOTIVO }]) {
+        assert.deepEqual(so(await fechado.chamar("POST", `/financial-entries/${entryId}/reverse`, corpo)), { status: 422, reason: "period_closed" });
+        assert.deepEqual(so(await fechado.chamar("DELETE", `/financial-entries/${entryId}`, corpo)), { status: 422, reason: "period_closed" });
+      }
+      assert.equal(await lancamentos(accountId), 1);
+    });
   });
 
   test("T-09 conflito nas 2 primeiras tentativas: cada porta conclui uma vez só", async (t) => {
