@@ -28,7 +28,7 @@ const migrationSql = (): string =>
 test("atos antigos iguais e documento preso (texto): transação única, só soma, sem dado e sem concessão", () => {
   const body = migrationSql().split("\n").filter((line) => line.trim() && !line.startsWith("--")).join("\n");
   assert.match(body, /^BEGIN;\n[\s\S]*\nCOMMIT;$/);
-  assert.doesNotMatch(body, /\b(DELETE\s+FROM|UPDATE\s+"?\w+"?\s+SET|INSERT|DROP|TRUNCATE|GRANT|NOT NULL,)\b/i);
+  assert.doesNotMatch(body, /\b(DELETE\s+FROM|UPDATE\s+"?\w+"?\s+SET|INSERT|DROP|TRUNCATE|grant|NOT NULL,)\b/i);
 });
 
 if (!connectionString) {
