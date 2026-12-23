@@ -179,6 +179,16 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const service = await createDefaultBranchService();
         return service.get(actor, entityId);
       }),
+    // Quem escreve no logotipo é quem escreve na filial. Fora do alcance, o mesmo 404 da filial que não existe.
+    assertWritable: async (actor, entityId) => {
+      const { createDefaultBranchService } = await import("../branches/branch.service.js");
+      const service = await createDefaultBranchService();
+      const writable = await resolveVia(async () => {
+        await service.assertLogoWritable(actor, entityId); // FILIAL:porta-generica
+        return { id: entityId };
+      });
+      if (!writable) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+    },
   });
 
   // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
