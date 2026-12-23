@@ -62,6 +62,10 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveYardId(sourceKey: string): Promise<string | null> {
     return this.resolveMap("patios", sourceKey, "Yard");
   }
+  yardActives = new Map<string, boolean>();
+  resolveYardActive(yardId: string): Promise<boolean> {
+    return Promise.resolve(this.yardActives.get(yardId) ?? false);
+  }
   resolveBranchId(code: string): Promise<string | null> {
     return Promise.resolve(code === "8" ? branchId : null);
   }
@@ -159,6 +163,16 @@ class MemoryTarget implements M09ProjectionTarget {
 function baseInput(target: MemoryTarget) {
   target.seedMap("auto_socorro", "26", "Supplier", "supplier-26");
   target.seedMap("patios", "4", "Yard", "yard-4");
+  target.yardActives.set("yard-4", true);
+  // B-ORGAO-NASCE-COM-PATIO: setor e delegacia não têm pátio no sistema antigo. Para o caminho feliz
+  // (pipeline completa até o chamado), eles JÁ existem no mapa — pátio atribuído por pessoa numa carga
+  // anterior — e o reimport NÃO apaga o pátio posto por pessoa (defaultYardId segue nulo).
+  target.units.set("unit-setores-6", { id: "unit-setores-6", name: "Setor Sintetico" });
+  target.seedMap("setores", "6", "AuthorityUnit", "unit-setores-6");
+  target.unitYards.set("unit-setores-6", { id: "yard-4", active: true });
+  target.units.set("unit-delegacias-7", { id: "unit-delegacias-7", name: "Delegacia Sintetica" });
+  target.seedMap("delegacias", "7", "AuthorityUnit", "unit-delegacias-7");
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: true });
   target.seedMap("cidades", "1", "GeographicCode", "city-1");
   target.seedMap("usuarios", "41", "User", "user-41");
   target.seedMap("veiculos", "1", "WorkOrder", "wo-veiculo-1");
@@ -249,6 +263,9 @@ test("E4 órfã: autoridade sem unidade resolvida fica em espera; chamado sem au
   const target = new MemoryTarget();
   const input = baseInput(target);
   input.authorityUnitRows = undefined;
+  // O caminho feliz pré-existe setor/delegacia no mapa; aqui a autoridade NÃO tem unidade resolvida.
+  target.maps.delete("setores|6|AuthorityUnit");
+  target.maps.delete("delegacias|7|AuthorityUnit");
   const result = await applyLegacyM09Foundation(input);
   assert.equal(result.credentials, 0);
   assert.equal(result.removalCalls, 0);
@@ -400,4 +417,68 @@ test("E11 filial do de-para fora da organização cria espera específica e não
     [...target.issues.values()].map((issue) => ({ issueCode: issue.issueCode, reason: issue.reason })),
     [{ issueCode: "ORPHAN_PARENT", reason: "Filial do de-para não pertence à organização: 9." }],
   );
+});
+
+// B-ORGAO-NASCE-COM-PATIO — sem pátio (setor/delegacia), não resolvido ou inativo: a unidade vai à
+// conferência e NÃO nasce; credencial de unidade sem pátio ativo também fica em espera.
+test("E12 unidade sem pátio no sistema antigo (ou pátio inativo) não nasce; credencial sem unidade nascida idem", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  // setor e delegacia SÃO naturais da carga (não pré-existentes): sem pátio no legado → hold.
+  target.unitYards.delete("unit-setores-6");
+  target.unitYards.delete("unit-delegacias-7");
+  target.maps.delete("setores|6|AuthorityUnit");
+  target.maps.delete("delegacias|7|AuthorityUnit");
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+
+  const result = await applyLegacyM09Foundation(input);
+
+  assert.equal(result.units, 0, "nenhuma unidade nasce sem pátio ativo");
+  const issues = [...target.issues.values()].filter((issue) => issue.sourceTable === "setores" || issue.sourceTable === "delegacias" || issue.sourceTable === "uop");
+  assert.ok(issues.some((issue) => issue.sourceTable === "setores" && issue.reason === "Unidade sem pátio no sistema antigo."));
+  assert.ok(issues.some((issue) => issue.sourceTable === "delegacias" && issue.reason === "Unidade pai não resolvida por id."));
+  assert.ok(issues.some((issue) => issue.sourceTable === "uop" && issue.reason === "Unidade pai não resolvida por id."));
+});
+
+test("E13 pátio resolvido mas INATIVO manda a UOP à conferência; pátio ativo deixa a UOP nascer", async () => {
+  // Setor/delegacia pré-existentes (pátio atribuído por pessoa) resolvem a cadeia; só a yard da UOP varia.
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.yardActives.set("yard-4", false); // inativo
+  input.autoridadeRows = [];
+  input.atendimentoRows = [];
+
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.units, 2, "setor e delegacia seguem no mapa; só a UOP não nasce");
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "uop" && issue.reason === "Pátio padrão inativo."));
+
+  // pátio ativo de novo → a UOP nasce.
+  const target2 = new MemoryTarget();
+  const input2 = baseInput(target2);
+  target2.yardActives.set("yard-4", true);
+  input2.autoridadeRows = [];
+  input2.atendimentoRows = [];
+  const result2 = await applyLegacyM09Foundation(input2);
+  assert.equal(result2.units, 3);
+});
+
+test("E14 credencial de unidade SEM pátio ativo fica em espera; com pátio ativo nasce (SUSPENDED)", async () => {
+  // A autoridade resolve à delegacia pré-existente; só o vínculo de pátio da unidade muda.
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  target.unitYards.delete("unit-delegacias-7"); // unidade sem pátio ativo (resolveUnitYard → null)
+  input.atendimentoRows = [];
+
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.credentials, 0, "credencial de unidade sem pátio ativo não nasce");
+  assert.ok([...target.issues.values()].some((issue) => issue.sourceTable === "autoridades" && issue.reason === "Unidade da autoridade sem pátio ativo."));
+
+  // com pátio ativo de novo, a credencial nasce SUSPENDED (sem rastro de uso).
+  const target2 = new MemoryTarget();
+  const input2 = baseInput(target2);
+  input2.atendimentoRows = [];
+  const result2 = await applyLegacyM09Foundation(input2);
+  assert.equal(result2.credentials, 1);
+  assert.equal(target2.credentials.values().next().value?.status, "SUSPENDED");
 });

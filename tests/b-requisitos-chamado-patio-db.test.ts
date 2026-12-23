@@ -267,7 +267,8 @@ if (!databaseUrl) {
     for (const alheio of [m.inativo, m.fora]) {
       assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "UOP", name: "Unidade nova", default_yard_id: alheio })), [422, "yard_not_available"]);
     }
-    assert.equal((await chamar(m, "POST", "/authority-units", { kind: "ORGAO", name: "Órgão raiz" })).status, 201, "a unidade sem credencial pode seguir sem pátio");
+    assert.deepEqual(recusa(await chamar(m, "POST", "/authority-units", { kind: "ORGAO", name: "Órgão sem pátio" })), [422, "authority_unit_yard_required"], "criar unidade sem pátio é recusado como a edição");
+    assert.equal((await chamar(m, "POST", "/authority-units", { kind: "ORGAO", name: "Órgão raiz", default_yard_id: m.p1 })).status, 201, "a unidade sem credencial nasce, mas com pátio");
 
     // Reativar e criar credencial
     const reativar = (id: string) => chamar(m, "POST", `/authority-credentials/${id}/reactivate`);
