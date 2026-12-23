@@ -5,7 +5,7 @@
 -- contexto de organização a cada volta: yards e a tabela nova têm FORCE ROW LEVEL SECURITY, e sem isso um papel sem
 -- BYPASSRLS leria zero linhas e a carga passaria em silêncio.
 -- Se falhar, tudo volta. Sanear e executar:
--- npx prisma migrate resolve --rolled-back 20261222150000_b_j4_baixa_agrupada_caixa
+-- npx prisma migrate resolve --rolled-back 20261224110000_b_j4_baixa_agrupada_caixa
 BEGIN;
 
 ALTER TABLE "financial_titles" ADD COLUMN     "yard_id" UUID;
@@ -137,4 +137,4 @@ COMMIT;
 --   DROP TABLE "financial_cash_sessions";
 --   DROP TABLE "financial_settlement_batches";
 --   DROP TABLE "financial_account_yards";
---   DELETE FROM "_prisma_migrations" WHERE migration_name = '20261222150000_b_j4_baixa_agrupada_caixa';
+--   DELETE FROM "_prisma_migrations" WHERE migration_name = '20261224110000_b_j4_baixa_agrupada_caixa';
