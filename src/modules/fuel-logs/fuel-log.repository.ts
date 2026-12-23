@@ -29,7 +29,7 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
     const { id, ...rest } = input;
     const fuelLog: FuelLog = {
       ...rest,
-      // Ω4C PR-08b — usa o id PRÉ-GERADO (EXIT-first) quando informado; senão gera aqui.
+      // Ω4C PR-08b — usa o id PRÉ-GERADO quando informado; senão gera aqui.
       id: id ?? randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -44,6 +44,7 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   async list(input: ListFuelLogsInput): Promise<ListFuelLogsResult> {
     const filtered = this.sortedFuelLogs()
       .filter((fuelLog) => fuelLog.tenantId === input.tenantId)
+      .filter((fuelLog) => input.clientActionId === undefined || fuelLog.clientActionId === input.clientActionId)
       .filter((fuelLog) => input.vehicleId === undefined || fuelLog.vehicleId === input.vehicleId)
       .filter((fuelLog) => input.isActive === undefined || fuelLog.isActive === input.isActive)
       .filter((fuelLog) => input.from === undefined || fuelLog.fueledAt.getTime() >= input.from.getTime())

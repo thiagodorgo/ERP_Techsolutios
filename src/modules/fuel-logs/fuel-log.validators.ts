@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+
+import { canonicalJson } from "../impound/impound.hashchain.js";
 import {
   FUEL_TYPES,
   FuelLogError,
@@ -247,4 +250,51 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   if (!search) return undefined;
 
   return search.slice(0, 120);
+}
+
+export type FuelLogFingerprintInput = {
+  readonly userId: string;
+  readonly vehicleId: string;
+  readonly operatorId?: string;
+  readonly workOrderId?: string;
+  readonly fueledAt: Date;
+  readonly fuelType: string;
+  readonly liters: number;
+  readonly totalValue: number;
+  readonly odometer: number;
+  readonly ignorePreviousOdometer: boolean;
+  readonly station?: string;
+  readonly stationType: string;
+  readonly supplierId?: string;
+  readonly stockItemId?: string;
+  readonly notes?: string;
+  readonly isActive: boolean;
+};
+
+/**
+ * B-FROTA-INTERLIGADA F0a — impressão digital do pedido NORMALIZADO (100 e 100.00 são o mesmo pedido) e de quem lançou.
+ * Mesma chave + mesma impressão = o mesmo pedido de novo; mesma chave + impressão diferente = 409.
+ */
+export function buildFuelLogFingerprint(input: FuelLogFingerprintInput): string {
+  const canonical = canonicalJson({
+    v: 1,
+    userId: input.userId,
+    vehicleId: input.vehicleId.toLowerCase(),
+    operatorId: input.operatorId?.toLowerCase() ?? null,
+    workOrderId: input.workOrderId?.toLowerCase() ?? null,
+    fueledAt: input.fueledAt.toISOString(),
+    fuelType: input.fuelType,
+    liters: String(input.liters),
+    totalValue: String(input.totalValue),
+    odometer: String(input.odometer),
+    ignorePreviousOdometer: input.ignorePreviousOdometer,
+    station: input.station ?? null,
+    stationType: input.stationType,
+    supplierId: input.supplierId?.toLowerCase() ?? null,
+    stockItemId: input.stockItemId?.toLowerCase() ?? null,
+    notes: input.notes ?? null,
+    isActive: input.isActive,
+  });
+
+  return createHash("sha256").update(canonical).digest("hex");
 }
