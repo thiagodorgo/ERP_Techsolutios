@@ -160,7 +160,7 @@ export function OperationalProfileCard({ profile }: { readonly profile: Operatio
         <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
           {field("Km da remoção", profile?.removalKm ? `${profile.removalKm} km` : NOT_INFORMED)}
           {field("Plataforma usada", profile?.removalPlatformType ?? NOT_INFORMED)}
-          {field("Valor declarado do veículo", money(profile?.declaredVehicleValue ?? null))}
+          {field("Valor declarado do veículo", profile && profile.declaredVehicleValue === undefined ? "Valor não disponível para o seu perfil" : money(profile?.declaredVehicleValue ?? null))}
         </div>
       </Card>
     </div>

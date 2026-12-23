@@ -1,3 +1,4 @@
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import type { Request } from "express";
 
 import {
@@ -138,7 +139,11 @@ export class ImpoundController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
-    return { data: toImpoundProcessDetailDto(detail) };
+    return {
+      data: toImpoundProcessDetailDto(detail, {
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
+      }),
+    };
   }
 
   async getIssuingLetterhead(request: Request) {
@@ -208,7 +213,11 @@ export class ImpoundController {
       severity: "info",
       metadata: {},
     });
-    return { data: toOperationalProfileDto(profile) };
+    return {
+      data: toOperationalProfileDto(profile, {
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
+      }),
+    };
   }
 
   async update(request: Request) {
