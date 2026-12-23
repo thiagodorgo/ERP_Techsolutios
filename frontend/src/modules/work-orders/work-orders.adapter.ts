@@ -18,6 +18,7 @@ import type {
   WorkOrdersPagination,
   WorkOrdersSummary,
   WorkOrderStatus,
+  WorkOrderYardOption,
 } from "./work-orders.types";
 
 // B1 (OS integrada): converte os vínculos selecionados (camelCase) no recorte snake_case
@@ -239,6 +240,39 @@ export function formatWorkOrderDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+/** Pátio na lista e no detalhe. `null` = o servidor não informou (nunca lido como "Sem pátio"). */
+export function workOrderYardLabel(order: Pick<WorkOrderListItem, "yardId" | "yardName">): string | null {
+  if (order.yardName) return order.yardName;
+  return order.yardId === null && order.yardName === null ? "Sem pátio" : null;
+}
+
+export const WORK_ORDER_YARD_REQUIRED_MESSAGE = "Escolha o pátio responsável por esta ordem de serviço.";
+
+/** Recusas do servidor ligadas ao pátio, em texto de negócio. `undefined` = a recusa é outra. */
+export function workOrderYardRefusal(reason: string | undefined): { readonly message: string; readonly reloadYards: boolean } | undefined {
+  if (reason === "yard_required") return { message: WORK_ORDER_YARD_REQUIRED_MESSAGE, reloadYards: true };
+  if (reason === "yard_not_available") return { message: "Este pátio não está disponível para você. Escolha outro pátio.", reloadYards: true };
+  if (reason === "work_order_create_busy") {
+    return { message: "O pátio ou o seu acesso está sendo alterado neste momento. Nada foi gravado. Tente de novo em instantes.", reloadYards: false };
+  }
+  return undefined;
+}
+
+/** Lista de pátios da resposta; `null` quando o corpo não é o combinado (falha, nunca "nenhum pátio"). */
+export function adaptWorkOrderYardOptions(response: unknown): WorkOrderYardOption[] | null {
+  const rows = readArray(readRecord(readRecord(response)?.data)?.yards);
+  if (!rows) return null;
+  const yards: WorkOrderYardOption[] = [];
+  for (const row of rows) {
+    const record = readRecord(row);
+    const id = record ? readString(record, ["id"]) : undefined;
+    const name = record ? readString(record, ["name"]) : undefined;
+    if (!id || !name) return null;
+    yards.push({ id, name });
+  }
+  return yards;
+}
+
 export function validateWorkOrderForm(input: {
   readonly title: string;
   readonly priority: string;
@@ -318,6 +352,8 @@ function adaptWorkOrderItem(input: unknown): WorkOrderDetail | null {
     assignedOperatorId: readNullableString(item, ["assignedOperatorId", "assigned_operator_id"]),
     assignedUserId: readNullableString(item, ["assignedUserId", "assigned_user_id"]),
     vehicleId: readNullableString(item, ["vehicleId", "vehicle_id"]),
+    yardId: readInformedString(item, ["yardId", "yard_id"]),
+    yardName: readInformedString(item, ["yardName", "yard_name"]),
     checklistId: readNullableString(item, ["checklistId", "checklist_id"]),
     scheduledFor: readNullableString(item, ["scheduledFor", "scheduled_for"]),
     // M-7 (J-MAPAS-8) — prazo de SLA real do DTO (PR-A). Leitura defensiva camel/snake; ausência → null
@@ -496,6 +532,11 @@ function readString(input: Record<string, unknown> | undefined, keys: readonly s
 
 function readNullableString(input: Record<string, unknown>, keys: readonly string[]): string | null {
   return readString(input, keys) ?? null;
+}
+
+/** Como `readNullableString`, mas separa "veio vazio" (`null`) de "não veio" (`undefined`). */
+function readInformedString(input: Record<string, unknown>, keys: readonly string[]): string | null | undefined {
+  return keys.some((key) => input[key] !== undefined) ? readNullableString(input, keys) : undefined;
 }
 
 function readNumber(input: Record<string, unknown> | undefined, keys: readonly string[]): number | undefined {

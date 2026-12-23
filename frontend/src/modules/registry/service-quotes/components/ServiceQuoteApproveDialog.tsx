@@ -2,6 +2,8 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Accordion, Alert, Button, Input, Modal } from "../../../../components/ui";
+import { WorkOrderYardField } from "../../../work-orders/components/WorkOrderForm";
+import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
 import { getServiceItem } from "../../service-catalog/service-catalog.service";
 import {
   APPROVE_FORM_MESSAGE_FIELD,
@@ -22,7 +24,7 @@ import type { ServiceQuoteRow, ServiceQuotesApiContext } from "../service-quotes
 // Herda a aparência da tela que o abre, sem as 3 opções (decisão do dono, `D-PORTAO-7-RECOMENDACOES-1011`).
 // A regra de negócio (validação, desfecho de cada recusa, trava de envio duplo) mora no modelo puro.
 
-type FormState = Omit<ApproveFormInput, "destinationRule">;
+type FormState = Omit<ApproveFormInput, "destinationRule" | "yardId">;
 type FieldKey = keyof FormState;
 
 const FIELD_ID: Record<FieldKey, string> = {
@@ -42,6 +44,7 @@ const FIELD_ID: Record<FieldKey, string> = {
 };
 
 // Tempo máximo para saber se o serviço exige destino; passou disso, a regra fica "desconhecida" e o servidor decide.
+const YARD_FIELD_ID = "approve-field-yard";
 const RULE_TIMEOUT_MS = 8000;
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
@@ -79,6 +82,8 @@ export function ServiceQuoteApproveDialog({
   const [blocked, setBlocked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
+
+  const yard = useWorkOrderYardOptions(context);
 
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -121,6 +126,10 @@ export function ServiceQuoteApproveDialog({
         setServerError(outcome.message);
         setFocusTarget(FIELD_ID.destinationAddress);
         return;
+      case "keep_open_reload_yards":
+        setServerError(outcome.message);
+        yard.reload();
+        return;
       case "keep_open":
         setServerError(outcome.message);
         return;
@@ -142,7 +151,7 @@ export function ServiceQuoteApproveDialog({
     if (loadingRule || blocked) return;
     setServerError(null);
     setSaving(true);
-    const result = await submit({ ...form, destinationRule: rule });
+    const result = await submit({ ...form, destinationRule: rule, yardId: yard.yardId });
     if (result.kind === "ignored") return;
     setSaving(false);
     if (result.kind === "invalid") {
@@ -153,7 +162,7 @@ export function ServiceQuoteApproveDialog({
       }
       setFieldErrors(errors);
       const first = APPROVE_FORM_MESSAGE_FIELD[result.errors[0]];
-      if (first) setFocusTarget(FIELD_ID[first]);
+      if (first) setFocusTarget(first === "yardId" ? YARD_FIELD_ID : FIELD_ID[first]);
       return;
     }
     setFieldErrors({});
@@ -220,6 +229,8 @@ export function ServiceQuoteApproveDialog({
             </div>
           ) : null}
 
+          <WorkOrderYardField yard={yard} id={YARD_FIELD_ID} error={yard.yardId ? null : fieldErrors.yardId} />
+
           {loadingRule ? (
             <p style={statusStyle} role="status">
               Conferindo se este serviço exige endereço de destino…
@@ -282,7 +293,7 @@ export function ServiceQuoteApproveDialog({
           <Button type="button" variant="ghost" style={touchTarget} onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" style={touchTarget} disabled={saving || loadingRule || blocked}>
+          <Button type="submit" style={touchTarget} disabled={saving || loadingRule || blocked || !yard.canSubmit}>
             {saving ? "Aprovando…" : "Aprovar"}
           </Button>
         </footer>

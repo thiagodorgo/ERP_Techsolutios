@@ -4,8 +4,11 @@ import { useNavigate } from "react-router-dom";
 
 import { Alert, Button, Checkbox, Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
+import { useWorkOrderYardOptions } from "../useWorkOrderYardOptions";
+import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardRefusal } from "../work-orders.adapter";
 import { duplicateWorkOrder } from "../work-orders.service";
 import type { WorkOrdersApiContext } from "../work-orders.types";
+import { WorkOrderYardField } from "./WorkOrderForm";
 
 // Ω3F-6b — duplicar a OS (contrato Ω3F-6a: POST /work-orders/:id/duplicate → 201 com a OS nova).
 // C2 (J-Ω3F-6A): NÃO existe "copiar orçamento" aqui — a cópia nasce SEM os valores/preço congelado da
@@ -13,6 +16,7 @@ import type { WorkOrdersApiContext } from "../work-orders.types";
 // ambos desmarcados por padrão. A nota abaixo diz isso ao gestor em PT-BR de negócio, antes de ele clicar.
 
 const introStyle: CSSProperties = { fontSize: 13, color: "#475569", marginBottom: 14 };
+const yardStyle: CSSProperties = { marginBottom: "var(--space-16)" };
 const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 8 };
 const noteStyle: CSSProperties = { marginTop: 14, padding: "10px 13px", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 9, fontSize: 12.5, color: "#475569" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
@@ -27,11 +31,14 @@ function newClientActionId(): string {
 export function DuplicateWorkOrderModal({
   workOrderId,
   workOrderCode,
+  yardId,
   context,
   onClose,
 }: {
   readonly workOrderId: string;
   readonly workOrderCode: string;
+  /** Pátio da OS copiada: já vem escolhido quando a pessoa o alcança. */
+  readonly yardId?: string | null;
   readonly context: WorkOrdersApiContext;
   readonly onClose: () => void;
 }) {
@@ -43,18 +50,26 @@ export function DuplicateWorkOrderModal({
   // 409 = replay do mesmo clique. Não é falha do gestor: a cópia já existe. Tom calmo, não vermelho.
   const [alreadyDone, setAlreadyDone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const yard = useWorkOrderYardOptions(context, yardId);
+  const [yardError, setYardError] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setAlreadyDone(false);
+    setYardError(yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE);
+    if (!yard.yardId) return;
     setSaving(true);
 
     try {
-      const created = await duplicateWorkOrder(context, workOrderId, { copyComments, copyChecklist, clientActionId });
+      const created = await duplicateWorkOrder(context, workOrderId, { copyComments, copyChecklist, clientActionId, yardId: yard.yardId });
       navigate(`/work-orders/${created.id}`);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      const yardRefusal = err instanceof ApiError ? workOrderYardRefusal(err.reason) : undefined;
+      if (yardRefusal) {
+        setError(yardRefusal.message);
+        if (yardRefusal.reloadYards) yard.reload();
+      } else if (err instanceof ApiError && err.status === 409) {
         setAlreadyDone(true);
       } else if (err instanceof ApiError && err.status === 404) {
         setError("Ordem de serviço não encontrada.");
@@ -87,6 +102,10 @@ export function DuplicateWorkOrderModal({
           Uma nova ordem de serviço será criada a partir da OS {workOrderCode}, com protocolo próprio.
         </p>
 
+        <div style={yardStyle}>
+          <WorkOrderYardField yard={yard} id="duplicate-work-order-yard" error={yard.yardId ? null : yardError} />
+        </div>
+
         <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
           <legend style={legendStyle}>O que copiar junto</legend>
           <Checkbox
@@ -110,7 +129,7 @@ export function DuplicateWorkOrderModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Voltar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || !yard.canSubmit}>
             {saving ? "Duplicando…" : "Duplicar OS"}
           </Button>
         </footer>
