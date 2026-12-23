@@ -285,6 +285,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/settlement-receipt/:id/logo",
     "POST /impound-processes/:processId/settlement-receipt/:id/reverse",
   ]),
+  // A Visão da organização (B-USERS-CONCESSAO-PAINEL): só dá ou tira de quem está no alcance de quem age.
+  ...area({
+    area: "visao-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["users:grant_organization_view"],
+    evidence: "tests/users-concessao-visao-db.test.ts",
+  }, [
+    "PUT /users/:userId/organization-view",
+    "DELETE /users/:userId/organization-view",
+  ]),
   // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
   ...area({
     area: "fotos-antigas-do-processo", class: "SEPARA", owner: null,

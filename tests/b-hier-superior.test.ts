@@ -51,6 +51,7 @@ const DEGRAU: Record<string, number> = {
   legacy_complement_notify_presentations: 11,
   legacy_complement_transport_authorizations: 11,
   legacy_complement_management_reports: 11,
+  organization_view: 11, // B-USERS-CONCESSAO-PAINEL: concessão de leitura, não sobe nem desce a posição
 };
 
 const GESTAO_DE_ACESSO = [
@@ -153,7 +154,7 @@ test("T-01 tabela ator x alvo x ato gerada do catalogo", () => {
     }
   }
 
-  assert.equal(placar.aceitos + placar.recusados, 29 * 29 * 4);
+  assert.equal(placar.aceitos + placar.recusados, 30 * 30 * 4);
   assert.ok(placar.aceitos > 0 && placar.recusados > 0, JSON.stringify(placar));
 });
 
