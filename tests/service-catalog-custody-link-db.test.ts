@@ -12,7 +12,9 @@ import type { Prisma } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
 import { setTenantRlsContext } from "../src/database/rls.js";
+import { createPrismaRemovalCatalogResolver } from "../src/modules/authority/authority-removal.repository.js";
 import { RlsPrismaServiceCatalogRepository } from "../src/modules/service-catalog/service-catalog-prisma.repository.js";
+import { ServiceCatalogService } from "../src/modules/service-catalog/service-catalog.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
   assertApplicationNamePropagated,
@@ -101,6 +103,14 @@ if (!connectionString) {
       active,
     )) as Array<{ id: string }>;
     return rows[0]!.id;
+  }
+
+  async function custodyProfileIdInDb(serviceId: string): Promise<string | null> {
+    const rows = (await (db as never).$queryRawUnsafe(
+      `SELECT custody_profile_id FROM service_catalog WHERE id = $1::uuid`,
+      serviceId,
+    )) as Array<{ custody_profile_id: string | null }>;
+    return rows[0]?.custody_profile_id ?? null;
   }
 
   async function countActiveCustodyLinks(tenantId: string): Promise<number> {
@@ -235,5 +245,52 @@ if (!connectionString) {
 
     // Invariante do produto: UM único serviço ativo com a ligação.
     assert.equal(await countActiveCustodyLinks(tenantId), 1);
+  });
+
+  // T-07 (-db): o PATCH null (nos DOIS formatos de nome) LIMPA a coluna e, depois de desligar, o portal
+  // volta a recusar à vista (resolver de catálogo fail-closed → null). Vermelho no head da VOLTA (a coluna
+  // ficava intacta com {custodyProfileId:null} E {custody_profile_id:null}); verde com DEF-CLEAR-PRISMA+LUNA-1.
+  test("T-07-db: PATCH null (camelCase e snake_case) limpa a coluna e o portal volta a recusar", async () => {
+    const tenantId = await seedTenant("clear");
+    const profileId = await seedProfile(tenantId, "Convênio municipal");
+    const service = new ServiceCatalogService(custRepository());
+    const actor = {
+      tenantId,
+      userId: randomUUID(),
+      roles: ["manager"],
+      permissions: ["service_catalog:create", "service_catalog:update", "service_catalog:read"],
+    } as never;
+
+    // LIGA: a criação com o perfil grava a coluna e o portal resolve UM catálogo de custódia.
+    const linked = await service.create(actor, { name: "Guincho claro", custodyProfileId: profileId });
+    assert.equal(linked.custodyProfileId, profileId);
+    assert.equal(await custodyProfileIdInDb(linked.id), profileId);
+    assert.equal(await countActiveCustodyLinks(tenantId), 1);
+    assert.equal(
+      await createPrismaRemovalCatalogResolver(role.client as never)(tenantId),
+      linked.id,
+      "com a ligação, o portal resolve exatamente um catálogo de custódia",
+    );
+
+    // DESLIGA no formato camelCase: a coluna volta a NULL.
+    const clearedCamel = await service.update(actor, linked.id, { custodyProfileId: null });
+    assert.equal(clearedCamel.custodyProfileId, undefined);
+    assert.equal(await custodyProfileIdInDb(linked.id), null);
+    assert.equal(await countActiveCustodyLinks(tenantId), 0);
+
+    // RE-LIGA e DESLIGA no formato snake_case: a coluna volta a NULL de novo.
+    await service.update(actor, linked.id, { custodyProfileId: profileId });
+    assert.equal(await custodyProfileIdInDb(linked.id), profileId);
+    const clearedSnake = await service.update(actor, linked.id, { custody_profile_id: null });
+    assert.equal(clearedSnake.custodyProfileId, undefined);
+    assert.equal(await custodyProfileIdInDb(linked.id), null);
+    assert.equal(await countActiveCustodyLinks(tenantId), 0);
+
+    // Depois de desligar, o pedido do órgão volta a ser recusado: sem catálogo resolvido (fail-closed).
+    assert.equal(
+      await createPrismaRemovalCatalogResolver(role.client as never)(tenantId),
+      null,
+      "sem ligação, o resolver devolve null — o portal recusa à vista",
+    );
   });
 }

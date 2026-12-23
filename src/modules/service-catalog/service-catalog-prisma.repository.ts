@@ -121,7 +121,7 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
       if (!current) return undefined;
 
       const nextCustodyProfileId =
-        input.custodyProfileId === undefined ? (current.custody_profile_id ?? undefined) : (input.custodyProfileId ?? undefined);
+        input.custodyProfileId === undefined ? (current.custody_profile_id ?? undefined) : input.custodyProfileId;
       const nextIsActive = input.isActive ?? current.is_active;
 
       if (nextCustodyProfileId) {
