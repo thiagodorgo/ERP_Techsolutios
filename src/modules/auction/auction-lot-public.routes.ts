@@ -8,6 +8,7 @@ import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { containSourceFailure, pipeFileToResponse } from "../evidence/serve-verified-file.js";
 import { LocalAuctionLotArtifactStore, S3AuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
 import { openLotLink } from "./auction-lot-link.js";
 
@@ -116,10 +117,15 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
   router.post("/links/:envelope/download", handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "DOWNLOAD" || !resolved.row.artifact_ref) return unavailable(response);
-    const stream = await store.open({ tenantId: resolved.tenantId, ref: resolved.row.artifact_ref });
-    await repository.countDownload(resolved.tenantId, resolved.row.token_id);
+    const stream = containSourceFailure(await store.open({ tenantId: resolved.tenantId, ref: resolved.row.artifact_ref }));
+    try {
+      await repository.countDownload(resolved.tenantId, resolved.row.token_id);
+    } catch (error) {
+      stream.destroy();
+      throw error;
+    }
     response.set({ ...SAFE_HEADERS, "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="lote-${resolved.row.event_id}-v${resolved.row.version}.zip"` });
-    stream.pipe(response);
+    await pipeFileToResponse(response, stream);
   }));
   router.post("/links/:envelope/confirm", handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);

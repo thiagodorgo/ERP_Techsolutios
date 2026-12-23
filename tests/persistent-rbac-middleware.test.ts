@@ -150,6 +150,10 @@ if (!connectionString) {
         ],
       });
 
+      // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+      await client.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: readUser.id, scope_type: "ORGANIZATION", created_by: readUser.id, updated_by: readUser.id } });
+      await client.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: noPermissionUser.id, scope_type: "ORGANIZATION", created_by: noPermissionUser.id, updated_by: noPermissionUser.id } });
+
       const app = createApp(service);
       server = app.listen(0);
       const baseUrl = await getBaseUrl(server);
@@ -259,6 +263,7 @@ if (!connectionString) {
           },
         },
       });
+      await client.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await client.userRoleAssignment.deleteMany({
         where: {
           tenant_id: {

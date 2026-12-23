@@ -1,5 +1,5 @@
-import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
-import { minActorRoleRank, resetTargetRank } from "../permissions/role-hierarchy.js";
+import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError } from "../permissions/catalog.js";
+import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -96,6 +96,15 @@ class ActorCannotGrantRolesError extends RoleNotAssignableError {
   }
 }
 
+// B-USERS-CONCESSAO-PAINEL — a "Visão da organização" não se dá pela lista de perfis (criar ou editar pessoa), nem por
+// administrador: só pela rota estreita, que confere a permissão própria, o alcance de quem dá e a posição da pessoa.
+class OrganizationViewNotAProfileError extends RoleNotAssignableError {
+  constructor() {
+    super(ORGANIZATION_VIEW_ROLE);
+    this.message = "A Visão da organização não é um perfil. Use o controle próprio dela na ficha da pessoa.";
+  }
+}
+
 // Enumeração FECHADA de quem dá perfil além do administrador e da plataforma. Perfil novo nasce sem poder.
 const ROLE_GRANTING_ROLES = new Set<string>(["legacy_unit_manager", "legacy_unit_authority_manager"]);
 
@@ -104,8 +113,8 @@ const ROLE_GRANTING_ROLES = new Set<string>(["legacy_unit_manager", "legacy_unit
 // também cuida de acessos (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1). Os perfis da pessoa se somam
 // (D-DONO-2212-PERFIS-SOMAM-SEM-BOTAO): a posição vem só dos perfis de gestor, e qualquer outro perfil dela não
 // aumenta nem tira. `actor.permissions` não entra: concessão individual e complemento não abrem a porta. Vale para o
-// ato de dar o perfil: papel que o alvo já tem não conta. A posição pelo melhor perfil é SÓ desta guarda; os resets
-// de senha e de 2º fator seguem com `minActorRoleRank` sobre todos os papéis. Chamada sem ator é fluxo interno de
+// ato de dar o perfil: papel que o alvo já tem não conta. Os resets de senha e de 2º fator
+// têm régua própria para quem age (`resetActorRank`). Chamada sem ator é fluxo interno de
 // plataforma (censo TB-09).
 export function assertRoleAssignmentWithinHierarchy(input: {
   readonly actorRoles: readonly string[] | undefined;
@@ -113,6 +122,9 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   readonly nextRoles: readonly string[] | undefined;
 }): void {
   if (input.actorRoles === undefined || input.nextRoles === undefined) return;
+  if (input.nextRoles.includes(ORGANIZATION_VIEW_ROLE) && !input.currentRoles.includes(ORGANIZATION_VIEW_ROLE)) {
+    throw new OrganizationViewNotAProfileError(); // B-USERS-CONCESSAO:so-rota-estreita
+  }
   if (actorAssignsTenantAdmin(input.actorRoles)) return;
   const added = input.nextRoles.filter((role) => !input.currentRoles.includes(role));
   if (added.length === 0) return;
@@ -121,4 +133,84 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   const actorRank = minActorRoleRank(granting);
   const refused = added.find((role) => resetTargetRank([role], []) <= actorRank);
   if (refused !== undefined) throw new RoleAboveActorError(refused);
+}
+
+function targetNotBelowActorError(): CoreSaasError {
+  return new CoreSaasError(
+    403,
+    "FORBIDDEN",
+    "target_not_manageable",
+    "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.",
+  );
+}
+
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2) — quem não é administrador só desativa, reativa, renomeia ou tira
+// perfil de quem está ABAIXO dele. A posição de quem age é a do melhor perfil (os perfis se somam); permissão avulsa
+// não sobe a posição. A do alvo é a régua da redefinição de senha: quem cuida de acessos vale como administrador.
+// EXCEÇÃO do gestor de unidade (D-DONO-2212-HIERARQUIA-PELO-CARGO): para quem cuida de acessos na unidade dele, vale o
+// cargo. `reachesAccessManager` diz as condições; sem todas elas, a pessoa segue protegida.
+// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Trocar um perfil por
+// outro é tirar o antigo. Acrescentar perfil é assunto da guarda de cima. Chamada sem ator é fluxo interno.
+export function assertTargetBelowActor(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly isSelf: boolean;
+  readonly currentRoles: readonly string[];
+  readonly heldPermissionKeys: readonly string[];
+  readonly changesName: boolean;
+  readonly changesStatus: boolean;
+  readonly nextRoles: readonly string[] | undefined;
+  // Só o caminho do banco preenche os dois, lidos sob a trava da organização. Ausentes, a exceção não existe.
+  readonly actorHeldPermissionKeys?: readonly string[];
+  readonly targetWithinActorReach?: boolean;
+}): void {
+  const { nextRoles } = input;
+  if (input.actorRoles === undefined || input.isSelf) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return; // HIER-SUP:administrador
+  const removesRole = nextRoles !== undefined && input.currentRoles.some((role) => !nextRoles.includes(role)); // HIER-SUP:tira
+  if (!input.changesName && !input.changesStatus && !removesRole) return; // HIER-SUP:sem-mudanca
+  const actorRank = minTenantRoleRank(input.actorRoles); // HIER-SUP:ator
+  if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) > actorRank) return; // HIER-SUP:compara
+  if (reachesAccessManager(input, input.actorRoles, actorRank)) return;
+  throw targetNotBelowActorError();
+}
+
+export function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
+  return actorRoles?.some((role) => ROLE_GRANTING_ROLES.has(role)) ?? false;
+}
+
+// As quatro condições da exceção, todas obrigatórias: quem age é gestor de unidade; a pessoa está inteira no alcance
+// dele; o cargo dela é menor; e ela não tem poder de gestão de acesso que ele não tenha.
+function reachesAccessManager(
+  input: Pick<
+    Parameters<typeof assertTargetBelowActor>[0],
+    "currentRoles" | "heldPermissionKeys" | "actorHeldPermissionKeys" | "targetWithinActorReach"
+  >,
+  actorRoles: readonly string[],
+  actorRank: number,
+): boolean {
+  if (!isUnitManager(actorRoles)) return false; // HIER-CARGO:gestor
+  if (input.targetWithinActorReach !== true) return false; // HIER-CARGO:alcance
+  if (targetOfficeRank(input.currentRoles) <= actorRank) return false; // HIER-CARGO:cargo
+  const actorPowers = accessManagementPowers([], input.actorHeldPermissionKeys ?? []);
+  return [...accessManagementPowers(input.currentRoles, input.heldPermissionKeys)].every((power) => actorPowers.has(power)); // HIER-CARGO:poder
+}
+
+// B-USERS-CONCESSAO-PAINEL — dar ou tirar a "Visão da organização" segue a hierarquia (D-DONO-2212-RODADA-9 item 2): quem
+// não é administrador só mexe em quem está ABAIXO dele, ou em si mesmo (D-DONO-1711-GESTOR-CONCEDE). A posição da pessoa é a
+// da redefinição de senha: quem cuida de acessos vale como administrador. Chamada sem ator é fluxo interno.
+export function assertOrganizationViewTargetBelowActor(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly isSelf: boolean;
+  readonly targetRoles: readonly string[];
+  readonly targetPermissionKeys: readonly string[];
+}): void {
+  if (input.actorRoles === undefined || input.isSelf) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return;
+  if (resetTargetRank(input.targetRoles, input.targetPermissionKeys) > minTenantRoleRank(input.actorRoles)) return; // B-USERS-CONCESSAO:hierarquia
+  throw new CoreSaasError(
+    403,
+    "FORBIDDEN",
+    "target_not_manageable",
+    "Esta pessoa tem posição igual ou maior que a sua. Peça ao administrador da organização.",
+  );
 }

@@ -338,3 +338,207 @@ test("demo pátio: processos do mapa respeitam teto 100 e paginam até receber t
     process.env.VITE_USE_MOCKS = originalMocks;
   }
 });
+
+// B-GRV-PATIO-CONTA-ALHEIA — a conta do pátio recebe o dinheiro do balcão.
+type SentRequest = { readonly method: string; readonly path: string; readonly body: Record<string, unknown> };
+type SaveReply = { readonly status: number; readonly error: Record<string, unknown> } | "ok";
+const SHARED_CODE = { code: "YARD_ACCOUNT_SHARED", reason: "shared_account_confirmation_required" };
+
+test("T-PC-07 a tela explica cada recusa e confirma a conta dividida", async () => {
+  const saved = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch, mocks: process.env.VITE_USE_MOCKS };
+  process.env.VITE_USE_MOCKS = "false";
+  const { elements, installMiniDom, propsOf, text } = await import("./helpers/mini-dom");
+  type El = Parameters<typeof propsOf>[0];
+  const { doc } = installMiniDom();
+  const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+  const settle = async () => {
+    for (let index = 0; index < 8; index += 1) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  };
+
+  const sent: SentRequest[] = [];
+  let replies: SaveReply[] = [];
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const accounts = [["acc-1", "Caixa Um"], ["acc-2", "Caixa Dois"], ["acc-3", "Caixa Três"]].map(([id, name]) => ({
+    id, name, kind: "cash", currency: "BRL", openingBalance: 0, status: "active", isActive: true,
+  }));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if ((init?.method ?? "GET") === "GET") {
+      return json(200, { items: url.pathname.endsWith("/financial-accounts") ? accounts : [], pagination: { limit: 100, offset: 0, total: 0 } });
+    }
+    sent.push({ method: init!.method!, path: url.pathname, body: JSON.parse(String(init!.body)) as Record<string, unknown> });
+    const reply = replies.shift() ?? "ok";
+    return reply === "ok" ? json(200, { data: { id: "y-1", name: "Pátio Um" } }) : json(reply.status, { error: { message: "texto interno do servidor", ...reply.error } });
+  }) as typeof fetch;
+
+  const { createRoot } = await import("react-dom/client");
+  const { YardFormModal } = await import("../src/modules/patios/yards/components/YardFormModal");
+  const yard = {
+    id: "y-1", name: "Pátio Um", address: "Rua X, 1", capacityHint: null, timezone: "America/Sao_Paulo", active: true, createdAt: "", updatedAt: "",
+    document: null, legalName: null, tradeName: null, cityIbgeCode: null, street: null, addressNumber: null, addressComplement: null,
+    addressNeighborhood: null, addressCity: null, addressState: null, zipCode: null, phone: null, email: null, managerName: null,
+    managerDocument: null, policeStationId: null, financialAccountId: "acc-1", bankCode: null, bankAgency: null, bankAgencyDigit: null,
+    bankAccount: null, bankAccountDigit: null, bankAccountType: null, latitude: null, longitude: null, branchId: "b-1",
+  };
+  const context = {};
+  const saves: unknown[] = [];
+
+  async function open() {
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(<YardFormModal yard={yard} context={context} onClose={() => undefined} onSaved={(item) => saves.push(item)} />));
+    await settle();
+    const field = (id: string): El => elements(container, (el) => el.getAttribute("id") === id)[0]!;
+    const button = (label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+    const change = async (id: string, value: string) =>
+      act(async () => (propsOf(field(id)).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } }));
+    const press = async (label: string) => {
+      const target = button(label);
+      assert.ok(target, `botão ausente: ${label}`);
+      await act(async () => (propsOf(target).onClick as () => void)());
+      await settle();
+    };
+    const submit = async () => {
+      const form = elements(container, (el) => el.localName === "form")[0]!;
+      await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault: () => undefined }));
+      await settle();
+    };
+    const close = async () => {
+      await act(async () => root.unmount());
+      doc.body.removeChild(container);
+    };
+    return { container, field, button, change, press, submit, close, page: () => text(container) };
+  }
+
+  try {
+    const SWAP = "O dinheiro do balcão passa a entrar na conta nova. Se houver caixa aberto na conta antiga, feche-o e abra outro na nova; até lá, o pátio não recebe em dinheiro.";
+    const REMOVE = "Sem conta, o balcão deste pátio não recebe.";
+
+    // Aviso antes de salvar: ao trocar e ao retirar; sem mudança, nenhum.
+    let form = await open();
+    assert.ok(!form.page().includes(SWAP) && !form.page().includes(REMOVE), "sem mudança, sem aviso");
+    await form.change("yard-field-phone", "11999990000");
+    assert.ok(!form.page().includes("Atenção ao recebimento"), "outro campo não avisa");
+    await form.change("yard-field-financial-account", "acc-2");
+    assert.ok(form.page().includes(SWAP));
+    await form.change("yard-field-financial-account", "");
+    assert.ok(form.page().includes(REMOVE) && !form.page().includes(SWAP));
+    await form.change("yard-field-financial-account", "acc-1");
+    assert.ok(!form.page().includes("Atenção ao recebimento"), "voltou para a mesma conta, sem aviso");
+    await form.close();
+
+    // Cada recusa tem a sua frase, também no campo da conta; nada do servidor aparece cru.
+    for (const [status, reason, phrase] of [
+      [400, "invalid_financial_account_reference", "Você não pode usar esta conta. Peça a quem vê a empresa inteira para ligá-la ao pátio."],
+      [403, "account_link_forbidden", "Só quem vê a empresa inteira pode retirar a conta do pátio."],
+      [422, "financial_account_inactive", "Esta conta está inativa."],
+    ] as const) {
+      form = await open();
+      await form.change("yard-field-financial-account", "acc-2");
+      replies = [{ status, error: { code: "YARD_INVALID", reason } }];
+      await form.submit();
+      assert.ok(form.page().includes(phrase), `${reason}: ${form.page()}`);
+      assert.equal(form.field("yard-field-financial-account").getAttribute("aria-invalid"), "true", reason);
+      assert.ok(!/texto interno|Já existe um pátio|account/.test(form.page()), reason);
+      await form.close();
+    }
+    const { describeYardSaveError } = await import("../src/modules/patios/yards/yards.adapter");
+    assert.equal(describeYardSaveError(409, SHARED_CODE.reason), "Esta conta já recebe de outro pátio. O dinheiro dos pátios vai ficar junto. Confirmar?");
+
+    // Conta dividida: Voltar mantém o que foi digitado; Confirmar envia UMA vez, com a confirmação.
+    form = await open();
+    await form.change("yard-field-phone", "11999990000");
+    await form.change("yard-field-financial-account", "acc-2");
+    sent.length = 0;
+    replies = [{ status: 409, error: { ...SHARED_CODE, details: { yardNames: ["Pátio Dois"] } } }];
+    await form.submit();
+    assert.ok(form.page().includes("Esta conta já recebe de: Pátio Dois. O dinheiro dos pátios vai ficar junto. Confirmar?"), form.page());
+    assert.equal(form.button("Salvar alterações"), undefined, "a pergunta toma o lugar dos botões");
+    await form.press("Voltar");
+    assert.ok(!form.page().includes("Confirmar?"));
+    assert.equal(propsOf(form.field("yard-field-phone")).value, "11999990000");
+    assert.equal(propsOf(form.field("yard-field-financial-account")).value, "acc-2");
+    assert.equal(sent.length, 1);
+    assert.equal("confirmSharedAccount" in sent[0]!.body, false, "o primeiro envio não confirma sozinho");
+
+    replies = [{ status: 409, error: { ...SHARED_CODE, details: { yardNames: ["Pátio Dois"] } } }, "ok"];
+    await form.submit();
+    const confirm = propsOf(form.button("Confirmar")!).onClick as () => void;
+    await act(async () => {
+      confirm();
+      confirm();
+    });
+    await settle();
+    assert.equal(sent.length, 3, "dois cliques em Confirmar, um envio");
+    assert.deepEqual(sent[2], { method: "PATCH", path: "/api/v1/yards/y-1", body: { phone: "11999990000", financialAccountId: "acc-2", confirmSharedAccount: true } });
+    assert.equal(saves.length, 1);
+    await form.close();
+
+    // A confirmação vale só para a conta perguntada: trocar a conta desfaz a pergunta.
+    form = await open();
+    await form.change("yard-field-financial-account", "acc-2");
+    replies = [{ status: 409, error: { ...SHARED_CODE, details: { yardNames: ["Pátio Dois"] } } }];
+    await form.submit();
+    await form.change("yard-field-financial-account", "acc-3");
+    assert.equal(form.button("Confirmar"), undefined);
+    assert.ok(form.button("Salvar alterações"));
+    await form.close();
+  } finally {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: saved.window });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: saved.document });
+    globalThis.fetch = saved.fetch;
+    process.env.VITE_USE_MOCKS = saved.mocks;
+  }
+});
+
+async function sharedErrorOf(status: number, error: unknown) {
+  const { ApiError, apiRequest } = await import("../src/services/api/client");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+  try {
+    await apiRequest("/yards/y-1", { method: "PATCH", token: "t" });
+  } catch (value) {
+    assert.ok(value instanceof ApiError);
+    return value;
+  } finally {
+    globalThis.fetch = original;
+  }
+  return assert.fail("a chamada deveria falhar");
+}
+
+test("T-PC-07b pátio fora do acesso entra no aviso sem nome nem quantidade", async () => {
+  const { sharedAccountQuestion } = await import("../src/modules/patios/yards/yards.adapter");
+  const partial = await sharedErrorOf(409, { ...SHARED_CODE, details: { yardNames: ["Pátio Um"], hasYardsOutOfReach: true } });
+  assert.equal(
+    sharedAccountQuestion(partial.sharedAccount),
+    "Esta conta já recebe de: Pátio Um e de outro pátio fora do seu acesso. O dinheiro dos pátios vai ficar junto. Confirmar?",
+  );
+  for (const flag of [undefined, false, "true", 1]) {
+    const whole = await sharedErrorOf(409, { ...SHARED_CODE, details: { yardNames: ["Pátio Um", "Pátio Dois"], hasYardsOutOfReach: flag } });
+    assert.equal(sharedAccountQuestion(whole.sharedAccount), "Esta conta já recebe de: Pátio Um, Pátio Dois. O dinheiro dos pátios vai ficar junto. Confirmar?");
+  }
+});
+
+test("T-PC-07c a leitura dos nomes de pátio é fechada", async () => {
+  const long = "P".repeat(500);
+  const twenty = Array.from({ length: 20 }, (_, index) => `Pátio ${index + 1}`);
+  const ok = await sharedErrorOf(409, { ...SHARED_CODE, details: { yardNames: [long, ...twenty.slice(1)], yardCount: 20, agencia: "7391", itemIndex: 1 } });
+  assert.deepEqual(ok.sharedAccount, { yardNames: ["P".repeat(200), ...twenty.slice(1)], outOfReach: false }, "corta em 200 e não leva outro campo");
+  assert.equal(ok.details, undefined);
+  for (const [label, yardNames] of [
+    ["mais de 20", [...twenty, "Pátio 21"]],
+    ["lista vazia", []],
+    ["texto solto", "Pátio Um"],
+    ["número na lista", ["Pátio Um", 2]],
+    ["objeto na lista", [{ name: "Pátio Um" }]],
+    ["nome em branco", ["Pátio Um", "  "]],
+    ["ausente", undefined],
+  ] as const) {
+    assert.equal((await sharedErrorOf(409, { ...SHARED_CODE, details: { yardNames } })).sharedAccount, undefined, label);
+  }
+  const details = { yardNames: ["Pátio Um"] };
+  assert.equal((await sharedErrorOf(422, { ...SHARED_CODE, details })).sharedAccount, undefined, "outro status");
+  assert.equal((await sharedErrorOf(409, { ...SHARED_CODE, code: "OUTRO", details })).sharedAccount, undefined, "outro código");
+  assert.equal((await sharedErrorOf(409, { ...SHARED_CODE, details: null })).sharedAccount, undefined, "sem detalhes");
+});

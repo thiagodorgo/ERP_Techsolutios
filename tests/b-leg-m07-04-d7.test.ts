@@ -39,6 +39,7 @@ import { resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.servic
 import { resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const SP = "America/Sao_Paulo";
 
@@ -125,7 +126,7 @@ async function makeActiveProcess(tenantId: string): Promise<{ processId: string;
 async function approveRelease(tenantId: string, processId: string, approverId = randomUUID()): Promise<void> {
   const release = createMemoryReleaseService();
   const started = await release.start(releaseActor(tenantId, approverId), processId, { recipient_name: "Fulano de Tal" });
-  await release.approve(releaseActor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+  await release.approve(releaseActor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(releaseActor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 }
 

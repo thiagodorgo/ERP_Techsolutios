@@ -297,7 +297,9 @@ test("arremate OK: LOTTED→AUCTIONED grava SOLD (winner/sold/nota) + AUCTION_SO
   assert.ok(snap);
 
   // Idempotência: 2º sale da MESMA rodada = no-op (não re-transiciona, não duplica AUCTION_SOLD).
-  const dup = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Outro", sold_amount: "20000.00", sale_note_reference: "NOTA-X" });
+  // B-LEILAO-ENVIO-E-RETORNO V1: só a MESMA venda é repetição; outra venda na mesma rodada é recusada dizendo o que mudou.
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Outro", sold_amount: "20000.00", sale_note_reference: "NOTA-X" }), is409("auction_result_differs"));
+  const dup = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
   assert.equal(dup.created, false);
   assert.equal(dup.attempt.soldAmount, "9500.00", "mantém o primeiro arremate");
   const soldEvents = (await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId)).filter((e) => e.type === "AUCTION_SOLD");
@@ -315,7 +317,8 @@ test("consumação: AUCTIONED→AUCTION_CLOSED exige pagamento confirmado; sem c
   const custodySeq = (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead;
 
   await assert.rejects(() => auction.closeAuction(who, ctx.processId, { round_number: 1 }), is409("close_payment_unconfirmed"));
-  const view = await auction.closeAuction(who, ctx.processId, { round_number: 1, payment_confirmed: true });
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  const view = await auction.closeAuction(actor(tenantId), ctx.processId, { round_number: 1, payment_confirmed: true });
   assert.equal(view.status, "AUCTION_CLOSED");
   const closed = (await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId)).find((e) => e.type === "AUCTION_CLOSED");
   assert.equal((closed!.payload as Record<string, unknown>).outcome, "SOLD");

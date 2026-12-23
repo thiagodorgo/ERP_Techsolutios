@@ -85,7 +85,11 @@ test("T-13: detalhe autorizado do ato JUDICIAL preserva a referencia judicial e 
     debtSnapshot: snapshot,
   });
 
-  const dto = toProcessExitDto(exit);
+  // AJUSTE-PEQUENO-SEM-EMENDA (B-GRV-VALOR-SEM-PERMISSAO): o DTO agora exige charging:read para devolver
+  // valores; este teste afirma a VISÃO de quem tem (preserva referência e retrato integral) → segundo
+  // argumento true. Os demais testes deste arquivo afirmam ausência de chave ou só nomes de chave e
+  // seguem com o padrão (false).
+  const dto = toProcessExitDto(exit, true);
 
   assert.equal(dto.kind, "JUDICIAL");
   assert.equal(dto.courtCaseNumber, "0001234-56.2026.8.26.0100");

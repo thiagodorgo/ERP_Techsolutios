@@ -100,6 +100,8 @@ async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Pro
       await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
     }
     await client.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
+    // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+    await client.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
     const now = new Date();
     const competencia = deriveCompetencia(now);
@@ -188,6 +190,7 @@ async function withDenialHarness(work: (h: DenialHarness) => Promise<void>): Pro
       await client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from role_permissions where role_id in (select id from roles where tenant_id=$1::uuid)", tenantId);
+      await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);

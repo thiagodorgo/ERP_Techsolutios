@@ -18,13 +18,18 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
+import { assertWriterCoversTarget, assertWriterMayTouchTarget, readEffectiveReachInTx } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
-import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
+import { canManageUserTarget } from "../access-scope/user-access-scope.js";
+import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
+  assertOrganizationViewTargetBelowActor,
   assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
+  isUnitManager,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
@@ -60,6 +65,7 @@ import {
 import type {
   AsyncCoreSaasStore,
   CreatePersistentAuditEventInput,
+  SetOrganizationViewPersistenceInput,
   UpdateUserPersistenceInput,
 } from "./async-core-saas.store.js";
 
@@ -148,11 +154,22 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   }
 
   async createUser(input: CreateUserInput, credential?: InitialCredentialInput): Promise<User> {
+    if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
+      throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
+    }
+
     return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, async (tx) => {
       const txUsers = new UserRepository(tx);
       const txRoles = new RoleRepository(tx);
       const txUserRoles = new UserRoleRepository(tx);
       const txAudit = new AuditLogRepository(tx);
+
+      // Step 0 (B-SEG-ADMIN-ESCOPO): a TRAVA DA ORGANIZAÇÃO, a mesma linha e o mesmo modo de `updateUser` (FOR NO KEY
+      // UPDATE não segura as inserções que referenciam a organização). Vem antes de qualquer gravação, na ordem de
+      // `updateUser`: quem espera aqui ainda não segura nada da organização.
+      if (input.firstManagerScope) {
+        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+      }
 
       // B-APP-ORG-2S (S1) — a trava do e-mail unico no grupo: primeira gravacao e a linha 'em_curso'
       // (o indice unico parcial segura a outra criacao do mesmo e-mail), depois a volta patio a patio.
@@ -186,6 +203,34 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           branch_id: input.branchIds?.[0] ?? null,
         });
       }
+
+      // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
+      // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
+      // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
+      // quem criou de fato, na plataforma, vai na auditoria abaixo.
+      let grantedOrganizationScope = false;
+      if (input.firstManagerScope) {
+        const activeOrganizationManagers = await tx.userAccessScope.count({
+          where: { tenant_id: input.tenantId, scope_type: "ORGANIZATION", user: { status: "active" } },
+        });
+
+        if (activeOrganizationManagers === 0) {
+          await tx.userAccessScope.create({
+            data: {
+              tenant_id: input.tenantId,
+              user_id: user.id,
+              scope_type: "ORGANIZATION",
+              created_by: user.id,
+              updated_by: user.id,
+            },
+          });
+          grantedOrganizationScope = true;
+        }
+      }
+
+      // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
+      // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
+      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
 
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
       // MESMA transação da criação do usuário. O create() do vínculo é seguro aqui porque o
@@ -233,6 +278,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           branchCount: input.branchIds?.length ?? 0,
           // S2/S8: só o FATO de que nasceu uma credencial provisória — nunca a senha nem o hash.
           temporaryCredential: credential !== undefined,
+          // B-SEG-ADMIN-ESCOPO — o alcance total que nasceu aqui e quem, na plataforma, criou o administrador.
+          accessScope: grantedOrganizationScope ? "ORGANIZATION" : undefined,
+          platformActorUserId: input.platformActorUserId,
         },
       });
 
@@ -402,9 +450,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // sobre as linhas de `user_role_assignments` não bastaria (Achado 4 da crítica): o rebaixamento
       // apaga e recria o vínculo, e a linha recriada não estaria travada nem visível ao statement que
       // contasse junto com a trava.
-      if (input.status !== undefined || input.roles !== undefined) {
-        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
-      }
+      // B-HIER-SUPERIOR: renomear também entra na fila, porque a posição do alvo decide os três atos.
+      await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — a mesma linha que a troca de alcance trava: dar perfil e esvaziar o alcance da
+      // mesma pessoa, ao mesmo tempo, ficam em fila, e o segundo já mede o que o primeiro gravou.
+      await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.userId}::uuid FOR NO KEY UPDATE`;
 
       // O estado ATUAL, lido DEPOIS da trava e num statement próprio (em READ COMMITTED, snapshot
       // novo: enxerga o commit de quem estava na frente da fila). Também é o "antes" da auditoria.
@@ -413,7 +463,22 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         select: {
           name: true,
           status: true,
-          role_assignments: { select: { role: { select: { key: true } } } },
+          role_assignments: {
+            select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } },
+          },
+          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+          // Quem age, na mesma leitura: o que os perfis dele dão nesta organização e o que lhe foi negado.
+          tenant: {
+            select: {
+              users: {
+                where: { id: { in: isUuid(input.actorUserId ?? "") ? [input.actorUserId!] : [] } },
+                select: {
+                  role_assignments: { select: { role: { select: { role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+                  permission_grants: { where: { effect: "deny", revoked_at: null }, select: { permission: { select: { key: true } } } },
+                },
+              },
+            },
+          },
         },
       });
 
@@ -439,6 +504,16 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
       assertRoleAssignmentWithinHierarchy({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
 
+      // B-HIER-SUPERIOR — o poder do alvo pelas mesmas duas fontes da redefinição de senha: as permissões dos perfis
+      // dele nesta organização e as concessões individuais não revogadas (vencida ou negada ainda conta). As chaves
+      // de perfil vão CRUAS, como na senha: perfil fora do catálogo vale como administrador, em vez de sumir da conta.
+      const targetPermissionKeys = [
+        ...current.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+        ...current.permission_grants.map(({ permission }) => permission.key),
+      ];
+      const targetWithinActorReach = isUnitManager(input.actorRoles) && (await this.isWithinActorReach(tx, input));
+      assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
+
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto
         // com ela: o EvalPlanQual reavaliaria com o snapshot antigo e não veria a linha recriada por quem
@@ -460,6 +535,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           throw lastTenantAdminError();
         }
       }
+
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
+      // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
+      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
+      await assertWriterMayTouchTarget(tx, writerAndTarget);
 
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
@@ -504,6 +584,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         }
       }
 
+      // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil não deixa a pessoa alcançar mais que quem gravou. Nome e
+      // situação não mudam o alcance: para eles basta a conta feita antes.
+      if (input.roles !== undefined) await assertWriterCoversTarget(tx, writerAndTarget);
+
       // Step 3: audit inside the transaction — if audit fails, the update rolls back.
       const actorId = isUuid(input.actorUserId ?? "")
         ? (
@@ -537,6 +621,132 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           before: toUserAuditSnapshot({ name: current.name, status: current.status, roles: currentRoles }),
           after: toUserAuditSnapshot(updatedUser),
           ...(revokedSessions !== undefined ? { revoked_sessions: revokedSessions } : {}),
+        },
+      });
+
+      return updatedUser;
+    });
+  }
+
+  // D-DONO-2212-HIERARQUIA-PELO-CARGO — o alvo cabe inteiro no alcance de quem age: o MESMO predicado e o MESMO leitor da
+  // tela de alcance, dentro da transação da edição. Quem age sem alcance gravado não alcança ninguém.
+  private async isWithinActorReach(tx: Prisma.TransactionClient, input: UpdateUserPersistenceInput): Promise<boolean> {
+    const actorUserId = input.actorUserId ?? "";
+    if (!isUuid(actorUserId) || actorUserId === input.userId) return false;
+    const actorScope = await readEffectiveReachInTx(tx, { userId: actorUserId, tenantId: input.tenantId });
+    const targetScope = await readEffectiveReachInTx(tx, { userId: input.userId, tenantId: input.tenantId });
+    return canManageUserTarget(actorScope, targetScope, false);
+  }
+
+  // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão ESTREITA: acrescenta ou retira UM vínculo, o do papel
+  // `organization_view`, e nada mais. Não chama `updateUser`: aquele caminho regrava o conjunto inteiro, e um conjunto
+  // lido fora da trava poderia devolver um papel acabado de retirar por outro superior (escalada por corrida).
+  async setOrganizationView(input: SetOrganizationViewPersistenceInput): Promise<User> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const txUsers = new UserRepository(tx);
+      const txRoles = new RoleRepository(tx);
+      const txUserRoles = new UserRoleRepository(tx);
+      const txAudit = new AuditLogRepository(tx);
+
+      // Passo 2: a MESMA trava da organização do `updateUser` (FOR NO KEY UPDATE em `tenants`). Uma concessão e um PATCH
+      // de papéis da mesma organização ficam em fila, e quem chega depois relê o que o primeiro gravou.
+      await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`; // B-USERS-CONCESSAO:trava
+
+      // Passo 3: o usuário, lido DEPOIS da trava, por (organização, id) e sob a RLS da organização do claim. Id que não é
+      // uuid, inexistente ou de outra organização: o MESMO 404.
+      const current = isUuid(input.userId) ? await txUsers.findByIdForTenant(input.userId, input.tenantId) : null;
+
+      if (!current) {
+        throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${input.userId}`);
+      }
+
+      // Passo 3-bis: a hierarquia, com o poder do alvo pelas mesmas duas fontes da redefinição de senha (as permissões dos
+      // perfis dele e as concessões individuais não revogadas). As chaves de perfil vão CRUAS: a desconhecida falha fechada.
+      const power = await tx.user.findFirst({
+        where: { id: input.userId, tenant_id: input.tenantId },
+        select: {
+          role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+        },
+      });
+      assertOrganizationViewTargetBelowActor({
+        actorRoles: input.actorRoles,
+        isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId,
+        targetRoles: (power?.role_assignments ?? []).map(({ role }) => role.key),
+        targetPermissionKeys: [
+          ...(power?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+          ...(power?.permission_grants ?? []).map(({ permission }) => permission.key),
+        ],
+      });
+
+      const currentRoles = mapRoleAssignmentsFromPrisma(current.role_assignments);
+      const has = currentRoles.includes(ORGANIZATION_VIEW_ROLE);
+
+      // Passo 4: idempotente — nada grava, nada audita (não houve ato).
+      if (has === input.granted) return mapUserFromPrisma(current); // B-USERS-CONCESSAO:idempotente
+
+      // Passo 5: retirar a visão de quem só tem ela deixaria o usuário sem papel.
+      if (!input.granted && currentRoles.length === 1) {
+        throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "user_role_required", "User must have at least one role."); // B-USERS-CONCESSAO:ultimo-papel
+      }
+
+      // Passo 6: defesa (papel de plataforma nunca se atribui por aqui) e o papel global pela chave. Banco sem o papel
+      // provisionado → 503, fail-closed, nunca o 500 genérico.
+      assertAssignableRole(ORGANIZATION_VIEW_ROLE);
+
+      if (input.granted) {
+        const roleRecord = await txRoles.findByKeyForTenant(ORGANIZATION_VIEW_ROLE, input.tenantId);
+
+        if (!roleRecord) {
+          throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "role_not_provisioned", "Role organization_view is not provisioned."); // B-USERS-CONCESSAO:nao-provisionado
+        }
+
+        // Passo 7: UMA linha só; os outros vínculos não são tocados.
+        await txUserRoles.assignRole({ tenant_id: input.tenantId, user_id: input.userId, role_id: roleRecord.id, branch_id: null }); // B-USERS-CONCESSAO:uma-linha
+      } else {
+        for (const assignment of current.role_assignments) {
+          if (assignment.role.key === ORGANIZATION_VIEW_ROLE) {
+            await txUserRoles.removeAssignment(assignment.id, input.tenantId); // B-USERS-CONCESSAO:retira-uma-linha
+          }
+        }
+      }
+
+      // Passo 8 — Q1 respondida pelo dono (20/11, `D-DONO-2011-RESPOSTAS`, Q1 = (a)): dar ou tirar a visão NÃO encerra as
+      // sessões. O middleware persistente relê os papéis do banco a cada pedido, então o efeito vale no próximo pedido e a
+      // pessoa segue logada (o técnico no campo não cai). Nenhuma sessão é tocada aqui. // B-USERS-CONCESSAO:sessoes
+
+      const actorId = isUuid(input.actorUserId ?? "")
+        ? (
+            await tx.user.findFirst({
+              where: { id: input.actorUserId!, tenant_id: input.tenantId },
+              select: { id: true },
+            })
+          )?.id ?? null
+        : null;
+
+      const savedUser = await txUsers.findByIdForTenant(input.userId, input.tenantId);
+
+      if (!savedUser) {
+        throw new Error(`User not found after organization view change: ${input.userId}`);
+      }
+
+      const updatedUser = mapUserFromPrisma(savedUser);
+
+      // Passo 9: auditoria na MESMA transação — se ela falhar, a concessão se desfaz. Só a lista permitida (nome, status,
+      // papéis) e o `change`; nada de e-mail, tenant_id nem token.
+      await new EnterpriseAuditLogService(txAudit).record({
+        tenantId: input.tenantId,
+        actorId,
+        actorType: actorId ? "user" : "system",
+        action: "user.updated",
+        resourceType: "user",
+        resourceId: input.userId,
+        outcome: "success",
+        severity: "info",
+        metadata: {
+          before: toUserAuditSnapshot({ name: current.name, status: current.status, roles: currentRoles }),
+          after: toUserAuditSnapshot(updatedUser),
+          change: input.granted ? "organization_view.granted" : "organization_view.revoked",
         },
       });
 
@@ -713,6 +923,23 @@ export function mapUserTeamsFromPrisma(
     type: member.team.type,
   }));
 }
+
+// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
+// gestor de unidade pode mudar.
+function permissionKeysByRole(
+  people: ReadonlyArray<{
+    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
+    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
+  }>,
+): string[] {
+  return people.flatMap((person) => {
+    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
+    return person.role_assignments
+      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
+      .filter((key) => !denied.has(key));
+  });
+}
+
 export function mapRoleAssignmentsFromPrisma(
   assignments: ReadonlyArray<{ readonly role: { readonly key: string } }>,
 ): Role[] {

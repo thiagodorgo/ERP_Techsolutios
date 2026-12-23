@@ -12,6 +12,7 @@ import type {
   LoginCandidate,
   Tenant,
   TenantMembership,
+  SetOrganizationViewInput,
   UpdateUserInput,
   User,
   UserPermissionGrant,
@@ -32,6 +33,8 @@ export type ICoreSaasService = {
   createUser(input: CreateUserInput, actor?: AuthenticatedActor): Promise<CreatedUser>;
   grantUserAccess(input: GrantUserAccessInput, actor: AuthenticatedActor): Promise<GrantedUserAccess>;
   updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): Promise<User>;
+  // B-USERS-CONCESSAO-PAINEL (§2.3) — concede ou retira SÓ a "Visão da organização" (um vínculo), idempotente e auditado.
+  setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
   // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem

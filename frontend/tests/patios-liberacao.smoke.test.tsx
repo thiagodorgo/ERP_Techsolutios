@@ -83,6 +83,8 @@ function buildStatement(overrides: Partial<ChargeStatementView> = {}): ChargeSta
     ],
     subtotals: [{ kind: "REMOVAL", kindLabel: "Remoção", total: "150.00" }],
     total: "150.00",
+    paidTotal: "0.00",
+    balance: "150.00",
     cap: null,
     asOf: "2026-07-27T12:00:00.000Z",
     reconciliationPending: false,
@@ -98,6 +100,9 @@ function readyRelease(): ReleaseDto {
     recipientDocument: "123.456.789-00",
     recipientRelationship: "OWNER",
     recipientRelationshipLabel: "Proprietário",
+    // B-LEG-M01-06b — o servidor passou a exigir telefone e rua de quem retira na restituição definitiva.
+    recipientPhone: "(81) 90000-0000",
+    recipientStreet: "Rua Exemplo",
     authorityApprovedAt: "2026-07-27T11:00:00.000Z",
     authorityReference: "Ofício 4521/2026",
   });
@@ -112,26 +117,27 @@ function settledStatement(): ChargeStatementView {
 }
 
 // ── (1) Predicado PURO do gate: o botão só habilita com as 5 pré-condições satisfeitas ───────────────────────
-test("gate I5: isConsumeEnabled só é true com as 5 pré-condições satisfeitas (espelho de guardReleaseGate)", () => {
+test("gate I5: isConsumeEnabled só é true com todas as pré-condições satisfeitas (espelho de guardReleaseGate)", () => {
   const ready = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
-  assert.equal(ready.length, 5);
+  assert.equal(ready.length, 6);
   assert.equal(isConsumeEnabled(ready), true);
 
   // Cada pré-condição, quebrada isoladamente, DESABILITA a consumação.
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck({ satisfied: false })], settledStatement())), false, "checklist obrigatório pendente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), authorityApprovedAt: null }), [buildCheck()], settledStatement())), false, "autoridade ausente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), recipientName: null }), [buildCheck()], settledStatement())), false, "quem retira ausente");
+  assert.equal(isConsumeEnabled(deriveReleaseGate(buildRelease({ ...readyRelease(), recipientStreet: null }), [buildCheck()], settledStatement())), false, "rua ausente");
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], buildStatement())), false, "débitos em aberto");
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement().reconciliationPending ? settledStatement() : { ...settledStatement(), reconciliationPending: true })), false, "reconciliação pendente");
   // Sem a guia de débitos (statement null) a UI NÃO afirma que os débitos estão quitados → mantém desabilitado.
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], null)), false, "guia indisponível");
 });
 
-test("gate: a ordem das 5 pré-condições espelha guardReleaseGate (reconciliação→débitos→checklist→autoridade→quem retira)", () => {
+test("gate: a ordem das pré-condições espelha guardReleaseGate (reconciliação→débitos→checklist→autoridade→quem retira→contato)", () => {
   const gate = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
   assert.deepEqual(
     gate.map((precondition) => precondition.key),
-    ["reconciliation_pending", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing"],
+    ["reconciliation_pending", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing", "recipient_contact_missing"],
   );
 });
 
@@ -226,36 +232,36 @@ test("PEND-725-1: 422 requirement_automatic vira PT-BR, marca somente leitura e 
 
 // ── (3) Honestidade de dinheiro: exibe settledTotal/total sem afirmar "quitado" com débito em aberto ─────────
 test("QuitacaoPanel: com débito em aberto exibe o Total apurado, mas NÃO afirma que foi quitado", () => {
-  const html = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const html = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(html, /Total devido/); // sem reconciliação pendente → "Total devido"
   assert.match(html, /R\$/);
   assert.match(html, /150,00/);
   assert.match(html, /Registrar quitação/);
   // Honestidade: nada de "quitação registrada"/"total quitado" antes de existir um resultado de settle.
   assert.doesNotMatch(html, /Quitação registrada/);
-  assert.doesNotMatch(html, /Total quitado/);
+  assert.doesNotMatch(html, /Recebido nesta quitação/);
 });
 
 test("QuitacaoPanel: sob reconciliação pendente o total é 'apurado' (memória de cálculo), não 'devido'", () => {
-  const html = renderToString(<QuitacaoPanel statement={buildStatement({ reconciliationPending: true, overAccruedDailies: 2 })} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const html = renderToString(<QuitacaoPanel statement={buildStatement({ reconciliationPending: true, overAccruedDailies: 2 })} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(html, /Total apurado \(memória de cálculo\)/);
   assert.doesNotMatch(html, /Total devido/);
 });
 
-test("QuitacaoPanel: após o settle exibe settledTotal + estornoCount REAIS do backend (BRL, sem float cru)", () => {
+test("QuitacaoPanel: após o settle exibe o valor DESTE ato, o total do veículo à parte e o estornoCount do backend (BRL, sem float cru)", () => {
   const html = renderToString(
     <QuitacaoPanel
       statement={settledStatement()}
-      settleResult={{ settledTotal: "150.00", settledCount: 1, estornoCount: 2, chargeIds: ["c1"] }}
+      settleResult={{ settledTotal: "150.00", settledCount: 3, estornoCount: 2, chargeIds: ["c1"], titleId: null, amount: "40.00", chargeCount: 1, replayed: false }}
       canSettle
       busy={false}
-      error={null}
       onSettle={() => {}}
     />,
   );
   assert.match(html, /Quitação registrada/);
-  assert.match(html, /Total quitado/);
-  assert.match(html, /150,00/);
+  assert.match(html, /Recebido nesta quitação<\/span><span>R\$\u00a040,00/);
+  assert.match(html, /1 encargo</);
+  assert.match(html, /Total pago neste veículo, com esta quitação: R\$\u00a0150,00/);
   assert.match(html, /2 estornos de reconciliação lançados/);
 });
 
@@ -267,12 +273,12 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
   assert.doesNotMatch(gateDenied, /Consumar liberação/);
 
   // Quitação sem charging:settle → sem botão de quitar.
-  const settleDenied = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle={false} busy={false} error={null} onSettle={() => {}} />);
+  const settleDenied = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle={false} busy={false} onSettle={() => {}} />);
   assert.match(settleDenied, /não tem permissão para registrar a quitação/);
   assert.doesNotMatch(settleDenied, /Registrar quitação/);
 
   // Quitação sem guia (empty honesto).
-  const noStatement = renderToString(<QuitacaoPanel statement={null} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const noStatement = renderToString(<QuitacaoPanel statement={null} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(noStatement, /Guia de débitos indisponível/);
 
   // Error → Alert de falha.
@@ -295,7 +301,7 @@ test("§2.8: documento/referência do ato renderizam SÓ no comprovante — no d
 });
 
 test("selo da autoridade mostra SÓ o instante do ato (nunca o id interno do aprovador nem a referência)", () => {
-  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} canApprove busy={false} error={null} onApprove={() => {}} />);
+  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} processId="proc-1" context={{}} canApprove canAttach busy={false} error={null} onAttached={async () => undefined} onApprove={() => {}} />);
   assert.match(html, /Autorização registrada/);
   assert.match(html, /Autorizada pela autoridade solicitante em/);
   assert.doesNotMatch(html, /Ofício 4521\/2026/); // referência do ato só no comprovante
@@ -508,7 +514,7 @@ test("demo 02/11 — defeito 2: depois de 'Registrar encargo' a Guia recarrega A
 
   // O modal espera o onDone (a recarga da Guia) ainda em "Registrando…", com o botão desabilitado.
   const modal = read("../src/modules/patios/charges/components/LancamentoChargeModal.tsx");
-  assert.match(modal, /await createCharge\(context, processId, input\);\s*await onDone\(\);/);
+  assert.match(modal, /await createCharge\(context, processId, \{ \.\.\.input, clientActionId \}\);[\s\S]*?await onDone\(\);/);
   assert.match(modal, /onDone: \(\) => void \| Promise<void>/);
 
   // As duas portas do dossiê (página e modal do pátio) recarregam a Guia e SÓ ENTÃO fecham o modal.

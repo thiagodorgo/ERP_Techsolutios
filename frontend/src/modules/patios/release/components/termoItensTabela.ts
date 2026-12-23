@@ -126,7 +126,8 @@ function decimalParts(raw: string): { negative: boolean; integer: string; fracti
   return { negative: match[1] === "-", integer: match[2].replace(/^0+(?=\d)/, ""), fraction: (match[3] ?? "").padEnd(2, "0").slice(0, 2) };
 }
 
-export function formatTermMoney(raw: string): string {
+export function formatTermMoney(raw: string | null): string {
+  if (raw === null) return "";
   const value = decimalParts(raw);
   const integer = value.integer.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `R$ ${value.negative ? "-" : ""}${integer},${value.fraction}`;

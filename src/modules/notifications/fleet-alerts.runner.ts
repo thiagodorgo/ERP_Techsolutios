@@ -1,4 +1,4 @@
-import type { Role } from "../core-saas/permissions/catalog.js";
+import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import { runFineDueNotifications } from "../fines/fine.notifications.js";
 import { createDefaultFineRepository } from "../fines/fine.service.js";
 import { runInsuranceRenewalNotifications } from "../insurance-policies/insurance-policy.notifications.js";
@@ -7,6 +7,7 @@ import { runReorderPointNotifications } from "../inventory/inventory.notificatio
 import { createDefaultInventoryRepository } from "../inventory/inventory.service.js";
 import { runMaintenanceDueNotifications } from "../maintenance-orders/maintenance-order.notifications.js";
 import { createDefaultMaintenanceOrderRepository } from "../maintenance-orders/maintenance-order.service.js";
+import { FLEET_NOTICE_SCREENS } from "./fleet-notice-access.js";
 import { createDefaultNotificationService, type NotificationService } from "./notification.service.js";
 import type { NotificationRecipientCandidate } from "./notification.types.js";
 
@@ -27,16 +28,18 @@ import type { NotificationRecipientCandidate } from "./notification.types.js";
  */
 
 /**
- * Default management roles whose active users receive fleet alerts. Managers and
- * tenant admins hold every fleet read permission (maintenance/fines/insurance/
- * inventory) plus `notifications:read`, so they are the intended audience; the
- * platform `super_admin` is included for completeness. No new user field.
+ * Management roles whose active users are candidates for these alerts. The role alone
+ * is NOT enough for fine, insurance and maintenance alerts: they carry Fleet data, so
+ * each one only goes to who also holds the matching Fleet screen (granted per person).
+ * The reorder-point alert belongs to Inventory and keeps going to every candidate.
  */
 export const FLEET_ALERT_RECIPIENT_ROLES: readonly Role[] = ["super_admin", "tenant_admin", "manager"];
 
+export type FleetAlertRecipient = Pick<NotificationRecipientCandidate, "userId" | "permissions">;
+
 export type RunFleetAlertsContext = {
   readonly tenantId: string;
-  readonly recipientUserIds: readonly string[];
+  readonly recipients: readonly FleetAlertRecipient[];
   readonly now?: Date;
 };
 
@@ -51,10 +54,10 @@ export type FleetAlertsSummary = {
  * Pure selection of the fleet-alert recipients from a tenant's candidates: active
  * users holding at least one management role, de-duplicated and order-preserving.
  */
-export function selectFleetAlertRecipientIds(
+export function selectFleetAlertRecipients(
   candidates: readonly NotificationRecipientCandidate[],
-): string[] {
-  const recipients: string[] = [];
+): NotificationRecipientCandidate[] {
+  const recipients: NotificationRecipientCandidate[] = [];
   const seen = new Set<string>();
 
   for (const candidate of candidates) {
@@ -63,10 +66,20 @@ export function selectFleetAlertRecipientIds(
     if (seen.has(candidate.userId)) continue;
 
     seen.add(candidate.userId);
-    recipients.push(candidate.userId);
+    recipients.push(candidate);
   }
 
   return recipients;
+}
+
+export function selectFleetAlertRecipientIds(candidates: readonly NotificationRecipientCandidate[]): string[] {
+  return selectFleetAlertRecipients(candidates).map((candidate) => candidate.userId);
+}
+
+/** Of the management candidates, only who holds the Fleet screen that opens the content of this alert. */
+function recipientIdsWithScreen(candidates: readonly FleetAlertRecipient[], screen: Permission): string[] {
+  const recipients = candidates.filter((person) => person.permissions.includes(screen));
+  return recipients.map((person) => person.userId);
 }
 
 /**
@@ -77,10 +90,10 @@ export function selectFleetAlertRecipientIds(
 export async function resolveFleetAlertRecipients(
   tenantId: string,
   service?: NotificationService,
-): Promise<string[]> {
+): Promise<NotificationRecipientCandidate[]> {
   const notificationService = service ?? (await createDefaultNotificationService());
 
-  return selectFleetAlertRecipientIds(await notificationService.listRecipientCandidates(tenantId));
+  return selectFleetAlertRecipients(await notificationService.listRecipientCandidates(tenantId));
 }
 
 /**
@@ -91,7 +104,7 @@ export async function resolveFleetAlertRecipients(
 export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<FleetAlertsSummary> {
   const now = context.now ?? new Date();
 
-  if (context.recipientUserIds.length === 0) {
+  if (context.recipients.length === 0) {
     return { maintenance: 0, fines: 0, insurance: 0, reorder: 0 };
   }
 
@@ -123,7 +136,7 @@ export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<Fl
     tenantId: context.tenantId,
     repository: maintenanceRepository,
     notificationService,
-    recipientUserIds: context.recipientUserIds,
+    recipientUserIds: recipientIdsWithScreen(context.recipients, FLEET_NOTICE_SCREENS.maintenance_order),
     now,
     resolveEffectiveOdometerByVehicle,
   });
@@ -132,7 +145,7 @@ export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<Fl
     tenantId: context.tenantId,
     repository: fineRepository,
     notificationService,
-    recipientUserIds: context.recipientUserIds,
+    recipientUserIds: recipientIdsWithScreen(context.recipients, FLEET_NOTICE_SCREENS.fine),
     now,
   });
 
@@ -140,7 +153,7 @@ export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<Fl
     tenantId: context.tenantId,
     repository: insuranceRepository,
     notificationService,
-    recipientUserIds: context.recipientUserIds,
+    recipientUserIds: recipientIdsWithScreen(context.recipients, FLEET_NOTICE_SCREENS.insurance_policy),
     now,
   });
 
@@ -148,7 +161,7 @@ export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<Fl
     tenantId: context.tenantId,
     repository: inventoryRepository,
     notificationService,
-    recipientUserIds: context.recipientUserIds,
+    recipientUserIds: context.recipients.map((person) => person.userId),
     now,
   });
 

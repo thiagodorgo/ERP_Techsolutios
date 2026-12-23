@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../../database/rls.js";
+import { readEffectiveReachInTx } from "../access-scope/effective-reach.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -25,6 +26,11 @@ export class RlsUserAccessScopeRepository {
 
   listByUserForTenant(userId: string, tenantId: string) {
     return withTenantRls(this.client, tenantId, (tx) => resolveCanonicalUserAccessScopes(tx, userId, tenantId));
+  }
+
+  // B-DEPLOY-ACESSOS-INICIAIS (F6) — o alcance EFETIVO (com a regra do administrador), numa transação só.
+  readEffectiveReachForTenant(userId: string, tenantId: string) {
+    return withTenantRls(this.client, tenantId, (tx) => readEffectiveReachInTx(tx, { tenantId, userId }));
   }
 }
 
@@ -94,4 +100,17 @@ export async function resolveCanonicalUserAccessScopes(
       updated_at: new Date(0),
     })),
   ];
+}
+
+// Alguma linha gravada em `user_access_scopes`. A filial antiga do cadastro, que o leitor acima acrescenta quando não há
+// linha nenhuma, não conta: ela é herança do sistema antigo, e não uma restrição que alguém tenha escolhido.
+export function hasRecordedAccessScope(scopes: ReadonlyArray<{ readonly id: string }>): boolean {
+  return scopes.length > 0 && !scopes.some((scope) => scope.id.startsWith("legacy-branch:"));
+}
+
+export async function isOrganizationAdministratorInTx(tx: Prisma.TransactionClient, userId: string, tenantId: string): Promise<boolean> {
+  const assignments = await tx.userRoleAssignment.count({
+    where: { tenant_id: tenantId, user_id: userId, role: { key: "tenant_admin" } },
+  });
+  return assignments > 0;
 }

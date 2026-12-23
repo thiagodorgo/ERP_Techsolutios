@@ -11,7 +11,7 @@ import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.j
 import { resolveTransition, type ReleaseForRepairStartGateInput } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import type { PrismaClient } from "@prisma/client";
-import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { RlsPrismaBranchRepository } from "../branches/branch-prisma.repository.js";
@@ -26,6 +26,9 @@ import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
+import { approvalProcessNotFound, parseApproval, releaseDocumentTypeFor } from "./release-approval.js";
+import { createSamePersonNotice, readSamePersonAudience, type SamePersonNotice } from "./release-approval.notifications.js";
+import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
@@ -43,6 +46,7 @@ import {
   type InvoiceRecipientRole,
   type RecipientContactFields,
   type RecipientRelationship,
+  type ReleaseApprovalView,
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
@@ -53,7 +57,6 @@ import {
 import {
   maskAuthorityReference,
   optionalString,
-  parseAuthorityReference,
   isRecipientPhone,
   RECIPIENT_CONTACT_MAX,
   parseCarrierPlate,
@@ -146,6 +149,7 @@ export class ReleaseService {
       checkedAt: null,
       legacyBilledThrough: null,
     }),
+    private readonly noticeSamePerson?: SamePersonNotice,
   ) {}
 
   // B-GRV-RELEASE-FAIL-CLOSED — a alçada é obrigatória: sem o leitor injetado a operação recusa com 503 próprio
@@ -165,6 +169,11 @@ export class ReleaseService {
     if (!canAccessScopedResource(scope, resource)) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+  }
+
+  // Antes de qualquer efeito (diária, conciliação, dossiê). A reverificação sob a trava do processo é do repositório.
+  private async assertNoActiveRenajud(tenantId: string, processId: string): Promise<void> {
+    if (await this.repository.hasActiveRenajud(tenantId, processId)) throw renajudActiveError();
   }
 
   private async readLegacyBilledPeriod(tenantId: string, processId: string): Promise<LegacyBilledPeriodResult> {
@@ -384,7 +393,7 @@ export class ReleaseService {
   }
 
   // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
-  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+  async get(actor: { tenantId: string; userId?: string; permissions?: readonly string[] }, processId: string): Promise<ReleaseView> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
@@ -396,8 +405,20 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
-    return this.withDerivedYardExit(view);
+    const derived = await this.withDerivedYardExit(view);
+    const approves = actor.permissions?.includes(RELEASE_PERMISSIONS.approve) && canAccessRequiredYard(scope, process.yardId);
+    return approves && actor.userId ? { ...derived, approval: await this.readApproval(actor.tenantId, actor.userId, derived) } : derived;
   }
+
+  // O que a tela precisa para autorizar: o documento pedido, os que servem e se a pessoa conferiu o sistema antigo.
+  private async readApproval(tenantId: string, userId: string, view: ReleaseView): Promise<ReleaseApprovalView> {
+    const documentType = releaseDocumentTypeFor(view.checks);
+    if (view.release.authorityApprovedAt) {
+      return { documentType, documents: [], checkedLegacy: false, samePersonReason: view.release.authoritySamePersonReason };
+    }
+    return { documentType, ...(await this.repository.readApproval({ tenantId, processId: view.release.processId, documentType, userId })) };
+  }
+
   private async resolveActiveReleaseView(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
@@ -440,6 +461,7 @@ export class ReleaseService {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
     if (startClosing.errors > 0) {
@@ -619,18 +641,26 @@ export class ReleaseService {
     });
   }
 
-  // POST /impound-processes/:id/release/approve — ATO DA AUTORIDADE (release:approve, D-Ω5P-12). Idempotente.
+  // POST /impound-processes/:id/release/approve — autorização dada por dentro (release:approve). A mesma regra para todos:
+  // documento guardado desta passagem, número dele, pátio que a pessoa alcança e duas pessoas (ou motivo). Idempotente.
   async approve(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
     const scope = await this.requireScope(actor);
-    await this.assertWriteScope(scope, actor, processId);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    // Autoriza quem alcança o PÁTIO: o recorte por autoridade lê o processo, mas não autoriza a saída dele.
+    if (!canAccessRequiredYard(scope, process.yardId)) throw approvalProcessNotFound();
+    if (!actor.userId) throw new ReleaseError(403, "RELEASE_FORBIDDEN", "actor_required", "An authenticated user is required.");
     const view = await this.resolveActiveReleaseView(actor, processId);
-    return this.repository.approve({
+    const release = await this.repository.approveWithDocument({
       tenantId: actor.tenantId,
+      processId: process.id,
       releaseId: view.release.id,
-      authorityReference: parseAuthorityReference(body.authority_reference ?? body.authorityReference),
-      authorityNote: optionalString(body.authority_note ?? body.authorityNote, 500),
       actorId: actor.userId,
+      ...parseApproval(body),
     });
+    if (release.authoritySamePersonReason && release.authorityApprovedBy) {
+      await this.noticeSamePerson?.({ tenantId: actor.tenantId, processId: process.id, releaseId: release.id, approverId: release.authorityApprovedBy });
+    }
+    return release;
   }
 
   // POST /impound-processes/:id/release/revert — B-LEG-M09-05 (release:revert + impound:transition).
@@ -692,6 +722,7 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // consume
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
     await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
@@ -773,6 +804,7 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // repair
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.
@@ -987,6 +1019,10 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     },
     (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
     createPrismaLegacyBilledPeriodReader(prisma),
+    createSamePersonNotice({
+      readAudience: readSamePersonAudience(prisma),
+      notifications: async () => (await import("../notifications/notification.service.js")).createDefaultNotificationService(),
+    }),
   );
 }
 

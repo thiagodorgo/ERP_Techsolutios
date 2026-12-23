@@ -65,7 +65,7 @@ export class AttachmentService {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
     const descriptor = this.requireDescriptor(entityType);
-    this.requirePermission(actor, descriptor.permCreate);
+    this.requireWritePermissions(actor, descriptor, descriptor.permCreate);
     await this.assertOwnership(actor, descriptor, entityId);
     await this.assertWritable(actor, descriptor, entityId);
 
@@ -168,7 +168,7 @@ export class AttachmentService {
   }
 
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requirePermission(a, descriptor.permUpdate));
+    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireWritePermissions(a, descriptor, descriptor.permUpdate));
     // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
     // anexo marcado (pela PK já carregada, sem consultar receipt_snapshot) nunca sofre exclusão lógica nem física.
     // Troca/remoção do logo da filial segue desvinculando-o da filial; linha e blob ficam para a reimpressão.
@@ -263,6 +263,12 @@ export class AttachmentService {
     for (const permission of descriptor.additionalReadPermissions ?? []) {
       this.requirePermission(actor, permission);
     }
+  }
+
+  // Conjunção de escrita (enviar/apagar): a chave da ação E cada permissão adicional do descriptor.
+  private requireWritePermissions(actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor, action: Permission): void {
+    this.requirePermission(actor, action);
+    for (const permission of descriptor.additionalWritePermissions ?? []) this.requirePermission(actor, permission);
   }
 
   private async assertOwnership(

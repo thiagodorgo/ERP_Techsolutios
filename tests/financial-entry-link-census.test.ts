@@ -52,6 +52,11 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   // schema só a reflete, para o diff do Prisma não ganhar sentença nova (drill K12). O ato é
   // append-only (recibo imutável, sem desfazer do lançamento) — não é dono-de-desfazer.
   "ImpoundManualSettlement.entry",
+  // B-LEG-M03-08a — tabela impound_settlement_reversals (estorno da quitação do pátio, só inserção): aponta o
+  // recebimento desfeito e o contra-lançamento. Estrutural: quem recusa desfazer os dois é o par de estorno
+  // (`reversal_of`), que já vale para eles; provado em b-leg-m03-08a-reversal (memória e -db).
+  "ImpoundSettlementReversal.counter_entry",
+  "ImpoundSettlementReversal.original_entry",
   // B-LEG-M12-08H — reverso estrutural da FK `FinancialEntry.financial_category_id` (histórico
   // bancário realizado). A relação espelha o backstop RESTRICT; o lançamento é dono da FK e a
   // categoria não é dona-de-desfazer (estorno copia o id, nunca apaga a categoria).
@@ -133,6 +138,9 @@ test("[P5][censo] toda coluna `*_entry_id` FORA de FinancialEntry está registra
   // B-LEG-M04-03d — ponte estrutural e imutável da liquidação do abatimento; não é vínculo
   // dono-de-desfazer, por isso não pertence à fonte de pontas de cheque.
   registered.add("FinancialTitleAbatement.settlement_entry_id");
+  // B-LEG-M03-08a — tabela impound_settlement_reversals: as duas pontas do estorno da quitação, estruturais e imutáveis.
+  registered.add("ImpoundSettlementReversal.original_entry_id");
+  registered.add("ImpoundSettlementReversal.counter_entry_id");
 
   const found: string[] = [];
   for (const model of models) {

@@ -210,7 +210,7 @@ if (!connectionString) {
       await h.chequeService.deposit(s.actor, cheque.id);
       const winner = await holdWinner(h, s, "linked-clear", { chequeId: cheque.id });
       const loser = settle(h.chequeService.clear(s.actor, cheque.id));
-      await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "cheques", label: "clear perdedor na transição CAS do cheque" });
+      await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "financial_titles", label: "clear perdedor na transição CAS do cheque" });
       assert.equal(loser.settled(), false);
       winner.release();
       await winner.done;

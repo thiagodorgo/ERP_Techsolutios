@@ -104,14 +104,23 @@ export function CommandPaletteView({
 
 // Controlador: gerencia busca/seleção/foco e navega. Controlado por open/onClose
 // (o AppShell é dono do estado via useCommandPalette, para o atalho global Ctrl+K).
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+// `destinations` é opcional: sem ele vale a lista da organização (padrão de sempre); o console da plataforma passa a dele.
+export function CommandPalette({
+  open,
+  onClose,
+  destinations: provided,
+}: {
+  open: boolean;
+  onClose: () => void;
+  destinations?: readonly CommandDestination[];
+}) {
   const navigate = useNavigate();
   const { roles, can } = usePermissions();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const destinations = useMemo(() => buildCommandDestinations(roles, can), [roles, can]);
+  const destinations = useMemo(() => provided ?? buildCommandDestinations(roles, can), [provided, roles, can]);
   const results = useMemo(() => filterDestinations(destinations, query), [destinations, query]);
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
@@ -121,6 +130,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     setActiveIndex(0);
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);
+  }, [open]);
+
+  // Ao fechar, devolve o foco a quem estava com ele ao abrir (botão da sidebar ou o que tinha o foco).
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    return () => previous?.focus?.();
   }, [open]);
 
   // Mantém a seleção dentro do range quando a lista filtrada encolhe.

@@ -98,6 +98,8 @@ export type FuelLogCreatePayload = {
   readonly operatorId?: string;
   readonly workOrderId?: string;
   readonly isActive?: boolean;
+  // Chave deste lançamento: a nova tentativa manda a mesma, e o servidor devolve o já gravado em vez de gravar de novo.
+  readonly clientActionId?: string;
 };
 
 export type FuelLogUpdatePayload = Partial<FuelLogCreatePayload>;

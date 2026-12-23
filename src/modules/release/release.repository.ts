@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
@@ -7,21 +8,28 @@ import {
 } from "../attachments/attachment.types.js";
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
 import type { Attachment } from "../attachments/attachment.types.js";
+import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
+import { documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
   decideLegacyBilledPeriod,
+  isLegacyPaidInFull,
   type LegacyBilledPeriodResult,
   unconfirmedError,
 } from "./release-legacy-billed-period.js";
 import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
+import { renajudActiveError } from "./release-renajud-guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
+  type ApproveWithDocumentInput,
   type CarrierResolution,
   type ConsumeReleaseInput,
   type ExitForRepairInput,
   type ImpoundRelease,
+  type ReleaseApprovalDocument,
+  type ReleaseApprovalQuery,
   type ReleaseRequirementCheck,
   type ReleaseView,
   type RequirementSnapshot,
@@ -37,7 +45,8 @@ import {
 } from "./release.types.js";
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
-export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">;
+export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
 export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate" | "findYardById">;
@@ -48,6 +57,7 @@ export interface ReleaseRepository {
   // Liberação EM CURSO (IN_PROGRESS|AUTHORIZED) do processo + seus checks.
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
+  hasActiveRenajud(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
   // B-LEG-M01-06a — última liberação do processo INDEPENDENTE do status (inclui COMPLETED pós-consume):
   // setTransport pela rota precisa do releaseId para o repositório emitir o 409 release_completed (T-01),
@@ -66,7 +76,11 @@ export interface ReleaseRepository {
   // A validade é um dia, comparado com o "hoje" do fuso do pátio (CA-12). `plate` chega já normalizada pelo chamador.
   findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution>;
   setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck>;
+  /** Só o portal da autoridade usa: a autorização dada por dentro passa por `approveWithDocument`. */
   approve(input: ApproveReleaseInput): Promise<ImpoundRelease>;
+  // Autorização dada por dentro: alcance, documento guardado desta passagem e segunda pessoa, conferidos na gravação.
+  approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease>;
+  readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }>;
   // Salto B ATÔMICO: RE-VERIFICA o gate I5 sob lock + append RELEASE + status=RELEASED + release COMPLETED + vacate.
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView>;
   // B-LEG-M09-05 — revogação PRÉ-SAÍDA atômica: lock do processo/release + decisão vigente + INSERT da linha
@@ -154,8 +168,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   private readonly legacyBilledPeriodByProcess = new Map<string, {
     legacyMapped: boolean;
     promotedFromArchive: boolean;
-    latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+    latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges: string | null } | null;
   }>();
+  private readonly legacyCheckedBy = new Map<string, ReadonlySet<string>>();
 
   constructor(
     private readonly impound: ReleaseImpoundDep,
@@ -200,6 +215,12 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return (await this.getActiveReleaseView(tenantId, processId)) !== undefined;
   }
 
+  // Memória não roda em produção; dublê sem restrições (composição parcial de teste) não tem Renajud a consultar.
+  async hasActiveRenajud(tenantId: string, processId: string): Promise<boolean> {
+    const restrictions = await this.impound.listLegalRestrictions?.(tenantId, processId);
+    return (restrictions ?? []).some((restriction) => isActiveRenajud(restriction, new Date()));
+  }
+
   async findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined> {
     return this.releases.find((item) => item.tenantId === tenantId && item.id === releaseId);
   }
@@ -223,6 +244,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
     this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "start");
+    if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -390,10 +412,64 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return updated;
   }
 
+  // Memória não tem trava: o alcance por pátio é o que o serviço já conferiu, e o resto segue a ordem do Prisma.
+  async approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease> {
+    const attachments = await this.listCustodyDocuments(input.tenantId, input.processId);
+    const index = this.requireActiveIndex(input.tenantId, input.releaseId);
+    const current = this.releases[index];
+    if (current.authorityApprovedAt) return current;
+    const document = selectStoredCustodyDocuments(
+      attachments,
+      { tenantId: input.tenantId, processId: input.processId, types: [releaseDocumentTypeFor(this.checksFor(input.tenantId, input.releaseId))] },
+      this.documentsInUse(input.tenantId),
+    ).find((candidate) => candidate.id === input.documentId);
+    if (!document) throw documentRequired();
+    const checkedLegacy = this.hasLegacyCheckBy(input.tenantId, input.processId, input.actorId);
+    if (checkedLegacy && !input.samePersonReason) throw secondPersonRequired();
+    const updated: ImpoundRelease = {
+      ...current,
+      status: "AUTHORIZED",
+      authorityApprovedBy: input.actorId,
+      authorityApprovedAt: new Date(),
+      authorityReference: input.reference,
+      authorityNote: input.note,
+      authorityDocumentId: document.id,
+      authoritySamePersonReason: checkedLegacy ? input.samePersonReason : undefined,
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    };
+    this.releases[index] = updated;
+    return updated;
+  }
+
+  async readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }> {
+    const attachments = await this.listCustodyDocuments(input.tenantId, input.processId);
+    return {
+      documents: selectStoredCustodyDocuments(
+        attachments,
+        { tenantId: input.tenantId, processId: input.processId, types: [input.documentType] },
+        this.documentsInUse(input.tenantId),
+      ).map(({ id, documentType, uploadedAt }) => ({ id, documentType, uploadedAt })),
+      checkedLegacy: this.hasLegacyCheckBy(input.tenantId, input.processId, input.userId),
+    };
+  }
+
+  /** Documentos que sustentam uma autorização de pé: não se apagam nem servem a outra saída. */
+  documentsInUse(tenantId: string): ReadonlySet<string> {
+    return new Set(
+      this.releases.flatMap((release) =>
+        release.tenantId === tenantId && release.status !== "REVOKED" && release.authorityDocumentId ? [release.authorityDocumentId] : []),
+    );
+  }
+
+  private hasLegacyCheckBy(tenantId: string, processId: string, userId: string): boolean {
+    return this.legacyCheckedBy.get(`${tenantId}:${processId}`)?.has(userId) ?? false;
+  }
+
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
-    this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
+    const legacyBilledPeriod = this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
     // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
     // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
     // DB-authoritative do charging-side vive no Prisma repo). Aqui re-checa o release-side (autoridade/quem-retira/
@@ -444,7 +520,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       if (chargeState.persistedDailyCount < input.chargeBasis.expectedDailyCount) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
       }
-      if (chargeState.exigibleCount === 0) {
+      const legacyPaidInFull = isLegacyPaidInFull(legacyBilledPeriod, input.chargeBasis.expectedDailyCount);
+      if (chargeState.exigibleCount === 0 && !legacyPaidInFull) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
       }
       if (!chargeState.debtsSettled) {
@@ -493,6 +570,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (await this.hasActiveRelease(input.tenantId, input.processId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
+    if (await this.hasActiveRenajud(input.tenantId, input.processId)) throw renajudActiveError();
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -699,7 +777,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const spots = await this.yard.listSpotsByYard({ tenantId, yardId: process.yardId });
     const parked = spots.find((spot) => spot.currentProcessId === processId);
     if (parked) {
-      await this.yard.vacate({ tenantId, spotId: parked.id, actorId });
+      await this.yard.vacate({ tenantId, spotId: parked.id, actorId, expectedProcessId: processId });
     }
   }
 
@@ -767,6 +845,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.authorityDecisionsByRelease.clear();
     this.reversals.length = 0;
     this.legacyBilledPeriodByProcess.clear();
+    this.legacyCheckedBy.clear();
   }
 
   setLegacyBilledPeriodForTests(
@@ -775,13 +854,15 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     input: {
       legacyMapped: boolean;
       promotedFromArchive?: boolean;
-      latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+      latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges?: string | null } | null;
+      checkedBy?: readonly string[];
     },
   ): void {
+    this.legacyCheckedBy.set(`${tenantId}:${processId}`, new Set(input.checkedBy ?? []));
     this.legacyBilledPeriodByProcess.set(`${tenantId}:${processId}`, {
       legacyMapped: input.legacyMapped,
       promotedFromArchive: input.promotedFromArchive ?? false,
-      latest: input.latest ?? null,
+      latest: input.latest ? { ...input.latest, otherCharges: input.latest.otherCharges ?? null } : null,
     });
   }
 
@@ -798,8 +879,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     tenantId: string,
     processId: string,
     _gesture: "start" | "consume",
-  ): void {
+  ): LegacyBilledPeriodResult {
     const result = this.readLegacyBilledPeriodForTests(tenantId, processId);
     if (result.applies && result.status !== "confirmed") throw unconfirmedError();
+    return result;
   }
 }

@@ -15,6 +15,7 @@ import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
 // Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
 async function quitFull<A>(
@@ -444,7 +445,7 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
   await deps.releaseService.start(who, process.id, { recipient_name: "Retirante Diferente" });
   await deps.releaseService.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(deps.chargeService, tenantId, process.id, who);
-  await deps.releaseService.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
+  await deps.releaseService.approve(who, process.id, { authority_reference: "OFICIO-2026-0001", ...(await attachReleaseDocument(who, process.id)) });
   await deps.releaseService.consume(who, process.id);
 
   const unsettled = await deps.charges.createManualCharge({

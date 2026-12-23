@@ -618,6 +618,7 @@ async function teardown(h: Harness): Promise<void> {
         "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",
         tenantId,
       );
+      await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from users where tenant_id = $1::uuid", tenantId);

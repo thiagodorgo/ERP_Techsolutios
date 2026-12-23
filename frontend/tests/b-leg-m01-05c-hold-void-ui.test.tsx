@@ -103,18 +103,21 @@ function event(seq: number, payload: Record<string, unknown> | null, occurredAt 
 
 const INSPECTION = { inspection: null, photos: [], requiredSets: [], complete: true, stages: [], positions: [] };
 
-type Reply = { readonly status: number; readonly reason?: string; readonly body?: unknown };
+type Reply = { readonly status: number; readonly reason?: string; readonly code?: string; readonly body?: unknown };
 type Net = {
   status: string;
   statusLabel: string | null;
+  yardId: string | null;
   events: unknown[];
+  processes: unknown[];
+  charges: unknown[];
   replies: Record<string, Reply>;
   posts: { readonly path: string; readonly body: Record<string, unknown> }[];
 };
-const net: Net = { status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", events: [], replies: {}, posts: [] };
+const net: Net = { status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", yardId: null, events: [], processes: [], charges: [], replies: {}, posts: [] };
 const calls: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const apiError = (status: number, reason: string) => json(status, { error: { code: "X", reason, message: "mensagem interna do servidor" } });
+const apiError = (status: number, reason: string, code = "X") => json(status, { error: { code, reason, message: "mensagem interna do servidor" } });
 
 function installFetch() {
   calls.length = 0;
@@ -129,10 +132,15 @@ function installFetch() {
       net.posts.push({ path, body });
       const reply = net.replies[path];
       if (!reply) return apiError(405, "metodo_nao_previsto");
-      if (reply.status >= 400) return apiError(reply.status, reply.reason ?? "erro");
+      if (reply.status >= 400) return apiError(reply.status, reply.reason ?? "erro", reply.code);
       return json(reply.status, reply.body ?? { data: {} });
     }
-    if (path === base) return json(200, { data: detail({ status: net.status, statusLabel: net.statusLabel }) });
+    if (path === "/impound-processes") {
+      calls.push(`LISTA ${url}`);
+      return json(200, { items: net.processes, pagination: { limit: 100, offset: 0, total: net.processes.length } });
+    }
+    if (path === `${base}/charges/statement`) return json(200, { data: { processId: PROCESS_ID, total: "0.00", paidTotal: "0.00", balance: "0.00", lines: net.charges } });
+    if (path === base) return json(200, { data: detail({ status: net.status, statusLabel: net.statusLabel, yardId: net.yardId }) });
     if (path === `/impound-processes/${NEW_PROCESS_ID}`) return json(200, { data: detail({ id: NEW_PROCESS_ID, status: "RECEPTION", statusLabel: "Recepção" }) });
     if (path.endsWith("/events")) return json(200, { items: path === `${base}/events` ? net.events : [] });
     if (path.endsWith("/verify")) return json(200, { data: { processId: PROCESS_ID, valid: true, eventCount: 3, headHash: "a".repeat(64), brokenAt: null, checkedAt: "2026-10-01T12:00:00.000Z" } });
@@ -224,7 +232,10 @@ async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
 function resetNet(over: Partial<Net> = {}) {
   net.status = "ACTIVE_CUSTODY";
   net.statusLabel = "Custódia ativa";
+  net.yardId = null;
   net.events = [];
+  net.processes = [];
+  net.charges = [];
   net.replies = {};
   net.posts = [];
   Object.assign(net, over);
@@ -438,6 +449,101 @@ test("B-LEG-M01-05c: atos do processo aparecem só com a chave literal, no estad
       assert.match(text(atosPanel(view.container)!), /Este processo está sem bloqueio ativo para levantar\./);
     } finally {
       await view.unmount();
+    }
+  });
+});
+
+const REPEATED_KEYS = ["impound:read", "impound:void", "charging:read", "charging:create", "screen:impound_charges"];
+const ORIGINAL = { id: NEW_PROCESS_ID, vehiclePlate: "ABC1D23", status: "RECEPTION", statusLabel: "Recepção", yardId: "yard-1", createdAt: "2026-10-01T11:00:00.000Z" };
+const repeatedBox = (root: MiniDomNode) => byId(root, "ato-anular-repetido");
+async function check(el: MiniDomElement | undefined, checked: boolean) {
+  assert.ok(el, "caixa ausente");
+  await act(async () => (propsOf(el).onChange as (event: unknown) => void)({ target: { checked }, currentTarget: { checked } }));
+  await settle();
+}
+
+test("B-GRV-PROCESSO-ENTRADA-REENVIO F2: anular como repetido de outro processo", async (t) => {
+  const process = { status: "RECEPTION", statusLabel: "Recepção", yardId: "yard-1" };
+
+  await t.test("marca a caixa, escolhe o que fica e manda o pedido; trocar a escolha troca a chave", async () => {
+    seed(REPEATED_KEYS);
+    resetNet({ ...process, processes: [ORIGINAL, { ...ORIGINAL, id: "proc-fechado", status: "RELEASED" }, { ...ORIGINAL, id: "outra-placa", vehiclePlate: "ABC1D234" }, { ...ORIGINAL, id: PROCESS_ID }], replies: { [VOID_PATH]: { status: 409, reason: "void_effect_exists", code: "VOID_EFFECT_EVIDENCE" } } });
+    const view = await mount();
+    try {
+      assert.equal(calls.some((call) => call.startsWith("LISTA")), false, "sem marcar, a lista não é lida");
+      await typeInto(byId(view.container, "ato-anular-motivo"), "Aberto em dobro");
+      await check(repeatedBox(view.container), true);
+      assert.ok(calls.includes("LISTA /impound-processes?yard_id=yard-1&plate=ABC1D23&limit=100"), calls.filter((call) => call.startsWith("LISTA")).join());
+      const select = byId(view.container, "ato-anular-original");
+      const values = elements(select!, (el) => el.localName === "option").map((el) => propsOf(el).value);
+      assert.deepEqual(values, ["", NEW_PROCESS_ID], "só o aberto da mesma placa, nunca ele mesmo");
+      assert.equal(isDisabled(byAria(view.container, "Anular processo")), true, "sem escolher o que fica, o botão espera");
+      await typeInto(select, NEW_PROCESS_ID);
+      await press(byAria(view.container, "Anular processo"));
+      assert.match(text(atosPanel(view.container)!), /o processo já tem vistoria concluída, foto, pertence ou documento registrado, e isso é prova\./);
+      await press(byAria(view.container, "Anular processo"));
+      await check(repeatedBox(view.container), false);
+      await press(byAria(view.container, "Anular processo"));
+      const bodies = net.posts.map((post) => post.body);
+      assert.deepEqual(bodies.map((body) => body.duplicate_of_process_id), [NEW_PROCESS_ID, NEW_PROCESS_ID, undefined]);
+      assert.equal(bodies[0]!.client_action_id, bodies[1]!.client_action_id, "o mesmo pedido repete a chave");
+      assert.notEqual(bodies[1]!.client_action_id, bodies[2]!.client_action_id, "outro pedido, outra chave");
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  await t.test("a caixa some com cobrança sem a segunda chave, e fora de remoção e recepção", async () => {
+    const line = { id: "c-1", kind: "REMOVAL", quantity: "1.00", unitAmount: "180.00", totalAmount: "180.00", currency: "BRL", createdAt: "2026-10-01T12:00:00.000Z" };
+    for (const [label, permissions, over, shown] of [
+      ["cobrança e as duas chaves", REPEATED_KEYS, { charges: [line] }, true],
+      ["cobrança sem a segunda chave", ["impound:read", "impound:void", "charging:read", "screen:impound_charges"], { charges: [line] }, false],
+      ["sem cobrança, só anular", ["impound:read", "impound:void", "charging:read", "screen:impound_charges"], {}, true],
+      ["em custódia", REPEATED_KEYS, { status: "ACTIVE_CUSTODY" }, false],
+    ] as const) {
+      seed(permissions);
+      resetNet({ ...process, ...over });
+      const view = await mount();
+      try {
+        assert.ok(byAria(view.container, "Anular processo"), `${label}: o cartão de anular existe`);
+        assert.equal(Boolean(repeatedBox(view.container)), shown, label);
+      } finally {
+        await view.unmount();
+      }
+    }
+  });
+
+  await t.test("sem outro processo, a tela diz; as recusas novas viram frase de negócio", async () => {
+    seed(REPEATED_KEYS);
+    resetNet({ ...process });
+    const view = await mount();
+    try {
+      await check(repeatedBox(view.container), true);
+      assert.match(text(atosPanel(view.container)!), /Não há outro processo aberto deste veículo neste pátio\./);
+    } finally {
+      await view.unmount();
+    }
+    const { impoundActionErrorMessage } = await import("../src/modules/patios/processes/processes.service");
+    for (const [reason, status, message] of [
+      ["void_charge_permission_required", 403, /permissão de lançar ajuste de cobrança/],
+      ["duplicate_not_same_fact", 409, /não são a mesma entrada/],
+      ["survivor_not_arrived", 409, /^O processo que fica ainda não tem a chegada registrada\. Registre a chegada nele e tente de novo\.$/],
+      ["void_retry", 409, /Nada foi gravado; tente de novo/],
+    ] as const) assert.match(impoundActionErrorMessage(reason, status), message);
+  });
+
+  await t.test("o anulado como repetido aponta o processo que ficou, nas 3 aparências", async () => {
+    for (const appearance of ["A", "B", "C"] as const) {
+      seed(REPEATED_KEYS);
+      resetNet({ status: "CANCELLED", statusLabel: "Anulado", events: [event(1, null), event(2, { from: "RECEPTION", to: "CANCELLED", voidActionId: "v-1", duplicateOfProcessId: NEW_PROCESS_ID })] });
+      const view = await mount({ appearance });
+      try {
+        const link = elements(view.container, (el) => el.getAttribute("data-acao") === "abrir-processo-que-ficou")[0];
+        assert.equal(link?.getAttribute("href"), `/patios/processos/${NEW_PROCESS_ID}`, appearance);
+        assert.match(text(view.container), /Repetido de outro processo\. Abrir o processo que ficou/);
+      } finally {
+        await view.unmount();
+      }
     }
   });
 });

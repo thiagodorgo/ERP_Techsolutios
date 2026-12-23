@@ -131,6 +131,7 @@ export const WORK_ORDER_MUTATION_SCOPE = {
   legacy_complement_notify_presentations: "no_mutation",
   legacy_complement_transport_authorizations: "no_mutation",
   legacy_complement_management_reports: "no_mutation",
+  organization_view: "no_mutation", // B-USERS-CONCESSAO:mutacao
 } as const satisfies Record<Role, "tenant_wide" | "assigned_only" | "no_mutation">;
 
 export type WorkOrderMutationScope = (typeof WORK_ORDER_MUTATION_SCOPE)[Role];
@@ -167,7 +168,7 @@ export function actorMutatesAssignedOnly(actor: WorkOrderActorContext): boolean 
 //                   do dono (18/11, D-DONO-1811-71-MESMA-REGRA e D-DONO-1811-71-VISAO-SO-COM-PERMISSAO): sem a concessão
 //                   de um superior, o técnico que acumula um desses vê só as OS e os despachos dele em TODA leitura; o
 //                   módulo próprio do outro papel (a Auditoria, `GET /audit-events`) não passa por este mapa e segue como é.
-//                   A concessão é o papel `tenant_wide` "Visão da organização" (bloco B-USERS-CONCESSAO-PAINEL).
+//                   A concessão é o papel `organization_view` ("Visão da organização"), dado por quem tem `users:grant_organization_view`.
 // `satisfies Record<Role,…>`: papel novo sem entrada reprova o `npm run check` (o idioma do 07a).
 export const WORK_ORDER_READ_SCOPE = {
   super_admin: "tenant_wide",
@@ -201,7 +202,25 @@ export const WORK_ORDER_READ_SCOPE = {
   legacy_complement_notify_presentations: "nao_alarga",
   legacy_complement_transport_authorizations: "nao_alarga",
   legacy_complement_management_reports: "nao_alarga",
+  organization_view: "tenant_wide", // B-USERS-CONCESSAO:leitura
 } as const satisfies Record<Role, "tenant_wide" | "assigned_only" | "nao_alarga">;
+
+// B-USERS-CONCESSAO-PAINEL (P-WO-LEITURA-DESPACHANTE-VISTORIA) — a leitura tem eixo de MÓDULO só onde a função difere: o
+// despachante lê a OS da organização (o console dele, Emenda 3.2 §1.2), mas NÃO a vistoria (sozinho não tem
+// `checklist_runs:read`). Somado ao técnico, ele não alarga a vistoria. Todos os outros módulos usam "os".
+// O tipo só admite "nao_alarga": uma exceção só pode ESTREITAR; alargar (`"tenant_wide"`) não compila.
+export type WorkOrderReadModule = "os" | "vistoria";
+const WORK_ORDER_READ_SCOPE_EXCEPTIONS: Readonly<Record<WorkOrderReadModule, Partial<Record<Role, "nao_alarga">>>> = {
+  os: {},
+  vistoria: { field_dispatcher: "nao_alarga" }, // B-USERS-CONCESSAO:vistoria-excecao
+};
+
+/** O escopo de leitura do papel no módulo: a exceção do módulo, se houver, senão o mapa base. Papel fora do mapa → `undefined`. */
+function readScopeForRole(role: string, modulo: WorkOrderReadModule): "tenant_wide" | "assigned_only" | "nao_alarga" | undefined {
+  const exceptions: Partial<Record<string, "nao_alarga">> = WORK_ORDER_READ_SCOPE_EXCEPTIONS[modulo];
+  const base: Record<string, "tenant_wide" | "assigned_only" | "nao_alarga" | undefined> = WORK_ORDER_READ_SCOPE;
+  return exceptions[role] ?? base[role];
+}
 
 /**
  * B-WO-LEITURA — o ator lê só a OS atribuída a ele? Regra de PRESENÇA, a mesma de `actorMutatesAssignedOnly`:
@@ -209,14 +228,13 @@ export const WORK_ORDER_READ_SCOPE = {
  * para nenhum lado (suporte, estoque, financeiro, visualizador e auditor não escopam sozinhos e não alargam o técnico). Resolução por
  * UNIÃO, como `resolvePermissionsForRoles`: um papel `tenant_wide` basta para ler a organização inteira. Papel fora
  * do mapa não conta como `tenant_wide` (fail-closed: `[field_technician, desconhecido]` fica escopado); `roles: []`
- * (chamador interno) não cai no escopo, pelo mesmo motivo do 07a. Para os 13 papéis do catálogo, isto coincide com
+ * (chamador interno) não cai no escopo, pelo mesmo motivo do 07a. Sem a exceção do módulo, isto coincide com
  * "todos os papéis são assigned_only".
  */
-export function actorReadsAssignedOnly(actor: WorkOrderActorContext): boolean {
-  const scopes: Record<string, "tenant_wide" | "assigned_only" | "nao_alarga" | undefined> = WORK_ORDER_READ_SCOPE;
+export function actorReadsAssignedOnly(actor: WorkOrderActorContext, modulo: WorkOrderReadModule = "os"): boolean {
   const roles = actor.roles ?? [];
-  const hasFieldRole = roles.some((role) => scopes[role] === "assigned_only");
-  const hasTenantWide = roles.some((role) => scopes[role] === "tenant_wide");
+  const hasFieldRole = roles.some((role) => readScopeForRole(role, modulo) === "assigned_only");
+  const hasTenantWide = roles.some((role) => readScopeForRole(role, modulo) === "tenant_wide");
   return hasFieldRole && !hasTenantWide; // B-WO-LEITURA:predicado
 }
 
@@ -381,6 +399,11 @@ export type ListWorkOrdersInput = {
   readonly paginate?: "cursor";
   // `id` da última OS da página anterior (só no modo cursor; ausente na 1ª página) → página `id < cursor`.
   readonly cursorId?: string;
+  // B-SEG-OS-PATIO — recorte de quem não vê a empresa inteira: as OS dos pátios da pessoa e as atribuídas a ela. Imposto
+  // pelo serviço (`yardReadScopeFor`); nunca vem do pedido.
+  readonly yardRead?: WorkOrderYardReadScope;
+  // B-SEG-OS-PATIO — só estas OS: a porta do detalhe confere a OS pela própria lista, com o mesmo filtro.
+  readonly workOrderIds?: readonly string[];
 };
 
 export type ListWorkOrdersResult = {
@@ -397,6 +420,12 @@ export type ListWorkOrdersResult = {
 export type WorkOrderAssignedToActorScope = {
   readonly userId: string;
   readonly operatorProfileId?: string;
+};
+
+/** B-SEG-OS-PATIO — o que lê quem não vê a empresa inteira: os pátios gravados para a pessoa e quem ela é como técnico. */
+export type WorkOrderYardReadScope = {
+  readonly yardIds: readonly string[];
+  readonly assignedToActor: WorkOrderAssignedToActorScope;
 };
 
 /**

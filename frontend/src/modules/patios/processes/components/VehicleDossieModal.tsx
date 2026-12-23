@@ -26,6 +26,7 @@ import type {
   ChecklistRunSummaryItem,
   CustodyEventItem,
   CustodyHistoryItem,
+  ImpoundStatus,
   InspectionCorrectionInput,
   InspectionVersionsData,
   InspectionView,
@@ -48,6 +49,7 @@ import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
 import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 
 // Ω-VID PR-07 — Dossiê do veículo num modal GRANDE (Modal size="lg" do PR-06) com ABAS (Tabs do design system),
@@ -140,6 +142,8 @@ export type DossieCorrectionProps = {
   /** Linha a abrir depois de um ato (`checklist-<id>` ou `recepcao-<versão>`). */
   readonly focusKey: string | null;
   readonly notice: string | null;
+  /** Só quando o aviso segura a ficha e outro veículo espera: mostra o "Entendi" que a solta, em qualquer aba. */
+  readonly onAcknowledgeNotice?: () => void;
   readonly onReloadVersions: () => void;
   readonly onRequestReopen: (runId: string | null) => void;
   readonly onRequestCorrect: () => void;
@@ -192,6 +196,7 @@ const stickyHead: CSSProperties = { position: "sticky", top: 0, zIndex: 2, backg
 const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 };
 const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "#0F172A", margin: 0 };
 const tabsRow: CSSProperties = { marginBottom: 0 };
+const pendingNoticeStyle: CSSProperties = { margin: "0 0 12px", justifyContent: "space-between", background: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", color: "var(--text-primary)" };
 const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
 
 export type VehicleDossieViewProps = {
@@ -233,10 +238,41 @@ export type VehicleDossieViewProps = {
   readonly notificationsSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
   readonly correction?: DossieCorrectionProps;
+  /** B-FECHA-RECEPCAO-TELA — abre a janela da recepção (que vive fora desta vista). Sem ele, o painel não aparece. */
+  readonly canInspect?: boolean;
+  /** Se a vistoria foi lida, está sendo lida ou não pôde ser lida (e por quê). Sem ele, a vista usa só `inspection`. */
+  readonly inspectionReading?: InspectionReading;
+  readonly onOpenReception?: (target: ReceptionTarget) => void;
 };
 
-/** Corpo puro do dossiê (sem fiação de hooks) — os 5 estados obrigatórios (§7) + as 6 abas reorganizadas. */
-export function VehicleDossieView({
+/** O aviso que segura a ficha: diz o que foi gravado, e o "Entendi" libera a ficha do outro veículo. */
+function PendingNotice({ correction }: { readonly correction: DossieCorrectionProps | undefined }) {
+  if (!correction?.notice || !correction.onAcknowledgeNotice) return null;
+  return (
+    <div role="status" className="pat-banner" data-aviso-correcao style={pendingNoticeStyle}>
+      <span style={{ flex: "1 1 320px" }}>{correction.notice}</span>
+      <Button type="button" size="sm" onClick={correction.onAcknowledgeNotice}>
+        Entendi
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Corpo puro do dossiê (sem fiação de hooks) — os 5 estados obrigatórios (§7) + as 6 abas reorganizadas.
+ * O aviso que segura a ficha aparece em todos eles: sem ele à vista, a pessoa ficaria presa sem saber por quê.
+ */
+export function VehicleDossieView(props: VehicleDossieViewProps) {
+  if (props.canRead && props.process && !props.error && !props.notFound) return <DossieContent {...props} />;
+  return (
+    <>
+      <PendingNotice correction={props.correction} />
+      <DossieContent {...props} />
+    </>
+  );
+}
+
+function DossieContent({
   canRead,
   loading,
   error,
@@ -274,6 +310,9 @@ export function VehicleDossieView({
   printReady,
   notificationsSection,
   correction,
+  canInspect = false,
+  inspectionReading,
+  onOpenReception,
 }: VehicleDossieViewProps) {
   const appearance: Appearance = correction?.appearance ?? "A";
   const tabs = dossieTabsFor(canReadChecklist, appearance);
@@ -315,9 +354,12 @@ export function VehicleDossieView({
 
   if (!process) return null;
 
+  const unreadable = inspectionReading?.state === "failed" ? inspectionReading : null;
+
   return (
     <>
       <div style={stickyHead}>
+        <PendingNotice correction={correction} />
         <div style={headRow}>
           <h3 style={titleStyle}>{getVehicleLabel(process)}</h3>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />
@@ -358,19 +400,34 @@ export function VehicleDossieView({
           </>
         ) : null}
 
-        {correction?.notice && (effectiveTab === "inspection" || effectiveTab === "checklist" || effectiveTab === "vistorias") ? (
+        {correction?.notice && !correction.onAcknowledgeNotice && (effectiveTab === "inspection" || effectiveTab === "checklist" || effectiveTab === "vistorias") ? (
           <div role="status" className="pat-banner" data-aviso-correcao>
             {correction.notice}
           </div>
         ) : null}
 
-        {effectiveTab === "inspection" && !correction ? (
+        {/* B-FECHA-RECEPCAO-TELA — no topo da aba de vistoria nas três formas da janela: "inspection" (A) e "vistorias" (B/C). */}
+        {inspectionReading && onOpenReception && (effectiveTab === "inspection" || effectiveTab === "vistorias") ? (
+          <RecepcaoPanel
+            status={process.status}
+            reading={inspectionReading}
+            canInspect={canInspect}
+            canTransition={canTransition}
+            onOpen={onOpenReception}
+          />
+        ) : null}
+
+        {unreadable && (effectiveTab === "photos" || ((effectiveTab === "inspection" || effectiveTab === "vistorias") && process.status !== "RECEPTION")) ? (
+          <InspectionUnreadable reading={unreadable} />
+        ) : null}
+
+        {effectiveTab === "inspection" && !correction && !unreadable ? (
           <Card title="Vistoria de recepção">
             <InspectionSection view={inspection} context={context} />
           </Card>
         ) : null}
 
-        {effectiveTab === "inspection" && correction ? (
+        {effectiveTab === "inspection" && correction && !unreadable ? (
           <div data-aparencia="A">
             <InspectionVersionsTab
               view={inspection}
@@ -431,7 +488,7 @@ export function VehicleDossieView({
           )
         ) : null}
 
-        {effectiveTab === "photos" ? (
+        {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">
             <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={onReload} />
           </Card>
@@ -504,8 +561,22 @@ export function VehicleDossieView({
   );
 }
 
-/** Casca do modal: fia os hooks (useProcessDossie/useStatement/permissões) e delega o corpo ao VehicleDossieView. */
-export function VehicleDossieModal({ processId, onClose }: { readonly processId: string; readonly onClose: () => void }) {
+/**
+ * Casca do modal: fia os hooks (useProcessDossie/useStatement/permissões) e delega o corpo ao VehicleDossieView.
+ * `onHoldChange` recebe o processo enquanto há janela ou aviso à vista (quem abre a ficha não troca de veículo por baixo) e
+ * `null` quando não há. `otherRequested`: o endereço já pede outra ficha.
+ */
+export function VehicleDossieModal({
+  processId,
+  onClose,
+  onHoldChange,
+  otherRequested = false,
+}: {
+  readonly processId: string;
+  readonly onClose: () => void;
+  readonly onHoldChange?: (processId: string | null) => void;
+  readonly otherRequested?: boolean;
+}) {
   const { can } = usePermissions();
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
@@ -520,7 +591,9 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const [tab, setTab] = useState<DossieTabId>("overview");
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
 
-  const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const inspection = inspectionReading.view;
 
   const {
     statement,
@@ -549,6 +622,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const [dialog, setDialog] = useState<{ readonly kind: "reopen"; readonly runId: string | null } | { readonly kind: "correct" } | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reception, setReception] = useState<{ readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string } | null>(null);
 
   // Ω-VID PR-09 — histórico de custódias do mesmo veículo (impound:read, a mesma do dossiê — só busca com canRead).
   const {
@@ -599,6 +673,19 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   };
 
   const currentInspectionVersion = buildInspectionVersionChain(inspection, versions.data).at(-1) ?? null;
+
+  // Cada linha é a condição que desenha a janela, lá embaixo: mudou uma, muda a outra. Pelo estado sozinho (`dialog !== null`)
+  // a ficha ficaria presa sem nada à vista, por exemplo com a correção pedida e a versão que não pôde ser lida.
+  const windowOpen =
+    reception !== null ||
+    (chargeModalOpen && process !== null) ||
+    (dialog?.kind === "reopen" && canReopenChecklist) ||
+    (dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion !== null);
+  const noticeOpen = notice !== null;
+  const holding = windowOpen || noticeOpen;
+  useEffect(() => {
+    onHoldChange?.(holding ? processId : null);
+  }, [holding, onHoldChange, processId]);
 
   // Ω-VID PR-10 — Imprimir/Salvar. printReady: só imprime quando o núcleo E os painéis do documento terminaram de
   // carregar (senão o documento sairia com seções "vazias" que na verdade estão carregando — achado MÉDIA da junta).
@@ -651,7 +738,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   };
 
   return (
-    <>
+    <InspectionReadingProvider value={inspectionReading}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
         canRead={canRead}
@@ -690,6 +777,12 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         onPrint={handlePrint}
         printReady={printReady}
         notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
+        canInspect={canCorrectInspection}
+        inspectionReading={inspectionReading}
+        onOpenReception={(target) => {
+          if (!process) return;
+          setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") });
+        }}
         correction={{
           appearance,
           versions: versions.data,
@@ -702,6 +795,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
           canCorrect: canCorrectInspection,
           focusKey,
           notice,
+          onAcknowledgeNotice: otherRequested ? () => setNotice(null) : undefined,
           onReloadVersions: () => void versions.reload(),
           onRequestReopen: (runId) => {
             setNotice(null);
@@ -730,6 +824,24 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         />
       ) : null}
 
+      {/* Irmã da vista e presa ao veículo para o qual foi aberta: a vista troca tudo por um aviso quando a releitura falha, e a janela com o texto fica. */}
+      {reception ? (
+        <RecepcaoDialog
+          processId={reception.processId}
+          vehicleLabel={reception.label}
+          vehicleDetail={reception.detail}
+          status={reception.status}
+          context={context}
+          canTransition={canTransition}
+          initialTarget={reception.target}
+          onClose={() => setReception(null)}
+          onChanged={() => {
+            reloadAll();
+            inspectionReading.retry();
+          }}
+        />
+      ) : null}
+
       {chargeModalOpen && process ? (
         <LancamentoChargeModal
           processId={process.id}
@@ -742,6 +854,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             await reloadStatement();
             setChargeModalOpen(false);
           }}
+          onRefresh={() => reloadStatement()}
         />
       ) : null}
       </Modal>
@@ -773,7 +886,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             document.body,
           )
         : null}
-    </>
+    </InspectionReadingProvider>
   );
 }
 

@@ -309,10 +309,10 @@ test("T-01c-S-02 legado sem tela: 403 nas 13 rotas e estado intacto; com tela (c
   });
 });
 
-// T-01c-S-04 — matriz 31 papéis × 13 rotas contra o mapa aprovado: leitura 17, escrita 9, ninguém perde.
-test("T-01c-S-04 matriz 31x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async () => {
+// T-01c-S-04 — matriz 32 papéis × 13 rotas contra o mapa aprovado: leitura 17, escrita 9, ninguém perde.
+test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async () => {
   const allRoles = Object.keys(ROLE_PERMISSIONS).sort();
-  assert.equal(allRoles.length, 31);
+  assert.equal(allRoles.length, 32);
 
   const readOk = new Set<string>();
   const writeOk = new Set<string>();
@@ -430,6 +430,8 @@ test("[T-01c-P-01][memory] results fora da filial ou organização devolve 404 e
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+  await repo.addLot(tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
 
   const payload = { results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001" }] };
 
@@ -474,6 +476,8 @@ test("[T-01c-P-02][memory] result-import fora da filial ou organização devolve
     classification: "CONSERVED",
     legacyClassificationLabel: null,
   });
+  // B-GRV-LEILAO-SEGREGACAO — em lote do evento: sem a guarda de filial, a linha gravaria de verdade.
+  await repo.addLot(tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
 
   const content = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,SOLD,1,9000.00,ARREMATANTE-001,NF-2026/001,${ctx.processId}\n`;
   const payload = { content, file_name: "scope.csv" };

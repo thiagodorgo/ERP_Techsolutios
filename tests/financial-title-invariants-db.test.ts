@@ -469,6 +469,7 @@ async function teardown(h: Harness) {
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from role_permissions where role_id in (select id from roles where tenant_id=$1::uuid)", tenantId);
+      await h.client.$executeRawUnsafe("delete from user_access_scopes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from user_role_assignments where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from roles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);

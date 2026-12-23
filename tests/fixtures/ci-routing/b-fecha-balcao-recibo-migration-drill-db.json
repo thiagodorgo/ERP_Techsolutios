@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-balcao-recibo-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-FECHA-BALCAO-QUITACAO-TELA fatia D: concessão do recibo medida em base descartável e pela rota real, sob papel sem bypass de RLS."
+}

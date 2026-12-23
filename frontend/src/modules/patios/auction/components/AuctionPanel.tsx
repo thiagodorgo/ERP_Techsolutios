@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 
 import { Alert, Button, Card, EmptyState, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
+import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {
   AuctionActionError,
   closeAuction,
@@ -24,7 +25,7 @@ import {
   setAppraisal,
   withdrawSettled,
 } from "../auction.service";
-import type { AppraisalInput, AuctionApiContext, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
+import type { AppraisalInput, AuctionApiContext, AuctionView, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
 import { useAuction } from "../useAuction";
 import { AppraisalForm } from "./AppraisalForm";
 import { AuctionStatePanel } from "./AuctionStatePanel";
@@ -43,6 +44,21 @@ import { ScrapGateChecklist } from "./ScrapGateChecklist";
 const introStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
 const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+// B-RECICLAGEM-DIRETA-DESLIGA — veículo parado: duas rodadas ou mais sem lance e nenhum edital de rodada nova. Com a
+// reciclagem desativada, a frase diz o caminho que ESTA pessoa pode seguir e a quem pedir o resto.
+function StalledAfterDesertedRounds({ auction, canManage, canReclaim }: { readonly auction: AuctionView; readonly canManage: boolean; readonly canReclaim: boolean }) {
+  const deserted = auction.attempts.filter((attempt) => attempt.outcome === "DESERTED").length;
+  if (deserted < 2 || auction.edicts.some((edict) => isNewAuctionRound(auction, edict.roundNumber))) return null;
+  return (
+    <Alert title={deserted === 2 ? "Duas rodadas sem lance" : `${deserted} rodadas sem lance`} tone="info">
+      {canManage
+        ? "A reciclagem está desativada. Registre o edital de uma nova rodada: ela só segue com o veículo classificado como Conservado. Se ele for sucata, continua no pátio. "
+        : "A reciclagem está desativada. O veículo continua no pátio. "}
+      {canReclaim ? "Se tudo foi pago, retire o veículo do leilão." : "Se tudo foi pago, peça ao Supervisor para retirar o veículo do leilão."}
+    </Alert>
+  );
+}
 
 export function AuctionPanel({
   process,
@@ -131,7 +147,9 @@ export function AuctionPanel({
   const handleLot = () => void run(() => lotForAuction(context, process.id, actionRound));
   const handleSale = (input: SaleInput) => void run(() => recordSale(context, process.id, input));
   const handleClose = () => void run(() => closeAuction(context, process.id, actionRound));
-  const handleDefault = () => void run(() => defaultAuction(context, process.id, actionRound));
+  // A inadimplência é uma rodada NOVA: na rodada do próprio arremate, que já tem resultado, o servidor recusa.
+  const handleDefault = () =>
+    void run(() => defaultAuction(context, process.id, Math.max(0, ...(auction?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1));
   const handleReclaim = () => void run(async () => {
     await reclaimBeforeSale(context, process.id, reclaimReason, auction?.custodySeq ?? process.custodySeqHead);
     setReclaimOpen(false);
@@ -177,6 +195,10 @@ export function AuctionPanel({
     );
   }
 
+  const closeDisabled = busy || auction.closeBlockedReason !== null;
+  // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
+  const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
+    && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
   const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
 
   const roundSelector = roundChoices.length > 1 ? (
@@ -191,9 +213,15 @@ export function AuctionPanel({
 
   return (
     <>
+      {showRenajudWarning ? (
+        <Alert title="Veículo com Renajud ativo" tone="warning">
+          {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
+        </Alert>
+      ) : null}
       {stage === "custody" ? (
         <EligibilityPanel
           canTransition={canManage}
+          canRecycle={auction.directRecyclingEnabled === true}
           busy={busy}
           error={actionError}
           onMarkEligible={handleMarkEligible}
@@ -260,7 +288,11 @@ export function AuctionPanel({
             </Card>
           ) : null}
 
-          <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
+          {auction.directRecyclingEnabled ? ( // SCRAP_CARD_ONLY_WHEN_ON
+            <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
+          ) : (
+            <StalledAfterDesertedRounds auction={auction} canManage={canManage} canReclaim={canReclaim} />
+          )}
         </>
       ) : null}
 
@@ -364,9 +396,14 @@ export function AuctionPanel({
             </Alert>
           ) : null}
           <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a inadimplência do arrematante (art. 42).</p>
+          {canRecordResult && auction.closeBlockedReason ? (
+            <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
+              {auctionActionErrorMessage(auction.closeBlockedReason)}
+            </Alert>
+          ) : null}
           {canRecordResult ? (
-            <div style={actionRow}>
-              <Button type="button" onClick={() => setConfirmClose(true)} disabled={busy} aria-label="Consumar leilão">
+            <div style={auction.closeBlockedReason ? { ...actionRow, marginTop: "var(--space-16)" } : actionRow}>
+              <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
               <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">

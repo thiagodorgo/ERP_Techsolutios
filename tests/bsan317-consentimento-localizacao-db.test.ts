@@ -222,6 +222,8 @@ if (!connectionString) {
       "operator_profiles:read",
       "operator_profiles:update",
     ]);
+    // B-SEG-OS-PATIO — o gestor destes casos vê a empresa inteira.
+    await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: managerId, scope_type: "ORGANIZATION", created_by: managerId, updated_by: managerId } });
     const profileId = profile === "none" ? undefined : await newProfile(h, tenantId, techId, profile === "consented");
     return {
       tenantId,
@@ -1187,6 +1189,7 @@ if (!connectionString) {
         "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)",
         "DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid",
         "DELETE FROM roles WHERE tenant_id = $1::uuid",
+        "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM users WHERE tenant_id = $1::uuid",
         "DELETE FROM tenants WHERE id = $1::uuid",
       ]) {

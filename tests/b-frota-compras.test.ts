@@ -459,8 +459,8 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
       { role: "operator", method: "PATCH", path: `/api/v1/purchase-orders/${randomUUID()}`, body: { title: "X" }, expected: 404 },
       { role: "finance", method: "POST", path: `/api/v1/purchase-orders/${randomUUID()}/approve`, body: {}, expected: 404 },
     ] as const;
-    // EM-FROTAC-R6: a porta também exige a tela, que só existe por concessão nominal. Os quatro atores a recebem pela
-    // rota real de concessões; assim o 403 continua a ser da chave de ação, e o 404 prova que a porta abriu.
+    // EM-FROTAC-R6: a porta também exige a tela, que só existe por concessão nominal. Os quatro atores a recebem
+    // direto no armazenamento em memória (F2a: a organização não libera a Frota); assim o 403 continua a ser da chave de ação, e o 404 prova que a porta abriu.
     const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { PersistentAuthorizationService }, { createPurchaseOrderRouter }] = await Promise.all([
       import("express"),
       import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
@@ -486,22 +486,22 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
     try {
       await new Promise<void>((resolve) => nominalServer.once("listening", resolve));
       const nominalPort = (nominalServer.address() as { port: number }).port;
-      const adminId = core.createUser({ tenantId: tenant.id, name: "admin", email: `pedido-${randomUUID()}@example.com`, roles: ["tenant_admin"] }).id;
       for (const scenario of routeCases) {
         const email = `pedido-${randomUUID()}@example.com`;
         const userId = core.createUser({ tenantId: tenant.id, name: scenario.role, email, roles: [scenario.role as never] }).id;
-        const granted = await fetch(`http://127.0.0.1:${port}/api/v1/users/${userId}/permission-grants`, {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": adminId, "x-role": "tenant_admin" },
-          body: JSON.stringify({
-            permission: "screen:fleet.purchase-orders",
-            effect: "allow",
-            startsAt: new Date(Date.now() - 60_000).toISOString(),
-            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-            reason: "liberação nominal da tela",
-          }),
+        const permission = "screen:fleet.purchase-orders";
+        (core as unknown as { permissionGrants: Map<string, unknown> }).permissionGrants.set(`${tenant.id}:${userId}:${permission}:allow`, {
+          id: randomUUID(),
+          userId,
+          permission,
+          effect: "allow",
+          startsAt: new Date(Date.now() - 60_000),
+          expiresAt: new Date(Date.now() + 86_400_000),
+          revokedAt: null,
+          reason: "liberação nominal da tela",
+          createdAt: new Date(),
+          updatedAt: new Date(),
         });
-        assert.equal(granted.status, 200, `${scenario.role}: concessão nominal da tela`);
         const token = await signAccessToken({ user_id: userId, tenant_id: tenant.id, email, roles: [scenario.role] });
         const response = await fetch(`http://127.0.0.1:${nominalPort}${scenario.path}`, {
           method: scenario.method,

@@ -4,8 +4,8 @@ import type { PrismaClient } from "@prisma/client";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
-import { canAccessRequiredYard, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -20,14 +20,15 @@ import type {
 } from "./financial-entry.types.js";
 import {
   LEGACY_WITHOUT_YARD,
-  accountInactiveError,
   cashSessionRequiredError,
-  currencyMismatchError,
   duplicatePaymentError,
+  requiresOpenCashSession,
+  accountInactiveError,
+  currencyMismatchError,
   invalidAccountReferenceError,
   periodClosedError,
-  requiresOpenCashSession,
   toAggregateItem,
+  undoReasonRequiredError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -62,6 +63,29 @@ export async function lockOpenCashSessionsTx(
   const byAccount = new Map(rows.map((row) => [row.account_id, row.id]));
   if (required && accountIds.some((accountId) => !byAccount.has(accountId))) throw cashSessionRequiredError();
   return byAccount;
+}
+
+type LedgerAccountRow = { readonly id: string; readonly is_active: boolean; readonly currency: string };
+
+/**
+ * A reserva da conta, escrita uma vez só (B-J4, ET-3 b): o lançamento reserva a dele, o lote reserva todas de uma vez.
+ * FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
+ * Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT.
+ */
+export async function lockLedgerAccountsTx(
+  client: PrismaExecutor,
+  tenantId: string,
+  accountIds: readonly string[],
+): Promise<readonly [LedgerAccountRow, ...LedgerAccountRow[]]> {
+  const ids = [...new Set(accountIds.map((id) => id.toLowerCase()))];
+  const [first, ...others] = await client.$queryRaw<LedgerAccountRow[]>(Prisma.sql`
+    SELECT id, is_active, currency FROM financial_accounts
+    WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+    ORDER BY id
+    FOR SHARE
+  `);
+  if (first === undefined || others.length + 1 !== ids.length) throw invalidAccountReferenceError();
+  return [first, ...others];
 }
 
 /** B-J4 (EC-4) — trava o caixa do lançamento; false = já fechado. O fechamento trava a mesma linha antes de somar. */
@@ -102,16 +126,12 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
           ? (await lockOpenCashSessionsTx(this.client, input.tenantId, input.yardId, [input.accountId], required)).get(input.accountId)
           : undefined;
     try {
-      if (input.reserveAccount) {
-        const accounts = await this.client.$queryRaw<Array<{ id: string; is_active: boolean; currency: string }>>(Prisma.sql`
-          SELECT id, is_active, currency FROM financial_accounts
-          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.accountId}::uuid
-          FOR UPDATE
-        `);
-        const account = accounts[0];
-        if (!account) throw invalidAccountReferenceError();
-        if (!account.is_active) throw accountInactiveError();
-        if (account.currency !== input.currency) throw currencyMismatchError();
+      if (input.reserveAccount || input.undo) {
+        const [account] = await lockLedgerAccountsTx(this.client, input.tenantId, [input.accountId]);
+        // F2 — a conta desativada só aceita DESFAZER, e com o motivo escrito; dinheiro novo segue recusado.
+        if (!account.is_active && !input.undo) throw accountInactiveError();
+        if (!account.is_active && !input.undo?.reason) throw undoReasonRequiredError();
+        if (input.reserveAccount && account.currency !== input.currency) throw currencyMismatchError();
       }
       const record = await this.client.financialEntry.create({
         data: {
@@ -172,6 +192,19 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-GRV-AVULSO-REENVIO — detentor ATIVO do avulso (title_id NULL) pela chave, por organização.
+  // Espelha o índice parcial unique (tenant_id, client_action_id) WHERE title_id IS NULL AND
+  // client_action_id IS NOT NULL AND deleted_at IS NULL; nunca atravessa organização.
+  async findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    const record = await this.client.financialEntry.findFirst({
+      where: { tenant_id: tenantId, title_id: null, client_action_id: clientActionId, deleted_at: null },
+    });
+    return record ? mapRecord(record) : undefined;
+  }
+
   async update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {
     const updated = await this.client.financialEntry.updateManyAndReturn({
       // deleted_at:null → PATCH em lançamento deletado casa 0 linhas → 404 (simétrico ao softDelete).
@@ -218,6 +251,15 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       where: { tenant_id: tenantId, reversal_of: originalEntryId, deleted_at: null },
     });
     return record ? mapRecord(record) : undefined;
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — o vínculo mora no recibo da quitação do pátio, único por lançamento.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const settlement = await this.client.impoundManualSettlement.findFirst({
+      where: { tenant_id: tenantId, entry_id: entryId },
+      select: { id: true },
+    });
+    return settlement !== null;
   }
 
   // B-O6R-02 F4 — SELECT ... FOR UPDATE do lançamento (na transação corrente): o 2º estorno do mesmo
@@ -484,6 +526,14 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
       new PrismaFinancialEntryRepository(tx).findActiveEntryByTitleAndClientActionId(tenantId, titleId, clientActionId),
     );
   }
+  findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaFinancialEntryRepository(tx).findActiveLooseEntryByClientActionId(tenantId, clientActionId),
+    );
+  }
   update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const repository = new PrismaFinancialEntryRepository(tx);
@@ -514,6 +564,9 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).findActiveReversalOf(tenantId, originalEntryId));
   }
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).hasYardSettlement(tenantId, entryId));
+  }
   // B-O6R-02 F4 — standalone abre a própria transação (o lock vale só até o commit imediato); o uso
   // REAL é via a porta UoW, onde `tx` é a transação da unidade do estorno.
   findByIdForUpdate(tenantId: string, financialEntryId: string): Promise<FinancialEntry | undefined> {
@@ -540,9 +593,9 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   resolveScope(actor: { readonly tenantId: string; readonly userId: string }) {
-    return withTenantRls(this.prismaClient, actor.tenantId, (tx) =>
-      resolveActorAccessScope({ listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) }, actor),
-    );
+    // O alcance EFETIVO, o mesmo da trava por área: com a leitura crua, o administrador sem alcance gravado passaria pela
+    // trava e veria o Financeiro vazio.
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => readEffectiveReachInTx(tx, actor));
   }
   async assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void> {
     const reachable = canAccessRequiredYard(await this.resolveScope(actor), yardId);

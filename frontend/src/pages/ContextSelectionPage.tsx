@@ -21,7 +21,7 @@ function initials(name: string): string {
 export function ContextSelectionPage() {
   const navigate = useNavigate();
   const { isAuthenticated, isLoading, session } = useAuth();
-  const { setActiveContext } = useTenantContext();
+  const { setActiveContext, clearContext } = useTenantContext();
   const [contexts, setContexts] = useState<TenantContext[]>([]);
   const [loading, setLoading] = useState(true);
   const [activating, setActivating] = useState<string | null>(null);
@@ -52,6 +52,8 @@ export function ContextSelectionPage() {
       const permissions = nextSession.user.permissions;
       const landing = resolveContextLandingRoute(permissions);
       if (!landing) {
+        // A sessão já é a da organização escolhida: a anterior não pode continuar guardada como a da tela.
+        clearContext(); // SEM-TELA
         throw new Error("Seu perfil não possui telas associadas.");
       }
       setActiveContext({ ...context, permissions });

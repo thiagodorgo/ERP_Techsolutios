@@ -16,6 +16,11 @@ export type CustodyDocumentMutation = {
 
 export type CustodyDocumentMutationHandler = (mutation: CustodyDocumentMutation) => Promise<void>;
 
+/** O documento que sustenta uma autorização de saída fica enquanto ela valer. */
+export function attachmentSupportsRelease(): AttachmentError {
+  return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_supports_release", "This document supports a release approval and cannot be deleted.");
+}
+
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<readonly Attachment[]>;
@@ -111,6 +116,10 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
   async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const current = await this.findById(tenantId, attachmentId);
     if (!current) return undefined;
+    if (current.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
+      const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+      if (getMemoryReleaseRepositoryForTests().documentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
+    }
     // Delete LÓGICO (RN-ANEXO-05): carimba deletedAt; some dos reads.
     const removed: Attachment = { ...current, deletedAt: new Date() };
     this.attachments.set(removed.id, removed);

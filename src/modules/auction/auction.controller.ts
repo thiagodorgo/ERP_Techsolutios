@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { env } from "../../config/env.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -8,6 +9,8 @@ import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictD
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
+import { AuctionError } from "./auction.types.js";
+import { RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
 
@@ -114,7 +117,7 @@ export class AuctionEventController {
     const result = await (await this.resolveAuctionService()).recordResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
     await recordRequestAuditBestEffort(request, { action: "auction.result.recorded", resourceType: "auction_event",
       resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
-      metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount } });
+      metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount, differs_count: countDiffers(result.rows) } });
     return { status: 207, body: toRecordResultsDto(result) };
   }
 
@@ -127,7 +130,7 @@ export class AuctionEventController {
       resourceId: readRouteParam(request.params.eventId),
       outcome: result.status === "INTERRUPTED" ? "failure" : "success",
       severity: result.status === "INTERRUPTED" ? "warning" : "info",
-      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount, rejected_count: result.rejectedCount } });
+      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount, rejected_count: result.rejectedCount, differs_count: countDiffers(result.rows) } });
     // R2-1886: 201 primeira execução totalmente aplicada; 200 replay; 207 PARTIAL (mistura); 500 INTERRUPTED.
     const status = !result.created ? 200 : result.status === "COMPLETE" ? 201 : result.status === "PARTIAL" ? 207 : 500;
     return { status, body: toImportResultsDto(result) };
@@ -151,7 +154,7 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: { ...toAuctionViewDto(view, canAppraise), ...toAuctionPickupProjectionDto(view.pickupState) } };
+    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_INTERNAL_CONDUCT_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
   }
 
   // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
@@ -336,7 +339,22 @@ export class AuctionController {
   // NUNCA winner CPF/nome. soldAmount é o resultado PÚBLICO (base de I7).
   async recordSale(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.recordSale(actor, readRouteParam(request.params.processId), request.body ?? {});
+    let result: Awaited<ReturnType<AuctionService["recordSale"]>>;
+    try {
+      result = await service.recordSale(actor, readRouteParam(request.params.processId), request.body ?? {});
+    } catch (error) {
+      if (!(error instanceof AuctionError) || !error.changed) throw error;
+      // Resultado diferente do gravado: nada mudou. A resposta e a auditoria dizem quais campos, nunca o dado pessoal.
+      await recordRequestAuditBestEffort(request, {
+        action: "auction.result_differs",
+        resourceType: "impound_process",
+        resourceId: readRouteParam(request.params.processId),
+        outcome: "failure",
+        severity: "warning",
+        metadata: { round: readAuditRound(request.body), changed: error.changed.join(",") },
+      });
+      return { status: error.statusCode, body: { error: { code: error.code, reason: error.reason, message: error.message, changed: error.changed } } };
+    }
     await recordRequestAuditBestEffort(request, {
       action: "auction.sold",
       resourceType: "auction_attempt",
@@ -451,6 +469,10 @@ function readAuditReason(body: unknown): string | null {
   const normalized = typeof value === "string" ? value.trim() : "";
   if (!normalized) return null;
   return normalized.slice(0, 500);
+}
+
+function countDiffers(rows: readonly unknown[]): number {
+  return rows.filter((row) => (row as { readonly code?: string }).code === RESULT_DIFFERS_LINE_CODE).length;
 }
 
 function readAuditRound(body: unknown): number | null {

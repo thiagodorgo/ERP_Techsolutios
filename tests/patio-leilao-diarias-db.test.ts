@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte PostgreSQL, plano §5.1, §5.2 e Emendas 1 a 10). Cadeia REAL: os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -39,6 +40,9 @@ if (!connectionString) {
   const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
   const { buildPrismaImpoundPaymentService } = await import("../src/modules/impound-payments/impound-payment.service.js");
   const { PAYMENT_METHODS } = await import("../src/modules/impound-payments/impound-payment.types.js");
+  // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+  const { env } = await import("../src/config/env.js");
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
   const client = createPrismaClient(connectionString);
   const auctionRepo = new RlsPrismaAuctionRepository(client);
@@ -65,6 +69,15 @@ if (!connectionString) {
 
   function actor(ctx: Ctx): Actor {
     return { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:read", "impound:transition", "auction:appraise", "charging:settle", "release:process", "release:approve"] };
+  }
+
+  // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
+  async function closer(ctx: Ctx): Promise<ReturnType<typeof actor>> {
+    const [user] = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`,
+    );
+    return { ...actor(ctx), userId: user!.id };
   }
 
   function ago(days: number, extraMs = 2 * HOUR): Date {
@@ -126,8 +139,8 @@ if (!connectionString) {
   async function seedSoldAttempt(ctx: Ctx, amount = "8000.00", round = 1): Promise<void> {
     await withTenantRls(client, ctx.tenantId, (tx) =>
       tx.$executeRaw`
-        INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, winner_ref, sold_amount, sale_note_reference)
-        VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${round}, 'SOLD', 'Arrematante 1', ${amount}::numeric, 'NOTA-1')`,
+        INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, winner_ref, sold_amount, sale_note_reference, recorded_by)
+        VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${round}, 'SOLD', 'Arrematante 1', ${amount}::numeric, 'NOTA-1', ${ctx.userId}::uuid)`,
     );
   }
 
@@ -586,7 +599,7 @@ if (!connectionString) {
       { linhas: 91, diarias: 90, congelado: true },
       "L1: o recordSale congela a dívida no instante do arremate",
     );
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     assert.notEqual((await row(ctx)).frozen_at, null, "L1: o encerramento mantém o congelamento");
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true });
@@ -601,7 +614,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), ...cascadeOf(dist) }, { diarias: 90, creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true });
     await assertChainValid(ctx);
@@ -672,7 +685,7 @@ if (!connectionString) {
     await client.$executeRawUnsafe("UPDATE impound_processes SET entered_at = entered_at - interval '1 day' WHERE tenant_id = $1::uuid AND id = $2::uuid", ctx.tenantId, ctx.processId);
     await removeDailyService(ctx);
     const frozenBefore = (await row(ctx)).frozen_at;
-    const result = await outcome(() => auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
+    const result = await outcome(async () => auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     assert.deepEqual(
       { resultado: result, estado: (await row(ctx)).status, congeladoAntesDoEncerramento: frozenBefore !== null },
       { resultado: "409 auction_daily_charges_unpostable", estado: "AUCTIONED", congeladoAntesDoEncerramento: true },
@@ -686,7 +699,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "3600.00", saldoDoExDono: "4400.00", somaDoRateioIgualAoLance: true });
   });
@@ -716,7 +729,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), ...cascadeOf(dist) }, { diarias: 30, creditoDoPatio: "1350.00", saldoDoExDono: "6650.00", somaDoRateioIgualAoLance: true });
   });
@@ -755,7 +768,7 @@ if (!connectionString) {
     await auction.relotForResale(actor(ctx), ctx.processId, { round_number: 3, custody_seq: reading.custodySeq });
     const resale = await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 3));
     const afterResale = { criado: resale.created, congelado: (await row(ctx)).frozen_at !== null };
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
     const state = await (await createDefaultChargeService()).getReleaseChargeState(ctx.tenantId, ctx.processId);
     assert.deepEqual(
       { afterResale, congeladoNoEncerramento: (await row(ctx)).frozen_at !== null, diarias: await count(ctx, "DAILY"), devidas: state?.nAccrueAtFreeze, faltando: state?.dailyShortfall },
@@ -781,7 +794,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx, "1000.00");
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("1000.00"));
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     const itemI = dist.allocations.find((allocation) => allocation.beneficiaryKind === "REMOVAL_STORAGE");
     assert.deepEqual(
@@ -796,7 +809,7 @@ if (!connectionString) {
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
     await client.$executeRawUnsafe("UPDATE impound_processes SET entered_at = entered_at - interval '3 days' WHERE tenant_id = $1::uuid AND id = $2::uuid", ctx.tenantId, ctx.processId);
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), ...cascadeOf(dist) }, { diarias: 93, creditoDoPatio: "3870.00", saldoDoExDono: "4130.00", somaDoRateioIgualAoLance: true });
   });
@@ -806,13 +819,14 @@ if (!connectionString) {
   // Processo com 3 diárias devidas (entrada 3 dias e 2 h antes do instante), no estado pedido.
   async function seedThreeOwed(label: string, status: Status, occurredAt: Date, frozenAt: Date | null = null, dailies = 0): Promise<Ctx> {
     const ctx = await seed(label, { status, enteredAt: new Date((frozenAt ?? occurredAt).getTime() - 3 * MS_PER_DAY - 2 * HOUR), frozenAt, yard: false });
+    if (status === "AUCTIONED") await seedSoldAttempt(ctx);
     if (dailies > 0) await seedDailies(ctx, dailies);
     return ctx;
   }
 
   async function atomicFor(kind: "close" | "scrap" | "unrecoverable", ctx: Ctx, basis: unknown, occurredAt: Date) {
     const base = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: ctx.userId, occurredAt, chargeBasis: basis };
-    if (kind === "close") return auctionRepo.closeAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber: 1 } as never);
+    if (kind === "close") return auctionRepo.closeAuctionAtomic({ ...base, actorId: (await closer(ctx)).userId, expectedFrom: "AUCTIONED", roundNumber: 1 } as never);
     if (kind === "scrap") return auctionRepo.reclassifyScrapAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", maxAttempts: 2 } as never);
     return auctionRepo.reclassifyUnrecoverableAtomic({ ...base, expectedFrom: "ACTIVE_CUSTODY" } as never);
   }
@@ -899,8 +913,9 @@ if (!connectionString) {
       const charge = await createDefaultChargeService();
       await lotViaService(ctx);
       await auction.recordSale(actor(ctx), ctx.processId, saleBody());
+      const second = await closer(ctx);
       const [closing] = await Promise.allSettled([
-        auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }),
+        auction.closeAuction(second, ctx.processId, { round_number: 1, payment_confirmed: true }),
         charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), undefined),
       ]);
       assert.equal(closing.status, "fulfilled", `K1 rodada ${round}: o encerramento passa (${closing.status === "rejected" ? reasonOf(closing.reason) : ""})`);
@@ -955,11 +970,11 @@ if (!connectionString) {
         return result;
       },
     });
-    const first = await outcome(() => racing.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
+    const first = await outcome(async () => racing.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     const afterFirst = await row(ctx);
     const firstObserved = { primeira: first.slice(0, 3), estado: afterFirst.status, congelado: afterFirst.frozen_at !== null, portaChamada: switched };
     assert.deepEqual(firstObserved, { primeira: "409", estado: "AUCTIONED", congelado: true, portaChamada: true });
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const owedInB = (await charge.getReleaseChargeState(ctx.tenantId, ctx.processId))?.nAccrueAtFreeze ?? -1;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(
@@ -1045,6 +1060,7 @@ if (!connectionString) {
     const t0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 11 * MS_PER_DAY + 12 * HOUR);
     const owedInA = summarizeAccrual({ t0, asOf: occurredAt, timezone: "America/Sao_Paulo", model: "CALENDAR", cap: "SIX_MONTHS", suspensions: [] }).nAccrue;
     const ctx = await seed("K7", { status: "AUCTIONED", model: "CALENDAR", enteredAt: t0, yardTimezone: "America/Sao_Paulo", frozenAt: occurredAt });
+    await seedSoldAttempt(ctx);
     await seedDailies(ctx, owedInA);
     const holder = holdYardTimezone(ctx.yardId as string, "UTC");
     await holder.updated;
@@ -1362,7 +1378,7 @@ ${thaw.out}`;
     const release = await createDefaultReleaseService();
     await release.start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" });
     await release.setRecipient(actor(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-    await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1" });
+    await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1", ...(await attachReleaseDocument(actor(ctx), ctx.processId, client)) });
     await release.consume(actor(ctx) as never, ctx.processId);
     assert.equal((await row(ctx)).status, "RELEASED");
   });
@@ -1448,7 +1464,7 @@ ${thaw.out}`;
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "1600.00", saldoDoExDono: "6400.00", somaDoRateioIgualAoLance: true });
   });
@@ -1533,7 +1549,7 @@ ${thaw.out}`;
     const ctx = await seedLegacyFrozen("W1", "AUCTIONED");
     await seedSoldAttempt(ctx);
     assert.equal(await count(ctx, "DAILY"), 5, "pré-condição: 5 diárias no livro");
-    await (await createDefaultAuctionService()).closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await (await createDefaultAuctionService()).closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const congelamentoReusadoDoLegado = (await frozenMs(ctx)) === (ctx.frozenAt?.getTime() ?? -1);
     const seqs = await dailySeqs(ctx);
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
@@ -1553,7 +1569,7 @@ ${thaw.out}`;
     const auction = await createDefaultAuctionService();
     const sale = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 3)));
     const afterSale = { arremate: sale, congelado: (await row(ctx)).frozen_at !== null, diarias: await count(ctx, "DAILY") };
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
     const frozenAtClose = (await frozenMs(ctx)) === (await lastEventAt(ctx, "AUCTION_CLOSED"));
     const seqs = await dailySeqs(ctx);
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
@@ -1678,7 +1694,7 @@ ${thaw.out}`;
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
     const afterSale = { diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null };
-    await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
+    await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const frozenAtMs = (await frozenMs(ctx)) ?? undefined;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(

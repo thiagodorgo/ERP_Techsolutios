@@ -1,5 +1,5 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
@@ -11,9 +11,11 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
+import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
+import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserFormModal } from "../components/UserFormModal";
 import {
@@ -28,7 +30,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, interpretUserSubmitError, userRoleLabel } from "../users.adapter";
+import { getUserStatusLabel, hasOrganizationView, interpretUserSubmitError, profileRoles, userRoleLabel } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -86,8 +88,10 @@ const GROUPS_C: Record<Recency, { label: string; fg: string; bg: string; note: s
 };
 
 function ProfileCell({ row }: { readonly row: UserAccessRow }) {
-  const roles = row.user.roles;
-  if (roles.length === 0) return <span className="pat-cell-sub">Sem perfil</span>;
+  // A "Visão da organização" é concessão, não perfil: nunca vira chip nem entra no "+N"; aparece no selo próprio.
+  const roles = profileRoles(row.user.roles);
+  const view = hasOrganizationView(row.user.roles) ? <OrganizationViewBadge roles={row.user.roles} /> : null;
+  if (roles.length === 0) return view ?? <span className="pat-cell-sub">Sem perfil</span>;
   const tone = profileTone(roles[0]);
   return (
     <span className="users-profile-cell">
@@ -100,6 +104,7 @@ function ProfileCell({ row }: { readonly row: UserAccessRow }) {
         </span>
       ) : null}
       {row.isAdmin ? <span className="pat-admin-badge">acesso total</span> : null}
+      {view}
     </span>
   );
 }
@@ -218,12 +223,20 @@ export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useUsers(STABLE_FILTERS);
+  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useUsers(STABLE_FILTERS);
+  // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
+  // correção local (o servidor é a verdade).
+  const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
+  useEffect(() => setSavedUsers({}), [loadedItems]);
+  const items = useMemo(() => loadedItems.map((user) => savedUsers[user.id] ?? user), [loadedItems, savedUsers]);
   const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const canManage = can("users.manage");
+  // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
+  // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
+  const canGrantView = can("users:grant_organization_view");
   const canSeeAudit = can("audit.read") || can("audit:read");
   const canSeeSessions = can("sessions:read");
   const canSeeRoles = can("roles.manage");
@@ -248,6 +261,8 @@ export function UsersPage() {
   // B-APP-ORG-2S (S3) — "Dar acesso a este login neste pátio", aberto pela recusa `email_in_group` da criação.
   const [grantDraft, setGrantDraft] = useState<{ readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [viewTargetId, setViewTargetId] = useState<string | null>(null);
+  const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
 
   const context = useMemo(
     () => ({
@@ -321,7 +336,7 @@ export function UsersPage() {
   // Opções REAIS do seletor de perfil: só perfis presentes na lista carregada (nunca inventadas).
   const roleOptions = useMemo(() => {
     const keys = new Set<string>();
-    for (const user of items) for (const role of user.roles) keys.add(role);
+    for (const user of items) for (const role of profileRoles(user.roles)) keys.add(role);
     return [...keys]
       .sort((a, b) => {
         const ia = PROFILE_ORDER.indexOf(a);
@@ -434,7 +449,8 @@ export function UsersPage() {
 
   function detail(row: UserAccessRow) {
     const { user } = row;
-    const teamText = !user.teams || user.teams.length === 0 ? "Sem equipe" : user.teams.map((team) => team.name).join(", ");
+    const departmentText = (user.teams ?? []).filter((team) => isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem departamento";
+    const teamText = (user.teams ?? []).filter((team) => !isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem equipe";
     const signals = attentionSignals(row, now);
     const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
     return (
@@ -463,12 +479,14 @@ export function UsersPage() {
                 <span className="pat-ab-detail-label">Identificação</span>
                 <DetailField label="Nome">{user.name}</DetailField>
                 <DetailField label="E-mail">{user.email || "Não informado"}</DetailField>
+                <DetailField label="Departamento">{departmentText}</DetailField>
                 <DetailField label="Equipes">{teamText}</DetailField>
                 <DetailField label="Criado em">{row.createdAt ? `${formatSpDateTime(row.createdAt).slice(0, 10)} · ${relativeDays(row.createdAt, now)}` : "—"}</DetailField>
               </div>
               <div className="pat-ab-detail-col">
                 <span className="pat-ab-detail-label">Acesso</span>
-                <DetailField label="Perfis">{user.roles.length ? user.roles.map(userRoleLabel).join(", ") : "Sem perfil"}</DetailField>
+                <DetailField label="Perfis">{profileRoles(user.roles).map(userRoleLabel).join(", ") || "Sem perfil"}</DetailField>
+                {hasOrganizationView(user.roles) ? <DetailField label="Visão da organização">Ligada, só leitura</DetailField> : null}
                 <DetailField label="Situação">
                   <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
                 </DetailField>
@@ -520,13 +538,19 @@ export function UsersPage() {
                   {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
                 </button>
               ) : null}
+              {canGrantView ? (
+                <button type="button" className="pat-btn" aria-label={`Visão da organização de ${user.name}`} onClick={() => setViewTargetId(user.id)}>
+                  <Eye size={14} aria-hidden="true" />
+                  Visão da organização
+                </button>
+              ) : null}
               {canSeeAudit ? (
                 <Link className="pat-btn" to={`/audit?actorId=${user.id}`}>
                   <ScrollText size={14} aria-hidden="true" />
                   Ver auditoria deste usuário
                 </Link>
               ) : null}
-              {!canManage && !canSeeAudit ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+              {!canManage && !canGrantView && !canSeeAudit ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
             </div>
           </div>
         </td>
@@ -543,7 +567,7 @@ export function UsersPage() {
           className="pat-ab-row"
           tabIndex={0}
           aria-expanded={expanded}
-          aria-label={`${row.user.name} · ${row.user.roles.map(userRoleLabel).join(", ") || "sem perfil"} · ${getUserStatusLabel(row.user.status)}`}
+          aria-label={`${row.user.name} · ${profileRoles(row.user.roles).map(userRoleLabel).join(", ") || "sem perfil"}${hasOrganizationView(row.user.roles) ? " · com a Visão da organização" : ""} · ${getUserStatusLabel(row.user.status)}`}
           onClick={toggle}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -794,6 +818,34 @@ export function UsersPage() {
       ) : null}
 
       {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
+
+      {viewTarget ? (
+        <Modal title="Visão da organização" size="lg" open onClose={() => setViewTargetId(null)}>
+          <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0, marginBottom: 12 }}>
+            <InitialsAvatar name={viewTarget.name} size={34} />
+            <span style={{ minWidth: 0 }}>
+              <span className="pat-cell-main">{viewTarget.name}</span>
+              {viewTarget.email ? <span className="pat-cell-sub">{viewTarget.email}</span> : null}
+            </span>
+          </div>
+          <OrganizationViewControl
+            key={viewTarget.id}
+            user={viewTarget}
+            context={context}
+            isSelf={session?.user?.id === viewTarget.id}
+            stale={stale}
+            onSaved={(saved, granted) => {
+              setSavedUsers((current) => ({ ...current, [saved.id]: saved }));
+              setNotice(`Visão da organização ${granted ? "dada a" : "retirada de"} ${saved.name}. Vale a partir do próximo clique.`);
+            }}
+          />
+          <footer style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+            <Button type="button" variant="ghost" onClick={() => setViewTargetId(null)}>
+              Fechar
+            </Button>
+          </footer>
+        </Modal>
+      ) : null}
 
       {pendingToggle ? (
         <Modal title={pendingToggle.status === "active" ? "Desativar usuário" : "Ativar usuário"} open onClose={() => setPendingToggle(null)}>

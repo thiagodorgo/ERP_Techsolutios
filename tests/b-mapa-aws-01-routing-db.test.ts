@@ -37,6 +37,8 @@ before(async () => {
     { id: assigned, tenant_id: tenantA, name: "Assigned", email: `${assigned}@example.invalid` },
     { id: other, tenant_id: tenantA, name: "Other", email: `${other}@example.invalid` },
   ] });
+  // B-SEG-OS-PATIO — quem pede a rota da OS nestes casos vê a empresa inteira.
+  await admin.userAccessScope.create({ data: { tenant_id: tenantA, user_id: assigned, scope_type: "ORGANIZATION", created_by: assigned, updated_by: assigned } });
   await admin.workOrder.create({ data: {
     id: workOrder, tenant_id: tenantA, code: `ROUTE-${workOrder.slice(0, 8)}`, title: "Route",
     assigned_user_id: assigned, service_latitude: -23.6, service_longitude: -46.7,
@@ -55,6 +57,7 @@ after(async () => {
   if (admin) {
     await admin.fieldOperatorLocation.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.workOrder.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
+    await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.user.deleteMany({ where: { tenant_id: { in: [tenantA, tenantB] } } });
     await admin.tenant.deleteMany({ where: { id: { in: [tenantA, tenantB] } } });
   }
@@ -66,7 +69,7 @@ after(async () => {
 });
 
 const actor = (tenantId: string): GeoRoutingActor => ({
-  tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["field_location:read", "work_orders:read"],
+  tenantId, userId: assigned, roles: ["manager"], permissions: ["field_location:read", "work_orders:read"],
 });
 
 function service(fetches: { value: number }) {

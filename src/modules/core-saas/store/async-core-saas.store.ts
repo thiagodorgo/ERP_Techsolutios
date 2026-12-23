@@ -26,6 +26,15 @@ export type UpdateUserPersistenceInput = {
   readonly actorRoles?: readonly string[];
 };
 
+// B-USERS-CONCESSAO-PAINEL (§2.3) — a variante de persistência da concessão estreita.
+export type SetOrganizationViewPersistenceInput = {
+  readonly userId: string;
+  readonly tenantId: string;
+  readonly granted: boolean;
+  readonly actorUserId?: string;
+  readonly actorRoles?: readonly string[];
+};
+
 export type AsyncCoreSaasStore = {
   createTenant(input: CreateTenantInput): Promise<Tenant>;
   findTenantById(tenantId: string): Promise<Tenant | undefined>;
@@ -38,6 +47,7 @@ export type AsyncCoreSaasStore = {
   // B-APP-ORG-2S-c (SC) — o par `concessao` cuja origem saiu do grupo (X6, reativar = 409).
   isGrantOutsideGroup(tenantId: string, userId: string): Promise<boolean>;
   updateUser(input: UpdateUserPersistenceInput): Promise<User>;
+  setOrganizationView(input: SetOrganizationViewPersistenceInput): Promise<User>;
   findUserByIdForTenant(userId: string, tenantId: string): Promise<User | undefined>;
   listUsersByTenant(tenantId: string): Promise<User[]>;
   listRolesByUserForTenant(userId: string, tenantId: string): Promise<Role[]>;

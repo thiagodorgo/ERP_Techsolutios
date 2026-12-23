@@ -90,24 +90,49 @@ final registryOptionsApiProvider = Provider<RegistryOptionsApi?>((ref) {
   return DioRegistryOptionsApi(sessionHttpClient(ref, config));
 });
 
-/// Carrega viaturas + equipes para os seletores. Offline/local/dev ou falha de
-/// rede: degrada com segurança para [RegistryOptions.empty].
+/// Carrega viaturas + equipes de forma independente para os seletores.
 final registryOptionsControllerProvider = FutureProvider<RegistryOptions>((
   ref,
 ) async {
   final api = ref.watch(registryOptionsApiProvider);
   if (api == null) return RegistryOptions.empty;
+
+  var vehicles = const <VehicleOption>[];
+  var vehiclesDenied = false;
+  var vehiclesFailed = false;
   try {
-    final vehicles = await api.fetchVehicles();
-    final teams = await api.fetchTeams();
-    return RegistryOptions(vehicles: vehicles, teams: teams);
+    vehicles = await api.fetchVehicles();
+  } on ApiForbiddenError {
+    vehiclesDenied = true;
   } on ApiError {
-    return RegistryOptions.empty;
+    // Falha conhecida só atinge esta lista; equipes ainda são carregadas.
+    vehiclesFailed = true;
   } catch (e, stack) {
-    // Falha inesperada não pode quebrar a tela; segue offline-safe.
+    vehiclesFailed = true;
     if (kDebugMode) {
-      debugPrint('registryOptions load failed: $e\n$stack');
+      debugPrint('registry vehicles load failed: $e\n$stack');
     }
-    return RegistryOptions.empty;
   }
+
+  var teams = const <TeamOption>[];
+  var teamsFailed = false;
+  try {
+    teams = await api.fetchTeams();
+  } on ApiError {
+    // Falha conhecida só atinge esta lista; viaturas permanecem disponíveis.
+    teamsFailed = true;
+  } catch (e, stack) {
+    teamsFailed = true;
+    if (kDebugMode) {
+      debugPrint('registry teams load failed: $e\n$stack');
+    }
+  }
+
+  return RegistryOptions(
+    vehicles: vehicles,
+    teams: teams,
+    vehiclesDenied: vehiclesDenied,
+    vehiclesFailed: vehiclesFailed,
+    teamsFailed: teamsFailed,
+  );
 });

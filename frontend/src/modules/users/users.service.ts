@@ -99,6 +99,15 @@ export async function updateUser(context: UsersApiContext, id: string, patch: Us
   return adaptUserResponse(response);
 }
 
+// PUT/DELETE estreitos: concedem ou retiram somente a Visão da organização; nenhum dado vem do corpo.
+export async function setOrganizationView(context: UsersApiContext, id: string, granted: boolean): Promise<User | null> {
+  const response = await apiRequest<unknown>(`/users/${id}/organization-view`, {
+    ...context,
+    method: granted ? "PUT" : "DELETE",
+  });
+  return adaptUserResponse(response);
+}
+
 // B-J2-M09-07 — caminho das rotas de escopo (GET/PUT /users/:userId/access-scope, perm users.manage). O id do alvo
 // entra sempre por encodeURIComponent; a âncora literal única vive aqui para as duas funções de serviço.
 function accessScopePath(userId: string): string {

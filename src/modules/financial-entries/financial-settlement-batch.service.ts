@@ -14,6 +14,7 @@ import {
 } from "./financial-entry.service.js";
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
 import { parseOccurredAt } from "./financial-entry.validators.js";
+import { runLedgerWrite } from "./ledger-conflict-retry.js";
 import type { FinancialSettlementBatchUow, StoredSettlementBatch } from "./financial-settlement-batch.repository.js";
 import {
   FinancialSettlementBatchError,
@@ -57,7 +58,7 @@ export class FinancialSettlementBatchService {
     for (const id of categoryIds) await assertActiveHistoryCategory(this.categories, actor.tenantId, id); // categoria do lote
     const uow = this.uow;
 
-    return uow.run(actor.tenantId, async (ctx) => {
+    return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // O 404 do pátio vem antes do 403 do lado: o 403 confirmaria que o título existe.
       if (!(await ctx.canAccessYard(actor.tenantId, actor.userId, input.yardId))) throw titleNotFound404();
       assertTitleDirection(actor, "read", input.direction === "in" ? "receivable" : "payable"); // lado do pedido no lote
@@ -167,7 +168,7 @@ export class FinancialSettlementBatchService {
         chequeIds: chequeIds.sort(),
         replayed: false,
       };
-    });
+    }));
   }
 }
 

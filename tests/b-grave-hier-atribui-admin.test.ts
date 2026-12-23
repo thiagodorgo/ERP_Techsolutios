@@ -241,10 +241,16 @@ test("TB-06 manter nao e atribuir", () => {
     roles: ["finance"],
   });
 
-  const updated = service.updateUser(
-    { userId: admin.id, tenantId: tenant.id, name: "Admin Renomeado", roles: ["tenant_admin"] },
-    ator(tenant.id, financier.id, ["finance"]),
+  const pedido = { userId: admin.id, tenantId: tenant.id, name: "Admin Renomeado", roles: ["tenant_admin" as const] };
+
+  // B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2): quem está abaixo não renomeia o administrador.
+  assert.throws(
+    () => service.updateUser(pedido, ator(tenant.id, financier.id, ["finance"])),
+    (error: unknown) => (error as { reason?: string }).reason === "target_not_manageable",
   );
+  assert.deepEqual(service.getUserForTenant(admin.id, tenant.id), admin, "nada muda");
+
+  const updated = service.updateUser(pedido, ator(tenant.id, admin.id, ["tenant_admin"]));
 
   assert.equal(updated.name, "Admin Renomeado");
   assert.deepEqual(updated.roles, ["tenant_admin"]);

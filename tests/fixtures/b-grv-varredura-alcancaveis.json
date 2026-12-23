@@ -1,0 +1,472 @@
+{
+  "alcancaveis": [
+    "DELETE /api/v1/attachments/:attachmentId",
+    "DELETE /api/v1/impound-processes/:processId/spot",
+    "DELETE /api/v1/letter-cadastros/auctioneers/:id",
+    "DELETE /api/v1/letter-cadastros/authority-seals/:id",
+    "GET /api/v1",
+    "GET /api/v1/attachments",
+    "GET /api/v1/attachments/:attachmentId/download",
+    "GET /api/v1/auction-events",
+    "GET /api/v1/auction-events/:eventId",
+    "GET /api/v1/auction-events/:eventId/eligible",
+    "GET /api/v1/auction-events/:eventId/lot-dispatches",
+    "GET /api/v1/auction-events/:eventId/lots",
+    "GET /api/v1/auction-events/summary",
+    "GET /api/v1/auth/identity-links",
+    "GET /api/v1/auth/users",
+    "GET /api/v1/authority-units",
+    "GET /api/v1/authority-units/:unitId",
+    "GET /api/v1/branches",
+    "GET /api/v1/branches/:branchId",
+    "GET /api/v1/branches/:branchId/logo",
+    "GET /api/v1/branches/logo-by-yard/:yardId",
+    "GET /api/v1/dashboard/summary",
+    "GET /api/v1/faq",
+    "GET /api/v1/faq/:faqId",
+    "GET /api/v1/group-panel",
+    "GET /api/v1/group-panel/scope",
+    "GET /api/v1/group-panel/summary",
+    "GET /api/v1/health",
+    "GET /api/v1/health/ready",
+    "GET /api/v1/health/worker",
+    "GET /api/v1/impound-inspection-review",
+    "GET /api/v1/impound-notifications",
+    "GET /api/v1/impound-notifications/to-notify",
+    "GET /api/v1/impound-presentations",
+    "GET /api/v1/impound-processes",
+    "GET /api/v1/impound-processes/:processId",
+    "GET /api/v1/impound-processes/:processId/auction",
+    "GET /api/v1/impound-processes/:processId/auction/settlement",
+    "GET /api/v1/impound-processes/:processId/checklist-runs",
+    "GET /api/v1/impound-processes/:processId/custody-history",
+    "GET /api/v1/impound-processes/:processId/documents",
+    "GET /api/v1/impound-processes/:processId/documents/:documentId",
+    "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "GET /api/v1/impound-processes/:processId/events",
+    "GET /api/v1/impound-processes/:processId/exit-documents/:documentType",
+    "GET /api/v1/impound-processes/:processId/exit-documents/prints",
+    "GET /api/v1/impound-processes/:processId/external-owner-lookups",
+    "GET /api/v1/impound-processes/:processId/external-vehicle-lookups",
+    "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download",
+    "GET /api/v1/impound-processes/:processId/inspection/photos/history",
+    "GET /api/v1/impound-processes/:processId/inspection/versions",
+    "GET /api/v1/impound-processes/:processId/issuing-letterhead",
+    "GET /api/v1/impound-processes/:processId/legacy-photos",
+    "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file",
+    "GET /api/v1/impound-processes/:processId/legal-restrictions",
+    "GET /api/v1/impound-processes/:processId/notifications",
+    "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches",
+    "GET /api/v1/impound-processes/:processId/parties",
+    "GET /api/v1/impound-processes/:processId/parties/insights",
+    "GET /api/v1/impound-processes/:processId/qr-label",
+    "GET /api/v1/impound-processes/:processId/received-documents",
+    "GET /api/v1/impound-processes/:processId/release",
+    "GET /api/v1/impound-processes/:processId/release/carrier-check",
+    "GET /api/v1/impound-processes/:processId/release/legacy-billed-period",
+    "GET /api/v1/impound-processes/:processId/release/term",
+    "GET /api/v1/impound-processes/:processId/verify",
+    "GET /api/v1/impound-processes/:processId/yard-checklist-comparison",
+    "GET /api/v1/impound-processes/auction-funnel",
+    "GET /api/v1/impound-processes/branch-options",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+    "GET /api/v1/impound-processes/entry-options",
+    "GET /api/v1/impound-processes/exit-aggregates",
+    "GET /api/v1/impound-qr/:code",
+    "GET /api/v1/legacy-archive/records",
+    "GET /api/v1/legacy-archive/records/:recordId",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments",
+    "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file",
+    "GET /api/v1/legacy-archive/summary",
+    "GET /api/v1/letter-cadastros/auctioneers",
+    "GET /api/v1/letter-cadastros/authority-seals",
+    "GET /api/v1/me",
+    "GET /api/v1/me/account",
+    "GET /api/v1/me/preferences",
+    "GET /api/v1/me/tenants",
+    "GET /api/v1/mobile",
+    "GET /api/v1/mobile/bootstrap",
+    "GET /api/v1/mobile/checklist-runs",
+    "GET /api/v1/mobile/checklist-runs/:runId/attachments/:attachmentId/download",
+    "GET /api/v1/mobile/checklist-runs/:runId/comparison",
+    "GET /api/v1/mobile/checklists/:checklistId/render",
+    "GET /api/v1/mobile/checklists/available",
+    "GET /api/v1/mobile/yard-checklists/:processId/available",
+    "GET /api/v1/mobile/yard-processes",
+    "GET /api/v1/navigation",
+    "GET /api/v1/navigation/menu",
+    "GET /api/v1/notifications",
+    "GET /api/v1/notifications/unread-count",
+    "GET /api/v1/operator-profiles",
+    "GET /api/v1/operator-profiles/:profileId",
+    "GET /api/v1/parties",
+    "GET /api/v1/parties/:partyId",
+    "GET /api/v1/parties/:partyId/personal-data",
+    "GET /api/v1/parties/external-lookups/me",
+    "GET /api/v1/parties/process-filters/preferences",
+    "GET /api/v1/parties/registry",
+    "GET /api/v1/parties/registry/preferences",
+    "GET /api/v1/patios/dashboard/summary",
+    "GET /api/v1/platform",
+    "GET /api/v1/price-tables",
+    "GET /api/v1/price-tables/:priceTableId",
+    "GET /api/v1/price-tables/yard-sheets",
+    "GET /api/v1/price-tables/yard-sheets/:sheetId",
+    "GET /api/v1/price-tables/yard-sheets/:sheetId/items",
+    "GET /api/v1/provider-vehicles",
+    "GET /api/v1/provider-vehicles/:vehicleId",
+    "GET /api/v1/reference-documents",
+    "GET /api/v1/reference-documents/:documentId",
+    "GET /api/v1/reports/process-movements",
+    "GET /api/v1/reports/removals",
+    "GET /api/v1/suppliers",
+    "GET /api/v1/suppliers/:supplierId",
+    "GET /api/v1/teams",
+    "GET /api/v1/teams/:teamId",
+    "GET /api/v1/tow-drivers",
+    "GET /api/v1/tow-drivers/:driverId",
+    "GET /api/v1/users",
+    "GET /api/v1/users/:userId",
+    "GET /api/v1/vehicle-identities",
+    "GET /api/v1/vehicle-identities/:identityId",
+    "GET /api/v1/vehicles",
+    "GET /api/v1/vehicles/:vehicleId",
+    "GET /api/v1/yard-areas/:areaId",
+    "GET /api/v1/yard-areas/:areaId/spots",
+    "GET /api/v1/yard-spots/:spotId",
+    "GET /api/v1/yards",
+    "GET /api/v1/yards/:yardId",
+    "GET /api/v1/yards/:yardId/areas",
+    "GET /api/v1/yards/:yardId/occupancy",
+    "PATCH /api/v1/auction-events/:eventId",
+    "PATCH /api/v1/impound-processes/:processId",
+    "PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId",
+    "PATCH /api/v1/impound-processes/:processId/operational-profile",
+    "PATCH /api/v1/letter-cadastros/auctioneers/:id",
+    "PATCH /api/v1/letter-cadastros/authority-seals/:id",
+    "PATCH /api/v1/me/preferences",
+    "PATCH /api/v1/mobile/checklist-runs/:runId",
+    "PATCH /api/v1/vehicle-identities/:identityId",
+    "POST /api/v1/attachments",
+    "POST /api/v1/auction-events",
+    "POST /api/v1/auction-events/:eventId/cancel",
+    "POST /api/v1/auction-events/:eventId/lots",
+    "POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw",
+    "POST /api/v1/auction-events/:eventId/publish",
+    "POST /api/v1/auction-events/:eventId/result-import",
+    "POST /api/v1/auction-events/:eventId/results",
+    "POST /api/v1/auth/active-tenant",
+    "POST /api/v1/auth/identity-links",
+    "POST /api/v1/auth/invitations/accept",
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/mfa/challenge/confirm",
+    "POST /api/v1/auth/mfa/challenge/enroll",
+    "POST /api/v1/auth/mfa/confirm",
+    "POST /api/v1/auth/mfa/enroll",
+    "POST /api/v1/auth/mfa/verify",
+    "POST /api/v1/auth/password",
+    "POST /api/v1/auth/password-recovery/complete",
+    "POST /api/v1/auth/password-recovery/request",
+    "POST /api/v1/auth/refresh",
+    "POST /api/v1/impound-processes",
+    "POST /api/v1/impound-processes/:processId/auction/attempts",
+    "POST /api/v1/impound-processes/:processId/auction/close",
+    "POST /api/v1/impound-processes/:processId/auction/default",
+    "POST /api/v1/impound-processes/:processId/auction/edicts",
+    "POST /api/v1/impound-processes/:processId/auction/eligibility",
+    "POST /api/v1/impound-processes/:processId/auction/lot",
+    "POST /api/v1/impound-processes/:processId/auction/prep",
+    "POST /api/v1/impound-processes/:processId/auction/reclassify-scrap",
+    "POST /api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
+    "POST /api/v1/impound-processes/:processId/auction/relot",
+    "POST /api/v1/impound-processes/:processId/auction/sale",
+    "POST /api/v1/impound-processes/:processId/auction/settlement",
+    "POST /api/v1/impound-processes/:processId/auction/settlement/claim-balance",
+    "POST /api/v1/impound-processes/:processId/auction/settlement/revert-funset",
+    "POST /api/v1/impound-processes/:processId/checklist-runs",
+    "POST /api/v1/impound-processes/:processId/documents",
+    "POST /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints",
+    "POST /api/v1/impound-processes/:processId/exits",
+    "POST /api/v1/impound-processes/:processId/external-owner-lookup",
+    "POST /api/v1/impound-processes/:processId/external-vehicle-lookup",
+    "POST /api/v1/impound-processes/:processId/inspection/complete",
+    "POST /api/v1/impound-processes/:processId/inspection/photos",
+    "POST /api/v1/impound-processes/:processId/inspection/versions",
+    "POST /api/v1/impound-processes/:processId/judicial-exit",
+    "POST /api/v1/impound-processes/:processId/legal-restrictions",
+    "POST /api/v1/impound-processes/:processId/link-checklist-run",
+    "POST /api/v1/impound-processes/:processId/parties",
+    "POST /api/v1/impound-processes/:processId/parties/:roleId/end",
+    "POST /api/v1/impound-processes/:processId/presentations",
+    "POST /api/v1/impound-processes/:processId/reentry",
+    "POST /api/v1/impound-processes/:processId/release/checks",
+    "POST /api/v1/impound-processes/:processId/release/consume",
+    "POST /api/v1/impound-processes/:processId/release/for-repair/return",
+    "POST /api/v1/impound-processes/:processId/release/for-repair/start",
+    "POST /api/v1/impound-processes/:processId/release/recipient",
+    "POST /api/v1/impound-processes/:processId/release/start",
+    "POST /api/v1/impound-processes/:processId/release/transport",
+    "POST /api/v1/impound-processes/:processId/spot",
+    "POST /api/v1/impound-processes/:processId/spot/move",
+    "POST /api/v1/impound-processes/:processId/transitions",
+    "POST /api/v1/letter-cadastros/auctioneers",
+    "POST /api/v1/letter-cadastros/authority-seals",
+    "POST /api/v1/mobile/checklist-runs",
+    "POST /api/v1/mobile/checklist-runs/:runId/attachments",
+    "POST /api/v1/mobile/checklist-runs/:runId/complete",
+    "POST /api/v1/mobile/checklist-runs/:runId/divergence",
+    "POST /api/v1/mobile/checklist-runs/:runId/markers",
+    "POST /api/v1/mobile/location-consent/revoke",
+    "POST /api/v1/mobile/sync/checklist-actions",
+    "POST /api/v1/notifications/:notificationId/archive",
+    "POST /api/v1/notifications/:notificationId/read",
+    "POST /api/v1/notifications/fleet-alerts/run",
+    "POST /api/v1/notifications/read-all",
+    "POST /api/v1/parties",
+    "POST /api/v1/parties/registry/search",
+    "POST /api/v1/parties/similar",
+    "POST /api/v1/vehicle-identities",
+    "POST /api/v1/webhooks/billing/:provider",
+    "PUT /api/v1/impound-processes/:processId/inspection",
+    "PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict",
+    "PUT /api/v1/parties/process-filters/preferences",
+    "PUT /api/v1/parties/registry/preferences"
+  ],
+  "quarentena": [
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/auction",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/eligibility",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/reclassify-scrap",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/prep",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/lot",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/close",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/relot",
+      "tipo": "vazamento",
+      "chaves": [
+        "attempts[].soldAmount"
+      ],
+      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/sale",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.attempt.soldAmount",
+        "data.attempt.debt_snapshot_amount",
+        "data.attempt.saldo_devedor_residual"
+      ],
+      "motivo": "Arremate, dívida congelada e saldo residual sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/default",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.attempt.soldAmount",
+        "data.attempt.debt_snapshot_amount",
+        "data.attempt.saldo_devedor_residual"
+      ],
+      "motivo": "Arremate, dívida congelada e saldo residual sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/auction-events/:eventId/results",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.rows[].result.attempt.soldAmount",
+        "data.rows[].result.attempt.debtSnapshotAmount"
+      ],
+      "motivo": "A linha devolve o registro interno, com arremate e dívida, sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/auction/settlement",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.settlement.hammerAmount",
+        "data.settlement.auctionCostAmount",
+        "data.settlement.removalStorageClaim",
+        "data.settlement.ownerBalanceAmount",
+        "data.settlement.shortfallAmount",
+        "data.allocations[].amount",
+        "data.allocations[].claimAmount"
+      ],
+      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.settlement.hammerAmount",
+        "data.settlement.auctionCostAmount",
+        "data.settlement.removalStorageClaim",
+        "data.settlement.ownerBalanceAmount",
+        "data.settlement.shortfallAmount",
+        "data.allocations[].amount",
+        "data.allocations[].claimAmount"
+      ],
+      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement/claim-balance",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.settlement.hammerAmount",
+        "data.settlement.auctionCostAmount",
+        "data.settlement.removalStorageClaim",
+        "data.settlement.ownerBalanceAmount",
+        "data.settlement.shortfallAmount",
+        "data.allocations[].amount",
+        "data.allocations[].claimAmount"
+      ],
+      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement/revert-funset",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.settlement.hammerAmount",
+        "data.settlement.auctionCostAmount",
+        "data.settlement.removalStorageClaim",
+        "data.settlement.ownerBalanceAmount",
+        "data.settlement.shortfallAmount",
+        "data.allocations[].amount",
+        "data.allocations[].claimAmount"
+      ],
+      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "GET /api/v1/patios/dashboard/summary",
+      "tipo": "vazamento",
+      "chaves": [
+        "data.auctionRevenue.currentMonthTotal",
+        "data.auctionRevenue.grandTotal",
+        "data.auctionRevenue.byBeneficiary[].totalAmount"
+      ],
+      "motivo": "Receita de leilão no painel de pátios sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes",
+      "tipo": "contagem",
+      "chaves": [
+        "pagination.total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/auction-funnel",
+      "tipo": "contagem",
+      "chaves": [
+        "total",
+        "eligible_without_lot.total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/patios/dashboard/summary",
+      "tipo": "contagem",
+      "chaves": [
+        "data.totalProcesses"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/auction-events",
+      "tipo": "contagem",
+      "chaves": [
+        "total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/auction-events/:eventId/lots",
+      "tipo": "contagem",
+      "chaves": [
+        "total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/auction-events/:eventId/eligible",
+      "tipo": "contagem",
+      "chaves": [
+        "total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/price-tables/yard-sheets",
+      "tipo": "contagem",
+      "chaves": [
+        "pagination.total"
+      ],
+      "motivo": "Contagem de registros, não dinheiro; casa só pelo nome."
+    },
+    {
+      "rota": "GET /api/v1/price-tables/yard-sheets/:sheetId",
+      "tipo": "tabela-de-precos",
+      "chaves": [
+        "data.items[].value"
+      ],
+      "motivo": "Preço de tabela, liberado pela permissão própria price_tables:read; não é valor de processo."
+    },
+    {
+      "rota": "GET /api/v1/price-tables/yard-sheets/:sheetId/items",
+      "tipo": "tabela-de-precos",
+      "chaves": [
+        "items[].value"
+      ],
+      "motivo": "Preço de tabela, liberado pela permissão própria price_tables:read; não é valor de processo."
+    }
+  ]
+}

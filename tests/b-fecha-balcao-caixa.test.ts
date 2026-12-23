@@ -178,7 +178,8 @@ if (!connectionString) {
       const yard = await h.admin.yard.create({
         data: { tenant_id: org.tenantId, name: "Pátio Balcão", address: "Endereço 1" },
       });
-      await h.admin.userAccessScope.create({
+      // Todos com o pátio gravado, menos o administrador: sem alcance gravado ele vale como a empresa inteira.
+      if (roleKey !== "tenant_admin") await h.admin.userAccessScope.create({
         data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId },
       });
       const headers = await loginAs(h, org);

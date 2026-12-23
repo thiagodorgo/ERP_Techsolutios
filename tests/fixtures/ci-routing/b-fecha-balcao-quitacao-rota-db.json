@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-balcao-quitacao-rota-db.test.ts",
+  "destination": "postgres",
+  "reason": "A prévia da quitação e o ato pela rota real: login e perfis lidos do banco, recorte de pátio e de organização, sob papel sem superusuário e sem bypass de RLS."
+}

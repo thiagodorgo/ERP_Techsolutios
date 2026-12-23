@@ -16,19 +16,19 @@ export class ImpoundDocumentController {
   async listDocuments(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const documents = await service.listDocuments(actor, readRouteParam(request.params.processId));
-    return { body: toImpoundDocumentListDto(documents) };
+    return { body: toImpoundDocumentListDto(documents, this.actorHasChargingRead(actor)) };
   }
 
   async getDocument(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const document = await service.getDocument(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
-    return { data: toImpoundDocumentDto(document) };
+    return { data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
   }
 
   async listDocumentVersions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const versions = await service.listDocumentVersions(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
-    return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions) };
+    return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions, this.actorHasChargingRead(actor)) };
   }
 
   async createDocument(request: Request) {
@@ -43,7 +43,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: document.processId, documentType: document.documentType, version: document.version },
     });
-    return { status: 201, data: toImpoundDocumentDto(document) };
+    return { status: 201, data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
   }
 
   async createDocumentVersion(request: Request) {
@@ -58,7 +58,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: document.processId, documentId: document.documentId, version: document.version },
     });
-    return { status: 201, data: toImpoundDocumentDto(document) };
+    return { status: 201, data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
   }
 
   async issueAndPrintDocument(request: Request) {
@@ -83,7 +83,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: result.document.processId, documentType: result.document.documentType, version: result.document.version },
     });
-    return { status: 201, data: toIssuedDocumentPrintDto(result) };
+    return { status: 201, data: toIssuedDocumentPrintDto(result, this.actorHasChargingRead(actor)) };
   }
 
   async issueQrCode(request: Request) {
@@ -96,6 +96,10 @@ export class ImpoundDocumentController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const processId = await service.resolveQrCode(actor, readRouteParam(request.params.code));
     return { data: { processId } };
+  }
+
+  private actorHasChargingRead(actor: { permissions: readonly string[] }): boolean {
+    return actor.permissions.includes("charging:read");
   }
 
   private async resolveServiceWithActor(request: Request) {

@@ -15,7 +15,7 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   JUDICIAL_RELEASE_TERM: "Termo de liberação judicial",
 };
 
-export function toImpoundDocumentDto(document: ImpoundProcessDocument) {
+export function toImpoundDocumentDto(document: ImpoundProcessDocument, chargingRead = false) {
   return {
     id: document.id,
     documentId: document.documentId,
@@ -25,23 +25,23 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument) {
     title: document.title,
     version: document.version,
     reason: document.reason ?? null,
-    payload: document.payload,
+    payload: redactDocumentMoney(document.payload, chargingRead),
     issuedBy: document.issuedBy ?? null,
     issuedAt: document.issuedAt.toISOString(),
   };
 }
 
-export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[]) {
-  return { items: documents.map(toImpoundDocumentDto) };
+export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], chargingRead = false) {
+  return { items: documents.map((document) => toImpoundDocumentDto(document, chargingRead)) };
 }
 
-export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[]) {
+export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], chargingRead = false) {
   return {
     documentId: latest?.documentId ?? null,
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     title: latest?.title ?? null,
-    versions: versions.map(toImpoundDocumentDto),
+    versions: versions.map((document) => toImpoundDocumentDto(document, chargingRead)),
   };
 }
 
@@ -63,9 +63,19 @@ export function toProcessDocumentPrintDto(print: ProcessDocumentPrintRecord) {
   };
 }
 
-export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint) {
+export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint, chargingRead = false) {
   return {
-    document: toImpoundDocumentDto(result.document),
+    document: toImpoundDocumentDto(result.document, chargingRead),
     print: toProcessDocumentPrintDto(result.print),
   };
+}
+
+function redactDocumentMoney(payload: ImpoundProcessDocument["payload"], chargingRead: boolean) {
+  if (chargingRead) return payload;
+
+  const redacted = { ...payload } as Record<string, unknown>;
+  for (const field of ["settledTotal", "soldAmount", "debtOpenAmount"]) {
+    if (Object.prototype.hasOwnProperty.call(redacted, field)) redacted[field] = null;
+  }
+  return redacted;
 }

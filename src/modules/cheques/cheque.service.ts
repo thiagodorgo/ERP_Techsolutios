@@ -7,6 +7,7 @@ import {
   titleRestoreConflictError,
   type FinancialYardAccess,
 } from "../financial-entries/financial-entry.repository.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
   FinancialTitleError,
   createDefaultFinancialTitleService,
@@ -118,6 +119,10 @@ export function parseUnlinkJustification(value: unknown): string {
 
 // R-res-2 do plano v3 ("requisito v3: 400 bounce_reason_required") — devolver um cheque VINCULADO ainda `deposited`
 // tira-o do conjunto pendente do título sem privilégio: o motivo passa a ser obrigatório nesse caso.
+function undoReasonRequiredError(): ChequeError {
+  return new ChequeError(422, "CHEQUE_UNPROCESSABLE", "undo_reason_required", "Undoing cheque money in an inactive financial account requires a written reason.");
+}
+
 function bounceReasonRequiredError(): ChequeError {
   return new ChequeError(400, "CHEQUE_INVALID", "bounce_reason_required", "A bounce reason is required for a cheque linked to a financial title.");
 }
@@ -326,7 +331,7 @@ export class ChequeService {
     const occurredAt = new Date();
     const competencia = deriveCompetencia(occurredAt);
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, (ctx) =>
+    return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
       this.moveMoneyInUnit(ctx, actor, current, {
         fromStatus: "deposited",
         toStatus: "cleared",
@@ -338,7 +343,7 @@ export class ChequeService {
         attach: (entryId) => ctx.cheques.attachClearingEntry(actor.tenantId, current.id, entryId, actor.userId),
         transitionExtras: { clearedEntryId: null },
       }),
-    );
+    ));
   }
 
   // DEVOLVER (bounce). deposited→bounced: sem caixa (nunca compensou) — CAS simples, fora da unidade.
@@ -369,13 +374,15 @@ export class ChequeService {
 
     if (current.status === "cleared") {
       this.assertCanMoveMoney(actor);
-      await this.assertPostableAccount(actor.tenantId, current);
+      // F2 (decisão do dono, 22/12) — devolver DESFAZ o caixa: a conta desativada é aceita, com o motivo escrito.
+      await this.assertUndoableAccount(actor.tenantId, current, reason);
 
       const occurredAt = new Date();
       const competencia = deriveCompetencia(occurredAt);
       const uow = await this.resolveUow();
-      return uow.run(actor.tenantId, (ctx) =>
+      return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
         this.moveMoneyInUnit(ctx, actor, current, {
+          undo: { reason: reason ?? undefined },
           fromStatus: "cleared",
           toStatus: "bounced",
           competencia,
@@ -386,7 +393,7 @@ export class ChequeService {
           attach: (entryId) => ctx.cheques.attachBounceEntry(actor.tenantId, current.id, entryId, actor.userId),
           transitionExtras: { bounceReason: reason },
         }),
-      );
+      ));
     }
 
     // registered/bounced/cancelled → devolver é ilegal.
@@ -410,17 +417,22 @@ export class ChequeService {
       readonly direction: "in" | "out";
       readonly category: string;
       readonly description: string;
+      readonly undo?: { readonly reason: string | undefined };
       readonly attach: (entryId: string) => Promise<Cheque | undefined>;
       readonly transitionExtras?: { readonly clearedEntryId?: string | null; readonly bounceReason?: string | null };
     },
   ): Promise<Cheque> {
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
+    // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
+    // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
+    if (cheque.titleId !== undefined) await ctx.titles.findByIdForUpdate(actor.tenantId, cheque.titleId);
 
     const reserved = await ctx.cheques.transition({
       tenantId: actor.tenantId,
       chequeId: cheque.id,
       fromStatus: input.fromStatus,
       toStatus: input.toStatus,
+      expectedTitleId: cheque.titleId ?? null,
       ...(input.transitionExtras ?? {}),
       updatedBy: actor.userId,
     });
@@ -441,6 +453,8 @@ export class ChequeService {
       description: input.description,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+      reserveAccount: true,
+      undo: input.undo,
     });
 
     if (reserved.titleId !== undefined) {
@@ -472,6 +486,13 @@ export class ChequeService {
     if (account.currency !== cheque.currency) {
       throw currencyMismatchError();
     }
+  }
+
+  private async assertUndoableAccount(tenantId: string, cheque: Cheque, reason: string | null): Promise<void> {
+    const account = await this.accountReader.findAccount(tenantId, cheque.accountId);
+    if (!account) throw invalidAccountReferenceError();
+    if (!account.isActive && reason === null) throw undoReasonRequiredError();
+    if (account.currency !== cheque.currency) throw currencyMismatchError();
   }
 
   // Transição SEM dinheiro (deposit/cancel): valida a legalidade e flipa atômico (mutex). from = status atual.

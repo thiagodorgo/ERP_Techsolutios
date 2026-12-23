@@ -37,7 +37,7 @@ import type { FinancialEntry, FinancialEntryError } from "./financial-entry.type
 // -----------------------------------------------------------------------------------------------
 
 /** Identidade de cada agregado que RECLAMA um lançamento — a chave da tabela de políticas. */
-export const UNDO_OWNER_IDS = ["reversal_pair", "title_settlement", "cheque_link"] as const;
+export const UNDO_OWNER_IDS = ["reversal_pair", "title_settlement", "cheque_link", "yard_settlement"] as const;
 export type UndoOwnerId = (typeof UNDO_OWNER_IDS)[number];
 
 /**
@@ -97,6 +97,10 @@ export const FINANCIAL_ENTRY_FIELD_CLASS = {
  * Registrar a assimetria aqui evita que alguém "conserte" o mapa inventando um campo que não existe.
  */
 export const CHEQUE_LINK_LIVES_ON_THE_CHEQUE_SIDE = true;
+
+// B-GRV-ESTORNO-QUITACAO — `yard_settlement` segue a MESMA assimetria do cheque: o vínculo mora no recibo da
+// quitação do pátio (`impound_manual_settlements.entry_id`, único por lançamento), nunca no lançamento. Nasce na
+// mesma transação e a tabela não aceita alteração nem exclusão: não há corrida a fechar.
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-02 ciclo 4 · C2 (P5-v2) — O VALOR DA CLASSIFICAÇÃO GANHA CONSUMIDOR.
@@ -169,6 +173,7 @@ export function buildUndoOwnerPolicies(errors: {
   readonly reversalPairImmutable: () => FinancialEntryError;
   readonly settlementEntryImmutable: () => FinancialEntryError;
   readonly chequeEntryImmutable: () => FinancialEntryError;
+  readonly yardSettlementEntryImmutable: () => FinancialEntryError;
 }) {
   return {
     reversal_pair: {
@@ -191,6 +196,12 @@ export function buildUndoOwnerPolicies(errors: {
       delete: refuse(errors.chequeEntryImmutable),
       reverse: refuse(errors.chequeEntryImmutable),
     },
+    yard_settlement: {
+      // Desfazer só o dinheiro reabriria o título e deixaria a custódia quitada, com a saída do veículo liberada.
+      // Quem desfaz a quitação inteira é o pátio (M03-08), nunca esta porta — em nenhuma das duas rotas.
+      delete: refuse(errors.yardSettlementEntryImmutable),
+      reverse: refuse(errors.yardSettlementEntryImmutable),
+    },
   } as const satisfies Record<UndoOwnerId, UndoOwnerPolicies>;
 }
 
@@ -199,15 +210,17 @@ export type UndoOwnerPolicyTable = ReturnType<typeof buildUndoOwnerPolicies>;
 // -----------------------------------------------------------------------------------------------
 // PRECEDÊNCIA POR ROTA, COMO DADO — e com IGUALDADE DE UNIÃO conferida pelo compilador.
 //
-// A ordem VIGENTE não muda uma posição (é critério de aceitação do refactor, não efeito colateral):
-//   delete : 404 -> entry_reconciled -> reversal_pair -> title_settlement -> cheque_link -> período
-//   reverse: 404 -> entry_reconciled -> reversal_pair -> cheque_link -> already_reversed -> período
+// A ordem VIGENTE (contrato `financial_entry_undo@2026-12-22.b-grv-estorno-quitacao`):
+//   delete : 404 -> entry_reconciled -> reversal_pair -> cheque_link -> yard_settlement -> title_settlement -> período
+//   reverse: 404 -> entry_reconciled -> reversal_pair -> cheque_link -> yard_settlement -> already_reversed -> período
+// No `delete`, `yard_settlement` vem antes de `title_settlement` porque a mensagem deste manda estornar, e o estorno
+// da quitação também é recusado.
 // Os checks que NÃO são vínculo de agregado (404, entry_reconciled, already_reversed, período)
 // continuam onde estão, no serviço: eles não pertencem a dono nenhum.
 // -----------------------------------------------------------------------------------------------
 
-export const DELETE_UNDO_ORDER = ["reversal_pair", "cheque_link", "title_settlement"] as const;
-export const REVERSE_UNDO_ORDER = ["reversal_pair", "cheque_link"] as const;
+export const DELETE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement", "title_settlement"] as const;
+export const REVERSE_UNDO_ORDER = ["reversal_pair", "cheque_link", "yard_settlement"] as const;
 
 /** `true` só quando os dois lados são exatamente a MESMA união (nem mais, nem menos). */
 type AssertSame<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;

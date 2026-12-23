@@ -199,8 +199,9 @@ export function EntryPanel({
         message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
         onReconcile={onReconcile}
         onUnreconcile={() => model.onUnreconcile(entry)}
-        onReverse={() => model.onReverse(entry)}
-        onDelete={() => model.onDeleteEntry(entry)}
+        undoReasonFor={model.entryMessage?.entryId === entry.id ? model.entryMessage.undoReasonFor : undefined}
+        onReverse={(reason) => model.onReverse(entry, reason)}
+        onDelete={(reason) => model.onDeleteEntry(entry, reason)}
       />
       {panel ? <div className="financeiro-bc__inline-form">{panel}</div> : null}
       {children}

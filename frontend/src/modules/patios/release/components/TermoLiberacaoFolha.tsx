@@ -203,13 +203,17 @@ function ChargesTable({ term, layout }: { readonly term: ReleaseTerm; readonly l
 export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = null, observation = "", today }: TermoLiberacaoFolhaProps) {
   const isJudicial = judicialBalance != null;
   const isPrfTitle = term.titleVariant === "PRF";
-  const amountCents = toCents(isJudicial ? judicialBalance : term.amount.receivedTotal);
+  const rawAmount = isJudicial ? judicialBalance : term.amount.receivedTotal;
+  const amountCents = rawAmount === null ? null : toCents(rawAmount);
+  const amountText = amountCents === null
+    ? "Valor não disponível para o seu perfil"
+    : `${isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}${formatAmount(amountCents)}`;
   const charges = term.charges;
   const chargesLayout = charges ? computeTermChargesMoldGeometry(charges) : null;
   const chargesFitMold = charges && chargesLayout ? termChargesFitMold(charges, chargesLayout) : true;
   const showObservation = observation.trim().length > 0;
   const followersDelta = chargesLayout && !chargesFitMold ? chargesLayout.followersDelta : 0;
-  const showReceiptFooter = !isJudicial && amountCents !== 0;
+  const showReceiptFooter = !isJudicial && amountCents !== null && amountCents !== 0;
   // No velho o valor e a data herdam o peso do último texto desenhado: negrito (seção de itens) sem observação,
   // normal depois do texto da observação.
   const amountBold = !showObservation;
@@ -219,7 +223,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
   const releasedAt = term.amount.releasedAt;
   let dateLine: string | null;
   if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt)}` : null;
-  else if (amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt)}`;
+  else if (amountCents === null || amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt)}`;
   else dateLine = `Data do Recebimento: ${formatShortDate(term.amount.paidAt)}`;
   const placeDate = formatPlaceDate(term.yard.city, toDate(releasedAt) ?? today ?? new Date());
 
@@ -371,8 +375,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
       ) : null}
       {!tailKeys.has("amount") ? <g data-termo-grupo="amount">
         <Text k="amount" x={30} y={amountY} size={12} bold={amountBold}>
-          {isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}
-          {formatAmount(amountCents)}
+          {amountText}
         </Text>
       </g> : null}
       {dateLine != null && !tailKeys.has("date") ? (
@@ -427,7 +430,7 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
       >
         {tailKeys.has("amount") ? <g data-termo-grupo="amount">
           <Text k="amount" x={30} y={secondPageY("amount")} size={12} bold={amountBold}>
-            {isJudicial ? "Saldo Devedor: R$ " : "Valor Recebido: R$ "}{formatAmount(amountCents)}
+            {amountText}
           </Text>
         </g> : null}
         {dateLine != null && tailKeys.has("date") ? <g data-termo-grupo="date">

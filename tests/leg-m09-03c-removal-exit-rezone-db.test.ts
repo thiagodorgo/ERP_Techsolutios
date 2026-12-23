@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -161,7 +162,7 @@ if (!connectionString) {
         seed.processId,
       );
       assert.equal(releaseRows.length, 1);
-      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C" })).status, 200);
+      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C", ...(await attachReleaseDocument(seed, seed.processId, h.client)) })).status, 200);
       const adjustments = await adjustmentRows(h, seed);
       assert.equal(adjustments.length, 1);
       assert.equal(adjustments[0]!.total_amount, "30.00");
@@ -191,7 +192,7 @@ if (!connectionString) {
       assert.equal((await settleViaRoute(h, seed, accountId, "70.00", [seed.removalId])).status, 200);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/start`, { recipient_name: "Pessoa recebedora" })).status, 201);
       assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
-      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C" })).status, 200);
+      assert.equal((await postJson(h, seed, `/impound-processes/${seed.processId}/release/approve`, { authority_reference: "AUT-03C", ...(await attachReleaseDocument(seed, seed.processId, h.client)) })).status, 200);
       assert.deepEqual(await adjustmentRows(h, seed), []);
       await rezoneTariff(h, seed, "100.00");
       const blocked = await postJson(h, seed, `/impound-processes/${seed.processId}/release/consume`, {});
@@ -408,7 +409,7 @@ async function cleanup(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
+        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
         }
       });

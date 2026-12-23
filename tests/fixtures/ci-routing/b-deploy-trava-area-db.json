@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-deploy-trava-area-db.test.ts",
+  "destination": "postgres",
+  "reason": "A trava por área lê o alcance gravado no banco e é perguntada a cada rota com sessão real, sob papel sem superusuário e sem bypass de RLS."
+}

@@ -29,16 +29,20 @@ export function chequeErrorMessage(error: unknown, now: Date = new Date()): stri
     case "invalid_transition":
     case "cheque_write_conflict":
       return "O cheque mudou; relendo.";
+    case "ledger_conflict_retry":
+      return "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.";
     case "cheque_linked_unlink_first":
       return "Este cheque está vinculado a um título. Para cancelar ou excluir, um administrador desvincula no título, no Financeiro.";
     case "unlink_requires_privilege":
       return "Trocar o título de um cheque exige o privilégio de desvincular, no Financeiro.";
     case "bounce_reason_required":
       return "Informe o motivo da devolução: o cheque está vinculado a um título.";
+    case "undo_reason_required":
+      return "A conta deste cheque está desativada. Para devolver, escreva o motivo: ele fica registrado no cheque.";
     case "financial_write_forbidden":
       return "Seu perfil não pode mover dinheiro do caixa.";
     case "account_inactive":
-      return "A conta do cheque está desativada. Reative a conta no Financeiro.";
+      return "A conta do cheque está desativada e não recebe lançamento novo.";
     case "cheque_not_editable":
       return "Só um cheque registrado (ainda não depositado) pode ser editado ou excluído.";
     case "currency_mismatch":

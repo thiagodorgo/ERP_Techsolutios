@@ -246,6 +246,8 @@ test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada 
       for (const operacao of nomes(resultado.abre)) destino.add(operacao);
     }
   }
+  // GET /reports/stock entrou com a tela Estoque em custódia (B-LEG-M13-03 F2): a rota ganhou tela classificada e os portões
+  // dela não mudaram. Medido contra a versão sem a tela, perfil a perfil e em toda soma: ninguém a mais abre.
   assert.deepEqual([...somadas].sort(), congelado.abremPerfisSomados);
   assert.deepEqual([...somadasReal].sort(), congelado.abremPerfisSomadosContextoReal);
   t.diagnostic(`rotas=${todas.length} com portão=${rotas.length} atores=${atores} abrem: sozinho=${Object.keys(congelado.abremPerfilSozinho).length} somados=${somadas.size} somados no contexto real=${somadasReal.size}`);

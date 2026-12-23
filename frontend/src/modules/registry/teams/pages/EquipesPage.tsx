@@ -1,11 +1,11 @@
-import { Ban, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { Ban, Building2, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
-import { KpiStatCard } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -20,6 +20,7 @@ import {
   getTeamStatusLabel,
   getTeamTypeLabel,
   getTeamStatusTone,
+  isAdministrativeTeam,
 } from "../teams.adapter";
 import { getTeam, listTenantUsers, updateTeam } from "../teams.service";
 import type { Team, TeamsFilters, TeamsStatusFilter, TenantUser } from "../teams.types";
@@ -36,9 +37,19 @@ const STATUS_TABS: readonly { value: TeamsStatusFilter; label: string }[] = [
 ];
 
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
+const sectionTitleStyle: CSSProperties = { marginBottom: 6 };
+const memberTextStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)" };
+const memberListStyle: CSSProperties = { ...memberTextStyle, paddingLeft: "var(--space-16)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
+// Trocar de organização (ou de filial) sem recarregar remonta a página inteira: lista, filtro, detalhe aberto e formulário
+// da organização anterior não aparecem na nova nem podem ser salvos nela.
 export function EquipesPage() {
+  const { activeContext } = useTenantContext();
+  return <EquipesContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+}
+
+function EquipesContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -52,9 +63,14 @@ export function EquipesPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [showUsersWithoutTeam, setShowUsersWithoutTeam] = useState(false);
+  const [showDepartments, setShowDepartments] = useState(false);
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [teamDetails, setTeamDetails] = useState<Record<string, Team>>({});
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
+  const [detailErrorId, setDetailErrorId] = useState<string | null>(null);
+  // Só a leitura mais nova do detalhe vale: uma resposta atrasada nunca cobre a que veio depois.
+  const detailRequest = useRef(0);
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const canCreate = can("teams:create");
   const canUpdate = can("teams:update");
@@ -84,14 +100,29 @@ export function EquipesPage() {
 
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
   const usersWithoutTeam = useMemo(() => filterUsersWithoutTeam(users), [users]);
+  // Departamento = equipe administrativa. Contagem sobre a janela carregada (nada fabricado, D-007).
+  const departments = useMemo(() => items.filter(isAdministrativeTeam), [items]);
+  const listed = showDepartments ? departments : items;
+  const departmentsUnknown = items.length === 0 && (loading || Boolean(error));
+  const windowPartial = pagination.total > items.length;
 
   function openCreate() {
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(team: Team) {
-    setEditing(team);
+  // A edição parte do cadastro lido agora, nunca do que ficou guardado na página; sem essa leitura, não abre.
+  async function openEdit(team: Team) {
+    setOpeningId(team.id);
+    setActionError(null);
+    const fresh = await loadTeamDetail(team.id);
+    setOpeningId(null);
+    if (fresh === "superseded") return;
+    if (!fresh) {
+      setActionError(`Não foi possível abrir a edição de ${team.name}. Verifique a conexão e tente de novo.`);
+      return;
+    }
+    setEditing(fresh);
     setModalOpen(true);
   }
 
@@ -125,29 +156,64 @@ export function EquipesPage() {
       return;
     }
     setExpandedTeamId(team.id);
-    if (teamDetails[team.id] || team.members.length > 0 || (team.memberCount ?? 0) === 0) return;
-    setDetailLoadingId(team.id);
+    // A lista não traz observações nem integrantes: só o detalhe do servidor os tem, e ele é relido a cada abertura.
+    await loadTeamDetail(team.id);
+  }
+
+  async function loadTeamDetail(teamId: string): Promise<Team | null | "superseded"> {
+    const request = ++detailRequest.current;
+    const current = () => detailRequest.current === request;
+    setDetailLoadingId(teamId);
+    setDetailErrorId(null);
     try {
-      const detail = await getTeam(context, team.id);
-      if (detail) setTeamDetails((current) => ({ ...current, [team.id]: detail }));
+      const detail = await getTeam(context, teamId);
+      if (!current()) return "superseded";
+      if (detail) setTeamDetails((details) => ({ ...details, [teamId]: detail }));
+      else setDetailErrorId(teamId);
+      return detail;
+    } catch {
+      if (!current()) return "superseded";
+      setDetailErrorId(teamId);
+      return null;
     } finally {
-      setDetailLoadingId((current) => (current === team.id ? null : current));
+      if (current()) setDetailLoadingId(null);
     }
   }
 
+  // Cadastro ou integrantes mudaram: o detalhe guardado envelheceu.
+  function reloadAfterChange() {
+    setTeamDetails({});
+    if (expandedTeamId) void loadTeamDetail(expandedTeamId);
+    void refresh();
+  }
+
+  function withDetail(team: Team): Team {
+    const detail = teamDetails[team.id];
+    const members = (detail?.members ?? team.members).map((member) => ({ ...member, userName: member.userName ?? usersById.get(member.userId) ?? null }));
+    return { ...team, notes: detail?.notes ?? team.notes, members };
+  }
+
+  function toggleDepartments() {
+    setShowDepartments((value) => !value);
+    setExpandedTeamId(null);
+    dense.setPage(1);
+  }
+
   const columns: DenseColumn<Team>[] = [
-    { key: "name", header: "Nome", sortable: true, sortValue: (team) => team.name, render: (team) => <strong>{team.name}</strong> },
+    { key: "name", header: "Nome", width: "24%", sortable: true, sortValue: (team) => team.name, render: (team) => <strong>{team.name}</strong> },
     {
       key: "type",
       header: "Tipo",
+      width: "26%",
       sortable: true,
       sortValue: (team) => getTeamTypeLabel(team.type),
       render: (team) => <Chip>{getTeamTypeLabel(team.type)}</Chip>,
     },
-    { key: "leader", header: "Líder", sortable: true, sortValue: (team) => resolveLeader(team), render: (team) => resolveLeader(team) },
+    { key: "leader", header: "Líder", width: "16%", sortable: true, sortValue: (team) => resolveLeader(team), render: (team) => resolveLeader(team) },
     {
       key: "members",
       header: "Membros",
+      width: "17%",
       sortable: true,
       align: "right",
       tabular: true,
@@ -155,60 +221,43 @@ export function EquipesPage() {
       render: (team) => formatTeamMemberCount(team),
     },
     {
-      key: "opstatus",
-      header: "Status",
-      sortable: true,
-      sortValue: (team) => getTeamOperationalStatusLabel(team.status),
-      render: (team) => getTeamOperationalStatusLabel(team.status),
-    },
-    {
       key: "status",
       header: "Situação",
+      width: "17%",
       sortable: true,
       sortValue: (team) => getTeamStatusLabel(team.isActive),
-      render: (team) => <Chip tone={getTeamStatusTone(team.isActive)}>{getTeamStatusLabel(team.isActive)}</Chip>,
-    },
-    {
-      key: "createdAt",
-      header: "Criada em",
-      sortable: true,
-      tabular: true,
-      sortValue: (team) => team.createdAt,
-      render: (team) => formatTeamDate(team.createdAt),
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (team) =>
-        canUpdate ? (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar ${team.name}`} onClick={() => openEdit(team)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === team.id}
-              aria-label={team.isActive ? `Desativar ${team.name}` : `Reativar ${team.name}`}
-              onClick={() => void toggleActive(team)}
-            >
-              {team.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {team.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        ) : (
-          <span style={countStyle}>—</span>
-        ),
+      render: (team) => <Chip tone={getTeamStatusTone(team.isActive)}>{isAdministrativeTeam(team) ? (team.isActive ? "Ativo" : "Inativo") : getTeamStatusLabel(team.isActive)}</Chip>,
     },
   ];
 
   const dense = useDenseList<Team>({
-    items,
+    items: listed,
     columns,
     filter: (teams, base) => filterTeams(teams, { search: base.search, isActive: base.isActive }),
     defaultSort: { key: "name", dir: "asc" },
   });
+
+  // Ações no detalhe, nunca na linha (D-PADRAO-BLOCOS-CLICAVEIS).
+  function renderActions(team: Team): ReactNode {
+    if (!canUpdate) return null;
+    return (
+      <div className="pat-ab-detail-actions">
+        <button type="button" className="pat-btn pat-btn--sm" aria-label={`Editar ${team.name}`} disabled={openingId === team.id} onClick={() => void openEdit(team)}>
+          <Pencil size={14} aria-hidden="true" /> {isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"}
+        </button>
+        <button
+          type="button"
+          className="pat-btn pat-btn--sm"
+          disabled={busyId === team.id}
+          aria-label={team.isActive ? `Desativar ${team.name}` : `Reativar ${team.name}`}
+          onClick={() => void toggleActive(team)}
+        >
+          {team.isActive ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
+          {team.isActive ? "Desativar" : "Reativar"}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <section className="page-stack work-orders-page">
@@ -216,7 +265,7 @@ export function EquipesPage() {
         <div>
           <span>Cadastros</span>
           <h1>Equipes</h1>
-          <p>Cadastro das equipes de campo da organização — líder, integrantes e situação operacional.</p>
+          <p>Equipes de campo e departamentos da organização, com líder, integrantes e situação.</p>
         </div>
         <div className="work-orders-actions">
           <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome da equipe…" />
@@ -228,14 +277,25 @@ export function EquipesPage() {
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+        <KpiStatCard
+          icon={Building2}
+          iconColor="var(--color-status-info)"
+          iconBg="color-mix(in srgb, var(--color-status-info) 14%, white)"
+          value={departmentsUnknown ? "—" : departments.length}
+          label="Departamentos"
+          hint={windowPartial ? `entre as ${items.length} primeiras de ${pagination.total}` : "equipes administrativas"}
+          ariaLabel={`Departamentos: ${departmentsUnknown ? "total indisponível" : departments.length} — filtrar a lista`}
+          onClick={toggleDepartments}
+          pressed={showDepartments}
+        />
         <KpiStatCard
           icon={UserMinus}
           iconColor="#B45309"
           iconBg="#FFFBEB"
           value={usersWithoutTeam.length}
           label="Usuários sem equipe"
-          hint="usuários da organização sem vínculo de equipe"
+          hint="sem equipe e sem departamento"
           ariaLabel="Usuários sem equipe"
           onClick={() => setShowUsersWithoutTeam((value) => !value)}
           pressed={showUsersWithoutTeam}
@@ -267,6 +327,12 @@ export function EquipesPage() {
             {tab.label}
           </Button>
         ))}
+        {showDepartments ? (
+          <span className="pat-filtro-chip">
+            Filtro: departamentos
+            <button type="button" aria-label="Tirar o filtro de departamentos" onClick={toggleDepartments}>×</button>
+          </span>
+        ) : null}
         {showUsersWithoutTeam ? (
           <span className="pat-filtro-chip">
             Filtro: usuários sem equipe
@@ -300,7 +366,7 @@ export function EquipesPage() {
       ) : null}
 
       <Card
-        title="Equipes cadastradas"
+        title={showDepartments ? "Departamentos" : "Equipes cadastradas"}
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
@@ -312,8 +378,14 @@ export function EquipesPage() {
 
         {!loading && !error && dense.total === 0 ? (
           <EmptyState
-            title="Nenhuma equipe cadastrada"
-            detail={dense.hasActiveFilters ? "Ajuste a busca ou o filtro de situação para encontrar equipes." : "Cadastre a primeira equipe para começar a operar."}
+            title={showDepartments ? "Nenhum departamento cadastrado" : "Nenhuma equipe cadastrada"}
+            detail={
+              dense.hasActiveFilters
+                ? `Ajuste a busca ou o filtro de situação para encontrar ${showDepartments ? "departamentos" : "equipes"}.`
+                : showDepartments
+                  ? "Use “Nova equipe” e escolha o tipo Departamento."
+                  : "Cadastre a primeira equipe para começar a operar."
+            }
           />
         ) : null}
 
@@ -328,9 +400,18 @@ export function EquipesPage() {
               expandedKey={expandedTeamId}
               onRowClick={(team) => void toggleTeamDetail(team)}
               renderDetail={(team) => {
-                const detail = teamDetails[team.id] ?? team;
-                return detailLoadingId === team.id ? <p>Carregando integrantes…</p> : <TeamRowDetail team={detail} leaderName={resolveLeader(detail)} />;
+                const complete = withDetail(team);
+                return (
+                  <TeamRowDetail
+                    team={complete}
+                    leaderName={resolveLeader(team)}
+                    detailState={detailLoadingId === team.id ? "loading" : detailErrorId === team.id ? "error" : "loaded"}
+                    onRetry={() => void loadTeamDetail(team.id)}
+                    actions={renderActions(complete)}
+                  />
+                );
               }}
+              cellTitle={(team, key) => (key === "name" ? team.name : key === "leader" ? resolveLeader(team) : undefined)}
             />
             <DenseListPagination
               page={dense.page}
@@ -353,12 +434,13 @@ export function EquipesPage() {
           team={editing}
           context={context}
           users={users}
+          allowTypeChoice
           onClose={closeModal}
           onSaved={() => {
             closeModal();
-            void refresh();
+            reloadAfterChange();
           }}
-          onMembersChanged={() => void refresh()}
+          onMembersChanged={reloadAfterChange}
         />
       ) : null}
     </section>
@@ -367,20 +449,52 @@ export function EquipesPage() {
 
 export default EquipesPage;
 
-export function TeamRowDetail({ team, leaderName }: { readonly team: Team; readonly leaderName: string }) {
+export function TeamRowDetail({
+  team,
+  leaderName,
+  detailState = "loaded",
+  onRetry,
+  actions,
+}: {
+  readonly team: Team;
+  readonly leaderName: string;
+  readonly detailState?: "loading" | "error" | "loaded";
+  readonly onRetry?: () => void;
+  readonly actions?: ReactNode;
+}) {
   return (
-    <div className="pat-row-detail">
-      <div><strong>Líder:</strong> {leaderName}</div>
-      <div><strong>Membros:</strong></div>
-      {team.members.length === 0 ? (
-        <p>Nenhum integrante vinculado.</p>
-      ) : (
-        <ul>
-          {team.members.map((member) => (
-            <li key={member.id}>{member.userName ?? member.userId}{member.roleInTeam ? ` — ${member.roleInTeam}` : ""}</li>
-          ))}
-        </ul>
-      )}
+    <div className="pat-ab-detail-content" data-detalhe-de={team.id}>
+      <div className="pat-ab-detail-grid">
+        <div className="pat-ab-detail-col">
+          <div className="pat-ab-detail-label" style={sectionTitleStyle}>{isAdministrativeTeam(team) ? "Dados do departamento" : "Dados da equipe"}</div>
+          <DetailProp label="Nome"><strong>{team.name}</strong></DetailProp>
+          <DetailProp label="Tipo">{getTeamTypeLabel(team.type)}</DetailProp>
+          <DetailProp label="Líder">{leaderName}</DetailProp>
+          <DetailProp label="Status">{getTeamOperationalStatusLabel(team.status)}</DetailProp>
+          <DetailProp label="Observações">{detailState === "loading" ? "Carregando…" : detailState === "error" ? "Não carregadas" : team.notes || "—"}</DetailProp>
+          <DetailProp label={isAdministrativeTeam(team) ? "Criado em" : "Criada em"}>{formatTeamDate(team.createdAt)}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <div className="pat-ab-detail-label" style={sectionTitleStyle}>Membros</div>
+          {detailState === "loading" ? (
+            <p style={memberTextStyle}>Carregando integrantes…</p>
+          ) : detailState === "error" ? (
+            <p role="alert" style={memberTextStyle}>
+              Não foi possível carregar os integrantes e as observações.{" "}
+              <button type="button" className="pat-btn pat-btn--sm" onClick={onRetry}>Tentar novamente</button>
+            </p>
+          ) : team.members.length === 0 ? (
+            <p style={memberTextStyle}>Nenhum integrante vinculado.</p>
+          ) : (
+            <ul style={memberListStyle}>
+              {team.members.map((member) => (
+                <li key={member.id}>{member.userName ?? "Usuário"}{member.roleInTeam ? ` — ${member.roleInTeam}` : ""}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+      {actions}
     </div>
   );
 }

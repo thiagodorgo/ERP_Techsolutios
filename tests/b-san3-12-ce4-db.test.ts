@@ -131,7 +131,9 @@ if (!connectionString) {
       for (const papel of PAPEIS) {
         const user = await client.user.create({ data: { tenant_id: tenant.id, name: `CE-4 ${papel}`, email: `san3-12-ce4-${papel}-${suffix}@example.com` } });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIdPorPapel.get(papel)! } });
-        await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) e o dinheiro sem pátio (B-J4; D-DONO-2112, item 17) pedem a empresa
+        // inteira. O administrador segue SEM alcance gravado: as duas contas têm de tratá-lo como empresa inteira.
+        if (papel !== "tenant_admin") await concederOrganizacao(client, tenant.id, user.id);
         tokenPor.set(papel, await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [papel] }));
       }
 
@@ -234,7 +236,7 @@ if (!connectionString) {
           client.$executeRawUnsafe("DELETE FROM financial_title_changes WHERE tenant_id = $1::uuid", tenantId),
           client.$executeRawUnsafe("ALTER TABLE financial_title_changes ENABLE TRIGGER financial_title_changes_block_mutation"),
         ]);
-        for (const table of ["financial_entries", "financial_titles", "financial_accounts", "financial_period_closes", "tenant_settings", "audit_logs", "user_role_assignments"]) {
+        for (const table of ["financial_entries", "financial_titles", "financial_accounts", "financial_period_closes", "tenant_settings", "audit_logs", "user_access_scopes", "user_role_assignments"]) {
           await client.$executeRawUnsafe(`delete from ${table} where tenant_id = $1::uuid`, tenantId);
         }
         if (createdRoleIds.length) {

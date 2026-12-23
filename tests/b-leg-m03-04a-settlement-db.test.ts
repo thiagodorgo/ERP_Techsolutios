@@ -32,6 +32,7 @@ import {
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome único desta suíte (um processo por arquivo no `node --test`) — escopo da barreira.
@@ -304,7 +305,7 @@ if (!connectionString) {
       await seedDailyPricing(h, s.tenantId, s.profileId, "40.00");
       await h.release.start(s.actor, s.processId, { recipient_name: "Quem Retira" });
       await h.release.setRecipient(s.actor, s.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-      await h.release.approve(s.actor, s.processId, { authority_reference: "AUT" });
+      await h.release.approve(s.actor, s.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(s.actor, s.processId, h.client)) });
       await assert.rejects(
         () => h.release.consume(s.actor, s.processId),
         (error: unknown) => reasonOf(error) === "release_debts_unsettled",
@@ -786,6 +787,7 @@ async function teardown(h: Harness): Promise<void> {
         await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM release_requirement_checks WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_releases WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM attachments WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM process_charges WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_outbox_events WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id = $1::uuid", tenantId);

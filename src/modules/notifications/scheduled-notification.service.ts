@@ -4,8 +4,10 @@ import {
   createMemoryNotificationService,
   type NotificationService,
 } from "./notification.service.js";
+import { hiddenFleetSources } from "./fleet-notice-access.js";
 import type { CreateNotificationInput } from "./notification.types.js";
 import {
+  duplicateClientActionError,
   InMemoryScheduledNotificationRepository,
   scheduledNotificationNotFoundError,
   type ScheduledNotificationRepository,
@@ -45,6 +47,12 @@ export type ScheduledNotificationListResult = {
   readonly total: number;
 };
 
+// Aviso agendado que nasce da Frota (apólice, multa, manutenção) só existe para quem tem a tela correspondente liberada,
+// inclusive para quem o cadastrou e perdeu a liberação. O aviso manual não muda.
+function isHiddenFrom(actor: ScheduledNotificationActorContext, entry: ScheduledNotification): boolean {
+  return entry.sourceType !== undefined && hiddenFleetSources(actor.permissions).includes(entry.sourceType);
+}
+
 export class ScheduledNotificationService {
   constructor(
     private readonly repository: ScheduledNotificationRepository,
@@ -82,6 +90,9 @@ export class ScheduledNotificationService {
       createdBy: actor.userId,
     });
 
+    // Chave de reenvio repetida devolve o cadastro que já existe, que pode ser de outra pessoa e trazer dado da Frota.
+    if (created.createdBy !== actor.userId && isHiddenFrom(actor, created)) throw duplicateClientActionError(); // reenvio
+
     const now = new Date();
     const dueNow =
       created.notifyAt.getTime() <= now.getTime() ||
@@ -97,9 +108,10 @@ export class ScheduledNotificationService {
   async list(actor: ScheduledNotificationActorContext, query: RawRecord): Promise<ScheduledNotificationListResult> {
     const limit = parseLimit(query.limit);
     const offset = parseOffset(query.offset);
+    const visible = { hiddenSourceTypes: hiddenFleetSources(actor.permissions) }; // meus
     const [items, total] = await Promise.all([
-      this.repository.listByCreator(actor.tenantId, actor.userId, { limit, offset }),
-      this.repository.countByCreator(actor.tenantId, actor.userId),
+      this.repository.listByCreator(actor.tenantId, actor.userId, { limit, offset, ...visible }),
+      this.repository.countByCreator(actor.tenantId, actor.userId, visible),
     ]);
     return { items, limit, offset, total };
   }
@@ -114,7 +126,8 @@ export class ScheduledNotificationService {
     const status = parseOptionalStatus(query.status);
     const notifyAtFrom = parseOptionalFilterDate(query.from ?? query.notifyAtFrom, "from");
     const notifyAtTo = parseOptionalFilterDate(query.to ?? query.notifyAtTo, "to");
-    const filters = { status, notifyAtFrom, notifyAtTo, limit, offset };
+    const visible = { hiddenSourceTypes: hiddenFleetSources(actor.permissions) }; // central
+    const filters = { status, notifyAtFrom, notifyAtTo, limit, offset, ...visible };
     const [items, total] = await Promise.all([
       this.repository.listByTenant(actor.tenantId, filters),
       this.repository.countByTenant(actor.tenantId, filters),
@@ -127,7 +140,8 @@ export class ScheduledNotificationService {
   // As entregas já disparadas permanecem no inbox (RN-NOTIF-09 herdada).
   async cancelCentral(actor: ScheduledNotificationActorContext, id: string): Promise<ScheduledNotification> {
     const normalizedId = parseRequiredUuid(id, "id");
-    const cancelled = await this.repository.cancelCentral(actor.tenantId, normalizedId);
+    const visible = { hiddenSourceTypes: hiddenFleetSources(actor.permissions) }; // cancelar na central
+    const cancelled = await this.repository.cancelCentral(actor.tenantId, normalizedId, visible);
     if (!cancelled) {
       throw scheduledNotificationNotFoundError();
     }
@@ -138,7 +152,7 @@ export class ScheduledNotificationService {
   // tenant-scope; cross-criador no mesmo tenant → 404 (§2.8: não vaza custom_recipient_ids a não-criador).
   async get(actor: ScheduledNotificationActorContext, id: string): Promise<ScheduledNotification> {
     const entry = await this.repository.findById(actor.tenantId, parseRequiredUuid(id, "id"));
-    if (!entry || entry.createdBy !== actor.userId) {
+    if (!entry || entry.createdBy !== actor.userId || isHiddenFrom(actor, entry)) {
       throw scheduledNotificationNotFoundError();
     }
     return entry;

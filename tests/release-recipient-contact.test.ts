@@ -14,6 +14,7 @@ import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetRe
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-LEG-M01-06a — contato de quem retira e data informada (T-09, T-10), no serviço real em memória. A mesma recusa pela
 // rota HTTP está em tests/release-carrier.test.ts (T-03) e sob a trava do banco em tests/release-carrier-db.test.ts (T-18).
@@ -73,7 +74,7 @@ async function quitarEAprovar(ctx: Awaited<ReturnType<typeof emCustodia>>): Prom
   const conta = await getMemoryFinancialAccountRepositoryForTests().create({ tenantId, name: `Caixa ${randomUUID()}`, kind: "cash", currency: "BRL", openingBalance: 0, status: "active" });
   await setProcessYardAccount(tenantId, processId, conta.id);
   await createMemoryChargeService().settle(who, processId, { account_id: conta.id, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() });
-  await service.approve(who, processId, { authority_reference: "OFICIO-1" });
+  await service.approve(who, processId, { authority_reference: "OFICIO-1", ...(await attachReleaseDocument(who, processId)) });
 }
 
 test("recipient phone and informed release date validate the answered option A", async () => {

@@ -42,6 +42,13 @@ export type FinanceTitleListState = FinanceListState<FinancialTitle> & {
   readonly loadMore: () => Promise<void>;
 };
 
+export type FinanceiroEntryMessage = {
+  readonly entryId: string;
+  readonly text: string;
+  /** Conta desativada: o servidor só desfaz com o motivo escrito, e o detalhe abre o campo para esta ação. */
+  readonly undoReasonFor?: "reverse" | "delete";
+};
+
 export type FinanceiroViewModel = {
   readonly state: FinanceState;
   readonly onState: (next: FinanceState) => void;
@@ -72,7 +79,7 @@ export type FinanceiroViewModel = {
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
   readonly entryBusyId: string | null;
-  readonly entryMessage: { readonly entryId: string; readonly text: string } | null;
+  readonly entryMessage: FinanceiroEntryMessage | null;
   readonly onRetry: () => void;
   readonly onNewAccount: () => void;
   readonly onNewEntry: () => void;
@@ -86,8 +93,8 @@ export type FinanceiroViewModel = {
   readonly onCloseReconcile?: () => void;
   readonly onReconcile: (entry: FinancialEntry, onDone?: () => void, inline?: boolean) => void;
   readonly onUnreconcile: (entry: FinancialEntry) => void;
-  readonly onReverse: (entry: FinancialEntry) => void;
-  readonly onDeleteEntry: (entry: FinancialEntry) => void;
+  readonly onReverse: (entry: FinancialEntry, reason?: string) => void;
+  readonly onDeleteEntry: (entry: FinancialEntry, reason?: string) => void;
   readonly onUpdateTitle: (title: FinancialTitle) => void;
   readonly onDeleteTitle: (title: FinancialTitle) => void;
 };
@@ -726,8 +733,9 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
               message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
               onReconcile={() => model.onReconcile(entry)}
               onUnreconcile={() => model.onUnreconcile(entry)}
-              onReverse={() => model.onReverse(entry)}
-              onDelete={() => model.onDeleteEntry(entry)}
+              undoReasonFor={model.entryMessage?.entryId === entry.id ? model.entryMessage.undoReasonFor : undefined}
+              onReverse={(reason) => model.onReverse(entry, reason)}
+              onDelete={(reason) => model.onDeleteEntry(entry, reason)}
             />
           )}
         />

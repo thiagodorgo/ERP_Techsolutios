@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import { moneyToCents } from "../charging/charge.validators.js";
+import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
@@ -237,7 +238,7 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
 
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, entered_at, frozen_at, yard_id, custody_seq_head, custody_hash_head
+      SELECT status, ${BILLING_ENTRY_SQL} AS entered_at, frozen_at, yard_id, custody_seq_head, custody_hash_head
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE

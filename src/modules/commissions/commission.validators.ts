@@ -1,3 +1,4 @@
+import { endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import {
   COMMISSION_BASIS_EVENT_STATUSES,
   COMMISSION_BUCKETS,
@@ -122,15 +123,33 @@ export function parseSettlementDate(value: unknown): Date {
   return parseOptionalDate(value, "settlementDate") ?? new Date();
 }
 
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// Limite do período de remuneração. Data pura (o que o campo de data da tela manda) é o DIA DE SÃO PAULO: o início às
+// 00:00, o fim às 23:59:59.999. Lida em UTC, "até 30/06" terminava às 21:00 de 29/06 e a comissão do último dia ficava
+// fora. Instante com hora e fuso (o app de campo) vale como veio; dia que não existe (31/06) é recusado.
+function parsePeriodBound(value: unknown, field: "from" | "to"): Date | undefined {
+  if (typeof value !== "string" || !DATE_ONLY_PATTERN.test(value.trim())) return parseOptionalDate(value, field);
+  const start = parseOptionalDate(parseBusinessDate(value), field);
+  return start && field === "to" ? endOfBusinessDay(start) : start;
+}
+
 export function parseDateRange(fromValue: unknown, toValue: unknown): { from?: Date; to?: Date } {
-  const from = parseOptionalDate(fromValue, "from");
-  const to = parseOptionalDate(toValue, "to");
+  const from = parsePeriodBound(fromValue, "from");
+  const to = parsePeriodBound(toValue, "to");
 
   if (from && to && from.getTime() > to.getTime()) {
     throw new CommissionError(400, "COMMISSION_FILTER_INVALID", "invalid_date_range", "from must be before or equal to to.");
   }
 
   return { from, to };
+}
+
+// A mesma régua da lista (`created_at` entre `from` e `to`, as duas bordas dentro): o que a conferência mostrou é o que se paga.
+export function isOutsideRange(value: Date, range: { readonly from?: Date; readonly to?: Date }): boolean {
+  const timestamp = value.getTime();
+
+  return Boolean((range.from && timestamp < range.from.getTime()) || (range.to && timestamp > range.to.getTime()));
 }
 
 export function parseLimit(value: unknown): number {

@@ -68,6 +68,10 @@ export type AuctionView = {
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
   readonly custodySeq: number;
+  // Por que quem está lendo não pode confirmar o pagamento (hoje, só por ter registrado o arremate). null = pode.
+  readonly closeBlockedReason: string | null;
+  // A reciclagem direta só aparece com `true`; ausente é desligada.
+  readonly directRecyclingEnabled?: boolean;
   readonly attempts: readonly AuctionAttemptDto[];
   readonly edicts: readonly AuctionEdictDto[];
 };
