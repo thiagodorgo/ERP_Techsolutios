@@ -268,11 +268,12 @@ if (!connectionString) {
       assert.deepEqual(mine, await readAll(people.liberacao, processId), `${label}: igual, centavo a centavo, ao que a Liberação vê`);
     }
     const done = await readAll(people.operador, released);
-    // Concluída, a liberação sai da leitura "em andamento"; o valor dela fica na linha do tempo e no termo.
+    // Concluída, a liberação sai da leitura "em andamento"; o valor dela fica na linha do tempo.
     const releasedAmount = (events: any) => events.items.find((item: any) => item.type === "RELEASE").payload.settledTotal;
     assert.equal(releasedAmount(done.events![1]), "230.00", "o valor da liberação aparece");
-    assert.equal(done["release/term"]![0], 200);
-    assert.deepEqual([done["release/term"]![1].data.amount.receivedTotal, done["release/term"]![1].data.charges.total], ["230.00", "230.00"]);
+    const term = async (who: Person) => (await ok("termo", call(who, "GET", `/impound-processes/${releasing}/release/term`))).data.charges;
+    const seen = await term(people.operador);
+    assert.deepEqual([seen.total, seen.items.map((item: any) => item.total).sort()], ["230.00", ["150.00", "80.00"]], "os valores do termo aparecem");
 
     // Fora do alcance: a resposta é a MESMA de um processo que não existe, sem valor nenhum no corpo.
     const inYardY = await vehicle({ yard: a.yardY });
@@ -297,6 +298,8 @@ if (!connectionString) {
     }
     const hidden = await ok("linha do tempo de quem tem a negação", call(people.negado, "GET", `/impound-processes/${released}/events`));
     assert.equal(releasedAmount(hidden), null, "a negação também esconde o valor da liberação");
+    const redacted = await term(people.negado);
+    assert.deepEqual([redacted.total, redacted.items.map((item: any) => item.total)], [null, [null, null]], "e os valores do termo");
   });
 
   test("operador conclui a liberacao vendo a divida", async () => {
@@ -336,7 +339,8 @@ if (!connectionString) {
     const routes = rotas.filter((route) => route.path.startsWith("/api/v1/") && !route.path.startsWith("/api/v1/auth/"));
     assert.ok(routes.length > 500, `censo estreito demais: ${routes.length}`);
     const refusedRoutes = async (): Promise<Set<string>> => {
-      const who = await person(a, OPERATOR, a.yardX);
+      // Com a organização inteira de alcance: a trava por pátio também recusa, e esconderia uma rota que a permissão abriu.
+      const who = await person(a, OPERATOR);
       await tokenOf(who); // uma entrada só, antes das leituras em paralelo
       const refused = new Set<string>();
       const visit = async (route: { method: string; path: string }) => {
@@ -344,7 +348,8 @@ if (!connectionString) {
         const got = await call(who, route.method, address, route.method === "GET" || route.method === "DELETE" ? undefined : {});
         assert.notEqual(got.status, 401, `${route.method} ${route.path}: a sessão tem de continuar valendo (${got.text})`);
         assert.notEqual(got.status, 429, `${route.method} ${route.path}: limite de pedidos mascara a medição`);
-        assert.notEqual(got.body?.error?.reason, "module_not_enabled", `${route.method} ${route.path}: módulo desligado mascara a medição`);
+        const mask = ["module_not_enabled", "area_needs_whole_company"].includes(got.body?.error?.reason);
+        assert.equal(mask, false, `${route.method} ${route.path}: outra trava mascara a medição (${got.text})`);
         if (got.status === 403) refused.add(`${route.method} ${route.path}`);
       };
       for (let index = 0; index < routes.length; index += 8) await Promise.all(routes.slice(index, index + 8).map(visit));
@@ -358,6 +363,7 @@ if (!connectionString) {
     assert.deepEqual([...before].filter((route) => !after.has(route)).sort(), OPENED, "só as leituras de débito se abrem");
     assert.deepEqual([...after].filter((route) => !before.has(route)), [], "nenhuma se fecha");
 
+    const wide = await person(a, OPERATOR);
     const processId = await vehicle();
     const base = `/impound-processes/${processId}`;
     for (const [method, route, body] of [
@@ -374,7 +380,7 @@ if (!connectionString) {
       ["GET", "/financial-entries", undefined],
       ["GET", "/financial-accounts", undefined],
     ] as const) {
-      const got = await call(people.operador, method, route, body);
+      const got = await call(wide, method, route, body);
       assert.deepEqual(reason(got), DENIED, `${method} ${route}: ${got.text}`);
       assert.equal(/150\.00|230\.00/.test(got.text), false, `${route}: a recusa não traz valor`);
     }
