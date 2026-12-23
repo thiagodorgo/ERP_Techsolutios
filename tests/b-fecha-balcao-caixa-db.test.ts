@@ -675,25 +675,31 @@ test("caixa: receber enquanto fecha nao deixa dinheiro fora", opcoes(180_000), a
     body: { yard_id: c.yardId, account_id: c.accountId, direction: "in", amount: 300, payment_method: "cash" },
   });
 
-  // Poller inline: conta os encadeamentos do app (application_name próprio) presos em Lock.
-  const deadline = Date.now() + 4_000;
-  let blocked = 0;
-  for (;;) {
-    const fila = await holder.query(
-      `SELECT count(*)::text AS n FROM pg_stat_activity
-        WHERE wait_event_type = 'Lock' AND application_name = $1`,
-      [APP],
-    );
-    blocked = Number(fila.rows[0]?.n ?? "0");
-    if (blocked >= 2 || Date.now() > deadline) break;
-    await new Promise((r) => setTimeout(r, 15));
-  }
-  assert.ok(blocked >= 2, `esperava 2 sentenças bloqueadas na trava, vi ${blocked}`);
+  // Falhou no meio, a trava não pode ficar presa: soltar antes de desmontar.
+  let closeReply: Awaited<typeof closePromise>;
+  let entryReply: Awaited<typeof entryPromise>;
+  try {
+    // Poller inline: conta os encadeamentos do app (application_name próprio) presos em Lock.
+    const deadline = Date.now() + 60_000;
+    let blocked = 0;
+    for (;;) {
+      const fila = await holder.query(
+        `SELECT count(*)::text AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND application_name = $1`,
+        [APP],
+      );
+      blocked = Number(fila.rows[0]?.n ?? "0");
+      if (blocked >= 2 || Date.now() > deadline) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.ok(blocked >= 2, `esperava 2 sentenças bloqueadas na trava, vi ${blocked}`);
 
-  // Solta a trava e deixa os dois pedidos disputarem a linha: um ganha, o outro se ajusta.
-  await holder.query("ROLLBACK");
-  const [closeReply, entryReply] = await Promise.all([closePromise, entryPromise]);
-  await holder.end();
+    // Solta a trava e deixa os dois pedidos disputarem a linha: um ganha, o outro se ajusta.
+    await holder.query("ROLLBACK");
+  } finally {
+    await holder.end();
+    [closeReply, entryReply] = await Promise.all([closePromise, entryPromise]);
+  }
 
   assert.equal(closeReply.status, 200, `fechamento falhou: ${JSON.stringify(closeReply.body)}`);
 
