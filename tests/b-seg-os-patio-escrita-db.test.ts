@@ -1,6 +1,6 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { chamar, gravarAlcance, montarOsPatio, novaOs, novaPessoa, type MundoOsPatio, type Pessoa } from "./helpers/os-patio-mundo.js";
@@ -24,6 +24,7 @@ if (!connectionString) {
     daEmpresa: Pessoa;
     tecnico: Pessoa;
     outroTecnico: Pessoa;
+    visao: Pessoa;
     os: { p2: string; semPatio: string; fora: string };
     despacho: { p2: string; semPatio: string };
   };
@@ -42,13 +43,14 @@ if (!connectionString) {
     const daEmpresa = await novaPessoa(m, ["manager"], "empresa");
     const tecnico = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
     const outroTecnico = await novaPessoa(m, ["field_technician"], "nenhum");
+    const visao = await novaPessoa(m, ["field_technician", "organization_view"], { patios: [m.p1] });
     const os = {
       p2: await novaOs(m, "Do pátio dois", { authority_unit_id: m.unidade2, status: "open" }),
       semPatio: await novaOs(m, "Sem pátio", { status: "open" }),
       fora: await novaOs(m, "De outra organização", { authority_unit_id: m.unidadeFora, status: "open" }, m.outraOrg),
     };
     const despacho = { p2: await novoDespacho(m, os.p2, outroTecnico), semPatio: await novoDespacho(m, os.semPatio, outroTecnico) };
-    return { ...m, gestor, daEmpresa, tecnico, outroTecnico, os, despacho };
+    return { ...m, gestor, daEmpresa, tecnico, outroTecnico, visao, os, despacho };
   }
 
   async function novoDespacho(m: MundoOsPatio, work_order_id: string, alvo: Pessoa): Promise<string> {
@@ -69,10 +71,9 @@ if (!connectionString) {
     return JSON.stringify(linhas);
   }
 
-  test("E-01 escrita na OS fora do pátio responde como a inexistente e não grava; na do pátio, grava", async () => {
-    const m = await mundo();
+  function escritasDaOs(m: Mundo): ReadonlyArray<readonly [string, string, Corpo?]> {
     const outro = randomUUID();
-    const escritas: ReadonlyArray<readonly [string, string, Corpo?]> = [
+    return [
       ["PATCH", "", { title: "Título alheio" }],
       ["PATCH", "/status", { status: "assigned" }],
       ["PATCH", "/mileage", { mileage_start: 10 }],
@@ -90,6 +91,11 @@ if (!connectionString) {
       ["POST", `/comments/${outro}/tags/${outro}`],
       ["DELETE", `/comments/${outro}/tags/${outro}`],
     ];
+  }
+
+  test("E-01 escrita na OS fora do pátio responde como a inexistente e não grava; na do pátio, grava", async () => {
+    const m = await mundo();
+    const escritas = escritasDaOs(m);
     const antes = await fotografia(m);
     const erros: string[] = [];
     for (const [metodo, sufixo, corpo] of escritas) {
@@ -202,5 +208,91 @@ if (!connectionString) {
     assert.equal((await chamar(m, m.tecnico, `/work-orders/${doTecnico}/status`, "PATCH", { status: "accepted" })).status, 200, "a dele, em qualquer pátio");
     const alheia = await chamar(m, m.tecnico, `/work-orders/${os}/status`, "PATCH", { status: "assigned" });
     assert.deepEqual([alheia.status, alheia.body.error?.reason], [403, "not_assigned_to_actor"], "a de outro técnico segue 403, como o app espera");
+  });
+
+  // O técnico com a visão da organização lê os pátios dele e só mexe na OS dele: nenhuma porta pode cair entre as duas regras.
+  test("E-06 técnico com a visão da organização não mexe em OS nem em despacho de fora do pátio, nem na do pátio que não é dele", async () => {
+    const m = await mundo();
+    const doPatio = await doPatio1(m, "Do pátio dele, de outro técnico");
+    const despachoDoPatio = await novoDespacho(m, doPatio, m.outroTecnico);
+    const antes = await fotografia(m);
+    const aceitas: string[] = [];
+    for (const os of [...Object.values(m.os), doPatio]) {
+      for (const [metodo, sufixo, corpo] of escritasDaOs(m)) {
+        const r = await chamar(m, m.visao, `/work-orders/${os}${sufixo}`, metodo, corpo);
+        if (r.status !== 403 && r.status !== 404) aceitas.push(`${metodo} ${sufixo}: ${r.status}`);
+      }
+      const criado = await chamar(m, m.visao, "/operations/dispatches", "POST", { workOrderId: os, operatorUserId: m.tecnico.userId, status: "draft" });
+      if (criado.status !== 403 && criado.status !== 404) aceitas.push(`criar despacho: ${criado.status}`);
+    }
+    for (const id of [...Object.values(m.despacho), despachoDoPatio]) {
+      for (const [sufixo, corpo] of [["/status", { status: "accepted" }], ["/reassign", { operatorUserId: m.tecnico.userId }]] as const) {
+        const r = await chamar(m, m.visao, `/operations/dispatches/${id}${sufixo}`, "PATCH", corpo);
+        if (r.status !== 403 && r.status !== 404) aceitas.push(`${sufixo}: ${r.status}`);
+      }
+    }
+    for (const [rota, tipo, payload] of [
+      ["work-order-actions", "work_order.status_change", { status: "assigned" }],
+      ["work-order-actions", "work_order.mileage", { mileage_start: 10 }],
+      ["evidence-actions", "evidence.work_order_observation", { note: "Observação" }],
+      ["inventory-actions", "work_order_material.add", { sku: "SKU-SINTETICO", quantity: 1 }],
+    ] as const) {
+      for (const os of [m.os.p2, m.os.semPatio, doPatio]) {
+        const id = randomUUID();
+        const r = await chamar(m, m.visao, `/mobile/sync/${rota}`, "POST", { actions: [{ client_action_id: id, client_evidence_id: id, type: tipo, local_created_at: new Date().toISOString(), payload: { work_order_id: os, ...payload } }] });
+        if (r.body.data?.accepted?.length !== 0) aceitas.push(`${tipo}: ${JSON.stringify(r.body).slice(0, 160)}`);
+      }
+    }
+    assert.deepEqual(aceitas, []);
+    assert.equal(await fotografia(m), antes, "a recusa não grava nada");
+    for (const os of [m.os.p2, m.os.semPatio]) assert.equal((await chamar(m, m.visao, `/work-orders/${os}`)).status, 404);
+    assert.equal((await chamar(m, m.visao, `/work-orders/${doPatio}`)).status, 200, "a do pátio dele, ele lê");
+    const dele = await novaOs(m, "Dele, em outro pátio", { authority_unit_id: m.unidade2, status: "assigned", assigned_user_id: m.visao.userId, assigned_operator_id: m.visao.userId });
+    assert.equal((await chamar(m, m.visao, `/work-orders/${dele}`)).status, 200);
+    assert.equal((await chamar(m, m.visao, `/work-orders/${dele}/status`, "PATCH", { status: "accepted" })).status, 200, "na dele, ele mexe");
+  });
+
+  test("E-07 perder o pátio vale no arquivo da evidência e no estorno do material", async () => {
+    const m = await mundo();
+    const pessoa = await novaPessoa(m, ["manager"], { patios: [m.p1] });
+    const os = await doPatio1(m, "Com evidência e material");
+    const item = await m.h.admin.inventoryItem.create({ data: { tenant_id: m.org, sku: `SKU-${randomUUID().slice(0, 8)}`.toUpperCase(), name: "Item sintético", unit: "un" } });
+    await m.h.admin.stockMovement.create({ data: { tenant_id: m.org, item_id: item.id, type: "entrada", quantidade_sinalizada: 5, custody_type: "base", created_by: pessoa.userId } });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const sha256 = createHash("sha256").update(png).digest("hex");
+    const [evidencia, material] = [randomUUID(), randomUUID()];
+    const enviar = async (rota: string, type: string, id: string, payload: Corpo) =>
+      (await chamar(m, pessoa, `/mobile/sync/${rota}`, "POST", { actions: [{ client_action_id: id, client_evidence_id: id, type, local_created_at: new Date().toISOString(), payload }] })).body.data;
+    const metadado = await enviar("evidence-actions", "evidence.work_order_photo", evidencia, { work_order_id: os, file_name: "foto.png", content_type: "image/png", size_bytes: png.length, sha256 });
+    assert.equal(metadado.accepted.length, 1, JSON.stringify(metadado));
+    const baixa = await enviar("inventory-actions", "work_order_material.add", material, { work_order_id: os, sku: item.sku, quantity: 2 });
+    assert.equal(baixa.accepted.length, 1, JSON.stringify(baixa));
+
+    const arquivo = async () => {
+      const form = new FormData();
+      for (const [campo, valor] of [["evidence_id", `evidence:${m.org}:${evidencia}`], ["client_evidence_id", evidencia], ["sha256", sha256], ["size_bytes", String(png.length)]] as const) form.set(campo, valor);
+      form.set("file", new Blob([png], { type: "image/png" }), "foto.png");
+      const { "content-type": _tipo, ...headers } = pessoa.headers;
+      const r = await fetch(`${m.h.baseUrl}/api/v1/mobile/evidence-uploads`, { method: "POST", headers, body: form });
+      return { status: r.status, texto: await r.text() };
+    };
+    const estorno = () => enviar("inventory-actions", "work_order_material.remove", randomUUID(), { work_order_id: os, source_client_action_id: material });
+    const saldo = async () => (await m.h.admin.stockMovement.aggregate({ where: { tenant_id: m.org, item_id: item.id }, _sum: { quantidade_sinalizada: true } }))._sum.quantidade_sinalizada?.toString();
+
+    await gravarAlcance(m, pessoa.userId, { patios: [m.p2] });
+    const antes = await fotografia(m);
+    const recusado = await arquivo();
+    assert.equal(recusado.status, 404, recusado.texto);
+    const recusa = await estorno();
+    assert.deepEqual([recusa.accepted.length, recusa.already_applied?.length ?? 0], [0, 0], JSON.stringify(recusa));
+    assert.match(JSON.stringify(recusa.rejected), /not_found/);
+    assert.equal(await saldo(), "3");
+    assert.equal(await fotografia(m), antes, "a recusa não grava nada");
+
+    await gravarAlcance(m, pessoa.userId, { patios: [m.p1] });
+    const aceito = await arquivo();
+    assert.ok(aceito.status === 200 || aceito.status === 201, aceito.texto);
+    assert.equal((await estorno()).accepted.length, 1);
+    assert.equal(await saldo(), "5");
   });
 }

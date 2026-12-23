@@ -320,7 +320,8 @@ export class FieldDispatchService {
       if (replay) return replay;
     }
 
-    if (!(await (await this.yardGateFor(actor))(workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
+    // B-SEG-OS-PATIO — só se despacha a OS que a pessoa lê, seja qual for o perfil: a de fora do alcance responde como a inexistente.
+    if (!(await this.workOrderStillAssigned(actor, workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
     await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
@@ -726,21 +727,6 @@ export class FieldDispatchService {
     return dispatch;
   }
 
-  /** B-SEG-OS-PATIO (F3) — o despacho para quem vai MEXER: o de OS fora dos pátios da pessoa é o 404 do inexistente. */
-  private async getForWrite(actor: FieldDispatchActorContext, dispatchId: string): Promise<FieldDispatch> {
-    const withinYards = await this.yardGateFor(actor);
-    const dispatch = await this.get(actor, dispatchId);
-    if (!(await withinYards(dispatch.workOrderId))) throw dispatchNotFoundError();
-    return dispatch;
-  }
-
-  // O alcance resolve já, antes de qualquer leitura; a função devolvida diz se a OS está nos pátios da pessoa. O papel de
-  // campo segue a regra dele (`assertDispatchMutationScope`, 403).
-  private async yardGateFor(actor: FieldDispatchActorContext): Promise<(workOrderId: string) => Promise<boolean>> {
-    const yardRead = actorMutatesAssignedOnly(actor) ? undefined : await this.workOrderService.yardReadScopeFor(actor);
-    return async (workOrderId) => !yardRead || this.workOrderStillAssigned(actor, workOrderId);
-  }
-
   private async workOrderStillAssigned(actor: FieldDispatchActorContext, workOrderId: string): Promise<boolean> {
     try {
       await this.workOrderService.getForRead(actor, workOrderId);
@@ -788,7 +774,8 @@ export class FieldDispatchService {
     body: RawRecord,
     outcome: { changed: boolean },
   ): Promise<FieldDispatch> {
-    const current = await this.getForWrite(actor, dispatchId); // OS-PATIO:despacho-situacao
+    // B-SEG-OS-PATIO — quem não é de campo só mexe no despacho de OS que lê (o 404 do inexistente); o de campo é cobrado abaixo.
+    const current = actorMutatesAssignedOnly(actor) ? await this.get(actor, dispatchId) : await this.getForRead(actor, dispatchId); // OS-PATIO:despacho-situacao
     // B-O6R-07c-b1 (CA8, D-07c-DESPACHO-ALVO) — escopo por objeto ANTES da máquina de estados: o técnico de
     // campo só transiciona o despacho cujo `operatorUserId` é ele mesmo.
     this.assertDispatchMutationScope(actor, current);
@@ -901,7 +888,7 @@ export class FieldDispatchService {
   }
 
   async reassign(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<FieldDispatch> {
-    const current = await this.getForWrite(actor, dispatchId); // OS-PATIO:despacho-reatribuir
+    const current = await this.getForRead(actor, dispatchId); // OS-PATIO:despacho-reatribuir
     assertNonTerminalStatus(current.status);
     assertStatusTransition(current.status, "reassigned");
 

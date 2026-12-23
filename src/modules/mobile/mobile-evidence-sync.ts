@@ -6,7 +6,6 @@ import { env } from "../../config/env.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
 import { createDefaultWorkOrderService, type WorkOrderService } from "../work-orders/work-order.service.js";
 import {
-  actorMutatesAssignedOnly,
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
   ASSIGNMENT_CHANGED_NEXT_ACTION,
   isPreviouslyAssignedRefusal,
@@ -380,7 +379,7 @@ async function processAction(
     // regra de presença do 07a).
     //
     // Ciclo 2 (achado C3-A2, `D1-07c` "um critério só") — a OS tem de EXISTIR nesta organização para TODOS os papéis:
-    // o `tenant_wide` passa por `get` (404 → `rejected not_found`, inclusive OS de outra organização, igual ao
+    // o `tenant_wide` passa pela mesma porta, que dele cobra os pátios (404 → `rejected not_found`, inclusive OS de outra organização, igual ao
     // inexistente). Antes, só o papel de campo consultava a OS, e a gestão registrava evidência de uma OS que não existe.
     //
     // Fora, e por quê (crítica, nota 7): os 3 `evidence.field_*` são evidência do PRÓPRIO técnico (permissão
@@ -389,11 +388,7 @@ async function processAction(
     // regra nova, não uma das 23 vias. O upload binário segue a mesma linha (ver `mobile-evidence-upload.ts`).
     if (descriptor.scope === "work_order") {
       const workOrderId = parseRequiredString(readWorkOrderId(action), "work_order_id");
-      if (actorMutatesAssignedOnly(actor)) {
-        await service.getForMutation(actor, workOrderId);
-      } else {
-        await service.getWithinYards(actor, workOrderId); // OS-PATIO:app-evidencia
-      }
+      await service.getForMutation(actor, workOrderId); // OS-PATIO:app-evidencia
     }
     const metadata = validateAndNormalizeMetadata(action, descriptor.scope, descriptor.kind);
     if (metadata.gps !== undefined && !(await actorHasTrackingConsent(actor))) {

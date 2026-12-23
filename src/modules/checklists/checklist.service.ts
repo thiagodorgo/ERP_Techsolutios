@@ -374,7 +374,7 @@ export class ChecklistService {
       }
     } else if (input.relatedEntityType === "work_order" && typeof input.relatedEntityId === "string") {
       const workOrderService = await this.resolveWorkOrderService();
-      if (await workOrderService.yardReadScopeFor(toWorkOrderActor(actor))) await workOrderService.getWithinYards(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
+      if (await workOrderService.yardReadScopeFor(toWorkOrderActor(actor))) await workOrderService.getForMutation(toWorkOrderActor(actor), input.relatedEntityId); // OS-PATIO:vistoria-criar
     }
 
     const template = await this.getTemplate(actor, input.checklistId);
@@ -539,29 +539,27 @@ export class ChecklistService {
     const woActor = toWorkOrderActor(actor);
     // 503 nasce aqui, antes do getRun.
     const readScope = await (await this.resolveWorkOrderService()).readScopeFor(woActor, "vistoria"); // B-USERS-CONCESSAO:vistoria-escopo
-    const details = await this.getRunWithinYards(actor, runId);
-    if (!readScope) return details;
-    const workOrderId =
-      details.run.relatedEntityType === "work_order" && typeof details.run.relatedEntityId === "string"
-        ? details.run.relatedEntityId.trim()
-        : "";
-    if (!(await this.canReadWorkOrder(actor, workOrderId))) throw checklistRunNotFoundError(); // B-WO-LEITURA:vistoria-porta
+    const details = await this.getRunWithinReach(actor, runId); // OS-PATIO:vistoria-leitura
+    if (readScope && details.run.relatedEntityType !== "work_order") throw checklistRunNotFoundError(); // B-WO-LEITURA:vistoria-porta
     return details;
   }
 
   /**
-   * B-SEG-OS-PATIO — a vistoria de OS fora dos pátios da pessoa é o 404 da vistoria inexistente; o alcance resolve antes do
-   * `getRun`. A de custódia e a avulsa não têm OS e não são desta regra. O papel de campo segue a regra dele, em quem chama.
+   * B-SEG-OS-PATIO — a vistoria cuja OS a pessoa lê, pela regra de leitura do perfil dela, seja qual for a de escrita: a de OS
+   * fora do alcance é o 404 da vistoria inexistente. O alcance resolve antes do `getRun`. A de custódia e a avulsa não têm OS
+   * e não são desta regra.
    */
-  async getRunWithinYards(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
-    const woActor = toWorkOrderActor(actor);
-    const workOrderService = await this.resolveWorkOrderService();
-    const yardRead = actorMutatesAssignedOnly(woActor) ? undefined : await workOrderService.yardReadScopeFor(woActor);
+  async getRunWithinReach(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
+    await (await this.resolveWorkOrderService()).yardReadScopeFor(toWorkOrderActor(actor));
     const details = await this.getRun(actor, runId);
-    if (!yardRead || details.run.relatedEntityType !== "work_order") return details;
-    const readable = await workOrderService.readableWorkOrderIds(woActor, [details.run.relatedEntityId ?? ""]);
-    if (readable && !readable.has(details.run.relatedEntityId ?? "")) throw checklistRunNotFoundError(); // OS-PATIO:vistoria
+    if (details.run.relatedEntityType !== "work_order") return details;
+    if (!(await this.canReadWorkOrder(actor, (details.run.relatedEntityId ?? "").trim()))) throw checklistRunNotFoundError(); // OS-PATIO:vistoria
     return details;
+  }
+
+  /** B-O6R-07c-b1 (D-07c-IDEMP) — o papel de campo confere a repetição ANTES do escopo; quem chama só devolve o que a mesma ação gravou. */
+  async getRunForReplay(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
+    return actorMutatesAssignedOnly(toWorkOrderActor(actor)) ? this.getRun(actor, runId) : this.getRunWithinReach(actor, runId); // OS-PATIO:vistoria-repeticao
   }
 
   /**
@@ -571,14 +569,14 @@ export class ChecklistService {
    *
    * run (404 do cross-tenant, inalterado) → OS da run → a porta da OS (`WorkOrderService.getForMutation`, o mesmo
    * casamento duplo do 07a, sem ramo de despacho: `D1-07c` = (c), despachar já atribui).
-   * - Papel `tenant_wide`: passa se a OS está nos pátios dele (`getRunWithinYards`); chamador interno sem papel: passa.
+   * - Papel `tenant_wide`: passa se lê a OS da vistoria (`getRunWithinReach`); chamador interno sem papel: passa.
    * - Run SEM OS, para o papel de campo: NEGA (fail-closed, S-ORFA). A vistoria avulsa não tem dono provável.
    * - OS da run que não se acha (apagada, outra organização): NEGA com o mesmo 403 — a run existe e é desta
    *   organização; dizer 404 mentiria sobre ela.
    * - Recusa de escopo da OS: vira `ChecklistRunNotAssignedError`, levando a marca de ex-técnico (`D2-07c`).
    */
   async assertRunMutationScope(actor: ActorContext, runId: string): Promise<RepositoryRunDetails> {
-    const details = await this.getRunWithinYards(actor, runId);
+    const details = await this.getRunForReplay(actor, runId);
     const woActor = toWorkOrderActor(actor);
 
     if (!actorMutatesAssignedOnly(woActor)) {

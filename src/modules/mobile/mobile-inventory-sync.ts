@@ -8,7 +8,6 @@ import type { StockMovement } from "../inventory/inventory.types.js";
 import { parseRequiredUuid } from "../inventory/inventory.validators.js";
 import type { WorkOrderService } from "../work-orders/work-order.service.js";
 import {
-  actorMutatesAssignedOnly,
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
   ASSIGNMENT_CHANGED_NEXT_ACTION,
   isPreviouslyAssignedRefusal,
@@ -305,9 +304,7 @@ async function addWorkOrderMaterial(
     throw routeError(403, "FORBIDDEN", "module_not_enabled", "The work_orders module is not enabled.");
   }
 
-  await (actorMutatesAssignedOnly(actor)
-    ? workOrders.getForMutation(actor, workOrderId)
-    : workOrders.getWithinYards(actor, workOrderId));
+  await workOrders.getForMutation(actor, workOrderId); // OS-PATIO:app-material
 
   const item = await inventory.findItemBySku(actor, sku);
   if (!item) {
@@ -376,9 +373,7 @@ async function removeWorkOrderMaterial(
 
   const exitWorkOrderId = parseMaterialWorkOrderId(exit.workOrderId);
   try {
-    await (actorMutatesAssignedOnly(actor)
-      ? workOrders.getForMutation(actor, exitWorkOrderId)
-      : workOrders.getWithinYards(actor, exitWorkOrderId));
+    await workOrders.getForMutation(actor, exitWorkOrderId); // OS-PATIO:app-estorno
   } catch (error) {
     // N4 e C1-01 da J-551: o conflito do ex-técnico aponta a OS DA BAIXA, nunca a OS que o payload cita.
     if (isPreviouslyAssignedRefusal(error) && isRouteLikeError(error)) {

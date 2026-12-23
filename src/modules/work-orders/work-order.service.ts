@@ -1131,16 +1131,15 @@ export class WorkOrderService {
   }
 
   /**
-   * B-O6R-07c-a (`P-O6R-SUBRECURSO-OBJECT-SCOPE`) — a OS para quem vai ESCREVER num subrecurso dela: anexo,
-   * comentário, tag de comentário, geocode e a km pela fila do app. É `get` (404 do cross-tenant, inalterado)
-   * seguido do escopo por objeto do 07a (`assertMutationObjectScope`, corpo intocado): o técnico de campo só
-   * escreve na OS atribuída a ele. Leitura (listar, baixar) passa pela porta irmã `getForRead` (B-WO-LEITURA).
-   *
-   * A porta da regra é `assertMutationObjectScope`, não este método: `update` e `changeStatus` a chamam direto.
+   * A porta ÚNICA de quem vai ESCREVER na OS: editar, mudar a situação, cancelar, atribuir, ajustar vistorias, anexo,
+   * comentário, etiqueta, geocodificação, quilometragem, material e evidência. Todo ator cai em UMA das duas regras, aqui:
+   *  · papel de campo (B-O6R-07a e 07c-a): só a OS atribuída a ele, senão 403 `not_assigned_to_actor`, de que o app depende;
+   *  · os demais (B-SEG-OS-PATIO): só a OS que leem, senão o 404 da inexistente, antes de olhar o corpo ou gravar.
    */
   async getForMutation(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
-    const workOrder = await this.getWithinYards(actor, workOrderId);
-    await this.assertMutationObjectScope(actor, workOrder);
+    if (!actorMutatesAssignedOnly(actor)) return this.getForRead(actor, workOrderId); // OS-PATIO:escrita
+    const workOrder = await this.get(actor, workOrderId);
+    await this.assertMutationObjectScope(actor, workOrder); // OS-PATIO:escrita-campo
     return workOrder;
   }
 
@@ -1213,18 +1212,6 @@ export class WorkOrderService {
     return new Set(items.map((item) => item.id));
   }
 
-  /**
-   * B-SEG-OS-PATIO (F3) — a OS para quem vai MEXER: fora dos pátios da pessoa, o MESMO 404 da inexistente, antes de olhar o
-   * corpo ou gravar. O alcance resolve antes do `get` (A8): na falha, a que existe e a que não existe respondem 503. O papel
-   * de campo não passa pelo pátio: já é recusado em `assertMutationObjectScope`, com o 403 de que o app depende.
-   */
-  async getWithinYards(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
-    const yardRead = actorMutatesAssignedOnly(actor) ? undefined : await this.yardReadScopeFor(actor);
-    const workOrder = await this.get(actor, workOrderId);
-    if (yardRead && !(await this.idsWithinYardRead(actor.tenantId, [workOrder.id], yardRead)).has(workOrder.id)) throw workOrderNotFoundError(); // OS-PATIO:escrita
-    return workOrder;
-  }
-
   async update(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
     if ("status" in body) {
       throw new WorkOrderError(400, "WORK_ORDER_INVALID", "status_endpoint_required", "Use the status endpoint to change work order status.");
@@ -1232,10 +1219,9 @@ export class WorkOrderService {
 
     // Ω3F-2a — reusa o current (tipo IMUTÁVEL pós-create): a regra de destino no update lê o
     // service_catalog_id PERSISTIDO, nunca um do corpo (update não aceita troca de tipo).
-    const current = await this.getWithinYards(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
-    // B-O6R-07a (§3.3) — antes de QUALQUER parse ou escrita: ator de campo só muta a ordem dele.
-    await this.assertMutationObjectScope(actor, current);
+    // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, antes de QUALQUER parse ou escrita.
 
     // CHECKLIST P1 PR-04c-A — o conjunto de vistorias no UPDATE.
     //
@@ -1442,7 +1428,7 @@ export class WorkOrderService {
    * sem motivo. Toda retirada vira linha na timeline que o guincheiro vê.
    */
   async adjustChecklists(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord) {
-    const current = await this.getWithinYards(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
     // §10.2.6 — ordem encerrada (concluída/cancelada/recusada) não ajusta vistoria: o conjunto dela já é
     // histórico, e histórico não se reescreve.
@@ -1828,12 +1814,11 @@ export class WorkOrderService {
     // "No local" sem os dígitos só por ela); a fila passa `mobile_sync`. Sem o parâmetro: `internal`, estrita.
     options?: { readonly entry?: CheckinEntry },
   ): Promise<WorkOrder> {
-    const current = await this.getWithinYards(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
-    // B-O6R-07a (§3.3) — mesma guarda do update. Este é também o caminho da FILA OFFLINE do mobile
+    // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, como no update. Este é também o caminho da FILA OFFLINE do mobile
     // (`work_order.status_change` em mobile-work-order-sync.ts chama este método), então o técnico não
     // contorna o escopo por objeto sincronizando em vez de chamar a rota.
-    await this.assertMutationObjectScope(actor, current);
 
     const nextStatus = parseWorkOrderStatus(body.status);
     const cancellationReason = optionalString(body.cancellationReason) ?? optionalString(body.reason);
@@ -2080,7 +2065,7 @@ export class WorkOrderService {
    * deleted_at para auditoria); `keep`/`keep_unpaid` não tocam os itens.
    */
   async cancel(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const current = await this.getWithinYards(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
     // Motivo é obrigatório: cancelamento sem justificativa não é auditável (mesmo reason do endpoint
     // de status legado, que já exigia motivo ao cancelar).
@@ -2346,7 +2331,7 @@ export class WorkOrderService {
   }
 
   async assign(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const current = await this.getWithinYards(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
     // D1 — the assign action gains optional viatura/equipe selection, carried by the
     // mobile `work_order.assign` sync action and accepted on the REST body. Each
     // provided reference is validated tenant-scoped via the same B1 resolvers used on

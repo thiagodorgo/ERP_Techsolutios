@@ -56,3 +56,47 @@ test("E-05 sem o alcance ou com falha, a escrita responde 503 sem ler nem gravar
     alvo.CORE_SAAS_PERSISTENCE = antes;
   }
 });
+
+test("E-08 papel de campo com chave a mais só cancela, atribui, ajusta e despacha a OS dele", async () => {
+  const alvo = env as { CORE_SAAS_PERSISTENCE: string };
+  const antes = alvo.CORE_SAAS_PERSISTENCE;
+  alvo.CORE_SAAS_PERSISTENCE = "prisma";
+  try {
+    const tecnico = ator(["field_technician"]);
+    const visao = ator(["field_technician", "organization_view"]);
+    const id = randomUUID();
+    const alheia = { id, status: "open", assignedOperatorId: randomUUID(), assignedUserId: randomUUID() };
+    const despacho = { id, workOrderId: id, operatorUserId: randomUUID(), status: "assigned" };
+    const escritas: string[] = [];
+    const leitura = (respostas: Record<string, unknown>) =>
+      new Proxy({}, {
+        get: (_alvo, metodo: string) => async () => {
+          if (metodo in respostas) return respostas[metodo];
+          escritas.push(metodo);
+          return undefined;
+        },
+      }) as never;
+    const os = new WorkOrderService(leitura({ findById: alheia, hasActorBeenAssigned: false, list: { items: [], total: 0 }, listChecklists: [] }), {
+      resolveActorOperatorProfileId: async () => undefined,
+      resolveActorOperatorProfileIdStrict: async () => undefined,
+      resolveActorReach: async () => ({ scope: { organizationWide: false, branchIds: new Set(), yardIds: new Set([randomUUID()]), teamIds: new Set(), authorityIds: new Set() }, recorded: true }),
+    } as never);
+    const despachos = new FieldDispatchService(leitura({ findById: despacho }), os, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never, (async () => true) as never);
+    for (const quem of [tecnico, visao]) {
+      const naOs: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+        ["cancelar", () => os.cancel(quem, id, { reason: "x", financial_decision: "keep" })],
+        ["atribuir", () => os.assign(quem, id, { operatorId: id })],
+        ["ajustar vistorias", () => os.adjustChecklists(quem, id, { add: [{ checklist_id: id, role: "collection" }] })],
+        ["editar", () => os.update(quem, id, { title: "x" })],
+      ];
+      for (const [nome, escrever] of naOs) await assert.rejects(escrever(), { statusCode: 403, reason: "not_assigned_to_actor" }, nome);
+      await assert.rejects(os.duplicate(quem, id, {}), { statusCode: 404 }, "duplicar");
+      await assert.rejects(despachos.create(quem, { workOrderId: id, operatorUserId: id }), { statusCode: 404 }, "criar despacho");
+      await assert.rejects(despachos.reassign(quem, id, { operatorUserId: id }), { statusCode: 404 }, "reatribuir");
+      await assert.rejects(despachos.changeStatus(quem, id, { status: "accepted" }), { statusCode: 403 }, "situação do despacho");
+    }
+    assert.deepEqual(escritas, []);
+  } finally {
+    alvo.CORE_SAAS_PERSISTENCE = antes;
+  }
+});
