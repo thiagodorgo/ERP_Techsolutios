@@ -111,6 +111,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
         ...(input.clearedEntryId !== undefined ? { cleared_entry_id: input.clearedEntryId } : {}),
         ...(input.bounceEntryId !== undefined ? { bounce_entry_id: input.bounceEntryId } : {}),
         ...(input.bounceReason !== undefined ? { bounce_reason: input.bounceReason } : {}),
+        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.updatedBy !== undefined ? { updated_by: input.updatedBy } : {}),
       },
     });
@@ -119,15 +120,6 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
 
   async attachClearingEntry(tenantId: string, chequeId: string, entryId: string, updatedBy?: string): Promise<Cheque | undefined> {
     return this.attachEntry(tenantId, chequeId, "cleared", { cleared_entry_id: entryId }, updatedBy);
-  }
-
-  // B-SEG-FIN-PATIO (F1 §4.2-4) — carimba o pátio do cheque antigo, na transação da compensação/devolução.
-  async stampYard(tenantId: string, chequeId: string, yardId: string, updatedBy?: string): Promise<Cheque | undefined> {
-    const updated = await this.client.cheque.updateManyAndReturn({
-      where: { tenant_id: tenantId, id: chequeId, deleted_at: null },
-      data: compactRecord({ yard_id: yardId, updated_by: updatedBy }),
-    });
-    return updated[0] ? mapRecord(updated[0]) : undefined;
   }
 
   async attachBounceEntry(tenantId: string, chequeId: string, entryId: string, updatedBy?: string): Promise<Cheque | undefined> {
@@ -226,9 +218,6 @@ export class RlsPrismaChequeRepository implements ChequeRepository, ChequeTitleU
   findPendingByTitle(tenantId: string, titleId: string): Promise<readonly Cheque[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).findPendingByTitle(tenantId, titleId));
   }
-  stampYard(tenantId: string, chequeId: string, yardId: string, updatedBy?: string): Promise<Cheque | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).stampYard(tenantId, chequeId, yardId, updatedBy));
-  }
   unlinkTitle(input: { readonly tenantId: string; readonly chequeId: string; readonly expectedTitleId: string; readonly updatedBy?: string }): Promise<Cheque | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChequeRepository(tx).unlinkTitle(input));
   }
@@ -252,7 +241,7 @@ function buildWhere(input: ListChequeInput): Prisma.ChequeWhereInput {
   if (input.titleId !== undefined) and.push({ title_id: input.titleId });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.status !== undefined) and.push({ status: input.status });
-  // B-SEG-FIN-PATIO (F1) — recorte de pátio da lista: filtra pela coluna yard_id (cheque sem pátio fica de fora).
+  // B-SEG-FINANCEIRO-PATIO — recorte de pátio; cheque sem pátio fica de fora.
   if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
 
   return {

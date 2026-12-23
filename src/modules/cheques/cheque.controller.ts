@@ -58,7 +58,7 @@ export class ChequeController {
 
   async clear(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    // B-SEG-FIN-PATIO (F1 §4.2-4) — compensar cheque ANTIGO sem pátio pode pedir o pátio no corpo.
+    // O corpo traz o pátio, quando o cheque antigo ainda não tem um.
     const item = await service.clear(actor, readRouteParam(request.params.chequeId), (request.body ?? {}) as Record<string, unknown>);
     await this.audit(request, "cheque.cleared", item);
     return { data: toChequeDto(item) };

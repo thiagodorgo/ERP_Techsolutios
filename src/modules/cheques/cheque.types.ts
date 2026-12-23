@@ -178,6 +178,8 @@ export type TransitionChequeInput = {
   readonly clearedEntryId?: string | null;
   readonly bounceEntryId?: string | null;
   readonly bounceReason?: string | null;
+  // B-SEG-FINANCEIRO-PATIO (§4.2-4) — o pátio do dinheiro, gravado no cheque antigo junto da transição que o move.
+  readonly yardId?: string;
   readonly updatedBy?: string;
   // B-SAN3-12a (A27) — idem `UpdateChequeInput.expectedTitleId` (o `cancel` decide pelo título lido).
   readonly expectedTitleId?: string | null;
@@ -193,7 +195,7 @@ export type ListChequeInput = {
   readonly titleId?: string;
   readonly direction?: string;
   readonly status?: string;
-  // B-SEG-FIN-PATIO (F1) — recorte da lista: `undefined` = sem recorte (admin de toda a organização); `[]` = nada.
+  // B-SEG-FINANCEIRO-PATIO — recorte da lista: ausente = organização inteira; `[]` = nada.
   readonly yardIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;

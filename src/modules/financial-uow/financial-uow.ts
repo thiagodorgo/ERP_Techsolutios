@@ -115,9 +115,8 @@ export interface FinancialUowContext {
   /** B-J4 (ET-3 b) — trava as contas do lote, em ordem de id, com a MESMA reserva do lançamento. */
   reserveLedgerAccounts(accountIds: readonly string[]): Promise<ReadonlyArray<{ readonly is_active: boolean; readonly currency: string }>>;
   /**
-   * B-SEG-FIN-PATIO (PARTE A) — prende a linha do usuário (FOR SHARE) e relê as concessões de pátio
-   * DENTRO da transação, antes de qualquer escrita de cheque/título. Devolve o escopo efetivo (ou
-   * `undefined` no dublê em memória, onde não há recorte). SEMPRE o primeiro trava da fila.
+   * B-SEG-FINANCEIRO-PATIO — prende a linha da pessoa e relê o alcance dela DENTRO da transação. É sempre a PRIMEIRA
+   * trava da fila: usuário → período → título → cheque → conta → lançamento. Na memória, `undefined`: sem recorte.
    */
   lockActorYardScope(userId: string): Promise<EffectiveUserAccessScope | undefined>;
 }
@@ -182,7 +181,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         lockCashSessionIfOpen: async () => false,
         reserveLedgerAccounts: async () => [], // o lote só existe com banco
-        lockActorYardScope: async () => undefined, // memória não recorta: escopo irrestrito
+        lockActorYardScope: async () => undefined, // memória não recorta
         assertPeriodOpenShared: async (period, onClosed) => {
           // Memória não tem advisory lock — o mutex por tenant serializa as UNIDADES entre si (e só
           // isso: escrita direta no repositório não passa por ele). Aqui fica o re-check, que é a
@@ -336,8 +335,6 @@ export const CHEQUE_REPO_KIND = {
   softDelete: "write",
   attachClearingEntry: "write",
   attachBounceEntry: "write",
-  // B-SEG-FIN-PATIO (F1 §4.2-4) — carimbar o pátio do cheque antigo escreve na mesma unidade da compensação.
-  stampYard: "write",
   list: "read",
   findById: "read",
   findActiveByLinkedEntry: "read",
@@ -610,10 +607,6 @@ function journaledCheques(base: InMemoryChequeRepository, journal: TenantRowJour
     attachBounceEntry: async (tenantId, chequeId, entryId, updatedBy) => {
       await journal.rememberById(chequeId, (id) => base.findById(tenantId, id));
       return base.attachBounceEntry(tenantId, chequeId, entryId, updatedBy);
-    },
-    stampYard: async (tenantId, chequeId, yardId, updatedBy) => {
-      await journal.rememberById(chequeId, (id) => base.findById(tenantId, id));
-      return base.stampYard(tenantId, chequeId, yardId, updatedBy);
     },
     list: (input) => base.list(input),
     findById: (tenantId, chequeId) => base.findById(tenantId, chequeId),

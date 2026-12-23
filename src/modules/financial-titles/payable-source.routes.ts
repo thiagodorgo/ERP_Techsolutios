@@ -4,7 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireAnyPermission, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialTitleDto } from "./financial-title.dto.js";
-import { createDefaultFinancialTitleService, type FinancialTitleService } from "./financial-title.service.js";
+import { createDefaultFinancialTitleService, readRequestedYard, type FinancialTitleService } from "./financial-title.service.js";
 import type { FinancialTitle, FinancialTitleActorContext } from "./financial-title.types.js";
 import {
   parseAmount,
@@ -72,6 +72,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
         issueDate: parseIssueDate(body.issue_date ?? body.issueDate),
         dueDate: parseDueDate(body.due_date ?? body.dueDate),
         description: parseOptionalDescription(body.description),
+        yardId: readRequestedYard(body),
       });
 
       await audit(request, "financial_title.source_launched", title, sourceType);
