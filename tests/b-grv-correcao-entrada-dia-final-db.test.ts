@@ -8,6 +8,7 @@ import test, { after, before } from "node:test";
 
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-GRV-DESCONTO-PARCIAL, fatia F1, no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS. A correção da entrada passa pela ROTA
 // (PATCH /impound-processes/:id); prévia, quitação e saída pelos serviços de produção. Tudo é semeado aqui: roda em banco só
@@ -116,7 +117,7 @@ if (!connectionString) {
     await release.start(operator, processId, { recipient_name: "Quem retira" });
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await release.setRecipient(operator, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
-    await release.approve(operator, processId, { authority_reference: "AUT" });
+    await release.approve(operator, processId, { authority_reference: "AUT", ...(await attachReleaseDocument(operator, processId, admin)) });
     assert.equal((await charge.getSettleableDueCents(tenantId, processId))!.dueCents, 55_000, "antes da correção: 200 + 7 × 50");
     return processId;
   }

@@ -7,6 +7,8 @@ import type {
   CarrierDenial,
   CarrierState,
   RecipientRelationship,
+  ReleaseApproval,
+  ReleaseApprovalDocument,
   ReleaseCheckDto,
   ReleaseDto,
   ReleaseGatePrecondition,
@@ -415,7 +417,27 @@ export function adaptReleaseView(response: unknown): ReleaseView | null {
   const checks = (readArray(payload?.checks) ?? readArray(dataRecord?.checks) ?? [])
     .map((item) => adaptCheck(item))
     .filter((item): item is ReleaseCheckDto => Boolean(item));
-  return { data: release, checks };
+  return { data: { ...release, approval: adaptApproval(payload?.approval) }, checks };
+}
+
+// Só entra o que a tela entende: tipo desconhecido ou documento sem id não viram opção.
+function adaptApproval(input: unknown): ReleaseApproval | null {
+  const record = readRecord(input);
+  const documentType = readString(record, ["documentType", "document_type"]);
+  if (!record || (documentType !== "oficio" && documentType !== "mandado")) return null;
+  const documents = (readArray(record.documents) ?? []).flatMap((item): ReleaseApprovalDocument[] => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    return id
+      ? [{ id, uploadedAt: readString(row, ["uploadedAt", "uploaded_at"]) ?? "", uploadedByName: readString(row, ["uploadedByName", "uploaded_by_name"]) ?? null }]
+      : [];
+  });
+  return {
+    documentType,
+    documents,
+    checkedLegacy: readBoolean(record, ["checkedLegacy", "checked_legacy"]) ?? false,
+    samePersonReason: readString(record, ["samePersonReason", "same_person_reason"]) ?? null,
+  };
 }
 
 export function adaptReleaseData(response: unknown): ReleaseDto | null {
@@ -458,6 +480,8 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     authorityApprovedAt: readString(input, ["authorityApprovedAt", "authority_approved_at"]) ?? null,
     authorityReference: readString(input, ["authorityReference", "authority_reference"]) ?? null,
     authorityNote: readString(input, ["authorityNote", "authority_note"]) ?? null,
+    approvedWithoutDocument: readBoolean(input, ["approvedWithoutDocument", "approved_without_document"]) ?? false,
+    approvedBySamePerson: readBoolean(input, ["approvedBySamePerson", "approved_by_same_person"]) ?? false,
     recipientName: readString(input, ["recipientName", "recipient_name"]) ?? null,
     recipientDocument: readString(input, ["recipientDocument", "recipient_document"]) ?? null,
     recipientRelationship: relationship,

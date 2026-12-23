@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-supervisor-autoriza-saida-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SUPERVISOR-AUTORIZA-SAIDA: autorização da saída com documento guardado, duas pessoas e recorte de pátio, por sessão real, em base descartável e sob papel sem bypass de RLS."
+}

@@ -59,6 +59,10 @@ export type ReleaseDto = {
   readonly authorityApprovedAt: string | null;
   readonly authorityReference: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly authorityNote: string | null;
+  readonly approvedWithoutDocument?: boolean;
+  readonly approvedBySamePerson?: boolean;
+  /** O que falta para autorizar; só vem para quem autoriza neste pátio. */
+  readonly approval?: ReleaseApproval | null;
   readonly recipientName: string | null;
   readonly recipientDocument: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly recipientRelationship: RecipientRelationship | null;
@@ -135,8 +139,24 @@ export type RecipientInput = RecipientContactInput & {
 
 // Entrada do ato da autoridade (release:approve) — idempotente. Referência/nota são opcionais (§2.8: só comprovante).
 export type ApproveInput = {
+  readonly documentId?: string;
   readonly authorityReference?: string;
   readonly authorityNote?: string;
+  readonly samePersonReason?: string;
+};
+
+export type ReleaseDocumentType = "oficio" | "mandado";
+// Tipo, data e quem anexou. O servidor não manda o nome do arquivo, que pode trazer dado pessoal.
+export type ReleaseApprovalDocument = {
+  readonly id: string;
+  readonly uploadedAt: string;
+  readonly uploadedByName: string | null;
+};
+export type ReleaseApproval = {
+  readonly documentType: ReleaseDocumentType;
+  readonly documents: readonly ReleaseApprovalDocument[];
+  readonly checkedLegacy: boolean;
+  readonly samePersonReason: string | null;
 };
 
 // B-LEG-M09-05 — revogação do ato da autoridade (release:revert + impound:transition). Motivo e referência do ato são

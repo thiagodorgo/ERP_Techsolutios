@@ -9,7 +9,7 @@ import {
   isCustodyDocumentType,
   type CustodyDocumentType,
 } from "./attachment.types.js";
-import type { AttachmentRepository } from "./attachment.repository.js";
+import { attachmentSupportsRelease, type AttachmentRepository } from "./attachment.repository.js";
 import { syncCustodyDocumentReleaseRequirements } from "../release/release-document-requirements.prisma.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -112,6 +112,12 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       await lockCustodyProcess(this.client, tenantId, current.entityId);
       current = await this.findById(tenantId, attachmentId);
       if (!current) return undefined;
+      // Autorizar trava o mesmo processo: ou a autorização já confirmou e aparece aqui, ou ela espera e não acha o documento.
+      const supported = await this.client.impoundRelease.findFirst({
+        where: { tenant_id: tenantId, authority_document_id: attachmentId, status: { not: "REVOKED" } },
+        select: { id: true },
+      });
+      if (supported) throw attachmentSupportsRelease(); // RELEASE_KEEPS_ITS_DOCUMENT
     }
     // Delete LÓGICO (RN-ANEXO-05): carimba deleted_at; a row persiste mas some dos reads.
     const deletedAt = new Date();

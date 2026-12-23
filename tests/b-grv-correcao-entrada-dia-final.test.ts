@@ -14,6 +14,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-GRV-DESCONTO-PARCIAL, fatia F1 — corrigida a entrada com a liberação aberta, nenhum dia devido fica sem diária.
 // Tudo pelo produto: iniciar a liberação, corrigir a entrada (motivo e autorização), prévia, quitar e consumar. Remoção
@@ -85,7 +86,7 @@ async function open(entry: string, options: Options = {}) {
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await release.setRecipient(who as never, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
-    await release.approve(who as never, processId, { authority_reference: "AUT" });
+    await release.approve(who as never, processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, processId)) });
   } else {
     await charge.accrueProcess(tenantId, processId, FROZEN);
   }

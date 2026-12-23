@@ -24,6 +24,7 @@ import {
   waitForOwnBlockedOrSettled,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("cobranca-manual-reenvio");
@@ -603,7 +604,7 @@ if (!databaseUrl) {
       }
       const statement = (await call(w.ao, "GET", `${chargesPath(p.id)}/statement`)).body;
       const started = await call(w.ao, "POST", `/impound-processes/${p.id}/release/start`, { recipient_name: "Pessoa recebedora" });
-      const approved = await call(w.ao, "POST", `/impound-processes/${p.id}/release/approve`, { authority_reference: "AUT-1" });
+      const approved = await call(w.ao, "POST", `/impound-processes/${p.id}/release/approve`, { authority_reference: "AUT-1", ...(await attachReleaseDocument(w.ao, p.id, admin)) });
       assert.equal((await call(w.ao, "POST", `/impound-processes/${p.id}/release/recipient`, { recipient_phone: "11987654321", recipient_street: "Rua Um" })).status, 200);
       const blocked = await call(w.ao, "POST", `/impound-processes/${p.id}/release/consume`, {});
       const wrong = await settle(w, p.id, "140.00");

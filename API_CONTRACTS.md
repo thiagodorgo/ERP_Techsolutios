@@ -2229,3 +2229,25 @@ no corpo é recusado. Sem credencial a base responde 403 `tenant_required`; toke
 - Portão do lote: o manifesto declara `transfers` (ver `docs/migracao-legado/manifesto-entrada.md`); o lote só segue se
   cada envio declarado é da mesma organização e do mesmo lote, está `ready` e bate em tamanho e SHA-256 (409
   `transfer_not_ready` / `transfer_mismatch`, sem escrita).
+
+# Autorização da saída com documento — B-SUPERVISOR-AUTORIZA-SAIDA
+
+Nenhuma rota nova. **Quebra declarada:** autorizar sem `document_id` responde 422, para todos os perfis.
+
+- `POST /api/v1/impound-processes/:processId/release/approve` (`release:approve`) — corpo `{ authority_reference, document_id,
+  authority_note?, same_person_reason? }`. Vale para a liberação e para o preparo de reparo. Na ordem:
+  - 404 `process_not_found` — inexistente, outra organização, pátio que a pessoa não alcança (o recorte por autoridade não basta);
+  - 422 `authority_reference_required` — sem o número do documento;
+  - 422 `release_document_required` — sem documento, ou documento que não serve: precisa ser do próprio processo, do tipo pedido
+    (`mandado` quando a lista da liberação tem a autorização judicial; `oficio` nos demais), guardado, não apagado e que não
+    sustente outra autorização de pé. A resposta não diz qual condição falhou;
+  - 409 `release_second_person_required` — a pessoa registrou alguma conferência do sistema antigo neste processo e não escreveu
+    `same_person_reason` (ao menos 3 letras, até 500 caracteres). Motivo de quem não precisa é ignorado.
+  Repetir devolve a autorização que já existe, sem mudar nada.
+- `GET /api/v1/impound-processes/:processId/release` — `data` ganha `approvedWithoutDocument` (autorizada por dentro antes desta
+  regra) e `approvedBySamePerson`. Ao lado de `data` e `checks`, `approval`: `null` para quem não autoriza neste pátio; para quem
+  autoriza, `{ documentType, documents: [{ id, documentType, uploadedAt, uploadedByName }], checkedLegacy, samePersonReason }`.
+  O nome do arquivo nunca sai.
+- `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` quando o documento sustenta uma autorização não revogada.
+- `POST /api/v1/attachments` — o console passa a mandar `document_type` no documento de custódia, campo que o servidor já lia.
+- Aviso `release.same_person_approval` a quem mais autoriza naquele pátio, com placa e nome; o motivo fica só na liberação.

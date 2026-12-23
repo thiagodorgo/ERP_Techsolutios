@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte PostgreSQL, plano §5.1, §5.2 e Emendas 1 a 10). Cadeia REAL: os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -1372,7 +1373,7 @@ ${thaw.out}`;
     const release = await createDefaultReleaseService();
     await release.start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" });
     await release.setRecipient(actor(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-    await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1" });
+    await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1", ...(await attachReleaseDocument(actor(ctx), ctx.processId, client)) });
     await release.consume(actor(ctx) as never, ctx.processId);
     assert.equal((await row(ctx)).status, "RELEASED");
   });

@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const connectionString = process.env.DATABASE_URL;
 const MS_PER_DAY = 86_400_000;
@@ -339,6 +340,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM financial_accounts WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM process_charges WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
@@ -392,7 +394,7 @@ if (!connectionString) {
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 3);
-      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
+      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
@@ -451,7 +453,7 @@ if (!connectionString) {
       await addRemoval(ctx.tenantId, ctx.processId, false);
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
+      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
@@ -472,7 +474,7 @@ if (!connectionString) {
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId), 4);
-      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
+      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
@@ -494,7 +496,7 @@ if (!connectionString) {
     try {
       await release.start(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_name: "R" });
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
+      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await assert.rejects(
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_no_charges_posted",
@@ -520,7 +522,7 @@ if (!connectionString) {
       await release.setRecipient(actor(ctx.tenantId, ctx.userId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
       assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 30);
       await addRemoval(ctx.tenantId, ctx.processId, true);
-      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT" });
+      await release.approve(actor(ctx.tenantId, ctx.userId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(ctx.tenantId, ctx.userId), ctx.processId, client)) });
       await quitFullDb(charge, ctx.tenantId, ctx.processId, ctx.userId);
       const view = await release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId);
       assert.equal(view.release.status, "COMPLETED");

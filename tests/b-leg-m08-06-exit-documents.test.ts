@@ -8,6 +8,7 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import type { ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-LEG-M08-06 (§7.1) — documentos de saída contra o app REAL em memória (T-U1..T-U16). O backend é a
 // autoridade: permissão, guarda por estado, isolamento entre organizações, a máscara de dado pessoal e o
@@ -392,7 +393,7 @@ async function exitForRepair(tenantId: string, processId: string) {
     repair_deadline: new Date(Date.now() + 30 * MS_PER_DAY).toISOString(),
     recipient_name: "Oficina Sintética",
   });
-  await release.approve(who, processId, { authority_reference: "OFICIO-SINT-2026-01" });
+  await release.approve(who, processId, { authority_reference: "OFICIO-SINT-2026-01", ...(await attachReleaseDocument(who, processId)) });
   return release.startForRepair(who, processId, {});
 }
 
