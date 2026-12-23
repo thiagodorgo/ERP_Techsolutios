@@ -14,7 +14,6 @@ import {
   type PersistedUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
-import { isAdminRole } from "../core-saas/permissions/catalog.js";
 import {
   InMemoryBranchRepository,
   type BranchRepository,
@@ -296,12 +295,13 @@ export class BranchService {
     return branch;
   }
 
-  // Administrador com pátio ou filial gravados é restrito como qualquer pessoa. Sem alcance gravado, vale como empresa
-  // inteira: é passagem para a conta antiga, que nasceu sem a linha, e sai daqui quando nenhuma restar.
+  // Administrador da organização com pátio ou filial gravados é restrito como qualquer pessoa. Sem alcance gravado, vale
+  // como empresa inteira: é passagem para a conta antiga, que nasceu sem a linha, e sai daqui quando nenhuma restar.
+  // A passagem é só dele: Admin da Plataforma e super administrador seguem o alcance gravado.
   private async resolveWriteScope(actor: BranchActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return WHOLE_COMPANY_SCOPE;
     const rows = await this.accessScopes.listByUserForTenant(actor.userId, actor.tenantId);
-    if (actor.roles.some(isAdminRole) && !rows.some(isRecordedScope)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
+    if (actor.roles.includes("tenant_admin") && !rows.some(isRecordedScope)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
     return resolveActorAccessScope({ listByUserForTenant: async () => rows }, actor);
   }
 

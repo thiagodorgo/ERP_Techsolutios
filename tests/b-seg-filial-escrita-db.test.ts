@@ -8,7 +8,7 @@
 //                 nem arquivo novo; as 4 leituras de filial dão os mesmos corpos ao ator da organização A.
 //
 //   T-FIL-DB-01 · quem escreve DENTRO da organização (D-DONO-2212-RODADA-10, item 3), com login de verdade e perfil,
-//                 permissão e alcance gravados no banco: a empresa inteira, a filial e o administrador sem alcance gravado
+//                 permissão e alcance gravados no banco: a empresa inteira, a filial e o administrador da organização sem alcance gravado
 //                 escrevem; quem só tem o pátio (administrador ou não), outra filial ou nada recebe a resposta da filial desconhecida, também na rota genérica de anexos,
 //                 sem linha nem arquivo novo.
 //
@@ -277,7 +277,7 @@ if (!connectionString) {
     try {
       await admin.tenant.create({ data: { id: org, name: `Filial C ${tag}`, slug: `seg-filial-c-${tag}`, modules: ["master_data"] } });
       const permissoes = await admin.permission.findMany({ where: { key: { in: ["branches:create", "branches:read", "branches:update"] } } });
-      for (const key of ["manager", "tenant_admin", "platform_admin"]) {
+      for (const key of ["manager", "tenant_admin", "platform_admin", "super_admin"]) {
         const papel = await admin.role.create({ data: { tenant_id: org, key, name: `Papel ${key}`, scope: "tenant" } });
         for (const { id } of permissoes) await admin.rolePermission.create({ data: { role_id: papel.id, permission_id: id } });
       }
@@ -318,7 +318,7 @@ if (!connectionString) {
         "administrador": await pessoa("administrador", "tenant_admin", [{ tudo: true }]),
         "segundo administrador, sem acesso gravado": await pessoa("segundo administrador", "tenant_admin", []),
         "administrador com a filial antiga Y, sem acesso gravado": await pessoa("administrador da filial antiga", "tenant_admin", [], Y),
-        "Admin da Plataforma, sem acesso gravado": await pessoa("Admin da Plataforma", "platform_admin", []),
+        "Admin da Plataforma com a empresa inteira": await pessoa("Admin da Plataforma", "platform_admin", [{ tudo: true }]),
       };
       const barradosEmX = {
         "gestor só do pátio de X": await pessoa("gestor do pátio X", "manager", [{ yard: patioX }]),
@@ -326,6 +326,7 @@ if (!connectionString) {
         "gestor da filial Y e do pátio de X": await pessoa("gestor de Y e pátio X", "manager", [{ branch: Y }, { yard: patioX }]),
         "gestor sem acesso nenhum": await pessoa("sem acesso", "manager", []),
         "administrador só com o pátio de X": await pessoa("administrador do pátio", "tenant_admin", [{ yard: patioX }]),
+        "super administrador sem acesso gravado": await pessoa("super administrador", "super_admin", []),
       };
       const asDuas = await pessoa("filiais X e Y", "manager", [{ branch: X }, { branch: Y }]);
 
@@ -427,7 +428,7 @@ if (!connectionString) {
       await admin.branch.update({ where: { id: S }, data: { parent_branch_id: X } });
 
       // Alcance esvaziado não vira empresa inteira, e o perfil que vale é o do banco, não o do token. As sessões seguem abertas.
-      await admin.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: { in: [usuarios["gestor da filial X"], usuarios["gestor da empresa inteira"]] } } });
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: { in: [usuarios["gestor da filial X"], usuarios["gestor da empresa inteira"], usuarios["Admin da Plataforma"]] } } });
       const perdeu = async (quem: string, token: string) => {
         const editou = await call(token, "PATCH", `/branches/${X}`, { name: "Outro nome" });
         assert.deepEqual(editou, daDesconhecida.get("edita"), `${quem} edita: ${decoded(editou)}`);
@@ -436,6 +437,7 @@ if (!connectionString) {
       };
       await perdeu("gestor que perdeu a filial X", escrevemEmX["gestor da filial X"]);
       await perdeu("gestor que perdeu a empresa inteira", escrevemEmX["gestor da empresa inteira"]);
+      await perdeu("Admin da Plataforma que perdeu a empresa inteira", escrevemEmX["Admin da Plataforma com a empresa inteira"]);
       const gestor = await admin.role.findFirst({ where: { tenant_id: org, key: "manager" } });
       await admin.userRoleAssignment.updateMany({ where: { tenant_id: org, user_id: usuarios["segundo administrador"] }, data: { role_id: gestor.id } });
       await perdeu("ex-administrador, com o token antigo", escrevemEmX["segundo administrador, sem acesso gravado"]);
