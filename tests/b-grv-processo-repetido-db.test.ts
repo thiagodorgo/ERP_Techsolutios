@@ -24,7 +24,7 @@ const GLOBAL_ROLES = ["legacy_yard_operator", "legacy_release_operator", "legacy
 type Json = Record<string, any>;
 type Reply = { readonly status: number; readonly body: Json; readonly text: string };
 type Actor = { readonly tenantId: string; readonly userId: string; readonly token: string };
-type Org = { readonly id: string; readonly yards: readonly string[]; readonly spots: readonly string[]; readonly profileId: string; readonly tariffId: string; readonly catalogId: string };
+type Org = { readonly id: string; readonly yards: readonly string[]; readonly spots: readonly string[]; readonly profileId: string; readonly freeProfileId: string; readonly tariffId: string; readonly catalogId: string };
 type Pair = { readonly original: string; readonly repeated: string };
 
 if (!connectionString) {
@@ -97,8 +97,9 @@ if (!connectionString) {
     const tariff = await price(service.id, "180.00");
     await price(daily.id, "50.00");
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: daily.id } });
+    const free = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label} sem remoção`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" } });
     await admin.serviceCatalog.update({ where: { id: service.id }, data: { custody_profile_id: profile.id } });
-    return { id: tenant_id, yards, spots, profileId: profile.id, tariffId: tariff.id, catalogId: service.id };
+    return { id: tenant_id, yards, spots, profileId: profile.id, freeProfileId: free.id, tariffId: tariff.id, catalogId: service.id };
   }
 
   async function actorOf(org: Org, roleKeys: readonly string[], yardId?: string): Promise<Actor> {
@@ -126,7 +127,7 @@ if (!connectionString) {
   const plate = () => `P${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`;
   async function open(org: Org, overrides: Json = {}, charge = true, actor = opener): Promise<string> {
     const reply = await call(actor, "POST", "/impound-processes", {
-      profile_id: org.profileId, yard_id: org.yards[0], origin_authority: "Autoridade Municipal", vehicle_plate: plate(),
+      profile_id: charge ? org.profileId : org.freeProfileId, yard_id: org.yards[0], origin_authority: "Autoridade Municipal", vehicle_plate: plate(),
       charge_items: charge ? [{ kind: "REMOVAL", tariff_id: org.tariffId, service_catalog_id: org.catalogId, quantity: "1" }] : [], ...overrides,
     });
     assert.equal(reply.status, 201, reply.text);

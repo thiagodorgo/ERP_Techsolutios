@@ -287,7 +287,7 @@ test("T-13 em memória: zerar dívida exige as duas chaves; sem cobrança, basta
     const charged = await twice(ctx);
     assert.equal(await refusal(undo(voider(ctx, ...roles), charged.repeated, charged.original)), withCharge, roles.join("+"));
     assert.equal(await due(ctx, charged.repeated), withCharge === "passou" ? 0 : 180);
-    const free = await twice(ctx, { charge_items: [] });
+    const free = await twice(ctx, { profile_id: randomUUID(), charge_items: [] });
     assert.equal(await refusal(undo(voider(ctx, ...roles), free.repeated, free.original)), roles.includes(VOID as never) || roles[0] === "legacy_unit_manager" ? "passou" : withCharge, `${roles.join("+")} sem cobrança`);
   }
 });

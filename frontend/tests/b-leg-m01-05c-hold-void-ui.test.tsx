@@ -539,7 +539,7 @@ test("B-GRV-PROCESSO-ENTRADA-REENVIO F2: anular como repetido de outro processo"
       try {
         const link = elements(view.container, (el) => el.getAttribute("data-acao") === "abrir-processo-que-ficou")[0];
         assert.equal(link?.getAttribute("href"), `/patios/processos/${NEW_PROCESS_ID}`, appearance);
-        assert.match(text(view.container), /Repetido do processo que ficou aberto/);
+        assert.match(text(view.container), /Repetido de outro processo\. Abrir o processo que ficou/);
       } finally {
         await view.unmount();
       }

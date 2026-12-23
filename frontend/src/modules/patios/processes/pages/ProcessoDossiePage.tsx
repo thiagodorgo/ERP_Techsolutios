@@ -179,8 +179,10 @@ export function ProcessoDossiePage() {
             {process.legalBasis ? ` · ${process.legalBasis}` : ""}
             {duplicateOf ? (
               <>
-                {" · Repetido do processo "}
-                <Link to={`/patios/processos/${encodeURIComponent(duplicateOf)}`} data-acao="abrir-processo-que-ficou">que ficou aberto</Link>
+                {" · Repetido de outro processo. "}
+                <Link to={`/patios/processos/${encodeURIComponent(duplicateOf)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-que-ficou">
+                  Abrir o processo que ficou
+                </Link>
               </>
             ) : null}
           </>
