@@ -1311,6 +1311,9 @@ o acervo e para portas internas fora das duas telas.
   `404 yard_not_found`, sempre igual. Pátio visível a que a conta não serve → `422 account_not_linked_to_yard`.
   `POST /financial-titles` e `POST /cheques` aceitam `yard_id` opcional, com a mesma conferência, e a lista e o detalhe do título trazem `yardId`; o cheque vinculado herda o
   pátio do título, e o dinheiro da compensação e da devolução herda o do cheque.
+- **Reenvio do lançamento avulso.** Com a mesma `client_action_id`, `yard_id` diferente do gravado é outro pedido: `409
+  client_action_conflict`. Sem `yard_id` no reenvio, vale o que o servidor carimbou. Quem não alcança mais o pátio do lançamento
+  recebe a mesma recusa, sem detalhe. O lote também repete sozinho o conflito que o banco desfez (`409 ledger_conflict_retry`).
 - **Quem vê o quê.** Lista, detalhe, agregado, edição, exclusão, conciliação e estorno de lançamento só alcançam os pátios
   do usuário; fora deles, o mesmo 404 do inexistente. Lançamento antigo sem pátio só aparece a quem vê a organização
   inteira. Em `GET /financial-accounts/:id/balance` e `/statement`, `consolidated: true` só quando o usuário vê todos os
