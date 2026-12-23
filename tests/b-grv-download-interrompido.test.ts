@@ -4,6 +4,7 @@
 // ponto conhecido e afirma três coisas: o processo continua o mesmo, o pedido seguinte recebe o arquivo inteiro e a fonte
 // do download cortado foi fechada. As esperas são por CONDIÇÃO (bytes recebidos ou contagem do servidor), nunca por relógio.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -109,6 +110,12 @@ class Cliente {
     assert.ok(this.total >= bytes, `a conexão fechou antes de ${bytes} bytes (${this.total})`);
   }
 
+  /** Desfaz a pausa do `lerAte`. Só o `resume()` não basta: com o limite ainda valendo, o pedaço seguinte pausaria de novo. */
+  voltarALer(): void {
+    this.parar = Number.POSITIVE_INFINITY;
+    this.socket.resume();
+  }
+
   async lerTudo(): Promise<{ cabeca: string; corpo: Buffer }> {
     await this.ate(() => this.fim, "a conexão não fechou");
     const tudo = Buffer.concat(this.partes);
@@ -136,6 +143,29 @@ async function semQueda(contexto: Contexto): Promise<void> {
   assert.equal(contexto.server.child.exitCode, null, queda(contexto.server));
   assert.doesNotMatch(contexto.server.output(), /segredo|caminho\.pdf|laudo|org\/run/, "o log não leva nome, caminho nem chave");
 }
+
+test("o cliente deste teste, depois de pausar, volta a ler até a conexão fechar, em quantos pedaços vier", async () => {
+  const servidor = net.createServer();
+  try {
+    servidor.listen(0, "127.0.0.1");
+    await once(servidor, "listening");
+    const conectou = once(servidor, "connection");
+    const cliente = new Cliente((servidor.address() as net.AddressInfo).port, "GET", "/");
+    const [conexao] = (await conectou) as [net.Socket];
+    conexao.on("error", () => undefined);
+    conexao.resume();
+    conexao.write(Buffer.alloc(1000));
+    await cliente.lerAte(1000);
+    cliente.voltarALer();
+    const segundo = once(cliente.socket, "data");
+    conexao.write(Buffer.alloc(1000));
+    await segundo; // só então sai o terceiro: os dois nunca chegam juntos
+    conexao.end(Buffer.alloc(1000));
+    assert.equal((await cliente.lerTudo()).cabeca.length, 3000);
+  } finally {
+    servidor.close();
+  }
+});
 
 for (const quantidade of [1, 50]) {
   const cortarAntesDosCabecalhos = async (contexto: Contexto, route: string, method = "GET"): Promise<void> => {
@@ -217,7 +247,7 @@ test("CA-2 a fonte falha no meio: só aquela conexão termina, com corpo incompl
   await comServidor(async (contexto) => {
     const cliente = new Cliente(contexto.port, "GET", "/fonte-falha-no-meio");
     await cliente.lerAte(1000);
-    cliente.socket.resume();
+    cliente.voltarALer();
     await contexto.estado("a fonte espera", (estado) => estado.esperando === 1);
     await contexto.json("/libera");
     const { cabeca, corpo } = await cliente.lerTudo();
