@@ -12,7 +12,7 @@ import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
-import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
+import { JPEG_BYTES, PDF_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 // B-DEPLOY-ACESSOS-INICIAIS (F6) — a trava por área, com login de verdade, app de produção e PostgreSQL sob papel sem
@@ -456,7 +456,18 @@ if (!connectionString) {
       } else {
         await passo(quem, "POST", `${processo}/release/transport`, { transport_mode: "CONVENIADO" });
       }
-      await passo(autoriza, "POST", `${processo}/release/approve`, { authority_reference: "AUT-1" });
+      // Quem autoriza anexa o documento desta saída (B-SUPERVISOR-AUTORIZA-SAIDA); sem ele, 422.
+      const semDocumento = await chamar(autoriza, "POST", `${processo}/release/approve`, { authority_reference: "AUT-1" });
+      assert.deepEqual([semDocumento.status, motivo(semDocumento)], [422, "release_document_required"], semDocumento.texto);
+      const oficio = new FormData();
+      oficio.set("file", new Blob([new Uint8Array(PDF_BYTES)], { type: "application/pdf" }), "oficio.pdf");
+      oficio.set("entity_type", "custody_document");
+      oficio.set("entity_id", processo.split("/").at(-1)!);
+      oficio.set("document_type", "oficio");
+      const documento = await passo(autoriza, "POST", "/attachments", oficio);
+      const noOutroPatio = await chamar(autoriza, "POST", `/impound-processes/${b.processo}/release/approve`, { authority_reference: "AUT-1", document_id: documento.id });
+      assert.deepEqual([noOutroPatio.status, motivo(noOutroPatio)], [404, "process_not_found"], noOutroPatio.texto);
+      await passo(autoriza, "POST", `${processo}/release/approve`, { authority_reference: "AUT-1", document_id: documento.id });
       for (const leitura of ["", "/events", "/release", "/charge-comments", "/settlement-receipts", "/auction", "/notifications", "/custody-history", "/legal-restrictions"]) {
         await passo(quem, "GET", `${processo}${leitura}`);
       }
@@ -497,6 +508,8 @@ if (!connectionString) {
     await t.test("o gestor do pátio faz tudo sozinho", () => balcao({ quem: gestor, autoriza: gestor, despacha: gestor, reboqueDeTerceiro: false }, "BAL1A01"));
     await t.test("o supervisor atende, o gestor autoriza e o operador despacha", () =>
       balcao({ quem: supervisor, autoriza: gestor, despacha: operador, reboqueDeTerceiro: true }, "BAL1A02"));
+    await t.test("o supervisor de um pátio atende e autoriza sozinho, só no pátio dele", () =>
+      balcao({ quem: supervisor, autoriza: supervisor, despacha: operador, reboqueDeTerceiro: false }, "BAL1A03"));
   });
 
   test("T-25 administrador restrito não cria nem redefine pessoa de outro pátio", async (t) => {
@@ -709,6 +722,8 @@ if (!connectionString) {
     await t.test("esvaziar o alcance de quem tem perfil de plataforma não amplia nada: a pessoa perde a própria filial", async () => {
       const daFilialA = restritos["só da filial A"]!;
       const FILIAIS = ["branches:create", "branches:read", "branches:update"];
+      // Os locais nascem como setor sem filial acima; aqui cada um é a própria filial.
+      await admin.branch.updateMany({ where: { id: { in: [a.filial, b.filial] } }, data: { kind: "FILIAL" } });
       const editar = (quem: Pessoa, filial: string) => chamar(quem, "PATCH", `/branches/${filial}`, { status: "active" });
       assert.equal((await editar(daFilialA, a.filial)).status, 200, "o administrador da filial A edita a dele");
       const naOutra = await editar(daFilialA, b.filial);

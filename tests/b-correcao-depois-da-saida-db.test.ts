@@ -9,6 +9,7 @@ import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
 
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
@@ -168,7 +169,7 @@ if (!connectionString) {
     await admin.impoundProcess.update({ where: { id }, data: { frozen_at: EXIT } });
     await ok(request(boss, "POST", `${id}/release/start`, { recipient_name: "Quem retira" }));
     await ok(request(boss, "POST", `${id}/release/recipient`, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" }));
-    await ok(request(boss, "POST", `${id}/release/approve`, { authority_reference: "AUT" }));
+    await ok(request(boss, "POST", `${id}/release/approve`, { authority_reference: "AUT", ...(await attachReleaseDocument({ tenantId: own.id }, id, admin)) }));
     return id;
   }
   const consume = (id: string) => request(boss, "POST", `${id}/release/consume`, {});
