@@ -274,6 +274,10 @@ export type WorkOrder = {
   readonly removalTowType?: string;
   readonly removalRequestedAt?: Date;
   readonly authorityUnitId?: string;
+  // B-REQUISITOS-DE-CRIACAO — o pátio da OS (o gravado ou, nas de antes, o padrão da unidade). `null` = sem pátio; ausente =
+  // esta leitura não o resolveu. `yardName` só vem na lista e no detalhe.
+  readonly yardId?: string | null;
+  readonly yardName?: string | null;
   readonly priority: WorkOrderPriority;
   readonly status: WorkOrderStatus;
   readonly assignedOperatorId?: string;
@@ -449,8 +453,11 @@ export function assignedToActorOperatorIds(scope: WorkOrderAssignedToActorScope)
 
 export type CreateWorkOrderInput = Omit<
   WorkOrder,
-  "id" | "status" | "createdAt" | "updatedAt"
+  "id" | "status" | "createdAt" | "updatedAt" | "yardId" | "yardName"
 > & {
+  // B-REQUISITOS-DE-CRIACAO — obrigatório de propósito: porta nova que esquecer o pátio não compila. `null` só o servidor em
+  // memória grava; com banco, o repositório recusa.
+  readonly yardId: string | null;
   // B-SAN3-26 (C26-08) — ninguém CRIA uma OS já em "No local": `on_site` só nasce de um veredito de check-in, pelo
   // `changeStatus` (só no tipo; uma suíte semeia `on_site` com `as never`, e o create não tem guarda em execução).
   readonly status?: Exclude<WorkOrderStatus, "on_site">;
@@ -482,6 +489,7 @@ export type SystemRemovalWorkOrderInput = {
   readonly removalTowType?: string;
   readonly removalRequestedAt?: Date;
   readonly authorityUnitId?: string | null;
+  readonly yardId: string | null;
   readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string };
   readonly vehicleQuantity?: number;
 };

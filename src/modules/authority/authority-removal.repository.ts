@@ -125,6 +125,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         removalTowType: input.towType,
         removalRequestedAt: input.requestedAt,
         authorityUnitId: input.authorityUnitId ?? null,
+        yardId: input.yardId ?? null,
         vehicleDetail: input.vehicleDetail ?? undefined,
         vehicleQuantity: input.vehicleQuantity,
       });
@@ -187,6 +188,12 @@ function isOpenRemovalUniqueViolation(error: unknown): boolean {
   return text.includes("authority_removal_requests_open_plate_key");
 }
 
+async function findActiveDefaultYard(tx: Prisma.TransactionClient, tenantId: string, unitId: string | null | undefined): Promise<string | null> {
+  if (!unitId) return null;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT y.id FROM authority_units u JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ${unitId}::uuid AND y.active = true FOR SHARE OF y`; // OS-PATIO-CRIA:portal
+  return rows[0]?.id ?? null;
+}
+
 export class PrismaAuthorityRemovalRepository implements AuthorityRemovalRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
@@ -238,6 +245,10 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
 
         let workOrderId: string | undefined;
         if (input.removalServiceCatalogId) {
+          // B-REQUISITOS-DE-CRIACAO — o pátio do chamado é o da OS; sem ele, o padrão ATIVO da unidade. Sem nenhum, o chamado
+          // fica gravado e na fila, sem OS: nada se perde, e nenhuma OS nasce sem pátio.
+          const yardId = input.yardId ?? (await findActiveDefaultYard(tx, input.tenantId, input.authorityUnitId));
+          if (!yardId) return { created: true, originated: false, workOrderId: undefined }; // OS-PATIO-CRIA:fila-sem-patio
           // Origina a OS(open) na MESMA tx (ator SISTEMA), pelo método estreito. A FK composta tenant-first
           // (tenant_id, work_order_id) → work_orders é ligada logo em seguida.
           const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), {
@@ -253,6 +264,7 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
             removalTowType: input.towType,
             removalRequestedAt: input.requestedAt,
             authorityUnitId: input.authorityUnitId ?? null,
+            yardId,
             vehicleDetail: input.vehicleDetail ?? undefined,
             vehicleQuantity: input.vehicleQuantity,
           });

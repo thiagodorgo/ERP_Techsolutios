@@ -48,6 +48,9 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
+  // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
+  { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
+    owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
   { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },

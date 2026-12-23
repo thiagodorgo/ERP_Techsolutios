@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRemovalRequest } from "../src/modules/authority/authority-removal.validators.js";
 import { dropEphemeralRoleResilient, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -140,7 +141,8 @@ if (!connectionString) {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, null);
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Unidade ${suffix}`);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
     try {
       const { service, sessionFor } = buildService(ctx.tenantId);
       await service.requestRemoval({
@@ -197,8 +199,7 @@ if (!connectionString) {
 
       const osUnit = await selectWorkOrder(client, ctx.tenantId, fromUnit.work_order_id as string);
       assert.equal(osUnit.authority_unit_id, unitId, "a OS herda a unidade da credencial");
-      const osNoUnit = await selectWorkOrder(client, ctx.tenantId, fromNoUnit.work_order_id as string);
-      assert.equal(osNoUnit.authority_unit_id, null, "a OS sem unidade da credencial nasce sem unidade");
+      assert.equal(fromNoUnit.work_order_id, null, "sem unidade não há pátio: o chamado fica na fila, sem OS");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();
@@ -355,9 +356,10 @@ async function insertCustodyCatalog(client: BootstrapClient, tenantId: string, n
 
 async function insertAuthorityUnit(client: BootstrapClient, tenantId: string, name: string): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
+  const { yardId } = await garantirPatioDaOs(client, tenantId);
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_units (tenant_id, kind, name) VALUES (${tenantId}::uuid, 'ORGAO', ${name}) RETURNING id
+      INSERT INTO authority_units (tenant_id, kind, name, default_yard_id) VALUES (${tenantId}::uuid, 'ORGAO', ${name}, ${yardId}::uuid) RETURNING id
     `;
     return rows[0].id;
   });
@@ -451,6 +453,8 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);

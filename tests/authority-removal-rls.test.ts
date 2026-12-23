@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -215,10 +216,12 @@ async function insertCustodyCatalog(client: BootstrapClient, tenantId: string, n
 
 async function insertCredential(client: BootstrapClient, tenantId: string, username: string): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
+  const { yardId } = await garantirPatioDaOs(client, tenantId);
+  const unit = await client.authorityUnit.create({ data: { tenant_id: tenantId, kind: "ORGAO", name: `Unidade ${username}`, default_yard_id: yardId } });
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"})
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"}, ${unit.id}::uuid)
       RETURNING id
     `;
     return rows[0].id;
@@ -291,6 +294,9 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
   });

@@ -32,6 +32,7 @@ import type {
   WorkOrderStatus,
 } from "./work-order.types.js";
 import type { MemoryWorkOrderScope, WorkOrderWriteRepository } from "./work-order-scope.js";
+import { WorkOrderCreateAlreadyClaimedError, type WorkOrderCreateReceipt, type WorkOrderCreateUnit } from "./work-order-create-unit.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import { hasInvoicedItemsError, matchesAssignedToActor, towIntakePayloadMismatch, WorkOrderError } from "./work-order.types.js";
 import { WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
@@ -53,6 +54,10 @@ import {
 export interface WorkOrderRepository {
   nextCode(tenantId: string): Promise<string>;
   create(input: CreateWorkOrderInput): Promise<WorkOrder>;
+  // B-REQUISITOS-DE-CRIACAO — a criação inteira numa transação: tudo o que `work` grava fica, ou nada fica.
+  runCreateUnit<T>(tenantId: string, work: (unit: WorkOrderCreateUnit) => Promise<T>): Promise<T>;
+  /** O recibo durável de uma OS criada pelo app (a chave é a de `buildCreateReceiptKey`). */
+  findCreateReceipt(tenantId: string, receiptKey: string): Promise<WorkOrderCreateReceipt | undefined>;
   // CHECKLIST P1 PR-04c-A — a junção `work_order_checklists`. Por padrão devolve só as linhas VIVAS
   // (`removed_at IS NULL`), já ordenadas: a primeira é a PRIMÁRIA (a que o espelho legado reproduz).
   listChecklists(
@@ -163,6 +168,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   private readonly fieldRequestQueues = new Map<string, Promise<void>>();
   // B-LEG-M10-03 (G-1/R4.4) — o recibo durável da pré-entrada em memória, chaveado por (tenant, usuário, ação).
   private readonly towIntakeReceipts = new Map<string, TowIntakeReceipt>();
+  private readonly createReceipts = new Map<string, WorkOrderCreateReceipt>();
 
   async nextCode(tenantId: string): Promise<string> {
     let sequence = [...this.workOrders.values()].filter((workOrder) => workOrder.tenantId === tenantId).length + 1;
@@ -839,6 +845,37 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     this.assignments.clear();
     this.checklistLinks.clear();
     this.towIntakeReceipts.clear();
+    this.createReceipts.clear();
+  }
+
+  // Em memória não há alcance gravado (só teste e desenvolvimento): o pátio não é confirmado, e a falha desfaz o que gravou.
+  async runCreateUnit<T>(_tenantId: string, work: (unit: WorkOrderCreateUnit) => Promise<T>): Promise<T> {
+    const scope = this.openStagedScope();
+    const claimed: string[] = [];
+    try {
+      const result = await work({
+        ...scope.repository,
+        claimCreateReceipt: async ({ tenantId, receiptKey, actorUserId }) => {
+          const key = createReceiptMapKey(tenantId, receiptKey);
+          if (this.createReceipts.has(key)) throw new WorkOrderCreateAlreadyClaimedError();
+          this.createReceipts.set(key, { actorUserId, resultRef: null });
+          claimed.push(key);
+        },
+        completeCreateReceipt: async ({ tenantId, receiptKey, actorUserId, resultRef }) => {
+          this.createReceipts.set(createReceiptMapKey(tenantId, receiptKey), { actorUserId, resultRef });
+        },
+      });
+      scope.commitStaged();
+      return result;
+    } catch (error) {
+      scope.discardStaged();
+      for (const key of claimed) this.createReceipts.delete(key);
+      throw error;
+    }
+  }
+
+  async findCreateReceipt(tenantId: string, receiptKey: string): Promise<WorkOrderCreateReceipt | undefined> {
+    return this.createReceipts.get(createReceiptMapKey(tenantId, receiptKey));
   }
 
   // B-O6R-09 · fatia 6 (emenda 1.1 EM1-07) — o escopo de escrita da memória para a OS criada dentro da aprovação do
@@ -849,6 +886,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const workOrderIds = new Set<string>();
     const eventIds = new Set<string>();
     const repository: WorkOrderWriteRepository = {
+      confirmCreationYard: async () => undefined,
       nextCode: (tenantId) => this.nextCode(tenantId),
       create: async (input) => {
         const workOrder = await this.create(input);
@@ -890,6 +928,10 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
  * página veio cheia. No modo offset o `nextCursor` é sempre `null` (Emenda E2). */
 export function nextWorkOrderCursor(items: readonly WorkOrder[], limit: number): string | null {
   return items.length === limit && items.length > 0 ? (items[items.length - 1] as WorkOrder).id : null;
+}
+
+function createReceiptMapKey(tenantId: string, receiptKey: string): string {
+  return `${tenantId}\n${receiptKey}`;
 }
 
 export function formatWorkOrderCode(sequence: number): string {
@@ -1004,6 +1046,7 @@ export async function originateSystemRemovalWorkOrder(
     removalTowType: input.removalTowType,
     removalRequestedAt: input.removalRequestedAt,
     authorityUnitId: input.authorityUnitId ?? undefined,
+    yardId: input.yardId,
     // B-SAN3-26 — a placa da solicitação é a referência do check-in do guincheiro. B-LEG-M09-04a soma os
     // campos do veículo do contrato E-204 (tipo/marca/modelo/observação/quantidade) à mesma chave JSON.
     serviceDetails: systemRemovalServiceDetails(input),
@@ -1016,7 +1059,7 @@ export async function originateSystemRemovalWorkOrder(
     eventType: "work_order_created",
     toStatus: workOrder.status,
     message: "Ordem de servico criada.",
-    metadata: { code: workOrder.code, priority: workOrder.priority, origin: "authority_removal" },
+    metadata: { code: workOrder.code, priority: workOrder.priority, origin: "authority_removal", yardId: input.yardId },
   });
   return workOrder;
 }
