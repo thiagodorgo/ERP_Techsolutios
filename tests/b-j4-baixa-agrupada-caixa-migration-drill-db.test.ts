@@ -1,4 +1,4 @@
-// B-J4 (etapa A) — ensaio da migração `20261222150000_b_j4_baixa_agrupada_caixa`, em base própria:
+// B-J4 (etapa A) — ensaio da migração `20261224110000_b_j4_baixa_agrupada_caixa`, em base própria:
 //   [subida]  a cadeia inteira sobe; RLS ENABLE + FORCE e política nas três tabelas novas; índices e checks com a forma exata;
 //   [carga]   T-J4-12: cada pátio com conta de recebimento vira UM vínculo, na organização dele, mesmo rodando com papel que
 //             não contorna o RLS (sem trocar a organização a cada volta, a carga leria zero linhas em silêncio);
@@ -21,7 +21,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261222150000_b_j4_baixa_agrupada_caixa";
+const MIGRATION = "20261224110000_b_j4_baixa_agrupada_caixa";
 const TABLES = ["financial_account_yards", "financial_cash_sessions", "financial_settlement_batches"];
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 
