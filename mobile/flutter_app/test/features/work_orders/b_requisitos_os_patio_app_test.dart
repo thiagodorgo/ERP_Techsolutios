@@ -1,6 +1,7 @@
 // B-REQUISITOS-OS-PATIO-APP — a OS do aplicativo nasce com pátio.
 //   A/B (CA-F4-2, 3, 4): criação sem internet, reenvio, conflito, troca do pátio, aplicativo fechado no meio.
 //   C   (CA-F4-3, 5):    as opções do contrato e a lista guardada no aparelho.
+//   F   a criação de OS sem versão no servidor não some do aparelho pela Sincronização.
 //   D/E (CA-F4-1, 3, 4): o campo na Nova OS e o "Escolher o pátio" no detalhe da OS e na Sincronização.
 //
 // O servidor dublado segue o contrato: confere o pátio, devolve os dois conflitos sem gravar recibo e guarda um recibo
@@ -24,13 +25,16 @@ import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.da
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_user_scope.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_conflict_resolution_service.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_yard_options.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -239,6 +243,9 @@ class PatioDevice {
   late WorkOrderRepository orders;
   late WorkOrderConflictResolutionService conflicts;
 
+  /// "Minhas OS" do servidor, lida até o fim: só o que ele tem. É ela que tira do aparelho o que não está lá.
+  WorkOrderRemoteApi? minhasOs;
+
   void _open() {
     db = AppDatabase(NativeDatabase(file));
     queue = PersistentSyncQueueRepository(DriftSyncActionStore(db));
@@ -250,6 +257,7 @@ class PatioDevice {
       localStore: store,
       allowSeedOrders: false,
       creationDatabase: db,
+      remoteApi: minhasOs,
     );
     conflicts = WorkOrderConflictResolutionService(queue: queue, store: store);
   }
@@ -258,6 +266,16 @@ class PatioDevice {
     await db.close();
     _open();
     await orders.load();
+  }
+
+  /// Reabre o aplicativo e lê "Minhas OS" até o fim, com o servidor sem nenhuma OS da pessoa.
+  Future<void> reabrirELerDoServidor() async {
+    minhasOs = const _NenhumaOsNoServidor();
+    await reopen();
+    for (var i = 0; orders.lastPulledAt == null && i < 200; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(orders.lastPulledAt, isNotNull, reason: 'a leitura não terminou');
   }
 
   Future<void> dispose() async {
@@ -284,6 +302,17 @@ class PatioDevice {
       (await queue.actionsForTenant(patioTenant)).single;
 
   Future<WorkOrder> os() async => (await store.loadWorkOrders()).single;
+}
+
+/// O servidor não tem nenhuma OS da pessoa.
+class _NenhumaOsNoServidor extends PendingBackendWorkOrderRemoteApi
+    implements WalkingWorkOrderRemoteApi {
+  const _NenhumaOsNoServidor();
+
+  @override
+  Future<WorkOrderFetchResult> fetchAssignedOpenWorkOrders({
+    String? tenantId,
+  }) async => const WorkOrderFetchResult(orders: [], complete: true);
 }
 
 class MemoryYardCache implements WorkOrderYardOptionsCache {
@@ -469,6 +498,10 @@ Future<void> _abrir(
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
           style: comLetra(base.outlinedButtonTheme.style),
+        ),
+        // O selo de situação e o texto dele também não herdam a família.
+        chipTheme: base.chipTheme.copyWith(
+          labelStyle: base.chipTheme.labelStyle?.copyWith(fontFamily: 'Roboto'),
         ),
         textButtonTheme: TextButtonThemeData(
           style: comLetra(base.textButtonTheme.style),
@@ -1060,6 +1093,125 @@ void main() {
     });
   });
 
+  group('F a criação de OS que o servidor não tem nunca some do aparelho', () {
+    /// Aplicativo fechado no meio do envio: a volta marca a criação como conflito, sem OS no servidor.
+    Future<(PatioDevice, String)> interrompida() async {
+      final device = await _device(PatioServer({patioNorte.id}));
+      await device.criar(patioNorte);
+      final action = await device.acao();
+      await device.queue.update(action.copyWith(status: SyncStatus.syncing));
+      await device.reopen();
+      await SyncQueueReclaimService(
+        queue: device.queue,
+        expenseChannelOff: () => false,
+      ).reclaimTenant(patioTenant);
+      expect((await device.acao()).status, SyncStatus.conflict);
+      return (device, action.clientActionId);
+    }
+
+    test('F1 aceitar a versão do servidor não faz a OS sumir na leitura '
+        'seguinte', () async {
+      final device = await _device(PatioServer({patioNorte.id, patioLeste.id}));
+      await device.criar(null);
+      await device.enviar();
+      expect((await device.os()).syncStatus, SyncStatus.conflict);
+      await device.queue.update(
+        resolveConflictAction(await device.acao(), ConflictChoice.useServer),
+      );
+      await device.reabrirELerDoServidor();
+      expect(
+        await device.store.loadWorkOrders(),
+        hasLength(1),
+        reason: 'a OS sumiu do aparelho',
+      );
+    });
+
+    test('F2 reenviar manda a mesma ação, e nasce uma OS só', () async {
+      final (device, id) = await interrompida();
+      await device.queue.update(
+        resolveConflictAction(await device.acao(), ConflictChoice.keepMine),
+      );
+      expect((await device.acao()).clientActionId, id);
+      await device.enviar();
+      expect(device.server.orders, hasLength(1));
+      expect((await device.os()).serverId, 'os-1');
+    });
+
+    testWidgets('F5 Sincronização: tocar no que o cartão oferece não faz a OS '
+        'sumir, e só há "Enviar de novo"', (t) async {
+      final world = _World();
+      await world.comConflito(code: 'SYNC_INTERRUPTED');
+      await _abrir(t, world, const SyncScreen());
+      final gestor = find.text('Versão do gestor');
+      final oferecia = gestor.evaluate().isNotEmpty;
+      if (oferecia) {
+        await t.tap(gestor);
+        await t.pump(const Duration(milliseconds: 50));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await WorkOrderRepository(
+        session: patioSession,
+        syncQueue: world.queue,
+        actionFactory: SyncActionFactory(),
+        localStore: world.store,
+        remoteApi: const _NenhumaOsNoServidor(),
+        allowSeedOrders: false,
+      ).refresh();
+      expect(
+        await world.store.loadWorkOrders(),
+        hasLength(1),
+        reason: 'a OS sumiu do aparelho',
+      );
+      expect(oferecia, isFalse);
+
+      await t.tap(find.text('Enviar de novo'));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.pump(const Duration(milliseconds: 50));
+      final action = (await world.actions).single;
+      expect(action.status, SyncStatus.pending);
+      expect(action.clientActionId, 'acao-1');
+    });
+
+    test('F3 chamada direta: a criação sem OS no servidor não vira '
+        '"sincronizada"', () {
+      for (final extra in <Map<String, Object?>>[
+        {},
+        {'result_ref': ' '},
+        {'result_ref': 'wo-local-9'},
+      ]) {
+        final action = patioConflict(
+          code: 'idempotency_payload_mismatch',
+          extra: extra,
+        );
+        expect(
+          resolveConflictAction(action, ConflictChoice.useServer),
+          same(action),
+        );
+      }
+      expect(
+        resolveConflictAction(
+          patioConflict(extra: {'result_ref': 'os-9'}),
+          ConflictChoice.useServer,
+        ).status,
+        SyncStatus.synced,
+      );
+    });
+
+    test('F4 detalhe da OS: "Aceitar servidor" recusa e nada muda', () async {
+      final (device, _) = await interrompida();
+      final before = await device.acao();
+      await expectLater(
+        device.conflicts.resolve(
+          tenantId: patioTenant,
+          localId: (await device.os()).localId,
+          resolution: WorkOrderConflictResolution.acceptServer,
+        ),
+        throwsStateError,
+      );
+      expect(await device.acao(), before);
+    });
+  });
+
   group('Conflito', () {
     testWidgets('E1 Sincronização: a única saída é escolher o pátio; a mesma '
         'ação volta à fila e o envio começa', (t) async {
@@ -1162,6 +1314,12 @@ void main() {
         await t.tap(find.text('Escolher o pátio'));
         await t.pumpAndSettle();
         await capturar(t, 'conflito-escolher-${tema.name}');
+      });
+      testWidgets('reenviar-${tema.name}', skip: skip, (t) async {
+        final world = _World();
+        await world.comConflito(code: 'SYNC_INTERRUPTED');
+        await _abrir(t, world, const SyncScreen(), theme: temaDe(tema));
+        await capturar(t, 'conflito-reenviar-${tema.name}');
       });
     }
   });

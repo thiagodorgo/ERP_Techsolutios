@@ -287,12 +287,34 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               leftKeyName: 'none',
                               rightKeyName: 'choose-yard',
                               title: 'Falta o pátio · ${_domainLabel(c.type)}',
-                              body: _yardConflictBody(c),
+                              body: _creationConflictBody(
+                                c,
+                                yardConflictText(c),
+                              ),
                               leftLabel: '',
                               rightLabel: 'Escolher o pátio',
                               showLeft: false,
                               onLeft: () {},
                               onRight: () => _chooseYard(c),
+                            )
+                          else if (isWorkOrderCreationWithoutServerVersion(c))
+                            _ConflictCard(
+                              action: c,
+                              keyPrefix: 'conflict',
+                              leftKeyName: 'none',
+                              rightKeyName: 'resend',
+                              title:
+                                  'Envio não confirmado · ${_domainLabel(c.type)}',
+                              body: _creationConflictBody(
+                                c,
+                                _kCreationNotConfirmed,
+                              ),
+                              leftLabel: '',
+                              rightLabel: 'Enviar de novo',
+                              showLeft: false,
+                              onLeft: () {},
+                              onRight: () =>
+                                  _resolveConflict(c, ConflictChoice.keepMine),
                             )
                           else
                             _ConflictCard(
@@ -533,15 +555,16 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   }
 }
 
-/// Diz QUAL OS espera o pátio (título e cliente digitados pela pessoa) e o motivo.
-String _yardConflictBody(SyncAction action) {
+const _kCreationNotConfirmed =
+    'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+
+/// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
+String _creationConflictBody(SyncAction action, String reason) {
   final os = [
     for (final key in const ['title', 'customer_name'])
       if (action.payload[key] case final String text when text.isNotEmpty) text,
   ].join(' · ');
-  return os.isEmpty
-      ? yardConflictText(action)
-      : '$os. ${yardConflictText(action)}';
+  return os.isEmpty ? reason : '$os. $reason';
 }
 
 // ── Conflict card (resolucao manual) ─────────────────────────────────────────
@@ -983,7 +1006,12 @@ class _ActionRow extends StatelessWidget {
             ),
             if (action.lastSafeError != null && !awaiting)
               Text(
-                action.lastSafeError!,
+                // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
+                isYardChoiceConflict(action)
+                    ? yardConflictText(action)
+                    : isWorkOrderCreationWithoutServerVersion(action)
+                    ? _kCreationNotConfirmed
+                    : action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,
                   color: discarded
