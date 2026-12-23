@@ -79,7 +79,7 @@ export function AprovacaoAutoridade({
             <ShieldCheck size={18} aria-hidden color="#16A34A" />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <strong style={{ fontSize: 14, color: "#166534" }}>Autorização registrada</strong>
-              <span style={{ fontSize: 12, color: "#475569" }}>{internal ? "Autorizada" : "Autorizada pela autoridade solicitante"} em {formatDateTime(release.authorityApprovedAt)}.</span>
+              <span style={{ fontSize: 12, color: "#475569" }}>{internal ? "Autorizada em " : "Autorizada pela autoridade solicitante em "}{formatDateTime(release.authorityApprovedAt)}.</span>
             </div>
             <Badge tone="success">Autorizada</Badge>
             {release.approvedWithoutDocument ? <Badge tone="warning">Autorizada sem documento, antes da regra</Badge> : null}
