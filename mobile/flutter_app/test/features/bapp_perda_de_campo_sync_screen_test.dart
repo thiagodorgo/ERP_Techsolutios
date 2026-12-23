@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import '../capturas/captura_helper.dart'
+    show capturasDir, loadMaterialIcons, loadRoboto;
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -12,6 +14,7 @@ import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_st
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/sync_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -39,7 +42,40 @@ SyncAction _stalledCreate() => SyncAction(
   lastSafeError: 'Falha de conexão. Tente novamente.',
 );
 
-Widget _wrap(InMemorySyncActionStore store) {
+ThemeData _tema(AppThemeMode mode) => switch (mode) {
+  AppThemeMode.light => ErpMobileTheme.light(),
+  AppThemeMode.dark => ErpMobileTheme.dark(),
+  AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
+};
+
+/// Os botões e o selo não herdam a família no teste; no aparelho ela é a do
+/// sistema. Força a Roboto para a captura sair com letra (não "quadradinhos"),
+/// como o teste-modelo `b_requisitos_os_patio_app_test.dart`.
+ThemeData _comRoboto(ThemeData base) {
+  ButtonStyle comLetra(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+    textStyle: WidgetStatePropertyAll(
+      (s?.textStyle?.resolve(const {}) ?? const TextStyle()).copyWith(
+        fontFamily: 'Roboto',
+      ),
+    ),
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: comLetra(base.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: comLetra(base.outlinedButtonTheme.style),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      labelStyle: base.chipTheme.labelStyle?.copyWith(fontFamily: 'Roboto'),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: comLetra(base.textButtonTheme.style),
+    ),
+  );
+}
+
+Widget _wrap(InMemorySyncActionStore store, {ThemeData? theme}) {
   final router = GoRouter(
     initialLocation: '/sync',
     routes: [GoRoute(path: '/sync', builder: (_, _) => const SyncScreen())],
@@ -58,6 +94,8 @@ Widget _wrap(InMemorySyncActionStore store) {
       key: _capturaKey,
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
+        theme: theme ?? ErpMobileTheme.light(),
+        themeAnimationDuration: Duration.zero,
         routerConfig: router,
       ),
     ),
@@ -65,6 +103,14 @@ Widget _wrap(InMemorySyncActionStore store) {
 }
 
 void main() {
+  // A Roboto e os ícones do Material são carregados fora do zone FakeAsync do
+  // `testWidgets` (senão o `FontLoader.load()` real nunca conclui e o teste
+  // trava), como no teste-modelo `b_requisitos_os_patio_app_test.dart`.
+  setUpAll(() async {
+    await loadRoboto();
+    await loadMaterialIcons();
+  });
+
   testWidgets(
     'criação de OS encalhada oferece só "Tentar de novo" e diz que fica guardada',
     (tester) async {
@@ -88,32 +134,39 @@ void main() {
     },
   );
 
-  testWidgets('captura da tela (só quando ERP_CAPTURAS_DIR está definida)', (
-    tester,
-  ) async {
-    final capturasDir = Platform.environment['ERP_CAPTURAS_DIR'];
-    if (capturasDir == null || capturasDir.isEmpty) return;
+  testWidgets(
+    'captura da tela nos 3 temas, com Roboto (só quando ERP_CAPTURAS_DIR está definida)',
+    (tester) async {
+      final dir = capturasDir;
+      if (dir == null) return;
 
-    final store = InMemorySyncActionStore([_stalledCreate()]);
-    tester.view.physicalSize = const Size(390, 812);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.physicalSize = const Size(390, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(_wrap(store));
-    await tester.pumpAndSettle();
+      for (final mode in AppThemeMode.values) {
+        await tester.pumpWidget(
+          _wrap(
+            InMemorySyncActionStore([_stalledCreate()]),
+            theme: _comRoboto(_tema(mode)),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(_capturaKey),
-    );
-    await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 2);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      await Directory(capturasDir).create(recursive: true);
-      await File(
-        '$capturasDir/os-encalhada-tentar-de-novo.png',
-      ).writeAsBytes(bytes!.buffer.asUint8List());
-    });
-  });
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(_capturaKey),
+        );
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          image.dispose();
+          await Directory(dir).create(recursive: true);
+          await File(
+            '$dir/os-encalhada-tentar-de-novo-${mode.name}.png',
+          ).writeAsBytes(bytes!.buffer.asUint8List());
+        });
+      }
+    },
+  );
 }
