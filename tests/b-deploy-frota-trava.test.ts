@@ -192,7 +192,7 @@ test("T-18 o administrador da organização não abre a Frota — serviço Prism
 
   // Revogar uma liberação de Frota continua com a organização.
   log.length = 0;
-  await service.revokeUserPermissionGrant(randomUUID(), tenantId, actor, "saiu da função");
+  await service.revokeUserPermissionGrant(randomUUID(), tenantId, actor, "saiu da função", userId);
   assert.deepEqual(log, ["transação", "revoga", "encerra sessões", "audita"]);
 
   // Ator de outra organização recebe 404, não a mensagem da Frota.

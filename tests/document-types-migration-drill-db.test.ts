@@ -60,6 +60,7 @@ test("B-LEG-M12-03 G2: banco aplicado contém a tabela, RLS FORCE e os grants pe
          JOIN permissions p ON p.id = rp.permission_id
          JOIN roles r ON r.id = rp.role_id
         WHERE p.key IN ('document_types:read', 'document_types:manage')
+          AND r.tenant_id IS NULL
         ORDER BY p.key, r.key`,
     );
 

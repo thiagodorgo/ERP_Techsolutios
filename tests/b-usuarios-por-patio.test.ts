@@ -116,3 +116,24 @@ test("a rota só tira liberação da pessoa da URL, e não chega ao serviço com
     await new Promise<void>((resolve) => servidor.close(() => resolve()));
   }
 });
+
+test("o serviço em memória não revoga liberação sem userId: a omissão é recusa, não titularidade presumida", async () => {
+  const registro = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const { id: tenantId } = registro.createTenant({ name: "Organização" });
+  const pessoa = (nome: string, papel: "tenant_admin" | "operator") => registro.createUser({ tenantId, name: nome, email: `${nome}@example.com`, roles: [papel] });
+  const [admin, bia] = [pessoa("admin", "tenant_admin"), pessoa("bia", "operator")];
+  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: [] } as never;
+  const deBia = registro.upsertUserPermissionGrant({ tenantId, userId: bia.id, permission: "customers:read", effect: "deny", reason: "motivo" }, ator);
+  const adaptador = new MemoryCoreSaasAdapter(registro);
+
+  // Sem `userId` não dá para conferir a dona da liberação: o serviço responde como se ela não existisse.
+  await assert.rejects(
+    () => adaptador.revokeUserPermissionGrant(deBia.id, tenantId, ator),
+    (erro) => (erro as { reason?: string }).reason === "grant_not_found",
+  );
+  assert.equal(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt, null, "a liberação segue ativa sem o userId");
+
+  // Controle: com o userId de quem é dona, a revogação passa.
+  await adaptador.revokeUserPermissionGrant(deBia.id, tenantId, ator, "motivo", bia.id);
+  assert.ok(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt);
+});
