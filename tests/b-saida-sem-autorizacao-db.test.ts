@@ -296,7 +296,7 @@ if (!connectionString) {
     who.tenantId, processId, who.userId);
   const mapLegacy = (processId: string) => run(
     `INSERT INTO legacy_record_maps (tenant_id, source_system, source_table, source_key, source_key_normalized, target_model, target_id, relation_type, import_batch_id, updated_at)
-     VALUES ($1::uuid, 'patio_legacy', 'veiculos', $2::text, $2::text, 'ImpoundProcess', ($2::text)::uuid, 'created', $3::uuid, now())`, a.tenantId, processId, a.batch);
+     VALUES ($1::uuid, 'patio_legacy', 'veiculos', $2::text, $2::text, 'ImpoundProcess', ($2::text)::uuid, '1:1', $3::uuid, now())`, a.tenantId, processId, a.batch);
   const renajud = (processId: string) => one(
     `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
      VALUES ($1::uuid, $2::uuid, 'RENAJUD', 'Restrição de trânsito', 'MANUAL', now() - interval '1 day') RETURNING id`, a.tenantId, processId);

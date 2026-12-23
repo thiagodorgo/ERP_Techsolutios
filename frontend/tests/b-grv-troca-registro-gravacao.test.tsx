@@ -261,7 +261,17 @@ const CHARGE = inDialog("Lançar encargo manual", async (window) => {
   await type(field(window, /^Descrição/), MARK);
   await type(field(window, /^Valor unitário/), "150,00");
 });
-const EXIT = inDialog("Registrar saída do pátio", (window) => type(field(window, /^Motivo/), MARK));
+// "Outro destino" não se registra por esta janela (B-SAIDA-SEM-AUTORIZACAO): o que se digita e grava aqui é a ordem judicial.
+const EXIT = inDialog("Registrar saída do pátio", async (window) => {
+  if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
+  await type(field(window, /^Vara/), MARK);
+  for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
+});
+/** A ficha com o débito calculado: sem ele, a ordem judicial fica travada. */
+const custodyWithDebt = (call: Call) =>
+  call.method === "GET" && /^\/impound-processes\/[^/]+\/charges\/statement/.test(call.path)
+    ? json(200, { data: { processId: call.path.split("/")[2], lines: [], total: "150.00", paid: "0.00", paidTotal: "0.00", balance: "150.00", currency: "BRL" } })
+    : custody(call);
 const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
   await act(async () => (propsOf(byTag(window, "input")[0]!).onChange as () => void)());
   await type(field(window, /^Motivo/), MARK);
@@ -277,7 +287,7 @@ const ACTIONS: readonly Action[] = [
   { name: "corrigir dados", ...dossier, ...opened(/^Corrigir dados/, EDIT) },
   { name: "registrar pessoa", ...dossier, ...opened(/^Registrar proprietário/, PERSON) },
   { name: "lançar valor", ...dossier, ...opened(/Lançar encargo manual/, CHARGE) },
-  { name: "registrar saída", ...dossier, ...opened(/^Registrar saída/, EXIT) },
+  { name: "registrar saída", ...dossier, answer: custodyWithDebt, ...opened(/^Registrar saída/, EXIT) },
   {
     name: "anular",
     ...dossier,
