@@ -27,6 +27,8 @@ import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
+  carriedAdjustmentDescription,
+  carriedDayAdjustmentCents,
   settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
@@ -775,6 +777,10 @@ export class PrismaChargeRepository implements ChargeRepository {
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
         : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
     if (periodSeq === undefined) return { created: false };
+    // B-GRV-DESCONTO-PARCIAL — lido sob a trava e ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
+    const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const unitCents = moneyToCents(input.unitAmount);
+    const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, unitCents); // ADJUSTMENT_FOLLOWS_DAY
     const chargeRow = await this.client.processCharge.create({
       data: {
         tenant_id: input.tenantId,
@@ -800,6 +806,21 @@ export class PrismaChargeRepository implements ChargeRepository {
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
+    if (carriedCents !== 0) {
+      await this.createManualCharge({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        kind: "ADJUSTMENT",
+        description: carriedAdjustmentDescription(input.refDate),
+        quantity: "1.00",
+        unitAmount: centsToMoney(Math.abs(carriedCents)),
+        totalAmount: centsToMoney(carriedCents),
+        currency: input.currency,
+        adjustmentOfChargeId: charge.id,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      });
+    }
     return { created: true, charge };
   }
 

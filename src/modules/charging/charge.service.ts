@@ -38,6 +38,7 @@ import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
   dailyNetCents,
+  dailyQueue,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   getMemoryManualSettlementStoreForTests,
@@ -1576,12 +1577,12 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  const postedDailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
   // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
   const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
   const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
-  const dailies = postedDailies.filter((line) => countsInDailyQueue(line, lines, dueDates)); // REVERSED_NOT_COUNTED_STATE
+  // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.
+  const dailies = dailyQueue(lines, dueDates); // QUEUE_BY_DAY
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];
   let nDueNow = 0;
