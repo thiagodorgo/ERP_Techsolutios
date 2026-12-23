@@ -81,7 +81,9 @@ test("E-08 papel de campo com chave a mais só cancela, atribui, ajusta e despac
       resolveActorOperatorProfileIdStrict: async () => undefined,
       resolveActorReach: async () => ({ scope: { organizationWide: false, branchIds: new Set(), yardIds: new Set([randomUUID()]), teamIds: new Set(), authorityIds: new Set() }, recorded: true }),
     } as never);
-    const despachos = new FieldDispatchService(leitura({ findById: despacho }), os, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never, (async () => true) as never);
+    // O alvo existe e é técnico: a recusa só pode vir da OS ou do despacho.
+    const nucleo = { getUserForTenant: async (alvoId: string, tenantId: string) => ({ id: alvoId, tenantId, roles: ["field_technician"] }) };
+    const despachos = new FieldDispatchService(leitura({ findById: despacho }), os, nucleo as never, undefined, undefined, undefined, {} as never, (async () => false) as never, (async () => true) as never);
     for (const quem of [tecnico, visao]) {
       const naOs: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
         ["cancelar", () => os.cancel(quem, id, { reason: "x", financial_decision: "keep" })],
@@ -90,9 +92,9 @@ test("E-08 papel de campo com chave a mais só cancela, atribui, ajusta e despac
         ["editar", () => os.update(quem, id, { title: "x" })],
       ];
       for (const [nome, escrever] of naOs) await assert.rejects(escrever(), { statusCode: 403, reason: "not_assigned_to_actor" }, nome);
-      await assert.rejects(os.duplicate(quem, id, {}), { statusCode: 404 }, "duplicar");
-      await assert.rejects(despachos.create(quem, { workOrderId: id, operatorUserId: id }), { statusCode: 404 }, "criar despacho");
-      await assert.rejects(despachos.reassign(quem, id, { operatorUserId: id }), { statusCode: 404 }, "reatribuir");
+      await assert.rejects(os.duplicate(quem, id, {}), { statusCode: 404, code: "WORK_ORDER_NOT_FOUND" }, "duplicar");
+      await assert.rejects(despachos.create(quem, { workOrderId: id, operatorUserId: id }), { statusCode: 404, code: "WORK_ORDER_NOT_FOUND" }, "criar despacho");
+      await assert.rejects(despachos.reassign(quem, id, { operatorUserId: id }), { statusCode: 404, code: "FIELD_DISPATCH_NOT_FOUND" }, "reatribuir");
       await assert.rejects(despachos.changeStatus(quem, id, { status: "accepted" }), { statusCode: 403 }, "situação do despacho");
     }
     assert.deepEqual(escritas, []);
