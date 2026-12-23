@@ -837,6 +837,7 @@ export class ChargeService {
     try {
       return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
+          today: deriveBusinessDate(now),
           actor,
           tenantId: actor.tenantId,
           actorUserId: actor.userId,
@@ -846,7 +847,6 @@ export class ChargeService {
           account,
           accountId: money?.accountId,
           competencia,
-          today: deriveBusinessDate(now),
         }),
       ));
     } catch (error) {
@@ -1630,6 +1630,8 @@ const IMPOUND_SETTLEMENT_SOURCE_TYPE = "impound_process";
 const UNIDENTIFIED_PAYER = "Responsável não identificado";
 
 type ManualSettlementUnitInput = {
+  /** Dia do Financeiro (São Paulo) em que o pedido chegou, AAAA-MM-DD. */
+  readonly today: string;
   // B-LEG-M03-03r — o ator do ato: o recorte de pátio é decidido sob a trava do processo, nesta unidade.
   readonly actor: ChargeActorContext;
   readonly tenantId: string;
@@ -1644,8 +1646,6 @@ type ManualSettlementUnitInput = {
   // B-GRV-PATIO-INTEGRACOES — a conta pedida no corpo (`account_id`); `undefined` na reconciliação.
   readonly accountId: string | undefined;
   readonly competencia: string;
-  /** Dia do Financeiro (São Paulo) em que o pedido chegou, AAAA-MM-DD. */
-  readonly today: string;
 };
 
 // `coversAll`: o ato cobre tudo o que está em aberto. Só então ele carimba e estorna as sobre-acumuladas.
