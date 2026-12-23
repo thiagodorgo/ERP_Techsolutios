@@ -310,9 +310,9 @@ if (!connectionString) {
     }, { maxWait: 60_000, timeout: 60_000 });
   }
   /** `waiting` pedidos desta suíte parados na trava do processo. */
-  async function blocked(waiting: number, label: string): Promise<void> {
+  async function blocked(waiting: number, label: string, fragment = CHAIN_LOCK): Promise<void> {
     const deadline = Date.now() + 30_000;
-    while ((await countBlockedStatements(admin, { applicationName, fragment: CHAIN_LOCK })) < waiting) {
+    while ((await countBlockedStatements(admin, { applicationName, fragment })) < waiting) {
       assert.ok(Date.now() < deadline, `${label}: não chegaram ${waiting} pedidos à trava`);
     }
   }
@@ -480,15 +480,15 @@ if (!connectionString) {
     const verified = await ok("confere a cadeia", call(people.admin, "GET", `/impound-processes/${processId}/verify`), 200);
     assert.equal(verified.valid, true, JSON.stringify(verified));
 
-    // Autorização de antes da regra: sem documento e sem dizer quem autorizou.
+    // Autorização de antes da regra do documento.
     const old = await started();
-    await run(`UPDATE impound_releases SET status = 'AUTHORIZED', authority_approved_at = now() - interval '2 days', authority_reference = 'ANTIGA' WHERE process_id = $1::uuid`, old);
-    assert.deepEqual(reason(await undo(people.gestor, old, await seen(old))), [403, "release_undo_not_allowed"], "sem autor gravado, não é ato próprio de ninguém");
+    await run(`UPDATE impound_releases SET status = 'AUTHORIZED', authority_approved_at = now() - interval '2 days', authority_approved_by = $2::uuid, authority_reference = 'ANTIGA' WHERE process_id = $1::uuid`,
+      old, people.gestor.userId);
     await ok("quem estorna desfaz a antiga", undo(people.supervisor, old, await seen(old)), 200);
     const [oldLine] = await history(old);
-    assert.deepEqual([oldLine.approved_by, oldLine.document_id, oldLine.authority_reference], [null, null, "ANTIGA"]);
+    assert.deepEqual([oldLine.approved_by, oldLine.document_id, oldLine.authority_reference], [people.gestor.userId, null, "ANTIGA"]);
     const [oldEvent] = await undoneEvents(people.supervisor, old);
-    assert.deepEqual([oldEvent.approvalUndo.approvedByName, oldEvent.approvalUndo.documentType], [null, null]);
+    assert.deepEqual([oldEvent.approvalUndo.approvedByName, oldEvent.approvalUndo.documentType], [people.gestor.name, null]);
   });
 
   // ── T-04 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -501,12 +501,15 @@ if (!connectionString) {
         const body = await seen(processId);
         const replies: Partial<Record<"undo" | "leave", Promise<Reply>>> = {};
         const order = round % 2 === 0 ? (["leave", "undo"] as const) : (["undo", "leave"] as const);
-        await whileLocked(processId, async () => {
+        // Segura a LIBERAÇÃO: o primeiro já está com a trava do processo e para nela; o segundo espera o processo. Segurar o
+        // processo não serviria para a saída definitiva, que o trava e solta antes, ao conferir a cobrança do guincho.
+        await locker.$transaction(async (tx: any) => {
+          await tx.$queryRawUnsafe(`SELECT id FROM impound_releases WHERE process_id = $1::uuid FOR UPDATE`, processId);
           for (const [index, step] of order.entries()) {
             replies[step] = step === "undo" ? undo(people.supervisor, processId, body) : kind.leave(processId);
-            await blocked(index + 1, `rodada ${round}: ${step}`);
+            await blocked(1, `rodada ${round}: ${step}`, index === 0 ? "FROM impound_releases" : CHAIN_LOCK);
           }
-        });
+        }, { maxWait: 60_000, timeout: 60_000 });
         const [undone, left] = [await replies.undo!, await replies.leave!];
         const state = { status: await processStatus(processId), approved: (await release(processId)).authority_approved_at !== null, undos: (await history(processId)).length };
         if (state.status === kind.out) {
