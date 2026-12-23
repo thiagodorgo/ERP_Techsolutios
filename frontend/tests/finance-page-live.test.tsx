@@ -1807,6 +1807,43 @@ test("F10: desfazer (com o privilégio) manda reconciled=false e o carimbo lido,
   }
 });
 
+test("conta desativada: estornar e excluir pedem o motivo, enviam-no uma vez e mostram a frase", async () => {
+  const frase = /Esta conta está desativada\. Para desfazer, escreva o motivo: ele fica registrado no extrato\./;
+  for (const [botao, confirmar, method, path] of [
+    ["Estornar", "Confirmar estorno", "POST", "/financial-entries/e-aberto/reverse"],
+    ["Excluir", "Confirmar exclusão", "DELETE", "/financial-entries/e-aberto"],
+  ] as const) {
+    const { container, unmount } = await mount({
+      permissions: [...ADMIN, "financial_entries:reverse"],
+      role: "Administrador",
+      url: "/finance?aba=conc",
+      override: (call) => {
+        if (call.method !== method || call.url !== path) return undefined;
+        return (call.body as { reason?: string } | undefined)?.reason ? json(200, { data: { ...ENTRIES[0], id: "e-desfeito" } }) : apiError(422, "undo_reason_required");
+      },
+    });
+    try {
+      const detalhe = () => detailRows(container)[0]!;
+      const pedidos = () => calls.filter((c) => c.method === method && c.url === path);
+      await press(rowFor(container, "Recebimento NF 0900"));
+      assert.equal(buttonByText(detalhe(), confirmar), undefined, "sem recusa, a tela não pede motivo");
+      await press(buttonByText(detalhe(), botao));
+      assert.match(text(detalhe()), frase);
+      assert.ok(buttonByText(detalhe(), confirmar)!.hasAttribute("disabled"), "sem motivo não confirma");
+      const campo = elements(detalhe(), (el) => el.localName === "textarea")[0];
+      await type(campo, "   ");
+      assert.ok(buttonByText(detalhe(), confirmar)!.hasAttribute("disabled"), "só espaços não vale como motivo");
+      await type(campo, " baixa lançada na conta errada ");
+      await press(buttonByText(detalhe(), confirmar));
+      assert.equal(pedidos().length, 2);
+      assert.deepEqual(pedidos()[1]!.body, { reason: "baixa lançada na conta errada" });
+      assert.doesNotMatch(text(container), frase);
+    } finally {
+      await unmount();
+    }
+  }
+});
+
 test("desfazer recusado pelo servidor (403 unreconcile_forbidden, tela defasada) vira mensagem honesta no detalhe", async () => {
   const { container, unmount } = await mount({
     permissions: ADMIN,

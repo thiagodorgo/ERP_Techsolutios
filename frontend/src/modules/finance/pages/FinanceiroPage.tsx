@@ -24,7 +24,7 @@ import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles } from "../titles/useFinancialTitles";
 import { entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
-import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroViewModel } from "./views/FinanceiroViewA";
+import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
 
@@ -44,6 +44,12 @@ const SITUATION_QUERIES: Readonly<Record<string, EntriesAggregateQuery>> = {
 // entra no menu de aparência (`appearance.registry.ts` só lista tela com as 3 prontas). O painel de resumo que vivia
 // aqui foi absorvido pela A (indicadores e fluxo de 6 meses). Estados §7: carregando, vazio, erro, acesso não permitido
 // (rota guardada por `financial_entries:read`; abas guardadas pela leitura de títulos/contas) e dados desatualizados.
+
+/** Falha ao estornar ou excluir: na conta desativada o servidor pede o motivo, e o detalhe abre o campo dele. */
+function undoFailure(entryId: string, action: "reverse" | "delete", error: unknown): FinanceiroEntryMessage {
+  const text = financeErrorMessage(error);
+  return financeErrorReason(error) === "undo_reason_required" ? { entryId, text, undoReasonFor: action } : { entryId, text };
+}
 
 export function FinanceiroPage() {
   const location = useLocation();
@@ -162,7 +168,7 @@ export function FinanceiroPage() {
   const [newAccountOpen, setNewAccountOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
-  const [entryMessage, setEntryMessage] = useState<{ entryId: string; text: string } | null>(null);
+  const [entryMessage, setEntryMessage] = useState<FinanceiroEntryMessage | null>(null);
   const [editTitle, setEditTitle] = useState<FinancialTitle | null>(null);
 
   const refreshSummary = summary.refresh;
@@ -218,28 +224,28 @@ export function FinanceiroPage() {
     }
   }
 
-  async function reverseOne(entry: FinancialEntry) {
+  async function reverseOne(entry: FinancialEntry, reason?: string) {
     setEntryBusyId(entry.id);
     setEntryMessage(null);
     try {
       // O estorno GERA o contra-lançamento em vez de editar o original: recarrega o extrato + agregados.
-      await actions.reverseEntry(entry.id);
+      await actions.reverseEntry(entry.id, reason);
       void Promise.all([refreshEntries(true), refreshAggregates(true)]);
     } catch (error) {
-      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+      setEntryMessage(undoFailure(entry.id, "reverse", error));
     } finally {
       setEntryBusyId(null);
     }
   }
 
-  async function deleteOneEntry(entry: FinancialEntry) {
+  async function deleteOneEntry(entry: FinancialEntry, reason?: string) {
     setEntryBusyId(entry.id);
     setEntryMessage(null);
     try {
-      await actions.deleteEntry(entry.id);
+      await actions.deleteEntry(entry.id, reason);
       void Promise.all([refreshEntries(true), refreshAggregates(true)]);
     } catch (error) {
-      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+      setEntryMessage(undoFailure(entry.id, "delete", error));
     } finally {
       setEntryBusyId(null);
     }
@@ -361,8 +367,8 @@ export function FinanceiroPage() {
     onCloseReconcile: () => setReconcileOp(null),
     reconcilePanel: reconcileEntry && reconcileInline ? { entryId: reconcileEntry.id, node: reconcileForm } : null,
     onUnreconcile: (entry) => void unreconcile(entry),
-    onReverse: (entry) => void reverseOne(entry),
-    onDeleteEntry: (entry) => void deleteOneEntry(entry),
+    onReverse: (entry, reason) => void reverseOne(entry, reason),
+    onDeleteEntry: (entry, reason) => void deleteOneEntry(entry, reason),
     onUpdateTitle: (title) => setEditTitle(title),
     onDeleteTitle: (title) => void deleteOneTitle(title),
     editTitlePanel: editTitle ? { titleId: editTitle.id, node: editTitleForm } : null,

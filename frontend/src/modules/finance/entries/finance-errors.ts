@@ -2,7 +2,7 @@ import { ApiError } from "../../../services/api/client";
 
 // B-SAN3-12b — a lista FECHADA de respostas do servidor que a tela do Financeiro traduz (§4.1 do plano; ratificação do
 // orquestrador de 2026-10-26 14:35Z: são 32, mais a da quitação do pátio e a do conflito de gravação = 34, mais a do
-// reenvio do avulso (B-GRV-AVULSO-REENVIO) = 35, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
+// reenvio do avulso (B-GRV-AVULSO-REENVIO) e a do motivo para desfazer = 36, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
 // API_CONTRACTS.md). Vive UMA vez no código; o teste F4 itera sobre ela e a compara com o contrato. `not_found` e
 // `forbidden` são o 404 e o 403 sem razão própria (cross-tenant é 404, nunca 403). Razão fora da lista → frase genérica
 // honesta; falha de rede → frase de conexão. Nenhuma mensagem leva termo técnico (§B3).
@@ -49,6 +49,8 @@ export const FINANCE_UI_ERROR_REASONS = [
   "ledger_conflict_retry",
   // chave de envio do avulso reutilizada com dados diferentes (1, B-GRV-AVULSO-REENVIO)
   "client_action_conflict",
+  // desfazer em conta desativada sem o motivo escrito (1)
+  "undo_reason_required",
 ] as const;
 
 export type FinanceUiErrorReason = (typeof FINANCE_UI_ERROR_REASONS)[number];
@@ -91,6 +93,7 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
     "Este recebimento é a quitação de um veículo no pátio e não se desfaz pelo Financeiro. Nada foi alterado. Se a quitação estiver errada, não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo.",
   ledger_conflict_retry: "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
   client_action_conflict: "Este envio já foi registrado com outros dados. Confira o extrato antes de tentar de novo.",
+  undo_reason_required: "Esta conta está desativada. Para desfazer, escreva o motivo: ele fica registrado no extrato.",
 };
 
 const GENERIC = "Não foi possível concluir a operação. Recarregue a tela e tente de novo.";

@@ -1234,7 +1234,7 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
 - **Campos aditivos.** `GET /financial-entries` (lista) ganha `description`, `reconciliationRef`, `reconciledAt`,
   `reconciledBy`, `updatedAt`; `GET /financial-titles` (lista) ganha `workOrderId`; `GET /financial-summary` ganha
   `cheques.linkedPendingCount` e `cheques.linkedPendingAmount` (pendentes COM título).
-- **Lista fechada do que a tela traduz (35, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
+- **Lista fechada do que a tela traduz (36, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
   cross-tenant inclusive); `400 invalid_amount`, `invalid_payment_method`, `invalid_account_reference`, `invalid_reconciled`,
   `invalid_divergence_type`; `422 title_cancelled`, `title_already_paid`, `overpayment`, `period_closed`, `account_inactive`,
   `currency_mismatch`, `amount_overflow`, `cheque_required`; `409 duplicate_payment`, `duplicate_account`; `403`. Do fluxo de
@@ -1244,6 +1244,7 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   reconciliation_stale`, `cheque_write_conflict`; `403 unreconcile_forbidden`, `unlink_requires_privilege`. Da quitação
   do pátio (1) — `422 yard_settlement_entry_immutable`. Do conflito de gravação (1) — `409 ledger_conflict_retry`. Do reenvio do avulso (1,
   B-GRV-AVULSO-REENVIO) — `409 client_action_conflict`.
+  De desfazer em conta desativada (1) — `422 undo_reason_required`.
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
 - **Conflito de gravação no caixa (B-GRV-FIN-DEADLOCK-BAIXA-ESTORNO).** Toda porta que grava ou exclui lançamento — `POST
@@ -1251,8 +1252,16 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `POST /cheques/:id/clear`, `POST /cheques/:id/bounce` e `POST /impound-processes/:processId/charges/settle` — repete sozinha,
   até 3 tentativas, a transação que o banco desfez por conflito. Esgotadas: `409 FINANCIAL_ENTRY_CONFLICT`
   `ledger_conflict_retry`, mensagem "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
-  nada gravado; repetir a mesma ação é seguro. Compensar ou devolver cheque em conta inativada durante a ação → `422
+  nada gravado; repetir a mesma ação é seguro. Compensar cheque em conta inativada durante a ação → `422
   account_inactive`; com o cheque desvinculado durante a ação → `409 transition_conflict`; nos dois, nada gravado.
+- **Desfazer em conta desativada (`financial_undo_inactive_account@2026-12-23.b-grv-fin-deadlock-f2`).** `POST
+  /financial-entries/:id/reverse` e `DELETE /financial-entries/:id` aceitam no corpo, de forma aditiva, `reason` (até 500
+  caracteres; só espaços conta como ausente; acima, `400 invalid_reason`). Em conta ATIVA ele é opcional. Em conta DESATIVADA
+  o estorno, a exclusão e a devolução de cheque compensado (`POST /cheques/:id/bounce`, que já aceita `reason`) só acontecem
+  com ele: sem motivo → `422 undo_reason_required`, nada gravado; é a última checagem, depois de `409 already_reversed` e (no estorno e na exclusão) de
+  `422 period_closed`. O motivo fica na descrição do contra-lançamento ou do lançamento excluído, no `bounce_reason` do cheque
+  e, no estorno e na exclusão, na auditoria (`justification`). Dinheiro novo na conta desativada (avulso, baixa, compensação,
+  quitação) segue `422 account_inactive`.
 
 - `POST`/`PATCH` `/financial-titles` com `costCenterId`/`financialCategoryId` referenciando centro de custo
   ou classificação financeira inexistente, de outra organização ou inativa → `400 FINANCIAL_TITLE_INVALID`
@@ -1537,10 +1546,10 @@ tenant estranho recebe `404` antes de qualquer regra financeira):
 
 - `DELETE`: `404 entry_not_found` → `422 entry_reconciled` → `422 reversal_pair_immutable` →
   `422 cheque_entry_immutable` → `422 yard_settlement_entry_immutable` → `422 settlement_entry_immutable` →
-  `422 period_closed`.
+  `422 period_closed` → `422 undo_reason_required` (só na conta desativada, sem `reason`).
 - `reverse`: `404 entry_not_found` → `422 entry_reconciled` → `422 reversal_pair_immutable` →
   `422 cheque_entry_immutable` → `422 yard_settlement_entry_immutable` → `409 already_reversed` →
-  `422 period_closed`.
+  `422 period_closed` → `422 undo_reason_required` (só na conta desativada, sem `reason`).
 
 `reverse` de uma liquidação é **permitido** — é o fluxo do agregado título, e devolve o pagamento na
 mesma unidade da contrapartida. A exceção é a liquidação feita pela quitação do pátio (linha própria acima). Nenhum destes erros inclui `tenant_id`, PII nem detalhe SQL.

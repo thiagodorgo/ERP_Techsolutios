@@ -112,8 +112,8 @@ export type FinanceActions = {
   readonly createAccount: (payload: CreateFinancialAccountPayload) => Promise<FinancialAccount>;
   readonly createEntry: (payload: CreateFinancialEntryPayload) => Promise<CreateFinancialEntryResult>;
   // B-J4-FINANCEIRO-DIA — estorno/exclusão de lançamento e edição/exclusão de título.
-  readonly reverseEntry: (entryId: string) => Promise<FinancialEntry>;
-  readonly deleteEntry: (entryId: string) => Promise<void>;
+  readonly reverseEntry: (entryId: string, reason?: string) => Promise<FinancialEntry>;
+  readonly deleteEntry: (entryId: string, reason?: string) => Promise<void>;
   readonly updateTitle: (titleId: string, patch: PatchFinancialTitlePayload) => Promise<FinancialTitle>;
   readonly deleteTitle: (titleId: string) => Promise<void>;
 };
@@ -130,8 +130,8 @@ export function useFinanceActions(context: FinanceApiContext): FinanceActions {
       rereadEntry: (entryId) => getFinancialEntry(context, entryId),
       createAccount: (payload) => createFinancialAccount(context, payload),
       createEntry: (payload) => createFinancialEntry(context, payload),
-      reverseEntry: (entryId) => reverseFinancialEntry(context, entryId),
-      deleteEntry: (entryId) => deleteFinancialEntry(context, entryId),
+      reverseEntry: (entryId, reason) => reverseFinancialEntry(context, entryId, reason),
+      deleteEntry: (entryId, reason) => deleteFinancialEntry(context, entryId, reason),
       updateTitle: (titleId, patch) => updateFinancialTitle(context, titleId, patch),
       deleteTitle: (titleId) => deleteFinancialTitle(context, titleId),
     }),
