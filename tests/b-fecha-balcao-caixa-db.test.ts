@@ -876,9 +876,11 @@ after(async () => {
   const h = cached;
   await closeServer(h.server);
   try {
+    // `roles` fica para `cleanupIdentityFixture`, com as chaves estrangeiras ligadas: em modo réplica a cascata não corre, e
+    // as concessões dos papéis sobrariam órfãs em `role_permissions` para os drills de migração contarem.
     const tables = await h.admin.$queryRawUnsafe<Array<{ table_name: string }>>(
       `SELECT DISTINCT table_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND column_name = 'tenant_id' AND data_type = 'uuid'`,
+        WHERE table_schema = 'public' AND column_name = 'tenant_id' AND data_type = 'uuid' AND table_name <> 'roles'`,
     );
     for (const tenantId of h.tenantIds) {
       await h.admin.$transaction(async (tx) => {
