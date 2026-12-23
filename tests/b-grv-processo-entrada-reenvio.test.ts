@@ -275,6 +275,19 @@ test("T-06 em memória: o repetido com cobrança é zerado por ajuste novo, e o 
   assert.match(await refusal(undo(actor, plain.repeated, undefined)), /^409 void_effect_exists/, "sem o campo, cobrança recusa como hoje");
 });
 
+test("T-15 em memória: o repetido já chegou e o que fica ainda não: recusa, sem zerar nada", async () => {
+  const ctx = await scenario();
+  const repository = getMemoryImpoundRepositoryForTests();
+  const actor = voider(ctx, "legacy_unit_manager");
+  const { original, repeated } = await twice(ctx);
+  const arrive = async (id: string) => repository.seedProcessForTests({ ...(await repository.findProcessById(ctx.tenantId, id))!, enteredAt: new Date(Date.now() - 1000) });
+  await arrive(repeated);
+  assert.equal(await refusal(undo(actor, repeated, original)), "409 survivor_not_arrived IMPOUND_CONFLICT");
+  assert.deepEqual([(await repository.findProcessById(ctx.tenantId, repeated))!.status, await due(ctx, repeated)], ["RECEPTION", 180]);
+  await arrive(original);
+  assert.equal(await refusal(undo(actor, repeated, original)), "passou", "com a chegada registrada no que fica, anula");
+});
+
 test("T-13 em memória: zerar dívida exige as duas chaves; sem cobrança, basta a de anular", async () => {
   const ctx = await scenario();
   for (const [roles, withCharge] of [

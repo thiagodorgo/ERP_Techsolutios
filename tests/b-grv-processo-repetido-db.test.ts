@@ -42,17 +42,21 @@ if (!connectionString) {
   let opener: Actor;
   let manager: Actor;
   const tenants: string[] = [];
+  const createdRoles: string[] = [];
 
   after(async () => {
     if (server) await closeServer(server);
     for (const tenantId of tenants) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-        await sweepTenant(tx as never, tenantId, []);
+        await sweepTenant(tx as never, tenantId, createdRoles);
       }, { timeout: 60_000 });
     }
+    // Em modo réplica nada apaga em cascata: concessão de papel removido ficaria órfã e derrubaria outra suíte.
+    const orphans = admin ? await admin.rolePermission.count({ where: { role_id: { in: createdRoles } } }) : 0;
     await role?.drop();
     await admin?.$disconnect();
+    assert.equal(orphans, 0, "a limpeza não deixa concessão dos papéis criados aqui");
   });
 
   async function call(actor: Actor, method: string, path: string, body?: Json): Promise<Reply> {
@@ -110,6 +114,7 @@ if (!connectionString) {
       let roleId = (await admin.role.findFirst({ where: { tenant_id: key.startsWith("legacy_") ? null : tenant_id, key } }))?.id;
       if (!roleId) {
         roleId = (await admin.role.create({ data: { tenant_id, key, name: key, scope: "tenant" } })).id;
+        createdRoles.push(roleId);
         await grantCatalog(roleId, key, (permission) => !permission.startsWith("screen:"));
       }
       await admin.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: roleId } });
@@ -459,6 +464,12 @@ if (!connectionString) {
     };
     await changed("liberado", "original", { status: "RELEASED" });
     await changed("anulado", "original", { status: "CANCELLED", voided_at: new Date() });
+    // O que fica sem chegada não gera diária: anular o que chegou apagaria a estada sem aviso.
+    const unarrived = await pair();
+    await setProcess(unarrived.original, { status: "IN_REMOVAL", entered_at: null });
+    const before = [await picture(unarrived.repeated), await picture(unarrived.original)];
+    assert.deepEqual(reason(await voidIt(manager, unarrived.repeated, unarrived.original)), [409, "survivor_not_arrived"]);
+    assert.deepEqual([await picture(unarrived.repeated), await picture(unarrived.original)], before, "sem chegada no que fica: nada gravado");
     await changed("placa diferente", "original", { vehicle_plate: plate() });
     const inverted = await pair();
     await refused("mais novo", { original: inverted.repeated, repeated: inverted.original });

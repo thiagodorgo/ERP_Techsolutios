@@ -747,6 +747,8 @@ export function impoundActionErrorMessage(reason: string | null, status: number,
       return "Este processo tem cobrança. Para anulá-lo, é preciso também a permissão de lançar ajuste de cobrança.";
     case "duplicate_not_same_fact":
       return "Os dois processos não são a mesma entrada. Confira o pátio, a placa, o chassi e o horário das aberturas; se for o caso, ajuste as cobranças à mão.";
+    case "survivor_not_arrived":
+      return "O processo que fica ainda não tem a chegada registrada. Registre a chegada nele e tente de novo.";
     case "void_retry":
       return "A vaga mudou enquanto o processo era anulado. Nada foi gravado; tente de novo.";
     case "hold_already_active":

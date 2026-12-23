@@ -527,6 +527,7 @@ test("B-GRV-PROCESSO-ENTRADA-REENVIO F2: anular como repetido de outro processo"
     for (const [reason, status, message] of [
       ["void_charge_permission_required", 403, /permissão de lançar ajuste de cobrança/],
       ["duplicate_not_same_fact", 409, /não são a mesma entrada/],
+      ["survivor_not_arrived", 409, /^O processo que fica ainda não tem a chegada registrada\. Registre a chegada nele e tente de novo\.$/],
       ["void_retry", 409, /Nada foi gravado; tente de novo/],
     ] as const) assert.match(impoundActionErrorMessage(reason, status), message);
   });

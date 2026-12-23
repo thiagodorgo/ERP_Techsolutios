@@ -235,6 +235,11 @@ export function duplicateNotSameFactError(): ImpoundError {
   return new ImpoundError(409, "IMPOUND_CONFLICT", "duplicate_not_same_fact", "Os dois processos não são a mesma entrada: confira pátio, placa, chassi e o horário das aberturas.");
 }
 
+/** O que chegou não pode sumir a favor do que não chegou: sem entrada, o que fica não gera diária e a estada se perderia. */
+export function survivorNotArrivedError(): ImpoundError {
+  return new ImpoundError(409, "IMPOUND_CONFLICT", "survivor_not_arrived", "O processo que fica ainda não tem a chegada registrada. Registre a chegada nele e tente de novo.");
+}
+
 export function voidRetryError(): ImpoundError {
   return new ImpoundError(409, "IMPOUND_CONFLICT", "void_retry", "A vaga mudou enquanto o processo era anulado. Nada foi gravado; tente de novo.");
 }
@@ -1209,6 +1214,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const original = await this.findProcessById(input.tenantId, input.duplicateOfProcessId!);
     if (!original) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     if (!OPEN_PROCESS_STATUSES.has(original.status) || !isSameOpening(process, original)) throw duplicateNotSameFactError();
+    if (process.enteredAt && !original.enteredAt) throw survivorNotArrivedError();
     const events = [...(await this.listEvents(input.tenantId, process.id)), ...(await this.listEvents(input.tenantId, original.id))];
     if (identityIsNotFromOpening(events)) throw duplicateNotSameFactError();
     assertRepeatedStage(process.status);

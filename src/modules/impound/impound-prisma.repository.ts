@@ -29,6 +29,7 @@ import {
   duplicateVoidEffectError,
   identityIsNotFromOpening,
   isSameOpening,
+  survivorNotArrivedError,
   toDuplicateReversalCharge,
   voidEventDraft,
   voidRetryError,
@@ -2056,6 +2057,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!duplicate || !original) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     if (!OPEN_PROCESS_STATUSES.has(original.status)) throw duplicateNotSameFactError();
     if (!isSameOpening(duplicate, original)) throw duplicateNotSameFactError();
+    if (duplicate.enteredAt && !original.enteredAt) throw survivorNotArrivedError();
     if (await this.identityCorrectedAfterOpening(input)) throw duplicateNotSameFactError();
     assertRepeatedStage(locked.status as ImpoundStatus);
     const facts = await this.getDuplicateVoidFacts(input);
