@@ -94,7 +94,7 @@ export async function fetchMyCommissionCalculations(
 }
 
 // Ω4C PR-10 (D-Ω4C-REM-SETTLE-RAIL) — liquidação em lote (perm `commissions:settle`). Envia só os ids
-// selecionados + data/descrição opcionais; o backend trava o valor a calc.amount e credita no extrato.
+// selecionados, o profissional e o período conferidos + data/descrição opcionais; o backend trava o valor a calc.amount e credita no extrato.
 // Trata os desfechos de requisição inteira honestamente: 404 (linha inexistente/desatualizada) e 422 (payee
 // não-profissional) abortam a tx no backend → mensagem PT-BR segura, sem vazar corpo cru.
 export async function settleCommissions(
@@ -114,6 +114,9 @@ export async function settleCommissions(
       method: "POST",
       body: {
         calculationIds: input.calculationIds,
+        payeeId: input.payeeId,
+        ...(input.from ? { from: input.from } : {}),
+        ...(input.to ? { to: input.to } : {}),
         ...(input.settlementDate ? { settlementDate: input.settlementDate } : {}),
         ...(input.description ? { description: input.description } : {}),
       },
@@ -128,6 +131,10 @@ function interpretSettleError(error: unknown): SettleCommissionsResult {
   const status = error instanceof ApiError ? error.status : undefined;
   if (status === 404) {
     return { kind: "not_found", message: "Uma ou mais remunerações não foram encontradas. Atualize a lista e tente novamente." };
+  }
+  // Só este motivo: os outros 409 da liquidação não dizem nada sobre a lista conferida.
+  if (status === 409 && error instanceof ApiError && error.reason === "settlement_selection_changed") {
+    return { kind: "selection_changed", message: "A lista mudou desde a conferência. Nada foi pago. Confira de novo." };
   }
   if (status === 422) {
     return { kind: "not_a_professional", message: "Um dos selecionados não é um profissional de campo e não pode ser liquidado no extrato." };

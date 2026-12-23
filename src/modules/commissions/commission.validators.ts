@@ -133,6 +133,13 @@ export function parseDateRange(fromValue: unknown, toValue: unknown): { from?: D
   return { from, to };
 }
 
+// A mesma régua da lista (`created_at` entre `from` e `to`, as duas bordas dentro): o que a conferência mostrou é o que se paga.
+export function isOutsideRange(value: Date, range: { readonly from?: Date; readonly to?: Date }): boolean {
+  const timestamp = value.getTime();
+
+  return Boolean((range.from && timestamp < range.from.getTime()) || (range.to && timestamp > range.to.getTime()));
+}
+
 export function parseLimit(value: unknown): number {
   if (value === undefined || value === null || value === "") return 20;
   const parsed = Number.parseInt(String(value), 10);
