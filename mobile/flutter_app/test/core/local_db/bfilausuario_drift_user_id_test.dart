@@ -77,8 +77,8 @@ void main() {
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
 
-      // B-SAN3-26 (só fixture): o schema atual do app é 20 (B-FROTA-RDV).
-      expect(await _userVersion(db), 20);
+      // B-SAN3-26 (só fixture): o schema atual do app é 21 (B-REQUISITOS-OS-PATIO-APP).
+      expect(await _userVersion(db), 21);
       expect(await _columns(db, 'sync_actions'), contains('user_id'));
 
       final rows = await db
@@ -105,8 +105,8 @@ void main() {
       addTearDown(db.close);
 
       expect(await _columns(db, 'sync_actions'), contains('user_id'));
-      // B-SAN3-26 (só fixture): o schema atual do app é 20 (B-FROTA-RDV).
-      expect(await _userVersion(db), 20);
+      // B-SAN3-26 (só fixture): o schema atual do app é 21 (B-REQUISITOS-OS-PATIO-APP).
+      expect(await _userVersion(db), 21);
 
       final store = DriftSyncActionStore(db);
       final createdAt = DateTime.utc(2026, 11, 8, 10, 0);
