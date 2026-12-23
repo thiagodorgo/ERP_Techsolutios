@@ -1126,6 +1126,12 @@
   "GET /api/v1/yard-areas/:areaId/spots": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/yard-cash-sessions": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-cash-sessions/:cashSessionId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/yard-spots/:spotId": {
     "classe": "SEM-DADO-DE-OS"
   },
