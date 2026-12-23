@@ -419,9 +419,11 @@ if (!databaseUrl) {
     const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
       .map((linha) => { const c = linha.split(";"); return { itemId: c[0]!, description: c[3]!, usage: c[5]! }; });
-    const autoridade = (au_id: number, refs: Record<string, number>) => ({ au_id, au_empresa: 0, au_descricao: `Agente ${au_id}`, au_orgao: 0, au_delegacia: 0, au_uop: 0, au_setor: 0, au_apagado: "N", ...refs });
+    // Toda coluna do sistema antigo tem de vir na linha; as que o caso não usa vêm vazias.
+    const vazia = (tabela: string) => Object.fromEntries(inventory.filter(({ itemId }) => itemId.startsWith(`${tabela}.`)).map(({ itemId }) => [itemId.slice(tabela.length + 1), null]));
+    const autoridade = (au_id: number, refs: Record<string, number>) => ({ ...vazia("autoridades"), au_id, au_empresa: 0, au_descricao: `Agente ${au_id}`, au_orgao: 0, au_delegacia: 0, au_uop: 0, au_setor: 0, au_apagado: "N", ...refs });
     const chamado = (at_id: number, at_autoridade: number, aberto: boolean) => ({
-      at_id, at_empresa: 0, at_data: "2026-01-15", at_hora: "10:30", at_autoridade,
+      ...vazia("atendimento"), at_id, at_empresa: 0, at_data: "2026-01-15", at_hora: "10:30", at_autoridade,
       at_aberto: aberto ? "S" : "N", at_em_atendimento: aberto ? "S" : "N", at_chegou: aberto ? "N" : "F",
     });
     const carga = () => repositorio.projectM09Foundation!(m.org, {
