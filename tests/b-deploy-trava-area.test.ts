@@ -75,6 +75,16 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
     assert.deepEqual(falhas, []);
   });
 
+  await t.test("rota liberada a quem é restrito só com decisão escrita: trancada que se abre reprova, uma a uma", () => {
+    // Todas as linhas ABERTA, DA_ORGANIZACAO e FORA_DA_TRAVA, congeladas. Abrir uma rota trancada, ou criar uma já
+    // liberada, exige mudar também este arquivo, e o diff dele é o que se revisa. SEPARA fica fora: ela traz o próprio teste.
+    const congeladas = JSON.parse(readFileSync("tests/fixtures/yard-areas-liberadas.json", "utf8")) as Record<string, string[]>;
+    const vivas: Record<string, string[]> = { ABERTA: [], DA_ORGANIZACAO: [], FORA_DA_TRAVA: [] };
+    for (const linha of areas.YARD_AREAS) vivas[linha.class]?.push(chaveDaLinha(linha));
+    for (const [classe, chaves] of Object.entries(vivas)) assert.deepEqual([...chaves].sort(), congeladas[classe], classe);
+    assert.deepEqual(Object.keys(congeladas).sort(), Object.keys(vivas).sort());
+  });
+
   await t.test("cada linha traz as permissões que a rota pede", async () => {
     const faltam: string[] = [];
     for (const rota of rotas) {

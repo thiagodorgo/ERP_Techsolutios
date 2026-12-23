@@ -24,6 +24,7 @@ import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsu
 //   T-23c · o balcão INTEIRO passa com pessoa restrita: entrada, vistoria, diárias, liberação, quitação, saída e OS;
 //   T-25  · administrador restrito não cria nem redefine pessoa de outro pátio; o da empresa inteira faz as seis ações.
 //           O administrador sem alcance gravado (o segundo da organização) vale como empresa inteira.
+//   T-25b · nenhuma escrita de perfil ou de alcance deixa alguém alcançar mais que o autor: rota, serviço e corrida.
 // A pessoa das T-23, T-23b e T-25 tem TODAS as permissões do catálogo gravadas: a recusa medida é a do alcance.
 const connectionString = process.env.DATABASE_URL;
 const ESTE_ARQUIVO = "tests/b-deploy-trava-area-db.test.ts";
@@ -34,6 +35,7 @@ const RECUSA = {
 
 type Json = Record<string, any>;
 type Pessoa = { readonly userId: string; readonly email: string; readonly password: string; readonly headers: Record<string, string> };
+type Alcance = { readonly tipo: "ORGANIZATION" | "YARD" | "BRANCH"; readonly id?: string };
 type Resposta = { readonly status: number; readonly corpo: Json; readonly texto: string };
 type Local = {
   readonly filial: string; readonly patio: string; readonly area: string; readonly vaga: string; readonly conta: string; readonly processo: string;
@@ -87,8 +89,8 @@ if (!connectionString) {
   }
   const motivo = (resposta: Resposta): string | undefined => resposta.corpo.error?.reason;
 
-  /** Pessoa com o perfil gravado no banco, que entrou pelo login. Sem `alcance`, não tem pátio nenhum. */
-  async function pessoa(nome: string, papel: string, permissoes: readonly string[], alcance?: { tipo: "ORGANIZATION" | "YARD" | "BRANCH"; id?: string }): Promise<Pessoa> {
+  /** Pessoa com o perfil gravado no banco. Sem `alcance`, não tem pátio nenhum. */
+  async function cadastrar(nome: string, papel: string, permissoes: readonly string[], alcance?: Alcance): Promise<Omit<Pessoa, "headers">> {
     const novo = await novoUsuario(h!, org, nome, papel);
     const role = await admin.role.findFirst({ where: { tenant_id: org, key: papel } });
     if ((await admin.rolePermission.count({ where: { role_id: role.id } })) === 0) {
@@ -105,6 +107,12 @@ if (!connectionString) {
         },
       });
     }
+    return novo;
+  }
+
+  /** A mesma pessoa, que entrou pelo login. Quem só é alvo não entra: o app limita as entradas por minuto. */
+  async function pessoa(nome: string, papel: string, permissoes: readonly string[], alcance?: Alcance): Promise<Pessoa> {
+    const novo = await cadastrar(nome, papel, permissoes, alcance);
     const sessao = await entrar(h!, { tenantId: org, email: novo.email, password: novo.password });
     return { ...novo, headers: portador(sessao.accessToken) };
   }
@@ -538,7 +546,7 @@ if (!connectionString) {
 
       // Perfil somado (administrador + operador) e administrador criado antes desta regra: também sem linha, também inteiros.
       const somado = await pessoa("admin-somado", "tenant_admin", []);
-      await pessoa("operador-somado", "operator", ROLE_PERMISSIONS.operator);
+      await cadastrar("operador-somado", "operator", ROLE_PERMISSIONS.operator);
       const operador = await admin.role.findFirstOrThrow({ where: { tenant_id: org, key: "operator" } });
       await admin.userRoleAssignment.create({ data: { tenant_id: org, user_id: somado.userId, role_id: operador.id } });
       const antigo = await pessoa("admin-antigo", "tenant_admin", []);
@@ -554,15 +562,39 @@ if (!connectionString) {
       await admin.userAccessScope.create({ data: { tenant_id: org, user_id: somado.userId, scope_type: "YARD", yard_id: a.patio, created_by: somado.userId, updated_by: somado.userId } });
       assert.deepEqual((await chamar(somado, "GET", "/users")).corpo, RECUSA);
 
-      // Filial só no cadastro (sem linha de alcance) também restringe: é a filial em que a pessoa foi criada.
+      // Filial antiga só no cadastro, sem alcance gravado: não restringe o administrador, e segue restringindo os outros.
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: a.filial } });
-      assert.deepEqual((await chamar(segundo, "GET", "/users")).corpo, RECUSA);
+      assert.equal((await chamar(segundo, "GET", "/users")).status, 200, "administrador com a filial antiga no cadastro");
+      const comum = await pessoa("auditor-filial-antiga", "auditor", []);
+      await admin.user.update({ where: { id: comum.userId }, data: { branch_id: a.filial } });
+      assert.deepEqual((await chamar(comum, "GET", "/users")).corpo, RECUSA, "quem não é administrador segue na filial");
+      // A mesma filial, agora gravada no alcance: restringe.
+      const gravada = await pessoa("admin-filial-gravada", "tenant_admin", [], { tipo: "BRANCH", id: a.filial });
+      assert.deepEqual((await chamar(gravada, "GET", "/users")).corpo, RECUSA, "filial gravada");
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: null } });
-      assert.equal((await chamar(segundo, "GET", "/users")).status, 200);
 
       // O token ainda diz administrador; o banco, não.
       await admin.userRoleAssignment.deleteMany({ where: { tenant_id: org, user_id: segundo.userId } });
       assert.deepEqual((await chamar(segundo, "GET", "/users")).corpo, RECUSA);
+    });
+
+    await t.test("administrador de OUTRA organização, com a mesma identidade nas duas, não conta como administrador nesta", async () => {
+      const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+      const outraOrg = (await novaOrganizacao(h!, "trava-area-outra")).tenantId;
+      const aqui = await pessoa("comum-aqui", "operator", ROLE_PERMISSIONS.operator);
+      const la = await novoUsuario(h!, outraOrg, "admin-la", "tenant_admin");
+      await entrar(h!, { tenantId: outraOrg, email: la.email, password: la.password });
+      const ligadas = await admin.$executeRawUnsafe(
+        "UPDATE auth_identity_links SET identity_id = (SELECT identity_id FROM auth_identity_links WHERE tenant_id = $1::uuid AND user_id = $2::uuid) WHERE tenant_id = $3::uuid AND user_id = $4::uuid",
+        org, aqui.userId, outraOrg, la.userId,
+      );
+      assert.equal(ligadas, 1, "as duas contas são da mesma pessoa");
+      const leitor = new RlsUserAccessScopeRepository(h!.client);
+      const inteira = async (userId: string, tenantId: string) => (await leitor.readEffectiveReachForTenant(userId, tenantId)).organizationWide;
+      assert.equal(await inteira(la.userId, outraOrg), true, "controle: lá ela é administradora");
+      assert.equal(await inteira(aqui.userId, org), false, "aqui, não");
+      assert.equal(await inteira(la.userId, org), false, "a conta de lá não vale aqui");
+      assert.deepEqual((await chamar(aqui, "GET", "/users")).corpo, RECUSA);
     });
 
     await t.test("o que já separa segue: convidar e ler o alcance de quem é do pátio dela; o de B é 404", async () => {
@@ -586,6 +618,119 @@ if (!connectionString) {
         assert.ok(resposta.status >= 200 && resposta.status < 300, `${acao}: ${resposta.status} ${resposta.texto}`);
       }
       assert.equal((await chamar(deB, "GET", "/me")).status, 401, "a senha redefinida derruba a sessão");
+    });
+  });
+
+  test("T-25b ninguém deixa outra pessoa alcançar mais do que ele mesmo alcança, por porta nenhuma", async (t) => {
+    const [{ ROLE_PERMISSIONS }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { PrismaUserAccessScopeStore }] = await Promise.all([
+      import("../src/modules/core-saas/permissions/catalog.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/core-saas/services/user-access-scope.service.js"),
+    ]);
+    // Criar, editar e reativar pessoa são rotas trancadas a quem é restrito. A regra tem de valer também quando elas
+    // abrirem, por isso aqui se chama o serviço de produção, no papel sem bypass, com o autor restrito.
+    const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
+    const comoAtor = (quem: Pessoa) => ({ tenantId: org, userId: quem.userId, email: quem.email, roles: ["tenant_admin"], permissions: ["users.manage"], authType: "jwt" }) as never;
+    const doPatioA = { tipo: "YARD", id: a.patio } as const;
+    const autorA = restritos["só do pátio A"]!;
+    const linhas = (userId: string) => admin.userAccessScope.findMany({ where: { tenant_id: org, user_id: userId }, select: { scope_type: true, yard_id: true, branch_id: true } });
+    const perfis = async (userId: string) => ((await admin.userRoleAssignment.findMany({ where: { tenant_id: org, user_id: userId }, include: { role: true } })) as Json[]).map((item) => item.role.key as string).sort();
+    const recusado = (promessa: Promise<unknown>, rotulo: string) =>
+      assert.rejects(promessa, (erro: Json) => erro.statusCode === 403 && erro.reason === "scope_not_grantable", rotulo);
+    const recusadoPelaRota = (resposta: Resposta, rotulo: string) => assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], `${rotulo}: ${resposta.texto}`);
+
+    await t.test("esvaziar o alcance de outro administrador do pátio: 403, nada muda e ele segue restrito", async () => {
+      const gerente = await pessoa("gerente-unidade-a", "legacy_unit_manager", (ROLE_PERMISSIONS as Record<string, readonly string[]>).legacy_unit_manager!, doPatioA);
+      const alvo = await pessoa("admin-alvo-a", "tenant_admin", [], doPatioA);
+      const antes = await linhas(alvo.userId);
+      for (const [nome, quem] of [["administrador do pátio A", autorA], ["gestor de unidade do pátio A", gerente]] as const) {
+        recusadoPelaRota(await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), nome);
+        assert.deepEqual(await linhas(alvo.userId), antes, nome);
+        assert.deepEqual((await chamar(alvo, "GET", "/users")).corpo, RECUSA, nome);
+      }
+      // Com a filial antiga no cadastro, esvaziar também promoveria: a conta é a mesma da trava.
+      await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: a.filial } });
+      recusadoPelaRota(await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), "alvo com a filial antiga");
+      assert.deepEqual(await linhas(alvo.userId), antes);
+      // Controles: trocar pelo mesmo pátio passa; e quem vê a empresa inteira pode esvaziar.
+      assert.equal((await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
+      assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] })).status, 200);
+      assert.equal((await chamar(alvo, "GET", "/users")).status, 200);
+    });
+
+    await t.test("esvaziar o alcance de quem não é administrador passa, a não ser que a filial do cadastro dê mais pátios", async () => {
+      const comum = await cadastrar("comum-a", "operator", ROLE_PERMISSIONS.operator, doPatioA);
+      assert.equal((await chamar(autorA, "PUT", `/users/${comum.userId}/access-scope`, { scopes: [] })).status, 200);
+      assert.deepEqual(await linhas(comum.userId), []);
+
+      await admin.yard.create({ data: { tenant_id: org, branch_id: a.filial, name: `Segundo pátio ${tag}`, address: "Rua Dois" } });
+      const comFilial = await cadastrar("comum-filial-a", "operator", ROLE_PERMISSIONS.operator, doPatioA);
+      await admin.user.update({ where: { id: comFilial.userId }, data: { branch_id: a.filial } });
+      const antes = await linhas(comFilial.userId);
+      recusadoPelaRota(await chamar(autorA, "PUT", `/users/${comFilial.userId}/access-scope`, { scopes: [] }), "a filial do cadastro tem dois pátios");
+      assert.deepEqual(await linhas(comFilial.userId), antes);
+    });
+
+    await t.test("dar o perfil de administrador a quem não tem alcance gravado: recusado, e o perfil não muda", async () => {
+      const alvo = await pessoa("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
+      await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), "promover sem alcance");
+      assert.deepEqual(await perfis(alvo.userId), ["operator"]);
+      assert.equal((await chamar(alvo, "GET", "/me")).status, 200, "a recusa também não derruba a sessão");
+      await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
+      assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
+    });
+
+    await t.test("criar ou convidar administrador sem alcance, ou pessoa de outra filial: recusado, e ninguém nasce", async () => {
+      const pessoas = () => admin.user.count({ where: { tenant_id: org } });
+      const antes = await pessoas();
+      const nova = (rotulo: string, roles: string[], branchIds: string[] = []) => ({ tenantId: org, name: "Pessoa nova", email: `t25b-${rotulo}-${tag}@example.com`, roles, branchIds }) as never;
+      await recusado(servico.createUser(nova("admin", ["tenant_admin"]), comoAtor(autorA)), "criar administrador sem alcance");
+      await recusado(servico.createUser(nova("admin-filial-a", ["tenant_admin"], [a.filial]), comoAtor(autorA)), "criar administrador com filial só no cadastro");
+      await recusado(servico.createUser(nova("filial-b", ["operator"], [b.filial]), comoAtor(autorA)), "criar na filial B");
+      assert.equal(await pessoas(), antes);
+      await servico.createUser(nova("comum", ["operator"]), comoAtor(autorA));
+      assert.equal(await pessoas(), antes + 1, "criar quem não alcança nada continua passando");
+      const semAlcance = await cadastrar("admin-sem-alcance", "tenant_admin", []);
+      assert.equal((await chamar(autorA, "POST", `/auth/users/${semAlcance.userId}/invite`, {})).status, 404, "e não o convida");
+    });
+
+    await t.test("reativar administrador sem alcance gravado: recusado, e ele segue inativo", async () => {
+      const alvo = await cadastrar("admin-inativo", "tenant_admin", []);
+      await admin.user.update({ where: { id: alvo.userId }, data: { status: "inactive" } });
+      const situacao = async () => (await admin.user.findUniqueOrThrow({ where: { id: alvo.userId } })).status as string;
+      await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, status: "active" }, comoAtor(autorA)), "reativar");
+      assert.equal(await situacao(), "inactive");
+      await servico.updateUser({ userId: alvo.userId, tenantId: org, status: "active" }, comoAtor(amplo));
+      assert.equal(await situacao(), "active");
+    });
+
+    await t.test("dar o perfil e esvaziar o alcance ao mesmo tempo: um só passa, nas duas ordens possíveis", async () => {
+      // Os dois pelo serviço que a rota usa: pelo app inteiro um pedido gasta segundos antes de chegar à linha, e o outro
+      // estouraria o prazo da transação esperando.
+      const alcances = new PrismaUserAccessScopeStore(h!.client);
+      const desfecho = (erro: Json) => String(erro.reason ?? erro.message);
+      for (let rodada = 0; rodada < 4; rodada += 1) {
+        const alvo = await cadastrar(`corrida-${rodada}`, "operator", ROLE_PERMISSIONS.operator, doPatioA);
+        const promover = () => servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["tenant_admin"] }, comoAtor(autorA)).then(() => "passou", desfecho);
+        const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [] }).then(() => "passou", desfecho);
+        // Com a linha da pessoa presa, os dois pedidos param nela; ao soltar, correm juntos.
+        let pedidos: Promise<string[]> = Promise.resolve([]);
+        await admin.$transaction(async (tx: any) => {
+          await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
+          pedidos = Promise.all(rodada % 2 === 0 ? [promover(), esvaziar()] : [esvaziar(), promover()]);
+          const prazo = Date.now() + 30_000;
+          for (let esperando = 0; esperando < 2; ) {
+            assert.ok(Date.now() < prazo, "os dois pedidos têm de esperar a linha da pessoa");
+            [{ esperando }] = (await admin.$queryRawUnsafe(
+              "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users%'",
+            )) as [{ esperando: number }];
+          }
+        }, { timeout: 60_000 });
+        assert.deepEqual((await pedidos).sort(), ["passou", "scope_not_grantable"], `rodada ${rodada}`);
+        const virouAdministrador = (await perfis(alvo.userId)).includes("tenant_admin");
+        assert.equal((await linhas(alvo.userId)).length, virouAdministrador ? 1 : 0, "nunca administrador sem alcance");
+      }
     });
   });
 }

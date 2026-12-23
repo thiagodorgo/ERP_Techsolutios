@@ -41,34 +41,16 @@ async function scopeOf(reader: UserAccessScopeReader, userId: string, tenantId: 
   return resolveActorAccessScope(reader, { userId, tenantId });
 }
 
-// B-DEPLOY-ACESSOS-INICIAIS (F6) — o alcance do próprio ator para a trava por área. É o do leitor canônico, com uma regra a
-// mais: o administrador da organização SEM alcance gravado vale como empresa inteira. Só o primeiro nasce com a linha
-// (B-SEG-ADMIN-ESCOPO); sem isto o segundo ficaria fora até da tela em que o alcance se corrige. Quem tem pátio ou filial
-// gravados segue restrito, administrador ou não. O perfil é o do banco, nunca o do token.
+// B-DEPLOY-ACESSOS-INICIAIS (F6) — o alcance efetivo do próprio ator, para a trava por área (`effective-reach.ts`). Id de
+// organização ou de pessoa que não é UUID (o ator do console da plataforma) não tem linha: falha fechada, sem ir ao banco.
 export async function resolveActorReach(input: {
   readonly tenantId: string;
   readonly actorUserId: string;
 }): Promise<EffectiveUserAccessScope> {
-  // Organização que não é UUID (o ator do console da plataforma) não tem linha: falha fechada, sem levar o valor ao banco.
-  if (env.CORE_SAAS_PERSISTENCE === "prisma" && !UUID_RE.test(input.tenantId)) return resolveUserAccessScope([]);
-  const scope = await scopeOf(await resolveReader(), input.actorUserId, input.tenantId);
-  if (scope.organizationWide || hasAnyScope(scope) || !UUID_RE.test(input.actorUserId)) return scope;
-  return { ...scope, organizationWide: await isOrganizationAdmin(input) };
-}
-
-function hasAnyScope(scope: EffectiveUserAccessScope): boolean {
-  return scope.branchIds.size + scope.yardIds.size + scope.teamIds.size + scope.authorityIds.size > 0;
-}
-
-async function isOrganizationAdmin(input: { readonly tenantId: string; readonly actorUserId: string }): Promise<boolean> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return false;
-  const [{ createPersistentAuthorizationResolver }, database] = await Promise.all([
-    import("../middleware/persistent-rbac-context.middleware.js"),
-    import("../../../database/prisma.js"),
-  ]);
-  const client = (globalThis as { prisma?: typeof database.prisma }).prisma ?? database.prisma;
-  const { roles } = await createPersistentAuthorizationResolver(client)({ tenantId: input.tenantId, userId: input.actorUserId });
-  return roles.includes("tenant_admin");
+  const reader = await resolveReader();
+  if (!(reader instanceof RlsUserAccessScopeRepository)) return scopeOf(reader, input.actorUserId, input.tenantId);
+  if (!UUID_RE.test(input.tenantId) || !UUID_RE.test(input.actorUserId)) return resolveUserAccessScope([]);
+  return reader.readEffectiveReachForTenant(input.actorUserId, input.tenantId);
 }
 
 export async function resolveUserTargetReach(input: {

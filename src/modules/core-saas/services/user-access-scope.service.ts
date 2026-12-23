@@ -10,6 +10,7 @@ import {
   type UserAccessScopeReader,
   type UserAccessScopeType,
 } from "../access-scope/user-access-scope.js";
+import { assertWriterCoversTarget } from "../access-scope/effective-reach.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // B-LEG-M09-02 — escrita/leitura do escopo de acesso do usuário (tabela user_access_scopes, linha-por-tipo,
@@ -214,6 +215,9 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
           })),
         });
       }
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — lista vazia num administrador vale empresa inteira: quem decide é o alcance que
+      // sobrou, não o que foi pedido. A recusa desfaz o deleteMany.
+      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId });
       return tx.userAccessScope.findMany({
         where: { tenant_id: input.tenantId, user_id: input.userId },
         orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],

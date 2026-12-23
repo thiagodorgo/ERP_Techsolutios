@@ -710,6 +710,8 @@ confere que todo par alcançável pelo faturamento está nela ou na lista do que
 - `403 permission_required` — "Seu perfil não permite faturar."
 - `403 role_required` — "Seu perfil não permite faturar."
 - `403 module_not_enabled` — "O Financeiro não está habilitado nesta organização."
+- `403 area_needs_whole_company` — "Esta área é de quem vê a empresa inteira, e nada foi faturado. Fale com o administrador." (trava por área, antes do router: quem é de um pátio, de uma filial ou sem pátio)
+- `503 access_scope_unavailable` — "Não conseguimos conferir o seu acesso agora, e nada foi faturado. Tente de novo em instantes." (trava por área, falha ao ler o alcance; o diálogo fica aberto e repete o mesmo corpo)
 - `401 session_inactive` — "Sua sessão terminou, e nada foi faturado. Entre de novo para faturar." (antes do router)
 - `503 session_check_unavailable` — "Não deu para faturar agora, e nada foi faturado. Tente de novo." (antes do router; o diálogo fica aberto e repete o mesmo corpo)
 - `403 password_change_required` — "Troque a sua senha antes de faturar. Nada foi faturado." (antes do router)

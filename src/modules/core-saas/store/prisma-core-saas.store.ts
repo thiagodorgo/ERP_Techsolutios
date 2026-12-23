@@ -18,6 +18,7 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
+import { assertWriterCoversTarget } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
@@ -221,6 +222,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           grantedOrganizationScope = true;
         }
       }
+
+      // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
+      // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
+      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
 
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
       // MESMA transação da criação do usuário. O create() do vínculo é seguro aqui porque o
@@ -442,6 +447,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // contasse junto com a trava.
       if (input.status !== undefined || input.roles !== undefined) {
         await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+        // B-DEPLOY-ACESSOS-INICIAIS (F6) — a mesma linha que a troca de alcance trava: dar perfil e esvaziar o alcance da
+        // mesma pessoa, ao mesmo tempo, ficam em fila, e o segundo já mede o que o primeiro gravou.
+        await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.userId}::uuid FOR NO KEY UPDATE`;
       }
 
       // O estado ATUAL, lido DEPOIS da trava e num statement próprio (em READ COMMITTED, snapshot
@@ -540,6 +548,12 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
             branch_id: null,
           });
         }
+      }
+
+      // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil ou reativar não deixa a pessoa alcançar mais que quem gravou.
+      // Desativar só tira, e não entra na conta.
+      if (input.roles !== undefined || input.status === "active") {
+        await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId });
       }
 
       // Step 3: audit inside the transaction — if audit fails, the update rolls back.
