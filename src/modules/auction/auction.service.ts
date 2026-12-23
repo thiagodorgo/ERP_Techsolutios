@@ -31,13 +31,16 @@ import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, is
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
+import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
 import { assertSecondPerson, isSaleAuthor, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
 import {
   AuctionError,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
   type AuctionEdict,
+  type AuctionOutcome,
   type AuctionProfile,
+  type AuctionResultImportRowRecord,
   type AuctionStateSnapshot,
   type AuctionView,
   type RecordAttemptResult,
@@ -83,6 +86,15 @@ const EVENT_LOT_LINE_REASONS: Record<EventLotLineCode, string> = {
   LOT_NOT_IN_EVENT: LOT_NOT_IN_EVENT_MESSAGE,
   LOT_PROCESS_MISMATCH: "O lote e o processo desta linha não são do mesmo veículo. Confira a linha.",
 };
+
+// Linha devolvida pela importação (§2.8: sem arrematante, sem nota; `changed` leva só nomes de campo).
+type ImportLine = { readonly row: number; readonly status: string; readonly code?: string; readonly reason?: string; readonly attempt_id?: string; readonly changed?: readonly string[] };
+
+function tallyImport(lines: readonly ImportLine[]) {
+  const count = (status: string) => lines.filter((line) => line.status === status).length;
+  const rejectedCount = count("REJECTED");
+  return { appliedCount: count("APPLIED"), replayedCount: count("REPLAYED"), rejectedCount, status: rejectedCount > 0 ? "PARTIAL" : "COMPLETE" };
+}
 
 export class AuctionService {
   constructor(
@@ -498,17 +510,18 @@ export class AuctionService {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
-    // Idempotência (evita o self-loop AUCTIONED→AUCTIONED numa reentrega): se a rodada já arrematou, devolve-a.
-    if (process.status !== "LOTTED") {
-      const state = await this.repository.getState(actor.tenantId, normalizedId);
-      const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
-      if (existing?.outcome === "SOLD") {
-        return { attempt: existing, created: false, status: state?.status ?? process.status };
-      }
-    }
+    assertNoAuctionDate(body);
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
     const soldAmount = parseOptionalMoney(body.sold_amount ?? body.soldAmount, "sold_amount");
     const saleNoteReference = parseOptionalLabel(body.sale_note_reference ?? body.saleNoteReference, "sale_note_reference");
+    // Rodada que já arrematou: a mesma venda, ainda de pé, é repetição; qualquer diferença recusa antes de tocar em
+    // congelamento ou diária. O repositório compara de novo sob a trava.
+    const saved = await this.repository.getState(actor.tenantId, normalizedId);
+    const existing = saved?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
+    if (saved && existing?.outcome === "SOLD") {
+      assertSameSale(existing, saved.attempts, { soldAmount, winnerRef, saleNoteReference });
+      return { attempt: existing, created: false, status: saved.status };
+    }
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     // CRÍTICO-1: as flags amarram a venda à rodada LOTADA e repetem PREP+LOT dessa rodada (o repo RE-VERIFICA sob lock).
     const gate = {
@@ -524,7 +537,8 @@ export class AuctionService {
     if (saleCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", saleCustodyGap, "Custody documentation is incomplete for auction sale.");
     }
-    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
+    // Só em lote: se outra venda confirmou no meio, o congelamento já é o do arremate dela e não se desfaz.
+    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId, "LOTTED");
     void saleThawed;
     const saleOccurredAt = new Date();
     const saleClosing = await this.closeDailies(actor.tenantId, normalizedId, saleOccurredAt, actor.userId);
@@ -823,6 +837,40 @@ export class AuctionService {
     return { processId: eventLot.processId };
   }
 
+  // Lista e importação: a rodada que já tem outro resultado recusa a linha dizendo o que mudou.
+  private async assertSameOutcome(tenantId: string, processId: string, roundNumber: number, outcome: AuctionOutcome): Promise<void> {
+    const state = await this.repository.getState(tenantId, processId);
+    const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
+    if (existing && existing.outcome !== outcome) throw resultDiffersError({ outcome: existing.outcome }, { outcome });
+  }
+
+  // Arquivo já processado: o recibo conta o que aconteceu naquele dia. A venda dele que hoje não vale mais (não paga, ou
+  // gravada diferente) não pode voltar como concluída. Só lê: o recibo guardado não muda.
+  private async receiptLine(tenantId: string, receipt: AuctionResultImportRowRecord, line: (name: string) => string | undefined): Promise<ImportLine> {
+    const stored: ImportLine = { row: receipt.rowNumber, status: receipt.status, code: receipt.errorCode, reason: receipt.errorReason, attempt_id: receipt.attemptId };
+    const settled = receipt.status === "APPLIED" || receipt.status === "REPLAYED";
+    if (!receipt.processId || (!settled && receipt.errorCode !== RESULT_DIFFERS_LINE_CODE)) return stored;
+    const outcome = line("outcome") as AuctionOutcome;
+    const state = await this.repository.getState(tenantId, receipt.processId);
+    const attempt = state?.attempts.find((candidate) => candidate.roundNumber === Number(line("round_number")));
+    if (!state || !attempt) return stored;
+    try {
+      if (outcome !== "SOLD" || attempt.outcome !== "SOLD") {
+        await this.assertSameOutcome(tenantId, receipt.processId, attempt.roundNumber, outcome);
+      } else {
+        assertSameSale(attempt, state.attempts, {
+          soldAmount: parseOptionalMoney(line("sold_amount"), "sold_amount"),
+          winnerRef: parseOptionalLabel(line("winner_ref"), "winner_ref"),
+          saleNoteReference: parseOptionalLabel(line("sale_note_reference"), "sale_note_reference"),
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof AuctionError) || !error.changed) throw error;
+      return { ...stored, status: "REJECTED", code: RESULT_DIFFERS_LINE_CODE, reason: error.message, changed: error.changed };
+    }
+    return stored;
+  }
+
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
   async recordResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
@@ -843,6 +891,7 @@ export class AuctionService {
           failedCount++;
           continue;
         }
+        assertNoAuctionDate(item);
         const roundNumber = parseRoundNumber(item.round_number ?? item.roundNumber);
         const lotId = typeof item.lot_id === "string" ? item.lot_id.trim() : undefined;
         const processId = typeof item.process_id === "string" ? item.process_id.trim() : typeof item.processId === "string" ? item.processId.trim() : undefined;
@@ -868,9 +917,13 @@ export class AuctionService {
           external_ref: item.external_ref,
           origin: item.origin ?? "MANUAL",
         };
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
+        let created = true;
         if (outcome === "SOLD") {
-          result = await this.recordSale(actor, resolvedProcessId, itemBody, normalizedEventId);
+          const sale = await this.recordSale(actor, resolvedProcessId, itemBody, normalizedEventId);
+          created = sale.created;
+          result = sale;
         } else if (outcome === "DESERTED") {
           // recordDesertedAfterLot requires custody_seq (optimistic lock).
           // In batch mode, we fetch the current custodySeqHead from the process and inject it.
@@ -885,14 +938,16 @@ export class AuctionService {
           const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
           result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
         } else {
-          result = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          const defaulted = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          created = defaulted.created;
+          result = defaulted;
         }
-        rows.push({ row: i + 1, processId: resolvedProcessId, result, created: true });
+        rows.push({ row: i + 1, processId: resolvedProcessId, result, created });
         appliedCount++;
       } catch (err) {
         // Handle both AuctionError and ImpoundError (thrown by resolveTransition guards)
-        const ae = (err instanceof AuctionError || (err instanceof Error && "reason" in err)) ? (err as { reason?: string; message?: string }) : null;
-        rows.push({ row: i + 1, code: ae?.reason ?? "ERROR", reason: ae?.message ?? String(err) });
+        const ae = (err instanceof AuctionError || (err instanceof Error && "reason" in err)) ? (err as { reason?: string; message?: string; changed?: readonly string[] }) : null;
+        rows.push({ row: i + 1, code: resultLineCode(ae?.reason) ?? "ERROR", reason: ae?.message ?? String(err), ...(ae?.changed ? { changed: ae.changed } : {}) });
         failedCount++;
       }
     }
@@ -928,6 +983,10 @@ export class AuctionService {
       const idx = headers.indexOf(name);
       return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
     };
+    const lineReader = (rowNumber: number) => {
+      const cols = (dataLines[rowNumber - 2] ?? "").split(",");
+      return (name: string) => getCol(cols, name);
+    };
 
     // Idempotência de arquivo (a): replay do MESMO sha em batch TERMINAL (COMPLETE/PARTIAL) → MESMO batch + recibos já
     // persistidos, sem novo efeito. Batch PROCESSING/INTERRUPTED (janela de crash entre o commit do ato e a gravação do
@@ -936,13 +995,9 @@ export class AuctionService {
     const reconcile = existing !== undefined && (existing.status === "PROCESSING" || existing.status === "INTERRUPTED");
     if (existing && !reconcile) {
       const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
-      return {
-        importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount,
-        appliedCount: existing.appliedCount, replayedCount: existing.replayedCount, rejectedCount: existing.rejectedCount,
-        status: existing.status,
-        rows: receipts.map((r) => ({ row: r.rowNumber, status: r.status, code: r.errorCode, reason: r.errorReason, attempt_id: r.attemptId })),
-        created: false,
-      };
+      const lines: ImportLine[] = [];
+      for (const receipt of receipts) lines.push(await this.receiptLine(actor.tenantId, receipt, lineReader(receipt.rowNumber)));
+      return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
     }
 
     // Cria (ou REIVINDICA, se um import concorrente venceu a janela) o batch PROCESSING.
@@ -950,7 +1005,7 @@ export class AuctionService {
 
     // Recibos já persistidos (mapa por row_number) — usado para PRESERVAR vereditos terminais na reconciliação.
     const persistedReceipts = existing ? ((await this.repository.listResultImportRows?.(actor.tenantId, importId)) ?? []) : [];
-    const receiptByRow = new Map(persistedReceipts.map((r) => [r.rowNumber, r as unknown as { status: string; code?: string; reason?: string; attempt_id?: string }]));
+    const receiptByRow = new Map(persistedReceipts.map((r) => [r.rowNumber, r]));
 
     // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII) — só para linhas SEM recibo persistido.
     for (let i = 0; i < dataLines.length; i++) {
@@ -969,7 +1024,7 @@ export class AuctionService {
     let appliedCount = 0;
     let replayedCount = 0;
     let rejectedCount = 0;
-    const rows: unknown[] = [];
+    const rows: ImportLine[] = [];
     for (const persisted of persistedReceipts) {
       if (persisted.status === "APPLIED") appliedCount++;
       else if (persisted.status === "REPLAYED") replayedCount++;
@@ -983,11 +1038,12 @@ export class AuctionService {
       // Veredito terminal já persistido → preserva intocado (recibo + contador já contados acima).
       const persisted = receiptByRow.get(lineNo);
       if (persisted && (persisted.status === "APPLIED" || persisted.status === "REPLAYED" || persisted.status === "REJECTED")) {
-        rows.push({ row: lineNo, status: persisted.status, code: persisted.code, reason: persisted.reason, attempt_id: persisted.attempt_id });
+        rows.push(await this.receiptLine(actor.tenantId, persisted, lineReader(lineNo)));
         continue;
       }
       const outcome = getCol(cols, "outcome") ?? "";
       const externalRef = getCol(cols, "external_ref");
+      let targetProcessId: string | undefined;
       try {
         if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
           rows.push({ row: lineNo, status: "REJECTED", code: "OUTCOME_INVALID", reason: `Resultado inválido: "${outcome}"` });
@@ -995,6 +1051,7 @@ export class AuctionService {
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "OUTCOME_INVALID", errorReason: `Resultado inválido: "${outcome}"` });
           continue;
         }
+        assertNoAuctionDate(Object.fromEntries(headers.map((name, index) => [name, cols[index]])));
         const roundNumber = Number(getCol(cols, "round_number") ?? "0");
         if (!Number.isInteger(roundNumber) || roundNumber < 1) {
           rows.push({ row: lineNo, status: "REJECTED", code: "ROUND_INVALID", reason: "round_number deve ser inteiro >= 1." });
@@ -1025,6 +1082,8 @@ export class AuctionService {
           sale_note_reference: getCol(cols, "sale_note_reference"), lot_number: getCol(cols, "lot_number") || undefined,
           external_ref: externalRef || undefined, origin: "FILE_IMPORT",
         };
+        targetProcessId = resolvedProcessId;
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let attemptId: string | undefined;
         let replayed = false;
         if (outcome === "SOLD") {
@@ -1061,10 +1120,10 @@ export class AuctionService {
       } catch (err) {
         const ae = err instanceof AuctionError ? err : null;
         rejectedCount++;
-        const code = ae?.reason ?? "ERROR";
+        const code = resultLineCode(ae?.reason) ?? "ERROR";
         const reason = ae?.message ?? String(err);
-        rows.push({ row: lineNo, status: "REJECTED", code, reason });
-        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: code, errorReason: reason });
+        rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
+        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
       }
     }
 
@@ -1072,7 +1131,7 @@ export class AuctionService {
     if (this.repository.finalizeResultImport) {
       await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status: finalStatus, appliedCount, replayedCount, rejectedCount });
     }
-    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, replayedCount, rejectedCount, status: finalStatus, rows, created: !existing };
+    return { importId, fileSha256, rowCount: dataLines.length, ...tallyImport(rows), rows, created: !existing };
   }
 
   // Cria o batch PROCESSING; se outro import concorrente do MESMO sha venceu a corrida (unique event_id+file_sha256),

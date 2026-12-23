@@ -47,6 +47,7 @@ import {
   type ReplacePickupAuthorizationInput,
 } from "./auction.types.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
+import { assertSameSale } from "./auction-result-compare.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 
@@ -644,7 +645,8 @@ export interface AuctionRepository {
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
   // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
   assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void>;
-  thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean>;       // descongelamento legado em estados não-terminais
+  // `onlyFrom`: só descongela se, sob a trava, o processo ainda estiver neste estado.
+  thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean>;       // descongelamento legado em estados não-terminais
   // B-GRV-LEILAO-SEGREGACAO — lote ATIVO (PLANNED e não retirado) do evento. Obrigatória: opcional viraria passagem livre.
   findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined>;
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
@@ -1247,6 +1249,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
+        assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
         return { attempt: existing, created: false, status: process.status };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -1520,7 +1523,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (restrictions.some((restriction) => isActiveRenajud(restriction, new Date()))) throw physicalExitBlockedError("DIRECT_RECYCLING");
   }
 
-  async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
+  async thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean> {
+    if (onlyFrom && (await this.impound.findProcessById(tenantId, processId))?.status !== onlyFrom) return false;
     return this.impound.clearLegacyFreeze(tenantId, processId);
   }
 
