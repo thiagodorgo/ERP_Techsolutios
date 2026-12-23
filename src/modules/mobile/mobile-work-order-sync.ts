@@ -485,7 +485,7 @@ async function assertExpectedTechnician(
   expected: unknown,
 ): Promise<void> {
   if (expected === undefined) return;
-  const current = await service.get(actor, workOrderId);
+  const current = await service.getForMutation(actor, workOrderId);
   const technician = current.assignedUserId ?? current.assignedOperatorId ?? null;
   if (typeof expected === "string" && technician === expected) return;
   throw new WorkOrderError(

@@ -15,6 +15,7 @@ import {
   runHarnessDdl,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-09 (item 7 do portão; plano v2 §2.2 P3; crítica r1 A4; crítica r2 R2-02) — a CRIAÇÃO IDEMPOTENTE no Postgres:
 // para a mesma organização, o mesmo usuário e a mesma `idempotencyKey`, no máximo um despacho, inclusive sob corrida.
@@ -181,6 +182,7 @@ async function montarCenario(connection: string) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `b-o6r-09-idem-${nome}-${sufixo}@example.com` } });
   const [gestor, gestor2, tecnicoA, tecnicoC] = [await usuario("gestor"), await usuario("gestor-2"), await usuario("tecnico-a"), await usuario("tecnico-c")];
+  await concederEmpresaInteira(admin, tenantId, gestor.id, gestor2.id);
 
   wo.resetWorkOrderRuntimeForTests();
   fd.resetFieldDispatchRuntimeForTests();

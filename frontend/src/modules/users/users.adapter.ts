@@ -140,8 +140,8 @@ export function preserveOrganizationViewRole(selectedRoles: readonly string[], o
 // vistorias e painel, mas não despachos) e a Q1 = (a) do dono (não precisa entrar de novo).
 export const ORGANIZATION_VIEW_ROLE = "organization_view";
 
-// O papel não tem chave nenhuma (medido no catálogo): ele alarga só o que o perfil já mostra. Ordens, despachos, aprovações e
-// painel seguem o alcance gravado da pessoa (B-SEG-OS-PATIO); vistorias ainda não separam por pátio. Por isso a
+// O papel não tem chave nenhuma (medido no catálogo): ele alarga só o que o perfil já mostra. Todos os módulos
+// da lista seguem o alcance gravado da pessoa por pátio (B-SEG-OS-PATIO). Por isso a
 // descrição não lista módulos; a lista exata, por perfil, vem de `organizationViewEffect` (tabela medida em
 // `organization-view.reach.ts`). Conferência visual de 20/11: a frase antiga prometia despachos a quem não os vê.
 export const ORGANIZATION_VIEW_DESCRIPTION =
@@ -164,13 +164,10 @@ const MODULE_ORDER: readonly OrganizationViewModule[] = ["ordens", "aprovacoes",
 const MODULE_LABEL: Readonly<Record<OrganizationViewModule, string>> = {
   ordens: "as ordens de serviço",
   aprovacoes: "as aprovações",
-  vistorias: "as vistorias",
+  vistorias: "as vistorias dessas ordens",
   despachos: "os despachos",
   painel: "o painel",
 };
-
-// Os módulos que seguem o alcance gravado da pessoa por pátio.
-const FOLLOWS_YARD: ReadonlySet<OrganizationViewModule> = new Set(["ordens", "aprovacoes", "despachos", "painel"]);
 
 function joinPt(items: readonly string[]): string {
   if (items.length <= 1) return items.join("");
@@ -196,17 +193,12 @@ export function organizationViewEffect(roles: readonly string[], granted: boolea
   }
   if (profiles.includes("field_dispatcher")) {
     return granted
-      ? "Vê também as vistorias da empresa inteira; continua alterando só as ordens de serviço em que está escalado."
-      : "Já vê as ordens de serviço dos pátios que alcança, mas as vistorias só das suas. Com a visão, passa a ver também as vistorias da empresa inteira, sem poder alterá-las.";
+      ? "Vê também as vistorias das ordens de serviço dos pátios que alcança; continua alterando só as ordens de serviço em que está escalado."
+      : "Já vê as ordens de serviço dos pátios que alcança, mas as vistorias só das suas. Com a visão, passa a ver também as vistorias dessas ordens, sem poder alterá-las.";
   }
   const { abre, fica } = organizationViewReach(profiles);
   const labels = (modules: readonly OrganizationViewModule[]) => joinPt(modules.map((module) => MODULE_LABEL[module]));
-  // Dois recortes: só as vistorias ainda aparecem da empresa inteira; o resto para nos pátios da pessoa.
-  const partes = [
-    { itens: abre.filter((module) => FOLLOWS_YARD.has(module)), onde: "dos pátios que alcança" },
-    { itens: abre.filter((module) => !FOLLOWS_YARD.has(module)), onde: "da empresa inteira" },
-  ].filter((parte) => parte.itens.length > 0);
-  const lista = partes.map((parte) => `${labels(parte.itens)} ${parte.onde}`).join("; e ");
+  const lista = `${labels(abre)} dos pátios que alcança`;
   const semEstes = fica.length > 0 ? ` ${capitalize(labels(fica))}, não: o perfil não os mostra.` : "";
   return granted
     ? `Vê ${lista}.${semEstes} Continua alterando só as ordens de serviço em que está escalado.`
