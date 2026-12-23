@@ -163,7 +163,7 @@ test("T-44 depois de quitar, a lista e relida e o recibo novo fica no topo", asy
   const server = serve({ list: [listItem(OLD, { amount: "99.00" })] });
   const view = await mount(panel(), [...RECEIPT_KEYS, "charging:read", "charging:settle", "screen:impound_settlement"]);
   await click(elements(view.host, (el) => el.getAttribute("aria-label") === "Registrar quitação" && el.localName === "button")[0]);
-  const radio = elements(dom.doc.body, (el) => el.localName === "input" && el.getAttribute("value") === "pix")[0];
+  const radio = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).name === "meio" && propsOf(el).value === "pix")[0];
   await act(async () => (propsOf(radio).onChange as () => void)());
   const form = elements(dom.doc.body, (el) => el.localName === "form")[0];
   await act(async () => void (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {}, currentTarget: form }));
@@ -231,12 +231,12 @@ test("T-16e a entrada e a gravada no recibo, e as datas seguem o patio e nao o n
   assert.equal(field("Hora"), "10:15");
   const page = text(sheet());
   assert.equal(page.includes("2026-12-21"), false);
-  assert.ok(page.includes("Emitido em 21/12/2026 10:00:05"));
-  assert.ok(page.includes("Data do Recebimento 16/12/2026"));
+  assert.equal(page.includes("Emitido em 21/12/2026 10:00:05"), true, "emissão no fuso do pátio");
+  assert.equal(page.includes("Data do Recebimento 16/12/2026"), true, "recebimento no fuso do pátio");
   await view.unmount();
   // Manaus está uma hora atrás de São Paulo: 03:30Z ainda é o dia 16 lá, e já é 17 em São Paulo.
   view = await openSheet({ ...V2, paidAt: "2026-12-17T03:30:00.000Z", entry: { ...V2.entry, timezone: "America/Manaus" } });
-  assert.ok(text(sheet()).includes("Data do Recebimento 16/12/2026"));
+  assert.equal(text(sheet()).includes("Data do Recebimento 16/12/2026"), true, "Manaus");
   await view.unmount();
 });
 

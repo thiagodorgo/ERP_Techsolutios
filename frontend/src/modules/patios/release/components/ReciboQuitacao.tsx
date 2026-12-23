@@ -28,7 +28,7 @@ const RECEIPT_CSS = `
 .recibo-lado dd.recibo-lado__valor { font-size: 1.5rem; font-weight: 800; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .recibo-folha { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 15pt 20pt 22pt; background: var(--impresso-fundo); color: var(--impresso-texto); font-family: Arial, Helvetica, sans-serif; font-size: 8pt; line-height: 1.2; box-shadow: var(--shadow-overlay); -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .recibo-folha * { box-sizing: border-box; }
-.recibo-folha p { margin: 0; }
+:where(.recibo-folha) p { margin: 0; }
 .recibo-emissao { text-align: right; min-height: 10pt; }
 .recibo-timbre { display: flex; align-items: center; gap: 10pt; min-height: 70pt; margin-top: 4pt; }
 .recibo-logo { flex: 0 0 100pt; height: 70pt; display: flex; align-items: center; }
@@ -46,7 +46,7 @@ const RECEIPT_CSS = `
 .recibo-campo[data-largo] { grid-column: span 2; grid-template-columns: 50pt minmax(0, 1fr); }
 .recibo-campo dt { text-align: right; white-space: nowrap; }
 .recibo-campo dd { margin: 0; padding-right: 4pt; font-weight: 700; overflow-wrap: anywhere; }
-.recibo-aviso { margin-top: 6pt !important; }
+.recibo-aviso { margin-top: 6pt; }
 .recibo-itens { width: 100%; margin-top: 4pt; border-collapse: collapse; font-size: 7pt; }
 .recibo-itens th, .recibo-itens td { border: .6pt solid var(--impresso-fio); padding: 5pt 4pt; vertical-align: middle; text-align: left; overflow-wrap: anywhere; }
 .recibo-itens th { background: var(--impresso-cabecalho); color: var(--impresso-cabecalho-texto); font-weight: 400; }
@@ -118,7 +118,7 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
     <article className="recibo-folha" data-recibo-print-sheet="" lang="pt-BR" aria-label="Recibo de quitação">
       <p className="recibo-emissao">{`Emitido em ${receipt.issuedAt ? formatReceiptInstant(receipt.issuedAt, entry.timezone, true) : ""}`}</p>
       {company ? (
-        <header className="recibo-timbre" data-recibo-timbre="">
+        <div className="recibo-timbre" data-recibo-timbre="">
           <div className="recibo-logo">{logoUrl ? <img src={logoUrl} alt="Logotipo da empresa" /> : null}</div>
           <div className="recibo-empresa">
             <p className="recibo-razao">{company.legalName}</p>
@@ -129,7 +129,7 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
             <p>{`Telefone: ${formatPhoneBr(company.phone)}`}</p>
             <p>{`E-mail: ${company.email ?? ""}`}</p>
           </div>
-        </header>
+        </div>
       ) : null}
       {receipt.reversedAt ? (
         <p className="recibo-estornado">{`RECIBO ESTORNADO em ${formatReceiptInstant(receipt.reversedAt, entry.timezone)}. Sem validade como comprovante de pagamento.`}</p>

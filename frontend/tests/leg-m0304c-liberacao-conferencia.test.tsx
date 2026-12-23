@@ -175,7 +175,8 @@ test("T-47 quem espera a conferencia de outra pessoa verifica de novo sem recarr
 test("a saida para reparo nao espera a conferencia", async () => {
   serve("pending");
   const view = await mount("ACTIVE_CUSTODY");
-  assert.ok(text(view.host).includes("reparo"));
-  assert.ok(elements(view.host, (el) => el.localName === "button" && /reparo/i.test(text(el)) && propsOf(el).disabled !== true).length > 0);
+  const deadline = elements(view.host, (el) => el.localName === "input" && propsOf(el).type === "date")[0];
+  await act(async () => (propsOf(deadline).onChange as (event: unknown) => void)({ target: { value: "2027-01-20" } }));
+  assert.equal(propsOf(button(view.host, "Preparar saída para reparo")).disabled, false);
   await view.unmount();
 });

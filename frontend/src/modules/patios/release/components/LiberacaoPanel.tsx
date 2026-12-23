@@ -325,12 +325,14 @@ function ProcessReleasePanel({
   const legacyNotice = (
     <div data-liberacao-secao="conferencia">
       {legacyBilledUnavailable && waitsForLegacyCheck ? (
-        <Alert title="Liberação bloqueada" tone="warning">
-          {legacyCheckText}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={recheckLegacy}>
-            Tentar de novo
-          </Button>
-        </Alert>
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Alert title="Liberação bloqueada" tone="warning">
+            {legacyCheckText}{" "}
+            <Button type="button" size="sm" variant="secondary" onClick={recheckLegacy}>
+              Tentar de novo
+            </Button>
+          </Alert>
+        </div>
       ) : null}
       {legacyNoticeOn || denied ? (
         <ConferenciaPeriodoAviso
