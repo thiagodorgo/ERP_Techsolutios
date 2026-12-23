@@ -35,6 +35,9 @@ class WorkOrderApiEndpoints {
   static const vehicles = '/api/v1/vehicles';
   static const teams = '/api/v1/teams';
 
+  // Os pátios em que a pessoa pode abrir OS.
+  static const yardOptions = '/api/v1/work-orders/options/yards';
+
   static String workOrder(String id) => '/api/v1/work-orders/$id';
   static String workOrderStatus(String id) => '/api/v1/work-orders/$id/status';
   static String workOrderTimeline(String id) =>
