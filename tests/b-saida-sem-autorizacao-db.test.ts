@@ -821,8 +821,15 @@ if (!connectionString) {
     assert.equal(opened.status, 201, JSON.stringify(opened.body));
     assert.deepEqual(reason(waiting), [409, "exit_blocked_by_active_release"]);
     await ok("autoriza a liberação", call(people.supervisor, "POST", `/impound-processes/${opening}/release/approve`, { authority_reference: "OF-2", document_id: openingBody.document_id }), 200);
+    // Revogar exige outra pessoa, a referência do ato e a decisão da autoridade registrada.
+    const credential = await one(
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha') RETURNING id`, a.tenantId, randomUUID());
+    await run(
+      `INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at)
+       SELECT tenant_id, id, $2::uuid, 'APPROVED', now() FROM impound_releases WHERE process_id = $1::uuid`, opening, credential);
+    const revocation = { reason: "Autorizada por engano", reference: "OF-2", client_action_id: randomUUID() };
     const [revoked, trying] = await whileLocked(opening, [
-      () => call(people.supervisor2, "POST", `/impound-processes/${opening}/release/revert`, { reason: "Autorizada por engano" }), () => exit(people.supervisor, opening, openingBody),
+      () => call(people.supervisor2, "POST", `/impound-processes/${opening}/release/revert`, revocation), () => exit(people.supervisor, opening, openingBody),
     ]);
     assert.ok(revoked.status < 300, JSON.stringify(revoked.body));
     assert.deepEqual(reason(trying), [409, "exit_blocked_by_active_release"], "enquanto a revogação não confirma, a liberação aberta trava");
