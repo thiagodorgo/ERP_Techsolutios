@@ -24,7 +24,7 @@ if (!connectionString) {
     doP1: string[];
     doP2: string[];
     doTecnico: string[];
-    aprovacao: { p1: string; p2: string; semOs: string; fora: string };
+    aprovacao: { p1: string; p2: string; semPatio: string; semOs: string; fora: string };
     pessoas: Record<"p1" | "dois" | "empresa" | "administrador" | "nenhum" | "tecnico" | "visao", Pessoa>;
   };
 
@@ -86,6 +86,7 @@ if (!connectionString) {
     const aprovacao = {
       p1: await pedirAprovacao(m, pede, doP1[1]!),
       p2: await pedirAprovacao(m, pede, doP2[0]!),
+      semPatio: await pedirAprovacao(m, pessoas.dois.userId, semPatio),
       semOs: await pedirAprovacao(m, pede, null),
       fora: await pedirAprovacao(m, alguemDeFora, fora, m.outraOrg),
     };
@@ -177,13 +178,14 @@ if (!connectionString) {
 
   test("N-04 aprovação de OS de outro pátio não aparece, não abre e não se decide", async () => {
     const m = await mundo();
-    const { p1, dois, empresa, nenhum, visao } = m.pessoas;
+    const { p1, dois, empresa, administrador, nenhum, visao } = m.pessoas;
     const pendentes = async (quem: Pessoa, consulta = "") => (await ok(m, quem, `/approvals/pending${consulta}`)).map((item: { id: string }) => item.id).sort();
     const { aprovacao } = m;
     assert.deepEqual(await pendentes(p1), [aprovacao.p1, aprovacao.semOs].sort(), "a sem OS não é desta regra");
     assert.deepEqual(await pendentes(visao), [aprovacao.p1, aprovacao.semOs].sort());
     assert.deepEqual(await pendentes(nenhum), [aprovacao.semOs]);
-    for (const quem of [dois, empresa]) assert.deepEqual(await pendentes(quem), [aprovacao.p1, aprovacao.p2, aprovacao.semOs].sort());
+    assert.deepEqual(await pendentes(dois), [aprovacao.p1, aprovacao.p2, aprovacao.semOs].sort());
+    for (const quem of [empresa, administrador]) assert.deepEqual(await pendentes(quem), [aprovacao.p1, aprovacao.p2, aprovacao.semPatio, aprovacao.semOs].sort());
     assert.deepEqual(await pendentes(p1, `?workOrderId=${m.doP2[0]}`), []);
 
     const fotografia = async () => {
@@ -195,12 +197,15 @@ if (!connectionString) {
     for (const [sufixo, metodo, corpo] of pedidos) {
       const inexistente: Resposta = await chamar(m, p1, `/approvals/${randomUUID()}${sufixo}`, metodo, corpo);
       assert.equal(inexistente.status, 404);
-      for (const id of [aprovacao.p2, aprovacao.fora]) assert.deepEqual(await chamar(m, p1, `/approvals/${id}${sufixo}`, metodo, corpo), inexistente, `${metodo} ${sufixo}`);
+      for (const id of [aprovacao.p2, aprovacao.semPatio, aprovacao.fora]) assert.deepEqual(await chamar(m, p1, `/approvals/${id}${sufixo}`, metodo, corpo), inexistente, `${metodo} ${sufixo}`);
     }
     assert.equal(await fotografia(), antes, "a recusa não grava nada");
 
     assert.equal((await chamar(m, p1, `/approvals/${aprovacao.p1}`)).status, 200);
     assert.equal((await chamar(m, empresa, `/approvals/${aprovacao.p2}`)).status, 200);
     assert.equal((await chamar(m, p1, `/approvals/${aprovacao.p1}/approve`, "POST", { note: "ok" })).status, 200, "a do pátio dele segue sendo decidida");
+    // OS antiga, sem pátio e sem unidade: não fica presa. Decide quem vê a empresa inteira ou o administrador sem acesso gravado.
+    assert.equal((await chamar(m, administrador, `/approvals/${aprovacao.semPatio}/approve`, "POST", { note: "ok" })).status, 200);
+    assert.equal((await chamar(m, empresa, `/approvals/${aprovacao.p2}/reject`, "POST", { reason: "não" })).status, 200);
   });
 }
