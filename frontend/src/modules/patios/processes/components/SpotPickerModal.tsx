@@ -255,8 +255,10 @@ export function SpotPickerModal({
   );
 }
 
-function messageFor(err: unknown): string {
+export function messageFor(err: unknown): string {
   if (err instanceof ApiError) {
+    if (err.reason === "exit_blocked_by_renajud") return "Veículo com Renajud ativo não pode mudar de pátio. Escolha uma vaga neste mesmo pátio.";
+    if (err.reason === "spot_process_mismatch") return "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.";
     if (err.status === 409) return "A vaga não está mais livre ou o processo já está estacionado. Recarregue e tente novamente.";
     if (err.status === 422) return "Movimentação não permitida para o estado atual do processo.";
     return err.safeMessage;

@@ -12,7 +12,6 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
-  type AccrualRunStatus,
   type ChargeActorReadUnitRunner,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
@@ -36,6 +35,7 @@ import {
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
@@ -43,19 +43,42 @@ import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
+import { decideLegacyChargeBasis } from "../release/release-legacy-billed-period.js";
 
-export type StartRunInput = {
+// B-GRV-VARREDURA-DIARIA-500 — a volta de diárias de UMA organização. A reserva (`token`, `leaseMs`) diz quem está com
+// a volta; quem a perdeu para de gravar.
+export type ClaimRunInput = {
   readonly tenantId: string;
   readonly runDate: string; // "YYYY-MM-DD"
+  readonly token: string;
+  readonly leaseMs: number;
+  // Volta completa há menos que isto não se repete (0 = sempre pode).
+  readonly minIntervalMs: number;
 };
 
-export type FinishRunInput = {
-  readonly tenantId: string;
+export type ClaimedRun = {
+  readonly kind: "claimed";
   readonly runId: string;
-  readonly status: Exclude<AccrualRunStatus, "running">;
+  readonly cursorProcessId?: string;
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+};
+
+export type ClaimRunResult = ClaimedRun | { readonly kind: "busy" } | { readonly kind: "not_due" };
+
+export type CheckpointRunInput = {
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly token: string;
+  // `running` renova a reserva; `partial` e `completed` a soltam.
+  readonly status: "running" | "partial" | "completed";
+  readonly leaseMs: number;
+  readonly cursorProcessId?: string;
+  readonly processedCount: number;
+  readonly accruedCount: number;
+  readonly errorCount: number;
+  readonly remainingCount?: number;
 };
 
 export type ReconcileRemovalExitInput = {
@@ -92,6 +115,8 @@ export interface ChargeRepository {
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
   // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-GRV-COBRANCA-MANUAL-REENVIO: a cobrança que já ocupa a chave do lançamento à mão, na organização inteira.
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
   createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
   reconcileRemovalExit(
@@ -118,10 +143,15 @@ export interface ChargeRepository {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   // Candidatos do SWEEP: processos com t0 (entered_at) e AINDA acumulando (frozen_at NULL). Prisma-only (o sweep
   // é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam accrueProcess direto).
-  listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
-  // Bookkeeping do sweep.
-  startRun(input: StartRunInput): Promise<DailyAccrualRun>;
-  finishRun(input: FinishRunInput): Promise<void>;
+  // Página por cursor: ordem por `id` (imutável) e só `id > afterId`.
+  listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]>;
+  countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number>;
+  // Toma a volta aberta (ou abre uma): uma por vez em cada organização.
+  claimRun(input: ClaimRunInput): Promise<ClaimRunResult>;
+  // Grava o ponto da volta. `false` = a reserva não é mais de quem chamou: nada foi gravado.
+  checkpointRun(input: CheckpointRunInput): Promise<boolean>;
+  // Último avanço registrado da organização (ordem de justiça da passada).
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined>;
   reset?(): void;
 }
 
@@ -175,12 +205,81 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
   return cents;
 }
 
+// B-FECHA-BALCAO-QUITACAO-TELA (Emenda 2) — os textos que o PRÓPRIO SISTEMA grava ao estornar uma diária inteira. O texto é
+// o único dado que separa "estornada pelo sistema" (o dia pode ser relançado) de "dispensada por pessoa" (o dia nunca volta
+// a ser cobrado).
+// ESTA LISTA SÓ CRESCE. Nunca edite nem retire um texto: as linhas já gravadas com o texto antigo passariam a contar como
+// dispensa de pessoa e o dia deixaria de ser cobrado. Texto novo entra como item novo, e o antigo fica.
+export const SETTLEMENT_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (reconciliação de liberação)";
+export const ENTRY_CORRECTION_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (correção da data de entrada)";
+export const SYSTEM_DAILY_REVERSAL_TEXTS: readonly string[] = [
+  SETTLEMENT_DAILY_REVERSAL_TEXT,
+  ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
+  // Gravado pela conferência do sistema antigo (src/modules/release/legacy-billed-period-check-prisma.repository.ts).
+  "Estorno: diária já cobrada pelo sistema antigo",
+];
+
+export function isSystemDailyReversalText(text: string | null | undefined): boolean {
+  return typeof text === "string" && SYSTEM_DAILY_REVERSAL_TEXTS.includes(text.trim());
+}
+
+// Estorno automático com texto fora da lista seria lido como dispensa de pessoa: quebra aqui, antes de gravar.
+export function assertSystemDailyReversalText(text: string): void {
+  if (!isSystemDailyReversalText(text)) {
+    throw new Error("charging: automatic daily reversal text is not in SYSTEM_DAILY_REVERSAL_TEXTS");
+  }
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — diária desfeita por estorno: tem ajuste apontando para ela e líquido zero. Diária de
+// valor zero SEM ajuste continua contando (é diária lançada, só que grátis).
+export function isFullyReversedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return line.kind === "DAILY"
+    && lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id)
+    && dailyNetCents(line.id, lines) === 0;
+}
+
+// Diária dispensada INTEIRA por pessoa: zerada por ajuste, e nenhum dos ajustes é estorno do sistema.
+export function isWaivedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return isFullyReversedDaily(line, lines)
+    && !lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id
+      && isSystemDailyReversalText(other.description));
+}
+
+// Quem ocupa vaga na fila das diárias devidas: a não zerada sempre; a estornada pelo sistema nunca (contada, empurraria uma
+// diária boa para "a mais"); a dispensada por pessoa só quando o dia dela está entre os devidos (`dueDates`, as datas de
+// computeDuePeriods no mesmo instante da conta).
+export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): boolean {
+  if (line.kind !== "DAILY") return false;
+  if (!isFullyReversedDaily(line, lines)) return true;
+  return isWaivedDaily(line, lines) && line.refDate !== undefined && dueDates.has(line.refDate); // WAIVED_ONLY_INSIDE_PERIOD
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
+export function legacyHoldUnderLockError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before daily charges are posted.");
+}
+
+// Só cabe uma linha de reboque por processo, mesmo estornada. Estornada, ela não se relança nem se aponta: o caminho é
+// lançar como adicional.
+export function removalAlreadyChargedError(reversed: boolean): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", reversed
+    ? "O reboque deste processo foi estornado. Lance de novo como adicional, com a descrição \"Reboque\"."
+    : "A removal charge already exists for this process.");
+}
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — a chave do envio já foi usada: por outro pedido, outra pessoa ou outro processo. Sem
+// detalhes de propósito: a cobrança pode ser de um processo que a pessoa não vê.
+export function clientActionConflictError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "client_action_conflict", "This client action was already used by another charge request.");
+}
+
 export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
 
 // A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
-// LÍQUIDO POSITIVO. DAILY zerada por estorno NÃO cobre (o período volta a ser devido); líquido NEGATIVO é estado
+// LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
+// cobre o dia dela para sempre; líquido NEGATIVO é estado
 // financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
 export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
   const coverage = new Map<string, number>();
@@ -190,7 +289,7 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
     if (netCents < 0) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
-    if (netCents === 0) continue;
+    if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
     coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
   }
   return coverage;
@@ -224,6 +323,11 @@ export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], period
   return new Set(uncovered.slice(orphanCount));
 }
 
+type LegacyConferenceForTests = {
+  readonly legacyMapped: boolean;
+  readonly latest: Parameters<typeof decideLegacyChargeBasis>[1];
+};
+
 type StoredProfile = {
   readonly scope: ProfileScope;
   readonly model: DailyModel;
@@ -237,16 +341,26 @@ type StoredProfile = {
   readonly dailyItemCap?: number | null;
 };
 
+type MemoryAccrualRun = DailyAccrualRun & {
+  readonly cursorProcessId?: string;
+  readonly leaseToken?: string;
+  readonly leaseUntil?: number;
+  readonly lastProgressAt?: Date;
+};
+
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
 // impound repo de MEMÓRIA para (a) ler o processo (t0/frozen/yard/profile) e (b) ENCADEAR o CustodyEvent na cadeia
 // existente (reusa impound.appendEvent — NÃO duplica a lógica probatória). Perfis/timezone são injetados por teste.
 export class InMemoryChargeRepository implements ChargeRepository {
   private readonly charges: ProcessCharge[] = [];
-  private readonly runs: DailyAccrualRun[] = [];
+  private readonly runs: MemoryAccrualRun[] = [];
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
   private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
+  // Chave do lançamento à mão → cobrança (o par das colunas manual_action_id/manual_request_hash).
+  private readonly manualActions = new Map<string, { readonly chargeId: string; readonly manualRequestHash: string }>();
+  private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
 
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
@@ -334,11 +448,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
     // REMOVAL só 1 por processo (espelha o partial-unique process_charges_removal_once_key).
     if (charge.kind === "REMOVAL") {
-      const clash = this.charges.some((c) => c.tenantId === charge.tenantId && c.processId === charge.processId && c.kind === "REMOVAL");
+      const lines = this.charges.filter((c) => c.tenantId === charge.tenantId && c.processId === charge.processId);
+      const clash = lines.find((c) => c.kind === "REMOVAL");
       if (clash) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+        throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
       }
     }
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -346,6 +462,22 @@ export class InMemoryChargeRepository implements ChargeRepository {
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return charge;
+  }
+
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const claimed = this.manualActions.get(`${tenantId}:${manualActionId}`);
+    const charge = claimed && this.charges.find((line) => line.tenantId === tenantId && line.id === claimed.chargeId);
+    return claimed && charge
+      ? { charge, createdBy: charge.createdBy, manualRequestHash: claimed.manualRequestHash }
+      : undefined;
+  }
+
+  // Espelha o unique parcial (organização, chave): recusa ANTES da linha e do evento.
+  private claimManualAction(input: Pick<CreateManualChargeInput, "tenantId" | "manualActionId" | "manualRequestHash">, chargeId: string): void {
+    if (input.manualActionId === undefined || input.manualRequestHash === undefined) return;
+    const claim = `${input.tenantId}:${input.manualActionId}`;
+    if (this.manualActions.has(claim)) throw clientActionConflictError();
+    this.manualActions.set(claim, { chargeId, manualRequestHash: input.manualRequestHash });
   }
 
   async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -482,6 +614,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       createdAt: now,
       updatedAt: now,
     };
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -505,11 +638,12 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
       const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(SETTLEMENT_DAILY_REVERSAL_TEXT);
       await this.createManualCharge({
         tenantId: input.tenantId,
         processId: input.processId,
         kind: "ADJUSTMENT",
-        description: "Estorno de diária sobre-acumulada (reconciliação de liberação)",
+        description: SETTLEMENT_DAILY_REVERSAL_TEXT,
         quantity: "1.00",
         unitAmount: centsToMoney(Math.abs(residualCents)), // magnitude (CHECK unit_amount >= 0)
         totalAmount: centsToMoney(residualCents), // delta ASSINADO (append-only, cai na cadeia)
@@ -569,6 +703,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
       const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(input.description);
       await this.createManualCharge({
         tenantId: input.tenantId,
         processId: input.processId,
@@ -592,6 +727,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma.
+    if (process.status === "CANCELLED") return { created: false };
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
@@ -635,6 +772,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     );
     if (exists) return undefined;
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (memoryCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (memoryCtx?.enteredAt) {
       const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
       const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
@@ -660,6 +798,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!memoryCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
+    if (memoryCtx.legacyHold) throw legacyHoldUnderLockError();
     const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
     const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
@@ -684,11 +823,17 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
+    // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
+    const conference = this.legacyConference.get(`${tenantId}:${processId}`);
+    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null);
     return {
       tenantId,
       processId,
+      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: process.status,
       enteredAt: process.enteredAt,
-      frozenAt: process.frozenAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
+      frozenAt: process.frozenAt ?? process.voidedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
@@ -718,9 +863,36 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return [];
   }
 
-  async startRun(input: StartRunInput): Promise<DailyAccrualRun> {
+  async countAccrualCandidatesAfter(): Promise<number> {
+    return 0;
+  }
+
+  async claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
     const now = new Date();
-    const run: DailyAccrualRun = {
+    const lease = { leaseToken: input.token, leaseUntil: now.getTime() + input.leaseMs, lastProgressAt: now };
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && (run.status === "running" || run.status === "partial"));
+    if (index >= 0) {
+      const open = this.runs[index];
+      if (open.leaseUntil !== undefined && open.leaseUntil > now.getTime()) return { kind: "busy" };
+      this.runs[index] = { ...open, ...lease, status: "running", remainingCount: undefined, sliceCount: open.sliceCount + 1 };
+      return {
+        kind: "claimed",
+        runId: open.id,
+        cursorProcessId: open.cursorProcessId,
+        processedCount: open.processedCount,
+        accruedCount: open.accruedCount,
+        errorCount: open.errorCount,
+      };
+    }
+    const tooRecent = this.runs.some(
+      (run) =>
+        run.tenantId === input.tenantId &&
+        run.status === "completed" &&
+        run.finishedAt !== undefined &&
+        run.finishedAt.getTime() > now.getTime() - input.minIntervalMs,
+    );
+    if (tooRecent) return { kind: "not_due" };
+    const run: MemoryAccrualRun = {
       id: randomUUID(),
       tenantId: input.tenantId,
       runDate: input.runDate,
@@ -728,24 +900,39 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processedCount: 0,
       accruedCount: 0,
       errorCount: 0,
+      sliceCount: 1,
       startedAt: now,
       createdAt: now,
+      ...lease,
     };
     this.runs.push(run);
-    return run;
+    return { kind: "claimed", runId: run.id, processedCount: 0, accruedCount: 0, errorCount: 0 };
   }
 
-  async finishRun(input: FinishRunInput): Promise<void> {
-    const index = this.runs.findIndex((r) => r.tenantId === input.tenantId && r.id === input.runId);
-    if (index < 0) return;
+  async checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && run.id === input.runId && run.leaseToken === input.token);
+    if (index < 0) return false;
+    const now = new Date();
+    const open = input.status === "running";
     this.runs[index] = {
       ...this.runs[index],
       status: input.status,
+      cursorProcessId: input.cursorProcessId,
       processedCount: input.processedCount,
       accruedCount: input.accruedCount,
       errorCount: input.errorCount,
-      finishedAt: new Date(),
+      remainingCount: input.remainingCount,
+      lastProgressAt: now,
+      leaseToken: open ? input.token : undefined,
+      leaseUntil: open ? now.getTime() + input.leaseMs : undefined,
+      finishedAt: input.status === "completed" ? now : undefined,
     };
+    return true;
+  }
+
+  async lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    const progress = this.runs.flatMap((run) => (run.tenantId === tenantId && run.lastProgressAt ? [run.lastProgressAt.getTime()] : []));
+    return progress.length > 0 ? new Date(Math.max(...progress)) : undefined;
   }
 
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────
@@ -755,6 +942,11 @@ export class InMemoryChargeRepository implements ChargeRepository {
 
   setTimezoneForTests(tenantId: string, processId: string, timezone: string): void {
     this.timezones.set(`${tenantId}:${processId}`, timezone);
+  }
+
+  // Conferência do sistema antigo: legacyMapped=false cobre o processo comum e o SÓ promovido do arquivo.
+  setLegacyConferenceForTests(tenantId: string, processId: string, conference: LegacyConferenceForTests): void {
+    this.legacyConference.set(`${tenantId}:${processId}`, conference);
   }
 
   getRunsForTests(): readonly DailyAccrualRun[] {
@@ -781,6 +973,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.regimeByProcess.clear();
     this.timezones.clear();
     this.entryReceipts.clear();
+    this.legacyConference.clear();
   }
 }
 
@@ -872,6 +1065,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
         currency: row.receipt.currency,
         paymentMethod: row.paymentMethod,
       }));
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
+  hasEntry(tenantId: string, entryId: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
   }
 
   reset(): void {

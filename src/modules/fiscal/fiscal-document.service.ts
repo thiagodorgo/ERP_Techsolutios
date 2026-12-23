@@ -84,7 +84,7 @@ export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOp
 // A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
 // `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
 // nunca transportada ao banco.
-type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string };
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string; processId?: string; archived?: boolean };
 
 function invalidListQuery(): FiscalDocumentError {
   return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
@@ -113,17 +113,27 @@ function parseOptionalListUuid(value: unknown): string | undefined {
   return text;
 }
 
+// B-NFSE-TELA F5 — `archived=true` mostra só as arquivadas; ausente, as arquivadas ficam fora. Qualquer outro valor: 422.
+function parseOptionalListArchived(value: unknown): boolean | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (text !== "true") throw invalidListQuery();
+  return true;
+}
+
 function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
   const raw = (rawQuery ?? {}) as Record<string, unknown>;
   const status = parseOptionalListStatus(raw.status);
   const yardId = parseOptionalListUuid(raw.yardId);
   const processId = parseOptionalListUuid(raw.processId);
+  const archived = parseOptionalListArchived(raw.archived);
   return {
     page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
     pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
     ...(status ? { status } : {}),
     ...(yardId ? { yardId } : {}),
     ...(processId ? { processId } : {}),
+    ...(archived ? { archived } : {}),
   };
 }
 
@@ -359,6 +369,7 @@ export class FiscalDocumentService {
       tenantId: actor.tenantId,
       actorId: actor.userId,
       clientActionId: parsed.clientActionId,
+      reissue: parsed.reissue,
       processId: target.processId,
       chargeId: target.chargeId,
       recipient,

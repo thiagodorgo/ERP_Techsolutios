@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { createLogger } from "../../infra/logging/logger.js";
 
-import { BUSINESS_TIMEZONE, deriveCompetencia } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import {
   accountInactiveError,
@@ -12,6 +12,7 @@ import {
   type FinancialAccountRef,
 } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
@@ -26,13 +27,18 @@ import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryCompositi
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
+  countsInDailyQueue,
   createMemorySettlementUnitRunner,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
+  ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   getMemoryManualSettlementStoreForTests,
   InMemoryChargeRepository,
+  clientActionConflictError,
   InMemoryRemovalUnitRunner,
+  isFullyReversedDaily,
   isRemovalExitAdjustment,
+  isSystemDailyReversalText,
   type ChargeRepository,
   type ReconcileRemovalExitInput,
   type ReconcileRemovalExitResult,
@@ -67,6 +73,8 @@ import {
   type ProcessCharge,
   type CreateChargeWithItemInput,
   type EntryCompositionReceipt,
+  type ManualChargeKey,
+  type SubmitManualChargeResult,
   type RegisterEntryCompositionResult,
   type RemovalUnitRunner,
   type ReleaseChargeState,
@@ -77,6 +85,7 @@ import {
 import {
   buildSettlementFingerprint,
   assertEntryChargeDecimal12_2,
+  manualRequestHash,
   moneyToCents,
   multiplyMoney,
   optionalString,
@@ -95,7 +104,14 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
-const CANDIDATE_PAGE = 500;
+// B-GRV-VARREDURA-DIARIA-500 — a volta percorre TODOS os processos por cursor, em páginas, e grava onde parou a cada
+// CHECKPOINT_PROCESSES processos ou CHECKPOINT_MS. A reserva vence sozinha se o servidor cair no meio.
+const CANDIDATE_PAGE = 200;
+const CHECKPOINT_PROCESSES = 25;
+const CHECKPOINT_MS = 30_000;
+const RUN_LEASE_MS = 600_000;
+// Linhas de aviso por volta; acima disso só o resumo por motivo, no fim (milhares de veículos sem tarifa a cada hora).
+const LAP_LOG_LINES = 20;
 // C4 — observabilidade do fail-closed POR PROCESSO (sem PII: só tenantId/processId/reason). O error_count no
 // DailyAccrualRun conta; o log warn torna a diária bloqueada RASTREÁVEL na operação.
 const logger = createLogger();
@@ -107,7 +123,47 @@ export type TenantAccrualScanResult = {
   readonly errors: number;
 };
 
+export type TenantAccrualSliceOptions = {
+  // Milissegundos; lido de novo a cada processo (a passada é longa e a diária leva a hora em que foi lançada).
+  readonly clock: () => number;
+  readonly maxProcesses: number;
+  readonly maxMs: number;
+  readonly minIntervalMs: number;
+};
+
+// Uma fatia da volta. As contagens são SÓ desta fatia; as da volta inteira ficam no DailyAccrualRun.
+//   completed  todos os processos visitados        partial  acabou a fatia; `remaining` diz quantos faltam
+//   busy       outra passada está com a volta      not_due  a última volta completa é recente demais
+//   lost       a reserva venceu e outra passada tomou a volta: esta parou sem gravar mais nada
+export type TenantAccrualSliceResult = {
+  readonly outcome: "completed" | "partial" | "busy" | "not_due" | "lost";
+  readonly runId?: string;
+  readonly processed: number;
+  readonly accrued: number;
+  readonly errors: number;
+  readonly remaining?: number;
+};
+
+type AccrualWarn = (fields: Record<string, unknown> & { readonly reason: string }, message: string) => void;
+const warnAccrual: AccrualWarn = (fields, message) => logger.warn(fields, message);
+
+// Avisos de UMA volta, em memória: quantas linhas já saíram e quantos avisos por motivo.
+class LapLog {
+  private lines = 0;
+  readonly reasons = new Map<string, number>();
+  constructor(readonly runId: string) {}
+
+  // Conta o motivo e diz se a linha ainda cabe no limite da volta.
+  admit(reason: string): boolean {
+    this.reasons.set(reason, (this.reasons.get(reason) ?? 0) + 1);
+    this.lines += 1;
+    return this.lines <= LAP_LOG_LINES;
+  }
+}
+
 export class ChargeService {
+  private readonly lapLogs = new Map<string, LapLog>();
+
   constructor(
     private readonly repository: ChargeRepository,
     private readonly resolveTariff: TariffResolver,
@@ -277,9 +333,44 @@ export class ChargeService {
     return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
+  // B-GRV-COBRANCA-MANUAL-REENVIO — a porta HTTP do lançamento à mão, com ou sem item. Com chave, o mesmo pedido devolve
+  // a cobrança já gravada (nenhuma linha, evento ou auditoria nova) e a chave com outro pedido é recusada. A chave é
+  // relida depois de QUALQUER recusa, com a transação já desfeita: o primeiro envio pode ter confirmado no meio. Sem
+  // chave, a via de hoje.
+  async submitManual(actor: ChargeActorContext, processId: string, body: RawRecord, hasItem: boolean): Promise<SubmitManualChargeResult> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r submit
+    const manualActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
+    const key = manualActionId === undefined ? undefined : { manualActionId, manualRequestHash: manualRequestHash(normalizedId, body, hasItem) };
+    const attempt = () => (hasItem ? this.createWithItem(actor, normalizedId, body, key) : this.createManual(actor, normalizedId, body, key));
+    if (key === undefined) return { charge: await attempt(), replayed: false };
+    const known = await this.findManualReplay(actor, normalizedId, key);
+    if (known !== undefined) return { charge: known, replayed: true };
+    try {
+      return { charge: await attempt().catch(rethrowKeyCollision), replayed: false };
+    } catch (error) {
+      const late = await this.findManualReplay(actor, normalizedId, key);
+      if (late === undefined) throw error;
+      return { charge: late, replayed: true };
+    }
+  }
+
+  // A cobrança já gravada com a chave, lida no recorte de pátio do ator (fora dele, 404). Outro pedido, outra pessoa ou
+  // outro processo com a mesma chave: 409 sem detalhes.
+  private async findManualReplay(actor: ChargeActorContext, processId: string, key: ManualChargeKey): Promise<ProcessCharge | undefined> {
+    const found = await this.withActorReadUnit(actor, processId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return scope.charges.findManualChargeByAction(actor.tenantId, key.manualActionId);
+    });
+    if (found === undefined) return undefined;
+    // O processo faz parte da impressão digital: a chave usada em outro processo também cai aqui.
+    if (found.createdBy !== actor.userId || found.manualRequestHash !== key.manualRequestHash) throw clientActionConflictError();
+    return found.charge;
+  }
+
   // POST /impound-processes/:id/charges — REMOVAL/ADDITIONAL/ADJUSTMENT manual (charging:create). DAILY é privativa
   // do motor. ADJUSTMENT (RN-DIA-05) exige o encargo corrigido + carrega delta COM SINAL (append-only, nunca UPDATE).
-  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createManual(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r manual
     const kind = parseManualValueChargeKind(body.kind);
@@ -310,11 +401,13 @@ export class ChargeService {
         throw new ChargeError(422, "CHARGE_INVALID", "adjustment_of_adjustment", "An ADJUSTMENT cannot target another ADJUSTMENT.");
       }
     }
+    const description = optionalString(body.description);
+    if (isSystemDailyReversalText(description)) throw reservedDescriptionError(); // RESERVED_REVERSAL_TEXT
     return this.repository.createManualCharge({
       tenantId: actor.tenantId,
       processId: normalizedId,
       kind,
-      description: optionalString(body.description),
+      description,
       quantity,
       unitAmount,
       totalAmount,
@@ -324,6 +417,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -332,7 +426,7 @@ export class ChargeService {
   // aplica R-1 a R-3 (applyItemTerms). Nunca cobra zero em silêncio: sem tarifa → 422 no_current_tariff; tarifa sem
   // modalidade → 422 billing_mode_unset. A diária é privativa do motor (422 daily_is_engine_only). O unitário só vem
   // do corpo na modalidade AMOUNT (Por Valor, quantidade 1); fora dela → 422 unit_amount_not_allowed.
-  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+  async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord, key?: ManualChargeKey): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r item
     const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
@@ -404,6 +498,7 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
       scopeActor: actor,
+      ...key,
     });
   }
 
@@ -593,16 +688,20 @@ export class ChargeService {
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
       // C3 — pendência de reconciliação: mais DAILY persistidas do que o motor projeta AGORA (congelamento
       // retroativo / queda de teto). O ledger é append-only → NÃO estorna aqui; só sinaliza (reconciliação = PR-10).
-      const persistedDailies = lines.filter((line) => line.kind === "DAILY").length;
+      const dueDates = dueRefDates(ctx, asOf);
+      const persistedDailies = lines.filter((line) => countsInDailyQueue(line, lines, dueDates)).length; // REVERSED_NOT_COUNTED_GUIDE
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
       if (requested) {
         projection = await this.projectDailies(actor.tenantId, ctx, lines, params, balanceCents);
       }
     } else if (requested) {
       // Processo que ainda não entrou no pátio não acumula diária: a simulação é vazia (nada bloqueado).
-      projection = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
+      projection = ctx.legacyHold
+        ? { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff", blockedBy: "legacy_billed_period_unconfirmed" }
+        : { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
     return {
+      ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
       currency,
       lines: this.catalogForNames ? await withChargeCatalogNames(actor.tenantId, lines, this.catalogForNames) : lines,
@@ -630,6 +729,8 @@ export class ChargeService {
     balanceCents: number,
   ): Promise<NonNullable<ChargeStatement["projection"]>> {
     const blocked = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff" as const };
+    // Em conferência não há o que simular: quantas diárias são do ERP só se sabe depois dela.
+    if (ctx.legacyHold) return { ...blocked, blockedBy: "legacy_billed_period_unconfirmed" };
     const periods = computeDuePeriods(params);
     const uncovered = dailyUncoveredPeriodSeqs(lines, periods);
     const pending = periods.filter((period) => uncovered.has(period.periodSeq));
@@ -676,10 +777,10 @@ export class ChargeService {
   // título, sem recebimento, sem recibo gravado) — só o estorno residual + o carimbo `settled_*` + o evento
   // SETTLEMENT que o legado fazia. É o que destrava o gate de liberação do processo cuja única pendência é
   // DAILY sobre-acumulada (paridade `D-MIG-PARIDADE-MINIMA`: mesmo gatilho, mesmo resultado).
-  async settle(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ManualSettlementResult> {
+  async settle(actor: ChargeActorContext, processId: string, body: RawRecord, now: Date = new Date()): Promise<ManualSettlementResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r settle
-    const parsed = parseSettlementBody(body);
+    const parsed = parseSettlementBody(body, now);
     // Só o ATO DE DINHEIRO tem conta/meio/seleção de linhas; o de reconciliação não move dinheiro.
     const money = parsed.kind === "settlement" ? parsed : undefined;
     const fingerprint = buildSettlementFingerprint({
@@ -715,7 +816,7 @@ export class ChargeService {
     const competencia = deriveCompetencia(parsed.occurredAt);
     const runner = await this.resolveSettlementUnit();
     try {
-      return await runner.run(actor.tenantId, (unit) =>
+      return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
           actor,
           tenantId: actor.tenantId,
@@ -727,7 +828,7 @@ export class ChargeService {
           accountId: money?.accountId,
           competencia,
         }),
-      );
+      ));
     } catch (error) {
       if (error instanceof ManualSettlementDuplicateActionError) {
         // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
@@ -743,6 +844,37 @@ export class ChargeService {
       }
       throw error;
     }
+  }
+
+  // B-FECHA-BALCAO-QUITACAO-TELA — PRÉVIA da quitação: o valor que o ato aceita AGORA, lido na mesma unidade, sob a mesma
+  // trava e pela mesma conta do ato (computeSettleable). Não grava nada. O `balance` da guia não serve: ele soma as diárias
+  // além do congelamento, que o ato não cobra.
+  async getSettlementPreview(actor: ChargeActorContext, processId: string, now: Date = new Date()): Promise<SettlementPreview> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r settlement-preview
+    const runner = await this.resolveSettlementUnit();
+    const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
+    const { state, ledger } = read;
+    const settleable = computeSettleable(state, ledger);
+    const dueCents = settleable.totalDueCents; // PREVIEW_DUE
+    const accountReader = await this.resolveAccountReader();
+    const registered = read.yardFinancialAccountId === null
+      ? undefined
+      : await accountReader.findAccount(actor.tenantId, read.yardFinancialAccountId);
+    const accountProblem = settlementAccountProblem(registered, settleable.currency);
+    const today = deriveBusinessDate(now);
+    return {
+      kind: dueCents > 0 ? "payment" : settleable.open.length > 0 ? "reconciliation" : "nothing_due",
+      amount: centsToMoneyString(dueCents),
+      currency: settleable.currency,
+      chargeCount: settleable.payable.length,
+      reversedDailyCount: state.overAccruedDailyIds.filter((id) => dailyNetCents(id, ledger) !== 0).length,
+      account: registered && accountProblem === null ? { id: registered.id, name: registered.name } : null,
+      accountProblem,
+      today,
+      earliestPaidOn: read.frozenAt ? deriveBusinessDate(read.frozenAt) : today,
+      cashSessionOpen: null,
+    };
   }
 
   // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
@@ -817,6 +949,9 @@ export class ChargeService {
   async getReleaseChargeState(tenantId: string, processId: string, now: Date = new Date()): Promise<ReleaseChargeState | undefined> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return undefined;
+    // Do sistema antigo e em conferência, com ou sem data de entrada: o estado não é apurável. É este leitor que o leilão,
+    // a reciclagem e a liquidação chamam SOB a trava do processo; todos recusam com 409 quando não há estado.
+    if (ctx.legacyHold) return undefined; // LEGACY_HOLD_STATE
     const lines = await this.repository.listCharges({ tenantId, processId });
     return computeReleaseChargeState(ctx, lines, now);
   }
@@ -825,10 +960,12 @@ export class ChargeService {
   // resumida), NUNCA linhas itemizadas/tarifa/placa (débitos itemizados = PR-17). Total devido = Σ do LÍQUIDO das
   // linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL) AINDA NÃO quitadas (settled_at NULL), cada uma somada aos seus
   // ADJUSTMENTs (dailyNetCents é genérico p/ qualquer encargo). Tudo quitado → 0,00. Centavo EXATO (sem float).
-  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string }> {
+  // Veículo do sistema antigo em conferência traz `underReview`: o portal troca o valor por "Em conferência".
+  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-    return { totalDueCents: publicDueCents(lines), currency };
+    return { totalDueCents: publicDueCents(lines), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
   }
 
   // Ω5P PR-17 — READ-PORT do owner-portal (dossiê, débitos ITEMIZADOS §2.8 / RN-POR-02). A "memória de cálculo
@@ -849,6 +986,7 @@ export class ChargeService {
     readonly items: ReadonlyArray<{ readonly kind: Exclude<ChargeKind, "ADJUSTMENT">; readonly subtotalCents: number; readonly count: number }>;
     readonly capReached: boolean;
     readonly totalDueCents: number;
+    readonly underReview?: true;
   }> {
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
@@ -871,7 +1009,7 @@ export class ChargeService {
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
     // REMOVAL +150,00 · ADDITIONAL −0,20 → 150,00 no dossiê × 149,80 na consulta — MÉDIA-1/R-omega5p-pr17).
-    const { totalDueCents } = await this.getPublicSummary(tenantId, processId);
+    const { totalDueCents, underReview } = await this.getPublicSummary(tenantId, processId);
     // capReached: reusa o motor de acumulação (mesma projeção do getStatement) — asOf congelado quando frozen.
     let capReached = false;
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
@@ -879,7 +1017,7 @@ export class ChargeService {
       const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
-    return { currency, items, capReached, totalDueCents };
+    return { currency, items, capReached, totalDueCents, ...(underReview ? { underReview } : {}) };
   }
 
   // B-LEG-IMPRESSOS-F2c-srv — o livro do processo e o teto do item diária para a tabela de itens do termo de liberação
@@ -926,9 +1064,10 @@ export class ChargeService {
     processId: string,
     now: Date = new Date(),
   ): Promise<{ dueCents: number; overAccruedUnreconciled: boolean; currency: string } | undefined> {
-    const state = await this.getReleaseChargeState(tenantId, processId, now);
-    if (!state) return undefined;
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (!ctx) return undefined;
     const lines = await this.repository.listCharges({ tenantId, processId });
+    const state = computeReleaseChargeState(ctx, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const overAccrued = new Set(state.overAccruedDailyIds);
     let dueCents = 0;
@@ -938,7 +1077,10 @@ export class ChargeService {
       if (overAccrued.has(line.id)) continue;
       dueCents += dailyNetCents(line.id, lines);
     }
-    const overAccruedUnreconciled = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
+    const hasUnreconciledOverAccrual = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
+    // Veículo do sistema antigo em conferência: o valor ainda não está fechado, então a cobrança on-line recusa.
+    const legacyHold = ctx.legacyHold === true;
+    const overAccruedUnreconciled = legacyHold ? true : hasUnreconciledOverAccrual;
     return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
   }
 
@@ -947,6 +1089,8 @@ export class ChargeService {
   //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
   // - Entrada para MAIS CEDO: acumula as diárias faltantes do novo início do horizonte pela COBERTURA líquida por
   //   refDate. Nenhum period_seq persistido é renumerado: a cadeia de custódia antiga não é reescrita.
+  // - LIBERAÇÃO ABERTA, em qualquer sentido (outro dia ou só a hora): lança tudo o que ficou devido até o congelamento.
+  //   Processo que já saiu também guarda o congelamento, mas fica fora: nele a correção não ganha lançamento novo.
   async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return 0;
@@ -964,13 +1108,25 @@ export class ChargeService {
         tenantId,
         processId,
         estornos: overAccrued.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
-        description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+        description: ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
         actorId,
         occurredAt: now,
       });
     }
     if (previousEnteredAt !== undefined && previousEnteredAt.getTime() > ctx.enteredAt.getTime()) {
       reconciled += await this.accrueEarlierDailies(tenantId, processId, ctx, previousEnteredAt, actorId, now);
+    }
+    // Com a liberação aberta ninguém mais varre o processo: o dia que a correção tornou devido, no começo ou no fim, é
+    // lançado aqui; senão a prévia cobraria a menos e o consumo recusaria a saída. Se a correção estornou diária JÁ PAGA,
+    // não lança (o acerto é estornar a quitação).
+    const reversesPaidDaily = overAccrued.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, lines) !== 0); // PAID_REVERSAL_DOES_NOT_REPOST
+    const releaseOpen = ctx.frozenAt !== undefined && ctx.processStatus === "RELEASE_IN_PROGRESS"; // OPEN_RELEASE_ONLY
+    if (releaseOpen && !reversesPaidDaily) { // OPEN_RELEASE_CORRECTION_POSTS_ALL_DUE
+      const posted = await this.accrueProcess(tenantId, processId, now, actorId);
+      // Dia devido que não pôde ser lançado (sem tarifa vigente, por exemplo) prenderia o veículo em silêncio: a correção
+      // inteira é recusada e desfeita. Em conferência do sistema antigo nada é lançado, e isso não é falha da correção.
+      if (posted.errors > 0 && !ctx.legacyHold) throw entryCorrectionDailyUnpostableError(); // UNPOSTABLE_REFUSES_CORRECTION
+      reconciled += posted.accrued;
     }
     return reconciled;
   }
@@ -987,6 +1143,7 @@ export class ChargeService {
     actorId: string | undefined,
     now: Date,
   ): Promise<number> {
+    if (ctx.legacyHold) return 0; // em conferência: a correção da entrada não falha nem lança; a diária sai depois
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
     const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
@@ -1037,9 +1194,14 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
+  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
-    if (!ctx || !ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
+    if (!ctx) return { examined: false, accrued: 0, errors: 0 };
+    // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
+    // liberação e o leilão recusarem. Nenhum dia se perde: a diária é lançada depois, por data que falta.
+    if (ctx.legacyHold) return { examined: true, accrued: 0, errors: 1 }; // LEGACY_HOLD_ACCRUAL
+    // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
+    if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
@@ -1059,7 +1221,7 @@ export class ChargeService {
       // contiguidade do period_seq) e sinaliza. O próximo run tenta de novo quando a config existir.
       if (!ctx.dailyServiceCatalogId) {
         errors += 1;
-        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
+        warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
         break;
       }
       const tariff = await this.resolveTariff({
@@ -1075,7 +1237,7 @@ export class ChargeService {
       // FAIL-CLOSED: sem tarifa vigente na refDate ⇒ NÃO cobra 0; PARA e sinaliza (catch-up quando publicada).
       if (!tariff) {
         errors += 1;
-        logger.warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
+        warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
         break;
       }
       try {
@@ -1094,9 +1256,9 @@ export class ChargeService {
         });
         if (result.created) accrued += 1;
       } catch (error) {
-        if (error instanceof ChargeError && error.reason === "daily_not_due_under_lock") {
+        if (error instanceof ChargeError && (error.reason === "daily_not_due_under_lock" || error.reason === "legacy_billed_period_unconfirmed")) {
           errors += 1;
-          logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "daily_not_due_under_lock" }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto); para o laço");
+          warn({ tenantId, processId, periodSeq: period.periodSeq, reason: error.reason }, "charging.accrue-daily: recusada sob a trava (período de leilão aberto ou conferência do sistema antigo); para o laço");
           break;
         }
         throw error;
@@ -1105,32 +1267,154 @@ export class ChargeService {
     return { examined: true, accrued, errors };
   }
 
-  // Varredura de UM tenant (o sweep chama por tenant). Abre DailyAccrualRun(running) → acumula por candidato
-  // (try/catch POR candidato isola o raio de dano — F-4) → fecha (completed/failed + counts).
+  // B-LEG-M03-CONFERENCIA-PERIODO — fecha as diárias de um veículo do sistema ANTIGO antes da saída para outro destino.
+  // Processo comum ou só promovido: não faz nada (hold false, errors 0), como antes deste bloco.
+  async closeLegacyDailiesForExit(tenantId: string, processId: string, exitAt: Date, actorId?: string): Promise<{ readonly hold: boolean; readonly errors: number }> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
+    if (ctx?.legacyHold === undefined) return { hold: false, errors: 0 };
+    if (ctx.legacyHold) return { hold: true, errors: 0 };
+    return { hold: false, errors: (await this.accrueProcess(tenantId, processId, exitAt, actorId)).errors };
+  }
+
+  // Volta inteira de UMA organização, sem limite de fatia nem intervalo mínimo, com a hora fixa em `now`. Se ficou uma
+  // volta aberta, continua dela. A tarefa de hora em hora usa accrueTenantSlice.
   async accrueTenantScan(tenantId: string, now: Date = new Date()): Promise<TenantAccrualScanResult> {
-    const run = await this.repository.startRun({ tenantId, runDate: now.toISOString().slice(0, 10) });
+    const slice = await this.accrueTenantSlice(tenantId, {
+      clock: () => now.getTime(),
+      maxProcesses: Number.POSITIVE_INFINITY,
+      maxMs: Number.POSITIVE_INFINITY,
+      minIntervalMs: 0,
+    });
+    if (slice.outcome !== "completed" || !slice.runId) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "accrual_run_busy", "Another pass is accruing dailies for this organization.");
+    }
+    return { runId: slice.runId, processed: slice.processed, accrued: slice.accrued, errors: slice.errors };
+  }
+
+  // Uma FATIA da volta: toma a reserva, visita processos a partir do ponto gravado e para em `completed` ou `partial`.
+  // Uma transação por diária (accrueDailyCharge trava só aquele processo e confere a cobertura do dia sob a trava):
+  // refazer um trecho depois de uma queda não repete dia. try/catch POR processo isola o raio de dano (F-4).
+  async accrueTenantSlice(tenantId: string, options: TenantAccrualSliceOptions): Promise<TenantAccrualSliceResult> {
+    const { clock, maxProcesses, maxMs, minIntervalMs } = options;
+    const startedAt = clock();
+    const token = randomUUID();
+    const claim = await this.repository.claimRun({
+      tenantId,
+      runDate: new Date(startedAt).toISOString().slice(0, 10),
+      token,
+      leaseMs: RUN_LEASE_MS,
+      minIntervalMs,
+    });
+    if (claim.kind !== "claimed") return { outcome: claim.kind, processed: 0, accrued: 0, errors: 0 };
+
+    const lapLog = this.lapLogFor(tenantId, claim.runId);
+    const warn: AccrualWarn = (fields, message) => {
+      if (lapLog.admit(fields.reason)) logger.warn(fields, message);
+    };
+    const pageSize = CANDIDATE_PAGE;
+    let cursor = claim.cursorProcessId;
+    let visited = 0;
     let processed = 0;
     let accrued = 0;
     let errors = 0;
+    const progress = () => ({
+      tenantId,
+      runId: claim.runId,
+      token,
+      leaseMs: RUN_LEASE_MS,
+      cursorProcessId: cursor,
+      processedCount: claim.processedCount + processed,
+      accruedCount: claim.accruedCount + accrued,
+      errorCount: claim.errorCount + errors,
+    });
+    const lostLease = (runId: string): TenantAccrualSliceResult => {
+      this.lapLogs.delete(tenantId);
+      logger.warn({ tenantId, runId }, "charging.accrue-daily: outra passada tomou a volta; esta parou");
+      return { outcome: "lost", runId, processed, accrued, errors };
+    };
+    const sliceSpent = () => visited > 0 && (visited >= maxProcesses || clock() - startedAt >= maxMs);
+    const checkpointDue = (since: number, last: number) => since >= CHECKPOINT_PROCESSES || clock() - last >= CHECKPOINT_MS;
+
+    let saved = progress();
+    let sinceCheckpoint = 0;
+    let lastCheckpointAt = startedAt;
     try {
-      const candidates = await this.repository.listAccrualCandidates(tenantId, CANDIDATE_PAGE);
-      for (const processId of candidates) {
-        try {
-          const result = await this.accrueProcess(tenantId, processId, now);
-          if (result.examined) processed += 1;
-          accrued += result.accrued;
-          errors += result.errors;
-        } catch {
-          errors += 1; // isola o candidato que lança; o run segue
+      let lapDone = false;
+      let spent = false;
+      while (!lapDone) {
+        const page = await this.repository.listAccrualCandidates(tenantId, pageSize, cursor);
+        for (const processId of page) {
+          spent = sliceSpent();
+          if (spent) break;
+          try {
+            const result = await this.accrueProcess(tenantId, processId, new Date(clock()), undefined, warn);
+            if (result.examined) processed += 1;
+            accrued += result.accrued;
+            errors += result.errors;
+          } catch (error) {
+            errors += 1; // isola o processo que lança; ele é tentado de novo na volta seguinte
+            if (lapLog.admit(scanErrorReason(error))) {
+              logger.warn({ tenantId, processId, err: scanErrorReason(error) }, "charging.accrue-daily: processo falhou; a volta segue");
+            }
+          }
+          visited += 1;
+          sinceCheckpoint += 1;
+          cursor = processId;
+          if (checkpointDue(sinceCheckpoint, lastCheckpointAt)) {
+            const point = progress();
+            const kept = await this.repository.checkpointRun({ ...point, status: "running" });
+            if (!kept) return lostLease(claim.runId);
+            saved = point;
+            sinceCheckpoint = 0;
+            lastCheckpointAt = clock();
+          }
         }
+        if (spent) break; // parou no meio da página: quem não foi visitado conta como falta, mesmo na última página
+        if (page.length < pageSize) lapDone = true;
       }
-      await this.repository.finishRun({ tenantId, runId: run.id, status: "completed", processedCount: processed, accruedCount: accrued, errorCount: errors });
+
+      // Fim da fatia: a reserva é solta nos dois casos, para a fatia seguinte da mesma organização não achá-la ocupada.
+      const remaining = lapDone ? 0 : await this.repository.countAccrualCandidatesAfter(tenantId, cursor);
+      const outcome = remaining === 0 ? "completed" : "partial";
+      const closed = await this.repository.checkpointRun({ ...progress(), status: outcome, remainingCount: remaining });
+      if (!closed) return lostLease(claim.runId);
+      if (outcome === "completed") this.closeLapLog(tenantId, lapLog);
+      return { outcome, runId: claim.runId, processed, accrued, errors, remaining };
     } catch (error) {
-      await this.repository.finishRun({ tenantId, runId: run.id, status: "failed", processedCount: processed, accruedCount: accrued, errorCount: errors }).catch(() => undefined);
+      // Falha fora de um processo (ex.: banco fora do ar): solta a reserva no ÚLTIMO PONTO GRAVADO, para o trecho incerto
+      // ser revisitado. Se nem isto gravar, a reserva vence sozinha. A volta nunca se declara completa aqui.
+      await this.repository.checkpointRun({ ...saved, status: "partial" }).catch(() => undefined);
       throw error;
     }
-    return { runId: run.id, processed, accrued, errors };
   }
+
+  // Ordem de justiça da passada: quem está há mais tempo sem avançar vai primeiro.
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    return this.repository.lastAccrualProgressAt(tenantId);
+  }
+
+  private lapLogFor(tenantId: string, runId: string): LapLog {
+    const current = this.lapLogs.get(tenantId);
+    if (current?.runId === runId) return current;
+    const created = new LapLog(runId);
+    this.lapLogs.set(tenantId, created);
+    return created;
+  }
+
+  private closeLapLog(tenantId: string, lapLog: LapLog): void {
+    this.lapLogs.delete(tenantId);
+    if (lapLog.reasons.size === 0) return;
+    logger.warn(
+      { tenantId, runId: lapLog.runId, reasons: Object.fromEntries(lapLog.reasons) },
+      "charging.accrue-daily: volta completa com processos sem diária; resumo por motivo",
+    );
+  }
+}
+
+// Motivo SEM PII para o log: o `reason` do erro de domínio ou o nome da classe, nunca a mensagem.
+function scanErrorReason(error: unknown): string {
+  if (error instanceof ChargeError) return error.reason;
+  return error instanceof Error ? error.name : "error";
 }
 
 // TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
@@ -1143,6 +1427,13 @@ export function publicDueCents(lines: readonly ProcessCharge[]): number {
     cents += dailyNetCents(line.id, lines);
   }
   return Math.max(0, cents);
+}
+
+// As datas das diárias devidas em `asOf`: é o que diz se a diária dispensada por pessoa ocupa vaga na fila. Sem data de
+// entrada não há diária devida.
+function dueRefDates(ctx: AccrualContext, asOf: Date): ReadonlySet<string> {
+  if (!ctx.enteredAt) return new Set();
+  return new Set(computeDuePeriods(buildAccrualParams(ctx, asOf)).map((period) => period.refDate));
 }
 
 function centsToMoneyString(cents: number): string {
@@ -1193,7 +1484,12 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  const dailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  const postedDailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
+  const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+  const dueDates = dueRefDates(ctx, freezeAsOf);
+  // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
+  const dailies = postedDailies.filter((line) => countsInDailyQueue(line, lines, dueDates)); // REVERSED_NOT_COUNTED_STATE
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];
   let nDueNow = 0;
@@ -1201,9 +1497,9 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   if (ctx.enteredAt) {
     // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
-    nDueNow = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
-    // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
-    const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
+    const summaryNow = summarizeAccrual(buildAccrualParams(ctx, now));
+    nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;
     const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
@@ -1259,9 +1555,11 @@ type ManualSettlementUnitInput = {
   readonly competencia: string;
 };
 
+// `coversAll`: o ato cobre tudo o que está em aberto. Só então ele carimba e estorna as sobre-acumuladas.
 type SettlementSelection =
   | {
       readonly kind: "settlement";
+      readonly coversAll: boolean;
       readonly currency: string;
       readonly totalDueCents: number;
       readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
@@ -1275,11 +1573,70 @@ type SettlementSelection =
       // ≠ 0, ou linha cujo líquido foi zerado por ADJUSTMENT). Nenhuma linha de pagamento: o carimbo cobre
       // toda exigível pendente e o estorno residual zera as sobre-acumuladas, como fazia o ato legado.
       readonly kind: "reconciliation";
+      readonly coversAll: true;
       readonly stampChargeIds: readonly string[];
     };
 
+// O que o ato pode cobrar agora. A seleção do ato e a prévia usam a MESMA conta.
+export type Settleable = {
+  readonly currency: string;
+  /** Exigíveis ainda não quitadas, inclusive as que o ato só carimba (sobre-acumuladas e estornadas). */
+  readonly open: readonly ProcessCharge[];
+  /** As linhas que entram no valor e no recibo. */
+  readonly payable: readonly ProcessCharge[];
+  readonly netCentsById: ReadonlyMap<string, number>;
+  readonly totalDueCents: number;
+};
+
+export type SettlementAccountProblem = "yard_account_missing" | "yard_account_inactive" | "account_currency_mismatch";
+
+export type SettlementPreview = {
+  readonly kind: "payment" | "reconciliation" | "nothing_due";
+  readonly amount: string;
+  readonly currency: string;
+  readonly chargeCount: number;
+  /** Diárias além do devido que o ato vai estornar. */
+  readonly reversedDailyCount: number;
+  readonly account: { readonly id: string; readonly name: string } | null;
+  readonly accountProblem: SettlementAccountProblem | null;
+  /** Dia do Financeiro (São Paulo), AAAA-MM-DD. */
+  readonly today: string;
+  /** Primeiro dia aceito para o pagamento: o do congelamento; sem congelamento, hoje. */
+  readonly earliestPaidOn: string;
+  /** null até a fatia do dinheiro em caixa. */
+  readonly cashSessionOpen: boolean | null;
+};
+
+type SettlementPreviewReading = {
+  readonly state: ReleaseChargeState;
+  readonly ledger: readonly ProcessCharge[];
+  readonly yardFinancialAccountId: string | null;
+  readonly frozenAt: Date | undefined;
+};
+
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function legacyHoldSettlementError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before settling charges.");
+}
+
+function entryCorrectionDailyUnpostableError(): ChargeError {
+  return new ChargeError(
+    422,
+    "CHARGE_INVALID",
+    "entry_correction_daily_unpostable",
+    "A correção não foi salva: falta diária a lançar e não há serviço de diária ou tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.",
+  );
+}
+
+function settlementBeforeFreezeError(): ChargeError {
+  return new ChargeError(422, "CHARGE_INVALID", "settlement_date_before_freeze", "The payment date cannot be before the day the amount was frozen.");
+}
+
+function reservedDescriptionError(): ChargeError {
+  return new ChargeError(422, "CHARGE_INVALID", "reserved_description", "This description is reserved for automatic reversals.");
 }
 
 function settlementNotFoundError(): ChargeError {
@@ -1338,6 +1695,29 @@ function duplicateSettlementActionError(): ChargeError {
   );
 }
 
+function settlementAccountProblem(account: FinancialAccountRef | undefined, currency: string): SettlementAccountProblem | null {
+  if (!account) return "yard_account_missing";
+  if (!account.isActive) return "yard_account_inactive";
+  return account.currency === currency ? null : "account_currency_mismatch";
+}
+
+export function computeSettleable(state: ReleaseChargeState, lines: readonly ProcessCharge[]): Settleable {
+  const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
+  const overAccrued = new Set(state.overAccruedDailyIds);
+  const open = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt === undefined);
+  const settleable = open.filter((line) => !overAccrued.has(line.id));
+  // Diária zerada (estornada ou dispensada) não é cobrança: fora do recibo; o ato que cobre tudo só a carimba.
+  const payable = settleable.filter((line) => !isFullyReversedDaily(line, lines)); // REVERSED_NOT_BILLED
+  const netCentsById = new Map(payable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
+  const totalDueCents = Math.max(0, payable.reduce((acc, line) => acc + (netCentsById.get(line.id) ?? 0), 0));
+  return { currency, open, payable, netCentsById, totalDueCents };
+}
+
+// Congelado, a conta é a do congelamento: no próprio dia, um horário anterior a ele não tira diária do devido.
+function settlementStateAsOf(accrual: AccrualContext, instant: Date): Date {
+  return accrual.frozenAt && accrual.frozenAt.getTime() > instant.getTime() ? accrual.frozenAt : instant;
+}
+
 // Seleção PURA das linhas do ato: o universo pagável são as exigíveis pendentes FORA das sobre-acumuladas
 // (essas o estorno reconcilia). Parcial é SUBSET explícito desse universo; total é o conjunto inteiro. Nos
 // dois casos o `amount` confirmado tem de bater com o líquido do servidor em centavos — divergência é 409
@@ -1350,49 +1730,43 @@ function selectSettlementLines(
   requestedIds: readonly string[] | undefined,
   amountCents: number,
 ): SettlementSelection {
-  const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-  const overAccrued = new Set(state.overAccruedDailyIds);
-  const pendingExigible = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt === undefined);
-  const settleable = pendingExigible.filter((line) => !overAccrued.has(line.id));
-  const netById = new Map(settleable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
-  const totalDueCents = Math.max(0, settleable.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0));
+  const { currency, open, payable, netCentsById, totalDueCents } = computeSettleable(state, lines);
   if (totalDueCents === 0) {
-    if (pendingExigible.length === 0) {
+    if (open.length === 0) {
       throw noPendingChargesError();
     }
     if (amountCents !== 0) {
       throw amountMismatchError(0);
     }
-    return { kind: "reconciliation", stampChargeIds: pendingExigible.map((line) => line.id) };
+    return { kind: "reconciliation", coversAll: true, stampChargeIds: open.map((line) => line.id) };
   }
-  const settleableById = new Map(settleable.map((line) => [line.id, line]));
+  const payableById = new Map(payable.map((line) => [line.id, line]));
   const selected =
     requestedIds === undefined
-      ? settleable
+      ? payable
       : requestedIds.map((id) => {
-          const charge = settleableById.get(id);
+          const charge = payableById.get(id);
           if (!charge) {
             throw invalidChargeSelectionError();
           }
           return charge;
         });
-  const selectedCents = selected.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0);
+  const selectedCents = selected.reduce((acc, line) => acc + (netCentsById.get(line.id) ?? 0), 0);
   const serverCents = requestedIds === undefined ? totalDueCents : selectedCents;
   if (serverCents <= 0 || amountCents !== serverCents) {
     throw amountMismatchError(Math.max(0, serverCents));
   }
+  // Parcial explícita que COBRE TODAS as linhas pagáveis equivale à quitação total: carimba também as
+  // sobre-acumuladas (que o estorno deste ato zera) — sem isso o gate debtsSettled (settledAt em toda
+  // exigível) ficaria inalcançável quando o ato com due==0 é recusado (409 no_pending_charges).
+  const coversAll = requestedIds === undefined || selected.length === payable.length;
   return {
     kind: "settlement",
+    coversAll,
     currency,
     totalDueCents,
-    lines: selected.map((charge) => ({ charge, amountCents: netById.get(charge.id) ?? 0 })),
-    // Parcial explícita que COBRE TODAS as linhas pagáveis equivale à quitação total: carimba também as
-    // sobre-acumuladas (que o estorno deste ato zero) — sem isso o gate debtsSettled (settledAt em toda
-    // exigível) ficaria inalcançável quando o ato com due==0 é recusado (409 no_pending_charges).
-    stampChargeIds:
-      requestedIds === undefined || selected.length === settleable.length
-        ? pendingExigible.map((line) => line.id)
-        : selected.map((charge) => charge.id),
+    lines: selected.map((charge) => ({ charge, amountCents: netCentsById.get(charge.id) ?? 0 })),
+    stampChargeIds: (coversAll ? open : selected).map((charge) => charge.id),
   };
 }
 
@@ -1408,6 +1782,30 @@ function buildEstornoInstructions(
     .map((id) => ledgerById.get(id))
     .filter((charge): charge is ProcessCharge => charge !== undefined)
     .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
+}
+
+// Leitura da prévia: a ordem do ato (processo → pátio/ator → corte de leilão → conferência → livro), sem nenhuma escrita.
+async function readSettlementPreviewInUnit(
+  unit: SettlementUnitContext,
+  actor: ChargeActorContext,
+  processId: string,
+  now: Date,
+): Promise<SettlementPreviewReading> {
+  const { tenantId } = actor;
+  const process = await unit.findProcessForUpdate(tenantId, processId);
+  if (!process) throw processNotFoundError();
+  const scope = await unit.assertActorScopeAfterProcessLock(actor, process); // recorte-patio-03r preview-tx
+  assertSettlementBeforeAuctionList(process.status);
+  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+  if (!accrual) throw processNotFoundError();
+  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_PREVIEW
+  const ledger = await unit.charges.listCharges({ tenantId, processId });
+  return {
+    state: computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, now)),
+    ledger,
+    yardFinancialAccountId: scope.yardFinancialAccountId,
+    frozenAt: accrual.frozenAt,
+  };
 }
 
 async function runManualSettlementInUnit(unit: SettlementUnitContext, input: ManualSettlementUnitInput): Promise<ManualSettlementResult> {
@@ -1440,11 +1838,16 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (!accrual) {
     throw processNotFoundError();
   }
+  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
+  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
+  // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
+  if (accrual.frozenAt && deriveBusinessDate(parsed.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
   const ledger = await unit.charges.listCharges({ tenantId, processId });
-  const state = computeReleaseChargeState(accrual, ledger, parsed.occurredAt);
+  const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, parsed.occurredAt));
   const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
   const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
-  const estornos = buildEstornoInstructions(state, ledger);
+  // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.
+  const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
   const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
   if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
@@ -1882,4 +2285,10 @@ async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
   }
   const { createPrismaAccountReader } = await import("../financial-entries/financial-entry-prisma.repository.js");
   return createPrismaAccountReader();
+}
+
+// A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
+function rethrowKeyCollision(error: unknown): never {
+  if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
+  throw error;
 }

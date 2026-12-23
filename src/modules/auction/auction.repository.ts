@@ -3,6 +3,7 @@ import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
+import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ImpoundStatus } from "../impound/impound.types.js";
@@ -77,6 +78,49 @@ export function findActiveSoldRound(attempts: readonly AuctionAttempt[]): number
     .sort((left, right) => left.roundNumber - right.roundNumber);
   return active.length > 0 ? active[active.length - 1].roundNumber : undefined;
 }
+
+// B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate vigente não confirma o pagamento dele. O autor vem do registro
+// (recorded_by), nunca do pedido, e a rodada do pedido não escolhe com quem comparar. Sem autor, ou sem usuário no pedido,
+// não há o que comparar: recusa. PURA — a mesma função no serviço, na memória e no Prisma (sob a trava do processo).
+export function assertSecondPerson(
+  attempts: readonly AuctionAttempt[],
+  actorId: string | undefined,
+  reason: "self_confirmation_forbidden",
+): void {
+  if (!actorId) throw saleAuthorUnknownError();
+  const sale = findActiveSale(attempts);
+  if (!sale?.recordedBy) throw saleAuthorUnknownError();
+  if (sale.recordedBy === actorId) throw samePersonError(reason);
+}
+
+export function isSaleAuthor(attempts: readonly AuctionAttempt[], userId: string | undefined): boolean {
+  return userId !== undefined && findActiveSale(attempts)?.recordedBy === userId;
+}
+
+function findActiveSale(attempts: readonly AuctionAttempt[]): AuctionAttempt | undefined {
+  const saleRound = findActiveSoldRound(attempts);
+  return attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === saleRound);
+}
+
+function saleAuthorUnknownError(): AuctionError {
+  return new AuctionError(409, "AUCTION_CONFLICT", "sale_author_unknown", "The author of the recorded sale could not be verified.");
+}
+
+function samePersonError(reason: string): AuctionError {
+  return new AuctionError(403, "AUCTION_PERMISSION_DENIED", reason, "Whoever recorded the sale cannot perform this act; another person must do it.");
+}
+
+// Resultado pelo evento só para processo em lote ativo DAQUELE evento. Uma resposta só para processo sem lote, de outra
+// organização ou inexistente: a linha não revela que o processo existe.
+export const LOT_NOT_IN_EVENT_MESSAGE =
+  "Este veículo não está em um lote ativo deste leilão. Inclua o veículo no leilão ou registre o resultado pela tela do processo.";
+
+export function lotNotInEventError(): AuctionError {
+  return new AuctionError(409, "AUCTION_CONFLICT", "LOT_NOT_IN_EVENT", LOT_NOT_IN_EVENT_MESSAGE);
+}
+
+// Referência a um lote do evento: pelo lote, pelo processo ou pelos dois.
+export type AuctionEventLotRef = { readonly lotId?: string; readonly processId?: string };
 
 export interface AuctionEventRepository {
   create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields): Promise<{ event: AuctionEventRecord; created: boolean }>;
@@ -553,7 +597,8 @@ export function evaluateScrapEdictGate(
 // Deps compostas (auction DEPENDE de impound; jamais o contrário). Só os métodos usados — sem acoplar o resto. O
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
-export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep;
+export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -597,7 +642,11 @@ export interface AuctionRepository {
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
+  // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
+  assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void>;
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean>;       // descongelamento legado em estados não-terminais
+  // B-GRV-LEILAO-SEGREGACAO — lote ATIVO (PLANNED e não retirado) do evento. Obrigatória: opcional viraria passagem livre.
+  findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined>;
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
   withdrawLotAtomic?(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord>;
@@ -798,6 +847,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   constructor(
     private readonly impound: AuctionImpoundDep,
     private readonly hasActiveReleaseCheck: AuctionActiveReleaseCheck,
+    // B-LEG-M03-CONFERENCIA-PERIODO: estado do livro relido na venda (espelha assertDailiesClosedTx no que a memória tem
+    // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
+    private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
   ) {}
 
   // Perfil injetado por teste (o service o lê via port). Prisma lê jurisdiction_profiles; aqui é o store de memória.
@@ -1191,6 +1243,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.eventId && !(await this.findActiveLotInEvent(input.tenantId, input.eventId, { processId: input.processId }))) throw lotNotInEventError();
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
@@ -1222,6 +1275,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     }
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
+    }
+    if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, input.occurredAt)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
     }
     const now = new Date();
     const attempt: AuctionAttempt = {
@@ -1269,6 +1325,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    assertSecondPerson(this.attemptsFor(input.tenantId, input.processId), input.actorId, "self_confirmation_forbidden");
     // B-LEG-M06-04 §2.2: o frozen_at já foi setado no arremate — o close NÃO recongela nem descongela; exige o do arremate.
     if (!process.frozenAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
@@ -1458,8 +1515,22 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 
+  async assertRecyclingAllowed(tenantId: string, processId: string, _from: ImpoundStatus): Promise<void> {
+    const restrictions = (await this.impound.listLegalRestrictions?.(tenantId, processId)) ?? [];
+    if (restrictions.some((restriction) => isActiveRenajud(restriction, new Date()))) throw physicalExitBlockedError("DIRECT_RECYCLING");
+  }
+
   async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
     return this.impound.clearLegacyFreeze(tenantId, processId);
+  }
+
+  // B-GRV-LEILAO-SEGREGACAO — olha os lotes semeados por teste e os do repositório de eventos ligado por composição.
+  async findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined> {
+    if (!ref.lotId && !ref.processId) return undefined;
+    const fromEvents = await this.eventRepository?.listLots(tenantId, eventId, 0, Number.MAX_SAFE_INTEGER);
+    return [...this.lotsById.values(), ...(fromEvents?.items ?? []).map((item) => item.lot)].find((lot) =>
+      lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED" && !lot.withdrawnAt
+      && (ref.lotId === undefined || lot.id === ref.lotId) && (ref.processId === undefined || lot.processId === ref.processId));
   }
 
   // B-LEG-M06-04 — in-memory getLotById (delega ao store local ou ao eventRepository)

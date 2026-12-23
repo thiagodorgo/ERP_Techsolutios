@@ -34,7 +34,8 @@ test("B-LEG-M09-07 mostra KPIs clicáveis, validade do GET único e affordances 
   ]);
 
   assert.match(page, /\bKpiStatCard\b/);
-  assert.equal(page.match(/<KpiStatCard\b/g)?.length, 4);
+  // 4 blocos do cadastro + 1 laço que desenha os 4 blocos de validade (B-FECHA-BOLETO-TRANSPORTE, F5a).
+  assert.equal(page.match(/<KpiStatCard\b/g)?.length, 5);
   assert.match(page, /summaryFilter === "active"[\s\S]*onClick=/);
   assert.match(page, /\bgetReboque\b/);
   assert.match(page, /label="Autorizado até"/);

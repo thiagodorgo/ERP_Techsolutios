@@ -299,6 +299,7 @@ export const ENTRY_REPO_KIND = {
   list: "read",
   findById: "read",
   findActiveReversalOf: "read",
+  hasYardSettlement: "read",
   findByIdForUpdate: "read",
   sumByAccount: "read",
   reset: "test_reset",
@@ -536,6 +537,7 @@ function journaledEntries(base: InMemoryFinancialEntryRepository, journal: Tenan
     list: (input) => base.list(input),
     findById: (tenantId, financialEntryId) => base.findById(tenantId, financialEntryId),
     findActiveReversalOf: (tenantId, originalEntryId) => base.findActiveReversalOf(tenantId, originalEntryId),
+    hasYardSettlement: (tenantId, entryId) => base.hasYardSettlement(tenantId, entryId),
     findByIdForUpdate: (tenantId, financialEntryId) => base.findByIdForUpdate(tenantId, financialEntryId),
     sumByAccount: (tenantId, accountId) => base.sumByAccount(tenantId, accountId),
   };

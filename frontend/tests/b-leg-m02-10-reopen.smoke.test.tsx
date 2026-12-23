@@ -368,7 +368,7 @@ test("T-10b: versão anterior permanece visível após correção e stale preser
   assert.match(aInspection, /data-versao="2"/);
   assert.match(shownA, /Laudo como foi concluído na recepção/);
   assert.ok(shownA.includes(REASON), "o motivo da correção aparece");
-  assert.match(shownA, /antes:\s*4821/, "o campo corrigido mostra o valor anterior");
+  assert.match(shownA, /antes:\s*4\.821/, "o campo corrigido mostra o valor anterior");
   // B e C: a v1 continua como "Versão substituída" na lista
   for (const appearance of ["B", "C"] as const) {
     const shown = visible(screensFor(appearance)[0]);

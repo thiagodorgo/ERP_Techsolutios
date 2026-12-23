@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-processo-entrada-reenvio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A corrida do mesmo envio é decidida pelo índice único do banco, e o recorte entre pátios e organizações é provado sob papel sem superusuário e sem bypass de RLS."
+}

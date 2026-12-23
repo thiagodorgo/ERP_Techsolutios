@@ -9,6 +9,7 @@ import {
   adaptExitAggregatesResponse,
   adaptProcessExitActResponse,
   adaptInspectionCorrectionResponse,
+  adaptInspectionDraftResponse,
   adaptInspectionResponse,
   adaptInspectionVersionsResponse,
   adaptInspectionPhotoHistoryResponse,
@@ -41,6 +42,7 @@ import type {
   InspectionCorrectionInput,
   InspectionCorrectionResult,
   InspectionVersionsData,
+  InspectionDraftResult,
   InspectionView,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
@@ -265,6 +267,33 @@ export async function getInspection(context: ProcessesApiContext, processId: str
   }
 }
 
+// B-FECHA-RECEPCAO-TELA (F1b) — rascunho e conclusão da vistoria de recepção (`impound:inspect`; o servidor confere de
+// novo). O corpo leva só os campos que mudaram e a revisão que a tela leu. Erros sobem como ApiError.
+export async function saveInspection(
+  context: ProcessesApiContext,
+  processId: string,
+  changes: Readonly<Record<string, string>>,
+  expectedDraftRevision?: string,
+): Promise<InspectionDraftResult> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection`, {
+    ...context,
+    method: "PUT",
+    body: { ...changes, ...(expectedDraftRevision ? { expected_draft_revision: expectedDraftRevision } : {}) },
+  });
+  return requireInspectionDraft(response);
+}
+
+export async function completeInspection(context: ProcessesApiContext, processId: string): Promise<InspectionDraftResult> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/complete`, { ...context, method: "POST" });
+  return requireInspectionDraft(response);
+}
+
+function requireInspectionDraft(response: unknown): InspectionDraftResult {
+  const result = adaptInspectionDraftResponse(response);
+  if (!result) throw new Error("Resposta da vistoria sem dados.");
+  return result;
+}
+
 export async function uploadInspectionPhoto(
   context: ProcessesApiContext,
   processId: string,
@@ -272,11 +301,14 @@ export async function uploadInspectionPhoto(
   position: string,
   file: File,
   presentationId?: string,
+  // B-FECHA-RECEPCAO-TELA — chave de reenvio: a mesma foto mandada de novo depois de uma resposta perdida não entra duas vezes.
+  clientActionId?: string,
 ): Promise<InspectionPhotoItem | null> {
   const body = new FormData();
   body.append("stage", stage);
   body.append("position", position);
   if (presentationId) body.append("presentation_id", presentationId);
+  if (clientActionId) body.append("client_action_id", clientActionId);
   body.append("file", file);
   const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
     ...context,
@@ -429,6 +461,9 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
     profile_id: payload.profileId,
     origin_authority: payload.originAuthority.trim(),
   };
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — com a chave, o reenvio devolve o mesmo processo; e a tela pede o aviso de placa aberta.
+  if (payload.actionId) Object.assign(body, { client_action_id: payload.actionId, warn_open_process: true });
+  if (payload.confirmOpenProcess) body.confirm_open_process = true;
   if (payload.yardId) body.yard_id = payload.yardId;
   if (payload.branchId) body.branch_id = payload.branchId;
   if (payload.uopId) body.uop_id = payload.uopId;
@@ -593,6 +628,7 @@ export class ProcessExitError extends Error {
 const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
   no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
+  exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.",
   debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
 };
 
@@ -690,6 +726,8 @@ export function impoundActionErrorMessage(reason: string | null, status: number)
   switch (reason) {
     case "void_effect_exists":
       return "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
+    case "void_blocked_by_renajud":
+      return "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.";
     case "hold_already_active":
       return "O processo já está bloqueado.";
     case "hold_not_active":

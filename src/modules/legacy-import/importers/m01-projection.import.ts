@@ -3,20 +3,27 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../../database/rls.js";
 import { lockAndAssertLegacyImportLease } from "../legacy-import-lease.js";
 import { normalizeLegacySourceKey } from "../dictionaries/index.js";
+import { PROMOTION_LINK_RELATION } from "../../legacy-archive/legacy-archive-promotion.types.js";
 import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import type {
   LegacyImportLeaseIdentity,
   LegacyM01ProjectionCounters,
+  M01ExcludedSignal,
   ProjectLegacyM01ProcessesInput,
 } from "../legacy-import.types.js";
+import { M01_EXCLUDED_SIGNALS } from "../legacy-import.types.js";
 import {
+  assertM01ExcludedSignals,
+  hasM01PaymentDate,
   planM01Projection,
   type LegacyM01ProjectionRecord,
   type M01ProjectionStep,
 } from "./m01-projection.js";
 
 export const LEGACY_M01_SLICE_SIZE = 50;
+
+type ArchivedM01Vehicle = LegacyM01ProjectionRecord & { readonly recordId: string };
 
 let legacyM01ProjectionFailpoint: ((sourceKey: string) => Promise<void> | void) | null = null;
 
@@ -55,6 +62,7 @@ export async function applyLegacyM01Projection(
   input: ProjectLegacyM01ProcessesInput,
   lease: LegacyImportLeaseIdentity,
 ): Promise<LegacyM01ProjectionCounters> {
+  assertM01ExcludedSignals(input.excludedSignals);
   const archived = await withTenantRls(client, tenantId, (tx) =>
     tx.historicalRecord.findMany({
       where: {
@@ -63,14 +71,17 @@ export async function applyLegacyM01Projection(
         source_table: "veiculos",
         payload_schema_version: "veiculos@2",
       },
-      select: { source_key: true, payload: true },
+      select: { id: true, source_key: true, payload: true },
       orderBy: { source_key: "asc" },
     }),
   );
-  const records: LegacyM01ProjectionRecord[] = archived.map((row) => ({
+  const records: ArchivedM01Vehicle[] = archived.map((row) => ({
     ...jsonObject(row.payload),
     sourceKey: row.source_key,
+    recordId: row.id,
   }));
+  // Lote novo com os mesmos veículos também cai aqui: o arquivo guarda cada um no lote de origem.
+  if (records.length === 0) throw new Error("legacy_m01_source_empty");
   const steps = planM01Projection(records, {
     actorTenantId: tenantId,
     statusMap: input.statusMap,
@@ -82,21 +93,52 @@ export async function applyLegacyM01Projection(
     cutoverDate: input.cutoverDate,
   });
 
-  const totals = { total: 0, projected: 0, held: 0, pendingByReason: {} as Record<string, number> };
+  // Levantamento pela metade esconderia dinheiro de excluído: recusa antes de escrever qualquer processo.
+  if (steps.some((step) => step.kind === "excluded" && !input.excludedSignals.has(step.sourceKey))) {
+    throw new Error("legacy_m01_excluded_signals_incomplete");
+  }
+
+  const totals = emptyCounters();
   for (let start = 0; start < records.length; start += LEGACY_M01_SLICE_SIZE) {
     const slice = records.slice(start, start + LEGACY_M01_SLICE_SIZE).map((record, index) => ({
       record,
       step: steps[start + index]!,
     }));
-    const current = await withTenantRls(client, tenantId, (tx) => applySlice(tx, tenantId, input, lease, slice));
-    totals.total += current.total;
-    totals.projected += current.projected;
-    totals.held += current.held;
-    for (const [reason, count] of Object.entries(current.pendingByReason)) {
-      totals.pendingByReason[reason] = (totals.pendingByReason[reason] ?? 0) + count;
+    const current = await withTenantRls(client, tenantId, async (tx) => {
+      const recordIds = slice.map(({ record }) => record.recordId);
+      const promoted = await tx.historicalLink.findMany({
+        where: { tenant_id: tenantId, relation: PROMOTION_LINK_RELATION, historical_record_id: { in: recordIds } },
+        select: { historical_record_id: true },
+      });
+      return applySlice(tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)));
+    });
+    for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
+    for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
+      for (const [reason, count] of Object.entries(current[field])) addReason(totals[field], reason, count);
     }
   }
   return totals;
+}
+
+type MutableM01Counters = {
+  -readonly [Field in keyof LegacyM01ProjectionCounters]: LegacyM01ProjectionCounters[Field] extends number
+    ? number
+    : Record<string, number>;
+};
+
+function emptyCounters(): MutableM01Counters {
+  return {
+    total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0,
+    pendingByReason: {}, excludedByReason: {}, noticesByReason: {},
+  };
+}
+
+function addReason(target: Record<string, number>, reason: string, count = 1): void {
+  target[reason] = (target[reason] ?? 0) + count;
+}
+
+function excludedReason(moneySignals: readonly M01ExcludedSignal[]): string {
+  return ["excluido_no_antigo", ...moneySignals].join(";");
 }
 
 async function applySlice(
@@ -104,7 +146,8 @@ async function applySlice(
   tenantId: string,
   input: ProjectLegacyM01ProcessesInput,
   lease: LegacyImportLeaseIdentity,
-  slice: readonly { readonly record: LegacyM01ProjectionRecord; readonly step: M01ProjectionStep }[],
+  slice: readonly { readonly record: ArchivedM01Vehicle; readonly step: M01ProjectionStep }[],
+  promotedRecordIds: ReadonlySet<string>,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
@@ -116,19 +159,23 @@ async function applySlice(
       target_model: "ImpoundProcess",
       source_key: { in: sliceKeys },
     },
-    select: { source_key: true, target_id: true },
+    select: { source_key: true, target_id: true, import_batch_id: true },
   });
-  const existingBySourceKey = new Map<string, string[]>();
+  const existingBySourceKey = new Map<string, { readonly targetId: string; readonly importBatchId: string | null }[]>();
   for (const map of maps) {
     const targets = existingBySourceKey.get(map.source_key) ?? [];
-    targets.push(map.target_id);
+    targets.push({ targetId: map.target_id, importBatchId: map.import_batch_id });
     existingBySourceKey.set(map.source_key, targets);
   }
 
-  let projected = 0;
-  let held = 0;
-  const pendingByReason: Record<string, number> = {};
-  const hold = async (sourceKey: string, issueCode: LegacyImportIssueCode, reason: string) => {
+  const counters = emptyCounters();
+  counters.total = slice.length;
+  const recordIssue = async (
+    sourceKey: string,
+    issueCode: LegacyImportIssueCode,
+    severity: "review" | "info",
+    reason: string,
+  ) => {
     await upsertLegacyImportIssuePreservingReasons(tx, {
       tenantId,
       importBatchId: input.importBatchId,
@@ -136,18 +183,42 @@ async function applySlice(
         sourceTable: "veiculos",
         sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, "veiculos", sourceKey),
         issueCode,
-        severity: "review",
+        severity,
         reason,
       },
       actorUserId: input.actorUserId ?? null,
     });
-    held += 1;
-    pendingByReason[reason] = (pendingByReason[reason] ?? 0) + 1;
+  };
+  const hold = async (sourceKey: string, issueCode: LegacyImportIssueCode, reason: string) => {
+    await recordIssue(sourceKey, issueCode, "review", reason);
+    counters.held += 1;
+    addReason(counters.pendingByReason, reason);
+  };
+  /** Excluído que alguém precisa conferir: vai para a lista sem contar como espera. */
+  const notice = async (sourceKey: string, reason: string) => {
+    await recordIssue(sourceKey, "AMBIGUOUS_OPEN_STATE", "review", reason);
+    addReason(counters.noticesByReason, reason);
   };
 
   for (const { record, step } of slice) {
     const mapped = existingBySourceKey.get(record.sourceKey) ?? [];
+    if (step.kind === "excluded") {
+      const signals = new Set(input.excludedSignals.get(record.sourceKey));
+      if (hasM01PaymentDate(record)) signals.add("dinheiro_recebido");
+      counters.excluded += 1;
+      addReason(counters.excludedByReason, M01_EXCLUDED_SIGNALS.find((signal) => signals.has(signal)) ?? "nada_preso");
+      const moneySignals = M01_EXCLUDED_SIGNALS.filter((signal) => signal !== "foto_ou_vistoria" && signals.has(signal));
+      if (mapped.length > 0) await notice(record.sourceKey, "excluido_no_antigo_depois_da_carga");
+      if (moneySignals.length > 0) await notice(record.sourceKey, excludedReason(moneySignals));
+      await legacyM01ProjectionFailpoint?.(record.sourceKey);
+      continue;
+    }
     if (mapped.length === 1) {
+      if (mapped[0]!.importBatchId === input.importBatchId) {
+        counters.alreadyLoaded += 1;
+        await legacyM01ProjectionFailpoint?.(record.sourceKey);
+        continue;
+      }
       await hold(record.sourceKey, "ORPHAN_PARENT", "duplicado_destino_existente");
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
@@ -159,6 +230,11 @@ async function applySlice(
     }
     if (step.kind === "hold") {
       await hold(record.sourceKey, step.issueCode, step.reason);
+      await legacyM01ProjectionFailpoint?.(record.sourceKey);
+      continue;
+    }
+    if (promotedRecordIds.has(record.recordId)) {
+      await hold(record.sourceKey, "ORPHAN_PARENT", "ja_promovido_do_arquivo");
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
     }
@@ -180,8 +256,17 @@ async function applySlice(
     const process = await tx.impoundProcess.create({
       data: {
         tenant_id: tenantId,
-        vehicle_unidentified: true,
-        unidentified_reason: "legacy_projection_without_identity",
+        vehicle_plate: step.identity.plate,
+        vehicle_chassis: step.identity.chassis,
+        vehicle_renavam: step.identity.renavam,
+        vehicle_brand: step.identity.brand,
+        vehicle_model: step.identity.model,
+        vehicle_color: step.identity.color,
+        vehicle_year: step.identity.year,
+        engine_number: step.identity.engineNumber,
+        seal_number: step.identity.sealNumber,
+        vehicle_unidentified: step.identity.unidentifiedReason !== null,
+        unidentified_reason: step.identity.unidentifiedReason,
         yard_id: step.yardId,
         profile_id: profile.id,
         branch_id: step.branchId,
@@ -219,10 +304,15 @@ async function applySlice(
         actorUserId: input.actorUserId,
       }),
     });
-    projected += 1;
+    counters.projected += 1;
+    // Aviso não segura a carga nem conta como espera: o processo nasceu.
+    if (step.notices.length > 0) {
+      await recordIssue(record.sourceKey, "AMBIGUOUS_OPEN_STATE", "info", step.notices.join(";"));
+      for (const reason of step.notices) addReason(counters.noticesByReason, reason);
+    }
     await legacyM01ProjectionFailpoint?.(record.sourceKey);
   }
-  return { total: slice.length, projected, held, pendingByReason };
+  return counters;
 }
 
 function jsonObject(value: Prisma.JsonValue): Readonly<Record<string, unknown>> {

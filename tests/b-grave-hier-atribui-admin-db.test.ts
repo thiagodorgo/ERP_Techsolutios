@@ -328,6 +328,7 @@ if (!connectionString) {
           "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",
           tenantId,
         );
+        await client.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await client.user.deleteMany({ where: { tenant_id: tenantId } });
         await client.role.deleteMany({ where: { tenant_id: tenantId } });
         await client.tenant.deleteMany({ where: { id: tenantId } });

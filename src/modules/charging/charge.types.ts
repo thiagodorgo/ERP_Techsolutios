@@ -22,7 +22,7 @@ export type ChargeActorContext = {
 export const CHARGE_KINDS = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 
-export const ACCRUAL_RUN_STATUSES = ["running", "completed", "failed"] as const;
+export const ACCRUAL_RUN_STATUSES = ["running", "partial", "completed", "failed"] as const;
 export type AccrualRunStatus = (typeof ACCRUAL_RUN_STATUSES)[number];
 
 // Encargo do ledger. Money = string canônica "0.00" (Decimal(12,2)); refDate = "YYYY-MM-DD" (legenda local).
@@ -65,6 +65,9 @@ export type DailyAccrualRun = {
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+  // B-GRV-VARREDURA-DIARIA-500 — quantos processos faltavam quando a volta parou e em quantas fatias ela foi feita.
+  readonly remainingCount?: number;
+  readonly sliceCount: number;
   readonly startedAt: Date;
   readonly finishedAt?: Date;
   readonly createdAt: Date;
@@ -98,6 +101,9 @@ export type CreateManualChargeInput = {
   // B-LEG-M03-03r — o ator autenticado da rota: com ele, o repositório decide o recorte de pátio SOB a trava do
   // processo (guarda na transação). Ausente só nos ramos de SISTEMA (motor, jobs), que seguem a via de hoje.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
 
 export type CreateRemovalChargeInput = {
@@ -205,6 +211,8 @@ export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
 export type AccrualContext = {
   readonly tenantId: string;
   readonly processId: string;
+  // Situação do processo, lida junto do resto. `frozenAt` NÃO diz que a liberação está aberta: quem já saiu também o guarda.
+  readonly processStatus?: string;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
   readonly timezone: string;
@@ -221,6 +229,11 @@ export type AccrualContext = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: number | null; // F — regime_daily_free_allowance
   readonly dailyItemCap?: number | null; // C — regime_daily_quantity_cap
+  // B-LEG-M03-CONFERENCIA-PERIODO — só em processo mapeado do sistema antigo (o só promovido do arquivo segue sem os
+  // dois até a P2). legacyHold = a conferência não está "conferido" com resposta: nenhuma diária é lançada nem débito
+  // quitado. legacyBilledThrough: undefined = não veio do antigo; null = o antigo não cobrou nada (ou ainda parado).
+  readonly legacyHold?: boolean;
+  readonly legacyBilledThrough?: string | null;
 };
 
 export type AccrueProcessResult = {
@@ -244,6 +257,8 @@ export type ChargeStatementCap = {
 };
 
 export type ChargeStatement = {
+  // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
+  readonly underReview?: true;
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
@@ -260,6 +275,9 @@ export type ChargeStatement = {
     readonly total: string;
     readonly balance: string;
     readonly blocked?: "no_current_tariff";
+    // B-LEG-M03-CONFERENCIA-PERIODO — a causa, quando é a conferência do sistema antigo. Fica num campo próprio porque o
+    // leilão só recusa o lote ao ler o valor conhecido de `blocked`: um valor novo ali passaria com saldo incompleto.
+    readonly blockedBy?: "legacy_billed_period_unconfirmed";
   };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
@@ -356,7 +374,25 @@ export type CreateChargeWithItemInput = {
   readonly occurredAt: Date;
   // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação); ausente nos ramos de SISTEMA.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — identidade do envio de um lançamento à mão. Não entra em DTO, evento nem auditoria.
+export type ManualChargeKey = {
+  readonly manualActionId: string;
+  readonly manualRequestHash: string;
+};
+
+/** A cobrança já gravada com a chave, com o que decide se o envio é o mesmo. */
+export type StoredManualCharge = {
+  readonly charge: ProcessCharge;
+  readonly createdBy?: string;
+  readonly manualRequestHash: string;
+};
+
+export type SubmitManualChargeResult = { readonly charge: ProcessCharge; readonly replayed: boolean };
 
 export type EntryCompositionReceipt = {
   readonly tenantId: string;
@@ -681,6 +717,7 @@ export interface ChargeLedgerReadPort {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
 }
 
 export type ChargeActorReadScope = {

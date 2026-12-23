@@ -1,4 +1,5 @@
 import type { RoleDefinition } from "../permissions/catalog.js";
+import { CoreSaasError } from "../types/core-saas.types.js";
 import type {
   AuditEvent,
   AuthenticatedActor,
@@ -18,6 +19,8 @@ import type {
 } from "../types/core-saas.types.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { CoreSaasRegistry } from "./core-saas.service.js";
+import { TENANT_ADMIN_ROLE } from "./tenant-admin-guard.js";
+import { getMemoryUserAccessScopeStoreForTests } from "./user-access-scope.service.js";
 import type { ICoreSaasService } from "./core-saas-service.interface.js";
 import { provisionDefaultCostCenterInMemory } from "../../registry/financial-classifications/financial-classifications.service.js";
 
@@ -42,7 +45,32 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
   }
 
   async createUser(input: CreateUserInput, actor?: AuthenticatedActor): Promise<User> {
-    return this.registry.createUser(input, actor);
+    if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
+      throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
+    }
+    if (!input.firstManagerScope) return this.registry.createUser(input, actor);
+
+    const user = this.registry.createUser(input, actor);
+    await this.grantFirstManagerScope(user);
+    return user;
+  }
+
+  // B-SEG-ADMIN-ESCOPO — espelho do store Prisma: só o primeiro gestor ativo da organização nasce com ORGANIZATION.
+  private async grantFirstManagerScope(user: User): Promise<void> {
+    const scopes = getMemoryUserAccessScopeStoreForTests();
+
+    for (const other of this.registry.listUsersForTenant(user.tenantId)) {
+      if (other.status !== "active") continue;
+      const rows = await scopes.listByUserForTenant(other.id, user.tenantId);
+      if (rows.some((row) => row.scope_type === "ORGANIZATION")) return;
+    }
+
+    await scopes.replace({
+      tenantId: user.tenantId,
+      userId: user.id,
+      actorUserId: user.id,
+      scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
   }
 
   async grantUserAccess(

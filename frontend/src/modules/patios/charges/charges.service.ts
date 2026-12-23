@@ -8,7 +8,7 @@ import {
 } from "./charges.adapter";
 import type {
   ChargeCommentView,
-  ChargeCreateInput,
+  ChargeSubmitInput,
   ChargeStatementView,
   ChargesApiContext,
   EntryChargeOption,
@@ -55,13 +55,14 @@ export async function getStatement(context: ChargesApiContext, processId: string
 
 // Lançamento manual (charging:create) — ADDITIONAL | ADJUSTMENT. DAILY é engine-only (backend → 422
 // daily_is_engine_only): a UI nem oferece. A atomicidade/regra (append-only, alvo do ajuste) vive no backend;
-// a UI molda e delega ao 409/422.
-export async function createCharge(context: ChargesApiContext, processId: string, input: ChargeCreateInput): Promise<void> {
-  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges`, {
+// a UI molda e delega ao 409/422. `replayed`: o servidor reconheceu a chave e devolveu a cobrança que já existia.
+export async function createCharge(context: ChargesApiContext, processId: string, input: ChargeSubmitInput): Promise<{ readonly replayed: boolean }> {
+  const response = await apiRequest<{ readonly replayed?: unknown }>(`/impound-processes/${encodeURIComponent(processId)}/charges`, {
     ...context,
     method: "POST",
     body: toCreateBody(input),
   });
+  return { replayed: response.replayed === true };
 }
 
 export async function getChargeComments(context: ChargesApiContext, processId: string): Promise<ChargeCommentView[]> {
@@ -89,8 +90,8 @@ export async function createChargeComment(context: ChargesApiContext, processId:
 // Corpo em snake_case (contrato do backend — charge.service.ts createManual). ADDITIONAL: quantity × unit_amount
 // (total calculado no backend se omitido). ADJUSTMENT: total_amount ASSINADO (delta) + adjustment_of_charge_id
 // (obrigatório; unit_amount é a MAGNITUDE >= 0 exigida pelo CHECK do ledger).
-function toCreateBody(input: ChargeCreateInput): Record<string, unknown> {
-  const body: Record<string, unknown> = { kind: input.kind, currency: input.currency ?? "BRL" };
+function toCreateBody(input: ChargeSubmitInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { kind: input.kind, currency: input.currency ?? "BRL", client_action_id: input.clientActionId };
   if (input.description?.trim()) body.description = input.description.trim();
 
   if (input.kind === "ADJUSTMENT") {

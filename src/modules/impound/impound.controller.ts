@@ -28,6 +28,8 @@ import {
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
+import { entryDraftRevision } from "./impound.intake.js";
+import { toEntryChargeSuggestionDto, toEntryOptionsDto } from "./impound.entry-options.js";
 import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
@@ -72,21 +74,38 @@ export class ImpoundController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const process = await service.create(actor, request.body ?? {});
-    // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.created",
-      resourceType: "impound_process",
-      resourceId: process.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: process.status },
-    });
+    let opened: Awaited<ReturnType<ImpoundService["openOrReplay"]>>;
+    try {
+      opened = await service.openOrReplay(actor, request.body ?? {});
+    } catch (error) {
+      // B-GRV-PROCESSO-ENTRADA-REENVIO — os dois 409 da abertura levam o próximo passo (id e situação) no corpo.
+      if (error instanceof ImpoundError && error.details !== undefined) {
+        return {
+          status: error.statusCode,
+          body: { error: { code: error.code, reason: error.reason, message: error.message, details: error.details } },
+        };
+      }
+      throw error;
+    }
+    const { process, replayed } = opened;
+    // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.
+    if (!replayed) {
+      // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.created",
+        resourceType: "impound_process",
+        resourceId: process.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: process.status },
+      });
+    }
     // B-LEG-M12-12 — a entrada manual AVISA no momento quando não há tarifa vigente para a filial e a
     // categoria do veículo (paridade com cobranca-pagamento-005); o motor de diárias segue falhando fechado.
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(actor.tenantId, process.id);
-    return { status: 201, data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+    const data = { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] };
+    return replayed ? { status: 200, body: { data, replayed: true } } : { status: 201, data };
   }
 
   // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (impound:read + charging:read; leitura, nada lançado).
@@ -94,6 +113,17 @@ export class ImpoundController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const preview = await service.previewEntryCharges(actor, request.query as Record<string, unknown>);
     return { data: toEntryChargePreviewDto(preview) };
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — opções da abertura e item sugerido sem quantia (impound:create; leitura).
+  async listEntryOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryOptionsDto(await service.listEntryOptions(actor)) };
+  }
+
+  async suggestEntryCharge(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryChargeSuggestionDto(await service.suggestEntryCharge(actor, request.query as Record<string, unknown>)) };
   }
 
   // B-LEG-M12-12b — setores e UOPs do recorte (modal de entrada e filtro da lista).
@@ -374,7 +404,9 @@ export class ImpoundController {
       severity: "info",
       metadata: { signatureStatus: inspection.signatureStatus },
     });
-    return { data: toIntakeInspectionDto(inspection) };
+    // A revisão muda a cada gravação: sem devolvê-la aqui, o segundo campo da MESMA pessoa sairia com a revisão
+    // velha e ela receberia um conflito contra si mesma (B-FECHA-RECEPCAO-TELA, E-1).
+    return { data: { ...toIntakeInspectionDto(inspection), draftRevision: entryDraftRevision(inspection) } };
   }
 
   // B-LEG-M02-10b — correção da vistoria concluída por versão nova (201). Auditoria só com versão e id: o
@@ -465,14 +497,20 @@ export class ImpoundController {
 
   async completeInspection(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const requestedAt = Date.now();
     const inspection = await service.completeInspection(actor, readRouteParam(request.params.processId));
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.inspection.completed",
-      resourceType: "impound_intake_inspection",
-      resourceId: inspection.id,
-      outcome: "success",
-      severity: "info",
-    });
+    // Repetir a conclusão devolve o registro existente e não é um novo ato: só entra na auditoria a conclusão feita
+    // por ESTE pedido (B-FECHA-RECEPCAO-TELA, E-7), nunca a repetição atribuída a quem clicou depois.
+    const completedNow = inspection.completedAt !== undefined && inspection.completedAt.getTime() >= requestedAt && inspection.completedBy === actor.userId;
+    if (completedNow) {
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.inspection.completed",
+        resourceType: "impound_intake_inspection",
+        resourceId: inspection.id,
+        outcome: "success",
+        severity: "info",
+      });
+    }
     return { data: toIntakeInspectionDto(inspection) };
   }
 

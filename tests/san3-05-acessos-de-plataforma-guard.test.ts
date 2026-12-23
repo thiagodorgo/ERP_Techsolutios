@@ -1451,6 +1451,13 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: grava pendência com tenant_id e import_batch_id da organização autenticada na transação única. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
   [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: grava de-para pela chave natural que inclui tenant_id da organização autenticada e alvo já resolvido na transação. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
   [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.resolveGlobalCodes", "tx", "RAW-SQL($queryRaw)", "geographic_codes", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: lê somente catálogo global por tenant_id IS NULL e kind/code/version no tx tenant-scoped; nunca cria ou altera linha global. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  // B-GRV-PATIO-CONTA-ALHEIA: as 5 chaves da conferência da conta do pátio, geradas da saída do gerador no head do bloco; o mesmo
+  // conjunto do change-file b-grv-patio-conta-alheia-t13.json.
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "financial_accounts", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava a conta escolhida (`FOR NO KEY UPDATE`) e lê só a situação dela, para duas pessoas não dividirem a mesma conta sem confirmar. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-03b, T-PC-05)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava a linha da pessoa (`FOR SHARE`) antes de reler as concessões no mesmo `tx` (molde de `charge.process-access.ts`). Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: lê os pátios que já usam a conta, para decidir se ela serve ao alcance da pessoa e pedir a confirmação. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-01, T-PC-03)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.lockAccountTarget", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava o pátio editado (`FOR NO KEY UPDATE`) e lê a conta atual. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06, T-PC-08)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.recordAccountChange", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: grava o registro da troca com o `tenant_id` da operação, junto da gravação do pátio. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-04)."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
@@ -1536,12 +1543,16 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-LEG-M03-04-SERVIDOR: lê somente o vínculo de promoção do tenant e processo explícitos no tx recebido de withTenantRls; T-13 prova promovido pendente e o controle sem origem.",
   ],
   [
-    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock.",
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLatestCheckTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma leitura virou função única, usada também pelo motor de diárias e pela trava de saída, sempre com o tx de withTenantRls.",
   ],
   [
-    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.legacyOtherChargesAnsweredTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.count", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F1: conta os registros com resposta sobre as outras cobranças, com tenant e processo explícitos, no tx de withTenantRls de quem chama; provado em tests/b-leg-m03-conferencia-motor-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.countLegacyMapTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma contagem virou função única, usada também pelo motor de diárias e pela trava de saída.",
   ],
   [
     k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
@@ -1562,6 +1573,74 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(executor)", "PARAMETRO(executor)", "×1"),
     "B-LEG-M06-05a: o repositório de pátio recebe o mesmo executor transacional do helper vacateAuctionPickupSpots (tx de withTenantRls do chamador) e libera a vaga por tenant_id + spot_id; não abre client raiz nem transação interna.",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.isReleaseActive", "tx.impoundRelease", "impoundRelease.count", "impound_releases", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: conta a liberação padrão aberta, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Teste \"corrige estorna quita e sai\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readProcessForCheck", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: lê o processo por tenant_id e id (FOR UPDATE no registro); entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Outra organização dá 404: teste \"isolamento por organizacao e patio\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: três consultas da fila sobre queueBaseSql, que filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (l.445, withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: histórico da conferência, com tenant e processo explícitos; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.user", "user.findMany", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: só id e nome de quem conferiu, com tenant explícito; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: data de pagamento do cadastro antigo, com tenant_id no processo, no mapa, no vínculo e no registro histórico; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: auditoria do registro, com tenant_id do ator, na mesma transação; entrada register (l.437, withTenantRlsBudget). Teste \"auditoria na mesma transacao e motivo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.create", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: grava a conferência com tenant_id do ator, sob a trava do processo; entrada register (l.437, withTenantRlsBudget). Testes \"isolamento por organizacao e patio\" e \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: relê o último registro sob a trava, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: cobranças já lançadas por conferências anteriores, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"outras cobrancas do antigo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls): o repositório de cobrança recebe o MESMO tx, e cada método dele filtra tenant_id. Testes \"correcao estorna e relanca\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.assertPhysicalExitAllowedTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_bloqueia (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; decide se a saída do pátio é recusada. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-19 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.hasActiveRenajudTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_ativo (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; recusa abrir a liberação e montar o dossiê de reparo. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-05 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; SELECT id … FOR NO KEY UPDATE só da linha da própria organização em `tenants` (que não tem RLS), com bind de input.tenantId; não escreve e só enfileira duas criações do primeiro administrador. Provado por T-02. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; conta, com tenant_id explícito, quem já tem alcance ORGANIZATION nesta organização, depois da trava. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count.where.user", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; filtro da mesma contagem: só usuário ativo da própria organização conta, pela relação e sob a RLS dela. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.create", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; grava uma única linha ORGANIZATION, do próprio usuário recém-criado e com tenant_id da organização, só quando a contagem deu zero. Provado por T-01, T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
 ]);
 

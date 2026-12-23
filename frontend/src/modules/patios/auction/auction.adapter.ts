@@ -105,6 +105,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "A reciclagem direta exige a classificação do bem como sucata ou inservível (§§16-18).";
     case "recycling_release_in_progress":
       return "Há uma liberação em andamento; o veículo não pode ir para reciclagem direta.";
+    case "recycling_blocked_by_renajud":
+      return "Veículo com Renajud ativo não pode ir para reciclagem. Dê baixa na restrição antes.";
     // Preparo do certame.
     case "prep_classification_not_conserved":
       return "A preparação do leilão exige um edital com classificação Conservado (art. 328).";
@@ -131,6 +133,10 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     // Consumação / inadimplência / reclamado.
     case "close_payment_unconfirmed":
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
+    case "self_confirmation_forbidden":
+      return "Você registrou este arremate. A confirmação do pagamento precisa ser feita por outra pessoa com acesso ao leilão, de qualquer pátio da organização.";
+    case "sale_author_unknown":
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
@@ -342,6 +348,7 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     edicts,
     resalePending: dataRecord.resalePending === true || dataRecord.resale_pending === true,
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
+    closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
   };
 }
 
@@ -585,7 +592,7 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
   const processRestricted = item.process_restricted === true || item.processRestricted === true;
   const process = readRecord(item.process);
   const restrictionAlerts = (readArray(process?.restriction_alerts ?? process?.restrictionAlerts) ?? [])
-    .map((alert) => (typeof alert === "string" ? alert : readString(readRecord(alert), ["reason", "type"]) ?? null))
+    .map((alert) => (typeof alert === "string" ? alert : readString(readRecord(alert), ["label", "reason", "type"]) ?? null))
     .filter((alert): alert is string => Boolean(alert));
   return {
     id,

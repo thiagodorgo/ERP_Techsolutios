@@ -4,9 +4,10 @@ import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
+import { describeReboqueError } from "../reboques.adapter";
 import { createReboque, updateReboque } from "../reboques.service";
 import { getProviderVehicleKindLabel, PROVIDER_VEHICLE_KINDS } from "../reboques.types";
-import type { ReboqueCreatePayload, ReboqueItem, ReboquesApiContext } from "../reboques.types";
+import type { ReboqueCreatePayload, ReboqueItem, ReboqueUpdatePayload, ReboquesApiContext } from "../reboques.types";
 
 // Pop-up em PAISAGEM (D-POPUP-PAISAGEM): centralizado, com os campos em colunas e o rodapé de
 // ações sempre à vista, sem rolar a página. Mesmo padrão de AuthorityCredentialFormModal.
@@ -31,7 +32,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   const [plate, setPlate] = useState(reboque?.plate ?? "");
   const [kind, setKind] = useState(reboque?.kind ?? "");
   const [isActive, setIsActive] = useState<boolean>(reboque?.isActive ?? true);
-  const [authorizedUntil, setAuthorizedUntil] = useState(reboque?.authorizedUntil?.slice(0, 10) ?? "");
+  // O dia da validade são os 10 primeiros caracteres da data do servidor (nunca reinterpretada no fuso do navegador).
+  const initialAuthorizedUntil = reboque?.authorizedUntil?.slice(0, 10) ?? "";
+  const [authorizedUntil, setAuthorizedUntil] = useState(initialAuthorizedUntil);
   const [supplierId, setSupplierId] = useState(reboque?.supplierId ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,20 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
     };
   }
 
+  // Edição manda SÓ o que a pessoa mudou: reenviar a validade, o fornecedor ou `isActive` de uma tela aberta há tempo
+  // desfaria o que outra pessoa gravou (a data nula tira a autorização; `isActive` reativaria um reboque inativado).
+  function buildChanges(): ReboqueUpdatePayload {
+    const next = buildPayload();
+    const authorizationChanged = authorizedUntil !== initialAuthorizedUntil;
+    return {
+      ...(next.plate !== reboque?.plate ? { plate: next.plate } : {}),
+      ...(next.kind !== reboque?.kind ? { kind: next.kind } : {}),
+      ...(next.isActive !== reboque?.isActive ? { isActive: next.isActive } : {}),
+      ...(next.supplierId !== (reboque?.supplierId ?? null) ? { supplierId: next.supplierId } : {}),
+      ...(authorizationChanged ? { authorizedUntil: next.authorizedUntil } : {}),
+    };
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -57,16 +74,20 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
 
     setSaving(true);
     try {
-      const payload = buildPayload();
       if (isEdit && reboque) {
-        const updated = await updateReboque(context, reboque.id, payload);
+        const changes = buildChanges();
+        if (Object.keys(changes).length === 0) {
+          onClose();
+          return;
+        }
+        const updated = await updateReboque(context, reboque.id, changes);
         onSaved(updated ?? undefined);
       } else {
-        const created = await createReboque(context, payload);
+        const created = await createReboque(context, buildPayload());
         onSaved(created ?? undefined);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível salvar o reboque.");
+      setError(describeReboqueError(cause, "Não foi possível salvar o reboque."));
     } finally {
       setSaving(false);
     }
@@ -92,7 +113,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
               </option>
             ))}
           </Select>
-          <Input id="reboque-authorized-until" label="Autorizado até" type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
+          <Input id="reboque-authorized-until" label="Autorizado até" helper="Sem data, o reboque não pode retirar veículo." type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
           <Select id="reboque-supplier" label="Fornecedor" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
             {suppliers.items.map((supplier) => (

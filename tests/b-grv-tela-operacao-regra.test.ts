@@ -1,0 +1,389 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
+import type { ScreenAccessEntry } from "../src/modules/navigation/screen-access.registry.js";
+import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
+
+// B-GRV-TELA-OPERACAO-PATIO (F1) — a matriz inteira: toda rota do app real × todos os perfis do sistema antigo e as somas.
+// As rotas e os portões vêm da pilha do Express do app; cada resposta vem de chamar o PRÓPRIO portão. "Antes" é a regra de 18d908c39 (copiada só aqui) com o melhor cabeçalho possível.
+// As listas são congeladas por NOME em fixtures/tela-operacao-abertas.json: operação nova na lista = parar e perguntar.
+
+type Portao = (request: never, response: never, next: never) => Promise<void>;
+type RotaComPortoes = {
+  readonly operacao: string;
+  readonly metodo: string;
+  readonly caminho: string;
+  readonly portoes: readonly { readonly chamar: Portao; readonly permissoes: readonly string[] }[];
+  readonly telasAntes: readonly ScreenAccessEntry[];
+  readonly telasDepois: readonly ScreenAccessEntry[];
+};
+type Ator = {
+  readonly nome: string;
+  readonly papeis: readonly Role[];
+  readonly permissoes: ReadonlySet<string>;
+  readonly negadas?: readonly string[];
+};
+
+async function carregarRotas(): Promise<{ readonly todas: readonly RotaComPortoes[]; readonly semCaminho: readonly string[] }> {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  instalarRegistroDeCaminhos();
+  const [{ createApp }, { screensForOperation }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/navigation/screen-access.registry.js"),
+  ]);
+  const percurso = percorrerApp(createApp());
+  const sondados = new Map<unknown, readonly string[] | null>();
+  const todas: RotaComPortoes[] = [];
+  for (const rota of percurso.rotas) {
+    const portoes: { chamar: Portao; permissoes: readonly string[] }[] = [];
+    for (const handler of rota.handles ?? []) {
+      if (!String(handler).includes('"permission_required"')) continue;
+      if (!sondados.has(handler)) sondados.set(handler, await permissoesDoPortao(handler as Portao));
+      const permissoes = sondados.get(handler);
+      if (permissoes) portoes.push({ chamar: handler as Portao, permissoes });
+    }
+    todas.push({
+      operacao: `${rota.method} ${rota.path}`,
+      metodo: rota.method,
+      caminho: rota.path,
+      portoes,
+      telasAntes: screensForOperation(rota.method, rota.path),
+      telasDepois: screensForOperation(rota.method, rota.path, { routeTemplate: true }),
+    });
+  }
+  return { todas, semCaminho: percurso.semCaminho };
+}
+
+async function permissoesDoPortao(chamar: Portao): Promise<readonly string[] | null> {
+  const resposta = await chamarPortao(chamar, "GET", "/", { nome: "sonda", papeis: ["legacy_consultation"], permissoes: new Set() });
+  const lista = /required: (.+)\.$/.exec(resposta?.mensagem ?? "")?.[1];
+  return resposta?.motivo === "permission_required" && lista ? lista.split(", ") : null;
+}
+
+const contextos = new WeakMap<Ator, object>();
+function contextoDe(ator: Ator): object {
+  let contexto = contextos.get(ator);
+  if (!contexto) {
+    contexto = {
+      tenantId: "org",
+      userId: "pessoa",
+      roles: ator.papeis,
+      permissions: [...ator.permissoes] as Permission[],
+      explicitPermissions: false,
+      deniedPermissions: ator.negadas ?? [],
+    };
+    contextos.set(ator, contexto);
+  }
+  return contexto;
+}
+
+async function chamarPortao(chamar: Portao, metodo: string, caminho: string, ator: Ator, cabecalho?: string) {
+  let recusa: { motivo: string; mensagem: string } | null = null;
+  let passou = false;
+  const resposta = {
+    status() { return this; },
+    json(corpo: { error: { reason: string; message: string } }) {
+      recusa = { motivo: corpo.error.reason, mensagem: corpo.error.message };
+      return this;
+    },
+  };
+  await chamar(
+    {
+      method: metodo,
+      baseUrl: "",
+      path: caminho,
+      route: { path: caminho },
+      header: (nome: string) => (nome.toLowerCase() === "x-screen-path" ? cabecalho : undefined),
+      tenantContext: contextoDe(ator),
+    } as never,
+    resposta as never,
+    (() => { passou = true; }) as never,
+  );
+  if (!passou && !recusa) throw new Error(`portão sem resposta: ${metodo} ${caminho}`);
+  return recusa as { motivo: string; mensagem: string } | null;
+}
+
+/** `null` = todos os portões da rota deixam passar; senão, o motivo da primeira recusa. */
+async function respostaDaRota(rota: RotaComPortoes, ator: Ator, cabecalho?: string): Promise<string | null> {
+  for (const portao of rota.portoes) {
+    const recusa = await chamarPortao(portao.chamar, rota.metodo, rota.caminho, ator, cabecalho);
+    if (recusa) return recusa.motivo;
+  }
+  return null;
+}
+
+/** A conta da permissão, feita à parte do middleware. */
+function temAsPermissoes(rota: RotaComPortoes, ator: Ator): boolean {
+  return rota.portoes.every((portao) => portao.permissoes.some((permissao) => ator.permissoes.has(permissao)));
+}
+
+const segmentos = (caminho: string) => caminho.toLowerCase().replace(/\?.*$/, "").split("/").filter(Boolean);
+const mesmaPagina = (tela: ScreenAccessEntry, caminho: string) => {
+  const molde = segmentos(tela.path);
+  const real = segmentos(caminho);
+  return molde.length === real.length && molde.every((parte, indice) => parte.startsWith(":") || parte === real[indice]);
+};
+
+/** A regra ANTIGA com o melhor cabeçalho possível: algum caminho de página faria esta chamada passar? */
+function passavaAntes(rota: RotaComPortoes, ator: Ator): boolean {
+  if (!temAsPermissoes(rota, ator)) return false;
+  if (rota.telasAntes.length === 0) return true;
+  return rota.telasAntes.some((pagina) => {
+    const cabecalho = pagina.path.replace(/:\w+/g, "x");
+    return rota.portoes.every((portao) => {
+      const escolhida = rota.telasAntes.find(
+        (tela) => mesmaPagina(tela, cabecalho)
+          && portao.permissoes.some((permissao) => tela.actionPermissions.length === 0 || tela.actionPermissions.includes(permissao)),
+      );
+      return escolhida !== undefined && ator.permissoes.has(escolhida.permission);
+    });
+  });
+}
+
+type Congelado = {
+  readonly abremPerfilSozinho: Record<string, readonly string[]>;
+  // Com as chaves de tela derivadas JÁ no contexto (o modelo da crítica do plano): só o que a tela não listava.
+  readonly abremPerfisSomados: readonly string[];
+  // No contexto real de hoje, em que o papel moderno não tem chave de tela gravada: tudo o que a soma perdia (D4).
+  readonly abremPerfisSomadosContextoReal: readonly string[];
+  readonly telaDesligadaSegueRecusando: readonly string[];
+  readonly residuoSomaSemModulo: readonly string[];
+};
+
+const [{ todas, semCaminho }, catalogo, legado, registro] = await Promise.all([
+  carregarRotas(),
+  import("../src/modules/core-saas/permissions/catalog.js"),
+  import("../src/modules/core-saas/permissions/legacy-access.catalog.js"),
+  import("../src/modules/navigation/screen-access.registry.js"),
+]);
+const congelado = JSON.parse(await readFile(new URL("./fixtures/tela-operacao-abertas.json", import.meta.url), "utf8")) as Congelado;
+
+const rotas = todas.filter((rota) => rota.portoes.length > 0);
+const ANTIGOS = legado.LEGACY_ACCESS_ROLE_KEYS as readonly Role[];
+const MODERNOS = catalogo.DEFAULT_ROLES.filter((papel) => !papel.startsWith("legacy_"));
+const PRINCIPAIS = legado.LEGACY_FIXED_ACCESS_PROFILES.filter((perfil) => perfil.kind === "principal").map((perfil) => perfil.key as Role);
+const COMPLEMENTOS = legado.LEGACY_FIXED_ACCESS_PROFILES.filter((perfil) => perfil.kind === "complement").map((perfil) => perfil.key as Role);
+const FROTA = new Set<string>(legado.FLEET_SCREEN_PERMISSION_KEYS);
+const pares = (de: readonly Role[], com: readonly Role[]) => de.flatMap((a) => com.map((b) => [a, b]));
+const duplas = (de: readonly Role[]) => de.flatMap((a, indice) => de.slice(indice + 1).map((b) => [a, b]));
+
+function ator(papeis: readonly Role[], negadas: readonly string[] = []): Ator {
+  const permissoes = new Set<string>(catalogo.resolvePermissionsForRoles(papeis));
+  for (const chave of negadas) permissoes.delete(chave);
+  return { nome: papeis.join("+"), papeis, permissoes, negadas };
+}
+
+const MODULOS = [...new Set(registro.SCREEN_ACCESS_CATALOG.flatMap((tela) => tela.modules))];
+function atorComDerivadas(papeis: readonly Role[]): Ator {
+  const quem = ator(papeis);
+  return { ...quem, permissoes: new Set([...quem.permissoes, ...registro.deriveScreenPermissions([...quem.permissoes], MODULOS)]) };
+}
+
+async function comparar(grupos: readonly (readonly Role[])[], criar: (papeis: readonly Role[]) => Ator = ator) {
+  const abre = new Map<string, Set<string>>();
+  const fecha: string[] = [];
+  const semPermissaoMudou: string[] = [];
+  const frotaAberta: string[] = [];
+  for (const papeis of grupos) {
+    const quem = criar(papeis);
+    for (const rota of rotas) {
+      const depois = await respostaDaRota(rota, quem);
+      const antes = passavaAntes(rota, quem);
+      if (!temAsPermissoes(rota, quem)) {
+        // O motivo pode ser o da tela quando o PRIMEIRO portão passa e a tela barra antes do segundo; nunca `null`.
+        if (depois === null) semPermissaoMudou.push(`${quem.nome} ${rota.operacao}`);
+        continue;
+      }
+      if (depois === null && !antes) {
+        (abre.get(rota.operacao) ?? abre.set(rota.operacao, new Set()).get(rota.operacao)!).add(quem.nome);
+        if (rota.telasDepois.some((tela) => FROTA.has(tela.permission))) frotaAberta.push(`${quem.nome} ${rota.operacao}`);
+      }
+      if (depois !== null && antes) fecha.push(`${quem.nome} ${rota.operacao} ${depois}`);
+    }
+  }
+  return { abre, fecha, semPermissaoMudou, frotaAberta };
+}
+
+const nomes = (mapa: ReadonlyMap<string, unknown>) => [...mapa.keys()].sort();
+
+test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada fecha, e abre só a lista congelada", async (t) => {
+  // Primeiro o básico, sem a sonda dos portões: sem a permissão, 403 por permissão, com qualquer tela.
+  const { requirePermission } = await import("../src/modules/core-saas/middleware/rbac.middleware.js");
+  const semPermissao = await chamarPortao(requirePermission("release:approve") as unknown as Portao, "POST", "/api/v1/impound-processes/:processId/release/approve", ator(["legacy_yard_operator"]), "/patios/liberacoes");
+  assert.equal(semPermissao?.motivo, "permission_required", "quem não tem a permissão da operação não passa");
+  assert.deepEqual(semCaminho, [], "toda rota do app tem caminho legível");
+  assert.ok(todas.length >= 779 && rotas.length >= 640, `a matriz não pode encolher: ${todas.length} rotas, ${rotas.length} com portão`);
+  assert.equal(ANTIGOS.length, 18);
+
+  const sozinhos = await comparar(ANTIGOS.map((papel) => [papel]));
+  assert.deepEqual(sozinhos.semPermissaoMudou, []);
+  assert.deepEqual(sozinhos.fecha, []);
+  assert.deepEqual(sozinhos.frotaAberta, []);
+  assert.deepEqual(
+    Object.fromEntries(nomes(sozinhos.abre).map((operacao) => [operacao, [...sozinhos.abre.get(operacao)!].sort()])),
+    congelado.abremPerfilSozinho,
+  );
+
+  const grupos: Record<string, readonly (readonly Role[])[]> = {
+    "principal + complemento": pares(PRINCIPAIS, COMPLEMENTOS),
+    "principal + principal": duplas(PRINCIPAIS),
+    "antigo + moderno": pares(ANTIGOS, MODERNOS),
+    "principal + 2 modernos": PRINCIPAIS.flatMap((a) => duplas(MODERNOS).map((par) => [a, ...par])),
+  };
+  const somadas = new Set<string>();
+  const somadasReal = new Set<string>();
+  let atores = ANTIGOS.length;
+  for (const [nome, lista] of Object.entries(grupos)) {
+    atores += lista.length;
+    for (const [criar, destino] of [[atorComDerivadas, somadas], [ator, somadasReal]] as const) {
+      const resultado = await comparar(lista, criar);
+      assert.deepEqual(resultado.semPermissaoMudou, [], nome);
+      assert.deepEqual(resultado.fecha, [], nome);
+      assert.deepEqual(resultado.frotaAberta, [], `${nome}: a Frota segue só por concessão nominal`);
+      for (const operacao of nomes(resultado.abre)) destino.add(operacao);
+    }
+  }
+  assert.deepEqual([...somadas].sort(), congelado.abremPerfisSomados);
+  assert.deepEqual([...somadasReal].sort(), congelado.abremPerfisSomadosContextoReal);
+  t.diagnostic(`rotas=${todas.length} com portão=${rotas.length} atores=${atores} abrem: sozinho=${Object.keys(congelado.abremPerfilSozinho).length} somados=${somadas.size} somados no contexto real=${somadasReal.size}`);
+});
+
+test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
+  // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
+  for (const papel of ANTIGOS) {
+    const quem = ator([papel]);
+    for (const rota of rotas.filter((item) => item.telasDepois.length > 0)) {
+      const semCabecalho = await respostaDaRota(rota, quem);
+      for (const pagina of ["/pagina/que-nao-existe", "/patios/processos/x", ...rota.telasDepois.map((tela) => tela.path)]) {
+        assert.equal(await respostaDaRota(rota, quem, pagina), semCabecalho, `${papel} ${rota.operacao} ${pagina}`);
+      }
+    }
+  }
+
+  // Desligar telas: TODA combinação de telas ligadas à operação. Com alguma desligada nominalmente, nada passa a abrir
+  // que a regra antiga recusasse, e nada fecha; com todas desligadas, 403 da tela, com qualquer cabeçalho.
+  const abriu: string[] = [];
+  const fechou: string[] = [];
+  let combinacoes = 0;
+  const seguemRecusadas = new Set<string>();
+  for (const papeis of [...ANTIGOS.map((papel) => [papel]), ...pares(ANTIGOS, MODERNOS)]) {
+    const inteiro = ator(papeis);
+    for (const rota of rotas.filter((item) => item.telasDepois.length > 0 && temAsPermissoes(item, inteiro))) {
+      const chaves = [...new Set(rota.telasDepois.map((tela) => tela.permission as string))];
+      for (let mascara = 1; mascara < 2 ** chaves.length; mascara += 1) {
+        const negadas = chaves.filter((_, indice) => mascara & (1 << indice));
+        const quem = ator(papeis, negadas);
+        if (!temAsPermissoes(rota, quem)) continue;
+        combinacoes += 1;
+        const depois = await respostaDaRota(rota, quem);
+        const rotulo = `${quem.nome} ${rota.operacao} sem ${negadas.join(",")}`;
+        if (negadas.length === chaves.length) {
+          assert.equal(depois, "screen_permission_required", rotulo);
+          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), "screen_permission_required", `${rotulo}, cabeçalho forjado`);
+        }
+        const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
+        if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) abriu.push(rotulo);
+        if (depois !== null && passavaAntes(rota, quem) && !mudouLigacao) fechou.push(rotulo);
+        if (papeis.length === 1 && negadas.length === 1 && depois !== null && rota.telasDepois.some((tela) => quem.permissoes.has(tela.permission))) {
+          seguemRecusadas.add(`${negadas[0]} :: ${rota.operacao}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(abriu, []);
+  assert.deepEqual(fechou, []);
+  // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
+  assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);
+
+  // Perfis somam: os oito do plano, com um perfil principal e com um complemento (que não traz chave de tela nenhuma). O que
+  // o papel moderno abre sozinho, a soma abre, fora a Frota e o resíduo abaixo.
+  // RESÍDUO CONGELADO POR NOME: operação cujas telas não têm módulo no registro (Acessos e Sessões) não deriva; já era
+  // recusada nessas somas e segue recusada.
+  const residuo: string[] = [];
+  for (const moderno of ["manager", "tenant_admin", "operator", "field_dispatcher", "auditor", "field_technician", "finance", "inventory"] as const) {
+    for (const antigo of ["legacy_yard_operator", "legacy_complement_void_impound"] as const) {
+      const perdidas: string[] = [];
+      for (const rota of rotas) {
+        if (await respostaDaRota(rota, ator([moderno])) !== null) continue;
+        if (await respostaDaRota(rota, ator([antigo, moderno])) !== null) perdidas.push(rota.operacao);
+      }
+      const semFrota = perdidas.filter((operacao) => !rotas.find((rota) => rota.operacao === operacao)!.telasDepois.some((tela) => FROTA.has(tela.permission)));
+      const semModulo = semFrota.filter((operacao) => rotas.find((rota) => rota.operacao === operacao)!.telasDepois.every((tela) => tela.modules.length === 0));
+      residuo.push(...semModulo.map((operacao) => `${antigo}+${moderno} ${operacao}`));
+      assert.deepEqual(semFrota.filter((operacao) => !semModulo.includes(operacao)), [], `${antigo}+${moderno}`);
+    }
+  }
+  assert.deepEqual(residuo.sort(), congelado.residuoSomaSemModulo);
+  // A soma não empresta tela: a permissão que só o complemento dá continua pedindo a tela dele, como hoje.
+  const titulos = rotas.find((rota) => rota.operacao === "GET /api/v1/financial-titles")!;
+  const complemento = ator(["legacy_complement_manage_financial_titles", "field_technician"]);
+  assert.ok(temAsPermissoes(titulos, complemento));
+  assert.equal(await respostaDaRota(titulos, complemento), "screen_permission_required");
+  t.diagnostic(`combinações de tela desligada=${combinacoes} · seguem recusadas=${seguemRecusadas.size}`);
+});
+
+test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta", () => {
+  const ids = (telas: RotaComPortoes["telasAntes"]) => telas.map((tela) => tela.id).sort().join(",");
+  const esperado: Record<string, string> = {
+    "GET /api/v1/approvals/pending": "operations.approvals",
+    "GET /api/v1/financial-titles/next-document": "finance.payables,finance.receivables",
+    "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
+    "GET /api/v1/impound-processes/branch-options": "patios.processes",
+    "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
+    "GET /api/v1/impound-processes/exit-aggregates": "patios.judicialRemovals,patios.otherDestinations",
+    "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
+    "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
+  };
+  for (const [operacao, telas] of Object.entries(esperado)) {
+    const rota = todas.find((item) => item.operacao === operacao);
+    assert.ok(rota, `${operacao} existe`);
+    assert.equal(ids(rota.telasDepois), telas, operacao);
+  }
+  // As duas da F0 ainda não existem aqui; nascem ligadas.
+  for (const nome of ["entry-options", "entry-charge-suggestion"]) {
+    assert.equal(ids(registro.screensForOperation("GET", `/api/v1/impound-processes/${nome}`, { routeTemplate: true })), "patios.processes");
+  }
+  const mudaram = todas.filter((rota) => ids(rota.telasAntes) !== ids(rota.telasDepois)).map((rota) => rota.operacao);
+  assert.deepEqual(mudaram.filter((operacao) => !(operacao in esperado) && !operacao.endsWith("/entry-options") && !operacao.endsWith("/entry-charge-suggestion")), []);
+  assert.deepEqual(todas.filter((rota) => rota.telasAntes.length > 0 && rota.telasDepois.length === 0).map((rota) => rota.operacao), []);
+
+  // Toda ligação embutida aponta para uma tela que existe.
+  for (const tela of Object.keys(registro.SCREEN_EMBEDDED_OPERATIONS)) {
+    assert.ok(registro.SCREEN_ACCESS_CATALOG.some((item) => item.id === tela), tela);
+  }
+  // Caminho REAL (sem o molde da rota) segue o casamento de sempre: um id não vira operação solta.
+  assert.deepEqual(
+    registro.screensForOperation("GET", "/api/v1/impound-processes/0b0e7c1e-0000-4000-8000-000000000000").map((tela) => tela.id),
+    ["patios.processes", "patios.processDetail"],
+  );
+});
+
+test("T-TOP-07 exceção das tarifas: fechadas para os gestores de unidade até o serviço conferir a filial", async () => {
+  const servico = (await readFile(new URL("../src/modules/tariffs/tariff.service.ts", import.meta.url), "utf8"))
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  const confereFilial = /\b(resolveActorAccessScope|canWriteBranchResource|canReadBranchResource|canAccessScopedResource)\s*\(/.test(servico);
+  const tarifas = rotas.filter((rota) => / \/api\/v1\/tariffs(\/:tariffId)?$/.test(rota.operacao));
+  assert.deepEqual(tarifas.map((rota) => rota.operacao).sort(), [
+    "GET /api/v1/tariffs",
+    "GET /api/v1/tariffs/:tariffId",
+    "PATCH /api/v1/tariffs/:tariffId",
+    "POST /api/v1/tariffs",
+  ]);
+  for (const papeis of [["legacy_unit_manager"], ["legacy_unit_authority_manager"], ["legacy_unit_manager", "legacy_finance"]] as Role[][]) {
+    const quem = ator(papeis);
+    for (const rota of tarifas) {
+      assert.ok(temAsPermissoes(rota, quem), `${quem.nome} tem a permissão de ${rota.operacao}`);
+      const resposta = await respostaDaRota(rota, quem);
+      assert.ok(
+        confereFilial || resposta === "screen_permission_required",
+        `${quem.nome} abriu ${rota.operacao} e tariff.service.ts ainda não confere a filial: a exceção só sai junto com o recorte (F02b)`,
+      );
+    }
+  }
+  // Perfis somam: o Gestor já mexe nas tarifas da organização sozinho; a soma não tira isso dele.
+  for (const rota of tarifas) assert.equal(await respostaDaRota(rota, ator(["legacy_unit_manager", "manager"])), null, rota.operacao);
+});

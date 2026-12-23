@@ -29,6 +29,8 @@ export function chequeErrorMessage(error: unknown, now: Date = new Date()): stri
     case "invalid_transition":
     case "cheque_write_conflict":
       return "O cheque mudou; relendo.";
+    case "ledger_conflict_retry":
+      return "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.";
     case "cheque_linked_unlink_first":
       return "Este cheque está vinculado a um título. Para cancelar ou excluir, um administrador desvincula no título, no Financeiro.";
     case "unlink_requires_privilege":
