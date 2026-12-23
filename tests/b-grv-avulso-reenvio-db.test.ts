@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -125,6 +126,7 @@ if (!adminUrl) {
     const tenantId = tenant.id as string;
     tenantIds.push(tenantId);
     const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Financeiro", email: `avulso-reenvio-${marca}@example.com` } });
+    await concederOrganizacao(admin, tenantId, user.id as string); // B-J4: dinheiro sem pátio só para quem vê a organização inteira
 
     async function chamar(method: string, path: string, body?: unknown, opts?: { readonly userId?: string }): Promise<Resposta> {
       const response = await fetch(runtime.base + path, {

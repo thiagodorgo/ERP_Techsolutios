@@ -131,8 +131,9 @@ if (!connectionString) {
       for (const papel of PAPEIS) {
         const user = await client.user.create({ data: { tenant_id: tenant.id, name: `CE-4 ${papel}`, email: `san3-12-ce4-${papel}-${suffix}@example.com` } });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIdPorPapel.get(papel)! } });
-        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
-        await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) e o dinheiro sem pátio (B-J4; D-DONO-2112, item 17) pedem a empresa
+        // inteira. O administrador segue SEM alcance gravado: as duas contas têm de tratá-lo como empresa inteira.
+        if (papel !== "tenant_admin") await concederOrganizacao(client, tenant.id, user.id);
         tokenPor.set(papel, await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [papel] }));
       }
 

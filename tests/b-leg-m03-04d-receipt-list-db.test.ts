@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const READ = ["impound:read", "screen:financial_receipt_detail"];
@@ -170,6 +171,9 @@ if (!connectionString) {
     const b = await seedOrganization(`${tag}-b`);
     const b1 = await b.user("b1");
     const pb = await b.process(await b.yard("Pátio B"));
+    // B-J4: receber em dinheiro no balcão exige caixa.
+    await abrirCaixa(admin, a.tenantId, a.account);
+    await abrirCaixa(admin, b.tenantId, b.account);
     const newer = new Date(Date.now() - 10 * 60_000);
     const older = new Date(Date.now() - 40 * 60_000);
     // O mais novo entra primeiro: a ordem da lista vem da data do pagamento, não da ordem de gravação.

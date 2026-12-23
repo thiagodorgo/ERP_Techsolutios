@@ -479,8 +479,6 @@ async function seedTenant(h: Harness, tag: string) {
   await client.userRoleAssignment.create({
     data: { tenant_id: tenant.id, user_id: user.id, role_id: papel.id },
   });
-  // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
-  await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
   const account = await h.withTenantRls(client, tenant.id, (tx) =>
     tx.financialAccount.create({

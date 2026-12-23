@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import {
@@ -166,6 +167,7 @@ if (!connectionString) {
       tenantId,
     );
     await exec(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro no balcão exige caixa
     return {
       tenantId, yardX, yardY, profile, account,
       org: await user("Organização"), org2: await user("Outro da organização"),
@@ -1087,7 +1089,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
-        "financial_title_changes", "financial_entries", "financial_titles", "financial_period_closes", "release_requirement_checks",
+        "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
         "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
         "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
