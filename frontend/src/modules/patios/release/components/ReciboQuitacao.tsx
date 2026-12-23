@@ -1,0 +1,342 @@
+import { Printer } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
+import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
+import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
+import { formatDocumentBr, formatPhoneBr } from "../../yards/yards.adapter";
+import { formatReceiptInstant, receiptMethodLabel } from "../release.adapter";
+import { fetchSettlementReceiptLogoUrl, getSettlementReceipt, ReleaseActionError } from "../release.service";
+import type { ReleaseApiContext, SettlementReceipt } from "../release.types";
+import { valorPorExtenso } from "../valor-por-extenso";
+
+// B-LEG-M03-04c — o recibo de quitação: a folha no molde do sistema antigo (`imprReciboPagto`, D-DONO-1612-RECIBO-QUITACAO-
+// APROVADO; referência em docs/claude-code-handoff/screen-refs/recibo-quitacao.reference.html) e a janela que a abre, imprime
+// e reimprime. Tudo vem do retrato gravado no ato: nada é somado, arredondado nem buscado em outra leitura. Basta o id do
+// recibo para abrir, então qualquer tela com o recibo em mãos pode chamar.
+
+const RECEIPT_CSS = `
+.recibo-janela { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: var(--space-16); align-items: start; }
+.recibo-papel { max-height: calc(92vh - 104px); overflow: auto; padding: var(--space-16); background: var(--color-neutral-100); border-radius: var(--radius-6); }
+.recibo-papel:focus-visible { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
+.recibo-lado { display: grid; gap: var(--space-12); }
+.recibo-lado .ui-button { min-height: 44px; justify-content: center; }
+.recibo-lado dl { display: grid; gap: var(--space-8); margin: 0; }
+.recibo-lado dt { font-size: var(--text-xs); font-weight: 700; color: var(--text-secondary); }
+.recibo-lado dd { margin: 0; font-size: var(--text-sm); color: var(--text-primary); overflow-wrap: anywhere; }
+.recibo-lado dd.recibo-lado__valor { font-size: 1.5rem; font-weight: 800; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.recibo-folha { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 15pt 20pt 22pt; background: var(--impresso-fundo); color: var(--impresso-texto); font-family: Arial, Helvetica, sans-serif; font-size: 8pt; line-height: 1.2; box-shadow: var(--shadow-overlay); -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.recibo-folha * { box-sizing: border-box; }
+.recibo-folha p { margin: 0; }
+.recibo-emissao { text-align: right; min-height: 10pt; }
+.recibo-timbre { display: flex; align-items: center; gap: 10pt; min-height: 70pt; margin-top: 4pt; }
+.recibo-logo { flex: 0 0 100pt; height: 70pt; display: flex; align-items: center; }
+.recibo-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.recibo-empresa { min-width: 0; overflow-wrap: anywhere; }
+.recibo-empresa p { margin-bottom: 2pt; }
+.recibo-empresa .recibo-razao { margin-bottom: 4pt; font-size: 16pt; font-weight: 700; }
+.recibo-titulo { margin: 27pt 0 7pt; text-align: center; font-size: 16pt; line-height: 1; font-weight: 700; color: inherit; }
+.recibo-estornado { margin-top: 12pt; padding: 6pt 8pt; border: 1.5pt solid var(--impresso-texto); text-align: center; font-size: 10pt; font-weight: 700; }
+.recibo-veiculo { border-top: 1px solid var(--impresso-texto); padding: 10pt 10pt 6pt; }
+.recibo-veiculo h3 { margin: 0 0 8pt; font-size: 12pt; font-weight: 700; color: inherit; }
+.recibo-campos { display: grid; grid-template-columns: 125pt 145pt minmax(0, 1fr); row-gap: 6pt; margin: 0; }
+.recibo-campo { display: grid; grid-template-columns: 36pt minmax(0, 1fr); column-gap: 4pt; min-width: 0; }
+.recibo-campo[data-coluna="3"] { grid-template-columns: 46pt minmax(0, 1fr); grid-column: 3; }
+.recibo-campo[data-largo] { grid-column: span 2; grid-template-columns: 50pt minmax(0, 1fr); }
+.recibo-campo dt { text-align: right; white-space: nowrap; }
+.recibo-campo dd { margin: 0; padding-right: 4pt; font-weight: 700; overflow-wrap: anywhere; }
+.recibo-aviso { margin-top: 6pt !important; }
+.recibo-itens { width: 100%; margin-top: 4pt; border-collapse: collapse; font-size: 7pt; }
+.recibo-itens th, .recibo-itens td { border: .6pt solid var(--impresso-fio); padding: 5pt 4pt; vertical-align: middle; text-align: left; overflow-wrap: anywhere; }
+.recibo-itens th { background: var(--impresso-cabecalho); color: var(--impresso-cabecalho-texto); font-weight: 400; }
+.recibo-itens .recibo-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.recibo-itens tbody tr:nth-child(even) { background: var(--impresso-zebra); }
+.recibo-itens tr { break-inside: avoid; }
+.recibo-itens thead { display: table-header-group; }
+.recibo-observacao { margin-top: 12pt; line-height: 1.35; text-align: justify; hyphens: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.recibo-fecho { margin-top: 78pt; break-inside: avoid; }
+.recibo-fecho .recibo-valor { margin-bottom: 7pt; font-size: 12pt; font-weight: 700; }
+.recibo-fecho .recibo-data { margin-bottom: 7pt; font-size: 10pt; font-weight: 700; }
+.recibo-declaracao { margin-top: 8pt; line-height: 1.45; text-align: justify; hyphens: auto; overflow-wrap: anywhere; }
+.recibo-assinatura { width: 220pt; min-height: 16pt; margin: 58pt auto 0; padding-top: 5pt; border-top: 1px solid var(--impresso-texto); text-align: center; overflow-wrap: anywhere; }
+@media screen and (max-width: 1140px) { .recibo-folha { zoom: .72; } .recibo-janela { grid-template-columns: minmax(0, 1fr) 210px; } }
+@media screen and (max-width: 720px) { .recibo-folha { zoom: .42; } .recibo-janela { grid-template-columns: minmax(0, 1fr); } .recibo-lado { order: -1; } .recibo-papel { max-height: none; } }
+@page { size: A4 portrait; margin: 0; }
+@media print {
+  html, body { margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 0 !important; overflow: visible !important; background: var(--impresso-fundo) !important; }
+  body:has([data-recibo-print-sheet]) > *:not([data-recibo-janela]) { display: none !important; }
+  [data-recibo-janela] .ui-overlay, [data-recibo-janela] .ui-modal, [data-recibo-janela] .ui-modal__body, .recibo-janela, .recibo-papel { position: static !important; display: block !important; width: auto !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: none !important; box-shadow: none !important; border-radius: 0 !important; }
+  [data-recibo-janela] .ui-modal > header, .recibo-lado, .recibo-fora { display: none !important; }
+  .recibo-folha { margin: 0; box-shadow: none; }
+}`;
+
+/** "3.00" → "3"; "1.50" → "1,5". Só troca a escrita do texto que veio do servidor. */
+function formatQuantity(value: string | null): string {
+  if (value === null) return "";
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value);
+  if (!match) return value;
+  const decimals = (match[2] ?? "").replace(/0+$/, "");
+  return decimals ? `${match[1]},${decimals}` : match[1];
+}
+
+/** "2026-12-10" → "10/12/2026", sem passar por fuso; qualquer outro texto sai como veio. */
+const entryDate = (value: string | null) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatRefDate(value) : value ?? "");
+
+function payerDocument(receipt: SettlementReceipt): string {
+  const { payerDocument: raw, payerDocumentType: type } = receipt;
+  return raw === null ? "" : type === "CPF" || type === "CNPJ" ? formatDocumentBr(raw) : raw;
+}
+
+const joined = (parts: readonly (string | null)[], separator: string) => parts.filter(Boolean).join(separator);
+
+/** A folha: só apresenta o retrato gravado. Campo ausente sai em branco, com o rótulo no lugar. */
+export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: SettlementReceipt; readonly logoUrl: string | null }) {
+  const paidLabel = formatMoney(receipt.paidAmount, receipt.currency); // RECEIPT_PAID_AMOUNT
+  const inWords = receipt.currency === "BRL" ? valorPorExtenso(receipt.paidAmount) : null;
+  const { letterhead, vehicle, entry } = receipt;
+  const company = letterhead?.legalName ? letterhead : null;
+  const showCap = receipt.lines.some((line) => line.quantityCap !== null);
+  const showPeriod = receipt.billingPeriod.start !== null && receipt.billingPeriod.end !== null;
+  const fields: readonly (readonly [string, string | null, ("3" | "largo")?])[] = [
+    ["Entrada", entryDate(receipt.entry.date)],
+    ["Hora", entry.time],
+    ["Origem", receipt.origin],
+    ["DRV", receipt.removalDocumentNumber],
+    ["Tipo", vehicle.type, "3"],
+    ["Placa", vehicle.plate],
+    ["Marca", vehicle.brand],
+    ["Modelo", vehicle.model, "3"],
+    ["Cor", vehicle.color],
+    ["Chassi", vehicle.chassis],
+    ["Renavam", vehicle.renavam, "3"],
+    ["Proprietário", receipt.payerName, "largo"],
+    ["CPF/CNPJ", payerDocument(receipt), "3"],
+  ];
+
+  return (
+    <article className="recibo-folha" data-recibo-print-sheet="" lang="pt-BR" aria-label="Recibo de quitação">
+      <p className="recibo-emissao">{`Emitido em ${receipt.issuedAt ? formatReceiptInstant(receipt.issuedAt, entry.timezone, true) : ""}`}</p>
+      {company ? (
+        <header className="recibo-timbre" data-recibo-timbre="">
+          <div className="recibo-logo">{logoUrl ? <img src={logoUrl} alt="Logotipo da empresa" /> : null}</div>
+          <div className="recibo-empresa">
+            <p className="recibo-razao">{company.legalName}</p>
+            <p>{`CNPJ: ${formatDocumentBr(company.cnpj)}`}</p>
+            <p>{`Endereço: ${joined([company.street, company.number], ", ")}`}</p>
+            <p>{`Bairro: ${company.district ?? ""}`}</p>
+            <p>{`Cidade: ${joined([company.city, company.state], " - ")}`}</p>
+            <p>{`Telefone: ${formatPhoneBr(company.phone)}`}</p>
+            <p>{`E-mail: ${company.email ?? ""}`}</p>
+          </div>
+        </header>
+      ) : null}
+      {receipt.reversedAt ? (
+        <p className="recibo-estornado">{`RECIBO ESTORNADO em ${formatReceiptInstant(receipt.reversedAt, entry.timezone)}. Sem validade como comprovante de pagamento.`}</p>
+      ) : null}
+
+      <h2 className="recibo-titulo">RECIBO</h2>
+
+      <section className="recibo-veiculo">
+        <h3>Dados do Veículo</h3>
+        <dl className="recibo-campos">
+          {fields.map(([label, value, place]) => (
+            <Fragment key={label}>
+              <div className="recibo-campo" data-coluna={place === "3" ? "3" : undefined} data-largo={place === "largo" ? "" : undefined}>
+                <dt>{`${label}:`}</dt>
+                <dd>{value}</dd>
+              </div>
+              {/* A primeira linha do molde só tem Entrada e Hora. */}
+              {label === "Hora" ? <span aria-hidden /> : null}
+            </Fragment>
+          ))}
+        </dl>
+        {receipt.entryNotice ? <p className="recibo-aviso">{receipt.entryNotice}</p> : null}
+      </section>
+
+      <table className="recibo-itens" aria-label="Itens quitados">
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
+            <th scope="col">Tipo de Cobrança</th>
+            <th scope="col" className="recibo-num">Quantidade</th>
+            {showCap ? <th scope="col" className="recibo-num">Quant. Máx.</th> : null}
+            <th scope="col" className="recibo-num">Valor Unit.</th>
+            <th scope="col" className="recibo-num">Valor Total</th>
+            {showPeriod ? <th scope="col">Período de Cobrança</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {receipt.lines.map((line) => (
+            <tr key={line.key}>
+              <td>{line.description ?? line.kindLabel}</td>
+              <td>{line.kindLabel}</td>
+              <td className="recibo-num">{formatQuantity(line.quantity)}</td>
+              {showCap ? <td className="recibo-num">{formatQuantity(line.quantityCap)}</td> : null}
+              <td className="recibo-num">{line.unitAmount === null ? "" : formatMoney(line.unitAmount, receipt.currency)}</td>
+              <td className="recibo-num">{formatMoney(line.amount, receipt.currency)}</td>
+              {showPeriod ? <td>{line.refDate ? formatRefDate(line.refDate) : ""}</td> : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {receipt.note ? <p className="recibo-observacao">{`Observações:\n${receipt.note}`}</p> : null}
+
+      <section className="recibo-fecho">
+        <p className="recibo-valor">{`Valor Recebido ${paidLabel}`}</p>
+        <p className="recibo-data">{`Data do Recebimento ${formatReceiptInstant(receipt.paidAt, entry.timezone)}`}</p>
+        <p className="recibo-declaracao">
+          {`Recebemos de ${receipt.payerName} a importância de ${paidLabel}${inWords ? ` (${inWords})` : ""}, referente aos itens acima discriminados, pelo que damos plena e geral quitação.`}
+        </p>
+        <p className="recibo-assinatura">{company?.legalName ?? ""}</p>
+      </section>
+    </article>
+  );
+}
+
+type ReceiptLoad = { readonly status: "loading" } | { readonly status: "ready"; readonly receipt: SettlementReceipt } | { readonly status: "forbidden" | "missing" | "error" };
+
+type LogoRequest = { readonly context: ReleaseApiContext; readonly processId: string };
+
+async function loadReceiptLogo({ context, processId }: LogoRequest, receiptId: string): Promise<Extract<IssuingLogoState, { status: "ready" | "unavailable" }>> {
+  let logoUrl: string | null = null;
+  try {
+    logoUrl = await fetchSettlementReceiptLogoUrl(context, processId, receiptId);
+    await decodeImageInBrowser(logoUrl);
+    return { status: "ready", logoUrl };
+  } catch {
+    if (logoUrl) URL.revokeObjectURL(logoUrl);
+    return { status: "unavailable" };
+  }
+}
+
+/** Janela do recibo: abre por id, de qualquer tela. A releitura só acontece quando muda o recibo ou a pessoa pede. */
+export function ReciboQuitacao({
+  processId,
+  receiptId,
+  context,
+  onClose,
+}: {
+  readonly processId: string;
+  readonly receiptId: string;
+  readonly context: ReleaseApiContext;
+  readonly onClose: () => void;
+}) {
+  // O contexto da tela pode nascer de novo a cada desenho; a leitura usa o do momento em que a janela abriu.
+  const [request] = useState<LogoRequest>(() => ({ context, processId }));
+  const [load, setLoad] = useState<ReceiptLoad>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    getSettlementReceipt(request.context, request.processId, receiptId).then(
+      (receipt) => {
+        if (!cancelled) setLoad({ status: "ready", receipt });
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        const status = error instanceof ReleaseActionError ? error.status : 0;
+        setLoad({ status: status === 401 || status === 403 ? "forbidden" : status === 404 ? "missing" : "error" });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, receiptId, request]);
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const onKey = (event: Event) => {
+      if ((event as KeyboardEvent).key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    rootRef.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      previous?.focus?.();
+    };
+  }, []);
+
+  const receipt = load.status === "ready" ? load.receipt : null;
+  const logo = useDecodedLogo(request, receipt?.letterhead?.logoAvailable ? receiptId : null, loadReceiptLogo);
+  // Imprimir antes de o logotipo chegar faria o papel sair sem ele.
+  const printReady = receipt !== null && logo.status !== "loading";
+
+  return createPortal(
+    <div data-recibo-janela="" ref={rootRef}>
+      <style>{RECEIPT_CSS}</style>
+      <Modal title="Recibo de quitação" open size="lg" onClose={onClose}>
+        {load.status === "loading" ? (
+          <div role="status" aria-label="Carregando o recibo">
+            <Skeleton lines={8} />
+          </div>
+        ) : null}
+        {load.status === "forbidden" ? (
+          <Alert title="Acesso não permitido" tone="warning">
+            O seu perfil não pode abrir o recibo deste veículo.
+          </Alert>
+        ) : null}
+        {load.status === "missing" ? (
+          <Alert title="Recibo não encontrado" tone="warning">
+            Este recibo não está disponível para você.
+          </Alert>
+        ) : null}
+        {load.status === "error" ? (
+          <div role="alert">
+            <Alert title="Não foi possível abrir o recibo" tone="danger">
+              Os dados do recibo não chegaram.{" "}
+              <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((current) => current + 1)}>
+                Tentar de novo
+              </Button>
+            </Alert>
+          </div>
+        ) : null}
+        {receipt ? (
+          <div className="recibo-janela">
+            <div className="recibo-papel" tabIndex={0} role="region" aria-label="Folha do recibo">
+              <ReciboFolha receipt={receipt} logoUrl={logo.status === "ready" ? logo.logoUrl : null} />
+            </div>
+            <aside className="recibo-lado">
+              {receipt.reversedAt ? (
+                <Alert title="Recibo estornado" tone="warning">
+                  Não vale mais como comprovante de pagamento.
+                </Alert>
+              ) : null}
+              <dl>
+                <Fact label="Valor recebido" emphasis>{formatMoney(receipt.paidAmount, receipt.currency)}</Fact>
+                <Fact label="Data do recebimento">{formatReceiptInstant(receipt.paidAt, receipt.entry.timezone)}</Fact>
+                <Fact label="Como o pagamento entrou">{receiptMethodLabel(receipt.paymentMethod)}</Fact>
+                <Fact label="Quem pagou">{receipt.payerName}</Fact>
+              </dl>
+              <Button type="button" onClick={() => window.print()} disabled={!printReady}>
+                <Printer size={16} aria-hidden /> {printReady ? "Imprimir" : "Preparando…"}
+              </Button>
+              {logo.status === "unavailable" ? (
+                <Alert title="O logotipo não carregou" tone="info">
+                  O recibo sai sem ele.
+                </Alert>
+              ) : null}
+            </aside>
+          </div>
+        ) : null}
+      </Modal>
+    </div>,
+    document.body,
+  );
+}
+
+function Fact({ label, emphasis = false, children }: { readonly label: string; readonly emphasis?: boolean; readonly children: string }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={emphasis ? "recibo-lado__valor" : undefined}>{children}</dd>
+    </div>
+  );
+}
+
+export default ReciboQuitacao;

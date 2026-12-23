@@ -214,10 +214,11 @@ export type ReleaseGateKey =
   | "authority_missing"
   | "recipient_missing"
   | "recipient_contact_missing"
-  | "carrier_not_authorized";
+  | "carrier_not_authorized"
+  | "legacy_billed_period";
 
 // Seções do painel para onde os cartões e as linhas levam.
-export type ReleaseSection = "pre-condicoes" | "quem-retira" | "requisitos" | "transporte" | "quitacao" | "autoridade";
+export type ReleaseSection = "pre-condicoes" | "quem-retira" | "requisitos" | "transporte" | "quitacao" | "autoridade" | "conferencia";
 
 export type ReleaseGatePrecondition = {
   readonly key: ReleaseGateKey;
@@ -305,4 +306,76 @@ export type ReleaseTerm = {
   /** Itens cobrados já projetados pelo servidor; null é aceito defensivamente para respostas antigas/retidas. */
   readonly charges: TermCharges | null;
   readonly personalDataMasked: boolean;
+};
+
+// ── B-LEG-M03-04c — recibo de quitação ────────────────────────────────────────────────────────────────────────────────
+
+// GET /impound-processes/:id/settlement-receipts → { data: [...] } (toSettlementReceiptListItemDto), do mais novo para o
+// mais antigo. `reversedAt` nulo = o recibo vale.
+export type SettlementReceiptListItem = {
+  readonly id: string;
+  readonly paidAt: string;
+  readonly amount: string;
+  readonly currency: string;
+  readonly paymentMethod: string;
+  readonly reversedAt: string | null;
+};
+
+export type SettlementReceiptLetterhead = {
+  readonly logoAvailable: boolean;
+  readonly legalName: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly cnpj: string | null;
+};
+
+export type SettlementReceiptLine = {
+  readonly key: string;
+  readonly kindLabel: string;
+  readonly description: string | null;
+  readonly refDate: string | null;
+  readonly quantity: string | null;
+  readonly quantityCap: string | null;
+  readonly unitAmount: string | null;
+  readonly amount: string;
+};
+
+// GET /impound-processes/:id/settlement-receipt/:id: o retrato gravado no ato. O recibo anterior à versão 2 não tem timbre,
+// entrada nem veículo: esses campos vêm nulos e saem em branco, nunca buscados em outra leitura.
+export type SettlementReceipt = {
+  readonly id: string;
+  /** O que entrou NESTE ato. */
+  readonly paidAmount: string;
+  /** O que o veículo inteiro já tinha pago depois do ato. Nunca é o valor do recibo. */
+  readonly settledTotal: string | null;
+  readonly currency: string;
+  readonly paidAt: string;
+  readonly paymentMethod: string;
+  readonly issuedAt: string | null;
+  readonly payerName: string;
+  readonly payerDocumentType: string | null;
+  readonly payerDocument: string | null;
+  readonly note: string | null;
+  readonly letterhead: SettlementReceiptLetterhead | null;
+  readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string | null };
+  readonly entryNotice: string | null;
+  readonly origin: string | null;
+  readonly removalDocumentNumber: string | null;
+  readonly vehicle: {
+    readonly type: string | null;
+    readonly plate: string | null;
+    readonly brand: string | null;
+    readonly model: string | null;
+    readonly color: string | null;
+    readonly chassis: string | null;
+    readonly renavam: string | null;
+  };
+  readonly billingPeriod: { readonly start: string | null; readonly end: string | null };
+  readonly lines: readonly SettlementReceiptLine[];
+  readonly reversedAt: string | null;
 };

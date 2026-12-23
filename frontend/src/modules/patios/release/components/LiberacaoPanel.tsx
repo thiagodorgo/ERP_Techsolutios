@@ -14,7 +14,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, normalizeCarrierPlate, resolveReleaseStage } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, resolveReleaseStage } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -28,8 +28,9 @@ import {
   startRelease,
 } from "../release.service";
 import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
-import { useRelease } from "../useRelease";
+import { useLegacyBilledPeriod, useRelease } from "../useRelease";
 import { pendingSettlementKey, readPendingSettlement } from "../useSettlement";
+import { useSettlementReceipts } from "../useSettlementReceipts";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
@@ -38,6 +39,8 @@ import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoModal } from "./QuitacaoModal";
 import { QuitacaoPanel } from "./QuitacaoPanel";
+import { ReciboQuitacao } from "./ReciboQuitacao";
+import { RecibosQuitacaoPanel } from "./RecibosQuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
 import { ResumoLiberacao } from "./ResumoLiberacao";
 import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
@@ -113,7 +116,21 @@ function ProcessReleasePanel({
   const { activeContext } = useTenantContext();
   const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck } = useRelease(process.id);
 
+  const legacyBilled = useLegacyBilledPeriod(process.id);
+
   const canTransition = can("impound:transition");
+  const legacyBilledOpen = isLegacyBilledPeriodOpen(legacyBilled.view);
+  const legacyBilledUnavailable = legacyBilled.loaded && legacyBilled.view === null; // LEGACY_BILLED_UNAVAILABLE
+  // O aviso com o botão "Conferir período" lê a conferência por conta própria. Entra quando há o que conferir e não sai mais:
+  // depois de gravar, a janela dele ainda mostra a conclusão.
+  const [legacyNoticeOn, setLegacyNoticeOn] = useState(false);
+  if (!legacyNoticeOn && legacyBilled.view !== null && !legacyBilledOpen) setLegacyNoticeOn(true);
+  // "Verificar de novo" relê os dois juntos: o aviso não pode seguir dizendo "bloqueada" ao lado do botão já aberto.
+  const [legacyRound, setLegacyRound] = useState(0);
+  const recheckLegacy = () => {
+    setLegacyRound((round) => round + 1);
+    void legacyBilled.reload();
+  };
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
   // Decisão do dono: o operador de pátio não vê valores na tela (só no termo).
@@ -141,6 +158,10 @@ function ProcessReleasePanel({
   const [settleResult, setSettleResult] = useState<RegisteredSettlement | null>(null);
   const [settleOpen, setSettleOpen] = useState(false);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
+  // As duas chaves da rota dos recibos. Sem elas, nenhuma chamada sai e nada aparece.
+  const canPrintReceipt = can("impound:read") && can("screen:financial_receipt_detail"); // RECEIPT_LIST_GATE
+  const receipts = useSettlementReceipts(process.id, canPrintReceipt);
+  const [openReceiptId, setOpenReceiptId] = useState<string | null>(null);
   // Requisitos em gravação, por código. Cada requisito grava sozinho (não trava o painel inteiro) e fica
   // indisponível, com "Salvando…", até o servidor responder — um 2º clique não desfaz o 1º (demo 02/11).
   const savingRef = useRef<Set<string>>(new Set());
@@ -155,7 +176,20 @@ function ProcessReleasePanel({
   // `release:process` a consulta seria recusada, então nem é feita.
   const savedPlate = normalizeCarrierPlate(release?.carrierPlate);
   const savedCarrier = useCarrierCheck(context, process.id, savedPlate, canProcess && release?.transportMode === "THIRD_PARTY" && (stage === "standard" || stage === "for_repair_prep"));
-  const preconditions = release ? deriveReleaseGate(release, checks, statement, savedCarrier.state) : [];
+  // A conferência do sistema antigo é uma pré-condição da saída definitiva: o motivo aparece na lista e a conclusão não abre.
+  const legacyCheckText = !legacyBilled.loaded
+    ? "Verificando a conferência do período cobrado no sistema antigo…"
+    : legacyBilledUnavailable
+      ? "Não foi possível confirmar a conferência do período já cobrado no sistema antigo. Tente de novo."
+      : "A liberação deste veículo aguarda a conferência do período já cobrado no sistema antigo.";
+  const preconditions = release
+    ? [
+        ...deriveReleaseGate(release, checks, statement, savedCarrier.state),
+        ...(stage === "standard" && !legacyBilledOpen
+          ? [{ key: "legacy_billed_period", section: "conferencia", label: "Conferência do sistema antigo", detail: legacyCheckText, satisfied: false } as const]
+          : []),
+      ]
+    : [];
   const carrierWarning = isCarrierDenial(savedCarrier.state) ? CARRIER_DENIAL_MESSAGES[savedCarrier.state] : null;
   const errorIn = (scope: ActionScope): string | null => (actionError?.scope === scope ? actionError.message : null);
 
@@ -181,6 +215,7 @@ function ProcessReleasePanel({
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
       if (err instanceof ReleaseActionError && err.status === 409) {
+        void legacyBilled.reload();
         if (savedCarrier.state !== "none") {
           savedCarrier.setState("checking");
           await savedCarrier.recheck(savedPlate);
@@ -211,6 +246,7 @@ function ProcessReleasePanel({
   // O débito mudou no servidor (por esta pessoa ou por outra): a liberação e a guia são relidas.
   function handleSettled(result: RegisteredSettlement | null): void {
     if (result) setSettleResult(result);
+    void receipts.reload();
     void reload(true);
     onDone();
   }
@@ -285,13 +321,35 @@ function ProcessReleasePanel({
 
   // B-LEG-M03-CONFERENCIA-PERIODO (F3) — veículo do sistema antigo sem conferência: o motivo do bloqueio e o botão. Não
   // depende da leitura da liberação: quem confere pode não ter acesso ao resto do painel.
+  const waitsForLegacyCheck = !denied && (stage === "start" || stage === "standard");
   const legacyNotice = (
-    <ConferenciaPeriodoAviso
-      processId={process.id}
-      vehicleLabel={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
-      enteredAt={process.enteredAt}
-      onDone={onDone}
-    />
+    <div data-liberacao-secao="conferencia">
+      {legacyBilledUnavailable && waitsForLegacyCheck ? (
+        <Alert title="Liberação bloqueada" tone="warning">
+          {legacyCheckText}{" "}
+          <Button type="button" size="sm" variant="secondary" onClick={recheckLegacy}>
+            Tentar de novo
+          </Button>
+        </Alert>
+      ) : null}
+      {legacyNoticeOn || denied ? (
+        <ConferenciaPeriodoAviso
+          key={legacyRound}
+          processId={process.id}
+          vehicleLabel={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
+          enteredAt={process.enteredAt}
+          onDone={() => {
+            void legacyBilled.reload();
+            onDone();
+          }}
+        />
+      ) : null}
+      {legacyBilled.view !== null && !legacyBilledOpen && waitsForLegacyCheck ? (
+        <Button type="button" size="sm" variant="secondary" onClick={recheckLegacy} style={{ marginBottom: "var(--space-12)" }}>
+          Verificar de novo
+        </Button>
+      ) : null}
+    </div>
   );
 
   if (denied) {
@@ -373,12 +431,14 @@ function ProcessReleasePanel({
         {stage === "start" ? (
           <>
             <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
-            {canTransition ? (
+            {canTransition && legacyBilledOpen ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
                 <Button type="button" onClick={handleStart} disabled={busy || outcomeUnknown || renajudActive} aria-label="Iniciar liberação">
                   <Unlock size={15} aria-hidden /> {busy ? "Iniciando…" : "Iniciar liberação"}
                 </Button>
               </div>
+            ) : canTransition ? (
+              legacyBilledUnavailable ? null : <p role="status" style={subtitle}>{legacyCheckText}</p>
             ) : (
               <EmptyState title="Somente leitura" detail="Você não tem permissão para iniciar a liberação deste processo." />
             )}
@@ -430,6 +490,8 @@ function ProcessReleasePanel({
           </div>
         ) : null}
       </Card>
+
+      <RecibosQuitacaoPanel items={receipts.items} failed={receipts.failed} onRetry={() => void receipts.reload()} onOpen={setOpenReceiptId} />
 
       {(stage === "standard" || stage === "for_repair_prep") && release ? (
         <>
@@ -525,6 +587,7 @@ function ProcessReleasePanel({
       {settleOpen && canSettle ? (
         <QuitacaoModal process={process} context={context} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
       ) : null}
+      {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} onClose={() => setOpenReceiptId(null)} /> : null}
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </div>
   );

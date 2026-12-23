@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
 import {
   adaptCarrierCheck,
   adaptReleaseCheckResponse,
@@ -7,7 +7,10 @@ import {
   adaptReleaseTerm,
   adaptReleaseView,
   adaptSettlementPreview,
+  adaptSettlementReceipt,
+  adaptSettlementReceiptList,
   adaptSettleResult,
+  ReceiptContractError,
   releaseActionErrorMessage,
   SettlementContractError,
 } from "./release.adapter";
@@ -24,6 +27,8 @@ import type {
   ReleaseView,
   RevertInput,
   SettlementPreview,
+  SettlementReceipt,
+  SettlementReceiptListItem,
   SettleResult,
   TransportInput,
 } from "./release.types";
@@ -256,6 +261,36 @@ export async function settleCharges(context: ReleaseApiContext, processId: strin
   } catch (error) {
     rethrow(error);
   }
+}
+
+// B-LEG-M03-04c — as três leituras do recibo de quitação (`impound:read` + `screen:financial_receipt_detail`). O recibo é o
+// retrato gravado no ato: reimprimir nunca recalcula. No modo demonstração não há recibo.
+export async function listSettlementReceipts(context: ReleaseApiContext, processId: string): Promise<SettlementReceiptListItem[]> {
+  if (isMockMode()) return [];
+  try {
+    return adaptSettlementReceiptList(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/settlement-receipts`, context));
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+const receiptPath = (processId: string, receiptId: string) => `/impound-processes/${encodeURIComponent(processId)}/settlement-receipt/${encodeURIComponent(receiptId)}`;
+
+export async function getSettlementReceipt(context: ReleaseApiContext, processId: string, receiptId: string): Promise<SettlementReceipt> {
+  try {
+    const receipt = adaptSettlementReceipt(await apiRequest<unknown>(receiptPath(processId, receiptId), context));
+    // Recibo de outro ato é documento errado com cara de certo.
+    if (receipt.id !== receiptId) throw new ReceiptContractError();
+    return receipt;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+/** O logotipo guardado com o recibo, como endereço local da imagem. Quem chama libera o endereço. */
+export async function fetchSettlementReceiptLogoUrl(context: ReleaseApiContext, processId: string, receiptId: string): Promise<string> {
+  const { blob } = await apiBlobRequest(`${receiptPath(processId, receiptId)}/logo`, context);
+  return URL.createObjectURL(blob);
 }
 
 const CONTACT_BODY_KEYS: Record<RecipientContactKey, string> = {
