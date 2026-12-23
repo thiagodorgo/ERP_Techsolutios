@@ -267,6 +267,7 @@ type Detail = {
   expected: string;
   counted: string | null;
   difference: string | null;
+  differenceJustification: string | null;
   openedBy: string;
   openedAt: string;
   closedBy: string | null;
@@ -478,6 +479,7 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   const aberto = boardOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers }))[0]?.current;
   assert.deepEqual([aberto?.received, aberto?.expected], ["300.00", "530.00"]);
   const vivo = detailOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}`, { headers: c.headers }));
+  assert.equal(vivo.differenceJustification, null);
   assert.deepEqual([vivo.received, vivo.expected, vivo.receiptTotal], ["300.00", "530.00", 2]);
 
   // Esperado congelado no fechamento = 100 abertura + 300 + 150 entradas − 20 saída = 530.
@@ -511,6 +513,7 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   assert.equal(d.expected, "530.00");
   assert.equal(d.counted, "530.00");
   assert.equal(d.difference, "0.00");
+  assert.equal(d.differenceJustification, null, "sem diferença não há motivo, e o campo vem assim mesmo");
   assert.equal(d.received, "300.00");
   assert.equal(d.otherInflow, "150.00");
   assert.equal(d.otherOutflow, "20.00");
@@ -639,6 +642,22 @@ test("caixa: duas aberturas e um fechamento com diferenca", opcoes(120_000), asy
   const fechada = await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: s } });
   assert.equal(fechada.status, "closed");
   assert.equal(fechada.difference_justification, "Conferência de balcão");
+
+  // O detalhe traz o motivo gravado; quem não alcança o pátio não recebe nada dele.
+  const caminho = `/api/v1/yard-cash-sessions/${s}`;
+  const comMotivo = detailOf(await requestJson(h.baseUrl, caminho, { headers: c.headers }));
+  assert.deepEqual([comMotivo.difference, comMotivo.differenceJustification], ["-10.00", "Conferência de balcão"]);
+  await h.admin.userAccessScope.deleteMany({ where: { tenant_id: c.tenantId, user_id: c.userId } });
+  const outroPatio = await h.admin.yard.create({ data: { tenant_id: c.tenantId, name: "Pátio vizinho", address: "Endereço 3" } });
+  const alcance = (yard_id: string) =>
+    h.admin.userAccessScope.create({
+      data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id, created_by: c.userId, updated_by: c.userId },
+    });
+  await alcance(outroPatio.id);
+  const semAlcance = await requestJson(h.baseUrl, caminho, { headers: c.headers });
+  assert.equal(semAlcance.status, 404);
+  assert.equal(JSON.stringify(semAlcance.body).includes("Conferência de balcão"), false);
+  await alcance(c.yardId);
 
   // Fechar de novo → 404 (o close do balcão só alcança a sessão aberta do pátio do ator).
   const deNovo = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}/close`, {

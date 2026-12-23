@@ -47,6 +47,8 @@ export type CounterDetailDto = {
   readonly expected: string;
   readonly counted: string | null;
   readonly difference: string | null;
+  /** Motivo escrito no fechamento; null quando não houve diferença ou o caixa está aberto. */
+  readonly differenceJustification: string | null;
   readonly openedBy: string;
   readonly openedAt: string;
   readonly closedBy: string | null;
@@ -153,6 +155,7 @@ export class YardCashSessionService {
         expected: money(expectedCents),
         counted: countedCents === null ? null : money(countedCents),
         difference: differenceCents === null ? null : money(differenceCents),
+        differenceJustification: differenceCents ? (session.differenceJustification ?? null) : null, // WHY_DIFFERENT
         openedBy: names.get(session.openedBy) ?? REMOVED_USER_LABEL,
         openedAt: session.openedAt.toISOString(),
         closedBy: session.closedBy === undefined ? null : (names.get(session.closedBy) ?? REMOVED_USER_LABEL),
