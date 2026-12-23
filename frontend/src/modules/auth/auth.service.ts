@@ -18,6 +18,7 @@ import {
   getStoredRefreshToken,
   getStoredToken,
   setStoredAuthSession,
+  storeEntrySession,
   updateStoredAuthTokens,
 } from "./auth.storage";
 import type { AuthSession, LoginCredentials } from "./types";
@@ -35,26 +36,26 @@ export async function login(credentials: LoginCredentials): Promise<AuthSession>
 
     // Perfil (plataforma/gestor/despacho/financeiro/admin/auditor) resolvido pelo e-mail.
     const session = mockSessionForEmail(credentials.email);
-    setStoredAuthSession(session);
+    storeEntrySession(session);
     return session;
   }
 
   const session = await loginWithJwt(credentials);
-  setStoredAuthSession(session);
+  storeEntrySession(session);
 
   return session;
 }
 
 export async function verifySecondFactor(challengeToken: string, code: string): Promise<AuthSession> {
   const session = await verifySecondFactorWithJwt(challengeToken, code);
-  setStoredAuthSession(session);
+  storeEntrySession(session);
   return session;
 }
 
 export { confirmForcedEnrollment, startForcedEnrollment };
 
 export function storeCompletedSecondFactorSession(session: AuthSession): void {
-  setStoredAuthSession(session);
+  storeEntrySession(session);
 }
 
 export function holdSecondFactorChallenge(challenge: import("./types").SecondFactorChallenge): void {

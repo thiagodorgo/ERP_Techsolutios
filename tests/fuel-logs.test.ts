@@ -394,3 +394,45 @@ test("[RN-BAIXA-01/07] saldo insuficiente → 409 sem consumo órfão; editar li
     },
   );
 });
+
+test("[F0a] mesma chave devolve o mesmo abastecimento; conteúdo ou pessoa diferente → 409; a chave não vai no DTO", async () => {
+  const { service, inventory } = buildStockService();
+  const itemId = await seedFuelStock(inventory, 100);
+  const pedido = {
+    client_action_id: randomUUID(),
+    vehicle_id: VEHICLE_V,
+    station_type: "internal",
+    stock_item_id: itemId,
+    fueled_at: "2026-01-02T10:00:00.000Z",
+    liters: 40,
+    total_value: 200,
+    odometer: 1000,
+  };
+  const primeiro = await service.createOrReplay(actor, pedido);
+  // Outro abastecimento da mesma viatura avança o hodômetro: a repetição do primeiro não volta a ser julgada por ele.
+  await service.create(actor, { vehicle_id: VEHICLE_V, liters: 10, total_value: 50, odometer: 2000 });
+  const repetido = await service.createOrReplay(actor, { ...pedido, liters: "40.00" });
+  assert.deepEqual([primeiro.replayed, repetido.replayed], [false, true]);
+  assert.equal(repetido.entry.fuelLog.id, primeiro.entry.fuelLog.id);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 60, "uma baixa só");
+  assert.doesNotMatch(JSON.stringify(toFuelLogDto(repetido.entry)), /clientAction|client_action/);
+
+  const conflito = (error: unknown) =>
+    (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "client_action_conflict";
+  await assert.rejects(() => service.create(actor, { ...pedido, liters: 41 }), conflito);
+  await assert.rejects(() => service.create({ ...actor, userId: randomUUID() }, pedido), conflito);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 60);
+});
+
+test("[F0a] reativar abastecimento com o combustível devolvido → 409 stock_baixa_reversed e segue inativo", async () => {
+  const { service, inventory } = buildStockService();
+  const itemId = await seedFuelStock(inventory, 100);
+  const criado = await service.create(actor, { vehicle_id: VEHICLE_V, station_type: "internal", stock_item_id: itemId, liters: 40, total_value: 200, odometer: 1 });
+  await service.update(actor, criado.fuelLog.id, { is_active: false });
+  await assert.rejects(
+    () => service.update(actor, criado.fuelLog.id, { is_active: true }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "stock_baixa_reversed",
+  );
+  assert.equal((await service.get(actor, criado.fuelLog.id)).fuelLog.isActive, false);
+  assert.equal((await inventory.getItem(actor, itemId)).saldo, 100);
+});

@@ -206,7 +206,7 @@ test("segregacao: arremate importado tem como autor quem importou; repetir a ven
   const eventId = await newEvent(importer);
   await addToLot(importer, eventId, ctx.processId);
   const auction = createMemoryAuctionService();
-  const csv = `outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nSOLD,1,1.00,W1,NF-1,${ctx.processId}\n`;
+  const csv = `outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nSOLD,1,1.00,ARREMATANTE-1,NOTA-1,${ctx.processId}\n`;
   assert.equal((await auction.importResults(importer, eventId, { content: csv })).appliedCount, 1);
   const replay = await auction.recordSale(second, ctx.processId, sale());
   assert.equal(replay.created, false);

@@ -37,6 +37,7 @@ export type CustodyEventType =
   | "NOTIFICATION"
   | "STATUS_CHANGE"
   | "RELEASE"
+  | "SETTLEMENT_REVERSAL"
   | "AUCTION_PREP"
   | "AUCTION_LOTTED"
   | "AUCTION_SOLD"
@@ -207,6 +208,9 @@ export type ProcessDetail = ProcessListItem & {
   readonly ownerAddress?: ProcessOwnerAddress | null;
   // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
   readonly declaredEnteredAt?: string | null;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — entrada corrigida depois do encerramento: a cobrança segue pela data de billingEnteredAt.
+  readonly entryRecordOnly?: boolean;
+  readonly billingEnteredAt?: string | null;
   // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
   readonly legalRestrictions?: readonly LegalRestriction[];
   readonly operationalProfile?: OperationalProfile | null;
@@ -244,7 +248,8 @@ export type LegalRestriction = {
 export type OperationalProfile = {
   readonly removalKm: string | null;
   readonly removalPlatformType: string | null;
-  readonly declaredVehicleValue: string | null;
+  /** Ausente (undefined) = o perfil não pode ver valores; null = não informado. */
+  readonly declaredVehicleValue?: string | null;
   readonly updatedAt: string | null;
 };
 
@@ -786,5 +791,6 @@ export type ReentryReason = "ERROR_CORRECTION" | "CUSTODY_EXTENSION" | "NEW_REMO
 
 export type HoldProcessInput = { readonly foundation: string };
 export type ReleaseProcessHoldInput = { readonly reason: string; readonly documentReference: string };
-export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string };
+// `duplicateOfProcessId` só vai quando a pessoa marca "É repetido de outro processo" e escolhe o que fica.
+export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string; readonly duplicateOfProcessId?: string };
 export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };

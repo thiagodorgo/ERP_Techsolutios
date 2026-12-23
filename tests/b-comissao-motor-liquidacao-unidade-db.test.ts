@@ -254,6 +254,64 @@ if (!rawConnection) {
     });
   });
 
+  test("[B-REMUN-PERIODO-FECHADO] o último dia entra, a virada separa os períodos, e o que foi pago não é pago nem recalculado de novo", async () => {
+    const { tenantId, adminUser, financeUser, payeeUser } = await seedOrg("periodo");
+    await withPrismaHttpServer(async (baseUrl) => {
+      // Valores em potências de 2: a soma diz QUAIS comissões entraram. Instantes em São Paulo (UTC−3).
+      const casos = [
+        ["100.00", "2026-06-01T02:59:00Z"], //      10 · 31/05 23:59 → maio
+        ["200.00", "2026-06-30T00:00:00Z"], //      20 · 29/06 21:00 → junho
+        ["400.00", "2026-07-01T02:59:00Z"], //      40 · 30/06 23:59 → junho
+        ["800.00", "2026-07-01T02:59:59.9995Z"], // 80 · 30/06 23:59:59,9995 → junho
+        ["1600.00", "2026-07-01T03:00:00Z"], //    160 · 01/07 00:00 → julho
+      ] as const;
+      const ids: string[] = [];
+      for (const [baseAmount, createdAt] of casos) {
+        const { calculationId } = await seedApprovedEngineCommission({ tenantId, adminUserId: adminUser.id, payeeUserId: payeeUser.id, baseAmount, baseUrl });
+        await admin.$executeRawUnsafe("UPDATE commission_calculations SET created_at = $2::text::timestamptz WHERE id = $1::uuid", calculationId, createdAt);
+        ids.push(calculationId);
+      }
+      const ler = async (path: string, userId = financeUser.id as string, role = "finance"): Promise<any> => {
+        const res = await fetch(`${baseUrl}/api/v1${path}`, { headers: authHeaders(tenantId, userId, role) });
+        assert.equal(res.status, 200, path);
+        return res.json();
+      };
+      const naLista = async (periodo: string): Promise<string[]> =>
+        (await ler(`/commissions/calculations?payee_id=${payeeUser.id}&${periodo}&limit=100`)).items.map((item: any) => item.id).sort();
+      const maio = "from=2026-05-01&to=2026-05-31";
+      const junho = "from=2026-06-01&to=2026-06-30";
+      const julho = "from=2026-07-01&to=2026-07-31";
+
+      assert.deepEqual(await naLista(maio), [ids[0]]);
+      assert.deepEqual(await naLista(junho), [ids[1], ids[2], ids[3]].sort());
+      assert.deepEqual(await naLista(julho), [ids[4]]);
+      const totais: number[] = [];
+      for (const periodo of [maio, junho, julho]) totais.push((await ler(`/commissions/statements/summary?${periodo}`)).data.total);
+      assert.deepEqual(totais, [10, 140, 160], "cada comissão em exatamente um período, sem buraco nem repetição");
+      assert.equal((await ler(`/commissions/overview?${junho}`)).data.toReceiveCents, "14000");
+
+      const pagar = async () => {
+        const res = await fetch(`${baseUrl}/api/v1/commissions/settlements`, {
+          method: "POST",
+          headers: jsonHeaders(tenantId, financeUser.id, "finance"),
+          body: JSON.stringify({ calculationIds: [ids[1], ids[2], ids[3]] }),
+        });
+        return { status: res.status, data: ((await res.json()) as any).data };
+      };
+      const linhas = () => admin.$queryRawUnsafe(
+        "SELECT id, amount::text AS amount, settled_at::text AS settled_at, settlement_ref FROM commission_calculations WHERE tenant_id = $1::uuid ORDER BY id", tenantId,
+      );
+      const primeira = await pagar();
+      assert.deepEqual([primeira.status, primeira.data.settledTotalCents], [200, "14000"]);
+      const depoisDoPagamento = await linhas();
+      const segunda = await pagar();
+      assert.deepEqual(segunda.data.lines.map((line: any) => line.outcome), ["already_settled", "already_settled", "already_settled"]);
+      assert.equal(segunda.data.settledTotalCents, "0");
+      await naLista(junho);
+      assert.deepEqual(await linhas(), depoisDoPagamento, "consultar ou repetir o pagamento não muda valor nem data do que foi pago");
+    });
+  });
+
   test("[T-L2/M77] guincheiro desativado (is_active = false) depois da OS recebe a comissão normalmente", async () => {
     const { tenantId, adminUser, financeUser, payeeUser } = await seedOrg("tl2", { profileActive: false });
     await withPrismaHttpServer(async (baseUrl) => {

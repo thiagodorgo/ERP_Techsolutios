@@ -63,6 +63,10 @@
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
+    "POST /api/v1/impound-processes/:processId/release/approve": [
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "POST /api/v1/impound-processes/:processId/release/checks": [
       "legacy_release_operator",
       "legacy_unit_authority_manager",
@@ -125,6 +129,7 @@
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/legacy-archive/records",
     "GET /api/v1/legacy-import/issues",
+    "GET /api/v1/reports/stock",
     "GET /api/v1/service-catalog",
     "GET /api/v1/service-catalog/:serviceId",
     "GET /api/v1/tariffs",
@@ -238,6 +243,7 @@
     "GET /api/v1/price-tables",
     "GET /api/v1/price-tables/:priceTableId",
     "GET /api/v1/price-tables/yard-sheets",
+    "GET /api/v1/reports/stock",
     "GET /api/v1/service-catalog",
     "GET /api/v1/service-catalog/:serviceId",
     "GET /api/v1/service-quotes",

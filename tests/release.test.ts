@@ -22,6 +22,7 @@ import type { ReleaseActorContext } from "../src/modules/release/release.types.j
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -276,7 +277,7 @@ test("T-M02-14-04: liberação preserva os portões próprios sem exigir vistori
   const settle = await quitFull(charge, tenantId, ctx.processId, who);
   assert.equal(settle.receipt.settledCount, 1);
   assert.equal(settle.receipt.settledTotal, "150.00");
-  await release.approve(who, ctx.processId, { authority_reference: "OFICIO-2026-0042" });
+  await release.approve(who, ctx.processId, { authority_reference: "OFICIO-2026-0042", ...(await attachReleaseDocument(who, ctx.processId)) });
 
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
@@ -326,7 +327,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await accrueDailies(tenantId, recon.processId, 35);
   await release.start(who, recon.processId, { recipient_name: "R" });
   await release.setRecipient(who, recon.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-  await release.approve(who, recon.processId, {});
+  await release.approve(who, recon.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, recon.processId)) });
   await expectReason(release.consume(who, recon.processId), "release_reconciliation_pending");
 
   // release_debts_unsettled: REMOVAL não quitada, sem diárias (reconciliação vazia = consistente).
@@ -335,7 +336,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await addRemoval(tenantId, debts.processId);
   await release.start(who, debts.processId, { recipient_name: "R" });
   await release.setRecipient(who, debts.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-  await release.approve(who, debts.processId, {});
+  await release.approve(who, debts.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, debts.processId)) });
   await expectReason(release.consume(who, debts.processId), "release_debts_unsettled");
 
   // release_requirement_unmet: quitado, mas requisito required não satisfeito.
@@ -348,7 +349,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await release.start(who, req.processId, { recipient_name: "R" });
   await release.setRecipient(who, req.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, req.processId, who);
-  await release.approve(who, req.processId, {});
+  await release.approve(who, req.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, req.processId)) });
   await expectReason(release.consume(who, req.processId), "release_requirement_unmet");
 
   // release_authority_missing: quitado + requisito ok + recipiente ok, mas sem aprovação.
@@ -366,7 +367,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await addRemoval(tenantId, recip.processId);
   await release.start(who, recip.processId, {});
   await quitFull(charge, tenantId, recip.processId, who);
-  await release.approve(who, recip.processId, {});
+  await release.approve(who, recip.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, recip.processId)) });
   await expectReason(release.consume(who, recip.processId), "release_recipient_missing");
 });
 
@@ -396,7 +397,7 @@ test("(iii) estorno: over-accrual → ADJUSTMENT negativo → Σledger=teto → 
   const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId });
   assert.equal(lines.filter((line) => line.kind === "ADJUSTMENT" && Number(line.totalAmount) < 0).length, 5, "exatamente 5 estornos");
 
-  await release.approve(who, ctx.processId, {});
+  await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
   assert.equal(consumed.release.settledTotal, "300.00");
@@ -431,7 +432,7 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const stateBefore = await charge.getReleaseChargeState(tenantId, ctx.processId);
   assert.equal(stateBefore?.reconciliationConsistent, false, "ADJUSTMENT parcial NÃO reconcilia (líquido≠0)");
-  await release.approve(who, ctx.processId, {});
+  await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
   await expectReason(release.consume(who, ctx.processId), "release_reconciliation_pending");
 
   // settle posta o RESÍDUO que zera o líquido (−29,99), não a magnitude cheia da DAILY.
@@ -450,7 +451,7 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   // nunca estorna 2× (idempotente POR VALOR): sem pendência o ato recusa (409) e nada posta.
   await rerunSettleExpectsNoPending(charge, tenantId, ctx.processId, who);
 
-  await release.approve(who, ctx.processId, {});
+  await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
   assert.equal(consumed.release.settledTotal, "900.00");
@@ -470,7 +471,7 @@ test("(iv) recipiente + comprovante entrada/saída persistidos", async () => {
   await release.start(who, ctx.processId, {});
   await release.setRecipient(who, ctx.processId, { recipient_name: "Maria Silva", recipient_document: "***", recipient_relationship: "OWNER", recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
-  await release.approve(who, ctx.processId, {});
+  await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
   const consumed = await release.consume(who, ctx.processId);
 
   assert.equal(consumed.release.recipientName, "Maria Silva");
@@ -492,7 +493,7 @@ test("(vi) verify: cadeia permanece valid após SETTLEMENT + estorno + RELEASE",
   await release.start(who, ctx.processId, { recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
-  await release.approve(who, ctx.processId, {});
+  await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
   await release.consume(who, ctx.processId);
 
   const snapshot = await getMemoryImpoundRepositoryForTests().readChainSnapshot(tenantId, ctx.processId);
@@ -514,10 +515,10 @@ test("(viii) approve idempotente: 2ª aprovação = no-op (mantém authorityAppr
 
   await release.start(who, ctx.processId, { recipient_name: "R" });
   await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
-  const first = await release.approve(who, ctx.processId, { authority_reference: "A-1" });
+  const first = await release.approve(who, ctx.processId, { authority_reference: "A-1", ...(await attachReleaseDocument(who, ctx.processId)) });
   assert.equal(first.status, "AUTHORIZED");
   assert.ok(first.authorityApprovedAt);
-  const second = await release.approve(who, ctx.processId, { authority_reference: "A-2" });
+  const second = await release.approve(who, ctx.processId, { authority_reference: "A-2", ...(await attachReleaseDocument(who, ctx.processId)) });
   assert.equal(second.authorityApprovedAt?.getTime(), first.authorityApprovedAt?.getTime(), "2ª aprovação não sobrescreve");
   assert.equal(second.authorityReference, "A-1", "referência original preservada (no-op)");
 });

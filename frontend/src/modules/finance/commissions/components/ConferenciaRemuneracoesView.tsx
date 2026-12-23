@@ -183,6 +183,9 @@ export function ConferenciaRemuneracoesView({
     setSettling(true);
     const outcome = await settleCommissions(context, {
       calculationIds: [...selected],
+      payeeId: professional.userId,
+      from: from || undefined,
+      to: to || undefined,
       settlementDate: settlementDate || undefined,
       description: description.trim() || undefined,
     });
@@ -196,8 +199,10 @@ export function ConferenciaRemuneracoesView({
       return;
     }
     setFeedback({ ok: false, message: outcome.message });
-    // 404 (linha desatualizada) → recarrega para refletir o estado real.
-    if (outcome.kind === "not_found") await load();
+    // A lista mudou desde a conferência → a seleção não vale mais: recomeça sobre a lista relida.
+    if (outcome.kind === "selection_changed") setSelected(new Set());
+    // 404 (linha desatualizada) ou lista mudada → recarrega para refletir o estado real.
+    if (outcome.kind === "not_found" || outcome.kind === "selection_changed") await load();
   }
 
   const statementHref = `/fleet/statement/${professional.profileId}`;

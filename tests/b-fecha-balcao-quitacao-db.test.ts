@@ -6,6 +6,7 @@ import test, { after, before } from "node:test";
 
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-FECHA-BALCAO-QUITACAO-TELA, fatia A — a conta da quitação no PostgreSQL, sob papel NOSUPERUSER NOBYPASSRLS, pelos
 // serviços de produção (cobrança, custódia e liberação). Tudo é semeado aqui dentro: roda em banco só migrado.
@@ -110,7 +111,7 @@ if (!connectionString) {
     await services.release.start(world.operator, processId, { recipient_name: "Quem retira" });
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await services.release.setRecipient(world.operator, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
-    await services.release.approve(world.operator, processId, { authority_reference: "AUT" });
+    await services.release.approve(world.operator, processId, { authority_reference: "AUT", ...(await attachReleaseDocument(world.operator, processId, admin)) });
     await services.release.setRecipient(world.operator, processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return async () => (await services.release.consume(world.operator, processId)).release.status;
   }

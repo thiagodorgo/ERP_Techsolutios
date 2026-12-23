@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
+import { stockBaixaReversedError } from "../inventory/inventory.types.js";
 import { createDefaultSupplierService } from "../suppliers/supplier.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
 import { computeEfficiency } from "./fuel-log.efficiency.js";
@@ -9,6 +10,8 @@ import {
   type FuelLogRepository,
 } from "./fuel-log.repository.js";
 import type {
+  CreateFuelLogInput,
+  CreateFuelLogOutcome,
   FuelLog,
   FuelLogActorContext,
   FuelLogWithEfficiency,
@@ -17,8 +20,9 @@ import type {
   StationType,
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
-import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FuelLogError } from "./fuel-log.types.js";
+import { DEFAULT_FUEL_TYPE, DEFAULT_STATION_TYPE, FuelLogActionTakenError, FuelLogError } from "./fuel-log.types.js";
 import {
+  buildFuelLogFingerprint,
   parseFuelType,
   parseFueledAt,
   parseLimit,
@@ -56,7 +60,7 @@ type RawRecord = Record<string, unknown>;
 /**
  * Ω4C PR-08b — o contrato NÃO-AMPLIFICADOR da baixa: o abastecimento só informa QUAL item e a quantidade TRAVADA
  * (liters). O seam do inventory FIXA tipo/custódia/reason/source (o consumidor nunca escolhe). `sourceId` = o id
- * PRÉ-GERADO do fuel_log (EXIT-first).
+ * PRÉ-GERADO do fuel_log.
  */
 export type FuelLogStockExitInput = {
   readonly sourceId: string;
@@ -65,7 +69,23 @@ export type FuelLogStockExitInput = {
   readonly vehicleId?: string;
 };
 
+/** B-FROTA-INTERLIGADA F0a — o que um ato de abastecimento pode fazer, tudo na mesma transação. */
+export type FuelLogUnit = {
+  readonly fuelLogs: FuelLogRepository;
+  readonly postExit: (input: FuelLogStockExitInput) => Promise<void>;
+  /** Devolve o combustível ao tanque. Sem baixa ativa, não faz nada. */
+  readonly reverseExit: (fuelLogId: string) => Promise<void>;
+  /** Este abastecimento já baixou e já devolveu? */
+  readonly hasReversedExit: (fuelLogId: string) => Promise<boolean>;
+};
+
+export interface FuelLogUnitOfWork {
+  run<T>(actor: FuelLogActorContext, work: (unit: FuelLogUnit) => Promise<T>): Promise<T>;
+}
+
 export type FuelLogReferenceResolvers = {
+  /** B-FROTA-INTERLIGADA F0a — abastecimento e estoque num ato só (produção). Ausente: modo em memória e RDV. */
+  readonly unit?: FuelLogUnitOfWork;
   readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   /**
    * Ω4C PR-05 — resolve o fornecedor no tenant do ator (espelha resolveVehicle). Devolve o registro
@@ -116,6 +136,52 @@ export class FuelLogService {
   }
 
   async create(actor: FuelLogActorContext, body: RawRecord): Promise<FuelLogWithEfficiency> {
+    return (await this.createOrReplay(actor, body)).entry;
+  }
+
+  /**
+   * B-FROTA-INTERLIGADA F0a — com `client_action_id`, o mesmo pedido enviado de novo (em sequência, em corrida ou depois de
+   * a resposta se perder) devolve o abastecimento já gravado e não baixa o estoque outra vez. Mesma chave com outro
+   * conteúdo ou outra pessoa → 409 `client_action_conflict`, sem dado do outro lançamento. Sem chave: cada pedido é um
+   * abastecimento.
+   */
+  async createOrReplay(actor: FuelLogActorContext, body: RawRecord): Promise<CreateFuelLogOutcome> {
+    const key = readClientActionKey(actor, body);
+
+    // A repetição vem ANTES das demais validações: o pedido já gravado não volta a ser julgado pelo hodômetro de agora.
+    const recorded = key ? await this.findRecorded(actor, key) : undefined;
+    if (recorded) return { entry: recorded, replayed: true };
+
+    try {
+      return { entry: await this.createNew(actor, body, key), replayed: false };
+    } catch (error) {
+      // Corrida: o mesmo pedido gravou primeiro e o nosso foi desfeito inteiro (a releitura é fora da transação). Vale para
+      // qualquer recusa: com o tanque no fim, o segundo envio esbarra no saldo que o primeiro acabou de usar.
+      const winner = key ? await this.findRecorded(actor, key) : undefined;
+      if (winner) return { entry: winner, replayed: true };
+      throw error instanceof FuelLogActionTakenError ? clientActionConflictError() : error;
+    }
+  }
+
+  private async findRecorded(actor: FuelLogActorContext, key: ClientActionKey): Promise<FuelLogWithEfficiency | undefined> {
+    const { items } = await this.repository.list({
+      tenantId: actor.tenantId,
+      clientActionId: key.clientActionId,
+      limit: 1,
+      offset: 0,
+    });
+    const recorded = items[0];
+    if (!recorded) return undefined;
+    if (recorded.clientActionFingerprint !== key.clientActionFingerprint) throw clientActionConflictError();
+
+    return this.withEfficiency(actor, recorded);
+  }
+
+  private async createNew(
+    actor: FuelLogActorContext,
+    body: RawRecord,
+    key: ClientActionKey | undefined,
+  ): Promise<FuelLogWithEfficiency> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
     await this.assertVehicleReference(actor, vehicleId);
 
@@ -152,45 +218,61 @@ export class FuelLogService {
 
     const liters = parseLiters(body.liters);
 
-    // Ω4C PR-08b (RN-BAIXA-01) — EXIT-FIRST: pré-gera o id e posta a baixa (guard atômico → 409
-    // insufficient_balance / 422 item_not_fuel) ANTES de persistir a linha → nunca deixa consumo órfão.
     const fuelLogId = randomUUID();
-    const shouldDecrement = resolved.stationType === "internal" && stockItemId !== undefined;
-    if (shouldDecrement) {
-      await this.postStockExit(actor, { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId });
-    }
+    const input: CreateFuelLogInput = {
+      id: fuelLogId,
+      tenantId: actor.tenantId,
+      vehicleId,
+      operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
+      workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
+      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
+      liters,
+      totalValue: parseTotalValue(body.total_value ?? body.totalValue),
+      odometer,
+      station: parseOptionalStation(body.station),
+      stationType: resolved.stationType,
+      supplierId: resolved.supplierId ?? undefined,
+      stockItemId,
+      ...key,
+      notes: parseOptionalNotes(body.notes),
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      createdBy: actor.userId,
+      updatedBy: actor.userId,
+    };
+    // Ω4C PR-08b (RN-BAIXA-01) — a baixa (saldo insuficiente → 409; item que não é combustível → 422) só existe no INTERNO.
+    const exit: FuelLogStockExitInput | undefined =
+      resolved.stationType === "internal" && stockItemId !== undefined
+        ? { sourceId: fuelLogId, stockItemId, quantity: liters, vehicleId }
+        : undefined;
 
-    let fuelLog: FuelLog;
-    try {
-      fuelLog = await this.repository.create({
-        id: fuelLogId,
-        tenantId: actor.tenantId,
-        vehicleId,
-        operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
-        workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
-        fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
-        fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
-        liters,
-        totalValue: parseTotalValue(body.total_value ?? body.totalValue),
-        odometer,
-        station: parseOptionalStation(body.station),
-        stationType: resolved.stationType,
-        supplierId: resolved.supplierId ?? undefined,
-        stockItemId,
-        notes: parseOptionalNotes(body.notes),
-        isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
-      });
-    } catch (error) {
-      // Saga com compensação (R1): o EXIT já foi postado mas o insert do consumidor falhou → estorna e re-lança.
-      if (shouldDecrement) {
-        await this.reverseStockExit(actor, fuelLogId);
-      }
-      throw error;
-    }
+    const fuelLog = await (this.references.unit
+      ? this.references.unit.run(actor, async (unit) => {
+          // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
+          // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
+          if (exit) await unit.postExit(exit);
+
+          return unit.fuelLogs.create(input);
+        })
+      : this.createWithCompensation(actor, input, exit));
 
     return this.withEfficiency(actor, fuelLog);
+  }
+
+  /** Sem unidade (modo em memória e o RDV, que não baixa estoque): baixa antes de gravar e estorna se a gravação falhar. */
+  private async createWithCompensation(
+    actor: FuelLogActorContext,
+    input: CreateFuelLogInput,
+    exit: FuelLogStockExitInput | undefined,
+  ): Promise<FuelLog> {
+    if (exit) await this.postStockExit(actor, exit);
+
+    try {
+      return await this.repository.create(input);
+    } catch (error) {
+      if (exit) await this.reverseStockExit(actor, exit.sourceId);
+      throw error;
+    }
   }
 
   async get(actor: FuelLogActorContext, fuelLogId: string): Promise<FuelLogWithEfficiency> {
@@ -247,19 +329,49 @@ export class FuelLogService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
+    const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
+    const updated = await unitOfWork.run(actor, async (unit) => {
+      // Trava a linha antes de decidir: quem desativa e quem reativa ao mesmo tempo passam um de cada vez, e o segundo já
+      // enxerga a devolução do primeiro.
+      // (Grava quem editou porque uma edição sem campo nenhum vira só leitura no Prisma, e leitura não trava.)
+      const locked = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId: existing.id, updatedBy: actor.userId });
+      if (!locked) return undefined;
+
+      // O combustível devolvido não volta a sair pelo mesmo abastecimento: reativar deixaria um lançamento ativo com o
+      // combustível ainda no tanque. O caminho é lançar um novo abastecimento.
+      const reactivating = input.isActive === true;
+      if (reactivating && (await unit.hasReversedExit(existing.id))) throw stockBaixaReversedError();
+
+      const saved = await unit.fuelLogs.update(input);
+      // Ω4C PR-08b (RN-BAIXA-05) — desativar devolve a baixa, no mesmo ato (idempotente; no-op se não houver baixa ativa).
+      if (saved && deactivating) await unit.reverseExit(existing.id);
+
+      return saved;
+    });
 
     if (!updated) {
       throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
     }
 
-    // Ω4C PR-08b (RN-BAIXA-05) — desativar reverte a baixa (idempotente; no-op se não houver EXIT ativo).
-    if (deactivating && activeExit) {
-      await this.reverseStockExit(actor, existing.id);
-    }
-
     return this.withEfficiency(actor, updated);
   }
+
+  /** Modo em memória: os mesmos passos, sobre os resolvedores de estoque injetados (sem transação para desfazer). */
+  private readonly unitWithoutTransaction: FuelLogUnitOfWork = {
+    run: (actor, work) =>
+      work({
+        fuelLogs: this.repository,
+        postExit: (input) => this.postStockExit(actor, input),
+        reverseExit: (fuelLogId) => this.reverseStockExit(actor, fuelLogId),
+        // Abastecimento com item de estoque sempre nasceu com baixa: sem baixa ATIVA, ela já foi devolvida.
+        hasReversedExit: async (fuelLogId) => {
+          if (!this.references.hasActiveStockExit) return false;
+          const fuelLog = await this.repository.findById(actor.tenantId, fuelLogId);
+
+          return fuelLog?.stockItemId !== undefined && !(await this.hasActiveStockExit(actor, fuelLogId));
+        },
+      }),
+  };
 
   private async postStockExit(actor: FuelLogActorContext, input: FuelLogStockExitInput): Promise<void> {
     const resolver = this.references.postStockExit;
@@ -494,6 +606,40 @@ export class FuelLogService {
   }
 }
 
+type ClientActionKey = { readonly clientActionId: string; readonly clientActionFingerprint: string };
+
+function clientActionConflictError(): FuelLogError {
+  return new FuelLogError(409, "FUEL_LOG_CONFLICT", "client_action_conflict", "Este abastecimento já foi gravado. Confira na lista.");
+}
+
+/** A chave do pedido e a impressão digital dele, com os mesmos leitores e padrões da gravação. Sem chave → `undefined`. */
+function readClientActionKey(actor: FuelLogActorContext, body: RawRecord): ClientActionKey | undefined {
+  const clientActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
+  if (clientActionId === undefined) return undefined;
+
+  return {
+    clientActionId: clientActionId.toLowerCase(),
+    clientActionFingerprint: buildFuelLogFingerprint({
+      userId: actor.userId,
+      vehicleId: parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId"),
+      operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
+      workOrderId: parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId"),
+      fueledAt: parseFueledAt(body.fueled_at ?? body.fueledAt),
+      fuelType: parseFuelType(body.fuel_type ?? body.fuelType, DEFAULT_FUEL_TYPE),
+      liters: parseLiters(body.liters),
+      totalValue: parseTotalValue(body.total_value ?? body.totalValue),
+      odometer: parseOdometer(body.odometer),
+      ignorePreviousOdometer: readOptionalBoolean(body.ignore_previous_odometer ?? body.ignorePreviousOdometer) ?? false,
+      station: parseOptionalStation(body.station),
+      stationType: parseStationType(body.station_type ?? body.stationType, DEFAULT_STATION_TYPE),
+      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      stockItemId: parseOptionalUuid(body.stock_item_id ?? body.stockItemId, "stockItemId"),
+      notes: parseOptionalNotes(body.notes),
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+    }),
+  };
+}
+
 /** True quando ao menos uma das chaves (snake/camel) está presente e não-vazia no corpo. */
 function hasBodyValue(body: RawRecord, snakeKey: string, camelKey: string): boolean {
   for (const key of [snakeKey, camelKey]) {
@@ -540,9 +686,13 @@ export function resetFuelLogRuntimeForTests(): void {
 
 async function createPrismaFuelLogService(): Promise<FuelLogService> {
   const { createPrismaFuelLogRepository } = await import("./fuel-log-prisma.repository.js");
+  const { createPrismaFuelLogUnitOfWork } = await import("./fuel-log-unit.js");
   const repository = await createPrismaFuelLogRepository();
 
-  return new FuelLogService(repository, createDefaultReferenceResolvers());
+  return new FuelLogService(repository, {
+    ...createDefaultReferenceResolvers(),
+    unit: await createPrismaFuelLogUnitOfWork(),
+  });
 }
 
 /**

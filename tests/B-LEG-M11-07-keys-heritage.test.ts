@@ -85,7 +85,14 @@ const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:updat
 // super_admin e platform_admin (entram em DELIBERATE_REVOCATIONS no catalog); tenant_admin/finance seguem com ela.
 // B-J4-FINANCEIRO-DIA (trem 20/12, união com o #979) — a mesma retirada, pela EMENDA R2 do B-J4; uma constante só
 // para não duplicar a chave nas uniões abaixo.
-const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse"];
+// B-LEG-M03-08a — a mesma retirada no estorno da quitação do pátio (plataforma sozinha não estorna).
+const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse", "charging:reverse_settlement"];
+
+// B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
+// tenant_admin.
+const ORGANIZATION_VIEW_TENANT_ONLY: readonly string[] = ["users:grant_organization_view"];
+// B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a tela Estoque em custódia: dos três administradores, só tenant_admin.
+const STOCK_SCREEN_TENANT_ONLY: readonly string[] = ["screen:reports.stock"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
@@ -101,6 +108,8 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
         ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
         ...REVERSE_ADMIN_WITHDRAWN,
+        ...ORGANIZATION_VIEW_TENANT_ONLY,
+        ...STOCK_SCREEN_TENANT_ONLY,
       ].includes(key),
   ),
 );
@@ -217,6 +226,8 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
+    ...ORGANIZATION_VIEW_TENANT_ONLY,
+    ...STOCK_SCREEN_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -230,6 +241,8 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
+    ...ORGANIZATION_VIEW_TENANT_ONLY,
+    ...STOCK_SCREEN_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

@@ -37,6 +37,8 @@ export type AttachmentEntityDescriptor = {
   // Ausente/vazio = guarda única de hoje. Decisão 03/12 (D-MIG): custody_document usa esta lista para
   // exigir impound:read E legacy_archive:read_people.
   readonly additionalReadPermissions?: readonly Permission[];
+  // O mesmo, para ESCRITA: exigidas em CONJUNÇÃO com permCreate (enviar) e com permUpdate (apagar).
+  readonly additionalWritePermissions?: readonly Permission[];
   // Retorna a entidade se visível ao tenant do ator; undefined se ausente/cross-tenant (→ 404 posse).
   get(actor: AttachmentActorContext, entityId: string): Promise<ResolvedAttachmentEntity | undefined>;
   // Opcional: recusa ESCRITA (anexar/substituir/excluir) numa entidade FECHADA. Ex.: ofício anulado continua
@@ -95,8 +97,12 @@ export function resetAttachmentEntityResolverForTests(): void {
 function buildDefaultResolver(): AttachmentEntityResolver {
   const registry = new Map<string, AttachmentEntityDescriptor>();
 
+  // Os 4 tipos da Frota (dano, multa, seguro, manutenção) pedem também a TELA da Frota, liberada por pessoa: sem ela o
+  // anexo não se lista, não se baixa, não se envia e não se apaga — a mesma porta das rotas de cada módulo.
   registry.set("damage", {
     permRead: "damages:read",
+    additionalReadPermissions: ["screen:fleet.damages"],
+    additionalWritePermissions: ["screen:fleet.damages"],
     permCreate: "damages:create",
     permUpdate: "damages:update",
     get: (actor, entityId) =>
@@ -112,6 +118,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("fine", {
     permRead: "fines:read",
+    additionalReadPermissions: ["screen:fleet.fines"],
+    additionalWritePermissions: ["screen:fleet.fines"],
     permCreate: "fines:create",
     permUpdate: "fines:update",
     get: (actor, entityId) =>
@@ -127,6 +135,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("insurance_policy", {
     permRead: "insurance_policies:read",
+    additionalReadPermissions: ["screen:fleet.insurance"],
+    additionalWritePermissions: ["screen:fleet.insurance"],
     permCreate: "insurance_policies:create",
     permUpdate: "insurance_policies:update",
     get: (actor, entityId) =>
@@ -142,6 +152,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("maintenance_order", {
     permRead: "maintenance_orders:read",
+    additionalReadPermissions: ["screen:fleet.maintenance"],
+    additionalWritePermissions: ["screen:fleet.maintenance"],
     permCreate: "maintenance_orders:create",
     permUpdate: "maintenance_orders:update",
     get: (actor, entityId) =>
@@ -167,6 +179,16 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const service = await createDefaultBranchService();
         return service.get(actor, entityId);
       }),
+    // Quem escreve no logotipo é quem escreve na filial. Fora do alcance, o mesmo 404 da filial que não existe.
+    assertWritable: async (actor, entityId) => {
+      const { createDefaultBranchService } = await import("../branches/branch.service.js");
+      const service = await createDefaultBranchService();
+      const writable = await resolveVia(async () => {
+        await service.assertLogoWritable(actor, entityId); // FILIAL:porta-generica
+        return { id: entityId };
+      });
+      if (!writable) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+    },
   });
 
   // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:

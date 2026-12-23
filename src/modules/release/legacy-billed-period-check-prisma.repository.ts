@@ -8,6 +8,7 @@ import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../c
 import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
 import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { BILLING_ENTRY_SQL } from "../impound/impound-billing-entry.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import {
   dailiesCoveredByLegacy, LEGACY_COVERED_DAILY_REVERSAL_DESCRIPTION,
@@ -238,7 +239,7 @@ async function readProcessForCheck(
   options: { readonly forUpdate: boolean },
 ): Promise<ProcessForCheck> {
   const rows = await tx.$queryRaw<Array<{ status: string; entered_at: Date | null; yard_id: string | null; profile_id: string }>>`
-    SELECT status, entered_at, yard_id, profile_id FROM impound_processes
+    SELECT status, ${BILLING_ENTRY_SQL} AS entered_at, yard_id, profile_id FROM impound_processes
     WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
     ${options.forUpdate ? Prisma.sql`FOR UPDATE` : Prisma.empty}
   `;

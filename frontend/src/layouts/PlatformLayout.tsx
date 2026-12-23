@@ -1,9 +1,10 @@
-import { Activity, Bell, ChevronDown, Search, Server } from "lucide-react";
+import { Activity, Bell, ChevronDown, Server } from "lucide-react";
 import { useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
-import { Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
+import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
+import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
@@ -31,17 +32,23 @@ export function PlatformLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
     label: group.label,
     items: group.items.map((item) => ({ label: item.label, path: item.path, icon: item.iconComponent ?? Activity })),
   }));
 
+  // Destinos da busca = exatamente os itens que o menu mostra (mesma fonte e mesmo filtro de permissão).
+  const destinations: CommandDestination[] = groups.flatMap((group) =>
+    group.items.map((item) => ({ label: item.label, path: item.path, group: group.label })),
+  );
+
   return (
     <PlatformGuard>
       <div className="ps-palco">
         <div className="ps-shell">
-          {/* Sem busca e sem sino na sidebar do console: a paleta de comandos lista só destinos da organização e o console não tem central de notificações. */}
+          {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar
             navLabel="Menu principal"
             brand={PATIOSUL_MARCA_CURTA}
@@ -51,6 +58,7 @@ export function PlatformLayout() {
             roleLabel="Admin Plataforma"
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed((value) => !value)}
+            onOpenSearch={openPalette}
             onSignOut={() => {
               clearContext();
               signOut();
@@ -63,38 +71,35 @@ export function PlatformLayout() {
               style={{
                 flexShrink: 0,
                 height: 60,
-                background: "#fff",
-                borderBottom: "1px solid #E2E8F0",
+                background: "var(--surface-panel)",
+                borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
                 padding: "0 24px",
               }}
             >
-              <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
+              <div style={{ fontSize: 17, fontWeight: 800, color: "var(--text-strong)" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 9, width: 280, padding: "8px 13px", background: "#F1F5F9", borderRadius: 10 }}>
-                  <Search size={16} style={{ color: "#94A3B8" }} />
-                  <span style={{ fontSize: 13, color: "#94A3B8" }}>Buscar organização, recurso, serviço…</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid var(--border-subtle)", borderRadius: 10, cursor: "pointer" }}>
+                  <Server size={15} style={{ color: "var(--text-secondary)" }} />
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--color-neutral-700)" }}>Todas as organizações</span>
+                  <ChevronDown size={14} style={{ color: "var(--text-muted)" }} />
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid #E2E8F0", borderRadius: 10, cursor: "pointer" }}>
-                  <Server size={15} style={{ color: "#64748B" }} />
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "#334155" }}>Todas as organizações</span>
-                  <ChevronDown size={14} style={{ color: "#94A3B8" }} />
-                </div>
-                <div style={{ position: "relative", width: 38, height: 38, borderRadius: 10, background: "#F1F5F9", display: "flex", alignItems: "center", justifyContent: "center", color: "#475569", cursor: "pointer" }}>
+                <div style={{ position: "relative", width: 38, height: 38, borderRadius: 10, background: "var(--color-neutral-50)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)", cursor: "pointer" }}>
                   <Bell size={18} />
-                  <span style={{ position: "absolute", top: 6, right: 7, width: 8, height: 8, borderRadius: "50%", background: "#EF4444", border: "1.5px solid #fff" }} />
+                  <span style={{ position: "absolute", top: 6, right: 7, width: 8, height: 8, borderRadius: "50%", background: "var(--color-status-danger)", border: "1.5px solid var(--surface-panel)" }} />
                 </div>
               </div>
             </header>
 
             <div className="scrl ps-conteudo__rolagem">
-              <PlatformPermissionScope><Outlet /></PlatformPermissionScope>
+              <PlatformPermissionScope><RecordBoundary><Outlet /></RecordBoundary></PlatformPermissionScope>
             </div>
           </div>
         </div>
       </div>
+      <CommandPalette open={paletteOpen} onClose={closePalette} destinations={destinations} />
     </PlatformGuard>
   );
 }

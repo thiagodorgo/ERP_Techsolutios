@@ -211,7 +211,10 @@ test("T-04: perfil grava km e plataforma, recusa valor declarado e não substitu
   assert.equal(detail.process.removalDistanceKm, "77.000", "a distância declarada na entrada não foi sobrescrita");
   const dto = toImpoundProcessDetailDto(detail);
   assert.equal(dto.operationalProfile?.removalKm, "12.500");
-  assert.equal(dto.operationalProfile?.declaredVehicleValue, null);
+  // Sem a permissão, a chave nem existe na resposta: "não disponível" é diferente de "sem valor". Com ela, vem nula quando não há valor.
+  assert.equal("declaredVehicleValue" in (dto.operationalProfile ?? {}), false);
+  const withValue = toImpoundProcessDetailDto(detail, { canReadDeclaredVehicleValue: true });
+  assert.equal(withValue.operationalProfile?.declaredVehicleValue, null);
 });
 
 // ── T-05 (camada app) · validação 400 antes do banco ───────────────────────────────────────────────────────

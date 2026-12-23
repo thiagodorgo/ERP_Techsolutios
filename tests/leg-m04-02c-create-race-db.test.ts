@@ -240,6 +240,8 @@ async function seedTenant(h: Harness, tag: string) {
   await client.userRoleAssignment.create({
     data: { tenant_id: tenant.id, user_id: user.id, role_id: papel.id },
   });
+  // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+  await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
 
   const account = await h.withTenantRls(client, tenant.id, (tx) =>
     tx.financialAccount.create({
@@ -373,6 +375,7 @@ async function teardown(h: Harness): Promise<void> {
         "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",
         tenantId,
       );
+      await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from users where tenant_id = $1::uuid", tenantId);

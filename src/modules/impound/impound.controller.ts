@@ -1,3 +1,4 @@
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import type { Request } from "express";
 
 import {
@@ -138,7 +139,11 @@ export class ImpoundController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
-    return { data: toImpoundProcessDetailDto(detail) };
+    return {
+      data: toImpoundProcessDetailDto(detail, {
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
+      }),
+    };
   }
 
   async getIssuingLetterhead(request: Request) {
@@ -208,7 +213,11 @@ export class ImpoundController {
       severity: "info",
       metadata: {},
     });
-    return { data: toOperationalProfileDto(profile) };
+    return {
+      data: toOperationalProfileDto(profile, {
+        canReadDeclaredVehicleValue: canReadNonDebtMoney(actor.permissions),
+      }),
+    };
   }
 
   async update(request: Request) {
@@ -242,7 +251,7 @@ export class ImpoundController {
   async listEvents(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const events = await service.listEvents(actor, readRouteParam(request.params.processId));
-    return { body: toCustodyEventListDto(events) };
+    return { body: toCustodyEventListDto(events, actor.permissions.includes("charging:read")) };
   }
 
   async verify(request: Request) {
@@ -297,7 +306,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: toProcessExitDto(result.exit) };
+    return { status: 201, data: toProcessExitDto(result.exit, actor.permissions.includes("charging:read")) };
   }
 
   async holdProcess(request: Request) {
@@ -325,13 +334,14 @@ export class ImpoundController {
   async voidProcess(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.voidProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    const duplicateOf = result.voidAction.duplicateOfProcessId ? { duplicateOfProcessId: result.voidAction.duplicateOfProcessId } : {};
     await recordRequestAuditBestEffort(request, {
       action: "impound.void.created", resourceType: "impound_void_action", resourceId: result.voidAction.id,
       outcome: "success", severity: "warning",
-      metadata: { processId: result.process.id, voidActionId: result.voidAction.id },
+      metadata: { processId: result.process.id, voidActionId: result.voidAction.id, ...duplicateOf },
     });
     return { status: 201, data: { id: result.voidAction.id, status: result.process.status,
-      occurredAt: result.voidAction.occurredAt.toISOString() } };
+      occurredAt: result.voidAction.occurredAt.toISOString(), ...duplicateOf } };
   }
 
   async reenterProcess(request: Request) {
@@ -383,7 +393,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: { ...toProcessExitDto(result.exit), termDocumentId: result.termDocumentId ?? null } };
+    return { status: 201, data: { ...toProcessExitDto(result.exit, actor.permissions.includes("charging:read")), termDocumentId: result.termDocumentId ?? null } };
   }
 
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────

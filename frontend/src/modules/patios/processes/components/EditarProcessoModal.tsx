@@ -13,6 +13,16 @@ import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", alignItems: "start", gap: "var(--space-12)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
+// B-CORRECAO-DEPOIS-DA-SAIDA — passagem encerrada: a pessoa sabe antes de salvar que a nova data não mexe na cobrança.
+const RECORD_ONLY_START: Readonly<Partial<Record<ProcessDetail["status"], string>>> = {
+  RELEASED: "Este veículo já saiu do pátio.",
+  TRANSFERRED_OUT: "Este veículo já saiu do pátio.",
+  RELEASED_BY_COURT: "Este veículo já saiu do pátio.",
+  CLOSED: "Este veículo já saiu do pátio.",
+  AUCTION_CLOSED: "Este veículo já foi vendido em leilão.",
+  CANCELLED: "Este processo foi anulado.",
+};
+
 export function EditarProcessoModal({
   process,
   context,
@@ -53,6 +63,9 @@ export function EditarProcessoModal({
   const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
   const [incidentNumber, setIncidentNumber] = useState(process.incidentReportNumber ?? "");
   const [legalBasis, setLegalBasis] = useState(process.legalBasis ?? "");
+  // O que a pessoa abriu: só vai ao servidor o que ela mudou em relação a isto.
+  const [opened] = useState(process);
+  const recordOnlyStart = RECORD_ONLY_START[process.status];
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +83,7 @@ export function EditarProcessoModal({
     setError(null);
     try {
       const correctedEntry = enteredAt === originalEntry ? undefined : entryDateToIso(enteredAt);
-      await updateProcess(context, process.id, {
+      const typed = {
         vehiclePlate: plate.trim() || null,
         vehicleChassis: chassis.trim() || null,
         vehicleRenavam: renavam.trim() || null,
@@ -82,12 +95,19 @@ export function EditarProcessoModal({
         removalDocumentNumber: removalDocumentNumber.trim() || null,
         driverName: driverName.trim() || null,
         ownerName: ownerName.trim() || null,
-        ownerAddress,
-        enteredAt: correctedEntry,
-        entryDateReason: correctedEntry ? (entryDateReason.trim() || null) : undefined,
         authorityCaseNumber: caseNumber.trim() || null,
         incidentReportNumber: incidentNumber.trim() || null,
         legalBasis: legalBasis.trim() || null,
+      };
+      const changed = Object.fromEntries((Object.keys(typed) as Array<keyof typeof typed>)
+        .filter((key) => typed[key] !== (opened[key] ?? null)).map((key) => [key, typed[key]]));
+      const changedAddress = Object.fromEntries((Object.keys(ownerAddress) as Array<keyof AddressValue>)
+        .filter((key) => ownerAddress[key] !== (opened.ownerAddress?.[key] ?? "")).map((key) => [key, ownerAddress[key]]));
+      await updateProcess(context, process.id, {
+        ...changed,
+        ownerAddress: changedAddress,
+        enteredAt: correctedEntry,
+        entryDateReason: correctedEntry ? (entryDateReason.trim() || null) : undefined,
       });
       onSaved();
     } catch (caught) {
@@ -125,6 +145,9 @@ export function EditarProcessoModal({
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
         </div>
+        {recordOnlyStart ? (
+          <Alert title="A correção não muda a cobrança" tone="info">{`${recordOnlyStart} A nova data fica só no registro: nada é cobrado nem devolvido.`}</Alert>
+        ) : null}
         {/* Junto do botão: no alto, a recusa ficava fora da tela para quem acabou de salvar. */}
         {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
         <footer style={footerStyle}>

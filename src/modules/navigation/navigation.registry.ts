@@ -720,6 +720,24 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["patios"],
     tenantOnly: true,
   },
+  // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). O menu usa ANY em requiredPermissions, por isso só a permissão de
+  // valores entra: com reports:read na lista, o Operador ganharia o item. actionPermissions é a própria chave de tela.
+  {
+    id: "reports.stock",
+    label: "Estoque em custódia",
+    description: "Veículos em custódia com dias e saldo devedor.",
+    path: "/relatorios/estoque",
+    icon: "CarFront",
+    group: "tenant",
+    order: 275,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.stock"],
+    requiredScreenPermissions: ["screen:reports.stock"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/reports/stock"],
+  },
   // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
   // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
   // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado

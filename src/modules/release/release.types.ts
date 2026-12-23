@@ -10,6 +10,7 @@ import type { ProcessPartyRoleRepository } from "../parties/process-party.reposi
 import type { PartyRepository } from "../parties/party.repository.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
+import type { CustodyDocumentType } from "../attachments/attachment.types.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -99,6 +100,10 @@ export type ImpoundRelease = {
   // Ω5P PR-19 — proveniência: credencial do authority-portal que aprovou (D-Ω5P-AUTH-09). undefined = via stand-in
   // release:approve (tenant_admin/manager) — NUNCA exposto na resposta pública do portal (§2.8).
   readonly authorityCredentialId?: string;
+  /** Anexo que sustenta a autorização dada por dentro; vazio no portal da autoridade e no que é anterior à regra. */
+  readonly authorityDocumentId?: string;
+  /** Texto livre de quem conferiu o sistema antigo e autorizou. Nunca em auditoria, log ou aviso. */
+  readonly authoritySamePersonReason?: string;
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
@@ -136,6 +141,29 @@ export type ImpoundRelease = {
 export type ReleaseView = {
   readonly release: ImpoundRelease;
   readonly checks: readonly ReleaseRequirementCheck[];
+  /** Só na leitura e só para quem autoriza neste pátio. */
+  readonly approval?: ReleaseApprovalView;
+};
+
+export type ReleaseApprovalDocument = {
+  readonly id: string;
+  readonly documentType: CustodyDocumentType;
+  readonly uploadedAt: Date;
+  readonly uploadedByName?: string;
+};
+
+export type ReleaseApprovalView = {
+  readonly documentType: CustodyDocumentType;
+  readonly documents: readonly ReleaseApprovalDocument[];
+  readonly checkedLegacy: boolean;
+  readonly samePersonReason?: string;
+};
+
+export type ReleaseApprovalQuery = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: CustodyDocumentType;
+  readonly userId: string;
 };
 
 export type YardExitProofPort = (
@@ -295,6 +323,19 @@ export type ApproveReleaseInput = {
   // Ω5P PR-19 — SOMA-SE ao stand-in (D-Ω5P-AUTH-09): undefined nesta via de sempre (stand-in release:approve, sem
   // mudança); setado SÓ quando a via é o authority-portal (a credencial que decidiu, nunca o actorId de usuário).
   readonly authorityCredentialId?: string;
+};
+
+// B-SUPERVISOR-AUTORIZA-SAIDA — autorização dada POR DENTRO: sempre com o documento guardado desta passagem. O portal da
+// autoridade continua em `approve`, que não muda.
+export type ApproveWithDocumentInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly actorId: string;
+  readonly reference: string;
+  readonly documentId: string;
+  readonly note?: string;
+  readonly samePersonReason?: string;
 };
 
 // Consumação (salto B). O gate resolvido pelo serviço é RE-VERIFICADO sob FOR UPDATE no repo (anti-TOCTOU).

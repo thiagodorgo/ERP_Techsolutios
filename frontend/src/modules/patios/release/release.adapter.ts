@@ -7,6 +7,8 @@ import type {
   CarrierDenial,
   CarrierState,
   RecipientRelationship,
+  ReleaseApproval,
+  ReleaseApprovalDocument,
   ReleaseCheckDto,
   ReleaseDto,
   ReleaseGatePrecondition,
@@ -15,6 +17,7 @@ import type {
   ReleaseTerm,
   ReleaseView,
   SettleResult,
+  SettlementPreview,
   TransportMode,
 } from "./release.types";
 
@@ -415,7 +418,27 @@ export function adaptReleaseView(response: unknown): ReleaseView | null {
   const checks = (readArray(payload?.checks) ?? readArray(dataRecord?.checks) ?? [])
     .map((item) => adaptCheck(item))
     .filter((item): item is ReleaseCheckDto => Boolean(item));
-  return { data: release, checks };
+  return { data: { ...release, approval: adaptApproval(payload?.approval) }, checks };
+}
+
+// Só entra o que a tela entende: tipo desconhecido ou documento sem id não viram opção.
+function adaptApproval(input: unknown): ReleaseApproval | null {
+  const record = readRecord(input);
+  const documentType = readString(record, ["documentType", "document_type"]);
+  if (!record || (documentType !== "oficio" && documentType !== "mandado")) return null;
+  const documents = (readArray(record.documents) ?? []).flatMap((item): ReleaseApprovalDocument[] => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    return id
+      ? [{ id, uploadedAt: readString(row, ["uploadedAt", "uploaded_at"]) ?? "", uploadedByName: readString(row, ["uploadedByName", "uploaded_by_name"]) ?? null }]
+      : [];
+  });
+  return {
+    documentType,
+    documents,
+    checkedLegacy: readBoolean(record, ["checkedLegacy", "checked_legacy"]) ?? false,
+    samePersonReason: readString(record, ["samePersonReason", "same_person_reason"]) ?? null,
+  };
 }
 
 export function adaptReleaseData(response: unknown): ReleaseDto | null {
@@ -426,16 +449,145 @@ export function adaptReleaseData(response: unknown): ReleaseDto | null {
 export function adaptSettleResult(response: unknown): SettleResult {
   const payload = readRecord(response);
   const record = readRecord(payload?.data) ?? payload ?? {};
+  const settledTotal = readString(record, ["settledTotal", "settled_total"]);
+  const settledCount = readNumber(record, ["settledCount", "settled_count"]);
+  // Dinheiro: resposta sem o total não prova que o ato foi registrado. Quem chama confere no servidor.
+  const settlement = readRecord(record?.settlement);
+  const amount = settlement ? readString(settlement, ["amount"]) : null; // ACT_AMOUNT
+  if (!settledTotal || !MONEY.test(settledTotal) || settledCount === undefined || (amount !== null && !MONEY.test(amount ?? ""))) throw new SettlementContractError();
   const chargeIds = (readArray(record?.chargeIds) ?? readArray(record?.charge_ids) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
   return {
-    settledTotal: readString(record, ["settledTotal", "settled_total"]) ?? "0.00",
-    settledCount: readNumber(record, ["settledCount", "settled_count"]) ?? 0,
+    settledTotal,
+    settledCount,
     estornoCount: readNumber(record, ["estornoCount", "estorno_count"]) ?? 0,
     chargeIds,
-    titleId: readString(readRecord(record?.settlement), ["titleId", "title_id"]) ?? null,
+    titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
+    amount: amount ?? null,
+    replayed: record.replayed === true,
   };
+}
+
+/** O livro do processo soma mais do que entrou neste ato: houve pagamento antes, e ele tem rótulo próprio. */
+export const hasEarlierPayments = (result: SettleResult): boolean => result.settledTotal !== (result.amount ?? "0.00");
+
+/** Resposta da quitação fora do contrato: a tela mostra erro, nunca troca o que falta por zero. */
+export class SettlementContractError extends Error {
+  constructor() {
+    super("Resposta da quitação fora do contrato.");
+    this.name = "SettlementContractError";
+  }
+}
+
+const MONEY = /^\d+\.\d{2}$/;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ACCOUNT_PROBLEMS: readonly unknown[] = ["yard_account_missing", "yard_account_inactive", "account_currency_mismatch", null];
+
+export function adaptSettlementPreview(response: unknown): SettlementPreview {
+  const data = readRecord(readRecord(response)?.data);
+  const isCount = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+  const isDay = (value: unknown) => typeof value === "string" && ISO_DAY.test(value);
+  const account = data?.account === null ? null : readRecord(data?.account);
+  const valid =
+    data !== undefined &&
+    (data.kind === "payment" || data.kind === "reconciliation" || data.kind === "nothing_due") &&
+    typeof data.amount === "string" &&
+    MONEY.test(data.amount) &&
+    (data.kind === "payment") === /[1-9]/.test(data.amount) &&
+    typeof data.currency === "string" &&
+    data.currency !== "" &&
+    isCount(data.chargeCount) &&
+    isCount(data.reversedDailyCount) &&
+    (account === null || (typeof account?.id === "string" && account.id !== "" && typeof account.name === "string")) &&
+    ACCOUNT_PROBLEMS.includes(data.accountProblem) &&
+    isDay(data.today) &&
+    isDay(data.earliestPaidOn) &&
+    (data.cashSessionOpen === null || typeof data.cashSessionOpen === "boolean");
+  if (!valid) throw new SettlementContractError();
+  return {
+    kind: data.kind,
+    amount: data.amount,
+    currency: data.currency,
+    chargeCount: data.chargeCount,
+    reversedDailyCount: data.reversedDailyCount,
+    account: account ? { id: account.id, name: account.name } : null,
+    accountProblem: data.accountProblem,
+    today: data.today,
+    earliestPaidOn: data.earliestPaidOn,
+    cashSessionOpen: data.cashSessionOpen,
+  } as SettlementPreview;
+}
+
+export const AMOUNT_NOT_AVAILABLE_MESSAGE = "Valor não disponível para o seu perfil";
+
+/**
+ * Recusa da quitação em frase de quem atende o balcão. `null` = motivo que o contrato não prevê: não dá para afirmar que
+ * nada foi gravado, e quem chama trata como resposta que não chegou.
+ */
+export function settlementRefusalMessage(reason: string | null | undefined, status?: number): string | null {
+  switch (reason) {
+    case "amount_mismatch":
+      return "O valor em aberto mudou. Confira o valor novo com quem está pagando.";
+    case "no_pending_charges":
+      return "Não há mais nada em aberto neste veículo: o débito já foi quitado em outro registro. Confira os recebimentos antes de receber de novo.";
+    case "duplicate_action":
+      return "Este envio já tinha sido usado em outro registro. Confira os dados e registre de novo.";
+    case "settlement_reversed":
+      return "Ela foi estornada depois de registrada, e o débito voltou a ficar em aberto. Para receber, registre outra.";
+    case "ledger_conflict_retry":
+      return "Outra pessoa alterou os débitos deste veículo ao mesmo tempo, e nada foi gravado. Envie de novo.";
+    case "settle_after_auction_list":
+      return "Este veículo já entrou em um lote de leilão. A quitação não é mais feita por aqui.";
+    case "legacy_billed_period_unconfirmed":
+      return "Este veículo veio do sistema antigo e ainda está em conferência. Conclua a conferência antes de receber.";
+    case "fiscal_rito_required":
+      return "Há nota fiscal ativa neste processo e a quitação acertaria diárias já faturadas. Resolva a nota antes de receber.";
+    case "settlement_date_in_future":
+      return "A data do pagamento não pode ser depois de hoje.";
+    case "settlement_date_before_freeze":
+      return "A data do pagamento não pode ser antes do dia em que a liberação foi iniciada.";
+    case "period_closed":
+      return "O mês desta data já foi fechado no Financeiro. Use uma data de um mês aberto ou fale com o Financeiro.";
+    case "invalid_account_reference":
+      return "A conta de recebimento do pátio mudou enquanto a janela estava aberta. Confira a conta e registre de novo.";
+    case "account_inactive":
+    case "yard_account_inactive":
+      return "A conta de recebimento deste pátio está desativada. Peça ao gestor para reativar ou trocar em Pátios.";
+    case "yard_account_missing":
+      return "Este pátio não tem conta de recebimento. Peça ao gestor para cadastrar em Pátios.";
+    case "currency_mismatch":
+    case "account_currency_mismatch":
+      return "A conta de recebimento deste pátio é de outra moeda. Peça ao gestor para trocar em Pátios.";
+    case "cash_session_required":
+      return "Para receber em dinheiro, o caixa do pátio precisa estar aberto.";
+    case "cheque_required":
+      return "Cheque não é recebido por aqui. Registre o cheque no Financeiro.";
+    case "hosted_checkout_required":
+    case "grouped_multimeans_historical_only":
+    case "invalid_charge_selection":
+    case "required_field":
+    case "unknown_field":
+    case "invalid_amount":
+    case "invalid_date":
+    case "invalid_payment_method":
+    case "invalid_uuid":
+    case "invalid_charge_ids":
+      return "O servidor não aceitou os dados deste envio, e nada foi gravado. Confira o preenchimento e, se continuar, recarregue a página.";
+    case "module_not_enabled":
+      return "O módulo Pátios está desligado nesta organização. Fale com o administrador.";
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
+    case "permission_required":
+      return "Seu perfil não registra quitação. Peça ao administrador da organização para conferir o acesso.";
+    case "process_not_found":
+      return "Este processo não está disponível para você.";
+    default:
+      if (status === 401) return "Sua sessão terminou. Entre de novo para continuar.";
+      if (status === 403) return "Seu perfil não registra quitação. Peça ao administrador da organização para conferir o acesso.";
+      if (status === 404) return "Este processo não está disponível para você.";
+      return null;
+  }
 }
 
 function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | null {
@@ -458,6 +610,8 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     authorityApprovedAt: readString(input, ["authorityApprovedAt", "authority_approved_at"]) ?? null,
     authorityReference: readString(input, ["authorityReference", "authority_reference"]) ?? null,
     authorityNote: readString(input, ["authorityNote", "authority_note"]) ?? null,
+    approvedWithoutDocument: readBoolean(input, ["approvedWithoutDocument", "approved_without_document"]) ?? false,
+    approvedBySamePerson: readBoolean(input, ["approvedBySamePerson", "approved_by_same_person"]) ?? false,
     recipientName: readString(input, ["recipientName", "recipient_name"]) ?? null,
     recipientDocument: readString(input, ["recipientDocument", "recipient_document"]) ?? null,
     recipientRelationship: relationship,
@@ -599,6 +753,7 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
   const charges = readRecord(data?.charges);
   if (!data || !issuer || !letterhead || !vehicle || !recipient || !yard || !amount) return null;
   const text = (input: Record<string, unknown>, key: string): string => (typeof input[key] === "string" ? (input[key] as string) : "");
+  const nullableText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" ? (input[key] as string) : null);
   const instant = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && (input[key] as string) ? (input[key] as string) : null);
   const chargeItems = (readArray(charges?.items) ?? [])
     .map((item) => readRecord(item))
@@ -608,8 +763,8 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       billingModeLabel: text(item, "billingModeLabel"),
       quantity: text(item, "quantity"),
       maxQuantity: instant(item, "maxQuantity"),
-      unitAmount: text(item, "unitAmount"),
-      total: text(item, "total"),
+      unitAmount: nullableText(item, "unitAmount"),
+      total: nullableText(item, "total"),
       periodText: instant(item, "periodText"),
     }));
   return {
@@ -646,14 +801,14 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       phone: text(recipient, "phone"),
     },
     yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
-    amount: { receivedTotal: text(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
+    amount: { receivedTotal: nullableText(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
     charges: charges
       ? {
           items: chargeItems,
           showMaxQuantity: charges.showMaxQuantity === true,
           showPeriod: charges.showPeriod === true,
-          total: text(charges, "total"),
-          currency: text(charges, "currency"),
+          total: nullableText(charges, "total"),
+          currency: nullableText(charges, "currency"),
           observation: text(charges, "observation"),
         }
       : null,

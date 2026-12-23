@@ -42,8 +42,16 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
   assert.ok(
     TENANT_SCREEN_PERMISSION_KEYS.filter(
-      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission),
+      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
+  );
+  // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — Estoque em custódia mostra saldo: só quatro perfis, e a Consulta não é um deles.
+  const stock = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "reports.stock");
+  assert.deepEqual([stock?.path, stock?.actionPermissions], ["/relatorios/estoque", ["screen:reports.stock"]]);
+  assert.deepEqual(NAVIGATION_REGISTRY.find((item) => item.id === "reports.stock")?.requiredPermissions, ["reports:money:read"]);
+  assert.deepEqual(
+    Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.stock")).map(([role]) => role).sort(),
+    ["auditor", "finance", "manager", "tenant_admin"],
   );
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 

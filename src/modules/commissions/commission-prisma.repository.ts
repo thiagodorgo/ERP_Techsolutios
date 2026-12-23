@@ -1011,7 +1011,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
             ? {
                 occurred_at: {
                   ...(input.from ? { gte: input.from } : {}),
-                  ...(input.to ? { lte: input.to } : {}),
+                  ...(input.to ? { lt: afterPeriodEnd(input.to) } : {}),
                 },
               }
             : {}),
@@ -1429,13 +1429,19 @@ function buildSummaryWhere(input: SummarizeCalculationsByPayeeInput): Prisma.Com
   };
 }
 
+// O banco guarda microssegundos e o fim do período tem milissegundos: com `lte`, 23:59:59.9995 não cairia nem neste
+// período nem no seguinte.
+function afterPeriodEnd(to: Date): Date {
+  return new Date(to.getTime() + 1);
+}
+
 function buildCreatedAtRange(from?: Date, to?: Date): Prisma.CommissionCalculationWhereInput {
   if (!from && !to) return {};
 
   return {
     created_at: {
       ...(from ? { gte: from } : {}),
-      ...(to ? { lte: to } : {}),
+      ...(to ? { lt: afterPeriodEnd(to) } : {}),
     },
   };
 }

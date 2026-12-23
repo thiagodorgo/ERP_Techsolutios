@@ -22,7 +22,14 @@ export class FuelLogController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const entry = await service.create(actor, request.body ?? {});
+    const { entry, replayed } = await service.createOrReplay(actor, request.body ?? {});
+    // B-FROTA-INTERLIGADA F0a — repetição do mesmo pedido: devolve o já gravado, sem trilha nova (nada aconteceu agora).
+    if (replayed) {
+      return {
+        status: 200,
+        body: { data: toFuelLogDto(entry), replayed: true },
+      };
+    }
 
     await recordRequestAuditBestEffort(request, {
       action: "fuel_log.created",

@@ -2,6 +2,7 @@ import type { VerifyChainResult } from "./impound.hashchain.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import type {
+  CanonicalValue,
   CustodyEvent,
   CustodyEventType,
   ImpoundProcess,
@@ -66,6 +67,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   RELEASE: "Liberação",
   REENTRY_LINKED: "Reentrada vinculada",
   SETTLEMENT: "Quitação",
+  SETTLEMENT_REVERSAL: "Estorno de quitação",
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
   AUCTION_SOLD: "Arrematação",
@@ -126,6 +128,10 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
     // B-LEG-M12-12C — data de entrada informada na criação; confirma na recepção (vira enteredAt).
     declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
+    // B-CORRECAO-DEPOIS-DA-SAIDA — a entrada foi corrigida depois do encerramento: a cobrança segue pela data presa, que só
+    // vem nesse caso (é data, não valor; no processo comum seria a própria entrada).
+    entryRecordOnly: process.billingEntryLockedAt !== undefined,
+    ...(process.billingEntryLockedAt ? { billingEnteredAt: process.billingEnteredAt?.toISOString() ?? null } : {}),
     frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
     originAuthority: process.originAuthority,
     originAgentName: process.originAgentName ?? null,
@@ -242,13 +248,13 @@ export function toImpoundExitAggregatesDto(result: ImpoundExitAggregates) {
 
 // Evento de custódia — hashes/seq/prev_hash são PROVA (expostos). payload é o dado do evento (canonicalizável,
 // sem PII sensível nesta fatia: STATUS_CHANGE {from,to,reason}, SPOT_ASSIGNED {spotId}). tenant_id NUNCA.
-export function toCustodyEventDto(event: CustodyEvent) {
+export function toCustodyEventDto(event: CustodyEvent, chargingRead = false) {
   return {
     id: event.id,
     seq: event.seq,
     type: event.type,
     typeLabel: EVENT_TYPE_LABELS[event.type],
-    payload: event.payload,
+    payload: redactCustodyEventPayload(event, chargingRead),
     occurredAt: event.occurredAt.toISOString(),
     actorId: event.actorId ?? null,
     prevHash: event.prevHash,
@@ -257,8 +263,40 @@ export function toCustodyEventDto(event: CustodyEvent) {
   };
 }
 
-export function toCustodyEventListDto(events: readonly CustodyEvent[]) {
-  return { items: events.map(toCustodyEventDto) };
+export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false) {
+  return { items: events.map((event) => toCustodyEventDto(event, chargingRead)) };
+}
+
+function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean) {
+  if (chargingRead || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+    return event.payload;
+  }
+
+  const payload = { ...event.payload } as Record<string, unknown>;
+  const fields = event.type === "CHARGE_ACCRUAL" || event.type === "ADJUSTMENT"
+    ? ["quantity", "unitAmount", "totalAmount", "currency"]
+    : event.type === "SETTLEMENT" || event.type === "RELEASE"
+      ? ["settledTotal"]
+      : event.type === "AUCTION_SOLD"
+        ? ["soldAmount"]
+        : event.type === "AUCTION_SETTLEMENT"
+          ? ["hammer", "ownerBalance"]
+          : [];
+
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(payload, field)) payload[field] = null;
+  }
+
+  if (event.type === "AUCTION_SETTLEMENT" && Array.isArray(payload.breakdown)) {
+    payload.breakdown = payload.breakdown.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const allocation = { ...item } as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(allocation, "amount")) allocation.amount = null;
+      return allocation;
+    });
+  }
+
+  return payload;
 }
 
 // Resultado da verificação da cadeia (I2). Determinístico, sem PII (só hashes/seq/reason).
@@ -374,31 +412,53 @@ export function toLegalRestrictionAlertsDto(alerts: readonly { readonly type: Le
 
 // §1.1 — perfil operacional: km CALCULADO da remoção e plataforma do guincho. declaredVehicleValue é somente
 // leitura nesta superfície (a coluna existe para a carga do M14) e não alimenta cobrança.
-export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined) {
+type OperationalProfileDtoOptions = {
+  readonly canReadDeclaredVehicleValue?: boolean;
+};
+
+export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined, options: OperationalProfileDtoOptions = {}) {
   if (!profile) return null;
   return {
     removalKm: profile.removalKm ?? null,
     removalPlatformType: profile.removalPlatformType ?? null,
-    declaredVehicleValue: profile.declaredVehicleValue ?? null,
+    ...(options.canReadDeclaredVehicleValue ? { declaredVehicleValue: profile.declaredVehicleValue ?? null } : {}),
     updatedAt: profile.updatedAt.toISOString(),
   };
 }
 
 // A5 — dossiê: o processo do M01 (com o documento de remoção do 03 e o lacre corrente) + restrições + perfil
 // operacional. ADITIVO: nenhuma chave existente foi removida ou renomeada (A12).
-export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions = {}) {
   return {
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
-    operationalProfile: toOperationalProfileDto(detail.operationalProfile),
+    operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
     regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4
   };
 }
 
 
+// B-GRV-VALOR-SEM-PERMISSAO — sem charging:read, o retrato do débito sai com a MESMA FORMA (as chaves que
+// existem no retrato persistem) e settledTotal nulo; com charging:read, o retrato é integral. Só mapeia
+// chaves existentes — nunca inventa chave nova.
+function redactDebtSnapshot(
+  snapshot: CanonicalValue | null | undefined,
+  chargingRead: boolean,
+): CanonicalValue | null {
+  if (snapshot === null || snapshot === undefined) return null;
+  if (chargingRead) return snapshot;
+  if (typeof snapshot !== "object" || Array.isArray(snapshot)) return null;
+  return Object.fromEntries(
+    Object.entries(snapshot).map(([key, value]) => [key, key === "settledTotal" ? null : value]),
+  );
+}
+
 // B-LEG-M01-01a ? detalhe autorizado do ato de saida para outro destino. Sem numero de ordem/placa/endereco
 // (esses vivem nos DTOs do processo, permissionados); destination_ref e opaca por contrato.
-export function toProcessExitDto(exit: ProcessExit) {
+// chargingRead = actor.permissions.includes("charging:read"): sem ela, os VALORES de dinheiro
+// (debtOpenAmount e settledTotal do retrato) saem nulos; a referência da ordem/vara/oficial e a FORMA
+// das chaves continuam iguais para todo mundo com release:process + impound:transition.
+export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
   return {
     id: exit.id,
     processId: exit.processId,
@@ -420,8 +480,8 @@ export function toProcessExitDto(exit: ProcessExit) {
           courtName: exit.courtName ?? null,
           officerName: exit.officerName ?? null,
           orderReference: exit.orderReference ?? null,
-          debtOpenAmount: exit.debtOpenAmount ?? null,
-          debtSnapshot: exit.debtSnapshot ?? null,
+          debtOpenAmount: chargingRead ? exit.debtOpenAmount ?? null : null,
+          debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }
       : {}),
     createdBy: exit.createdBy ?? null,

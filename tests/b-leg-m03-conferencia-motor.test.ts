@@ -6,6 +6,7 @@ import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import { computeDuePeriods, summarizeAccrual, type AccrualParams } from "../src/modules/charging/charge.accrual.js";
 import {
   computeReleaseChargeState,
@@ -24,6 +25,10 @@ import { decideLegacyBilledPeriod, decideLegacyChargeBasis } from "../src/module
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 // B-LEG-M03-CONFERENCIA-PERIODO, fatia F1 — o motor de diárias respeita o que o sistema antigo já cobrou.
 // Diária de R$ 45,00; horários do pátio em São Paulo (UTC-3).
@@ -250,7 +255,7 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
     const release = createMemoryReleaseService();
     const who = actor(ctx.tenantId);
     await release.start(who, ctx.processId, { recipient_name: "Quem retira" });
-    await release.approve(who, ctx.processId, { authority_reference: "AUT" });
+    await release.approve(who, ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, ctx.processId)) });
     await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     return { ctx, consume: () => release.consume(who, ctx.processId) };
   };

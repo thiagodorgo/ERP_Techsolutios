@@ -20,7 +20,7 @@ import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity
 const connectionString = process.env.DATABASE_URL;
 const READ = ["impound:read", "screen:financial_receipt_detail"];
 const ALL = ["charging:create", "charging:settle", "screen:impound_charges", "screen:impound_settlement", ...READ];
-const ITEM_KEYS = ["amount", "currency", "id", "paidAt", "paymentMethod"];
+const ITEM_KEYS = ["amount", "currency", "id", "paidAt", "paymentMethod", "reversedAt"];
 
 type Json = Record<string, any>;
 type Actor = { readonly tenantId: string; readonly userId: string };
@@ -190,11 +190,11 @@ if (!connectionString) {
     const own = await list(w.a1, w.px);
     assert.equal(own.status, 200, JSON.stringify(own.body));
     assert.deepEqual(ids(own), [w.pxNew, w.pxOld], "os dois atos de PX, do mais novo para o mais antigo, e nenhum outro");
-    for (const item of own.body.data as Json[]) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 5 chaves do contrato");
+    for (const item of own.body.data as Json[]) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 6 chaves do contrato");
     assert.deepEqual(own.body, {
       data: [
-        { id: w.pxNew, paidAt: w.newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash" },
-        { id: w.pxOld, paidAt: w.older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix" },
+        { id: w.pxNew, paidAt: w.newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash", reversedAt: null },
+        { id: w.pxOld, paidAt: w.older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix", reversedAt: null },
       ],
     });
     for (const [label, actor, processId, expected] of [

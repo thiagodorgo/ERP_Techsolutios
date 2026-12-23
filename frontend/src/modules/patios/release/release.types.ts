@@ -59,6 +59,10 @@ export type ReleaseDto = {
   readonly authorityApprovedAt: string | null;
   readonly authorityReference: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly authorityNote: string | null;
+  readonly approvedWithoutDocument?: boolean;
+  readonly approvedBySamePerson?: boolean;
+  /** O que falta para autorizar; só vem para quem autoriza neste pátio. */
+  readonly approval?: ReleaseApproval | null;
   readonly recipientName: string | null;
   readonly recipientDocument: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly recipientRelationship: RecipientRelationship | null;
@@ -114,13 +118,46 @@ export type ReleaseView = {
 
 // POST /impound-processes/:id/charges/settle → { data: SettleResult } (charging:settle). §allowlist: só agregados/refs.
 export type SettleResult = {
+  /** O livro INTEIRO do processo, com o que já tinha sido pago antes. Nunca é o valor deste ato. */
   readonly settledTotal: string;
+  /** Linhas carimbadas, inclusive a diária estornada, que ninguém pagou. Nunca é "cobranças quitadas". */
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: string[];
   // B-LEG-M04-10 — o recebimento (título a receber) que a quitação criou, de `data.settlement.titleId`. `null` na
   // conciliação (devido zero, `settlement: null`) e na resposta antiga: aí não há recebimento a abrir.
   readonly titleId: string | null;
+  /** O que entrou NESTE ato (`data.settlement.amount`). `null` no acerto de valor zero: nada foi recebido. */
+  readonly amount: string | null;
+  /** O servidor reconheceu o envio repetido e devolveu o registro que já existia. */
+  readonly replayed: boolean;
+};
+
+/** O ato registrado como a tela o mostra: `chargeCount` são as cobranças pagas neste ato, as da prévia que ele confirmou. */
+export type RegisteredSettlement = SettleResult & { readonly chargeCount: number };
+
+export type SettlementPaymentMethod = "pix" | "card" | "transfer" | "boleto" | "cash";
+export type SettlementAccountProblem = "yard_account_missing" | "yard_account_inactive" | "account_currency_mismatch";
+
+// GET /impound-processes/:id/charges/settlement-preview: o que o ato aceita AGORA. Toda conta é do servidor.
+export type SettlementPreview = {
+  readonly kind: "payment" | "reconciliation" | "nothing_due";
+  readonly amount: string;
+  readonly currency: string;
+  readonly chargeCount: number;
+  readonly reversedDailyCount: number;
+  readonly account: { readonly id: string; readonly name: string } | null;
+  readonly accountProblem: SettlementAccountProblem | null;
+  readonly today: string;
+  readonly earliestPaidOn: string;
+  readonly cashSessionOpen: boolean | null;
+};
+
+export type SettlementForm = {
+  readonly clientActionId: string;
+  readonly paymentMethod: SettlementPaymentMethod | null;
+  readonly occurredAt: string;
+  readonly note: string;
 };
 
 // Entrada do "quem retira" (release:process) — nome + documento + relação. Documento é §2.8 (só comprovante).
@@ -135,8 +172,24 @@ export type RecipientInput = RecipientContactInput & {
 
 // Entrada do ato da autoridade (release:approve) — idempotente. Referência/nota são opcionais (§2.8: só comprovante).
 export type ApproveInput = {
+  readonly documentId?: string;
   readonly authorityReference?: string;
   readonly authorityNote?: string;
+  readonly samePersonReason?: string;
+};
+
+export type ReleaseDocumentType = "oficio" | "mandado";
+// Tipo, data e quem anexou. O servidor não manda o nome do arquivo, que pode trazer dado pessoal.
+export type ReleaseApprovalDocument = {
+  readonly id: string;
+  readonly uploadedAt: string;
+  readonly uploadedByName: string | null;
+};
+export type ReleaseApproval = {
+  readonly documentType: ReleaseDocumentType;
+  readonly documents: readonly ReleaseApprovalDocument[];
+  readonly checkedLegacy: boolean;
+  readonly samePersonReason: string | null;
 };
 
 // B-LEG-M09-05 — revogação do ato da autoridade (release:revert + impound:transition). Motivo e referência do ato são
@@ -217,16 +270,16 @@ export type ReleaseTermRecipient = {
   readonly phone: string;
 };
 export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
-/** receivedTotal = string canônica "0.00" ("" sem quitação); paidAt/releasedAt = instantes ISO ou null. */
-export type ReleaseTermAmount = { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+/** receivedTotal = string canônica "0.00"; null quando o perfil não pode ver valores. */
+export type ReleaseTermAmount = { readonly receivedTotal: string | null; readonly paidAt: string | null; readonly releasedAt: string | null };
 
 export type TermChargeItem = {
   readonly name: string;
   readonly billingModeLabel: string;
   readonly quantity: string;
   readonly maxQuantity: string | null;
-  readonly unitAmount: string;
-  readonly total: string;
+  readonly unitAmount: string | null;
+  readonly total: string | null;
   readonly periodText: string | null;
 };
 
@@ -234,8 +287,8 @@ export type TermCharges = {
   readonly items: readonly TermChargeItem[];
   readonly showMaxQuantity: boolean;
   readonly showPeriod: boolean;
-  readonly total: string;
-  readonly currency: string;
+  readonly total: string | null;
+  readonly currency: string | null;
   readonly observation: string;
 };
 

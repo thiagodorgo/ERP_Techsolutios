@@ -8,22 +8,28 @@ import type {
 } from "./scheduled-notification.types.js";
 import { ScheduledNotificationError } from "./scheduled-notification.types.js";
 
+/**
+ * Origens que a pessoa não pode ver (aviso que nasce da Frota sem a tela liberada). Obrigatório na interface, que é o que o
+ * serviço enxerga; nas implementações é opcional, para o teste de isolamento ler a tabela crua.
+ */
+export type HiddenSources = { readonly hiddenSourceTypes: readonly string[] };
+
 export interface ScheduledNotificationRepository {
   create(input: CreateScheduledNotificationInput): Promise<ScheduledNotification>;
   // Definição ATIVA (deleted_at NULL) por id, tenant-scoped. null = inexistente/cancelada/cross-tenant.
   findById(tenantId: string, id: string): Promise<ScheduledNotification | null>;
   // Definições ATIVAS do CRIADOR (foundation; a central tenant-wide é PR-20), desc por created_at.
-  listByCreator(tenantId: string, createdBy: string, filters?: ScheduledNotificationListFilters): Promise<ScheduledNotification[]>;
+  listByCreator(tenantId: string, createdBy: string, filters: ScheduledNotificationListFilters & HiddenSources): Promise<ScheduledNotification[]>;
   // Total ATIVO do criador (paginação).
-  countByCreator(tenantId: string, createdBy: string): Promise<number>;
+  countByCreator(tenantId: string, createdBy: string, filters: HiddenSources): Promise<number>;
   // Ω4C PR-20 — CENTRAL tenant-wide: definições de QUALQUER criador do tenant, INCLUINDO canceladas (histórico),
   // desc por created_at. Filtros de situação + período sobre notify_at. Isolamento por tenant (claim + RLS).
-  listByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<ScheduledNotification[]>;
+  listByTenant(tenantId: string, filters: ScheduledNotificationCentralFilters & HiddenSources): Promise<ScheduledNotification[]>;
   // Total tenant-wide sob os MESMOS filtros de situação/período (sem limit/offset) — paginação da central.
-  countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<number>;
+  countByTenant(tenantId: string, filters: ScheduledNotificationCentralFilters & HiddenSources): Promise<number>;
   // Soft-cancel tenant-wide de QUALQUER pendente do tenant (não só do criador). Atômico: só status=pending
   // vira cancelled. null = inexistente/já-disparada/já-cancelada/cross-tenant (→ 404 no service).
-  cancelCentral(tenantId: string, id: string): Promise<ScheduledNotification | null>;
+  cancelCentral(tenantId: string, id: string, filters: HiddenSources): Promise<ScheduledNotification | null>;
   // Soft-cancel: status=cancelled + deleted_at (para ocorrências FUTURAS). null = nada a cancelar.
   softCancel(tenantId: string, id: string): Promise<ScheduledNotification | null>;
   // Ocorrência de LEMBRETE devida: status=pending ∧ reminder_at<=now ∧ reminder_fired_at IS NULL (∧ ativa).
@@ -87,10 +93,10 @@ export class InMemoryScheduledNotificationRepository implements ScheduledNotific
   async listByCreator(
     tenantId: string,
     createdBy: string,
-    filters?: ScheduledNotificationListFilters,
+    filters?: ScheduledNotificationListFilters & Partial<HiddenSources>,
   ): Promise<ScheduledNotification[]> {
     const all = [...this.entries.values()]
-      .filter((entry) => entry.tenantId === tenantId && entry.createdBy === createdBy && entry.deletedAt === undefined)
+      .filter((entry) => entry.tenantId === tenantId && entry.createdBy === createdBy && entry.deletedAt === undefined && isVisible(entry, filters))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
     const offset = filters?.offset ?? 0;
     const limit = filters?.limit ?? 20;
@@ -98,16 +104,16 @@ export class InMemoryScheduledNotificationRepository implements ScheduledNotific
   }
 
   // total ATIVO do criador (o service usa p/ paginação).
-  async countByCreator(tenantId: string, createdBy: string): Promise<number> {
+  async countByCreator(tenantId: string, createdBy: string, filters?: Partial<HiddenSources>): Promise<number> {
     return [...this.entries.values()].filter(
-      (entry) => entry.tenantId === tenantId && entry.createdBy === createdBy && entry.deletedAt === undefined,
+      (entry) => entry.tenantId === tenantId && entry.createdBy === createdBy && entry.deletedAt === undefined && isVisible(entry, filters),
     ).length;
   }
 
   // CENTRAL tenant-wide (PR-20): qualquer criador do tenant, INCLUINDO canceladas (sem filtro de deleted_at →
   // histórico). Filtros de situação + período sobre notify_at. Ordenação desc por created_at (mesma da lista do
   // criador). Paginação por limit/offset.
-  async listByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<ScheduledNotification[]> {
+  async listByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>): Promise<ScheduledNotification[]> {
     const all = [...this.entries.values()]
       .filter((entry) => entry.tenantId === tenantId && matchesCentralFilters(entry, filters))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
@@ -117,7 +123,7 @@ export class InMemoryScheduledNotificationRepository implements ScheduledNotific
   }
 
   // total tenant-wide sob os MESMOS filtros (sem paginação).
-  async countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<number> {
+  async countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>): Promise<number> {
     return [...this.entries.values()].filter(
       (entry) => entry.tenantId === tenantId && matchesCentralFilters(entry, filters),
     ).length;
@@ -125,9 +131,9 @@ export class InMemoryScheduledNotificationRepository implements ScheduledNotific
 
   // soft-cancel tenant-wide: SÓ pendente (deleted_at NULL ∧ status=pending) vira cancelled. Qualquer outra
   // situação → null (→ 404). Não checa criador (a central gere a org inteira).
-  async cancelCentral(tenantId: string, id: string): Promise<ScheduledNotification | null> {
+  async cancelCentral(tenantId: string, id: string, filters?: Partial<HiddenSources>): Promise<ScheduledNotification | null> {
     const entry = this.entries.get(id);
-    if (!entry || entry.tenantId !== tenantId || entry.deletedAt !== undefined || entry.status !== "pending") {
+    if (!entry || entry.tenantId !== tenantId || entry.deletedAt !== undefined || entry.status !== "pending" || !isVisible(entry, filters)) {
       return null;
     }
     const updated: ScheduledNotification = { ...entry, status: "cancelled", deletedAt: new Date(), updatedAt: new Date() };
@@ -193,11 +199,16 @@ export class InMemoryScheduledNotificationRepository implements ScheduledNotific
   }
 }
 
+function isVisible(entry: ScheduledNotification, filters: Partial<HiddenSources> | undefined): boolean {
+  return entry.sourceType === undefined || !(filters?.hiddenSourceTypes ?? []).includes(entry.sourceType);
+}
+
 // Aplica os filtros da CENTRAL (situação + período sobre notify_at) — INCLUI canceladas (sem gate de deleted_at).
 function matchesCentralFilters(
   entry: ScheduledNotification,
-  filters: ScheduledNotificationCentralFilters | undefined,
+  filters: (ScheduledNotificationCentralFilters & Partial<HiddenSources>) | undefined,
 ): boolean {
+  if (!isVisible(entry, filters)) return false;
   if (filters?.status !== undefined && entry.status !== filters.status) return false;
   if (filters?.notifyAtFrom !== undefined && entry.notifyAt.getTime() < filters.notifyAtFrom.getTime()) return false;
   if (filters?.notifyAtTo !== undefined && entry.notifyAt.getTime() > filters.notifyAtTo.getTime()) return false;

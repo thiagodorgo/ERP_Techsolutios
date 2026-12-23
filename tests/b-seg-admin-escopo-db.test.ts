@@ -321,11 +321,13 @@ if (!connectionString) {
     assert.equal((await ler(`/users/${operadorB}/access-scope`, headersB)).status, 200);
     assert.equal((await ler(`/yards/${patioB}`, headersB)).status, 200);
 
-    // O segundo administrador de B não ganhou alcance: continua sem ver pátio nem usuário fora do dele.
+    // O segundo administrador de B não ganhou linha de alcance, e mesmo assim gere as pessoas da organização dele: sem
+    // alcance gravado, o administrador vale empresa inteira (B-DEPLOY-ACESSOS-INICIAIS F6). O pátio ainda responde 404.
     const segundoB = await criarAdminPeloConsole(h, orgB);
     const headersSegundo = await prepararAdministrador(h, orgB, segundoB);
-    assert.equal((await ler(`/users/${operadorB}/access-scope`, headersSegundo)).status, 404);
+    assert.equal((await ler(`/users/${operadorB}/access-scope`, headersSegundo)).status, 200);
     assert.equal((await ler(`/yards/${patioB}`, headersSegundo)).status, 404);
+    assert.equal((await ler(`/users/${adminA}/access-scope`, headersSegundo)).status, 404, "pessoa de outra organização");
   });
 }
 

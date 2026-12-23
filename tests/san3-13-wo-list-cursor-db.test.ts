@@ -240,6 +240,8 @@ async function withPostgresWorkOrders(connection: string, callback: (harness: Ha
     const tecnicoA = await novoUsuario("tecnico-a");
     const tecnicoB = await novoUsuario("tecnico-b");
     const gestor = await novoUsuario("gestor");
+    // B-SEG-OS-PATIO — o gestor destes casos vê a empresa inteira.
+    await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: gestor, scope_type: "ORGANIZATION", created_by: gestor, updated_by: gestor } });
     const service = await workOrderModule.createDefaultWorkOrderService();
 
     const harness: Harness = {
@@ -303,6 +305,7 @@ async function withPostgresWorkOrders(connection: string, callback: (harness: Ha
       // Teardown ESCOPADO à organização criada por este teste (nunca DELETE em massa).
       await client.$executeRawUnsafe("DELETE FROM work_orders WHERE tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("DELETE FROM operator_profiles WHERE tenant_id = $1::uuid", tenantId);
+      await client.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }

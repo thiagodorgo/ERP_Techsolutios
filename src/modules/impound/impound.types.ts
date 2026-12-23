@@ -50,7 +50,17 @@ export type ImpoundVoidAction = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** O processo que fica, quando o anulado é repetido dele. */
+  readonly duplicateOfProcessId?: string;
 };
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — distância máxima entre as duas aberturas para o segundo ser repetido do primeiro.
+export const DUPLICATE_OPEN_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** O que impede anular um repetido. A tela escolhe a frase por aqui; `message` já diz qual é. */
+export type DuplicateVoidEffect =
+  | "stage" | "payment" | "fiscal_document" | "notification" | "exit" | "release" | "hold" | "restriction" | "auction" | "evidence" | "adjustment";
+
 export type VoidProcessInput = {
   readonly tenantId: string;
   readonly processId: string;
@@ -60,6 +70,10 @@ export type VoidProcessInput = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** Só na anulação de repetido: o processo que fica. */
+  readonly duplicateOfProcessId?: string;
+  /** Recusa quem não pode zerar cobrança. O repositório chama sob a trava, com a conta relida. */
+  readonly assertCanZeroCharges?: (hasChargeToZero: boolean) => void;
 };
 export type ImpoundVoidResult = { readonly process: ImpoundProcess; readonly voidAction: ImpoundVoidAction };
 
@@ -150,6 +164,8 @@ export const CUSTODY_EVENT_TYPES = [
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
   "SETTLEMENT",
+  // B-LEG-M03-08a — estorno do ato de quitação: as cobranças do recibo voltaram a ficar em aberto.
+  "SETTLEMENT_REVERSAL",
   "AUCTION_PREP",
   "AUCTION_LOTTED",
   "AUCTION_SOLD",
@@ -235,6 +251,9 @@ export type ImpoundProcess = {
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
   // notificações (esses leem enteredAt): vira enteredAt na recepção (IN_REMOVAL → RECEPTION).
   readonly declaredEnteredAt?: Date;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — presa: a cobrança usa billingEnteredAt (que pode ser vazia), e não enteredAt.
+  readonly billingEntryLockedAt?: Date;
+  readonly billingEnteredAt?: Date;
   readonly frozenAt?: Date;
   readonly voidedAt?: Date;
   readonly originAuthority: string;
@@ -552,6 +571,8 @@ export type UpdateImpoundProcessInput = {
   // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
   readonly financialInstitutionId?: string | null;
   readonly financialInstitutionName?: string | null;
+  // Prende a data da cobrança; `null` solta; ausente não mexe. Só a correção da entrada usa.
+  readonly billingEntryLock?: { readonly lockedAt: Date; readonly enteredAt: Date | null } | null;
   readonly updatedBy?: string;
   // Correção e evento ADJUSTMENT são persistidos na mesma operação/tx.
   readonly event: CustodyEventDraft;

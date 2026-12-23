@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 171
+  "n": 172
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -35,7 +35,19 @@
   "classe": "MIDDLEWARE",
   "n": 82
  },
+ "MIDDLEWARE /api/v1 · yardAreaGate": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/auth/users · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/auth/users · yardAreaGate": {
   "classe": "MIDDLEWARE",
   "n": 1
  },
@@ -200,6 +212,10 @@
   "n": 1
  },
  "ROTA DELETE /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA DELETE /api/v1/users/:userId/organization-view": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -679,6 +695,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/settlement-preview": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges/statement": {
   "classe": "LEITURA",
   "n": 1
@@ -752,6 +772,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/issuing-letterhead": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/legacy-photos": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -972,6 +1000,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/me": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/account": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/preferences": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1815,6 +1851,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/me/preferences": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/mobile/checklist-runs/:runId": {
   "classe": "VISTORIA·ESCOPO",
   "n": 1
@@ -2623,6 +2663,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/spot": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3235,9 +3279,13 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/users/:userId/organization-view": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 89
+  "n": 90
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

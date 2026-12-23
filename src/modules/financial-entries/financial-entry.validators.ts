@@ -50,6 +50,11 @@ export function parseOptionalDescription(value: unknown): string | undefined {
   return parseOptionalBounded(value, "description", 2000);
 }
 
+// Motivo de desfazer (estorno e exclusão): 1 a 500 caracteres; só espaços conta como ausente. Obrigatório só na conta desativada.
+export function parseOptionalUndoReason(value: unknown): string | undefined {
+  return parseOptionalBounded(value, "reason", 500);
+}
+
 // direction OBRIGATÓRIO ∈ {in,out}. Ausente ou fora da allowlist → 400 invalid_direction.
 export function parseDirection(value: unknown): string {
   const normalized = optionalString(value)?.toLowerCase();

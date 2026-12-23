@@ -27,6 +27,7 @@ const PERMISSIONS = [
   "charging:read",
   "charging:project",
   "charging:settle",
+  "charging:reverse_settlement",
   "impound:read",
   "impound:transition",
   "screen:impound_charges",
@@ -280,6 +281,16 @@ if (!connectionString) {
       path: (p, ref) => `/api/v1/impound-processes/${p}/settlement-receipt/${ref || randomUUID()}`,
       prepare: seedSettlement,
     },
+    {
+      id: "14",
+      label: "POST settlement-receipt reverse",
+      method: "POST",
+      okStatus: 201,
+      reason: "settlement_not_found",
+      path: (p, ref) => `/api/v1/impound-processes/${p}/settlement-receipt/${ref || randomUUID()}/reverse`,
+      body: () => ({ client_action_id: randomUUID(), reason: "Quitação lançada no veículo errado" }),
+      prepare: seedSettlement,
+    },
     { id: "08", label: "GET charge-comments", method: "GET", okStatus: 200, reason: "process_not_found", path: (p) => `/api/v1/impound-processes/${p}/charge-comments` },
     {
       id: "09",
@@ -315,6 +326,14 @@ if (!connectionString) {
       okStatus: 200,
       reason: "process_not_found",
       path: (p) => `/api/v1/impound-processes/${p}/settlement-receipts`,
+    },
+    {
+      id: "14",
+      label: "GET settlement-preview",
+      method: "GET",
+      okStatus: 200,
+      reason: "process_not_found",
+      path: (p) => `${charges(p)}/settlement-preview`,
     },
   ];
 
@@ -530,6 +549,7 @@ if (!connectionString) {
       "process_charges",
       "process_charge_comments",
       "impound_manual_settlements",
+      "impound_settlement_reversals",
       "impound_manual_settlement_lines",
       "charge_entry_receipts",
       "custody_events",

@@ -34,6 +34,9 @@ if (!baseUrl) {
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { ReleaseService } = await import("../src/modules/release/release.service.js");
   const { SAIDA_POR_STATUS } = await import("../src/modules/impound/impound-renajud.js");
+  // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem nasce desligada; os casos do Renajud a ligam para provar o código guardado.
+  const { env } = await import("../src/config/env.js");
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
   const admin = createPrismaClient(url);
   let role: EphemeralRole;
@@ -61,7 +64,7 @@ if (!baseUrl) {
       for (const table of [
         "release_requirement_checks", "impound_releases", "process_charges", "process_exits", "impound_void_actions", "impound_holds",
         "impound_outbox_events", "custody_events", "auction_attempts", "auction_edicts", "process_legal_restrictions", "yard_spots", "yard_areas",
-        "impound_processes", "user_access_scopes", "yards", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
+        "impound_processes", "user_permission_grants", "user_role_assignments", "user_access_scopes", "yards", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
       ]) await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }, { timeout: 60_000 });
@@ -306,6 +309,137 @@ if (!baseUrl) {
       assert.equal(await run(control), "passou", `${status}: o mesmo arranjo, sem Renajud, recicla`);
       const after = await state(control);
       assert.ok(after.charges.includes("DAILY") && after.frozenAt !== FROZEN.toISOString(), `${status}: e aí sim lança diária e troca o congelamento`);
+    }
+  });
+
+  // B-RECICLAGEM-DIRETA-DESLIGA (T-06) — com a chave no padrão (desligada), nada chega ao banco. O serviço roda sobre o papel
+  // sem atalho; a permissão é provada com sessão de verdade, perfil e negação gravados no banco.
+  test("reciclagem desligada nao toca no banco", async () => {
+    const [flags] = await role.client.$queryRaw<Array<{ super: boolean; bypass: boolean }>>`
+      SELECT rolsuper AS super, rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user`;
+    assert.deepEqual(flags, { super: false, bypass: false }, "papel sem atalho");
+
+    const [A, B] = [await organization(), await organization()];
+    await admin.tenant.updateMany({ where: { id: { in: [A.tenantId, B.tenantId] } }, data: { modules: ["dashboard", "patios", "impound", "finance"] } });
+    const [P1, P2, PB] = [await yard(A), await yard(A), await yard(B)];
+    await admin.userAccessScope.create({ data: { tenant_id: A.tenantId, user_id: A.userId, scope_type: "YARD", yard_id: P1.yardId, created_by: A.userId, updated_by: A.userId } });
+    for (const org of [A, B]) {
+      const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Diária" } });
+      const table = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
+      await admin.tariff.create({ data: {
+        tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "40.00", currency: "BRL",
+        origin: "test", status: "active", is_active: true,
+      } });
+      await admin.jurisdictionProfile.update({ where: { id: org.profileId }, data: { daily_service_catalog_id: catalog.id } });
+    }
+    // Congelado pelo sistema antigo e com diária vencida: reciclar descongelaria e lançaria.
+    const seeded = async (org: Organization, yardId: string, status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE"): Promise<string> => {
+      const id = await processIn(org, status, yardId);
+      const profile = await admin.jurisdictionProfile.findUniqueOrThrow({ where: { id: org.profileId } });
+      await admin.impoundProcess.update({ where: { id }, data: { frozen_at: FROZEN, regime_daily_service_catalog_id: profile.daily_service_catalog_id } });
+      if (status === "AUCTION_ELIGIBLE") for (const round of [1, 2]) {
+        await admin.auctionEdict.create({ data: {
+          tenant_id: org.tenantId, process_id: id, round_number: round, classification: "SCRAP", edict_reference: `EDITAL-${round}`,
+          published_at: new Date(), business_days: 15, status: "CLOSED",
+        } });
+        await admin.auctionAttempt.create({ data: { tenant_id: org.tenantId, process_id: id, round_number: round, outcome: "DESERTED" } });
+      }
+      return id;
+    };
+    const places = { "próprio pátio": [A, P1.yardId], "outro pátio": [A, P2.yardId], "outra organização": [B, PB.yardId] } as const;
+    const vehicles: Array<{ label: string; id: string; act: "scrap" | "unrecoverable" }> = [];
+    for (const [label, [org, yardId]] of Object.entries(places)) {
+      vehicles.push({ label, act: "unrecoverable", id: await seeded(org, yardId, "ACTIVE_CUSTODY") });
+      vehicles.push({ label, act: "scrap", id: await seeded(org, yardId, "AUCTION_ELIGIBLE") });
+    }
+    /** Linhas inteiras do processo, das cobranças, da cadeia, do leilão e das saídas, como estão gravadas. */
+    const rows = async (): Promise<unknown> => {
+      const found: Record<string, unknown> = {};
+      for (const [table, key] of [["impound_processes", "id"], ["process_charges", "process_id"], ["custody_events", "process_id"], ["auction_edicts", "process_id"], ["auction_attempts", "process_id"], ["process_exits", "process_id"]] as const) {
+        found[table] = await admin.$queryRawUnsafe(`SELECT to_jsonb(t) AS row FROM "${table}" t WHERE t.${key} = ANY($1::uuid[]) ORDER BY t.id`, vehicles.map(({ id }) => id));
+      }
+      return found;
+    };
+
+    const { AuctionService } = await import("../src/modules/auction/auction.service.js");
+    const { ChargeService } = await import("../src/modules/charging/charge.service.js");
+    const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+    const { createResolveTariff } = await import("../src/modules/tariffs/tariff-resolution.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    const charge = new ChargeService(new RlsPrismaChargeRepository(role.client), await createResolveTariff());
+    const service = new AuctionService(
+      new RlsPrismaAuctionRepository(role.client), impound(), async () => undefined, async () => [],
+      async () => ({ valid: true }) as never, (tenantId, processId) => releases().hasActiveRelease(tenantId, processId),
+      (tenantId, processId, now, actorId) => charge.accrueProcess(tenantId, processId, now, actorId),
+      (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
+      async () => true, async () => true, undefined, new RlsUserAccessScopeRepository(role.client),
+    );
+    const actor = { tenantId: A.tenantId, userId: A.userId };
+    const DISABLED = "409 direct_recycling_disabled";
+    const run = (act: "scrap" | "unrecoverable", id: string) => outcomeOf(act === "scrap"
+      ? service.reclassifyScrap(actor, id) : service.reclassifyUnrecoverable(actor, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
+
+    // A sessão de verdade: perfil do Operador e da Consulta e negação individual, lidos do banco.
+    const { createApp } = await import("../src/app.js");
+    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+    const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const { ensurePermission } = await import("./helpers/db-permissions.js");
+    // Banco só migrado: `impound:transition` do Operador vem do provisionamento do deploy (db:provision-rbac), aditivo.
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const operatorRole = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key: "legacy_yard_operator" } });
+    for (const key of ["impound:read", "impound:transition", "auction:manage"] as const) {
+      assert.ok((ROLE_PERMISSIONS.legacy_yard_operator as readonly string[]).includes(key), `o catálogo dá ${key} ao Operador`);
+      const { id: permission_id } = await ensurePermission(admin as never, key);
+      await admin.rolePermission.createMany({ data: [{ role_id: operatorRole.id, permission_id }], skipDuplicates: true });
+    }
+    const session = async (roleKey: string, denied?: string, yardId?: string): Promise<string> => {
+      const email = `reciclagem-${randomUUID()}@example.invalid`;
+      const user = await admin.user.create({ data: { tenant_id: A.tenantId, name: roleKey, email, status: "active" } });
+      const { id: role_id } = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey } });
+      await admin.userRoleAssignment.create({ data: { tenant_id: A.tenantId, user_id: user.id, role_id } });
+      await admin.userAccessScope.create({ data: { tenant_id: A.tenantId, user_id: user.id, ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }), created_by: user.id, updated_by: user.id } });
+      if (denied) await admin.userPermissionGrant.create({ data: {
+        tenant_id: A.tenantId, user_id: user.id, permission_id: (await ensurePermission(admin as never, denied)).id, effect: "deny",
+        starts_at: new Date(Date.now() - 3_600_000), reason: "Negação individual do teste", created_by: user.id, updated_by: user.id,
+      } });
+      return signAccessToken({ user_id: user.id, tenant_id: A.tenantId, email, roles: [roleKey] });
+    };
+    const tokens = { operador: await session("legacy_yard_operator"), "operador sem mudar situação": await session("legacy_yard_operator", "impound:transition"), consulta: await session("legacy_consultation"), "operador de um pátio": await session("legacy_yard_operator", undefined, P1.yardId) };
+
+    const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
+    const chave = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+    env.AUCTION_INTERNAL_CONDUCT_ENABLED = (await import("../src/config/env.js")).envSchema.parse({}).AUCTION_INTERNAL_CONDUCT_ENABLED; // o padrão do servidor
+    try {
+      if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+      const before = await rows();
+      const answers: Record<string, string> = {};
+      for (const { label, act, id } of vehicles) answers[`${label} · ${act}`] = await run(act, id);
+      assert.deepEqual(answers, Object.fromEntries(vehicles.map(({ label, act }) => [`${label} · ${act}`, DISABLED])), "a mesma recusa em qualquer lugar");
+      assert.deepEqual(await rows(), before, "processo, cobranças, cadeia e leilão idênticos");
+
+      const own = vehicles[0]!.id;
+      const http: Record<string, string[]> = {};
+      for (const [who, token] of Object.entries(tokens)) {
+        http[who] = [];
+        for (const [action, body] of [["reclassify-unrecoverable", { classification: "UNRECOVERABLE", reason: "Laudo" }], ["reclassify-scrap", {}]] as const) {
+          const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${own}/auction/${action}`, {
+            method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/patios/processos" }, body: JSON.stringify(body),
+          });
+          http[who].push(`${response.status} ${((await response.json()) as { error?: { reason?: string } }).error?.reason}`);
+        }
+      }
+      const FORBIDDEN = "403 permission_required";
+      const AREA = "403 area_needs_whole_company"; // a trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) recusa antes, sem ler o processo
+      assert.deepEqual(http, { operador: [DISABLED, DISABLED], "operador sem mudar situação": [FORBIDDEN, FORBIDDEN], consulta: [FORBIDDEN, FORBIDDEN], "operador de um pátio": [AREA, AREA] });
+      assert.deepEqual(await rows(), before, "nem pela rota");
+
+      // A leitura não muda: 404 igual para outra organização, outro pátio e inexistente.
+      assert.equal((await service.get(actor, own)).status, "ACTIVE_CUSTODY");
+      for (const id of [vehicles[2]!.id, vehicles[4]!.id, randomUUID()]) assert.equal(await outcomeOf(service.get(actor, id)), "404 process_not_found");
+    } finally {
+      env.AUCTION_INTERNAL_CONDUCT_ENABLED = chave;
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });
 

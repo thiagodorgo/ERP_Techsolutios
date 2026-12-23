@@ -1,5 +1,5 @@
 import { Check, Lock, Undo2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { StatusPill } from "../../../../components/patterns";
 import { formatBRL, formatDueDate } from "../../titles/financial-titles.adapter";
@@ -41,6 +41,7 @@ export function EntryDetail({
   canDelete,
   busy,
   message,
+  undoReasonFor,
   onReconcile,
   onUnreconcile,
   onReverse,
@@ -54,12 +55,15 @@ export function EntryDetail({
   readonly canDelete: boolean;
   readonly busy: boolean;
   readonly message: string | null;
+  /** O servidor pediu o motivo para desfazer (conta desativada): qual das duas ações espera por ele. */
+  readonly undoReasonFor?: "reverse" | "delete";
   readonly onReconcile: () => void;
   readonly onUnreconcile: () => void;
-  readonly onReverse: () => void;
-  readonly onDelete: () => void;
+  readonly onReverse: (reason?: string) => void;
+  readonly onDelete: (reason?: string) => void;
 }) {
   const incoming = entry.direction === "in";
+  const [undoReason, setUndoReason] = useState("");
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
@@ -92,6 +96,29 @@ export function EntryDetail({
         </div>
       ) : null}
 
+      {undoReasonFor ? (
+        <div style={{ display: "grid", gap: 8, justifyItems: "start" }}>
+          <label className="pat-ab-detail-field" style={{ width: "100%" }}>
+            <span className="pat-ab-detail-label">Motivo (obrigatório)</span>
+            <textarea
+              className="ui-input"
+              value={undoReason}
+              maxLength={500}
+              rows={2}
+              onChange={(event) => setUndoReason(event.currentTarget.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="pat-btn pat-btn--primary"
+            disabled={busy || undoReason.trim() === ""}
+            onClick={() => (undoReasonFor === "reverse" ? onReverse(undoReason.trim()) : onDelete(undoReason.trim()))}
+          >
+            {undoReasonFor === "reverse" ? "Confirmar estorno" : "Confirmar exclusão"}
+          </button>
+        </div>
+      ) : null}
+
       <div className="pat-ab-detail-actions">
         {!entry.reconciled && canReconcile ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={onReconcile} disabled={busy}>
@@ -117,13 +144,13 @@ export function EntryDetail({
         ) : (
           <>
             {!entry.reconciled && canReverse ? (
-              <button type="button" className="pat-btn" onClick={onReverse} disabled={busy}>
+              <button type="button" className="pat-btn" onClick={() => onReverse()} disabled={busy}>
                 <Undo2 size={14} aria-hidden="true" />
                 Estornar
               </button>
             ) : null}
             {!entry.reconciled && canDelete ? (
-              <button type="button" className="pat-btn" onClick={onDelete} disabled={busy}>
+              <button type="button" className="pat-btn" onClick={() => onDelete()} disabled={busy}>
                 Excluir
               </button>
             ) : null}

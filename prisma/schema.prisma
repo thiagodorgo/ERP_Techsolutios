@@ -106,6 +106,7 @@ model Tenant {
   charge_entry_receipts         ChargeEntryReceipt[]
   impound_manual_settlements    ImpoundManualSettlement[] // B-LEG-M03-04a — atos de quitação manual no balcão
   impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
+  impound_settlement_reversals  ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   payment_connections           PaymentConnection[] // B-LEG-M03-05a — conexão de pagamento da organização/grupo
@@ -1878,6 +1879,10 @@ model FuelLog {
   // item do MESMO tenant + RESTRICT protege item que ainda é fonte de baixa. A baixa em si é EFEITO DE DOMÍNIO
   // service→service (stock_movements type='saida', custódia BASE) — sem coluna de saldo aqui.
   stock_item_id String?        @db.Uuid
+  // B-FROTA-INTERLIGADA F0a: chave do pedido e impressão digital dele. Única por organização pelo índice parcial
+  // fuel_logs_client_action_key, e o par anda junto (fuel_logs_client_action_pair_check): os dois só na migração.
+  client_action_id          String? @db.Uuid
+  client_action_fingerprint String? @db.Char(64)
   notes         String?
   is_active     Boolean        @default(true)
   created_by    String?        @db.Uuid
@@ -2153,6 +2158,7 @@ model Attachment {
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]
+  authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -2951,6 +2957,7 @@ model FinancialTitle {
   financial_entries FinancialEntry[]
   cheques           Cheque[]
   manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  settlement_reversals ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
   changes           FinancialTitleChange[]
   abatements        FinancialTitleAbatement[]
@@ -3120,6 +3127,8 @@ model FinancialEntry {
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory? @relation("FinancialEntryHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  settlement_reversals_of ImpoundSettlementReversal[] @relation("settlement_reversal_original") // B-LEG-M03-08a — estorno da quitação (o recebimento desfeito)
+  settlement_reversals_by ImpoundSettlementReversal[] @relation("settlement_reversal_counter") // B-LEG-M03-08a — estorno da quitação (o contra-lançamento)
   title_abatements     FinancialTitleAbatement[]
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
@@ -5306,6 +5315,10 @@ model ImpoundProcess {
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). Não alimenta o motor de diárias nem o de
   // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
   declared_entered_at                DateTime?                     @db.Timestamptz(6)
+  // B-CORRECAO-DEPOIS-DA-SAIDA — entrada que vale para a cobrança, presa na 1ª correção depois do encerramento.
+  // Vazias em todo processo comum. Regra de leitura em src/modules/impound/impound-billing-entry.ts.
+  billing_entry_locked_at            DateTime?                     @db.Timestamptz(6)
+  billing_entered_at                 DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
   voided_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
@@ -5366,6 +5379,7 @@ model ImpoundProcess {
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   manual_settlements     ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual (vínculo processo–título–lançamento–recibo)
+  settlement_reversals   ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
@@ -5375,6 +5389,7 @@ model ImpoundProcess {
   auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
   auction_pickups        AuctionPickup[]
   void_actions           ImpoundVoidAction[]
+  void_actions_as_original ImpoundVoidAction[] @relation("ImpoundVoidDuplicateOf")
   reentries_as_origin    ImpoundReentry[] @relation("ImpoundReentryOrigin")
   reentry_as_new_process ImpoundReentry?  @relation("ImpoundReentryNewProcess")
   party_roles            ProcessPartyRole[]
@@ -5431,8 +5446,10 @@ model ImpoundVoidAction {
   reason           String
   occurred_at      DateTime       @db.Timestamptz(6)
   created_at       DateTime       @default(now()) @db.Timestamptz(6)
+  duplicate_of_process_id String? @db.Uuid // B-GRV-PROCESSO-ENTRADA-REENVIO F2: o processo que fica, quando o anulado é repetido
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  duplicate_of     ImpoundProcess? @relation("ImpoundVoidDuplicateOf", fields: [tenant_id, duplicate_of_process_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_void_actions_duplicate_of_fkey")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
@@ -6084,7 +6101,7 @@ model ProcessCharge {
   tenant                  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                 ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   comments                ProcessChargeComment[]
-  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — uma baixa por linha (UNIQUE tenant_id+charge_id)
+  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — um ato VIGENTE por linha (gatilho raw-only, B-LEG-M03-08a)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -6167,6 +6184,7 @@ model ImpoundManualSettlement {
   entry               FinancialEntry   @relation(fields: [tenant_id, entry_id], references: [tenant_id, id], onDelete: Restrict)
   account             FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   lines               ImpoundManualSettlementLine[]
+  reversal            ImpoundSettlementReversal? // B-LEG-M03-08a — estorno da quitação (no máximo um)
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
@@ -6176,7 +6194,8 @@ model ImpoundManualSettlement {
 }
 
 // B-LEG-M03-04a — linhas do ledger REALMENTE quitadas por cada ato (alocação explícita; nunca "baixa
-// integral" inventada para pagamento parcial). UNIQUE (tenant_id, charge_id) = UMA baixa por linha.
+// integral" inventada para pagamento parcial). B-LEG-M03-08a — a mesma linha pode voltar a ser quitada depois do
+// estorno: "um ato VIGENTE por linha" é o gatilho impound_settlement_line_single_active (raw-only, ver a migração).
 model ImpoundManualSettlementLine {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String   @db.Uuid
@@ -6189,9 +6208,42 @@ model ImpoundManualSettlementLine {
   charge        ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, charge_id], map: "impound_manual_settlement_lines_charge_key")
+  @@unique([tenant_id, settlement_id, charge_id], map: "impound_manual_settlement_lines_settlement_charge_key")
   @@index([tenant_id, settlement_id])
+  @@index([tenant_id, charge_id])
   @@map("impound_manual_settlement_lines")
+}
+
+// B-LEG-M03-08a — ESTORNO do ato de quitação (fluxo 023): só-inserção (gatilho no SQL), RLS forçada, no máximo UM por
+// recibo. O recibo e as linhas originais nunca mudam; aqui ficam o motivo, o autor, a hora e o contra-lançamento.
+model ImpoundSettlementReversal {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  settlement_id         String   @db.Uuid
+  title_id              String   @db.Uuid // o título cancelado no mesmo ato
+  original_entry_id     String   @db.Uuid // o recebimento desfeito
+  counter_entry_id      String   @db.Uuid // o contra-lançamento
+  actor_user_id         String   @db.Uuid
+  client_action_id      String // 1..120 (CHECK no SQL)
+  request_fingerprint   String // sha-256 (hex) do pedido canônico (CHECK no SQL)
+  reason                String // 3..500 (CHECK no SQL)
+  reopened_charge_count Int // > 0 (CHECK no SQL)
+  occurred_at           DateTime @db.Timestamptz(6)
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+  tenant                Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process               ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  settlement            ImpoundManualSettlement @relation(fields: [tenant_id, settlement_id], references: [tenant_id, id], onDelete: Restrict)
+  title                 FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  original_entry        FinancialEntry @relation("settlement_reversal_original", fields: [tenant_id, original_entry_id], references: [tenant_id, id], onDelete: Restrict)
+  counter_entry         FinancialEntry @relation("settlement_reversal_counter", fields: [tenant_id, counter_entry_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, settlement_id], map: "impound_settlement_reversals_settlement_key")
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_settlement_reversals_actor_action_key")
+  @@unique([tenant_id, counter_entry_id], map: "impound_settlement_reversals_counter_entry_key")
+  @@index([tenant_id, process_id])
+  @@map("impound_settlement_reversals")
 }
 
 // Ω5P PR-07 — bookkeeping do SWEEP de diárias (durabilidade/observabilidade, NÃO a fonte de idempotência — essa
@@ -6536,6 +6588,8 @@ model ImpoundRelease {
   authority_reference    String?                          // nº do ato/decisão (white-label; mascarado no payload da cadeia)
   authority_note         String?
   authority_credential_id String?  @db.Uuid                // Ω5P PR-19 — proveniência: credencial do authority-portal que APROVOU (D-Ω5P-AUTH-09); NULL = via stand-in release:approve
+  authority_document_id  String?   @db.Uuid               // B-SUPERVISOR-AUTORIZA-SAIDA — anexo que sustenta a autorização dada por dentro; NULL = portal da autoridade ou anterior à regra
+  authority_same_person_reason String? @db.VarChar(500)    // motivo de quem conferiu o sistema antigo e também autorizou (só na tabela de domínio, nunca no audit)
   recipient_name         String?                          // quem retira (§2.8: só na tabela de domínio, nunca no evento/audit)
   recipient_document     String?                          // idem — PII, jamais na cadeia hash nem no audit
   recipient_relationship String?                          // OWNER|ATTORNEY|DRIVER|THIRD_PARTY (app-validado)
@@ -6566,6 +6620,7 @@ model ImpoundRelease {
   process                ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   requirement_checks     ReleaseRequirementCheck[]
   authority_credential   AuthorityCredential? @relation("ReleaseAuthorityApprover", fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_document     Attachment? @relation("ReleaseAuthorityDocument", fields: [tenant_id, authority_document_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
   authority_reversals    ReleaseAuthorityReversal[]
   presentation           ImpoundPresentation?
@@ -6576,6 +6631,7 @@ model ImpoundRelease {
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
+  @@index([tenant_id, authority_document_id])
   @@index([tenant_id, recipient_party_id])
   @@index([tenant_id, carrier_vehicle_id])
   @@map("impound_releases")

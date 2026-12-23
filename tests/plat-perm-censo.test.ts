@@ -13,7 +13,7 @@ import { buildRbacContract, contractPaths } from "../scripts/census-contracts.mj
 //   (ii)  toda rota sob /api/v1/platform: 403 `platform_actor_required` sem ator; 403 `platform_permission_required` com
 //         papel de organização. Rota de plataforma nascida sem portão fica vermelha.
 //   (iii) toda permissão do instantâneo ∈ PERMISSION_CATALOG.
-//   (iv)  os 11 papéis canônicos e os 18 perfis fixos/complementos têm 0 chave `platform:` no catálogo.
+//   (iv)  todos os papéis de organização do contrato têm 0 chave `platform:` no catálogo.
 //   (v)   camadas `use` COM caminho sob o prefixo: a allowlist literal é `/api/v1/platform` com 1 camada (o
 //         `attachAuthenticatedActor` de src/app.ts, sem portão); toda outra só passa com portão na 1ª camada.
 //   (v′)  camadas `use` SEM caminho (middleware/handler, não roteador) sob o prefixo: allowlist literal e VAZIA.

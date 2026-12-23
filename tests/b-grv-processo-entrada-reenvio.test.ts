@@ -12,6 +12,7 @@ import express from "express";
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { getMemoryBranchRepositoryForTests, resetBranchRuntimeForTests } from "../src/modules/branches/branch.service.js";
 import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { OPEN_REQUEST_FIELDS } from "../src/modules/impound/impound.open-request.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
@@ -115,6 +116,31 @@ test("T-01 reenvio da entrada devolve o processo aberto, em sequência e ao mesm
   const replies = await Promise.all(Array.from({ length: 5 }, () => open(other, racing)));
   assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 200, 200, 200, 201]);
   assert.deepEqual(await recorded(other), ONCE);
+});
+
+test("T-01f cinco envios que chegam juntos à gravação abrem um processo: a chave é conferida e gravada no mesmo passo", async () => {
+  // Pela rota, quem chega junto depende da máquina. Aqui a gravação só começa quando os cinco já consultaram a chave e não a acharam.
+  const ctx = await scenario();
+  const body = entry(ctx);
+  const actor: ImpoundActorContext = { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:create", "charging:read", "charging:create"] };
+  const repository = getMemoryImpoundRepositoryForTests();
+  let release!: () => void;
+  const allArrived = new Promise<void>((resolve) => { release = resolve; });
+  let arrived = 0;
+  const together = Object.assign(Object.create(repository) as typeof repository, {
+    createProcess: async (input: Parameters<typeof repository.createProcess>[0]) => {
+      arrived += 1;
+      if (arrived === 5) release();
+      await allArrived;
+      return repository.createProcess(input);
+    },
+  });
+  const racing = new ImpoundService(together, undefined, { listByUserForTenant: async () => scopes });
+  const opened = await Promise.all(Array.from({ length: 5 }, () => racing.openOrReplay(actor, body)));
+  assert.equal(arrived, 5, "os cinco chegaram à gravação");
+  assert.deepEqual(await recorded(ctx), ONCE);
+  assert.deepEqual(opened.map((reply) => reply.replayed).sort(), [false, true, true, true, true]);
+  assert.equal(new Set(opened.map((reply) => reply.process.id)).size, 1);
 });
 
 test("T-01d o mesmo pedido escrito de outro jeito (espaço, maiúscula, camelCase, vazio contra ausente) é o mesmo envio", async () => {
@@ -233,4 +259,97 @@ test("T-09 o portal ignora anulado e prefere quem chegou ao pátio", async () =>
   assert.equal(await seen(), newer, "reentrada legítima: a passagem nova");
   put(newer, { status: "CANCELLED", voidedAt: new Date() });
   assert.equal(await seen(), older, "anulado não aparece");
+});
+
+// ── F2 — desfazer o processo aberto em dobro. O serviço em memória, com as permissões do catálogo; a trava e a vaga estão no banco.
+
+const VOID = "legacy_complement_void_impound";
+const voider = (ctx: Ctx, ...roles: readonly string[]): ImpoundActorContext => ({
+  tenantId: ctx.tenantId, userId: ctx.userId, roles: roles as never, permissions: [...resolvePermissionsForRoles(roles as never)],
+});
+async function twice(ctx: Ctx, overrides: Json = {}, gapMs = 60_000): Promise<{ original: string; repeated: string }> {
+  const repository = getMemoryImpoundRepositoryForTests();
+  const ids: string[] = [];
+  for (const createdAt of [new Date(Date.now() - gapMs), new Date()]) {
+    const reply = await open(ctx, entry(ctx, { entered_at: undefined, ...overrides }));
+    assert.equal(reply.status, 201, reply.text);
+    const found = (await repository.findProcessById(ctx.tenantId, reply.body.data.id))!;
+    repository.seedProcessForTests({ ...found, status: "RECEPTION", createdAt });
+    ids.push(found.id);
+  }
+  return { original: ids[0]!, repeated: ids[1]! };
+}
+const undo = (actor: ImpoundActorContext, id: string, original: string | undefined, clientActionId: string = randomUUID()) =>
+  service().voidProcess(actor, id, { reason: "Aberto em dobro", client_action_id: clientActionId, ...(original ? { duplicate_of_process_id: original } : {}) });
+const refusal = (promise: Promise<unknown>) => promise.then(() => "passou", (error: { statusCode?: number; reason?: string; code?: string }) => `${error.statusCode} ${error.reason} ${error.code}`);
+const due = async (ctx: Ctx, processId: string) =>
+  (await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.tenantId, processId })).reduce((sum, line) => sum + Number(line.totalAmount), 0);
+
+test("T-06 em memória: o repetido com cobrança é zerado por ajuste novo, e o que fica não muda", async () => {
+  const ctx = await scenario();
+  const { original, repeated } = await twice(ctx);
+  const actor = voider(ctx, "legacy_unit_manager");
+  const key = randomUUID();
+  const done = await undo(actor, repeated, original, key);
+  assert.deepEqual([done.process.status, done.voidAction.duplicateOfProcessId, await due(ctx, repeated), await due(ctx, original)], ["CANCELLED", original, 0, 180]);
+  assert.equal((await undo(actor, repeated, original, key)).voidAction.id, done.voidAction.id, "repetir o ato devolve o mesmo");
+  const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: ctx.tenantId, processId: repeated });
+  assert.deepEqual(lines.map((line) => `${line.kind} ${line.totalAmount}`), ["REMOVAL 180.00", "ADJUSTMENT -180.00"]);
+  const plain = await twice(ctx, { vehicle_plate: "ABC1D24" });
+  getMemoryImpoundRepositoryForTests().seedVoidFinancialFactsForTests(ctx.tenantId, plain.repeated, { hasIssuedCharge: true });
+  assert.match(await refusal(undo(actor, plain.repeated, undefined)), /^409 void_effect_exists/, "sem o campo, cobrança recusa como hoje");
+});
+
+test("T-15 em memória: o repetido já chegou e o que fica ainda não: recusa, sem zerar nada", async () => {
+  const ctx = await scenario();
+  const repository = getMemoryImpoundRepositoryForTests();
+  const actor = voider(ctx, "legacy_unit_manager");
+  const { original, repeated } = await twice(ctx);
+  const arrive = async (id: string) => repository.seedProcessForTests({ ...(await repository.findProcessById(ctx.tenantId, id))!, enteredAt: new Date(Date.now() - 1000) });
+  await arrive(repeated);
+  assert.equal(await refusal(undo(actor, repeated, original)), "409 survivor_not_arrived IMPOUND_CONFLICT");
+  assert.deepEqual([(await repository.findProcessById(ctx.tenantId, repeated))!.status, await due(ctx, repeated)], ["RECEPTION", 180]);
+  await arrive(original);
+  assert.equal(await refusal(undo(actor, repeated, original)), "passou", "com a chegada registrada no que fica, anula");
+});
+
+test("T-13 em memória: zerar dívida exige as duas chaves; sem cobrança, basta a de anular", async () => {
+  const ctx = await scenario();
+  for (const [roles, withCharge] of [
+    [["legacy_yard_operator", VOID], "403 void_charge_permission_required IMPOUND_FORBIDDEN"],
+    [["legacy_release_operator", VOID], "403 void_charge_permission_required IMPOUND_FORBIDDEN"],
+    [["legacy_yard_supervisor", VOID], "passou"],
+    [["legacy_unit_manager"], "passou"],
+    [["legacy_yard_supervisor"], "403 void_forbidden IMPOUND_FORBIDDEN"],
+  ] as const) {
+    const charged = await twice(ctx);
+    assert.equal(await refusal(undo(voider(ctx, ...roles), charged.repeated, charged.original)), withCharge, roles.join("+"));
+    assert.equal(await due(ctx, charged.repeated), withCharge === "passou" ? 0 : 180);
+    const free = await twice(ctx, { profile_id: randomUUID(), charge_items: [] });
+    assert.equal(await refusal(undo(voider(ctx, ...roles), free.repeated, free.original)), roles.includes(VOID as never) || roles[0] === "legacy_unit_manager" ? "passou" : withCharge, `${roles.join("+")} sem cobrança`);
+  }
+});
+
+test("T-14 em memória: o que fica é aberto, mais antigo, do mesmo pátio, em até 24 h e com a identificação da abertura", async () => {
+  const ctx = await scenario();
+  const actor = voider(ctx, "legacy_unit_manager");
+  const repository = getMemoryImpoundRepositoryForTests();
+  const NOT_SAME = "409 duplicate_not_same_fact IMPOUND_CONFLICT";
+  const with_ = async (change: Json) => {
+    const target = await twice(ctx);
+    repository.seedProcessForTests({ ...(await repository.findProcessById(ctx.tenantId, target.original))!, ...change });
+    return refusal(undo(actor, target.repeated, target.original));
+  };
+  for (const change of [{ status: "RELEASED" }, { status: "CANCELLED", voidedAt: new Date() }, { yardId: ctx.otherYardId }, { vehicleChassis: "9BWZZZ377VT004252" }, { vehicleRenavam: "00123456780" }, { vehiclePlate: "ABC1D99" }]) {
+    assert.equal(await with_(change), NOT_SAME, JSON.stringify(change));
+  }
+  const newer = await twice(ctx);
+  assert.equal(await refusal(undo(actor, newer.original, newer.repeated)), NOT_SAME, "o mais novo não pode ser o que fica");
+  const DAY = 24 * 60 * 60 * 1000;
+  const late = await twice(ctx, {}, DAY + 1000);
+  assert.equal(await refusal(undo(actor, late.repeated, late.original)), NOT_SAME, "24 h e 1 s");
+  const corrected = await twice(ctx);
+  await service().update({ ...actor, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]) }, corrected.original, { vehicle_chassis: "9BWZZZ377VT004259" });
+  await service().update({ ...actor, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]) }, corrected.original, { vehicle_chassis: "9BWZZZ377VT004251" });
+  assert.equal(await refusal(undo(actor, corrected.repeated, corrected.original)), NOT_SAME, "identificação corrigida, mesmo voltando ao valor de antes");
 });

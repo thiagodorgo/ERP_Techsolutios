@@ -25,7 +25,7 @@ import {
   setAppraisal,
   withdrawSettled,
 } from "../auction.service";
-import type { AppraisalInput, AuctionApiContext, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
+import type { AppraisalInput, AuctionApiContext, AuctionView, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
 import { useAuction } from "../useAuction";
 import { AppraisalForm } from "./AppraisalForm";
 import { AuctionStatePanel } from "./AuctionStatePanel";
@@ -44,6 +44,21 @@ import { ScrapGateChecklist } from "./ScrapGateChecklist";
 const introStyle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
 const actionRow: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+// B-RECICLAGEM-DIRETA-DESLIGA — veículo parado: duas rodadas ou mais sem lance e nenhum edital de rodada nova. Com a
+// reciclagem desativada, a frase diz o caminho que ESTA pessoa pode seguir e a quem pedir o resto.
+function StalledAfterDesertedRounds({ auction, canManage, canReclaim }: { readonly auction: AuctionView; readonly canManage: boolean; readonly canReclaim: boolean }) {
+  const deserted = auction.attempts.filter((attempt) => attempt.outcome === "DESERTED").length;
+  if (deserted < 2 || auction.edicts.some((edict) => isNewAuctionRound(auction, edict.roundNumber))) return null;
+  return (
+    <Alert title={deserted === 2 ? "Duas rodadas sem lance" : `${deserted} rodadas sem lance`} tone="info">
+      {canManage
+        ? "A reciclagem está desativada. Registre o edital de uma nova rodada: ela só segue com o veículo classificado como Conservado. Se ele for sucata, continua no pátio. "
+        : "A reciclagem está desativada. O veículo continua no pátio. "}
+      {canReclaim ? "Se tudo foi pago, retire o veículo do leilão." : "Se tudo foi pago, peça ao Supervisor para retirar o veículo do leilão."}
+    </Alert>
+  );
+}
 
 export function AuctionPanel({
   process,
@@ -206,6 +221,7 @@ export function AuctionPanel({
       {stage === "custody" ? (
         <EligibilityPanel
           canTransition={canManage}
+          canRecycle={auction.directRecyclingEnabled === true}
           busy={busy}
           error={actionError}
           onMarkEligible={handleMarkEligible}
@@ -272,7 +288,11 @@ export function AuctionPanel({
             </Card>
           ) : null}
 
-          <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
+          {auction.directRecyclingEnabled ? ( // SCRAP_CARD_ONLY_WHEN_ON
+            <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
+          ) : (
+            <StalledAfterDesertedRounds auction={auction} canManage={canManage} canReclaim={canReclaim} />
+          )}
         </>
       ) : null}
 

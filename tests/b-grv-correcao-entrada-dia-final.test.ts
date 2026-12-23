@@ -14,6 +14,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-GRV-DESCONTO-PARCIAL, fatia F1 — corrigida a entrada com a liberação aberta, nenhum dia devido fica sem diária.
 // Tudo pelo produto: iniciar a liberação, corrigir a entrada (motivo e autorização), prévia, quitar e consumar. Remoção
@@ -85,7 +86,7 @@ async function open(entry: string, options: Options = {}) {
     // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
     await release.setRecipient(who as never, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
-    await release.approve(who as never, processId, { authority_reference: "AUT" });
+    await release.approve(who as never, processId, { authority_reference: "AUT", ...(await attachReleaseDocument(who, processId)) });
   } else {
     await charge.accrueProcess(tenantId, processId, FROZEN);
   }
@@ -210,10 +211,12 @@ test("entrada: sem como lancar a diaria, a correcao e recusada inteira", async (
   });
 });
 
-// Quem já saiu também guarda o congelamento. Nele a correção da entrada fica como era antes deste bloco: o conserto acima é só
-// da liberação ABERTA. As saídas estão por extenso; as demais situações entram pela lista do sistema, para situação nova não
-// nascer lançando.
-const EXITS = ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "DIRECT_RECYCLING", "AUCTIONED", "AUCTION_CLOSED", "CLOSED"] as const;
+// Quem já saiu também guarda o congelamento: o conserto acima é só da liberação ABERTA. As situações estão por extenso; as
+// demais entram pela lista do sistema, para situação nova não nascer lançando. Passagem ENCERRADA só corrige o registro
+// (tests/b-correcao-depois-da-saida.test.ts); as congeladas e ainda abertas seguem estornando os dias que sobram.
+const CLOSED_EXITS = ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "AUCTION_CLOSED", "CLOSED", "CANCELLED"] as const;
+const STILL_OPEN = ["DIRECT_RECYCLING", "AUCTIONED"] as const;
+const EXITS = [...CLOSED_EXITS, ...STILL_OPEN] as const;
 
 test("saida: so a liberacao aberta ganha o lancamento novo", async (t) => {
   assert.deepEqual(EXITS.filter((status) => !(IMPOUND_STATUSES as readonly string[]).includes(status)), []);
@@ -229,11 +232,13 @@ test("saida: so a liberacao aberta ganha o lancamento novo", async (t) => {
       assert.equal(await w.due(), before.due);
       assert.equal((await w.current()).custodySeqHead, before.seq + 1, "na trilha entra só o evento da correção");
     });
-    await t.test(`${status}: teto cheio, 01/04 → 03/04, estorna os dois dias e não lança o fim do teto`, async () => {
+    await t.test(`${status}: teto cheio, 01/04 → 03/04, ${(CLOSED_EXITS as readonly string[]).includes(status) ? "não mexe no livro" : "estorna os dois dias e não lança o fim do teto"}`, async () => {
       const w = await open("2026-04-01T09:00", { cap: "THIRTY_DAYS_LEGACY" });
       await w.setStatus(status);
+      const lines = (await w.lines()).length;
       await w.correct("2026-04-03T09:00");
       assert.equal((await w.dates()).length, 30);
+      assert.equal((await w.lines()).length - lines, (CLOSED_EXITS as readonly string[]).includes(status) ? 0 : 2, "estornos");
     });
     await t.test(`${status}: sem tarifa, a correção passa como antes`, async () => {
       const w = await open("2026-06-14T15:00");
@@ -262,12 +267,12 @@ test("saida: so a liberacao aberta ganha o lancamento novo", async (t) => {
     assert.deepEqual([await w.due(), (await w.dates()).length], [0, 30]);
   });
 
-  // P-CORRECAO-DEPOIS-DA-SAIDA — retrato do que JÁ acontecia antes deste bloco, à espera do dono; não é regra escolhida aqui.
-  await t.test("P-CORRECAO-DEPOIS-DA-SAIDA: dia anterior em veículo liberado ainda lança os dias do começo, e só eles", async () => {
+  // B-CORRECAO-DEPOIS-DA-SAIDA — decisão do dono: depois da saída, a correção só corrige o registro.
+  await t.test("dia anterior em veículo liberado não lança dia nenhum", async () => {
     const w = await open("2026-06-14T15:00");
     await w.pay("550.00");
     await w.consume();
     await w.correct("2026-06-12T00:00");
-    assert.deepEqual([await w.due(), await w.dates()], [10_000, june(12, 20)], "12 e 13/06 em aberto; 21/06 não");
+    assert.deepEqual([await w.due(), await w.dates()], [0, june(14, 20)]);
   });
 });

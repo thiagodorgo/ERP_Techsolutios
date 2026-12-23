@@ -33,6 +33,22 @@ export function clearStoredAuthSession(): void {
   window.dispatchEvent(new Event(tenantContextClearedEvent));
 }
 
+/** Apaga só a organização da tela, nesta aba e (pelo evento do navegador) nas outras. */
+export function clearStoredTenantContext(): void {
+  window.localStorage.removeItem(tenantContextStorageKey);
+  window.dispatchEvent(new Event(tenantContextClearedEvent));
+}
+
+/**
+ * Toda ENTRADA (senha, segundo fator, cadastro do segundo fator): a organização da tela cai ANTES de a sessão nova existir.
+ * A ordem importa: a outra aba recebe primeiro "sem organização" e só depois a sessão nova, e nunca vê as duas misturadas.
+ * A renovação da sessão continua em `setStoredAuthSession`; a troca de organização também (quem troca grava a nova a seguir).
+ */
+export function storeEntrySession(session: AuthSession): void {
+  clearStoredTenantContext(); // ENTRADA-NOVA
+  setStoredAuthSession(session);
+}
+
 export function getStoredToken(): string | null {
   return getStoredAuthSession()?.accessToken ?? null;
 }

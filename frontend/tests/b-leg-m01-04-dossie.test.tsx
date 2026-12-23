@@ -338,6 +338,27 @@ test("T-14 Ficha: restrições com fonte/data, caseNumber só autorizado, estado
   resetNet();
 });
 
+test("G-3: valor declarado ausente por permissão não vira \"Não informado\" nem zero na ficha", async () => {
+  resetNet();
+  net.detailBody = () => detail({ operationalProfile: { removalKm: "18.400", removalPlatformType: "Plataforma leve", updatedAt: "2026-10-01T12:00:00.000Z" } });
+  const view = await mount();
+  try {
+    const perfil = text(byData(view.container, "data-secao", "perfil")!);
+    assert.match(perfil, /Valor declarado do veículo[^]*?Valor não disponível para o seu perfil/);
+    assert.doesNotMatch(perfil, /R\$\s*0,00/);
+  } finally {
+    await view.unmount();
+  }
+  resetNet();
+  net.detailBody = () => detail({ operationalProfile: { removalKm: "18.400", removalPlatformType: "Plataforma leve", declaredVehicleValue: "0.00", updatedAt: "2026-10-01T12:00:00.000Z" } });
+  const zero = await mount();
+  try {
+    assert.match(text(byData(zero.container, "data-secao", "perfil")!), /Valor declarado do veículo[^]*?R\$\s*0,00/);
+  } finally {
+    await zero.unmount();
+  }
+});
+
 test("T-34 o que falta para liberar vem dos checks do servidor (C ao lado; B na aba Débitos e liberação)", async () => {
   resetNet();
   net.release = "missing";

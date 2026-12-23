@@ -75,7 +75,11 @@ test("T-07/T-23/T-24: snapshot judicial gravado sem quitar; auditoria allowlist;
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const headers = {
       "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "manager",
-      "x-permissions": "impound:read,impound:transition,release:process",
+      // AJUSTE-PEQUENO-SEM-EMENDA (B-GRV-VALOR-SEM-PERMISSAO): charging:read entra no cabecalho porque
+      // este teste afirma os VALORES do debito na resposta (debtOpenAmount/settledTotal "150.00"), e o
+      // servidor agora so devolve valor a quem tem charging:read. O ator e legacy_headers: o cabecalho
+      // INTERSECTA a expansao do papel manager (que ja contem charging:read), so remove — nunca acrescenta.
+      "x-permissions": "impound:read,impound:transition,release:process,charging:read",
     };
     const judicialBody = () => ({
       court_case_number: "0001234-56.2026.8.26.0100", court_name: "1a Vara Civel", officer_name: "Oficial de Justica",

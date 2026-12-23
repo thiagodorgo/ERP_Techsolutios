@@ -39,3 +39,49 @@ export function isSameActorSameAction(existing: ReplayStored | undefined, attemp
     (attempt.occurredAtMs === undefined || existing.occurredAtMs === attempt.occurredAtMs)
   );
 }
+
+// ---------------------------------------------------------------------------
+// B-GRV-AVULSO-REENVIO — reenvio do lançamento AVULSO (title_id NULL).
+// "Mesmos dados" = conta, direção, valor, meio de pagamento, categoria, categoria financeira,
+// descrição e — SÓ quando o reenvio traz — a data de ocorrência (ausente no envio original o
+// servidor usou "agora"; ausência não se compara). UUIDs chegam normalizados (minúsculos) pelo
+// serviço; valor em centavos inteiros. created_by é anulável em linhas
+// legadas: sem ator gravado NÃO há replay (recusa opaca, fail-closed).
+export interface LooseEntryFacts {
+  readonly createdBy: string | undefined;
+  readonly accountId: string;
+  readonly direction: string;
+  readonly looseAmountCents: number;
+  readonly paymentMethod: string;
+  readonly category: string | undefined;
+  readonly financialCategoryId: string | undefined;
+  readonly description: string | undefined;
+  readonly occurredAtMs: number | undefined;
+}
+
+export interface LooseEntryAttempt {
+  readonly actorUserId: string;
+  readonly accountId: string;
+  readonly direction: string;
+  readonly looseAmountCents: number;
+  readonly paymentMethod: string;
+  readonly category: string | undefined;
+  readonly financialCategoryId: string | undefined;
+  readonly description: string | undefined;
+  readonly occurredAtMs: number | undefined;
+}
+
+export function isSameLooseEntry(stored: LooseEntryFacts, attempt: LooseEntryAttempt): boolean {
+  return (
+    stored.createdBy !== undefined &&
+    stored.createdBy === attempt.actorUserId &&
+    stored.accountId === attempt.accountId &&
+    stored.direction === attempt.direction &&
+    stored.looseAmountCents === attempt.looseAmountCents &&
+    stored.paymentMethod === attempt.paymentMethod &&
+    stored.category === attempt.category &&
+    stored.financialCategoryId === attempt.financialCategoryId &&
+    stored.description === attempt.description &&
+    (attempt.occurredAtMs === undefined || stored.occurredAtMs === attempt.occurredAtMs)
+  );
+}

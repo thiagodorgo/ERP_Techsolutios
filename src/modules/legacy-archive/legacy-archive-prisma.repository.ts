@@ -5,6 +5,7 @@ import { prisma } from "../../database/prisma.js";
 import { withTenantRls } from "../../database/rls.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
 import type { LegacyArchiveSourceTable } from "./legacy-archive.types.js";
+import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
 import {
   FINANCIAL_LEGACY_SOURCES,
   type LegacyArchiveFilters,
@@ -42,7 +43,7 @@ export type LegacyExportApprovalRecord = {
   readonly decided_at: Date | null;
 };
 
-export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepository {
+export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepository, LegacyProcessPhotoReader {
   constructor(private readonly client: PrismaClient = prisma) {}
 
   list(tenantId: string, input: LegacyArchiveListInput, scope?: LegacyArchiveReadScope): Promise<LegacyArchivePage> {
@@ -120,6 +121,24 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
   findAttachment(tenantId: string, recordId: string, attachmentId: string): Promise<HistoricalAttachment | null> {
     return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findFirst({
       where: { tenant_id: tenantId, historical_record_id: recordId, id: attachmentId },
+    }));
+  }
+
+  // FA1 — só o que a decisão de alcance usa.
+  findPhotoProcess(tenantId: string, processId: string): Promise<LegacyPhotoProcess | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const process = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId },
+        select: { id: true, yard_id: true, profile_id: true },
+      });
+      return process ? { id: process.id, yardId: process.yard_id, profileId: process.profile_id } : null;
+    });
+  }
+
+  // FA1 — as peças do sistema antigo DESTE processo; outra passagem do mesmo veículo é outro processo.
+  listProcessAttachments(tenantId: string, processId: string): Promise<readonly HistoricalAttachment[]> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findMany({
+      where: { tenant_id: tenantId, process_id: processId },
     }));
   }
 

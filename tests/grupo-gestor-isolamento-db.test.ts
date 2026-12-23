@@ -786,6 +786,8 @@ async function bootstrap(connection: string) {
     async function usuarioAvulso(tenantId: string, email: string, roleKey: string): Promise<string> {
       const user = await db.user.create({ data: { tenant_id: tenantId, name: "Avulso", email } });
       await db.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: globalRoles.get(roleKey)! } });
+      // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+      await db.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
       return user.id;
     }
 

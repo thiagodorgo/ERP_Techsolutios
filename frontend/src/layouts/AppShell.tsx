@@ -4,7 +4,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette } from "../components/command-palette";
 import { ScreenRefusalBanner } from "../components/patterns";
-import { Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
+import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from "../components/shell";
 import { AppearanceMenu } from "../modules/appearance";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
@@ -153,7 +153,7 @@ export function AppShell() {
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <Outlet />
+            <RecordBoundary><Outlet /></RecordBoundary>
           </div>
         </div>
       </div>

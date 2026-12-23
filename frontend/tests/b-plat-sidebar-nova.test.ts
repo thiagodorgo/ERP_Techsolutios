@@ -12,7 +12,7 @@ import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/m
 //   T-01  uma só sidebar (`aside.ps-sb`), um só `nav` "Menu principal", o topo mostra `PATIOSUL_MARCA_CURTA`, sem a marca antiga;
 //   T-02  nenhuma segunda sidebar no código: todo layout com `<Outlet` monta a `Sidebar` da biblioteca e não tem `<aside`/`<nav`;
 //   T-03  menu igual ao de `platformMenuGroups` e um só item ativo (também numa rota de detalhe);
-//   T-04  recolher, sair (limpa o contexto, sai, vai para /login), cartão de quem entrou, aparência só da plataforma, sem busca e sem sino;
+//   T-04  recolher, sair (limpa o contexto, sai, vai para /login), cartão de quem entrou, aparência só da plataforma, com a busca e sem sino;
 //   T-05  a barra de cima e a página ficam dentro do cartão (`ps-conteudo`), a página dentro de `PlatformPermissionScope`;
 //   T-08  o ícone da marca não tem caixa: a regra `.ps-sb__marca` é transparente e sem borda, os tokens da caixa não existem mais,
 //         e o PNG oficial tem os 4 cantos transparentes.
@@ -227,7 +227,7 @@ test("B-PLAT-SIDEBAR-NOVA T-04: recolher, sair, cartão e aparência", async () 
     assert.match(text(panel[0]), /Custo da nuvem/, "as telas da plataforma");
     assert.doesNotMatch(text(panel[0]), /Ordens de Serviço/, "sem as telas da organização");
 
-    assert.equal(elements(view.container, (el) => classOf(el).includes("ps-sb__busca")).length, 0, "sem busca na sidebar do console");
+    assert.equal(elements(view.container, (el) => classOf(el).includes("ps-sb__busca")).length, 1, "a busca da sidebar existe (B-PLAT-SIDEBAR-BUSCA)");
     assert.equal(elements(view.container, (el) => classOf(el).includes("ps-sb__sino")).length, 0, "sem sino na sidebar do console");
 
     const sair = elements(view.container, (el) => el.localName === "button" && named(el) === "Sair");
@@ -264,7 +264,7 @@ test("B-PLAT-SIDEBAR-NOVA T-05: a barra de cima e a página ficam dentro do cart
     const header = byTag(cartao[0], "header");
     assert.equal(header.length, 1, "a barra de cima está dentro do cartão");
     assert.match(text(header[0]), /Saúde do Sistema/);
-    assert.match(text(header[0]), /Buscar organização, recurso, serviço…/);
+    assert.doesNotMatch(text(header[0]), /Buscar organização, recurso, serviço…/, "sem a busca decorativa");
     assert.match(text(header[0]), /Todas as organizações/);
     const rolagem = elements(cartao[0], (el) => classOf(el).includes("ps-conteudo__rolagem"));
     assert.equal(rolagem.length, 1);

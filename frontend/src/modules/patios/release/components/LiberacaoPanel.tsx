@@ -4,7 +4,9 @@ import { useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
 import { StaleDataBanner } from "../../../../components/patterns";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
@@ -22,18 +24,19 @@ import {
   setRecipient,
   setRequirementCheck,
   setTransport,
-  settleCharges,
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, SettleResult, TransportInput } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
 import { useRelease } from "../useRelease";
+import { pendingSettlementKey, readPendingSettlement } from "../useSettlement";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
 import { EstornarAutoridade } from "./EstornarAutoridade";
 import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
+import { QuitacaoModal } from "./QuitacaoModal";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
 import { ResumoLiberacao } from "./ResumoLiberacao";
@@ -54,7 +57,7 @@ const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repe
 const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
 
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
-type ActionScope = "geral" | "quem-retira" | "transporte" | "quitacao" | "autoridade" | "conclusao" | "reparo";
+type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "conclusao" | "reparo";
 
 export async function saveRequirementAndReload({
   code,
@@ -106,6 +109,8 @@ function ProcessReleasePanel({
   fiscalTrigger,
 }: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
   const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck } = useRelease(process.id);
 
   const canTransition = can("impound:transition");
@@ -133,7 +138,8 @@ function ProcessReleasePanel({
   const [onlyPending, setOnlyPending] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
-  const [settleResult, setSettleResult] = useState<SettleResult | null>(null);
+  const [settleResult, setSettleResult] = useState<RegisteredSettlement | null>(null);
+  const [settleOpen, setSettleOpen] = useState(false);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
   // Requisitos em gravação, por código. Cada requisito grava sozinho (não trava o painel inteiro) e fica
   // indisponível, com "Salvando…", até o servidor responder — um 2º clique não desfaz o 1º (demo 02/11).
@@ -202,12 +208,13 @@ function ProcessReleasePanel({
     goToSection("pre-condicoes");
   }
 
-  function handleSettle(): void {
-    void run("quitacao", async () => {
-      const result = await settleCharges(context, process.id);
-      setSettleResult(result);
-    });
+  // O débito mudou no servidor (por esta pessoa ou por outra): a liberação e a guia são relidas.
+  function handleSettled(result: RegisteredSettlement | null): void {
+    if (result) setSettleResult(result);
+    void reload(true);
+    onDone();
   }
+  const settleUnanswered = canSettle && !settleOpen && readPendingSettlement(pendingSettlementKey(activeContext?.tenantId, session?.user.id, process.id)) !== null;
 
   const handleStart = () => void run("geral", () => startRelease(context, process.id));
   // Antes de gravar, a tela relê a liberação: outra pessoa pode ter mudado o que está sendo mandado.
@@ -243,7 +250,17 @@ function ProcessReleasePanel({
 
   const handleCheck = (code: string, satisfied: boolean) => void saveCheck(code, satisfied);
   const checksSaving = savingCodes.size > 0;
-  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input));
+  // Recusada, relê: o documento escolhido pode ter sido apagado, ou outra pessoa já autorizou.
+  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input)).then((saved) => (saved ? undefined : reload(true)));
+  const approvalCard = {
+    processId: process.id,
+    context,
+    canApprove,
+    canAttach: can("impound:create"),
+    busy,
+    onAttached: () => reload(true),
+    onApprove: handleApprove,
+  };
   const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
   // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
@@ -473,11 +490,11 @@ function ProcessReleasePanel({
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
             <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
-              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={errorIn("quitacao")} onSettle={handleSettle} />
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
-              <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+              <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
               {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
           </div>
@@ -488,7 +505,7 @@ function ProcessReleasePanel({
       {stage === "for_repair_prep" && release ? (
         <div style={twoColumns}>
           <div data-liberacao-secao="autoridade">
-            <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+            <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
           </div>
           <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
@@ -505,6 +522,9 @@ function ProcessReleasePanel({
         </div>
       ) : null}
 
+      {settleOpen && canSettle ? (
+        <QuitacaoModal process={process} context={context} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
+      ) : null}
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </div>
   );

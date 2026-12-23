@@ -1,4 +1,5 @@
 import { resolveFrontendRoles } from "../auth/auth.adapter";
+import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
 import type {
   CreatedUserResult,
   PasswordResetResult,
@@ -67,6 +68,7 @@ const LEGACY_PROFILE_LABELS: Record<string, string> = {
 };
 
 const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
+  organization_view: "Visão da organização",
   inventory: "Estoque",
   support: "Suporte",
   field_technician: "Técnico de Campo",
@@ -125,6 +127,116 @@ export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = AS
   value,
   label: userRoleLabel(value),
 }));
+
+export function preserveOrganizationViewRole(selectedRoles: readonly string[], originalRoles: readonly string[]): string[] {
+  const roles = [...selectedRoles];
+  if (originalRoles.includes("organization_view") && !roles.includes("organization_view")) roles.push("organization_view");
+  return roles;
+}
+
+// ── Visão da organização (B-USERS-CONCESSAO-PAINEL, F5b; opção A da maquete aprovada) ──────────────────────────────
+// O papel `organization_view` é uma CONCESSÃO, não um perfil: nunca vira chip de perfil nem opção do filtro; aparece como
+// selo próprio e tem o controle próprio. Os textos são os do §5 do plano com a Emenda 1 (o técnico com a visão vê OS,
+// vistorias e painel, mas não despachos) e a Q1 = (a) do dono (não precisa entrar de novo).
+export const ORGANIZATION_VIEW_ROLE = "organization_view";
+
+// O papel não tem chave nenhuma (medido no catálogo): ele alarga só o que o perfil já mostra. Ordens e despachos seguem o alcance
+// gravado da pessoa (B-SEG-OS-PATIO); aprovações, vistorias e painel ainda não separam por pátio. Por isso a
+// descrição não lista módulos; a lista exata, por perfil, vem de `organizationViewEffect` (tabela medida em
+// `organization-view.reach.ts`). Conferência visual de 20/11: a frase antiga prometia despachos a quem não os vê.
+export const ORGANIZATION_VIEW_DESCRIPTION =
+  "Mostra, dos pátios que a pessoa alcança, as ordens de serviço que hoje ela só vê quando está escalada. Sem pátio gravado, ela continua vendo só as ordens dela. Não dá permissão nova e não muda o que ela pode alterar.";
+
+export function hasOrganizationView(roles: readonly string[]): boolean {
+  return roles.includes(ORGANIZATION_VIEW_ROLE);
+}
+
+/** Os perfis de verdade (sem a concessão), para os chips e o filtro de perfil. */
+export function profileRoles(roles: readonly string[]): string[] {
+  return roles.filter((role) => role !== ORGANIZATION_VIEW_ROLE);
+}
+
+// Perfis que já leem as ordens de serviço da organização inteira (o mapa de leitura do servidor, `tenant_wide`).
+const READS_WHOLE_ORGANIZATION = new Set(["super_admin", "platform_admin", "tenant_admin", "manager", "operator"]);
+const FIELD_ROLES = new Set(["field_technician", "technician"]);
+
+const MODULE_ORDER: readonly OrganizationViewModule[] = ["ordens", "aprovacoes", "vistorias", "despachos", "painel"];
+const MODULE_LABEL: Readonly<Record<OrganizationViewModule, string>> = {
+  ordens: "as ordens de serviço",
+  aprovacoes: "as aprovações",
+  vistorias: "as vistorias",
+  despachos: "os despachos",
+  painel: "o painel",
+};
+
+// Os módulos que seguem o alcance gravado da pessoa por pátio.
+const FOLLOWS_YARD: ReadonlySet<OrganizationViewModule> = new Set(["ordens", "despachos"]);
+
+function joinPt(items: readonly string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
+}
+
+/**
+ * O que a visão abre para estes perfis, pelo catálogo MEDIDO (`organization-view.reach.ts`): os módulos cuja chave de
+ * leitura algum perfil já tem (`abre`) e os que nenhum tem (`fica`). Papel desconhecido não soma nada (diz menos, nunca mais).
+ */
+export function organizationViewReach(roles: readonly string[]): { readonly abre: OrganizationViewModule[]; readonly fica: OrganizationViewModule[] } {
+  const keys = new Set(profileRoles(roles).flatMap((role) => ORGANIZATION_VIEW_READ_KEYS[role] ?? []));
+  const abre = MODULE_ORDER.filter((module) => keys.has(ORGANIZATION_VIEW_MODULE_KEY[module]));
+  return { abre, fica: MODULE_ORDER.filter((module) => !abre.includes(module)) };
+}
+
+/** O que a visão muda para esta pessoa, com a visão ligada (`granted`) ou desligada. Só texto; quem decide é o servidor. */
+export function organizationViewEffect(roles: readonly string[], granted: boolean): string {
+  const profiles = profileRoles(roles);
+  const isField = profiles.some((role) => FIELD_ROLES.has(role));
+  if (!isField || profiles.some((role) => READS_WHOLE_ORGANIZATION.has(role))) {
+    return "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.";
+  }
+  if (profiles.includes("field_dispatcher")) {
+    return granted
+      ? "Vê também as vistorias da empresa inteira; continua alterando só as ordens de serviço em que está escalado."
+      : "Já vê as ordens de serviço dos pátios que alcança, mas as vistorias só das suas. Com a visão, passa a ver também as vistorias da empresa inteira, sem poder alterá-las.";
+  }
+  const { abre, fica } = organizationViewReach(profiles);
+  const labels = (modules: readonly OrganizationViewModule[]) => joinPt(modules.map((module) => MODULE_LABEL[module]));
+  // Dois recortes: ordens e despachos param nos pátios da pessoa; o resto ainda aparece da empresa inteira.
+  const partes = [
+    { itens: abre.filter((module) => FOLLOWS_YARD.has(module)), onde: "dos pátios que alcança" },
+    { itens: abre.filter((module) => !FOLLOWS_YARD.has(module)), onde: "da empresa inteira" },
+  ].filter((parte) => parte.itens.length > 0);
+  const lista = partes.map((parte) => `${labels(parte.itens)} ${parte.onde}`).join("; e ");
+  const semEstes = fica.length > 0 ? ` ${capitalize(labels(fica))}, não: o perfil não os mostra.` : "";
+  return granted
+    ? `Vê ${lista}.${semEstes} Continua alterando só as ordens de serviço em que está escalado.`
+    : `Hoje vê só as ordens de serviço em que está escalado. Com a visão, passa a ver ${lista}, sem poder alterá-las.${semEstes}`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Q1 = (a) do dono (20/11): dar ou tirar a visão não encerra a sessão. */
+export function organizationViewSessionNote(isSelf: boolean): string {
+  return `Vale a partir do próximo clique; ${isSelf ? "você não precisa" : "a pessoa não precisa"} entrar de novo.`;
+}
+
+export type OrganizationViewFeedback = { readonly message: string; readonly retryable: boolean };
+
+const ORGANIZATION_VIEW_ERRORS: Record<number, OrganizationViewFeedback> = {
+  403: { message: "Você não pode dar nem tirar a visão da organização desta pessoa.", retryable: false },
+  404: { message: "Usuário não encontrado.", retryable: false },
+  422: { message: "A pessoa ficaria sem nenhum perfil.", retryable: false },
+  503: { message: "Não foi possível salvar agora.", retryable: true },
+};
+
+/** Erro do PUT/DELETE da visão em frase PT-BR, sem código técnico; o que não se reconhece vira "tentar de novo". */
+export function interpretOrganizationViewError(error: unknown): OrganizationViewFeedback {
+  const status = readErrorStatus(error);
+  if (status !== undefined && ORGANIZATION_VIEW_ERRORS[status]) return ORGANIZATION_VIEW_ERRORS[status];
+  return { message: "Não foi possível salvar agora.", retryable: true };
+}
 
 // Junta os papéis do usuário em rótulos PT-BR (dedup preservando ordem), "—" quando vazio.
 // B-ACESSO-MODULO:sem-chip — papéis de módulo (module_*) nunca aparecem como chip de perfil.
@@ -411,6 +523,11 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     reason: "role_not_assignable",
     field: "roles",
     message: "Você não pode dar este perfil. Peça ao administrador da organização.",
+  },
+  // B-HIER-SUPERIOR — a recusa por posição na edição e na desativação; a senha e o 2º fator têm frase própria.
+  target_not_manageable: {
+    reason: "target_not_manageable",
+    message: "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.",
   },
   user_role_required: {
     reason: "user_role_required",

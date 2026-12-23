@@ -8,6 +8,8 @@ import {
 } from "../attachments/attachment.types.js";
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
 import type { Attachment } from "../attachments/attachment.types.js";
+import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
+import { documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
@@ -21,10 +23,13 @@ import { renajudActiveError } from "./release-renajud-guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
+  type ApproveWithDocumentInput,
   type CarrierResolution,
   type ConsumeReleaseInput,
   type ExitForRepairInput,
   type ImpoundRelease,
+  type ReleaseApprovalDocument,
+  type ReleaseApprovalQuery,
   type ReleaseRequirementCheck,
   type ReleaseView,
   type RequirementSnapshot,
@@ -71,7 +76,11 @@ export interface ReleaseRepository {
   // A validade é um dia, comparado com o "hoje" do fuso do pátio (CA-12). `plate` chega já normalizada pelo chamador.
   findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution>;
   setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck>;
+  /** Só o portal da autoridade usa: a autorização dada por dentro passa por `approveWithDocument`. */
   approve(input: ApproveReleaseInput): Promise<ImpoundRelease>;
+  // Autorização dada por dentro: alcance, documento guardado desta passagem e segunda pessoa, conferidos na gravação.
+  approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease>;
+  readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }>;
   // Salto B ATÔMICO: RE-VERIFICA o gate I5 sob lock + append RELEASE + status=RELEASED + release COMPLETED + vacate.
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView>;
   // B-LEG-M09-05 — revogação PRÉ-SAÍDA atômica: lock do processo/release + decisão vigente + INSERT da linha
@@ -161,6 +170,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     promotedFromArchive: boolean;
     latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges: string | null } | null;
   }>();
+  private readonly legacyCheckedBy = new Map<string, ReadonlySet<string>>();
 
   constructor(
     private readonly impound: ReleaseImpoundDep,
@@ -400,6 +410,60 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     };
     this.releases[index] = updated;
     return updated;
+  }
+
+  // Memória não tem trava: o alcance por pátio é o que o serviço já conferiu, e o resto segue a ordem do Prisma.
+  async approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease> {
+    const attachments = await this.listCustodyDocuments(input.tenantId, input.processId);
+    const index = this.requireActiveIndex(input.tenantId, input.releaseId);
+    const current = this.releases[index];
+    if (current.authorityApprovedAt) return current;
+    const document = selectStoredCustodyDocuments(
+      attachments,
+      { tenantId: input.tenantId, processId: input.processId, types: [releaseDocumentTypeFor(this.checksFor(input.tenantId, input.releaseId))] },
+      this.documentsInUse(input.tenantId),
+    ).find((candidate) => candidate.id === input.documentId);
+    if (!document) throw documentRequired();
+    const checkedLegacy = this.hasLegacyCheckBy(input.tenantId, input.processId, input.actorId);
+    if (checkedLegacy && !input.samePersonReason) throw secondPersonRequired();
+    const updated: ImpoundRelease = {
+      ...current,
+      status: "AUTHORIZED",
+      authorityApprovedBy: input.actorId,
+      authorityApprovedAt: new Date(),
+      authorityReference: input.reference,
+      authorityNote: input.note,
+      authorityDocumentId: document.id,
+      authoritySamePersonReason: checkedLegacy ? input.samePersonReason : undefined,
+      updatedBy: input.actorId,
+      updatedAt: new Date(),
+    };
+    this.releases[index] = updated;
+    return updated;
+  }
+
+  async readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }> {
+    const attachments = await this.listCustodyDocuments(input.tenantId, input.processId);
+    return {
+      documents: selectStoredCustodyDocuments(
+        attachments,
+        { tenantId: input.tenantId, processId: input.processId, types: [input.documentType] },
+        this.documentsInUse(input.tenantId),
+      ).map(({ id, documentType, uploadedAt }) => ({ id, documentType, uploadedAt })),
+      checkedLegacy: this.hasLegacyCheckBy(input.tenantId, input.processId, input.userId),
+    };
+  }
+
+  /** Documentos que sustentam uma autorização de pé: não se apagam nem servem a outra saída. */
+  documentsInUse(tenantId: string): ReadonlySet<string> {
+    return new Set(
+      this.releases.flatMap((release) =>
+        release.tenantId === tenantId && release.status !== "REVOKED" && release.authorityDocumentId ? [release.authorityDocumentId] : []),
+    );
+  }
+
+  private hasLegacyCheckBy(tenantId: string, processId: string, userId: string): boolean {
+    return this.legacyCheckedBy.get(`${tenantId}:${processId}`)?.has(userId) ?? false;
   }
 
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
@@ -781,6 +845,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.authorityDecisionsByRelease.clear();
     this.reversals.length = 0;
     this.legacyBilledPeriodByProcess.clear();
+    this.legacyCheckedBy.clear();
   }
 
   setLegacyBilledPeriodForTests(
@@ -790,8 +855,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       legacyMapped: boolean;
       promotedFromArchive?: boolean;
       latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null; otherCharges?: string | null } | null;
+      checkedBy?: readonly string[];
     },
   ): void {
+    this.legacyCheckedBy.set(`${tenantId}:${processId}`, new Set(input.checkedBy ?? []));
     this.legacyBilledPeriodByProcess.set(`${tenantId}:${processId}`, {
       legacyMapped: input.legacyMapped,
       promotedFromArchive: input.promotedFromArchive ?? false,

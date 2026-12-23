@@ -6,8 +6,10 @@ import {
   adaptReleaseData,
   adaptReleaseTerm,
   adaptReleaseView,
+  adaptSettlementPreview,
   adaptSettleResult,
   releaseActionErrorMessage,
+  SettlementContractError,
 } from "./release.adapter";
 import type {
   ApproveInput,
@@ -21,6 +23,7 @@ import type {
   ReleaseTerm,
   ReleaseView,
   RevertInput,
+  SettlementPreview,
   SettleResult,
   TransportInput,
 } from "./release.types";
@@ -50,6 +53,13 @@ function releaseErrorMessage(reason: string | null, status: number): string {
       return "Não foi possível identificar este envio. Recarregue o dossiê e tente de novo.";
     case "revert_client_action_payload_mismatch":
       return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    // B-SUPERVISOR-AUTORIZA-SAIDA — as recusas da autorização dada por dentro.
+    case "authority_reference_required":
+      return "Informe o número do documento de liberação.";
+    case "release_document_required":
+      return "O documento escolhido não serve ou não está mais guardado. Escolha ou anexe o documento desta passagem do veículo.";
+    case "release_second_person_required":
+      return "Você conferiu a cobrança do sistema antigo deste veículo: peça a outra pessoa para autorizar ou escreva o motivo.";
     default:
       return releaseActionErrorMessage(reason, status);
   }
@@ -158,10 +168,12 @@ export async function setRequirementCheck(
   }
 }
 
-// POST /release/approve (release:approve) — ATO DA AUTORIDADE (idempotente).
+// POST /release/approve (release:approve) — autorização da saída com o documento guardado (idempotente).
 export async function approveRelease(context: ReleaseApiContext, processId: string, input: ApproveInput): Promise<ReleaseDto | null> {
   try {
     const body: Record<string, unknown> = {};
+    if (input.documentId) body.document_id = input.documentId;
+    if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
     if (input.authorityReference?.trim()) body.authority_reference = input.authorityReference.trim();
     if (input.authorityNote?.trim()) body.authority_note = input.authorityNote.trim();
     const response = await apiRequest<unknown>(releasePath(processId, "/approve"), { ...context, method: "POST", body });
@@ -218,16 +230,29 @@ export async function returnFromRepair(context: ReleaseApiContext, processId: st
   }
 }
 
+// GET /impound-processes/:id/charges/settlement-preview (as DUAS chaves do ato): o valor, a conta e as datas que a
+// quitação aceita agora. Só leitura.
+export async function getSettlementPreview(context: ReleaseApiContext, processId: string): Promise<SettlementPreview> {
+  try {
+    return adaptSettlementPreview(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/settlement-preview`, context));
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 // POST /impound-processes/:id/charges/settle (charging:settle) — QUITAÇÃO manual (SEM PSP/PIX, D-Ω5P-07). A
-// aritmética/reconciliação vive no backend; a UI só exibe o resultado (settledTotal/estornoCount).
-export async function settleCharges(context: ReleaseApiContext, processId: string): Promise<SettleResult> {
+// aritmética/reconciliação vive no backend; a UI devolve o valor da prévia e só exibe o resultado.
+export async function settleCharges(context: ReleaseApiContext, processId: string, body: Record<string, unknown>): Promise<SettleResult> {
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/settle`, {
       ...context,
       method: "POST",
-      body: {},
+      body,
     });
-    return adaptSettleResult(response);
+    const result = adaptSettleResult(response);
+    // Pagamento sem o valor do ato não prova o que entrou: quem chama confere no servidor.
+    if (body.payment_method !== undefined && result.amount === null) throw new SettlementContractError();
+    return result;
   } catch (error) {
     rethrow(error);
   }

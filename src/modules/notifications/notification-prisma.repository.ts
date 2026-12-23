@@ -15,7 +15,7 @@ import type {
   NotificationSeverity,
   NotificationStatus,
 } from "./notification.types.js";
-import type { NotificationRepository } from "./notification.repository.js";
+import type { NotificationInboxScope, NotificationRepository } from "./notification.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -66,15 +66,10 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return notifications;
   }
 
-  async listByRecipient(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly filters?: ListNotificationFilters;
-  }): Promise<readonly Notification[]> {
+  async listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
     const notifications = await this.client.notification.findMany({
       where: {
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
+        ...inboxWhere(input),
         ...(input.filters?.status ? { status: input.filters.status } : {}),
         ...(input.filters?.severity ? { severity: input.filters.severity } : {}),
         ...(input.filters?.type ? { type: input.filters.type } : {}),
@@ -89,26 +84,20 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return notifications.map(mapNotificationRecord);
   }
 
-  countUnread(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  countUnread(input: NotificationInboxScope): Promise<number> {
     return this.client.notification.count({
       where: {
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
+        ...inboxWhere(input),
         status: "unread",
       },
     });
   }
 
-  async markAsRead(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  async markAsRead(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     const result = await this.client.notification.updateManyAndReturn({
       where: {
         id: input.notificationId,
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
+        ...inboxWhere(input),
       },
       data: {
         status: "read",
@@ -120,11 +109,10 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return result[0] ? mapNotificationRecord(result[0]) : null;
   }
 
-  async markAllAsRead(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  async markAllAsRead(input: NotificationInboxScope): Promise<number> {
     const result = await this.client.notification.updateMany({
       where: {
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
+        ...inboxWhere(input),
         status: "unread",
       },
       data: {
@@ -136,16 +124,11 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return result.count;
   }
 
-  async archive(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  async archive(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     const result = await this.client.notification.updateManyAndReturn({
       where: {
         id: input.notificationId,
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
+        ...inboxWhere(input),
       },
       data: {
         status: "archived",
@@ -157,6 +140,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
   }
 
   async listRecipientCandidates(tenantId: string): Promise<readonly NotificationRecipientCandidate[]> {
+    const now = new Date();
     const users = await this.client.user.findMany({
       where: {
         tenant_id: tenantId,
@@ -175,6 +159,15 @@ export class PrismaNotificationRepository implements NotificationRepository {
               },
             },
           },
+        },
+        // Liberações e negações individuais VIGENTES. A tela da Frota só vem por aqui, nunca pelo papel.
+        permission_grants: {
+          where: {
+            revoked_at: null,
+            starts_at: { lte: now },
+            OR: [{ expires_at: null }, { expires_at: { gt: now } }],
+          },
+          select: { effect: true, permission: { select: { key: true } } },
         },
       },
       orderBy: {
@@ -197,6 +190,15 @@ export class PrismaNotificationRepository implements NotificationRepository {
           }
         }
       }
+
+      const liveKeys = (effect: string) =>
+        user.permission_grants.filter((grant) => grant.effect === effect).map((grant) => grant.permission.key);
+
+      for (const key of liveKeys("allow")) {
+        if (isValidPermission(key)) permissions.add(key as Permission);
+      }
+      // A negação individual vence o papel e a liberação, como na autorização da sessão.
+      for (const key of liveKeys("deny")) permissions.delete(key as Permission);
 
       return {
         userId: user.id,
@@ -232,43 +234,31 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     );
   }
 
-  listByRecipient(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly filters?: ListNotificationFilters;
-  }): Promise<readonly Notification[]> {
+  listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).listByRecipient(input),
     );
   }
 
-  countUnread(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  countUnread(input: NotificationInboxScope): Promise<number> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).countUnread(input),
     );
   }
 
-  markAsRead(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  markAsRead(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).markAsRead(input),
     );
   }
 
-  markAllAsRead(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  markAllAsRead(input: NotificationInboxScope): Promise<number> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).markAllAsRead(input),
     );
   }
 
-  archive(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  archive(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).archive(input),
     );
@@ -285,6 +275,18 @@ export async function createPrismaNotificationRepository(): Promise<RlsPrismaNot
   const { prisma } = await import("../../database/prisma.js");
 
   return new RlsPrismaNotificationRepository(prisma);
+}
+
+/**
+ * A caixa da pessoa sem as origens escondidas. Vai na CONSULTA, para o limite e a contagem já saírem certos. O aviso sem
+ * origem (`NULL`) entra à parte: em SQL, `NOT IN` sozinho o descartaria.
+ */
+function inboxWhere(input: NotificationInboxScope): Prisma.NotificationWhereInput {
+  return {
+    tenant_id: input.tenantId,
+    recipient_user_id: input.recipientUserId,
+    AND: [{ OR: [{ source_type: null }, { source_type: { notIn: [...input.hiddenSourceTypes] } }] }],
+  };
 }
 
 function mapNotificationRecord(record: {

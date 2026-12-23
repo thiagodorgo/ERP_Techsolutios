@@ -87,6 +87,7 @@ import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-s
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
+import { assertSameSale } from "./auction-result-compare.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository, vacateAuctionPickupSpots } from "../impound/impound-prisma.repository.js";
 import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
@@ -586,6 +587,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
+        assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
         return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -843,9 +845,9 @@ export class PrismaAuctionRepository implements AuctionRepository {
     return { status: "ACTIVE_CUSTODY", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
   }
 
-  async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
+  async thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean> {
     const locked = await this.lockProcess(tenantId, processId);
-    if (!locked) return false;
+    if (!locked || (onlyFrom && locked.status !== onlyFrom)) return false;
     const thawable = locked.status === "ACTIVE_CUSTODY"
       || locked.status === "AUCTION_ELIGIBLE"
       || locked.status === "AUCTION_PREP"
@@ -1664,8 +1666,8 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).assertRecyclingAllowed(tenantId, processId, from));
   }
 
-  thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).thawLegacyFreezeAtomic(tenantId, processId));
+  thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).thawLegacyFreezeAtomic(tenantId, processId, onlyFrom));
   }
 
   // B-LEG-M06-04 — retirada de lote e importação idempotente (recibos): cada método numa tx RLS-scoped.

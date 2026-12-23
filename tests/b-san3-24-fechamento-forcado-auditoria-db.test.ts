@@ -101,6 +101,8 @@ if (!connectionString) {
       }
       const user = await client.user.create({ data: { tenant_id: tenant.id, name: "B7 Financeiro", email: `san3-24-b7-${suffix}@example.com` } });
       await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleId } });
+      // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+      await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
       const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["finance"] });
 
       server = createApp(service).listen(0);
@@ -173,7 +175,7 @@ if (!connectionString) {
           client.$executeRawUnsafe("DELETE FROM financial_title_changes WHERE tenant_id = $1::uuid", tenantId),
           client.$executeRawUnsafe("ALTER TABLE financial_title_changes ENABLE TRIGGER financial_title_changes_block_mutation"),
         ]);
-        for (const table of ["financial_entries", "financial_titles", "financial_accounts", "financial_period_closes", "tenant_settings", "audit_logs", "user_role_assignments"]) {
+        for (const table of ["financial_entries", "financial_titles", "financial_accounts", "financial_period_closes", "tenant_settings", "audit_logs", "user_access_scopes", "user_role_assignments"]) {
           await client.$executeRawUnsafe(`delete from ${table} where tenant_id = $1::uuid`, tenantId);
         }
         if (createdRoleIds.length) {

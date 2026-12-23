@@ -97,6 +97,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "legacy_import:write",
   "legacy_import:run",
   "financial_entries:reverse",
+  // B-LEG-M03-08a — o estorno da quitação do pátio segue a mesma regra: sai de super_admin e platform_admin.
+  "charging:reverse_settlement",
   "screen:patios:termos:imprimir",
   "fiscal_documents:cancel",
   "fiscal_documents:refresh",
@@ -118,6 +120,10 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_orders:receive",
   "purchase_orders:approve",
   CHAVE_INDIVIDUAL_RETIRADA,
+  // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — só o tenant_admin a recebe, por nome.
+  "users:grant_organization_view",
+  // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a mesma regra na tela Estoque em custódia.
+  "screen:reports.stock",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -143,17 +149,20 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:receive",
     "purchase_orders:approve",
     ...FLEET_SCREEN_PERMISSION_KEYS,
+    "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
     "auction:send_lot",
     "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
+    "screen:reports.stock",
     "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
     "legacy_import:run",
     "fiscal_documents:cancel",
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
+    "users:grant_organization_view",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
@@ -177,7 +186,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
 
   for (const role of DEFAULT_ROLES) {
-    assert.ok(ROLE_PERMISSIONS[role].length > 0);
+    if (role === "organization_view") {
+      assert.deepEqual(ROLE_PERMISSIONS[role], []);
+    } else {
+      assert.ok(ROLE_PERMISSIONS[role].length > 0);
+    }
 
     for (const permission of ROLE_PERMISSIONS[role]) {
       assert.ok(permissionCatalog.has(permission));

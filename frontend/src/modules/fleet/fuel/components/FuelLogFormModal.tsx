@@ -1,5 +1,5 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { PayableToggle, launchPayable } from "../../../finance/payable-source";
@@ -9,6 +9,7 @@ import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
 import {
   FUEL_TYPE_OPTIONS,
   STATION_TYPE_OPTIONS,
+  createFuelLogClientActionKeySource,
   formatUnitValue,
   interpretFuelLogSubmitError,
   parseIntStrict,
@@ -94,6 +95,10 @@ export function FuelLogFormModal({
   const [payableChecked, setPayableChecked] = useState(false);
   const [savedLog, setSavedLog] = useState<FuelLog | null>(null);
   const activeLog = log ?? savedLog;
+  // A chave deste lançamento: a nova tentativa (e a página recarregada) manda a mesma, e o servidor não grava duas vezes.
+  const [actionKeys] = useState(() => createFuelLogClientActionKeySource());
+  const actionIdRef = useRef<string | undefined>(undefined);
+  if (!log && actionIdRef.current === undefined) actionIdRef.current = actionKeys.take();
   const isEdit = Boolean(activeLog);
   const [vehicleId, setVehicleId] = useState(log?.vehicleId ?? "");
   const [fueledAt, setFueledAt] = useState(toDateTimeLocalValue(log?.fueledAt));
@@ -189,7 +194,13 @@ export function FuelLogFormModal({
         const updated = await updateFuelLog(context, activeLog.id, payload);
         onSaved(updated ?? undefined);
       } else {
-        const created = await createFuelLog(context, payload);
+        const createPayload: FuelLogCreatePayload = {
+          ...payload,
+          clientActionId: actionIdRef.current,
+        };
+        const created = await createFuelLog(context, createPayload);
+        // O servidor confirmou: o próximo formulário é outro lançamento, com outra chave.
+        actionKeys.release();
         // Após o create devolver o id, se marcado, dispara o lançamento em contas a pagar (o id só existe
         // aqui). Best-effort: falha NÃO desfaz o abastecimento — mantém o modal aberto para lançar na edição.
         if (created && payableChecked) {
@@ -223,8 +234,15 @@ export function FuelLogFormModal({
     }
   }
 
+  // Fechar é descartar o lançamento: o próximo formulário aberto ganha outra chave. Com o envio em andamento não há
+  // descarte: a chave só sai quando o servidor confirmar.
+  function handleClose() {
+    if (!log && !saving) actionKeys.release();
+    onClose();
+  }
+
   return (
-    <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open onClose={handleClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -442,7 +460,7 @@ export function FuelLogFormModal({
         </div>
 
         <footer style={footerStyle}>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+          <Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>

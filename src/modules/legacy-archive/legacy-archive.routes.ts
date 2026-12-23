@@ -44,6 +44,10 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
     requireLegacyArchiveScreenPermission,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.export(request))),
   );
+  // B-LEILAO-ENVIO-E-RETORNO FA1 — fotos do sistema antigo no dossiê do processo. A permissão e o recorte são os das fotos
+  // da vistoria de hoje; não é a tela do acervo, por isso não pede as chaves dele.
+  router.get("/impound-processes/:processId/legacy-photos", requirePermission("impound:read"), handleAsyncRoute(async (request, response) => sendResult(response, await controller.listProcessPhotos(request))));
+  router.get("/impound-processes/:processId/legacy-photos/:photoId/file", requirePermission("impound:read"), handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadProcessPhoto(request))));
   // O leitor permanece GET-only. O pedido é um ato do fluxo durável de aprovações, sob /approvals.
   router.post(
     "/approvals/legacy-archive-exports",

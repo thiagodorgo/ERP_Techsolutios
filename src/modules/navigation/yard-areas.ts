@@ -1,0 +1,1317 @@
+// B-DEPLOY-ACESSOS-INICIAIS, fatia F6 — a classe de cada rota de `/api/v1` para quem NÃO vê a empresa inteira.
+//
+//   - SEPARA: a pessoa entra e vê só o que é dela; `evidence` é o teste que prova;
+//   - FECHADA: a área ainda não separa por pátio. Só a empresa inteira entra, até o bloco dono (`owner`) entregar;
+//   - DA_ORGANIZACAO: o dado é da empresa ou da própria pessoa, sem pátio nele; as permissões da rota decidem;
+//   - ABERTA: a pessoa entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos iniciais (F1b)
+//     cobra cada uma, e `owner` diz quem separa;
+//   - FORA_DA_TRAVA: pública, sessão própria ou console da plataforma, que tem guarda própria.
+//
+// ROTA NOVA: escreva a linha dela aqui. Sem linha ela é tratada como FECHADA e `tests/b-deploy-trava-area.test.ts`
+// fica vermelho. Na dúvida, ABERTA com dono; SEPARA exige o teste, com sessão real, em que o recurso de outro pátio
+// responde como o inexistente. Quem separa uma área muda a linha dela no mesmo PR.
+
+import { normalizeRoutePath } from "./route-modules.js";
+
+export type YardAreaClass = "SEPARA" | "FECHADA" | "DA_ORGANIZACAO" | "ABERTA" | "FORA_DA_TRAVA";
+
+export type YardArea = {
+  readonly method: string;
+  readonly pattern: string;
+  readonly area: string;
+  readonly class: YardAreaClass;
+  // Bloco que vai separar a área; `null` quando não há o que separar.
+  readonly owner: string | null;
+  // Permissões que levam à área: basta uma. `*` = qualquer sessão da organização.
+  readonly reach: readonly string[];
+  readonly evidence: string | null;
+};
+
+const ANY_SIGNED_IN: readonly string[] = ["*"];
+
+export const UNKNOWN_AREA_CLOSED: YardArea = {
+  method: "*", pattern: "**", area: "rota-sem-classe", class: "FECHADA", owner: "quem criou a rota", reach: ANY_SIGNED_IN, evidence: null,
+};
+
+function area(shared: Omit<YardArea, "method" | "pattern">, routes: readonly string[]): YardArea[] {
+  return routes.map((route) => {
+    const [method = "", pattern = ""] = route.split(" ");
+    return { method, pattern, ...shared };
+  });
+}
+
+export const YARD_AREAS: readonly YardArea[] = [
+  // O console da plataforma é o único prefixo inteiro: a guarda dele recusa quem é de organização.
+  { method: "*", pattern: "/platform/**", area: "plataforma", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
+
+  // ---- Rotas que chegam em outro PR e já têm classe, para não nascerem trancadas ----
+  // A lista mínima de veículos para alocar a OS (F3 deste bloco).
+  { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
+    owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
+  // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
+  { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
+    owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  { method: "POST", pattern: "/financial-cash-sessions/open", area: "caixa-do-patio", class: "SEPARA",
+    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  { method: "POST", pattern: "/financial-cash-sessions/:cashSessionId/close", area: "caixa-do-patio", class: "SEPARA",
+    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+
+  // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
+  ...area({
+    area: "publico", class: "FORA_DA_TRAVA", owner: null,
+    reach: [],
+    evidence: null,
+  }, [
+    "GET /health",
+    "GET /health/ready",
+    "GET /health/worker",
+    "POST /webhooks/billing/:provider",
+  ]),
+  ...area({
+    area: "sessao-propria", class: "FORA_DA_TRAVA", owner: null,
+    reach: [],
+    evidence: null,
+  }, [
+    "POST /auth/login",
+    "POST /auth/logout",
+    "POST /auth/refresh",
+    "POST /auth/active-tenant",
+    "POST /auth/password",
+    "POST /auth/password-recovery/request",
+    "POST /auth/password-recovery/complete",
+    "POST /auth/invitations/accept",
+    "POST /auth/mfa/challenge/enroll",
+    "POST /auth/mfa/challenge/confirm",
+    "POST /auth/mfa/enroll",
+    "POST /auth/mfa/confirm",
+    "POST /auth/mfa/verify",
+    "GET /auth/identity-links",
+    "POST /auth/identity-links",
+    "DELETE /auth/identity-links/:id",
+    "GET /me",
+    "GET /me/tenants",
+    "GET /me/account",
+    "GET /me/preferences",
+    "PATCH /me/preferences",
+    "GET /navigation/menu",
+    "GET /mobile/bootstrap",
+    "POST /mobile/location-consent",
+    "POST /mobile/location-consent/revoke",
+  ]),
+
+  // ---- SEPARA: a pessoa entra e vê só o que é dela ----
+  ...area({
+    area: "alcance-e-convite", class: "SEPARA", owner: null,
+    reach: ["users.manage"],
+    evidence: "tests/b-grv-usuario-alvo-escopo-db.test.ts",
+  }, [
+    "GET /users/:userId/access-scope",
+    "PUT /users/:userId/access-scope",
+  ]),
+  ...area({
+    area: "alcance-e-convite", class: "SEPARA", owner: null,
+    reach: ["users.manage"],
+    evidence: "tests/b-usuario-convite-email-db.test.ts",
+  }, [
+    "POST /auth/users/:userId/invite",
+  ]),
+  ...area({
+    area: "patios", class: "SEPARA", owner: null,
+    reach: ["yard:create", "yard:read", "yard:update"],
+    evidence: "tests/B-LEG-M11-07-yard-404.test.ts",
+  }, [
+    "GET /yards",
+    "POST /yards",
+    "GET /yards/:yardId",
+    "PATCH /yards/:yardId",
+    "GET /yards/:yardId/occupancy",
+    "GET /yards/:yardId/areas",
+    "POST /yards/:yardId/areas",
+    "GET /yard-areas/:areaId",
+    "PATCH /yard-areas/:areaId",
+    "GET /yard-areas/:areaId/spots",
+    "POST /yard-areas/:areaId/spots",
+    "GET /yard-spots/:spotId",
+    "PATCH /yard-spots/:spotId",
+  ]),
+  ...area({
+    area: "painel-do-patio", class: "SEPARA", owner: null,
+    reach: ["impound:read", "impound:read_dashboard"],
+    evidence: "tests/patios-dashboard-analytics-db.test.ts",
+  }, [
+    "GET /patios/dashboard/summary",
+  ]),
+  ...area({
+    area: "processos", class: "SEPARA", owner: null,
+    reach: [
+      "impound:allocate", "impound:create", "impound:hold", "impound:read", "impound:transition",
+      "impound:update", "impound:void", "release:process",
+    ],
+    evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
+  }, [
+    "GET /impound-processes",
+    "POST /impound-processes",
+    "GET /impound-processes/:processId",
+    "PATCH /impound-processes/:processId",
+    "GET /impound-processes/exit-aggregates",
+    "GET /impound-processes/branch-options",
+    "GET /impound-processes/:processId/events",
+    "GET /impound-processes/:processId/verify",
+    "GET /impound-processes/:processId/issuing-letterhead",
+    "POST /impound-processes/:processId/transitions",
+    "POST /impound-processes/:processId/exits",
+    "POST /impound-processes/:processId/hold",
+    "POST /impound-processes/:processId/hold/release",
+    "POST /impound-processes/:processId/void",
+    "POST /impound-processes/:processId/reentry",
+    "POST /impound-processes/:processId/judicial-exit",
+    "GET /impound-processes/:processId/legal-restrictions",
+    "POST /impound-processes/:processId/legal-restrictions",
+    "PATCH /impound-processes/:processId/legal-restrictions/:restrictionId",
+    "PATCH /impound-processes/:processId/operational-profile",
+    "POST /impound-processes/:processId/spot",
+    "DELETE /impound-processes/:processId/spot",
+    "POST /impound-processes/:processId/spot/move",
+  ]),
+  ...area({
+    area: "entrada", class: "SEPARA", owner: null,
+    reach: ["charging:read", "impound:create", "impound:read"],
+    evidence: "tests/b-fecha-recepcao-acesso-db.test.ts",
+  }, [
+    "GET /impound-processes/entry-options",
+    "GET /impound-processes/entry-charge-suggestion",
+    "GET /impound-processes/entry-charge-preview",
+  ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: [
+      "impound:inspect", "impound:read", "impound:record_entry_inspection", "screen:patios:processo:fotos",
+      "screen:patios:processo:fotos:invalidar",
+    ],
+    evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
+  }, [
+    "GET /impound-processes/:processId/inspection",
+    "PUT /impound-processes/:processId/inspection",
+    "GET /impound-processes/:processId/inspection/versions",
+    "POST /impound-processes/:processId/inspection/versions",
+    "POST /impound-processes/:processId/inspection/photos",
+    "POST /impound-processes/:processId/inspection/complete",
+    "GET /impound-processes/:processId/inspection/photos/history",
+    "GET /impound-processes/:processId/inspection/photos/:photoId/download",
+    "POST /impound-processes/:processId/inspection/photos/:photoId/invalidate",
+    "GET /impound-inspection-review",
+  ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:read", "impound:read", "impound:update", "impound:yard_checklist_create"],
+    evidence: "tests/b-leg-m02-03-yard-mobile-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/checklist-runs",
+    "POST /impound-processes/:processId/checklist-runs",
+    "POST /impound-processes/:processId/link-checklist-run",
+    "GET /impound-processes/:processId/yard-checklist-comparison",
+    "GET /mobile/yard-processes",
+    "GET /mobile/yard-checklists/:processId/available",
+  ]),
+  ...area({
+    area: "historico-de-custodia", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/b-seg-recorte-f07c-custody-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/custody-history",
+  ]),
+  ...area({
+    area: "documentos-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:notify", "impound:read", "release:process", "screen:patios:termos:imprimir"],
+    evidence: "tests/b-seg-recorte-f06-children-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/documents",
+    "POST /impound-processes/:processId/documents",
+    "GET /impound-processes/:processId/documents/:documentId",
+    "GET /impound-processes/:processId/documents/:documentId/versions",
+    "POST /impound-processes/:processId/documents/:documentId/versions",
+    "POST /impound-processes/:processId/documents/:documentType/issue-and-print",
+    "GET /impound-processes/:processId/qr-label",
+    "GET /impound-qr/:code",
+    "GET /impound-processes/:processId/received-documents",
+    "POST /impound-processes/:processId/received-documents",
+    "POST /impound-processes/:processId/received-documents/:documentId/void",
+  ]),
+  ...area({
+    area: "pessoas-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read", "impound:update", "release:process"],
+    evidence: "tests/b-seg-recorte-f04b-parties-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/parties",
+    "POST /impound-processes/:processId/parties",
+    "GET /impound-processes/:processId/parties/insights",
+    "POST /impound-processes/:processId/parties/:roleId/end",
+    "GET /impound-processes/:processId/exit-documents/prints",
+    "GET /impound-processes/:processId/exit-documents/:documentType",
+    "POST /impound-processes/:processId/exit-documents/:documentType/prints",
+  ]),
+  ...area({
+    area: "consulta-externa-do-processo", class: "SEPARA", owner: null,
+    reach: ["parties:external_lookup"],
+    evidence: "tests/external-lookup-reads-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/external-owner-lookup",
+    "GET /impound-processes/:processId/external-owner-lookups",
+    "POST /impound-processes/:processId/external-vehicle-lookup",
+    "GET /impound-processes/:processId/external-vehicle-lookups",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: [
+      "charging:create", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
+      "screen:financial_receipt_detail",
+      "screen:impound_charges", "screen:impound_settlement",
+    ],
+    evidence: "tests/charging-yard-scope-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/charges",
+    "POST /impound-processes/:processId/charges",
+    "GET /impound-processes/:processId/charges/statement",
+    "GET /impound-processes/:processId/charges/settlement-preview",
+    "POST /impound-processes/:processId/charges/removal",
+    "POST /impound-processes/:processId/charges/settle",
+    "GET /impound-processes/:processId/charge-comments",
+    "POST /impound-processes/:processId/charge-comments",
+    "GET /impound-processes/:processId/entry-charge-options",
+    "GET /impound-processes/:processId/entry-charges",
+    "POST /impound-processes/:processId/entry-charges",
+    "GET /impound-processes/:processId/settlement-receipts",
+    "GET /impound-processes/:processId/settlement-receipt/:id",
+    "GET /impound-processes/:processId/settlement-receipt/:id/logo",
+    "POST /impound-processes/:processId/settlement-receipt/:id/reverse",
+  ]),
+  // A Visão da organização (B-USERS-CONCESSAO-PAINEL): só dá ou tira de quem está no alcance de quem age.
+  ...area({
+    area: "visao-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["users:grant_organization_view"],
+    evidence: "tests/users-concessao-visao-db.test.ts",
+  }, [
+    "PUT /users/:userId/organization-view",
+    "DELETE /users/:userId/organization-view",
+  ]),
+  // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
+  ...area({
+    area: "fotos-antigas-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/leg-fotos-antigo-processo-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/legacy-photos",
+    "GET /impound-processes/:processId/legacy-photos/:photoId/file",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["charging:online_payment", "impound_payments:read", "screen:impound_online_payment"],
+    evidence: "tests/b-seg-recorte-f01-payments-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/online-payment",
+    "POST /impound-processes/:processId/online-payment",
+    "GET /impound-processes/:processId/online-payments",
+  ]),
+  ...area({
+    area: "liberacao", class: "SEPARA", owner: null,
+    reach: ["impound:read", "impound:transition", "release:approve", "release:process", "release:revert"],
+    evidence: "tests/b-grv-tela-operacao-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/release",
+    "GET /impound-processes/:processId/release/term",
+    "GET /impound-processes/:processId/release/carrier-check",
+    "POST /impound-processes/:processId/release/start",
+    "POST /impound-processes/:processId/release/recipient",
+    "POST /impound-processes/:processId/release/transport",
+    "POST /impound-processes/:processId/release/checks",
+    "POST /impound-processes/:processId/release/approve",
+    "POST /impound-processes/:processId/release/revert",
+    "POST /impound-processes/:processId/release/consume",
+    "POST /impound-processes/:processId/release/for-repair/start",
+    "POST /impound-processes/:processId/release/for-repair/return",
+  ]),
+  ...area({
+    area: "liberacao", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "impound:read", "legacy_archive:read_financial"],
+    evidence: "tests/b-leg-m03-conferencia-registro-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/release/legacy-billed-period",
+    "POST /impound-processes/:processId/release/legacy-billed-period",
+    "GET /impound-processes/:processId/release/legacy-billed-period/review",
+    "GET /impound-processes/legacy-billed-periods/queue",
+  ]),
+  ...area({
+    area: "notificacoes-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:notify", "impound:read"],
+    evidence: "tests/b-seg-recorte-f07a-notifications-db.test.ts",
+  }, [
+    "GET /impound-notifications",
+    "GET /impound-notifications/to-notify",
+    "GET /impound-processes/:processId/notifications",
+    "POST /impound-processes/:processId/notifications/:notificationId/waive",
+  ]),
+  ...area({
+    area: "notificacoes-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:notify"],
+    evidence: "tests/b-leg-m05-06-register-performed-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/notifications/register-performed",
+  ]),
+  ...area({
+    area: "notificacoes-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:notify", "impound:read"],
+    evidence: "tests/b-leg-m08-05-recorte-patio-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/notifications/:notificationId/issue",
+    "POST /impound-processes/:processId/notifications/:notificationId/letter",
+    "GET /impound-processes/:processId/notifications/:notificationId/dispatches",
+    "POST /impound-processes/:processId/notifications/:notificationId/dispatches",
+    "POST /impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/return",
+    "POST /impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/void",
+  ]),
+  ...area({
+    area: "apresentacoes", class: "SEPARA", owner: null,
+    reach: ["presentation:manage", "presentation:read"],
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
+  }, [
+    "GET /impound-presentations",
+    "PATCH /impound-processes/:processId/presentations/:presentationId",
+    "POST /impound-processes/:processId/presentations/:presentationId/complete",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:pickup", "auction:pickup_authorization_revoke", "impound:read", "impound:transition"],
+    evidence: "tests/b-leg-m06-05-auction-pickup-atomic-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/auction",
+    "POST /impound-processes/:processId/auction/pickup",
+    "POST /impound-processes/:processId/auction/pickup-authorization",
+    "POST /impound-processes/:processId/auction/pickup-authorizations/:authorizationId/replace",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "auction:record_result", "impound:read", "impound:transition"],
+    evidence: "tests/b-leg-m06-01c-p-auction-scope-db.test.ts",
+  }, [
+    "GET /impound-processes/auction-funnel",
+    "GET /auction-events/summary",
+    "GET /auction-events/:eventId/lots",
+    "POST /auction-events/:eventId/publish",
+    "POST /auction-events/:eventId/results",
+    "POST /auction-events/:eventId/result-import",
+    "POST /auction-events/:eventId/lots/:lotId/withdraw",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"],
+    evidence: "tests/auction-lot-dispatch-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/lot-dispatches",
+    "POST /auction-events/:eventId/lot-dispatches",
+    "POST /auction-events/:eventId/lot-dispatches/:dispatchId/send",
+    "POST /auction-events/:eventId/lot-dispatches/:dispatchId/resend",
+  ]),
+  ...area({
+    area: "tabelas-de-preco", class: "SEPARA", owner: null,
+    reach: ["price_tables:create", "price_tables:read", "price_tables:update"],
+    evidence: "tests/b-seg-recorte-f02-price-tables-db.test.ts",
+  }, [
+    "GET /price-tables",
+    "POST /price-tables",
+    "GET /price-tables/:priceTableId",
+    "PATCH /price-tables/:priceTableId",
+  ]),
+  ...area({
+    area: "tabelas-de-preco", class: "SEPARA", owner: null,
+    reach: ["price_tables:create", "price_tables:read", "price_tables:update"],
+    evidence: "tests/b-seg-rotas-planilha-patio-db.test.ts",
+  }, [
+    "GET /price-tables/yard-sheets",
+    "POST /price-tables/yard-sheets",
+    "GET /price-tables/yard-sheets/:sheetId",
+    "GET /price-tables/yard-sheets/:sheetId/items",
+    "POST /price-tables/yard-sheets/:sheetId/items",
+    "PATCH /price-tables/yard-sheet-items/:itemId",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: [
+      "fiscal_documents:archive_rejected", "fiscal_documents:cancel", "fiscal_documents:issue",
+      "fiscal_documents:read", "fiscal_documents:refresh", "screen:patios:processo:nfse",
+    ],
+    evidence: "tests/b-nfse-tela-f5-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/charges/:chargeId/nfse",
+    "POST /impound-processes/:processId/charges/:chargeId/nfse",
+    "GET /impound-processes/:processId/charges/:chargeId/nfse/pdf",
+    "GET /impound-processes/:processId/fiscal-documents",
+    "GET /fiscal/process-summaries",
+    "GET /fiscal/documents",
+    "GET /fiscal/documents/:documentId",
+    "POST /fiscal/documents/:documentId/refresh",
+    "POST /fiscal/documents/:documentId/cancel",
+    "POST /fiscal/documents/:documentId/archive",
+  ]),
+  ...area({
+    area: "regras-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_config:manage", "fiscal_documents:read"],
+    evidence: "tests/b-seg-rotas-fiscal-config-patio-db.test.ts",
+  }, [
+    "GET /fiscal/configuration",
+    "POST /fiscal/issuer-settings",
+    "POST /fiscal/tax-rules",
+  ]),
+  ...area({
+    area: "compras", class: "SEPARA", owner: null,
+    reach: [
+      "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",
+      "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read",
+      "screen:fleet.purchase-orders",
+    ],
+    evidence: "tests/b-frota-compras-db.test.ts",
+  }, [
+    "GET /purchase-orders",
+    "POST /purchase-orders",
+    "GET /purchase-orders/:purchaseOrderId",
+    "PATCH /purchase-orders/:purchaseOrderId",
+    "POST /purchase-orders/:purchaseOrderId/approve",
+    "POST /purchase-orders/:purchaseOrderId/reject",
+    "GET /purchase-quotes",
+    "POST /purchase-quotes",
+    "GET /purchase-quotes/:quoteId",
+    "PATCH /purchase-quotes/:quoteId",
+    "POST /purchase-quotes/:quoteId/approve",
+    "POST /purchase-quotes/:quoteId/reject",
+  ]),
+  ...area({
+    area: "prestadores", class: "SEPARA", owner: null,
+    reach: ["suppliers:create", "suppliers:read", "suppliers:update"],
+    evidence: "tests/leg-m09-03-supplier-access-db.test.ts",
+  }, [
+    "GET /suppliers",
+    "POST /suppliers",
+    "GET /suppliers/:supplierId",
+    "PATCH /suppliers/:supplierId",
+  ]),
+  ...area({
+    area: "equipes", class: "SEPARA", owner: null,
+    reach: ["teams:create", "teams:read", "teams:update"],
+    evidence: "tests/b-deploy-trava-area-db.test.ts",
+  }, [
+    "GET /teams",
+    "POST /teams",
+    "GET /teams/:teamId",
+    "PATCH /teams/:teamId",
+    "POST /teams/:teamId/members",
+    "DELETE /teams/:teamId/members/:userId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:read", "reports:yard_in_out", "reports:yard_removals"],
+    evidence: "tests/b-leg-m13-02-process-movements-db.test.ts",
+  }, [
+    "GET /reports/process-movements",
+    "GET /reports/process-movements/export",
+    "GET /reports/process-movements/exports/:exportJobId",
+    "GET /reports/removals",
+    "GET /reports/removals/export",
+    "GET /reports/removals/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/b-leg-m13-03-stock.test.ts",
+  }, [
+    "GET /reports/stock",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:read"],
+    evidence: "tests/leg-m13-05-edicts-db.test.ts",
+  }, [
+    "GET /reports/notification-edicts",
+    "GET /reports/notification-edicts/print",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["legacy_archive:export", "legacy_archive:read"],
+    evidence: "tests/leg-m11-08-archive-db.test.ts",
+  }, [
+    "GET /legacy-archive/export",
+    "GET /legacy-archive/records",
+    "GET /legacy-archive/records/:recordId",
+    "GET /legacy-archive/records/:recordId/attachments",
+    "GET /legacy-archive/records/:recordId/attachments/:attachmentId/file",
+    "GET /legacy-archive/summary",
+    "POST /approvals/legacy-archive-exports",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["impound:create", "legacy_archive:promote", "legacy_archive:read"],
+    evidence: "tests/legacy-archive-promotion.test.ts",
+  }, [
+    "POST /legacy-archive/records/:recordId/promotions",
+    "POST /approvals/legacy-archive-promotions",
+  ]),
+
+  // ---- FECHADA: ainda não separa por pátio; só a empresa inteira entra, até o bloco dono entregar ----
+  ...area({
+    area: "leilao-por-processo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F04a",
+    reach: [
+      "auction:appraise", "auction:manage", "auction:reclaim", "auction:record_result", "impound:read",
+      "impound:transition",
+    ],
+    evidence: null,
+  }, [
+    "POST /impound-processes/:processId/auction/eligibility",
+    "POST /impound-processes/:processId/auction/edicts",
+    "POST /impound-processes/:processId/auction/reclassify-scrap",
+    "POST /impound-processes/:processId/auction/reclassify-unrecoverable",
+    "POST /impound-processes/:processId/auction/attempts",
+    "POST /impound-processes/:processId/auction/appraisal",
+    "POST /impound-processes/:processId/auction/prep",
+    "POST /impound-processes/:processId/auction/lot",
+    "POST /impound-processes/:processId/auction/sale",
+    "POST /impound-processes/:processId/auction/close",
+    "POST /impound-processes/:processId/auction/default",
+    "POST /impound-processes/:processId/auction/reclaim",
+    "POST /impound-processes/:processId/auction/deserted",
+    "POST /impound-processes/:processId/auction/relot",
+    "POST /impound-processes/:processId/auction/withdraw-settled",
+    "GET /impound-processes/:processId/auction/settlement",
+    "POST /impound-processes/:processId/auction/settlement",
+    "POST /impound-processes/:processId/auction/settlement/claim-balance",
+    "POST /impound-processes/:processId/auction/settlement/revert-funset",
+  ]),
+  ...area({
+    area: "evento-de-leilao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F05",
+    reach: ["auction:manage", "impound:read"],
+    evidence: null,
+  }, [
+    "GET /auction-events",
+    "POST /auction-events",
+    "GET /auction-events/:eventId",
+    "PATCH /auction-events/:eventId",
+    "POST /auction-events/:eventId/cancel",
+    "GET /auction-events/:eventId/eligible",
+    "POST /auction-events/:eventId/lots",
+  ]),
+  ...area({
+    area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: ANY_SIGNED_IN,
+    evidence: null,
+  }, [
+    "GET /financial-accounts",
+    "POST /financial-accounts",
+    "GET /financial-accounts/:financialAccountId",
+    "PATCH /financial-accounts/:financialAccountId",
+    "DELETE /financial-accounts/:financialAccountId",
+    "GET /financial-accounts/:financialAccountId/balance",
+    "GET /financial-accounts/:financialAccountId/statement",
+    "GET /financial-titles",
+    "POST /financial-titles",
+    "GET /financial-titles/:financialTitleId",
+    "PATCH /financial-titles/:financialTitleId",
+    "DELETE /financial-titles/:financialTitleId",
+    "GET /financial-titles/:financialTitleId/history",
+    "POST /financial-titles/:financialTitleId/pay",
+    "PATCH /financial-titles/:financialTitleId/status",
+    "POST /financial-titles/installments",
+    "POST /financial-titles/installments/preview",
+    "GET /financial-titles/next-document",
+    "GET /financial-entries",
+    "POST /financial-entries",
+    "GET /financial-entries/:financialEntryId",
+    "PATCH /financial-entries/:financialEntryId",
+    "DELETE /financial-entries/:financialEntryId",
+    "PATCH /financial-entries/:financialEntryId/reconcile",
+    "POST /financial-entries/:financialEntryId/reverse",
+    "GET /financial-entries/aggregate",
+    "GET /financial-entries/reconciliation-policy",
+    "GET /financial-settlements",
+    "GET /financial-summary",
+    "GET /financial-periods",
+    "GET /financial-periods/:period",
+    "POST /financial-periods/:period/close",
+    "POST /financial-periods/:period/reopen",
+    "GET /financial-categories",
+    "POST /financial-categories",
+    "GET /financial-categories/:financialCategoryId",
+    "PATCH /financial-categories/:financialCategoryId",
+    "GET /financial-categories/origin-usage",
+    "GET /financial-categories/suggestion",
+    "GET /cost-centers",
+    "POST /cost-centers",
+    "GET /cost-centers/:costCenterId",
+    "PATCH /cost-centers/:costCenterId",
+    "GET /cost-centers/usage",
+    "POST /financial-institutions",
+    "PATCH /financial-institutions/:financialInstitutionId",
+    "GET /cheques",
+    "POST /cheques",
+    "GET /cheques/:chequeId",
+    "PATCH /cheques/:chequeId",
+    "DELETE /cheques/:chequeId",
+    "POST /cheques/:chequeId/deposit",
+    "POST /cheques/:chequeId/clear",
+    "POST /cheques/:chequeId/bounce",
+    "POST /cheques/:chequeId/cancel",
+    "POST /cheques/:chequeId/unlink-title",
+    "GET /group-panel/scope",
+    "GET /group-panel/summary",
+    "GET /reports/financial-titles",
+    "GET /reports/financial-titles/export",
+    "GET /reports/exports/:exportJobId",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    reach: [
+      "financial_titles:create", "financial_titles:read", "financial_titles:update",
+      "work_order_financials:create", "work_order_financials:read", "work_order_financials:update",
+    ],
+    evidence: null,
+  }, [
+    "GET /work-orders/:workOrderId/financial-items",
+    "POST /work-orders/:workOrderId/financial-items",
+    "PATCH /work-orders/:workOrderId/financial-items/:itemId",
+    "DELETE /work-orders/:workOrderId/financial-items/:itemId",
+    "POST /work-orders/:workOrderId/invoice",
+    "GET /fuel-logs/:id/payable",
+    "POST /fuel-logs/:id/payable",
+    "DELETE /fuel-logs/:id/payable",
+    "GET /maintenance-orders/:id/payable",
+    "POST /maintenance-orders/:id/payable",
+    "DELETE /maintenance-orders/:id/payable",
+    "GET /fines/:id/payable",
+    "POST /fines/:id/payable",
+    "DELETE /fines/:id/payable",
+    "GET /insurance-policies/:id/payable",
+    "POST /insurance-policies/:id/payable",
+    "DELETE /insurance-policies/:id/payable",
+  ]),
+  ...area({
+    area: "tarifas", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F02b",
+    reach: ["screen:billing_catalog", "tariffs:create", "tariffs:read", "tariffs:update"],
+    evidence: null,
+  }, [
+    "GET /tariffs",
+    "POST /tariffs",
+    "GET /tariffs/:tariffId",
+    "PATCH /tariffs/:tariffId",
+  ]),
+  ...area({
+    area: "comissoes-e-extrato", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO",
+    reach: [
+      "commissions:calculate", "commissions:manage_policy", "commissions:read", "commissions:settle",
+      "professional_statements:create", "professional_statements:read", "professional_statements:update",
+      "screen:fleet.statement", "screen:fleet.statementDetail",
+    ],
+    evidence: null,
+  }, [
+    "GET /commissions/basis-events",
+    "POST /commissions/basis-events",
+    "GET /commissions/calculations",
+    "GET /commissions/overview",
+    "GET /commissions/payees",
+    "GET /commissions/payees/:userId/overview",
+    "GET /commissions/policies",
+    "POST /commissions/policies",
+    "GET /commissions/rates",
+    "PUT /commissions/rates/payees/:userId",
+    "GET /commissions/rates/payees/:userId/history",
+    "POST /commissions/reconcile",
+    "POST /commissions/settlements",
+    "GET /commissions/statements",
+    "GET /commissions/statements/summary",
+    "GET /professional-statements",
+    "POST /professional-statements",
+    "GET /professional-statements/:groupId",
+    "PATCH /professional-statements/:groupId",
+    "DELETE /professional-statements/:groupId",
+  ]),
+  ...area({
+    area: "estoque-e-orcamentos", class: "FECHADA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: [
+      "cycle_counts:create", "cycle_counts:read", "inventory_items:create", "inventory_items:read",
+      "inventory_items:update", "service_quotes:approve", "service_quotes:create", "service_quotes:read",
+      "service_quotes:update", "stock_movements:create", "stock_movements:read",
+    ],
+    evidence: null,
+  }, [
+    "GET /inventory-items",
+    "POST /inventory-items",
+    "GET /inventory-items/:itemId",
+    "PATCH /inventory-items/:itemId",
+    "GET /inventory-items/:itemId/custody-summary",
+    "POST /inventory-items/abc-recalculate",
+    "GET /inventory-items/consumption-ranking",
+    "GET /stock-movements",
+    "POST /stock-movements",
+    "GET /stock-movements/:movementId",
+    "POST /stock-movements/:movementId/reverse",
+    "GET /cycle-counts",
+    "POST /cycle-counts",
+    "GET /cycle-counts/:cycleCountId",
+    "POST /cycle-counts/:cycleCountId/cancel",
+    "POST /cycle-counts/:cycleCountId/close",
+    "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
+    "GET /service-quotes",
+    "POST /service-quotes",
+    "GET /service-quotes/:serviceQuoteId",
+    "PATCH /service-quotes/:serviceQuoteId",
+    "POST /service-quotes/:serviceQuoteId/approve",
+    "POST /service-quotes/:serviceQuoteId/share",
+    "PATCH /service-quotes/:serviceQuoteId/status",
+    "GET /service-quotes/:serviceQuoteId/items",
+    "POST /service-quotes/:serviceQuoteId/items",
+    "PATCH /service-quotes/:serviceQuoteId/items/:itemId",
+    "DELETE /service-quotes/:serviceQuoteId/items/:itemId",
+  ]),
+  ...area({
+    area: "usuarios", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S1",
+    reach: ["users.manage", "users.read"],
+    evidence: null,
+  }, [
+    "GET /users",
+    "POST /users",
+    "GET /users/:userId",
+    "PATCH /users/:userId",
+    "POST /users/access-grants",
+    "GET /users/:userId/permission-grants",
+    "POST /users/:userId/permission-grants",
+    "DELETE /users/:userId/permission-grants/:grantId",
+  ]),
+  ...area({
+    area: "senhas-sessoes-e-trilha", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S2",
+    reach: ["audit.read", "sessions:read", "sessions:revoke", "users.manage"],
+    evidence: null,
+  }, [
+    "POST /auth/users/:userId/reset-password",
+    "POST /auth/users/:userId/reset-second-factor",
+    "GET /sessions",
+    "GET /sessions/access-history",
+    "POST /sessions/:id/revoke",
+    "GET /audit-events",
+  ]),
+  ...area({
+    area: "escrita-de-filial", class: "SEPARA", owner: null,
+    reach: ["branches:create", "branches:update"],
+    evidence: "tests/b-seg-filial-escrita-db.test.ts",
+  }, [
+    "POST /branches",
+    "PATCH /branches/:branchId",
+    "POST /branches/:branchId/logo",
+    "DELETE /branches/:branchId/logo",
+  ]),
+  ...area({
+    area: "importacao-do-antigo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F13",
+    reach: [
+      "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
+      "legacy_import:read_holds", "legacy_import:read_reconciliation",
+    ],
+    evidence: null,
+  }, [
+    "GET /legacy-import/issues",
+    "POST /legacy-import/issues/:issueId/resolve",
+    "GET /legacy-import/batches/:batchId/reconciliation",
+    "POST /legacy-import/media-uploads",
+    "GET /legacy-import/media-uploads/:uploadId",
+    "POST /legacy-import/media-uploads/:uploadId/abort",
+    "POST /legacy-import/media-uploads/:uploadId/complete",
+    "POST /legacy-import/media-uploads/:uploadId/parts/:partNumber/presign",
+  ]),
+  ...area({
+    area: "classificacao-fiscal", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F03",
+    reach: ["fiscal_config:manage"],
+    evidence: null,
+  }, [
+    "POST /fiscal/service-classifications",
+  ]),
+  ...area({
+    area: "criar-e-anular-apresentacao", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F07b",
+    reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],
+    evidence: null,
+  }, [
+    "POST /impound-processes/:processId/presentations",
+    "POST /impound-processes/:processId/presentations/:presentationId/void",
+  ]),
+  ...area({
+    area: "gravar-reboque-e-guincheiro", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F10a/F10b",
+    reach: ["provider_vehicles:create", "tow_drivers:create", "tow_drivers:update"],
+    evidence: null,
+  }, [
+    "POST /provider-vehicles",
+    "POST /tow-drivers",
+    "PATCH /tow-drivers/:driverId",
+    "POST /tow-drivers/from-user",
+  ]),
+
+  // ---- DA_ORGANIZACAO: o dado é da empresa ou da própria pessoa; não há pátio nele ----
+  ...area({
+    area: "clientes-e-pessoas", class: "DA_ORGANIZACAO", owner: null,
+    reach: [
+      "customers:create", "customers:read", "customers:update", "impound:read", "parties:bank_account_manage",
+      "parties:create", "parties:external_lookup", "parties:merge", "parties:read", "parties:read_personal",
+      "parties:screen_authorized_transporters", "parties:update", "parties:update_address",
+    ],
+    evidence: null,
+  }, [
+    "GET /customers",
+    "POST /customers",
+    "GET /customers/:customerId",
+    "PATCH /customers/:customerId",
+    "GET /parties",
+    "POST /parties",
+    "GET /parties/:partyId",
+    "PATCH /parties/:partyId",
+    "PATCH /parties/:partyId/address",
+    "GET /parties/:partyId/personal-data",
+    "GET /parties/:partyId/bank-accounts",
+    "POST /parties/:partyId/bank-accounts",
+    "POST /parties/bank-accounts/:accountId/confirm",
+    "GET /parties/bank-accounts/:accountId/events",
+    "POST /parties/:partyId/unmerge",
+    "GET /parties/merges",
+    "POST /parties/merges",
+    "GET /parties/duplicates",
+    "POST /parties/similar",
+    "GET /parties/registry",
+    "GET /parties/registry/preferences",
+    "PUT /parties/registry/preferences",
+    "POST /parties/registry/search",
+    "GET /parties/process-filters/preferences",
+    "PUT /parties/process-filters/preferences",
+    "GET /parties/authorized-transporters",
+    "POST /parties/authorized-transporters",
+    "GET /parties/external-lookups/me",
+  ]),
+  ...area({
+    area: "cadastros-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ANY_SIGNED_IN,
+    evidence: null,
+  }, [
+    "GET /branches",
+    "GET /branches/:branchId",
+    "GET /branches/:branchId/logo",
+    "GET /branches/logo-by-yard/:yardId",
+    "GET /vehicle-types",
+    "POST /vehicle-types",
+    "GET /vehicle-types/:vehicleTypeId",
+    "PATCH /vehicle-types/:vehicleTypeId",
+    "GET /document-types",
+    "POST /document-types",
+    "GET /document-types/:documentTypeId",
+    "PATCH /document-types/:documentTypeId",
+    "GET /service-catalog",
+    "POST /service-catalog",
+    "GET /service-catalog/:serviceId",
+    "PATCH /service-catalog/:serviceId",
+    "GET /tags",
+    "POST /tags",
+    "GET /tags/:tagId",
+    "PATCH /tags/:tagId",
+    "GET /holidays",
+    "POST /holidays",
+    "GET /holidays/:holidayId",
+    "PATCH /holidays/:holidayId",
+    "GET /pois",
+    "POST /pois",
+    "GET /pois/:poiId",
+    "PATCH /pois/:poiId",
+    "GET /geographic-codes",
+    "POST /geographic-codes",
+    "GET /geographic-codes/:codeId",
+    "PATCH /geographic-codes/:codeId",
+    "GET /geo/cep/:cep",
+    "GET /financial-institutions",
+    "GET /financial-institutions/:financialInstitutionId",
+    "GET /expense-categories",
+    "GET /expense-policies",
+    "GET /faq",
+    "POST /faq",
+    "GET /faq/:faqId",
+    "PATCH /faq/:faqId",
+    "GET /reference-documents",
+    "GET /reference-documents/:documentId",
+    "GET /roles",
+    "GET /roles/:role",
+    "GET /tenants",
+    "GET /tenants/:tenantId",
+    "GET /tenant-settings",
+    "GET /tenant-settings/:key",
+    "PUT /tenant-settings/:key",
+    "GET /billing/subscription",
+    "GET /reports/scopes",
+    "GET /tenant/checklist-components",
+    "GET /tenant/checklists",
+    "POST /tenant/checklists",
+    "GET /tenant/checklists/:checklistId",
+    "PATCH /tenant/checklists/:checklistId",
+    "DELETE /tenant/checklists/:checklistId",
+    "POST /tenant/checklists/:checklistId/publish",
+    "GET /tenant/checklists/templates",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: [
+      "authority_credentials:manage", "authority_units:create", "authority_units:read",
+      "authority_units:update", "impound:read", "impound:update", "jurisdiction:create", "jurisdiction:read",
+      "jurisdiction:update", "platform:vehicle-identity-unmerge:manage", "vehicle_identity:merge",
+    ],
+    evidence: null,
+  }, [
+    "GET /jurisdiction-defaults",
+    "GET /jurisdiction-profiles",
+    "POST /jurisdiction-profiles",
+    "GET /jurisdiction-profiles/:profileId",
+    "PATCH /jurisdiction-profiles/:profileId",
+    "GET /authority-units",
+    "POST /authority-units",
+    "GET /authority-units/:unitId",
+    "PATCH /authority-units/:unitId",
+    "GET /authority-credentials",
+    "POST /authority-credentials",
+    "POST /authority-credentials/:credentialId/photo-upload",
+    "POST /authority-credentials/:credentialId/reactivate",
+    "POST /authority-credentials/:credentialId/revoke",
+    "POST /authority-credentials/:credentialId/rotate-password",
+    "POST /authority-credentials/:credentialId/suspend",
+    "GET /letter-cadastros/auctioneers",
+    "POST /letter-cadastros/auctioneers",
+    "PATCH /letter-cadastros/auctioneers/:id",
+    "DELETE /letter-cadastros/auctioneers/:id",
+    "PUT /letter-cadastros/auctioneers/assignments/by-edict",
+    "GET /letter-cadastros/authority-seals",
+    "POST /letter-cadastros/authority-seals",
+    "PATCH /letter-cadastros/authority-seals/:id",
+    "DELETE /letter-cadastros/authority-seals/:id",
+    "GET /letter-cadastros/signatories",
+    "POST /letter-cadastros/signatories",
+    "PATCH /letter-cadastros/signatories/:id",
+    "DELETE /letter-cadastros/signatories/:id",
+    "GET /vehicle-identities",
+    "POST /vehicle-identities",
+    "GET /vehicle-identities/:identityId",
+    "PATCH /vehicle-identities/:identityId",
+    "POST /vehicle-identities/:identityId/unmerge-admin",
+    "POST /vehicle-identities/:targetId/merge",
+  ]),
+  ...area({
+    area: "proprios-avisos", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["notifications:create", "notifications:read", "notifications:update"],
+    evidence: null,
+  }, [
+    "GET /notifications",
+    "GET /notifications/unread-count",
+    "POST /notifications/read-all",
+    "POST /notifications/:notificationId/read",
+    "POST /notifications/:notificationId/archive",
+    "GET /notifications/scheduled",
+    "POST /notifications/scheduled",
+    "GET /notifications/scheduled/:scheduledNotificationId",
+    "DELETE /notifications/scheduled/:scheduledNotificationId",
+    "GET /notifications/scheduled/central",
+    "DELETE /notifications/scheduled/central/:scheduledNotificationId",
+  ]),
+  ...area({
+    area: "proprias-comissoes", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["commissions:read_own"],
+    evidence: null,
+  }, [
+    "GET /commissions/calculations/mine",
+    "GET /commissions/mine/overview",
+    "GET /commissions/rates/mine",
+    "GET /commissions/statements/my-summary",
+  ]),
+  ...area({
+    area: "frota", class: "DA_ORGANIZACAO", owner: null,
+    reach: [
+      "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
+      "fines:read", "fines:update", "fuel_logs:create", "fuel_logs:read", "fuel_logs:update",
+      "insurance_policies:create", "insurance_policies:read", "insurance_policies:update",
+      "maintenance_orders:create", "maintenance_orders:read", "maintenance_orders:update",
+      "notifications:update", "screen:fleet.damages", "screen:fleet.fines", "screen:fleet.fuel",
+      "screen:fleet.insurance", "screen:fleet.maintenance", "screen:registry.vehicles", "vehicles:create",
+      "vehicles:read", "vehicles:update",
+    ],
+    evidence: null,
+  }, [
+    "GET /vehicles",
+    "POST /vehicles",
+    "GET /vehicles/:vehicleId",
+    "PATCH /vehicles/:vehicleId",
+    "GET /fuel-logs",
+    "POST /fuel-logs",
+    "GET /fuel-logs/:fuelLogId",
+    "PATCH /fuel-logs/:fuelLogId",
+    "GET /maintenance-orders",
+    "POST /maintenance-orders",
+    "GET /maintenance-orders/odometer-suggestion",
+    "GET /maintenance-orders/:maintenanceOrderId",
+    "PATCH /maintenance-orders/:maintenanceOrderId",
+    "GET /maintenance-orders/:maintenanceOrderId/items",
+    "POST /maintenance-orders/:maintenanceOrderId/items",
+    "PATCH /maintenance-orders/:maintenanceOrderId/items/:itemId",
+    "DELETE /maintenance-orders/:maintenanceOrderId/items/:itemId",
+    "GET /fines",
+    "POST /fines",
+    "GET /fines/:fineId",
+    "PATCH /fines/:fineId",
+    "GET /insurance-policies",
+    "POST /insurance-policies",
+    "GET /insurance-policies/:insurancePolicyId",
+    "PATCH /insurance-policies/:insurancePolicyId",
+    "GET /damages",
+    "POST /damages",
+    "GET /damages/:damageId",
+    "PATCH /damages/:damageId",
+    "GET /damages/:damageId/attachments",
+    "POST /damages/:damageId/attachments",
+    "DELETE /damages/:damageId/attachments/:attachmentId",
+    "GET /damages/:damageId/attachments/:attachmentId/download",
+    "POST /damages/:damageId/discount-decision",
+    "POST /notifications/fleet-alerts/run",
+  ]),
+  ...area({
+    area: "telemetria", class: "DA_ORGANIZACAO", owner: null,
+    reach: ANY_SIGNED_IN,
+    evidence: null,
+  }, [
+    "GET /telemetry/access",
+    "GET /telemetry/devices",
+    "GET /telemetry/km",
+    "GET /telemetry/refusals",
+    "GET /telemetry/track",
+    "POST /mobile/telemetry",
+    "POST /mobile/field-locations",
+  ]),
+
+  // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
+  ...area({
+    area: "ordens-de-servico", class: "ABERTA", owner: "B-SEG-OS-PATIO",
+    reach: [
+      "field_dispatch:create", "field_location:send", "work_orders:assign", "work_orders:cancel",
+      "work_orders:comment", "work_orders:create", "work_orders:mileage_correct", "work_orders:read",
+      "work_orders:status", "work_orders:update",
+    ],
+    evidence: null,
+  }, [
+    "GET /work-orders",
+    "POST /work-orders",
+    "GET /work-orders/:workOrderId",
+    "PATCH /work-orders/:workOrderId",
+    "POST /work-orders/:workOrderId/assign",
+    "POST /work-orders/:workOrderId/cancel",
+    "POST /work-orders/:workOrderId/duplicate",
+    "PATCH /work-orders/:workOrderId/status",
+    "PATCH /work-orders/:workOrderId/mileage",
+    "PATCH /work-orders/:workOrderId/checklists",
+    "GET /work-orders/:workOrderId/timeline",
+    "GET /work-orders/:workOrderId/audit-logs",
+    "GET /work-orders/:workOrderId/route",
+    "GET /work-orders/:workOrderId/map-start-points",
+    "POST /work-orders/:workOrderId/geocode",
+    "POST /work-orders/:workOrderId/geocode-destination",
+    "GET /work-orders/:workOrderId/attachments",
+    "POST /work-orders/:workOrderId/attachments",
+    "DELETE /work-orders/:workOrderId/attachments/:attachmentId",
+    "GET /work-orders/:workOrderId/attachments/:attachmentId/download",
+    "GET /work-orders/:workOrderId/evidences",
+    "GET /work-orders/:workOrderId/evidences/:evidenceId/download",
+    "GET /work-orders/:workOrderId/comments",
+    "POST /work-orders/:workOrderId/comments",
+    "PATCH /work-orders/:workOrderId/comments/:commentId",
+    "DELETE /work-orders/:workOrderId/comments/:commentId",
+    "POST /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+    "DELETE /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+    "POST /mobile/sync/work-order-actions",
+    "POST /mobile/sync/evidence-actions",
+    "POST /mobile/evidence-uploads",
+  ]),
+  ...area({
+    area: "despacho-e-mapa", class: "ABERTA", owner: "B-SEG-OS-PATIO",
+    reach: [
+      "field_dispatch:cancel", "field_dispatch:create", "field_dispatch:read", "field_dispatch:reassign",
+      "field_dispatch:update", "field_location:history", "field_location:read", "work_orders:read",
+    ],
+    evidence: null,
+  }, [
+    "GET /operations/dispatches",
+    "POST /operations/dispatches",
+    "GET /operations/dispatches/:dispatchId",
+    "PATCH /operations/dispatches/:dispatchId/reassign",
+    "PATCH /operations/dispatches/:dispatchId/status",
+    "GET /operations/dispatches/:dispatchId/timeline",
+    "GET /operations/field-events/health",
+    "GET /operations/field-events/stream",
+    "POST /operations/map/routes",
+    "GET /operations/technician-performance",
+    "GET /operations/work-orders-timeseries",
+    "GET /field-locations/history",
+    "GET /field-locations/latest",
+    "POST /mobile/sync/dispatch-actions",
+  ]),
+  ...area({
+    area: "painel-e-aprovacoes", class: "ABERTA", owner: "B-SEG-OS-PATIO",
+    reach: ["dashboard:read", "work_orders:approve", "work_orders:read"],
+    evidence: null,
+  }, [
+    "GET /dashboard/summary",
+    "GET /approvals/pending",
+    "GET /approvals/:approvalId",
+    "POST /approvals/:approvalId/approve",
+    "POST /approvals/:approvalId/reject",
+  ]),
+  ...area({
+    area: "vistorias", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F12",
+    reach: [
+      "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:create", "checklist_runs:read",
+      "checklist_runs:reopen", "checklist_runs:update", "impound:yard_checklist_create",
+    ],
+    evidence: null,
+  }, [
+    "GET /mobile/checklist-runs",
+    "POST /mobile/checklist-runs",
+    "PATCH /mobile/checklist-runs/:runId",
+    "POST /mobile/checklist-runs/:runId/acknowledgement",
+    "POST /mobile/checklist-runs/:runId/attachments",
+    "GET /mobile/checklist-runs/:runId/attachments/:attachmentId/download",
+    "GET /mobile/checklist-runs/:runId/comparison",
+    "POST /mobile/checklist-runs/:runId/complete",
+    "POST /mobile/checklist-runs/:runId/divergence",
+    "POST /mobile/checklist-runs/:runId/markers",
+    "POST /mobile/checklist-runs/:runId/reopen",
+    "GET /mobile/checklists/available",
+    "GET /mobile/checklists/:checklistId/render",
+    "POST /mobile/sync/checklist-actions",
+  ]),
+  ...area({
+    area: "anexos", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F11",
+    reach: ANY_SIGNED_IN,
+    evidence: null,
+  }, [
+    "GET /attachments",
+    "POST /attachments",
+    "DELETE /attachments/:attachmentId",
+    "GET /attachments/:attachmentId/download",
+  ]),
+  ...area({
+    area: "reboques-e-guincheiros", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F10a/F10b",
+    reach: ["provider_vehicles:read", "tow_drivers:read"],
+    evidence: null,
+  }, [
+    "GET /provider-vehicles",
+    "GET /provider-vehicles/:vehicleId",
+    "GET /tow-drivers",
+    "GET /tow-drivers/:driverId",
+  ]),
+  ...area({
+    area: "validade-do-reboque-na-saida", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F10a",
+    reach: ["provider_vehicles:update"],
+    evidence: null,
+  }, [
+    "PATCH /provider-vehicles/:vehicleId",
+  ]),
+  ...area({
+    area: "despesas-de-outra-pessoa", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
+    reach: [
+      "expense_receipt:attach", "expense_report:create", "expense_report:read", "expense_report:read_own",
+      "expense_report:submit", "expense_report:update", "expense_sync:write",
+    ],
+    evidence: null,
+  }, [
+    "GET /expense-reports",
+    "POST /expense-reports",
+    "GET /expense-reports/:reportId",
+    "PATCH /expense-reports/:reportId",
+    "POST /expense-reports/:reportId/items",
+    "GET /expense-reports/:reportId/items/:itemId/receipt",
+    "POST /expense-reports/:reportId/items/:itemId/receipt",
+    "GET /expense-reports/:reportId/items/:itemId/receipt/file",
+    "POST /expense-reports/:reportId/submit",
+    "POST /mobile/sync/expense-actions",
+  ]),
+  ...area({
+    area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
+    reach: [
+      "late_entry:grant", "operator_profiles:create", "operator_profiles:read", "operator_profiles:update",
+      "tenant_settings:update",
+    ],
+    evidence: null,
+  }, [
+    "GET /operator-profiles",
+    "POST /operator-profiles",
+    "GET /operator-profiles/:profileId",
+    "PATCH /operator-profiles/:profileId",
+    "POST /impound-late-entry-grants",
+    "GET /parties/external-lookups/limits",
+    "PUT /parties/external-lookups/limits/:userId",
+  ]),
+  ...area({
+    area: "pessoa-juridica-do-patio", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO",
+    reach: ["organization_legal:manage"],
+    evidence: null,
+  }, [
+    "GET /parties/legal-entities/organization",
+    "PUT /parties/legal-entities/organization/:partyId",
+    "GET /parties/legal-entities/branches/:targetId",
+    "PUT /parties/legal-entities/branches/:targetId/:partyId",
+    "GET /parties/legal-entities/yards/:targetId",
+    "PUT /parties/legal-entities/yards/:targetId/:partyId",
+  ]),
+  ...area({
+    area: "material-do-tecnico", class: "ABERTA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: ["inventory.read", "work_orders:update"],
+    evidence: null,
+  }, [
+    "GET /mobile/technician/stock",
+    "POST /mobile/sync/inventory-actions",
+  ]),
+];
+
+function segmentsOf(path: string): string[] {
+  return path.split("/").filter(Boolean);
+}
+
+type CompiledArea = { readonly line: YardArea; readonly parts: readonly string[]; readonly prefix: boolean };
+
+const COMPILED: readonly CompiledArea[] = YARD_AREAS.map((line) => {
+  const parts = segmentsOf(line.pattern);
+  const prefix = parts.at(-1) === "**";
+  return { line, parts: prefix ? parts.slice(0, -1) : parts, prefix };
+});
+
+function matches(candidate: CompiledArea, method: string, segments: readonly string[]): boolean {
+  if (candidate.line.method !== "*" && candidate.line.method !== method) return false;
+  if (candidate.prefix ? segments.length < candidate.parts.length : segments.length !== candidate.parts.length) return false;
+  return candidate.parts.every((part, index) => part.startsWith(":") || part.toLowerCase() === segments[index]);
+}
+
+// O mais longo vence; no mesmo tamanho, o primeiro segmento em que um é literal e o outro é parâmetro decide.
+function isMoreSpecific(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return left.length > right.length;
+  for (const [index, part] of left.entries()) {
+    const leftIsParam = part.startsWith(":");
+    if (leftIsParam !== right[index]!.startsWith(":")) return !leftIsParam;
+  }
+  return false;
+}
+
+// `path` é o caminho completo (`/api/v1/...`) ou relativo a `/api/v1`. Maiúscula, barra final e barra repetida não mudam
+// a classe; o texto não é decodificado, porque o roteador também não decodifica para casar. HEAD = GET.
+export function classifyYardArea(method: string, path: string): YardArea {
+  const upper = method.trim().toUpperCase();
+  const verb = upper === "HEAD" ? "GET" : upper;
+  const segments = segmentsOf(normalizeRoutePath(path));
+  if (segments[0] === "api" && segments[1] === "v1") segments.splice(0, 2);
+
+  let best: YardArea | undefined;
+  let bestParts: readonly string[] = [];
+  for (const candidate of COMPILED) {
+    if (!matches(candidate, verb, segments)) continue;
+    if (best && !isMoreSpecific(candidate.parts, bestParts)) continue;
+    best = candidate.line;
+    bestParts = candidate.parts;
+  }
+  return best ?? UNKNOWN_AREA_CLOSED;
+}

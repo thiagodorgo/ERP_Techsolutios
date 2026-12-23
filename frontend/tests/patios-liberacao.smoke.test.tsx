@@ -83,6 +83,8 @@ function buildStatement(overrides: Partial<ChargeStatementView> = {}): ChargeSta
     ],
     subtotals: [{ kind: "REMOVAL", kindLabel: "Remoção", total: "150.00" }],
     total: "150.00",
+    paidTotal: "0.00",
+    balance: "150.00",
     cap: null,
     asOf: "2026-07-27T12:00:00.000Z",
     reconciliationPending: false,
@@ -230,36 +232,36 @@ test("PEND-725-1: 422 requirement_automatic vira PT-BR, marca somente leitura e 
 
 // ── (3) Honestidade de dinheiro: exibe settledTotal/total sem afirmar "quitado" com débito em aberto ─────────
 test("QuitacaoPanel: com débito em aberto exibe o Total apurado, mas NÃO afirma que foi quitado", () => {
-  const html = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const html = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(html, /Total devido/); // sem reconciliação pendente → "Total devido"
   assert.match(html, /R\$/);
   assert.match(html, /150,00/);
   assert.match(html, /Registrar quitação/);
   // Honestidade: nada de "quitação registrada"/"total quitado" antes de existir um resultado de settle.
   assert.doesNotMatch(html, /Quitação registrada/);
-  assert.doesNotMatch(html, /Total quitado/);
+  assert.doesNotMatch(html, /Recebido nesta quitação/);
 });
 
 test("QuitacaoPanel: sob reconciliação pendente o total é 'apurado' (memória de cálculo), não 'devido'", () => {
-  const html = renderToString(<QuitacaoPanel statement={buildStatement({ reconciliationPending: true, overAccruedDailies: 2 })} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const html = renderToString(<QuitacaoPanel statement={buildStatement({ reconciliationPending: true, overAccruedDailies: 2 })} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(html, /Total apurado \(memória de cálculo\)/);
   assert.doesNotMatch(html, /Total devido/);
 });
 
-test("QuitacaoPanel: após o settle exibe settledTotal + estornoCount REAIS do backend (BRL, sem float cru)", () => {
+test("QuitacaoPanel: após o settle exibe o valor DESTE ato, o total do veículo à parte e o estornoCount do backend (BRL, sem float cru)", () => {
   const html = renderToString(
     <QuitacaoPanel
       statement={settledStatement()}
-      settleResult={{ settledTotal: "150.00", settledCount: 1, estornoCount: 2, chargeIds: ["c1"] }}
+      settleResult={{ settledTotal: "150.00", settledCount: 3, estornoCount: 2, chargeIds: ["c1"], titleId: null, amount: "40.00", chargeCount: 1, replayed: false }}
       canSettle
       busy={false}
-      error={null}
       onSettle={() => {}}
     />,
   );
   assert.match(html, /Quitação registrada/);
-  assert.match(html, /Total quitado/);
-  assert.match(html, /150,00/);
+  assert.match(html, /Recebido nesta quitação<\/span><span>R\$\u00a040,00/);
+  assert.match(html, /1 encargo</);
+  assert.match(html, /Total pago neste veículo, com esta quitação: R\$\u00a0150,00/);
   assert.match(html, /2 estornos de reconciliação lançados/);
 });
 
@@ -271,12 +273,12 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
   assert.doesNotMatch(gateDenied, /Consumar liberação/);
 
   // Quitação sem charging:settle → sem botão de quitar.
-  const settleDenied = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle={false} busy={false} error={null} onSettle={() => {}} />);
+  const settleDenied = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle={false} busy={false} onSettle={() => {}} />);
   assert.match(settleDenied, /não tem permissão para registrar a quitação/);
   assert.doesNotMatch(settleDenied, /Registrar quitação/);
 
   // Quitação sem guia (empty honesto).
-  const noStatement = renderToString(<QuitacaoPanel statement={null} settleResult={null} canSettle busy={false} error={null} onSettle={() => {}} />);
+  const noStatement = renderToString(<QuitacaoPanel statement={null} settleResult={null} canSettle busy={false} onSettle={() => {}} />);
   assert.match(noStatement, /Guia de débitos indisponível/);
 
   // Error → Alert de falha.
@@ -299,7 +301,7 @@ test("§2.8: documento/referência do ato renderizam SÓ no comprovante — no d
 });
 
 test("selo da autoridade mostra SÓ o instante do ato (nunca o id interno do aprovador nem a referência)", () => {
-  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} canApprove busy={false} error={null} onApprove={() => {}} />);
+  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} processId="proc-1" context={{}} canApprove canAttach busy={false} error={null} onAttached={async () => undefined} onApprove={() => {}} />);
   assert.match(html, /Autorização registrada/);
   assert.match(html, /Autorizada pela autoridade solicitante em/);
   assert.doesNotMatch(html, /Ofício 4521\/2026/); // referência do ato só no comprovante

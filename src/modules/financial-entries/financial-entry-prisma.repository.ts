@@ -23,6 +23,7 @@ import {
   invalidAccountReferenceError,
   periodClosedError,
   toAggregateItem,
+  undoReasonRequiredError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -38,7 +39,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     try {
-      if (input.reserveAccount) {
+      if (input.reserveAccount || input.undo) {
         // FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
         // Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT.
         const accounts = await this.client.$queryRaw<Array<{ id: string; is_active: boolean; currency: string }>>(Prisma.sql`
@@ -48,8 +49,10 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
         `);
         const account = accounts[0];
         if (!account) throw invalidAccountReferenceError();
-        if (!account.is_active) throw accountInactiveError();
-        if (account.currency !== input.currency) throw currencyMismatchError();
+        // F2 — a conta desativada só aceita DESFAZER, e com o motivo escrito; dinheiro novo segue recusado.
+        if (!account.is_active && !input.undo) throw accountInactiveError();
+        if (!account.is_active && !input.undo?.reason) throw undoReasonRequiredError();
+        if (input.reserveAccount && account.currency !== input.currency) throw currencyMismatchError();
       }
       const record = await this.client.financialEntry.create({
         data: {
@@ -103,6 +106,19 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   ): Promise<FinancialEntry | undefined> {
     const record = await this.client.financialEntry.findFirst({
       where: { tenant_id: tenantId, title_id: titleId, client_action_id: clientActionId, deleted_at: null },
+    });
+    return record ? mapRecord(record) : undefined;
+  }
+
+  // B-GRV-AVULSO-REENVIO — detentor ATIVO do avulso (title_id NULL) pela chave, por organização.
+  // Espelha o índice parcial unique (tenant_id, client_action_id) WHERE title_id IS NULL AND
+  // client_action_id IS NOT NULL AND deleted_at IS NULL; nunca atravessa organização.
+  async findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    const record = await this.client.financialEntry.findFirst({
+      where: { tenant_id: tenantId, title_id: null, client_action_id: clientActionId, deleted_at: null },
     });
     return record ? mapRecord(record) : undefined;
   }
@@ -420,6 +436,14 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   ): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaFinancialEntryRepository(tx).findActiveEntryByTitleAndClientActionId(tenantId, titleId, clientActionId),
+    );
+  }
+  findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaFinancialEntryRepository(tx).findActiveLooseEntryByClientActionId(tenantId, clientActionId),
     );
   }
   update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {

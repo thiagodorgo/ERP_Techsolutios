@@ -1,5 +1,10 @@
 import { env } from "../../config/env.js";
 import { publishDomainEvent } from "../../infra/events/domain-event.publisher.js";
+import {
+  resolveActorAccessScope,
+  resolveUserAccessScope,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { createDefaultCustomerService } from "../customers/customer.service.js";
 import { createDefaultFieldLocationService } from "../field-location/field-location.service.js";
 import { createDefaultMaintenanceOrderService } from "../maintenance-orders/maintenance-order.service.js";
@@ -51,10 +56,12 @@ import type {
   WorkOrderLinks,
   WorkOrderMapBase,
   WorkOrderMapStartPoints,
+  WorkOrderReadModule,
   WorkOrderServiceCatalogLink,
   WorkOrderStatus,
   WorkOrderTeamLink,
   WorkOrderVehicleLink,
+  WorkOrderYardReadScope,
 } from "./work-order.types.js";
 import {
   actorMutatesAssignedOnly,
@@ -224,6 +231,13 @@ export type WorkOrderReferenceResolvers = {
   // aparelho o que não veio. Aqui erro PROPAGA e a lista responde 503 (`WORK_ORDER_SCOPE_UNAVAILABLE`); `undefined`
   // só significa "o ator não tem perfil". O guard de mutação segue na referência acima, intocado.
   readonly resolveActorOperatorProfileIdStrict?: (actor: WorkOrderActorContext) => Promise<string | undefined>;
+  // B-SEG-OS-PATIO — o alcance gravado do ator (empresa inteira, filiais, pátios), lido no banco. SEM `catch`: erro propaga
+  // e a leitura responde 503. Montada só na raiz com banco; ausente com banco também é 503, nunca "vê tudo". `recorded` diz
+  // se há linha de acesso gravada: a filial antiga do cadastro da pessoa entra no alcance, mas não é acesso gravado.
+  readonly resolveActorReach?: (actor: {
+    readonly tenantId: string;
+    readonly userId: string;
+  }) => Promise<{ readonly scope: EffectiveUserAccessScope; readonly recorded: boolean }>;
   // B-O6R-07c-b1 ciclo 2 (P-TRAVA) — existe despacho ATIVO desta OS em "No local" (`arrived`/`in_service`)? É a
   // metade do predicado "atendimento iniciado" que só o despacho sabe. AUSENTE = a trava RECUSA toda troca de técnico
   // (fail-closed por composição incompleta, como `assertMutationObjectScope`). Sem `catch`: erro de leitura propaga.
@@ -512,10 +526,13 @@ export class WorkOrderService {
     }
     const assignedToActor =
       scope === "assigned" || actorReadsAssignedOnly(actor) ? await this.resolveListActorScope(actor) : undefined; // B-WO-LEITURA:lista-os
+    // B-SEG-OS-PATIO — quem não foi recortado pela atribuição é recortado pelos pátios dele, salvo a empresa inteira.
+    const yardRead = assignedToActor ? undefined : await this.yardReadScopeFor(actor);
 
     return this.repository.list({
       ...input,
       ...(assignedToActor ? { assignedToActor } : {}),
+      ...(yardRead ? { yardRead } : {}),
       ...(openOnly ? { openOnly } : {}),
       ...(paginate ? { paginate } : {}),
       ...(cursorId ? { cursorId } : {}),
@@ -1127,8 +1144,8 @@ export class WorkOrderService {
   }
 
   /** B-WO-LEITURA — o escopo de LEITURA do ator: `undefined` = organização inteira; senão, o mesmo escopo da lista (B-SAN3-13). */
-  async readScopeFor(actor: WorkOrderActorContext): Promise<WorkOrderAssignedToActorScope | undefined> {
-    return actorReadsAssignedOnly(actor) ? this.resolveListActorScope(actor) : undefined; // B-WO-LEITURA:escopo
+  async readScopeFor(actor: WorkOrderActorContext, modulo: WorkOrderReadModule = "os"): Promise<WorkOrderAssignedToActorScope | undefined> {
+    return actorReadsAssignedOnly(actor, modulo) ? this.resolveListActorScope(actor) : undefined; // B-WO-LEITURA:escopo
   }
 
   /**
@@ -1136,11 +1153,55 @@ export class WorkOrderService {
    * igual também na janela de falha do resolvedor (503 para as duas). Para o papel de campo, a OS alheia dá o
    * MESMO 404 do id inexistente.
    */
-  async getForRead(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
-    const scope = await this.readScopeFor(actor);
+  async getForRead(actor: WorkOrderActorContext, workOrderId: string, modulo: WorkOrderReadModule = "os"): Promise<WorkOrder> {
+    const scope = await this.readScopeFor(actor, modulo);
+    const yardRead = await this.yardReadScopeFor(actor); // antes do `get`, pelo mesmo motivo (A8)
     const workOrder = await this.get(actor, workOrderId);
     if (scope && !matchesAssignedToActor(workOrder, scope)) throw workOrderNotFoundError(); // B-WO-LEITURA:porta
+    if (yardRead && !(await this.idsWithinYardRead(actor.tenantId, [workOrder.id], yardRead)).has(workOrder.id)) throw workOrderNotFoundError(); // OS-PATIO:porta
     return workOrder;
+  }
+
+  /**
+   * B-SEG-OS-PATIO — o recorte por pátio do ator. `undefined` = sem este recorte:
+   *  · papel de campo: já lê só as OS dele (`readScopeFor`), com ou sem pátio;
+   *  · servidor em memória, só teste e desenvolvimento (`config/env.ts` o recusa em produção);
+   *  · chamador interno, sem papel e sem permissão (uma sessão de pessoa sempre chega com permissão);
+   *  · empresa inteira gravada, ou administrador da organização sem acesso gravado (a filial antiga do cadastro não conta).
+   * Os demais leem as OS dos pátios gravados para eles (a filial vale pelos pátios dela; equipe e autoridade não ampliam)
+   * e as atribuídas a eles; sem pátio nenhum, só as atribuídas. Falha na leitura do alcance é 503: a lista não encolhe
+   * calada, porque o app apaga do aparelho o que não veio.
+   */
+  async yardReadScopeFor(actor: WorkOrderActorContext): Promise<WorkOrderYardReadScope | undefined> {
+    if (actorReadsAssignedOnly(actor)) return undefined;
+    const resolver = this.references.resolveActorReach;
+    if (!resolver && env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
+    if (actor.roles.length === 0 && actor.permissions.length === 0) return undefined;
+    if (!resolver) throw yardScopeUnavailableError("scope_resolver_unavailable"); // OS-PATIO:sem-leitor
+
+    let reach: { readonly scope: EffectiveUserAccessScope; readonly recorded: boolean };
+    try {
+      reach = await resolver({ tenantId: actor.tenantId, userId: actor.userId });
+    } catch {
+      throw yardScopeUnavailableError("scope_resolution_failed"); // OS-PATIO:falha
+    }
+    if (reach.scope.organizationWide) return undefined;
+    if (!reach.recorded && actor.roles.includes("tenant_admin")) return undefined; // OS-PATIO:administrador
+
+    return { yardIds: [...reach.scope.yardIds], assignedToActor: await this.resolveListActorScope(actor) };
+  }
+
+  /** B-SEG-OS-PATIO — destas OS, as que o recorte por pátio do ator deixa ler; `undefined` = sem recorte. */
+  async readableWorkOrderIds(actor: WorkOrderActorContext, workOrderIds: readonly string[]): Promise<ReadonlySet<string> | undefined> {
+    const yardRead = await this.yardReadScopeFor(actor);
+    return yardRead ? this.idsWithinYardRead(actor.tenantId, workOrderIds.filter(isWorkOrderUuid), yardRead) : undefined;
+  }
+
+  // Pela própria lista: o detalhe e a lista não têm como discordar.
+  private async idsWithinYardRead(tenantId: string, workOrderIds: readonly string[], yardRead: WorkOrderYardReadScope): Promise<ReadonlySet<string>> {
+    if (workOrderIds.length === 0) return new Set();
+    const { items } = await this.repository.list({ tenantId, workOrderIds, yardRead, limit: workOrderIds.length, offset: 0 });
+    return new Set(items.map((item) => item.id));
   }
 
   async update(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
@@ -3008,9 +3069,27 @@ export function resetWorkOrderRuntimeForTests(): void {
 async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   const { createPrismaWorkOrderRepository } = await import("./work-order-prisma.repository.js");
   const repository = await createPrismaWorkOrderRepository();
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
+  const reachReader = new RlsUserAccessScopeRepository(prisma);
+  const references: WorkOrderReferenceResolvers = {
+    ...createDefaultReferenceResolvers(),
+    // Id fora da forma de UUID (o `sub` de bancada, o ator do console) não tem linha gravada: alcance vazio, sem consultar.
+    resolveActorReach: async ({ tenantId, userId }) => {
+      if (!isWorkOrderUuid(tenantId) || !isWorkOrderUuid(userId)) return { scope: resolveUserAccessScope([]), recorded: false };
+      const rows = await reachReader.listByUserForTenant(userId, tenantId);
+      const scope = await resolveActorAccessScope({ listByUserForTenant: async () => rows }, { tenantId, userId });
+      // O leitor devolve a filial antiga do cadastro como linha sintética, só quando não há nenhuma gravada.
+      return { scope, recorded: rows.length > 0 && !rows.some((row) => row.id.startsWith("legacy-branch:")) };
+    },
+  };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).
-  return new WorkOrderService(repository, createDefaultReferenceResolvers(), createDefaultGeocoder());
+  return new WorkOrderService(repository, references, createDefaultGeocoder());
+}
+
+function yardScopeUnavailableError(reason: "scope_resolver_unavailable" | "scope_resolution_failed"): WorkOrderError {
+  return new WorkOrderError(503, "WORK_ORDER_SCOPE_UNAVAILABLE", reason, "Não foi possível conferir os seus pátios agora. Tente de novo.");
 }
 
 // CHECKLIST P1 PR-04c-A — a chave de identidade da linha, num lugar só: MODELO + ETAPA. `(ordem, modelo)`

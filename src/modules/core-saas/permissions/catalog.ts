@@ -10,6 +10,7 @@ import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 // B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
+const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
 
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
@@ -79,6 +80,9 @@ export const PERMISSION_CATALOG = [
   "users.manage",
   "users.read",
   "users:read",
+  // B-USERS-CONCESSAO-PAINEL — conceder e retirar SÓ o papel `organization_view`, sem `users.manage`. Dos três
+  // administradores, só `tenant_admin` (ADMIN_EXPLICIT_GRANTS, decisoes-dono.md:1216); `manager` por linha explícita.
+  "users:grant_organization_view",
   "roles.manage",
   "audit.read",
   "audit:read",
@@ -333,6 +337,7 @@ export const PERMISSION_CATALOG = [
   SCREEN_REPORTS_PROCESS_MOVEMENTS,
   SCREEN_REPORTS_REMOVALS,
   "reports:money:read",
+  SCREEN_REPORTS_STOCK,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -511,6 +516,23 @@ export function applyFinancialEntriesReverseBornBlock<T extends string>(permissi
   return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-LEG-M03-08a — `charging:reverse_settlement` (estornar a quitação do pátio) segue a mesma regra do estorno do
+// Financeiro (D-DONO-2012-ESTORNO-PAPEL-MISTO): papel de plataforma SOZINHO não estorna, nem com concessão individual;
+// junto com um papel da organização que tem o estorno POR PAPEL, fica. `finance` e `legacy_finance` NÃO estão na lista:
+// eles não têm esta chave, e plataforma + Financeiro estornaria só com o que a plataforma dá.
+export const SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export const SETTLEMENT_REVERSE_KEEPER_ROLES: ReadonlySet<Role> = new Set<Role>([
+  "tenant_admin",
+  "manager",
+  "legacy_yard_supervisor",
+  "legacy_unit_manager",
+]);
+export function applySettlementReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  if (roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => permission !== "charging:reverse_settlement"); // SETTLEMENT_REVERSE_BORN_BLOCK
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -554,6 +576,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
     key !== "auction:pickup_authorization_revoke" &&
+    key !== "users:grant_organization_view" &&
     key !== "suppliers:workshop" &&
     !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
     !PURCHASE_ORDER_BORN_BLOCKED.has(key),
@@ -585,11 +608,18 @@ export const LEGACY_ROLES = [
   "support",
 ] as const;
 
+// B-USERS-CONCESSAO-PAINEL — papel ADICIONAL: não é função, é concessão. Só alarga a LEITURA de OS de quem já tem papel
+// de campo; não dá chave nem escrita. Entra só pela rota estreita `/users/:userId/organization-view`.
+export const ADDITIONAL_ROLES = ["organization_view"] as const;
+
 export const DEFAULT_ROLES = [
   ...STANDARD_ROLES,
   ...LEGACY_ROLES,
   ...LEGACY_ACCESS_ROLE_KEYS,
+  ...ADDITIONAL_ROLES,
 ] as const;
+
+export const ORGANIZATION_VIEW_ROLE = "organization_view" as const satisfies Role;
 
 export type Role = (typeof DEFAULT_ROLES)[number];
 
@@ -648,6 +678,7 @@ export const ROLE_AUTHORITY = {
   legacy_complement_notify_presentations: "tenant",
   legacy_complement_transport_authorizations: "tenant",
   legacy_complement_management_reports: "tenant",
+  organization_view: "tenant",
 } as const satisfies Record<Role, "platform" | "tenant">;
 
 export type RoleAuthority = (typeof ROLE_AUTHORITY)[Role];
@@ -781,6 +812,12 @@ function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Perm
   return insertAfter(permissions, "auction:send_lot", "auction:reclaim");
 }
 
+// B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
+// tenant_admin, por nome.
+function withTenantAdminOrganizationView(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "users:grant_organization_view", "users:read");
+}
+
 function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[]): Permission[] {
   return insertAfter(permissions, "purchase_orders:approve", "purchase_orders:create");
 }
@@ -790,7 +827,7 @@ function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[])
 // B-J4-FINANCEIRO-DIA — no trem de 20/12 (D-DONO-2012-ESTORNO-PAPEL-MISTO), `financial_entries:reverse` volta a ser
 // herdada de DEFAULT_ADMIN_PERMISSIONS (na posição do catálogo, logo após `financial_entries:update`) e o portão de
 // fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
-const TENANT_ADMIN_PERMISSIONS = withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminOrganizationView(withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
   insertAfter(
     insertAfter(
       insertAfter(
@@ -810,7 +847,7 @@ const TENANT_ADMIN_PERMISSIONS = withTenantAdminPurchaseOrderApprove(withTenantA
     "legacy_import:run",
     "legacy_import:write",
   ),
-));
+)));
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
 // (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
@@ -982,7 +1019,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1014,11 +1051,20 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
   { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  // D-DONO-2212-RODADA-11 item 3 (decisoes-dono.md:2631, 22/12): "administrador, gestor, financeiro, auditor". Só o
+  // administrador da organização; os dois da plataforma não foram citados e ficam de fora.
+  { permission: "screen:reports.stock", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2631" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-LEG-M03-08a — estornar a quitação do pátio devolve o mesmo dinheiro: a regra do estorno do Financeiro vale aqui
+  // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
+  { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
+  { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1028,6 +1074,7 @@ export function isAdminRole(role: string): role is AdminRole {
 const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
   return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
 }
 
@@ -1079,6 +1126,7 @@ export const ROLE_PERMISSIONS = {
     "billing:read",
     "dashboard:read",
     "users.read",
+    "users:grant_organization_view", // B-USERS-CONCESSAO:manager
     "audit.read",
     "audit:read",
     // Ω2-e (Parâmetros): Configurações é território admin. Manager só LÊ (matriz: Configurações manager R);
@@ -1255,6 +1303,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     "screen:reports.removals",
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "reports:export",
     "field_location:read",
     "field_location:history",
@@ -1639,6 +1688,7 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:approve",
     "reports:read",
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "reports:export",
     "commissions:read",
     "commissions:calculate",
@@ -1877,6 +1927,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "work_orders:read",
     "field_location:read",
     "field_location:history",
@@ -1897,6 +1948,7 @@ export const ROLE_PERMISSIONS = {
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
   support: ["billing:read", "dashboard:read", "geographic:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read", "faq:read", "screen:ajuda:duvidas", "screen:ajuda:manuais"],
   ...legacyAccessRolePermissions,
+  organization_view: [], // B-USERS-CONCESSAO:sem-chave
 } as const satisfies Record<Role, readonly Permission[]>;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é
@@ -1906,6 +1958,16 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  {
+    role: "super_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
+  {
+    role: "platform_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
   {
     role: "super_admin",
     permission: "fiscal_documents:cancel",
@@ -2042,8 +2104,11 @@ export function resolvePermissionsForRoles(
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
     applyLegacyMediaUploadBornBlock(
-      applyFinancialEntriesReverseBornBlock(
-        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+      applySettlementReverseBornBlock(
+        applyFinancialEntriesReverseBornBlock(
+          applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+          roles,
+        ),
         roles,
       ),
       roles,

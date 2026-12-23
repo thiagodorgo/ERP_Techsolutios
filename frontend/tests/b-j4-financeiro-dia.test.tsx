@@ -121,7 +121,7 @@ test("[CA-03] excluir lançamento usa DELETE lógico e some do extrato", () => {
   // DELETE lógico no serviço (M-03) e, na página, o extrato é RELIDO após a exclusão (o lançamento some).
   assert.match(ENTRIES_SERVICE, /deleteFinancialEntry[\s\S]*?method: "DELETE"/);
   assert.match(ENTRIES_SERVICE, /reverseFinancialEntry[\s\S]*?\/reverse[\s\S]*?method: "POST"/);
-  assert.match(PAGE, /deleteOneEntry[\s\S]*?actions\.deleteEntry\(entry\.id\)[\s\S]*?refreshEntries\(true\), refreshAggregates\(true\)/);
+  assert.match(PAGE, /deleteOneEntry[\s\S]*?actions\.deleteEntry\(entry\.id, reason\)[\s\S]*?refreshEntries\(true\), refreshAggregates\(true\)/);
 });
 
 test("[CA-04] excluir título com baixa ativa é bloqueado", () => {

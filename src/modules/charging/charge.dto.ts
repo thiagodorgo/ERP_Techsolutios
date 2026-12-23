@@ -5,11 +5,14 @@ import type {
   ManualSettlementReceipt,
   ManualSettlementReceiptV2,
   ManualSettlementResult,
+  SettlementReversalResult,
+  StoredSettlementReversal,
   ProcessCharge,
   RegisterEntryCompositionResult,
   SettleResult,
   SettlementReceiptListItem,
 } from "./charge.types.js";
+import type { SettlementPreview } from "./charge.service.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -161,7 +164,37 @@ export function toManualSettlementDto(result: ManualSettlementResult) {
   };
 }
 
-// B-LEG-M03-04d — linha da lista de recibos do processo. Allowlist fechada de 5 chaves, campo a campo.
+// B-LEG-M03-08a — resposta do estorno da quitação. Allowlist fechada: sem organização, título, lançamento nem ator (só o
+// nome de quem estornou, já resolvido; sem nome, nulo — o identificador nunca sai).
+export function toSettlementReversalDto(result: SettlementReversalResult, reversedByName: string | null) {
+  return {
+    id: result.reversal.id,
+    settlementId: result.reversal.settlementId,
+    reversedAt: result.reversal.occurredAt.toISOString(),
+    reversedByName,
+    reason: result.reversal.reason,
+    amount: result.amount,
+    currency: result.currency,
+    reopenedChargeCount: result.reversal.reopenedChargeCount,
+    replayed: result.replayed,
+  };
+}
+
+// O recibo (retrato gravado, sem mudança) mais a marca do estorno: nula enquanto o ato vale.
+export function toManualSettlementReceiptDetailDto(
+  receipt: ManualSettlementReceipt,
+  reversal: StoredSettlementReversal | null,
+  reversedByName: string | null,
+) {
+  return {
+    ...toManualSettlementReceiptDto(receipt),
+    reversal: reversal
+      ? { reversedAt: reversal.occurredAt.toISOString(), reversedByName, reason: reversal.reason }
+      : null,
+  };
+}
+
+// B-LEG-M03-04d — linha da lista de recibos do processo. Allowlist fechada de 6 chaves (B-LEG-M03-08a: `reversedAt`), campo a campo.
 export function toSettlementReceiptListItemDto(item: SettlementReceiptListItem) {
   return {
     id: item.id,
@@ -169,6 +202,7 @@ export function toSettlementReceiptListItemDto(item: SettlementReceiptListItem) 
     amount: item.amount,
     currency: item.currency,
     paymentMethod: item.paymentMethod, // SETTLEMENT_LIST_ALLOWLIST
+    reversedAt: item.reversedAt ? item.reversedAt.toISOString() : null,
   };
 }
 
@@ -244,6 +278,7 @@ function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
       signatoryName: letterhead.legalName, // 32 — a mesma filial, sem segunda resolução
     },
     entry: { date: receipt.entry.date, time: receipt.entry.time, timezone: receipt.entry.timezone }, // 9, 10
+    ...(receipt.entryNotice ? { entryNotice: receipt.entryNotice } : {}),
     call: { origin: receipt.call.origin, removalDocumentNumber: receipt.call.removalDocumentNumber }, // 11, 12
     vehicle: {
       type: receipt.vehicle.type, // 13
@@ -284,5 +319,22 @@ export function toDailyAccrualRunDto(run: DailyAccrualRun) {
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
     createdAt: run.createdAt.toISOString(),
+  };
+}
+
+// B-FECHA-BALCAO-QUITACAO-TELA — prévia da quitação. Allowlist fechada, campo a campo: sem saldo de conta, organização, nome
+// de pessoa nem placa. Contrato em API_CONTRACTS.md (settlement_preview).
+export function toSettlementPreviewDto(preview: SettlementPreview) {
+  return {
+    kind: preview.kind,
+    amount: preview.amount,
+    currency: preview.currency,
+    chargeCount: preview.chargeCount,
+    reversedDailyCount: preview.reversedDailyCount,
+    account: preview.account === null ? null : { id: preview.account.id, name: preview.account.name }, // PREVIEW_ACCOUNT_ALLOWLIST
+    accountProblem: preview.accountProblem,
+    today: preview.today,
+    earliestPaidOn: preview.earliestPaidOn,
+    cashSessionOpen: preview.cashSessionOpen,
   };
 }

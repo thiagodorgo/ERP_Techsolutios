@@ -1,5 +1,5 @@
 import type { AccessView, SessionView } from "../sessions/sessions.types";
-import { userRoleLabel, USER_ROLE_OPTIONS } from "./users.adapter";
+import { profileRoles, userRoleLabel, USER_ROLE_OPTIONS } from "./users.adapter";
 import type { RoleDefinition, User } from "./users.types";
 
 /**
@@ -184,7 +184,8 @@ export function joinUserAccess(users: readonly User[], sources: AccessSources, n
 export type UserFilter = { readonly key: string; readonly label: string; readonly test: (row: UserAccessRow) => boolean };
 
 const daysSinceCreated = (row: UserAccessRow, now: Date) => (row.createdAt ? calendarDaysAgo(row.createdAt, now) : 0);
-const distinctRoles = (user: User) => new Set(user.roles.map((role) => role.trim()).filter(Boolean));
+// A "Visão da organização" é concessão, não perfil: fora da conta de perfis e dos gráficos por perfil.
+const distinctRoles = (user: User) => new Set(profileRoles(user.roles).map((role) => role.trim()).filter(Boolean));
 
 function simpleFilter(key: string, now: Date): Omit<UserFilter, "key"> | null {
   switch (key) {
@@ -504,7 +505,7 @@ export function buildRoleModuleMatrix(definitions: readonly RoleDefinition[]): R
 export function userModuleLevel(user: User, moduleKey: string, matrix: RoleModuleMatrix): AccessLevel | null {
   let best: AccessLevel = "nenhum";
   let unknown = false;
-  for (const role of user.roles) {
+  for (const role of profileRoles(user.roles)) {
     const levels = matrix.get(normalizeRoleKey(role));
     if (!levels) {
       unknown = true;
@@ -533,7 +534,7 @@ export type UserAccessExplanation = {
 };
 
 export function explainUserAccess(user: User, matrix: RoleModuleMatrix, definitions: readonly RoleDefinition[]): UserAccessExplanation {
-  const roles = [...new Set(user.roles.map(normalizeRoleKey))];
+  const roles = [...new Set(profileRoles(user.roles).map(normalizeRoleKey))];
   const platformRoles = roles.filter((role) => PLATFORM_PROFILE_KEYS.has(role));
   const orgRoles = roles.filter((role) => !PLATFORM_PROFILE_KEYS.has(role));
   const known = orgRoles.filter((role) => matrix.has(role));
@@ -563,7 +564,7 @@ export function explainUserAccess(user: User, matrix: RoleModuleMatrix, definiti
  * em que o servidor os devolveu. Ordena, nunca elimina.
  */
 export function orderedMatrixRoles(matrix: RoleModuleMatrix): string[] {
-  const keys = [...matrix.keys()];
+  const keys = profileRoles([...matrix.keys()]);
   const known = PROFILE_ORDER.filter((role) => matrix.has(role));
   return [...known, ...keys.filter((role) => !PROFILE_ORDER.includes(role))];
 }

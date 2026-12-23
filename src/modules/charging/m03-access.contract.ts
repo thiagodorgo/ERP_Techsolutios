@@ -70,9 +70,15 @@ export const M03_FLOW_CONTRACTS = {
       "no_pending_charges",
       "period_closed",
       "process_not_found",
+      "settlement_reversed", // B-LEG-M03-08a — repetição de uma quitação já estornada
       // B-LEG-M03-09a — a fronteira de pagamento da quitação manual (financeiro-031 só histórico; cartão hospedado).
       "grouped_multimeans_historical_only",
       "hosted_checkout_required", // M03-09 manual boundary contract
+      // B-FECHA-BALCAO-QUITACAO-TELA — a data do pagamento e as recusas que a prévia repete do ato.
+      "settlement_date_in_future",
+      "settlement_date_before_freeze",
+      "settle_after_auction_list",
+      "legacy_billed_period_unconfirmed",
     ],
     idempotency: "tenant_actor_client_action",
   },
@@ -118,8 +124,20 @@ export const M03_FLOW_CONTRACTS = {
     idempotency: "tenant_actor_client_action",
   },
   "023": {
-    implementation: "planned",
-    errorCodes: ["settlement_not_found", "reversal_not_allowed"],
+    // B-LEG-M03-08a — estorno da quitação com o veículo no pátio (a saída já registrada é a fatia 08b).
+    implementation: "active",
+    errorCodes: [
+      "duplicate_action",
+      "entry_reconciled",
+      "fiscal_rito_required",
+      "period_closed",
+      "reversal_needs_daily_review",
+      "reversal_not_allowed",
+      "settlement_already_reversed",
+      "settlement_not_found",
+      "settlement_state_changed",
+      "settlement_title_changed",
+    ],
     idempotency: "tenant_actor_client_action",
   },
   "025": {

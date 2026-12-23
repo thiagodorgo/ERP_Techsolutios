@@ -99,6 +99,8 @@ if (!connectionString) {
       await client.userRoleAssignment.create({
         data: { tenant_id: tenant.id, user_id: finance.id, role_id: papelFinance.id },
       });
+      // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+      await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: finance.id, scope_type: "ORGANIZATION", created_by: finance.id, updated_by: finance.id } });
       await client.userPermissionGrant.create({
         data: {
           tenant_id: tenant.id,
@@ -291,12 +293,18 @@ if (!connectionString) {
 
       await t.test("TB-13 manter pela rota", async () => {
         const before = await assignmentsOf(admin.id);
+        const pedido = { method: "PATCH", body: { name: "Admin Renomeado", roles: ["tenant_admin"] } };
 
-        const response = await requestJson(baseUrl, `/api/v1/users/${admin.id}`, {
-          method: "PATCH",
-          headers: financeHeaders,
-          body: { name: "Admin Renomeado", roles: ["tenant_admin"] },
-        });
+        // B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2): quem está abaixo não renomeia o administrador.
+        const fotoDoAdmin = () => client.user.findUniqueOrThrow({ where: { id: admin.id }, select: { name: true, updated_at: true } });
+        const antes = await fotoDoAdmin();
+        const recusado = await requestJson(baseUrl, `/api/v1/users/${admin.id}`, { ...pedido, headers: financeHeaders });
+        assert.equal(recusado.status, 403);
+        assert.equal((recusado.body.error as { reason?: string }).reason, "target_not_manageable");
+        assert.deepEqual(await fotoDoAdmin(), antes, "nada muda");
+        assert.deepEqual(await assignmentsOf(admin.id), before);
+
+        const response = await requestJson(baseUrl, `/api/v1/users/${admin.id}`, { ...pedido, headers: adminHeaders });
 
         assert.equal(response.status, 200);
         assert.deepEqual(await assignmentsOf(admin.id), before, "reenviar o mesmo papel não é atribuição");

@@ -44,7 +44,7 @@ import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieView
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
-import { deriveActiveHold, getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, deriveDuplicateOf, getVehicleLabel } from "../processes.adapter";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
@@ -92,6 +92,8 @@ export function ProcessoDossiePage() {
   const now = useMemo(() => (lastUpdatedAt ? new Date(lastUpdatedAt) : new Date()), [lastUpdatedAt]);
   // B-LEG-M01-05 (05c, D2) — bloqueio ativo da 05a, derivado dos eventos do servidor (sem campo novo no servidor).
   const activeHold = useMemo(() => deriveActiveHold(events), [events]);
+  // B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — o anulado como repetido aponta o processo que ficou.
+  const duplicateOf = useMemo(() => (process?.status === "CANCELLED" ? deriveDuplicateOf(events) : null), [events, process?.status]);
 
   const [moveState, setMoveState] = useState<MoveState>(null);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
@@ -175,6 +177,14 @@ export function ProcessoDossiePage() {
           <>
             Autoridade solicitante: {process.originAuthority || "—"}
             {process.legalBasis ? ` · ${process.legalBasis}` : ""}
+            {duplicateOf ? (
+              <>
+                {" · Repetido de outro processo. "}
+                <Link to={`/patios/processos/${encodeURIComponent(duplicateOf)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-que-ficou">
+                  Abrir o processo que ficou
+                </Link>
+              </>
+            ) : null}
           </>
         }
         actions={
@@ -309,6 +319,7 @@ export function ProcessoDossiePage() {
           <ProcessoAtosPanel
             process={process}
             activeHold={activeHold}
+            hasCharge={(statement?.lines.length ?? 0) > 0}
             context={context}
             onDone={() => {
               void reload();

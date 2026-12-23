@@ -469,6 +469,7 @@ test("[06a·C2] nenhum RoleKind, a allowlist MVP nem o registro tenantNavigation
 
 const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: string }[] = [
   { file: "src/modules/process-reports/process-reports.service.ts", line: 'export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;' },
+  { file: "src/modules/stock-custody/stock-custody.service.ts", line: 'export const STOCK_API_PATH = "/reports/stock";' },
 ];
 
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {

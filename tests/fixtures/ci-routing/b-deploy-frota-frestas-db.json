@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-deploy-frota-frestas-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte com PostgreSQL real, login de verdade e papel sem bypass: roda no job backend-postgres, com guarda de zero skip."
+}

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { InMemoryAuctionEventRepository } from "../src/modules/auction/auction.repository.js";
@@ -38,6 +39,10 @@ import {
 } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOUR = 3_600_000;
@@ -192,7 +197,7 @@ test("RENAJUD-04: saída para reparo trava ao montar o dossiê e ao efetuar a sa
     const headers = authHeaders(seed, ["impound:read", "impound:transition", "release:process", "release:approve"]);
     const post = (id: string, route: string, body: unknown) => requestJson(baseUrl, `/api/v1/impound-processes/${id}/release/${route}`, { method: "POST", headers, body });
     const start = (id: string, body: unknown = {}) => post(id, "for-repair/start", body);
-    const approve = (id: string) => post(id, "approve", { authority_reference: "OFICIO-REP-2026-01" });
+    const approve = async (id: string) => post(id, "approve", { authority_reference: "OFICIO-REP-2026-01", ...(await attachReleaseDocument({ tenantId }, id)) });
     const dossier = { repair_deadline: new Date(Date.now() + 20 * DAY).toISOString(), recipient_name: "Transportadora Silva" };
 
     // 1ª chamada: não nasce dossiê.

@@ -1,3 +1,4 @@
+import { canReadNonDebtMoney } from "../src/modules/core-saas/permissions/money-visibility.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -286,6 +287,47 @@ test("controller da lista mascara proprietário sem parties:read_personal e libe
 
   const failClosed = toImpoundProcessListDto(page) as { items: Array<{ ownerDisplayName?: string | null }> };
   assert.equal(failClosed.items[0]?.ownerDisplayName, maskName(ownerName), "opção ausente mascara por padrão");
+});
+
+test("G-2: dossiê só serializa o valor declarado para quem tem charging:read", async () => {
+  const service = setup();
+  const baseActor = actor();
+  const process = bareProcess(baseActor.tenantId);
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
+  const detail = await service.getDetail(baseActor, process.id);
+  const declaredVehicleValue = "54321.00";
+  const detailWithDeclaredValue = {
+    ...detail,
+    operationalProfile: {
+      id: randomUUID(),
+      tenantId: baseActor.tenantId,
+      processId: process.id,
+      removalKm: "18.400",
+      removalPlatformType: "Plataforma leve",
+      declaredVehicleValue,
+      createdAt: new Date("2026-12-22T12:00:00.000Z"),
+      updatedAt: new Date("2026-12-22T12:00:00.000Z"),
+    },
+  };
+  const controller = new ImpoundController(async () => ({ getDetail: async () => detailWithDeclaredValue }) as never);
+
+  async function getWith(permissions: readonly string[]) {
+    const request = {
+      params: { processId: process.id },
+      tenantContext: { ...baseActor, permissions },
+      method: "GET",
+      path: `/api/v1/impound-processes/${process.id}`,
+    } as unknown as Request;
+    return (await controller.get(request)).data.operationalProfile;
+  }
+
+  const operatorProfile = await getWith(["impound:read"]);
+  assert.equal("declaredVehicleValue" in (operatorProfile ?? {}), false, "sem charging:read o campo nem sai no JSON");
+
+  assert.equal(canReadNonDebtMoney(["impound:read"]), false, "decisão única: sem charging:read não lê");
+  assert.equal(canReadNonDebtMoney(["impound:read", "charging:read"]), true);
+  const financeProfile = await getWith(["impound:read", "charging:read"]);
+  assert.equal(financeProfile?.declaredVehicleValue, declaredVehicleValue, "a permissão preserva o valor verdadeiro");
 });
 
 // ── achado 2 (conferência): combinar fila + situação aplica os DOIS filtros (E lógico) ─────────────────────

@@ -5,6 +5,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import {
   IMPOUND_TRANSITIONS,
@@ -39,6 +40,9 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 // Ω5P PR-13a — RECICLAGEM (sucata IRREVERSÍVEL, I8) = ATO EXPLÍCITO permissionado/auditado (nunca efeito colateral do
 // recordAttempt). Prova (InMemory): 2 strikes edict-backed → reclassify-scrap OK (DIRECT_RECYCLING + frozen_at); 1
