@@ -59,6 +59,17 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
     assert.equal(criada.body.data.processId, processId);
     assert.equal(criada.body.data.destinationRef, "BO-2026-0001");
     assert.equal(typeof criada.body.data.exitAt, "string");
+
+    // par positivo: quem tem charging:read na mesma rota continua vendo o valor
+    const processIdVisivel = randomUUID();
+    await seedJudicialReadyProcess(seed.tenantA.id, processIdVisivel);
+    const comValor = await requestJson(baseUrl, `/api/v1/impound-processes/${processIdVisivel}/judicial-exit`, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:process", "charging:read"]),
+      body: judicialBody(),
+    });
+    assert.equal(comValor.status, 201, JSON.stringify(comValor.body));
+    assert.equal(comValor.body.data.debtOpenAmount, "150.00");
     assert.equal("reason" in criada.body.data, true, "motivo e permitido no DTO nao-publico da acao");
     assert.equal("courtCaseNumber" in criada.body.data, false, "detalhe 01a nao inventa campo judicial");
 
@@ -164,7 +175,8 @@ test("T-03: a rota judicial exige permissao, valida o corpo, isola tenant e devo
     assert.equal(criada.body.data.courtCaseNumber, "0001234-56.2026.8.26.0100");
     assert.equal(criada.body.data.courtName, "1a Vara Civel");
     assert.equal(criada.body.data.orderReference, "Oficio 123/2026");
-    assert.equal(criada.body.data.debtOpenAmount, "150.00");
+    // sem charging:read o valor do debito nao sai (B-GRV-VALOR-SEM-PERMISSAO); o campo segue presente, como null
+    assert.equal(criada.body.data.debtOpenAmount, null);
     assert.equal(typeof criada.body.data.exitAt, "string");
   });
 });

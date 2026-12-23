@@ -242,7 +242,7 @@ export class ImpoundController {
   async listEvents(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const events = await service.listEvents(actor, readRouteParam(request.params.processId));
-    return { body: toCustodyEventListDto(events) };
+    return { body: toCustodyEventListDto(events, actor.permissions.includes("charging:read")) };
   }
 
   async verify(request: Request) {
@@ -297,7 +297,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: toProcessExitDto(result.exit) };
+    return { status: 201, data: toProcessExitDto(result.exit, actor.permissions.includes("charging:read")) };
   }
 
   async holdProcess(request: Request) {
@@ -383,7 +383,7 @@ export class ImpoundController {
         occurredAt: result.exit.exitAt.toISOString(),
       },
     });
-    return { status: 201, data: { ...toProcessExitDto(result.exit), termDocumentId: result.termDocumentId ?? null } };
+    return { status: 201, data: { ...toProcessExitDto(result.exit, actor.permissions.includes("charging:read")), termDocumentId: result.termDocumentId ?? null } };
   }
 
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────
