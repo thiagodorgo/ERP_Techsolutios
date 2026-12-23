@@ -105,7 +105,7 @@ if (!adminUrl) {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
         "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_entries", "financial_period_closes",
-        "financial_titles", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "yards", "branches",
+        "financial_titles", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "financial_account_yards", "yards", "branches",
         "jurisdiction_profiles", "financial_accounts", "user_access_scopes", "audit_logs", "cloud_usage_events", "users",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
