@@ -827,7 +827,7 @@ export class WorkOrderService {
       metadata: {
         code: workOrder.code,
         priority: workOrder.priority,
-        yardId,
+        ...(yardId ? { yardId } : {}),
       },
     });
 
@@ -2380,7 +2380,7 @@ export class WorkOrderService {
           code: created.code,
           priority: created.priority,
           duplicatedFrom: source.id,
-          yardId,
+          ...(yardId ? { yardId } : {}),
         },
       });
 

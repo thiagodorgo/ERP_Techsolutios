@@ -1059,7 +1059,7 @@ export async function originateSystemRemovalWorkOrder(
     eventType: "work_order_created",
     toStatus: workOrder.status,
     message: "Ordem de servico criada.",
-    metadata: { code: workOrder.code, priority: workOrder.priority, origin: "authority_removal", yardId: input.yardId },
+    metadata: { code: workOrder.code, priority: workOrder.priority, origin: "authority_removal", ...(input.yardId ? { yardId: input.yardId } : {}) },
   });
   return workOrder;
 }
