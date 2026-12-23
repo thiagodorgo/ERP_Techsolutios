@@ -21,6 +21,7 @@ const numCell: CSSProperties = { ...cellStyle, textAlign: "right", fontVariantNu
 const headCellStyle: CSSProperties = { padding: "8px 10px", fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: ".03em", textAlign: "left" };
 const numHead: CSSProperties = { ...headCellStyle, textAlign: "right" };
 const mutedStyle: CSSProperties = { color: "#94A3B8" };
+const noteStyle: CSSProperties = { fontSize: 13, color: "#475569" };
 const refStyle: CSSProperties = { fontSize: 11, color: "#64748B" };
 
 export function CascataTable({
@@ -42,7 +43,7 @@ export function CascataTable({
         {settlement.soldRound != null ? <Chip tone="default">Rodada {settlement.soldRound}ª</Chip> : null}
       </div>
 
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px" }}>
+      <p style={{ ...noteStyle, margin: "0 0 10px" }}>
         Distribuição do valor arrematado na ordem legal do §6º: custeio do leilão, remoção e estada (computada),
         tributos, credores preferenciais e multas. O resíduo é o saldo ao proprietário.
       </p>
@@ -122,7 +123,7 @@ export function CascataTable({
         </table>
       </div>
 
-      {showAmounts ? null : <p style={{ fontSize: 13, color: "#475569", margin: "10px 0 0" }}>{AMOUNT_NOT_AVAILABLE_MESSAGE}.</p>}
+      {showAmounts ? null : <p style={{ ...noteStyle, margin: "10px 0 0" }}>{AMOUNT_NOT_AVAILABLE_MESSAGE}.</p>}
 
       {/* Honestidade: se as despesas excederam o arremate, os tiers inferiores e o saldo ficaram 0 — sem implicar
           pagamento integral. */}
