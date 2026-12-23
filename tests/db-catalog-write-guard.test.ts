@@ -275,6 +275,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-grv-testes-1026-eef3-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-GRV-TESTES-1026 F1: arnês HTTP em base própria descartável; CREATE ROLE e DROP ROLE do papel NOSUPERUSER NOBYPASSRLS sob withRoleCatalogLock na base compartilhada, mais GRANT 2 de ACL na base própria sob a mesma trava",
+      },
+    ],
+    [
       "b-j4-financeiro-dia-db.test.ts",
       {
         count: 1,

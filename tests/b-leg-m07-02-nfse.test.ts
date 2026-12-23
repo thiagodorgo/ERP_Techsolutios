@@ -57,6 +57,7 @@ import {
 import { NfseDispatchClosedError, type NfseIssueOutcome, type NfseIssueRequest, type NfseIssuerPort, type NfseLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { toFiscalDocumentDto } from "../src/modules/fiscal/fiscal.dto.js";
 import type { FiscalActor } from "../src/modules/fiscal/fiscal.types.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const VALID_CPF = "39053344705";
 const VALID_CNPJ = "11222333000181";
@@ -176,8 +177,9 @@ async function makeReleasedProcess(tenantId: string, amounts: readonly string[] 
   const charging = createMemoryChargeService();
   const who = releaseActor(tenantId);
   await release.start(who, process.id, { recipient_name: "Retirante Diferente" });
+  await release.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charging, tenantId, process.id, who);
-  await release.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
+  await release.approve(who, process.id, { authority_reference: "OFICIO-2026-0001", ...(await attachReleaseDocument(who, process.id)) });
   await release.consume(who, process.id);
   return { processId: process.id, yardId: yard.id, chargeIds };
 }

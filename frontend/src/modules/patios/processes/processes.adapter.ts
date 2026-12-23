@@ -14,6 +14,7 @@ import type {
   CustodyEventType,
   ImpoundStatus,
   InspectionData,
+  InspectionDraftResult,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
@@ -72,7 +73,7 @@ const STATUSES: readonly ImpoundStatus[] = [
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
   "RECEPTION", "INSPECTION", "SPOT_ASSIGNED", "SPOT_MOVED", "YARD_TRANSFER", "PHOTO_SET", "CHARGE_ACCRUAL",
-  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
+  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "SETTLEMENT_REVERSAL", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
   "AUCTION_CLOSED", "ADJUSTMENT",
 ];
 
@@ -112,6 +113,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   NOTIFICATION: "Notificação",
   STATUS_CHANGE: "Mudança de estado",
   RELEASE: "Liberação",
+  SETTLEMENT_REVERSAL: "Estorno de quitação",
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
   AUCTION_SOLD: "Arrematação",
@@ -273,7 +275,7 @@ export function adaptProcessCreateResponse(response: unknown): ProcessCreateResu
     .map((item) => readRecord(item))
     .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
     .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
-  return { process: adaptProcessDetailResponse(response), warnings };
+  return { process: adaptProcessDetailResponse(response), warnings, replayed: payload?.replayed === true };
 }
 
 // B-LEG-M12-12b — setores e UOPs do recorte (GET /impound-processes/branch-options). Linha sem id ou nome cai fora.
@@ -335,7 +337,18 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
     .filter(Boolean);
   const stages = (readArray(record?.stages) ?? []).map(adaptPhotoStageDescriptor).filter((item): item is InspectionPhotoStageDescriptor => item !== null);
   const positions = (readArray(record?.positions) ?? []).map(adaptPhotoPositionDescriptor).filter((item): item is InspectionPhotoPositionDescriptor => item !== null);
-  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions };
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions, ...(draftRevision ? { draftRevision } : {}) };
+}
+
+/** B-FECHA-RECEPCAO-TELA — resposta do salvamento e da conclusão da vistoria (`{ data: vistoria }`). */
+export function adaptInspectionDraftResponse(response: unknown): InspectionDraftResult | null {
+  const payload = readRecord(response);
+  const record = readRecord(payload?.data) ?? payload;
+  const inspection = record ? adaptInspection(record) : null;
+  if (!inspection) return null;
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, ...(draftRevision ? { draftRevision } : {}) };
 }
 
 export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {
@@ -886,6 +899,8 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
     removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
     declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
+    entryRecordOnly: item.entryRecordOnly === true,
+    billingEnteredAt: readString(item, ["billingEnteredAt"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
     ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
     legalRestrictions: (readArray(item.legalRestrictions) ?? readArray(item.legal_restrictions) ?? [])
@@ -935,7 +950,11 @@ function adaptOperationalProfile(input: Record<string, unknown> | undefined): Op
   return {
     removalKm: readString(input, ["removalKm", "removal_km"]) ?? null,
     removalPlatformType: readString(input, ["removalPlatformType", "removal_platform_type"]) ?? null,
-    declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null,
+    // Chave ausente = o servidor não manda o valor declarado a quem não tem a permissão de valores (undefined);
+    // chave presente sem valor = "Não informado" (null). Nunca vira zero.
+    ...("declaredVehicleValue" in input || "declared_vehicle_value" in input
+      ? { declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null }
+      : {}),
     updatedAt: readString(input, ["updatedAt", "updated_at"]) ?? null,
   };
 }
@@ -1076,6 +1095,15 @@ export function deriveActiveHold(events: readonly CustodyEventItem[]): ActiveHol
       const from = item.payload?.from;
       return { originStatus: coerceStatus(typeof from === "string" ? from : undefined), since: item.occurredAt };
     }
+  }
+  return null;
+}
+
+/** B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — de qual processo este anulado é repetido, lido do evento da anulação. */
+export function deriveDuplicateOf(events: readonly CustodyEventItem[]): string | null {
+  for (const item of events) {
+    const original = item.payload?.duplicateOfProcessId;
+    if (item.payload?.to === "CANCELLED" && typeof original === "string" && original) return original;
   }
   return null;
 }

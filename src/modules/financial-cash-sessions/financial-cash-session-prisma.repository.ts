@@ -1,8 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { resolveActorAccessScope, canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { linkedYardIdsTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import type { CashSessionTransaction, FinancialCashSessionUow } from "./financial-cash-session.repository.js";
 import type { FinancialCashSession } from "./financial-cash-session.types.js";
@@ -16,13 +16,8 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
 
   private context(tx: Prisma.TransactionClient): CashSessionTransaction {
     return {
-      canAccessYard: async (tenantId, userId, yardId) => {
-        const scope = await resolveActorAccessScope(
-          { listByUserForTenant: (candidateUserId, candidateTenantId) => resolveCanonicalUserAccessScopes(tx, candidateUserId, candidateTenantId) },
-          { tenantId, userId },
-        );
-        return canAccessRequiredYard(scope, yardId);
-      },
+      canAccessYard: async (tenantId, userId, yardId) =>
+        canAccessRequiredYard(await readEffectiveReachInTx(tx, { tenantId, userId }), yardId),
       findLinkedAccount: async (tenantId, accountId, yardId) => {
         if (!(await linkedYardIdsTx(tx, tenantId, accountId)).includes(yardId)) return undefined;
         const account = await tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { is_active: true } });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-hier-superior-db.test.ts",
+  "destination": "postgres",
+  "reason": "Permissão com RLS e papel sem bypass: exige banco migrado e zero pulos no job backend-postgres."
+}

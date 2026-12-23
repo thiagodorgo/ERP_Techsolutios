@@ -72,14 +72,28 @@ import {
   parseInspectionReviewQuery,
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
-import { runEntryCorrection } from "./impound-entry-correction.js";
+import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
+import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
+import {
+  createDefaultEntryOptionReaders,
+  loadEntryOptions,
+  type EntryChargeSuggestion,
+  type EntryOptionReaders,
+  type EntryOptions,
+} from "./impound.entry-options.js";
 import {
   parseLegalRestrictionCreate,
   parseLegalRestrictionUpdate,
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
-import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
+import {
+  closeLegacyDailiesByDefault,
+  legacyConferencePendingError,
+  legacyDailiesUnpostableError,
+  type LegacyExitDailiesCloser,
+} from "./legacy-exit-guard.js";
 import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
@@ -87,6 +101,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundActorContext,
+  ImpoundOpenAction,
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
@@ -465,6 +480,50 @@ function parseEntryChargeItems(value: unknown): ParsedEntryChargeItem[] {
   return items;
 }
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO — os validadores deste arquivo que a impressão digital do pedido reusa.
+const OPEN_REQUEST_PARSERS: OpenRequestParsers = {
+  enteredAt: parseDeclaredEntryDate,
+  chargeItems: parseEntryChargeItems,
+  postalCode: optionalPostalCode,
+  state: optionalState,
+  ibge: optionalIbge,
+};
+const OPEN_SAME_PLATE_MAX = 5;
+
+function canSeeOpenedProcess(scope: EffectiveUserAccessScope, process: ImpoundProcess): boolean {
+  return canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId });
+}
+
+function openActionConflictError(processId?: string): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    "client_action_conflict",
+    "Este envio já abriu um processo, com outros dados.",
+    undefined,
+    processId === undefined ? undefined : { processId },
+  );
+}
+
+// O envio abriu um processo que alguém anulou depois: repetir a chave não o traz de volta nem abre outro em silêncio.
+function openProcessVoidedError(): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    "open_process_voided",
+    "O processo aberto por este envio foi anulado. Para registrar a entrada, abra outro processo.",
+  );
+}
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — zerar cobrança é desconto: exige as mesmas chaves da dispensa manual, além da anulação.
+function canWaiveCharges(actor: ImpoundActorContext): boolean {
+  return actor.permissions.includes("charging:create") && actor.permissions.includes("screen:impound_charges");
+}
+
+function voidChargePermissionError(): ImpoundError {
+  return new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_charge_permission_required", "Este processo tem cobrança. Anulá-lo exige também a permissão de lançar ajuste de cobrança.");
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -488,6 +547,10 @@ export class ImpoundService {
     private readonly entryCompositionReader?: {
       getEntryComposition(tenantId: string, processId: string): Promise<unknown | undefined>;
     },
+    // B-LEG-M03-CONFERENCIA-PERIODO — DI opcional (testes); fica no FIM para não deslocar nenhum chamador posicional.
+    private readonly closeLegacyDailies: LegacyExitDailiesCloser = closeLegacyDailiesByDefault,
+    // B-FECHA-RECEPCAO-TELA F0 — DI opcional (testes); o padrão segue a persistência do processo.
+    private readonly entryOptionReaders?: EntryOptionReaders,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -722,6 +785,32 @@ export class ImpoundService {
     };
   }
 
+  // B-FECHA-RECEPCAO-TELA F0 — pátios do recorte, perfis normativos e tipos de veículo da abertura (só id e nome).
+  async listEntryOptions(actor: ImpoundActorContext): Promise<EntryOptions> {
+    const scope = await this.resolveScope(actor);
+    return loadEntryOptions(actor.tenantId, scope, this.entryOptionReaders ?? (await createDefaultEntryOptionReaders()));
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — a MESMA conta da prévia, sem quantia nenhuma, para quem não vê preço. O recorte é mais
+  // estreito que o da prévia: exige o pátio do próprio usuário; recorte de autoridade igual ao perfil não abre pátio alheio.
+  async suggestEntryCharge(actor: ImpoundActorContext, query: RawRecord): Promise<EntryChargeSuggestion> {
+    const yardId = parseOptionalUuid(query.yard_id ?? query.yardId, "yardId");
+    if (yardId && !canAccessRequiredYard(await this.resolveScope(actor), yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const preview = await this.previewEntryCharges(actor, query);
+    return {
+      items: preview.items.map((item) => ({
+        tariffId: item.tariffId,
+        serviceCatalogId: item.serviceCatalogId,
+        serviceCatalogName: item.serviceCatalogName,
+        kind: item.kind,
+        kindLabel: item.kindLabel,
+        quantity: item.quantity,
+      })),
+    };
+  }
+
   // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho): todos os veículos em pátio do recorte
   // do ator, com as contagens de foto de entrada/saída, a vistoria (predicado I3) e o documento de remoção.
   async listInspectionReview(actor: ImpoundActorContext, query: RawRecord): Promise<InspectionReviewResult> {
@@ -749,6 +838,62 @@ export class ImpoundService {
   }
 
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {
+    return (await this.openOrReplay(actor, body)).process;
+  }
+
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — o mesmo envio devolve o processo que ele já abriu (`replayed`), sem gravar nada. A
+  // identificação e o recorte de pátio vêm antes da chave. A corrida é decidida pelo índice único do banco: a transação
+  // do perdedor se desfaz inteira e ele relê. Qualquer recusa relê a chave: tarifa mudada ou autorização vencida depois do
+  // primeiro envio não transformam a repetição em erro.
+  async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
+    const opening = await this.resolveOpening(actor, body);
+    const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
+    const key = openActionId === undefined ? undefined : { openActionId, openRequestHash: impoundOpenRequestHash(body, OPEN_REQUEST_PARSERS) };
+    if (key !== undefined) {
+      const known = await this.findOpenReplay(actor, opening.scope, key);
+      if (known !== undefined) return { process: known, replayed: true };
+    }
+    try {
+      return { process: await this.createOnce(actor, body, opening, key), replayed: false };
+    } catch (error) {
+      const late = key === undefined ? undefined : await this.findOpenReplay(actor, opening.scope, key);
+      if (late === undefined) throw error;
+      return { process: late, replayed: true };
+    }
+  }
+
+  // A chave só devolve o processo ao MESMO autor, com o MESMO pedido, com o pátio ainda ao alcance e se ele não foi anulado. Fora disso, 409; o
+  // número do processo só vai a quem o abriu e ainda o vê.
+  private async findOpenReplay(actor: ImpoundActorContext, scope: EffectiveUserAccessScope, key: ImpoundOpenAction): Promise<ImpoundProcess | undefined> {
+    const found = await this.repository.findProcessByOpenAction(actor.tenantId, key.openActionId);
+    if (found === undefined) return undefined;
+    if (found.createdBy !== actor.userId) throw openActionConflictError();
+    if (!canSeeOpenedProcess(scope, found)) throw openActionConflictError();
+    if (found.voidedAt !== undefined) throw openProcessVoidedError();
+    if (found.openRequestHash !== key.openRequestHash) throw openActionConflictError(found.id);
+    return this.withEntryBranchNames(actor.tenantId, found);
+  }
+
+  // Aviso, nunca trava: a reentrada da mesma placa é legítima e quem chama confirma. Só cita processo que a pessoa vê.
+  private async assertNoOpenSamePlate(actor: ImpoundActorContext, scope: EffectiveUserAccessScope, yardId: string, vehiclePlate: string | undefined): Promise<void> {
+    if (!vehiclePlate) return;
+    const open = await this.repository.findOpenProcessesByPlate(actor.tenantId, yardId, vehiclePlate);
+    if (open.length === 0) return;
+    const processes = open
+      .filter((process) => canSeeOpenedProcess(scope, process))
+      .slice(0, OPEN_SAME_PLATE_MAX)
+      .map((process) => ({ id: process.id, status: process.status, openedAt: process.createdAt.toISOString() }));
+    throw new ImpoundError(
+      409,
+      "IMPOUND_CONFLICT",
+      "open_process_same_plate",
+      "Já existe processo aberto desta placa neste pátio.",
+      undefined,
+      processes.length > 0 ? { processes } : undefined,
+    );
+  }
+
+  private async resolveOpening(actor: ImpoundActorContext, body: RawRecord) {
     const vehicleUnidentified = readOptionalBoolean(body.vehicle_unidentified ?? body.vehicleUnidentified) ?? false;
     const vehiclePlate = parsePlate(body.vehicle_plate ?? body.vehiclePlate);
     const vehicleChassis = parseChassis(body.vehicle_chassis ?? body.vehicleChassis);
@@ -765,6 +910,18 @@ export class ImpoundService {
     if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    return { vehicleUnidentified, vehiclePlate, vehicleChassis, vehicleRenavam, unidentifiedReason, profileId, scope, yardId };
+  }
+
+  private async createOnce(
+    actor: ImpoundActorContext,
+    body: RawRecord,
+    opening: Awaited<ReturnType<ImpoundService["resolveOpening"]>>,
+    openAction: ImpoundOpenAction | undefined,
+  ): Promise<ImpoundProcess> {
+    const { vehicleUnidentified, vehiclePlate, vehicleChassis, vehicleRenavam, unidentifiedReason, profileId, scope, yardId } = opening;
+    const warnOpenProcess = readOptionalBoolean(body.warn_open_process ?? body.warnOpenProcess) ?? false;
+    const confirmOpenProcess = readOptionalBoolean(body.confirm_open_process ?? body.confirmOpenProcess) ?? false;
     const branchId = await this.resolveEntryBranchId(actor.tenantId, body, scope, yardId);
     const uopId = await this.resolveEntryUopId(actor.tenantId, body, yardId);
 
@@ -793,6 +950,7 @@ export class ImpoundService {
       date: entryDate.declaredAt ?? now,
     });
     const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
+    if (warnOpenProcess && !confirmOpenProcess) await this.assertNoOpenSamePlate(actor, scope, yardId, vehiclePlate);
     const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
       vehiclePlate,
@@ -840,6 +998,7 @@ export class ImpoundService {
       updatedBy: actor.userId,
       declaredEnteredAt: entryDate.declaredAt,
       charges: charges.length > 0 ? charges : undefined,
+      openAction,
       // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL. A chave `entryDate` só existe quando há
       // data declarada (§3.2.7): o hash dos processos sem declaração não muda.
       openingEvent: {
@@ -951,10 +1110,8 @@ export class ImpoundService {
     },
   ): Promise<EntryChargeDraft[]> {
     const rawItems = body.charge_items ?? body.chargeItems;
-    if (Array.isArray(rawItems) && rawItems.length > 0 && !actor.permissions.includes("charging:create")) {
-      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "charge_items_forbidden", "O registro de itens de cobrança exige permissão específica.");
-    }
     const items = parseEntryChargeItems(rawItems);
+    if (items.length > 0) await this.assertEntryChargeItemsAllowed(actor, items, entry);
     if (items.length === 0) {
       await this.assertEntryChargeItemsOptional(actor.tenantId, entry);
       return [];
@@ -995,6 +1152,38 @@ export class ImpoundService {
       });
     }
     return drafts;
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — quem pode mandar item na abertura. Com charging:create, como sempre. Sem ela, só UM item, e
+  // só o que o servidor sugere para este pátio: mesma tarifa, mesmo serviço, remoção, quantidade 1, sem descrição própria.
+  // Quem não vê preço (sem charging:read) não manda valor: comparar o palpite com a tarifa revelaria o preço.
+  private async assertEntryChargeItemsAllowed(
+    actor: ImpoundActorContext,
+    items: readonly ParsedEntryChargeItem[],
+    entry: { readonly profileId: string; readonly yardId: string; readonly vehicleCategory: string | undefined; readonly date: Date },
+  ): Promise<void> {
+    const forbidden = () =>
+      new ImpoundError(403, "IMPOUND_FORBIDDEN", "charge_items_forbidden", "O registro de itens de cobrança exige permissão específica.");
+    const canReadCharges = actor.permissions.includes("charging:read");
+    if (!canReadCharges && items.some((item) => item.echoUnitAmount !== undefined)) throw forbidden();
+    if (actor.permissions.includes("charging:create")) return;
+    const context = canAccessRequiredYard(await this.resolveScope(actor), entry.yardId)
+      ? await this.repository.loadEntryPricingContext(actor.tenantId, entry.profileId, entry.yardId)
+      : undefined;
+    if (!context) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const suggested = await this.findSuggestedRemoval(actor.tenantId, entry.profileId, context, entry, await this.resolveTariffFn());
+    const [item] = items;
+    const isSuggested =
+      suggested !== undefined &&
+      items.length === 1 &&
+      item.tariffId === suggested.tariff.id &&
+      item.serviceCatalogId === suggested.catalogId &&
+      item.kind === "REMOVAL" &&
+      item.quantity === toMoneyString(1) &&
+      item.description === undefined;
+    if (!isSuggested) throw forbidden();
   }
 
   // Q8 = A — a prévia é auxílio, nunca portão: se ela não resolve (erro do resolvedor, perfil sem catálogo,
@@ -1456,10 +1645,11 @@ export class ImpoundService {
       }
     }
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
-    const buildEvent = (fields: readonly string[]): CustodyEventDraft => ({
+    const buildEvent = (fields: readonly string[], facts?: EntryCorrectionFacts): CustodyEventDraft => ({
       type: "ADJUSTMENT",
       payload: entryDateReason
-        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null,
+            ...(facts?.recordOnly ? { chargingEffect: "none", previousEnteredAt: facts.previousEnteredAt?.toISOString() ?? null } : {}) }
         : { fields: [...fields], reason: "metadata_corrected" },
       occurredAt: new Date(),
       actorId: actor.userId,
@@ -1616,6 +1806,8 @@ export class ImpoundService {
     }
     const reason = assertNonEmptyString(body.reason, "reason", 2000);
     const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    const duplicateOfProcessId = parseOptionalUuid(body.duplicate_of_process_id ?? body.duplicateOfProcessId, "duplicateOfProcessId");
+    if (duplicateOfProcessId !== undefined) return this.voidDuplicate(actor, process.id, process.yardId, { duplicateOfProcessId, reason, clientActionId });
     const { hasIssuedCharge, hasSentNotification, hasExit } = await this.repository.getVoidFinancialFacts(actor.tenantId, process.id);
     const blocksVoid = hasIssuedCharge || hasSentNotification;
     if (blocksVoid || hasExit) {
@@ -1626,6 +1818,30 @@ export class ImpoundService {
       actorId: actor.userId, clientActionId, reason,
       requestHash: createHash("sha256").update(JSON.stringify({ processId: process.id, reason })).digest("hex"),
       occurredAt: new Date(),
+    });
+  }
+
+  // O processo que fica passa pelo mesmo alcance do repetido (fora dele, 404 igual ao inexistente). Todo o resto é decidido
+  // pelo repositório sob a trava, inclusive se há cobrança a zerar: por isso a permissão vai junto como função.
+  private async voidDuplicate(
+    actor: ImpoundActorContext,
+    processId: string,
+    yardId: string,
+    request: { readonly duplicateOfProcessId: string; readonly reason: string; readonly clientActionId: string },
+  ): Promise<ImpoundVoidResult> {
+    const { process: original, scope } = await this.getWithScope(actor, request.duplicateOfProcessId);
+    if (!original.yardId || !canAccessRequiredYard(scope, original.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (original.id === processId || original.yardId !== yardId) throw duplicateNotSameFactError();
+    return this.repository.voidProcessAtomic({
+      tenantId: actor.tenantId, processId, yardId, actorId: actor.userId,
+      clientActionId: request.clientActionId, reason: request.reason, duplicateOfProcessId: original.id,
+      requestHash: createHash("sha256").update(JSON.stringify({ processId, reason: request.reason, duplicateOfProcessId: original.id })).digest("hex"),
+      occurredAt: new Date(),
+      assertCanZeroCharges: (hasChargeToZero) => {
+        if (hasChargeToZero && !canWaiveCharges(actor)) throw voidChargePermissionError();
+      },
     });
   }
 
@@ -1673,6 +1889,10 @@ export class ImpoundService {
       destinationYardId = parseRequiredUuid(body.destination_yard_id ?? body.destinationYardId, "destinationYardId");
       destinationSpotId = parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId");
     }
+    // Veículo do sistema antigo: a varredura pode estar atrasada, e depois da saída ninguém lança mais. Processo comum: nada.
+    const closing = await this.closeLegacyDailies(actor.tenantId, process.id, draft.exitAt, actor.userId);
+    if (closing.hold) throw legacyConferencePendingError();
+    if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
     return this.repository.performOtherDestinationExit({
       tenantId: actor.tenantId,
       processId: process.id,

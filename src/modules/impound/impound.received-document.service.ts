@@ -1,6 +1,7 @@
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
-import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import { InMemoryReceivedDocumentRepository, type ReceivedDocumentRepository } from "./impound.received-document.repository.js";
 import { ReceivedDocumentError, type ImpoundReceivedDocument } from "./impound.received-document.types.js";
 import type { ImpoundActorContext } from "./impound.types.js";
@@ -23,6 +24,8 @@ export class ReceivedDocumentService {
   constructor(
     private readonly repository: ReceivedDocumentRepository,
     private readonly today: () => string = () => deriveBusinessDate(new Date()),
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly processGate?: Pick<ImpoundService, "get">,
   ) {}
 
   todayBusinessDate(): string {
@@ -87,10 +90,20 @@ export class ReceivedDocumentService {
     });
   }
 
+  // B-SEG-RECORTE-PATIO (F06) — portão das rotas de ofício: organização + pátio/autoridade do ator, pelo mesmo
+  // `ImpoundService.get` do processo. Sem leitor de escopo falha fechada (503) antes de qualquer consulta.
   private async requireProcess(actor: ImpoundActorContext, processId: string): Promise<string> {
+    if (!this.accessScopes || !this.processGate) {
+      throw new ReceivedDocumentError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
     const validProcessId = parseUuid(processId, "processId");
-    if (!(await this.repository.processExists(actor.tenantId, validProcessId))) {
-      throw new ReceivedDocumentError(404, "IMPOUND_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    try {
+      await this.processGate.get(actor, validProcessId); // segrecorte:F06 predicate
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) {
+        throw new ReceivedDocumentError(404, "IMPOUND_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      }
+      throw error;
     }
     return validProcessId;
   }
@@ -142,7 +155,9 @@ const memoryRepository = new InMemoryReceivedDocumentRepository(getMemoryImpound
 let defaultServicePromise: Promise<ReceivedDocumentService> | undefined;
 
 export function createMemoryReceivedDocumentService(): ReceivedDocumentService {
-  return new ReceivedDocumentService(memoryRepository);
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const processGate = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopeReader);
+  return new ReceivedDocumentService(memoryRepository, undefined, scopeReader, processGate);
 }
 
 export function getMemoryReceivedDocumentRepositoryForTests(): InMemoryReceivedDocumentRepository {
@@ -153,11 +168,20 @@ export async function createDefaultReceivedDocumentService(): Promise<ReceivedDo
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryReceivedDocumentService();
   }
-  defaultServicePromise ??= (async () => {
-    const { createPrismaReceivedDocumentRepository } = await import("./impound.received-document-prisma.repository.js");
-    return new ReceivedDocumentService(await createPrismaReceivedDocumentRepository());
-  })();
+  defaultServicePromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaReceivedDocumentService(prisma));
   return defaultServicePromise;
+}
+
+export async function buildPrismaReceivedDocumentService(client: import("@prisma/client").PrismaClient): Promise<ReceivedDocumentService> {
+  const [{ RlsPrismaReceivedDocumentRepository }, { RlsPrismaImpoundRepository }, { RlsPrismaBranchRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("./impound.received-document-prisma.repository.js"),
+    import("./impound-prisma.repository.js"),
+    import("../branches/branch-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F06 wire
+  const processGate = new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader, undefined, undefined, new RlsPrismaBranchRepository(client));
+  return new ReceivedDocumentService(new RlsPrismaReceivedDocumentRepository(client), undefined, scopeReader, processGate);
 }
 
 export function resetReceivedDocumentRuntimeForTests(): void {

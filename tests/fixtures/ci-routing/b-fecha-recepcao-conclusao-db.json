@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-recepcao-conclusao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Conclusão única da vistoria de recepção sob corrida, trava de linha e recorte de pátio, com papel sem bypass de RLS."
+}

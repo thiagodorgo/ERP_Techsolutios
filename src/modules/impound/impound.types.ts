@@ -31,6 +31,16 @@ export const IMPOUND_STATUSES = [
 ] as const;
 export type ImpoundStatus = (typeof IMPOUND_STATUSES)[number];
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO — passagem ABERTA: o veículo ainda está (ou está chegando) sob a guarda. Fora dela:
+// liberado, leilão encerrado (arrematado e retirado), transferido, saída judicial, encerrado e anulado. Situação nova
+// nasce aberta de propósito: o aviso de placa repetida erra para o lado de avisar.
+const CLOSED_PROCESS_STATUSES: readonly ImpoundStatus[] = [
+  "RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
+];
+export const OPEN_PROCESS_STATUSES: ReadonlySet<ImpoundStatus> = new Set(
+  IMPOUND_STATUSES.filter((status) => !CLOSED_PROCESS_STATUSES.includes(status)),
+);
+
 export type ImpoundVoidAction = {
   readonly id: string;
   readonly tenantId: string;
@@ -40,7 +50,17 @@ export type ImpoundVoidAction = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** O processo que fica, quando o anulado é repetido dele. */
+  readonly duplicateOfProcessId?: string;
 };
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — distância máxima entre as duas aberturas para o segundo ser repetido do primeiro.
+export const DUPLICATE_OPEN_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** O que impede anular um repetido. A tela escolhe a frase por aqui; `message` já diz qual é. */
+export type DuplicateVoidEffect =
+  | "stage" | "payment" | "fiscal_document" | "notification" | "exit" | "release" | "hold" | "restriction" | "auction" | "evidence" | "adjustment";
+
 export type VoidProcessInput = {
   readonly tenantId: string;
   readonly processId: string;
@@ -50,6 +70,10 @@ export type VoidProcessInput = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** Só na anulação de repetido: o processo que fica. */
+  readonly duplicateOfProcessId?: string;
+  /** Recusa quem não pode zerar cobrança. O repositório chama sob a trava, com a conta relida. */
+  readonly assertCanZeroCharges?: (hasChargeToZero: boolean) => void;
 };
 export type ImpoundVoidResult = { readonly process: ImpoundProcess; readonly voidAction: ImpoundVoidAction };
 
@@ -140,6 +164,8 @@ export const CUSTODY_EVENT_TYPES = [
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
   "SETTLEMENT",
+  // B-LEG-M03-08a — estorno do ato de quitação: as cobranças do recibo voltaram a ficar em aberto.
+  "SETTLEMENT_REVERSAL",
   "AUCTION_PREP",
   "AUCTION_LOTTED",
   "AUCTION_SOLD",
@@ -225,6 +251,9 @@ export type ImpoundProcess = {
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
   // notificações (esses leem enteredAt): vira enteredAt na recepção (IN_REMOVAL → RECEPTION).
   readonly declaredEnteredAt?: Date;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — presa: a cobrança usa billingEnteredAt (que pode ser vazia), e não enteredAt.
+  readonly billingEntryLockedAt?: Date;
+  readonly billingEnteredAt?: Date;
   readonly frozenAt?: Date;
   readonly voidedAt?: Date;
   readonly originAuthority: string;
@@ -272,7 +301,8 @@ export type CustodyEventDraft = {
 };
 
 // ── B-LEG-M01-01a — saída para outro destino (ato imutável ProcessExit) ─────────────────────────────────
-export const IMPOUND_EXIT_KINDS = ["OTHER_DESTINATION", "JUDICIAL"] as const;
+// B-LEG-M06-05a — AUCTION_PICKUP: retirada física pelo arrematante (ato próprio do leilão, nunca pela saída genérica).
+export const IMPOUND_EXIT_KINDS = ["OTHER_DESTINATION", "JUDICIAL", "AUCTION_PICKUP"] as const;
 export type ImpoundExitKind = (typeof IMPOUND_EXIT_KINDS)[number];
 
 export const IMPOUND_EXIT_DESTINATION_TYPES = [
@@ -283,6 +313,11 @@ export const IMPOUND_EXIT_DESTINATION_TYPES = [
   "OTHER",
 ] as const;
 export type ImpoundExitDestinationType = (typeof IMPOUND_EXIT_DESTINATION_TYPES)[number];
+// B-LEG-M06-05a — destino exclusivo da retirada pelo arrematante. Fica FORA de IMPOUND_EXIT_DESTINATION_TYPES (a lista
+// que a saída genérica aceita na entrada): o par AUCTION_PICKUP/AUCTION_WINNER só nasce pelo ato do leilão.
+export const AUCTION_PICKUP_EXIT_DESTINATION_TYPE = "AUCTION_WINNER" as const;
+export type ProcessExitDestinationType = ImpoundExitDestinationType | typeof AUCTION_PICKUP_EXIT_DESTINATION_TYPE;
+export const AUCTION_PICKUP_EXIT_DESTINATION_LABEL = "Arrematante";
 
 // Origens permitidas para a saída para outro destino (01a). Leilão ativo (AUCTION_ELIGIBLE/PREP/LOTTED/
 // AUCTIONED) e liberação em curso ficam de fora por guardas próprias (A-12/A-13).
@@ -290,7 +325,6 @@ export const OTHER_DESTINATION_EXIT_ORIGINS = [
   "ACTIVE_CUSTODY",
   "JUDICIAL_HOLD",
   "RELEASED_FOR_REPAIR",
-  "AUCTION_CLOSED",
   "DIRECT_RECYCLING",
 ] as const;
 export type OtherDestinationExitOrigin = (typeof OTHER_DESTINATION_EXIT_ORIGINS)[number];
@@ -309,6 +343,10 @@ export function assertOtherDestinationExitOrigin(status: ImpoundStatus): void {
   }
   if (status === "RELEASE_IN_PROGRESS") {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_release", "Saída bloqueada: liberação em curso.");
+  }
+  // B-LEG-M06-05a — o vendido consumado só sai pela retirada do arrematante (autorização + ato próprio do leilão).
+  if (status === "AUCTION_CLOSED") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_requires_auction_pickup", "Veículo arrematado: a saída exige a retirada pelo arrematante.");
   }
   if (!(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(status)) {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_origin_not_allowed", "Origem não permite saída para outro destino.");
@@ -339,7 +377,7 @@ export type ProcessExit = {
   readonly tenantId: string;
   readonly processId: string;
   readonly kind: ImpoundExitKind;
-  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationType: ProcessExitDestinationType;
   readonly destinationRef?: string;
   readonly destinationLabel: string;
   readonly destinationYardId?: string;
@@ -399,13 +437,16 @@ export type ImpoundProcessExitResult = {
 // protegido na lista ("Destino restrito", EM-2a). O dado completo vive no detalhe autorizado.
 export type ImpoundProcessExitSummary = {
   readonly kind: ImpoundExitKind;
-  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationType: ProcessExitDestinationType;
   readonly destinationLabel: string;
   readonly exitAt: Date;
   readonly reason?: string;
   readonly courtCaseNumber?: string;
   readonly termIssued: boolean;
 };
+// B-GRV-PROCESSO-ENTRADA-REENVIO — a chave do envio da abertura (única por organização) e a impressão do pedido.
+export type ImpoundOpenAction = { readonly openActionId: string; readonly openRequestHash: string };
+
 export type CreateImpoundProcessInput = {
   readonly id?: string;
   readonly tenantId: string;
@@ -458,6 +499,8 @@ export type CreateImpoundProcessInput = {
   readonly updatedBy?: string;
   // B-LEG-M12-12C — data de entrada declarada na criação (coluna declared_entered_at; nunca entered_at aqui).
   readonly declaredEnteredAt?: Date;
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio e impressão digital do pedido; ausente nas portas sem chave.
+  readonly openAction?: ImpoundOpenAction;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
   readonly openingEvent: CustodyEventDraft;
   // B-LEG-M12-12C — itens de cobrança da entrada (t4-13), gravados na MESMA tx/unidade do processo, na ordem
@@ -528,6 +571,8 @@ export type UpdateImpoundProcessInput = {
   // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
   readonly financialInstitutionId?: string | null;
   readonly financialInstitutionName?: string | null;
+  // Prende a data da cobrança; `null` solta; ausente não mexe. Só a correção da entrada usa.
+  readonly billingEntryLock?: { readonly lockedAt: Date; readonly enteredAt: Date | null } | null;
   readonly updatedBy?: string;
   // Correção e evento ADJUSTMENT são persistidos na mesma operação/tx.
   readonly event: CustodyEventDraft;
@@ -888,6 +933,8 @@ export class ImpoundError extends Error {
     readonly reason: string,
     message: string,
     readonly field?: string,
+    // Só o que a tela precisa para o próximo passo (ids e situação); quem o serializa é a rota que o declara.
+    readonly details?: Readonly<Record<string, unknown>>,
   ) {
     super(message);
     this.name = "ImpoundError";

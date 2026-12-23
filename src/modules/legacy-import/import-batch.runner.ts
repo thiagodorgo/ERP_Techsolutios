@@ -1,11 +1,13 @@
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type {
   LegacyImportBatchIdentity,
   LegacyImportCounters,
   LegacyImportLeaseIdentity,
+  LegacyM01ProjectionCounters,
   LegacyImportRepository,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
@@ -20,6 +22,7 @@ import {
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
+import { assertM01ExcludedSignals } from "./importers/m01-projection.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -72,6 +75,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     import("./importers/m05.import.js").M05ArchiveInput,
     "sourceSystem" | "importBatchId" | "actorUserId" | "sourceOrganizationMap"
   >;
+  /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
+  readonly m01Projection?: import("./legacy-import.types.js").LegacyM01ProjectionSource;
   /** B-LEG-M02-15a — projetor de vistorias históricas: entrada por tabela + data do original (E2.3-D2). */
   readonly m02Projection?: {
     readonly snapshotDate: string;
@@ -85,7 +90,16 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
 };
 
 export class LegacyImportBatchRunner {
-  constructor(private readonly repository: LegacyImportRepository) {}
+  /**
+   * B-LEG-M14-14 (CA-04, Q1=A): a data da virada vem só da configuração (`env.LEGACY_M14_CUTOVER_DATE`, validada em
+   * `src/config/env.ts`). Quem monta o runner entrega o leitor dela (`() => env.LEGACY_M14_CUTOVER_DATE`); o runner
+   * não importa a configuração para o grafo do importador seguir sem alcançar cobrança/cofre (guarda do B-LEG-M14-05).
+   * Sem leitor, a data é ausente e a carga do M01 recusa antes do lote — nunca relógio nem fallback.
+   */
+  constructor(
+    private readonly repository: LegacyImportRepository,
+    private readonly readCutoverDate: () => string | undefined = () => undefined,
+  ) {}
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
@@ -95,6 +109,7 @@ export class LegacyImportBatchRunner {
       throw new Error("legacy_geographic_projector_missing");
     }
     await this.assertBranchesBelongToTenant(input);
+    const cutoverDate = await this.assertM01Preconditions(input);
 
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
@@ -180,6 +195,17 @@ export class LegacyImportBatchRunner {
       await this.projectM09Foundation(input, batch.id, lease);
       await this.projectM05Archive(input, batch.id, lease);
 
+      const previousM01 = m01CheckpointOf(batch.checkpoint);
+      const m01Result = await this.projectM01Processes(input, batch.id, cutoverDate, lease);
+      if (m01Result) {
+        counters = {
+          rowsRead: counters.rowsRead + BigInt(m01Result.total - (previousM01?.total ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(m01Accounted(m01Result) - (previousM01 ? m01Accounted(previousM01) : 0)),
+          rowsHeld: counters.rowsHeld + BigInt(m01Result.held - (previousM01?.held ?? 0)),
+          rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+        };
+      }
+
       // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
       // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
       const previousM02 = m02CheckpointOf(batch.checkpoint);
@@ -187,7 +213,9 @@ export class LegacyImportBatchRunner {
       if (m02Result) {
         counters = {
           rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
-          rowsWritten: counters.rowsWritten + BigInt(m02Result.projected - (previousM02?.projected ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(
+            m02Result.projected + m02Result.excluded - (previousM02 ? previousM02.projected + previousM02.excluded : 0),
+          ),
           rowsHeld: counters.rowsHeld + BigInt(m02Result.held - (previousM02?.held ?? 0)),
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
@@ -208,14 +236,21 @@ export class LegacyImportBatchRunner {
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
+        m01?: LegacyM01ProjectionCounters;
         m02?: Record<string, number>;
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
       } = { nextTableIndex: input.tables.length, complete: true };
+      if (m01Result) nextCheckpoint.m01 = m01Result;
       if (geographicResult) nextCheckpoint.geographic = geographicResult;
       else if (previousGeographic) nextCheckpoint.geographic = previousGeographic;
       if (m02Result) {
-        nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
+        nextCheckpoint.m02 = {
+          total: m02Result.total,
+          projected: m02Result.projected,
+          held: m02Result.held,
+          ...(m02Result.excluded > 0 ? { excluded: m02Result.excluded } : {}),
+        };
       }
       if (m10Result) {
         nextCheckpoint.m10 = m10Result.checkpoint;
@@ -327,6 +362,37 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       snapshotDate: input.m02Projection.snapshotDate,
       tables: input.m02Projection.tables,
+    }, lease);
+  }
+
+  private async assertM01Preconditions(input: RunLegacyImportInput): Promise<string | null> {
+    if (!input.m01Projection) return null;
+    const cutoverDate = requireLegacyM14CutoverDate(this.readCutoverDate());
+    if (!this.repository.readTenantModules) throw new Error("legacy_m01_modules_reader_missing");
+    const modules = normalizeModuleKeys(await this.repository.readTenantModules(input.tenantId));
+    const required = ["patios"];
+    const missing = required.filter((key) => !modules.includes(key)).sort();
+    if (missing.length > 0) throw new Error(`legacy_import_modules_missing:${missing.join(",")}`);
+    if (!this.repository.projectM01Processes) throw new Error("legacy_m01_projection_target_missing");
+    assertM01ExcludedSignals(input.m01Projection.excludedSignals);
+    return cutoverDate;
+  }
+
+  private async projectM01Processes(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    cutoverDate: string | null,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<LegacyM01ProjectionCounters | null> {
+    if (!input.m01Projection) return null;
+    if (!this.repository.projectM01Processes || cutoverDate === null) throw new Error("legacy_m01_projection_target_missing");
+    if (!lease) throw new Error("legacy_import_lease_required");
+    return this.repository.projectM01Processes(input.tenantId, {
+      ...input.m01Projection,
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      cutoverDate,
     }, lease);
   }
 
@@ -461,7 +527,43 @@ function m02CheckpointOf(value: unknown): LegacyM02InspectionCounters | null {
   const m02 = (value as { m02?: unknown }).m02;
   if (typeof m02 !== "object" || m02 === null) return null;
   const state = m02 as Record<string, unknown>;
-  return { total: Number(state.total ?? 0), projected: Number(state.projected ?? 0), held: Number(state.held ?? 0) };
+  return {
+    total: Number(state.total ?? 0),
+    projected: Number(state.projected ?? 0),
+    held: Number(state.held ?? 0),
+    excluded: Number(state.excluded ?? 0),
+  };
+}
+
+/** Linhas do M01 com destino (processo, já carregado ou excluído no arquivo): o que não é espera. */
+function m01Accounted(counters: LegacyM01ProjectionCounters): number {
+  return counters.projected + counters.alreadyLoaded + counters.excluded;
+}
+
+function m01CheckpointOf(value: unknown): LegacyM01ProjectionCounters | null {
+  if (typeof value !== "object" || value === null || !("m01" in value)) return null;
+  const m01 = (value as { m01?: unknown }).m01;
+  if (typeof m01 !== "object" || m01 === null) return null;
+  const state = m01 as Record<string, unknown>;
+  return {
+    total: Number(state.total ?? 0),
+    projected: Number(state.projected ?? 0),
+    held: Number(state.held ?? 0),
+    alreadyLoaded: Number(state.alreadyLoaded ?? 0),
+    excluded: Number(state.excluded ?? 0),
+    pendingByReason: reasonCounts(state.pendingByReason),
+    excludedByReason: reasonCounts(state.excludedByReason),
+    noticesByReason: reasonCounts(state.noticesByReason),
+  };
+}
+
+function reasonCounts(value: unknown): Readonly<Record<string, number>> {
+  return typeof value === "object" && value !== null ? (value as Readonly<Record<string, number>>) : {};
+}
+
+export function requireLegacyM14CutoverDate(value: string | undefined): string {
+  if (!value) throw new Error("legacy_m14_cutover_date_missing");
+  return value;
 }
 
 /** Estado anterior dos contadores do M10 no checkpoint do lote; null quando nunca rodou. */

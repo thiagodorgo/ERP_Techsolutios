@@ -18,6 +18,12 @@
       "erro",
       "carregando"
     ],
+    "/accept-invitation": [
+      "desatualizado"
+    ],
+    "/reset-password": [
+      "desatualizado"
+    ],
     "/select-context": [
       "header-ausente",
       "sem-acesso",

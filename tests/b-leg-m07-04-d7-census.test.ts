@@ -87,7 +87,11 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
     const n = count(text, writes) + count(text, sql);
     if (n > 0) out[file] = n;
   }
-  assert.deepEqual(out, { [CH_PRISMA]: 8, [IMP_PRISMA]: 1 });
+  // 8 → 9 em B-LEG-M03-CONFERENCIA-PERIODO F1: `stampReversedDailies`. Não é escritor de estorno: o UPDATE só carimba
+  // `settled_*` em diária já zerada por `reverseDailyCharges` (que passa pela guarda D7); não cria linha nem muda valor.
+  // 10º sítio de CH_PRISMA (B-LEG-M03-08a): `reopenSettledCharges`, que tira o carimbo das cobranças da quitação
+  // estornada. A guarda D7 dele está no ato (charge.settlement-reversal.ts) e entra no ORDER do C-4.
+  assert.deepEqual(out, { [CH_PRISMA]: 10, [IMP_PRISMA]: 1 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-2
@@ -99,16 +103,23 @@ test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de
 // ------------------------------------------------------------------------------------------------- C-3
 
 test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () => {
-  // createManualCharge({ : 2 na memória + 1 no serviço + 1 no impound-memória.
+  // createManualCharge({ : 2 na memória + 1 no serviço + 2 no impound-memória (entrada e anulação de repetido) + 1 no
+  // impound-banco (B-GRV-PROCESSO-ENTRADA-REENVIO F2). O repetido passa pela guarda fiscal do próprio createManualCharge.
   assert.deepEqual(tally(/createManualCharge\(\{/g), {
     [CH_MEMORY]: 2,
     [CH_SERVICE]: 1,
-    "src/modules/impound/impound.repository.ts": 1,
+    "src/modules/impound/impound.repository.ts": 2,
+    [IMP_PRISMA]: 1,
   });
   // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
-  // .reverseDailyCharges( fora de charge*.repository.ts: só o chamador reconcileDailyAccrual.
-  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 1 });
+  // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
+  // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
+  // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
+  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), {
+    [CH_SERVICE]: 1,
+    "src/modules/release/legacy-billed-period-check-prisma.repository.ts": 1,
+  });
 });
 
 // ------------------------------------------------------------------------------------------------- C-4
@@ -123,6 +134,9 @@ const ORDER = [
   { file: CH_SERVICE, method: "async function runManualSettlementInUnit(", marker: "D7_SETTLE_REVERSAL", write: "settleProcess({" },
   { file: "src/modules/release/release-prisma.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "INSERT INTO release_authority_reversals" },
   { file: "src/modules/release/release.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "this.reversals.push({" },
+  // B-LEG-M03-08a — estorno da quitação. A âncora é a PRIMEIRA escrita do ato: o contra-lançamento no caixa, com a
+  // devolução ao título na mesma chamada. Cancelar o título, reabrir as cobranças e gravar o estorno vêm depois dela.
+  { file: "src/modules/charging/charge.settlement-reversal.ts", method: "async function runSettlementReversalInUnit(", marker: "D7_SETTLEMENT_UNDO", write: "reverseSettlementEntry(unit.fin, {" },
 ] as const;
 
 test("T04C-15 C-4 — cada marcador D7 aparece exatamente uma vez no seu arquivo", () => {

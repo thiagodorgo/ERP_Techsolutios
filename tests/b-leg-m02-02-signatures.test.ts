@@ -112,7 +112,7 @@ test("B-LEG-M02-02: termo de liberação identifica o agente com assinatura e ca
     name: "Agente de Teste",
     signatureRegistered: true,
     functionalCardRegistered: true,
-  }));
+  }), { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const actor = {
     tenantId: "11111111-1111-4111-8111-111111111111",
     userId: "22222222-2222-4222-8222-222222222222",

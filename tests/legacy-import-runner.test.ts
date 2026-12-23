@@ -5,6 +5,7 @@ import test from "node:test";
 
 import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
 
+import { env } from "../src/config/env.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
@@ -12,6 +13,7 @@ import type {
   CommitLegacyImportTableInput,
   CreateLegacyImportBatchInput,
   LegacyImportRepository,
+  ProjectLegacyM01ProcessesInput,
   PutLegacyRecordMapInput,
   ResumeLegacyImportBatchInput,
 } from "../src/modules/legacy-import/legacy-import.types.js";
@@ -130,17 +132,70 @@ test("B-LEG-M14-05 F4: empresa mapeada vira filial e o lote grava a versão do d
   assert.equal(saved.branchId, branchId);
 });
 
-test("B-LEG-M14-05 permissão: papel de organização e plataforma sem chave recebem 403", () => {
+test("M14-PROJ-M01 T-13a: executor exige papel E chave de cada caminho", async () => {
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const input = syntheticInput();
+  const tenantResult = await service.run(actor(["tenant_admin"], ["legacy_import:run"]), input);
+  assert.equal(tenantResult.state, "done");
+  assert.throws(() => service.run(actor(["tenant_admin"], []), input), has403);
   assert.throws(() => service.run(actor(["tenant_admin"], ["platform:legacy-import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["operator"], ["legacy_import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["platform_admin"], ["legacy_import:run"]), input), has403);
   assert.throws(() => service.run(actor(["platform_admin"], []), input), has403);
+  const platformResult = await service.run(actor(["platform_admin"], ["platform:legacy-import:run"]), input);
+  assert.equal(platformResult.state, "done");
+  const superResult = await service.run(actor(["super_admin"], ["platform:legacy-import:run"]), input);
+  assert.equal(superResult.state, "done");
 });
 
 test("B-LEG-M14-05 permissão: Admin Plataforma com chave executa o runner", async () => {
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const result = await service.run(actor(["platform_admin"], ["platform:legacy-import:run"]), syntheticInput());
   assert.equal(result.state, "done");
+});
+
+test("M14-PROJ-M01 T-06: somente patios é exigido antes do lote e M01 roda antes do M02", async () => {
+  const previous = env.LEGACY_M14_CUTOVER_DATE;
+  try {
+    // A fonte é a configuração: o leitor entregue ao runner lê `env.LEGACY_M14_CUTOVER_DATE` a cada carga.
+    const fromConfig = () => env.LEGACY_M14_CUTOVER_DATE;
+    Object.assign(env, { LEGACY_M14_CUTOVER_DATE: undefined });
+    const noCutover = new MemoryRepository();
+    await assert.rejects(
+      new LegacyImportBatchRunner(noCutover, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      /legacy_m14_cutover_date_missing/,
+    );
+    assert.equal(noCutover.batch, undefined, "corte ausente recusa antes de criar lote");
+
+    const noReader = new MemoryRepository();
+    await assert.rejects(
+      new LegacyImportBatchRunner(noReader).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      /legacy_m14_cutover_date_missing/,
+    );
+    assert.equal(noReader.batch, undefined, "runner sem leitor da configuração recusa antes de criar lote");
+
+    Object.assign(env, { LEGACY_M14_CUTOVER_DATE: "2026-11-18" });
+    const missing = new MemoryRepository();
+    missing.modules = [];
+    await assert.rejects(
+      new LegacyImportBatchRunner(missing, fromConfig).run({ ...syntheticInput(), m01Projection: emptyM01Projection() }),
+      /legacy_import_modules_missing:patios/,
+    );
+    assert.equal(missing.batch, undefined, "módulo faltante recusa antes de criar lote");
+
+    const repository = new MemoryRepository();
+    repository.modules = ["patios"];
+    await new LegacyImportBatchRunner(repository, fromConfig).run({
+      ...syntheticInput(),
+      m01Projection: emptyM01Projection(),
+      m02Projection: { snapshotDate: "2026-11-18", tables: [] },
+    });
+    assert.deepEqual(repository.projectionOrder, ["m01", "m02"]);
+    assert.deepEqual(repository.modules, ["patios"], "runner não liga Frota nem Telemetria");
+    assert.equal(repository.m01CutoverDate, "2026-11-18", "a data que chega ao projetor é a da configuração");
+  } finally {
+    Object.assign(env, { LEGACY_M14_CUTOVER_DATE: previous });
+  }
 });
 
 test("B-LEG-M14-06 C4: executor preserva a carga, mas não fecha lote com bloqueio aberto", async () => {
@@ -300,6 +355,18 @@ function actor(roles: string[], permissions: string[]) {
   return { tenantId, userId: randomUUID(), roles, permissions } as never;
 }
 
+function emptyM01Projection() {
+  return {
+    statusMap: new Map(),
+    yardMap: new Map(),
+    testYardKeys: new Set<string>(),
+    branchMap: new Map(),
+    profileByYardMap: new Map(),
+    originAuthorityMap: new Map(),
+    excludedSignals: new Map(),
+  };
+}
+
 function has403(error: unknown): boolean {
   return typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 403;
 }
@@ -320,6 +387,9 @@ class MemoryRepository implements LegacyImportRepository {
   }> = [];
   /** Filiais por organização (D-M02-7). Só elas podem ser destino do de-para empresa antiga → filial. */
   readonly branches = new Map<string, Set<string>>();
+  modules: string[] = ["patios"];
+  readonly projectionOrder: string[] = [];
+  m01CutoverDate: string | undefined;
 
   addBranch(tenant: string, branchId: string): void {
     this.branches.set(tenant, new Set([...(this.branches.get(tenant) ?? []), branchId]));
@@ -335,6 +405,26 @@ class MemoryRepository implements LegacyImportRepository {
   async createBatch(_tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     this.batch = batch(input);
     return this.batch;
+  }
+  async createBatchAndAcquireLease(_tenantId: string, input: CreateLegacyImportBatchInput) {
+    this.batch = batch(input);
+    return {
+      batch: this.batch,
+      lease: { batchId: this.batch.id, ownerToken: randomUUID(), generation: 1n },
+    };
+  }
+  async readTenantModules(): Promise<readonly string[]> { return [...this.modules]; }
+  async projectM01Processes(_tenantId: string, input: ProjectLegacyM01ProcessesInput) {
+    this.projectionOrder.push("m01");
+    this.m01CutoverDate = input.cutoverDate;
+    return {
+      total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0,
+      pendingByReason: {}, excludedByReason: {}, noticesByReason: {},
+    };
+  }
+  async projectM02Inspections() {
+    this.projectionOrder.push("m02");
+    return { total: 0, projected: 0, held: 0, excluded: 0 };
   }
   async findBatch(): Promise<LegacyImportBatch | null> { return this.batch ?? null; }
   async resumeBatch(_tenantId: string, _batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch> {

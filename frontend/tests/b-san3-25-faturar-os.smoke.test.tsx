@@ -219,6 +219,8 @@ const EXPECTED_OUTCOMES: Readonly<Record<string, { message: string; reload: bool
   "403 permission_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 role_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 module_not_enabled": { message: "O Financeiro não está habilitado nesta organização.", reload: false, retry: false, keepOpen: false },
+  "403 area_needs_whole_company": { message: "Esta área é de quem vê a empresa inteira, e nada foi faturado. Fale com o administrador.", reload: false, retry: false, keepOpen: false },
+  "503 access_scope_unavailable": { message: "Não conseguimos conferir o seu acesso agora, e nada foi faturado. Tente de novo em instantes.", reload: false, retry: true, keepOpen: true },
   "401 session_inactive": { message: "Sua sessão terminou, e nada foi faturado. Entre de novo para faturar.", reload: false, retry: false, keepOpen: false },
   "503 session_check_unavailable": { message: "Não deu para faturar agora, e nada foi faturado. Tente de novo.", reload: false, retry: true, keepOpen: true },
   "403 password_change_required": { message: "Troque a sua senha antes de faturar. Nada foi faturado.", reload: false, retry: false, keepOpen: false },
@@ -226,11 +228,11 @@ const EXPECTED_OUTCOMES: Readonly<Record<string, { message: string; reload: bool
 };
 const GENERIC = { message: "Não foi possível confirmar o faturamento. Confira a lista abaixo antes de tentar de novo.", reload: true, retry: false, keepOpen: false };
 
-test("[A5] invoiceOutcome: cada uma das 18 linhas da lista fechada dá a frase, o relê, o repete e o fica-aberto do plano; fora da lista, a genérica com releitura", async () => {
+test("[A5] invoiceOutcome: cada uma das 20 linhas da lista fechada dá a frase, o relê, o repete e o fica-aberto do plano; fora da lista, a genérica com releitura", async () => {
   const { invoiceOutcome, INVOICE_UI_REASONS, INVOICE_REASONS_OUT_OF_SCOPE, INVOICE_GENERIC_OUTCOME } = await loadModel();
   const { ApiError } = await import("../src/services/api/client");
 
-  assert.deepEqual(Object.keys(INVOICE_UI_REASONS).sort(), Object.keys(EXPECTED_OUTCOMES).sort(), "a lista fechada tem exatamente os 18 pares do plano");
+  assert.deepEqual(Object.keys(INVOICE_UI_REASONS).sort(), Object.keys(EXPECTED_OUTCOMES).sort(), "a lista fechada tem exatamente os 20 pares do plano");
   for (const [key, expected] of Object.entries(EXPECTED_OUTCOMES)) {
     const [status, reason] = key.split(" ");
     assert.deepEqual(invoiceOutcome({ status: Number(status), reason }), expected, `desfecho de ${key}`);

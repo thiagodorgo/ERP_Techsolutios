@@ -30,6 +30,10 @@ export interface FinancialEntryRepository {
   // do estorno. B-O6R-02: a rede de banco passou a existir — índice único PARCIAL
   // financial_entries_reversal_of_active_key (migração 20260869000000), backstop do FOR UPDATE do estorno.
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined>;
+  // B-GRV-ESTORNO-QUITACAO — este lançamento nasceu da quitação de um veículo no pátio? Obrigatória de propósito:
+  // opcional, a ausência dela viraria passagem livre no estorno. Vive aqui (e não numa porta nova) para valer fora e
+  // dentro da transação da exclusão sem abrir segunda conexão.
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean>;
   // B-O6R-02 F4 (Ω6R-DIN-002) — SELECT ... FOR UPDATE do lançamento ORIGINAL dentro da transação do
   // estorno: serializa estornos concorrentes do mesmo original (o 2º bloqueia aqui e o re-check de
   // reversão ativa, DENTRO da tx, o mata com 409 — inclusive concorrente). No InMemory é findById
@@ -55,6 +59,13 @@ export interface FinancialEntryReplayReader {
   findActiveEntryByTitleAndClientActionId(
     tenantId: string,
     titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined>;
+  // B-GRV-AVULSO-REENVIO — leitor do avulso (title_id NULL) pela chave: espelho do novo índice
+  // parcial unique (tenant_id, client_action_id) WHERE title_id IS NULL AND client_action_id IS
+  // NOT NULL AND deleted_at IS NULL. Nunca atravessa organização.
+  findActiveLooseEntryByClientActionId(
+    tenantId: string,
     clientActionId: string,
   ): Promise<FinancialEntry | undefined>;
 }
@@ -167,6 +178,16 @@ export function accountInactiveError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_inactive", "The referenced financial account is inactive.");
 }
 
+// B-GRV-FIN-DEADLOCK F2 (decisão do dono, 22/12) — conta desativada aceita DESFAZER, só com o motivo escrito.
+export function undoReasonRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "undo_reason_required",
+    "Undoing an entry of an inactive financial account requires a written reason.",
+  );
+}
+
 export function currencyMismatchError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "currency_mismatch", "currency must match the account currency.");
 }
@@ -189,7 +210,7 @@ export function duplicatePaymentError(): FinancialEntryError {
 // valor/conta/meio/data, lançamento antigo sem created_by, ou leitura de classificação falha/ausente).
 // O conflito é OPACO: nunca `details` (não revela lançamento, ator nem organização do detentor).
 export function clientActionConflictError(): FinancialEntryError {
-  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "A payment with this client action id conflicts with another payment for this title.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "This client action id was already used with different data.");
 }
 
 // Estornar o MESMO lançamento 2× → 409 (idempotência por reversal_of).
@@ -262,6 +283,18 @@ export function chequeEntryImmutableError(): FinancialEntryError {
   );
 }
 
+// B-GRV-ESTORNO-QUITACAO — QUITAÇÃO DO PÁTIO NÃO SE DESFAZ PELO FINANCEIRO. Medido: o estorno era aceito, o caixa
+// devolvia o dinheiro, o título reabria e a custódia seguia quitada, com a saída do veículo liberada. Vale nas duas
+// rotas e para qualquer papel; a mensagem não aponta outra porta porque ainda não existe.
+export function yardSettlementEntryImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "yard_settlement_entry_immutable",
+    "An entry created by a yard settlement cannot be deleted or reversed from the financial module.",
+  );
+}
+
 // B-SAN3-12a (§4.6) — o estado de conciliação mudou entre a leitura do cliente e a gravação (CAS de 0 linhas).
 export function reconciliationStaleError(): FinancialEntryError {
   return new FinancialEntryError(
@@ -282,11 +315,16 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     if (input.clientActionId != null && input.titleId != null && this.findActiveByClientAction(input.tenantId, input.titleId, input.clientActionId)) {
       throw duplicatePaymentError();
     }
+    // B-GRV-AVULSO-REENVIO — SIMULA também o novo índice parcial unique (tenant_id, client_action_id)
+    // WHERE title_id IS NULL. Conferência SÍNCRONA: nada pode entrar entre ela e a gravação abaixo.
+    if (input.clientActionId != null && input.titleId == null && this.findActiveLoose(input.tenantId, input.clientActionId) !== undefined) {
+      throw duplicatePaymentError();
+    }
 
     const now = new Date();
-    const { reserved, ...stored } = input;
+    const { reserved, undo: _undo, ...fields } = input;
     const entry: FinancialEntry = {
-      ...stored,
+      ...fields,
       cashSessionId: reserved?.cashSessionId,
       id: randomUUID(),
       titleId: input.titleId,
@@ -301,6 +339,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     };
     this.entries.set(entry.id, entry);
     return entry;
+  }
+
+  async hasAnyEntries(tenantId: string, accountId: string): Promise<boolean> {
+    return [...this.entries.values()].some((entry) => entry.tenantId === tenantId && entry.accountId === accountId);
   }
 
   async list(input: ListFinancialEntryInput): Promise<ListFinancialEntryResult> {
@@ -390,6 +432,13 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     return [...this.entries.values()].find(
       (entry) => entry.tenantId === tenantId && entry.reversalOf === originalEntryId && entry.deletedAt == null,
     );
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — importação na hora do uso (idioma de `cheque-link-reader.ts`): o módulo de cobrança
+  // importa o financeiro, e um import estático fecharia ciclo. É o MESMO depósito que a quitação grava.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const { getMemoryManualSettlementStoreForTests } = await import("../charging/charge.repository.js");
+    return getMemoryManualSettlementStoreForTests().hasEntry(tenantId, entryId);
   }
 
   // B-O6R-02 F4 — no InMemory a leitura travada é o próprio findById (mutex por tenant do runner de
@@ -544,6 +593,25 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     );
   }
 
+  // B-GRV-AVULSO-REENVIO — o detentor do avulso (title_id NULL) pela chave, com o MESMO filtro do
+  // índice parcial: organização + avulso + chave + ativo. Nunca atravessa organização.
+  async findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return this.findActiveLoose(tenantId, clientActionId);
+  }
+
+  private findActiveLoose(tenantId: string, clientActionId: string): FinancialEntry | undefined {
+    return [...this.entries.values()].find(
+      (entry) =>
+        entry.tenantId === tenantId &&
+        entry.titleId == null &&
+        entry.clientActionId === clientActionId &&
+        entry.deletedAt == null,
+    );
+  }
+
   private findActiveByClientAction(tenantId: string, titleId: string, clientActionId: string): boolean {
     return [...this.entries.values()].some(
       (entry) =>
@@ -574,6 +642,16 @@ export function toAggregateItem(bucket: string | null, count: number, inflow: nu
   const roundedIn = roundMoney(inflow);
   const roundedOut = roundMoney(outflow);
   return { bucket, count, inflow: roundedIn, outflow: roundedOut, net: roundMoney(roundedIn - roundedOut) };
+}
+
+/** B-GRV-FIN-DEADLOCK — o banco desfez a gravação por conflito em todas as tentativas (`runLedgerWrite`). */
+export function ledgerConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
+}
+
+/** B-GRV-AVULSO-REENVIO — falha sem resposta de negócio num avulso COM chave: 500 ("não deu para confirmar"), e o reenvio da mesma chave resolve. */
+export function ledgerWriteFailureError(): FinancialEntryError {
+  return new FinancialEntryError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

@@ -1,17 +1,13 @@
 import { env } from "../../../config/env.js";
 import { RlsUserAccessScopeRepository } from "../repositories/user-access-scope.repository.js";
 import { createDefaultUserAccessScopeStore } from "../services/user-access-scope.service.js";
-import {
-  resolveActorAccessScope,
-  resolveUserAccessScope,
-  type EffectiveUserAccessScope,
-  type UserAccessScopeReader,
-} from "./user-access-scope.js";
+import { resolveActorAccessScope, resolveUserAccessScope, type EffectiveUserAccessScope } from "./user-access-scope.js";
 
-// B-GRV-USUARIO-ALVO-ESCOPO (M09-06) — wiring ÚNICO do leitor canônico para o predicado ator × usuário-alvo.
-// Ator e alvo passam pelo MESMO leitor: no Prisma, `RlsUserAccessScopeRepository` (filial legada + pátios
-// derivados, sob RLS do tenant do ator); na memória, o store de escopo (só linhas gravadas). O store cru do
-// Prisma NUNCA decide alcance: ele perde a filial legada e os pátios derivados.
+// B-GRV-USUARIO-ALVO-ESCOPO (M09-06) — wiring ÚNICO do alcance para o predicado ator × usuário-alvo.
+// B-DEPLOY-ACESSOS-INICIAIS (F6) — autor, alvo e trava por área passam pela MESMA conta: no Prisma, o alcance EFETIVO
+// (`effective-reach.ts`: filial legada, pátios derivados e a regra do administrador sem alcance gravado, sob RLS da
+// organização do ator); na memória, o store de escopo (só linhas gravadas). Decidir sobre pessoa por outra leitura deixa
+// quem alcança menos mexer em quem alcança mais; o censo em tests/b-deploy-trava-area.test.ts reprova.
 export type UserTargetReach = {
   readonly actorScope: EffectiveUserAccessScope;
   readonly targetScope: EffectiveUserAccessScope;
@@ -20,25 +16,32 @@ export type UserTargetReach = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-let canonicalReader: { readonly client: unknown; readonly reader: UserAccessScopeReader } | undefined;
+let cachedRepository: { readonly client: unknown; readonly repository: RlsUserAccessScopeRepository } | undefined;
 
-async function resolveReader(): Promise<UserAccessScopeReader> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createDefaultUserAccessScopeStore();
+async function resolveRepository(): Promise<RlsUserAccessScopeRepository> {
   const database = await import("../../../database/prisma.js");
   // Mesmo idioma de platform-organizations.service.ts: o cliente é resolvido a cada chamada e o cache é por
   // identidade do cliente (o teste troca o global pelo papel efêmero sem bypass).
   const client = (globalThis as { prisma?: typeof database.prisma }).prisma ?? database.prisma;
-  if (!canonicalReader || canonicalReader.client !== client) {
-    canonicalReader = { client, reader: new RlsUserAccessScopeRepository(client) };
+  if (!cachedRepository || cachedRepository.client !== client) {
+    cachedRepository = { client, repository: new RlsUserAccessScopeRepository(client) };
   }
-  return canonicalReader.reader;
+  return cachedRepository.repository;
 }
 
-// No Prisma, id fora do formato UUID (ator de plataforma por cabeçalho, p.ex.) não tem linha de escopo: falha
-// fechada com escopo vazio, sem levar o valor ao banco. Na memória os ids não são UUID e o store os aceita.
-async function scopeOf(reader: UserAccessScopeReader, userId: string, tenantId: string): Promise<EffectiveUserAccessScope> {
-  if (env.CORE_SAAS_PERSISTENCE === "prisma" && !UUID_RE.test(userId)) return resolveUserAccessScope([]);
-  return resolveActorAccessScope(reader, { userId, tenantId });
+// O alcance de UMA pessoa. No Prisma, organização ou pessoa fora do formato UUID (o ator do console da plataforma, p.ex.)
+// não tem linha: falha fechada com alcance vazio, sem levar o valor ao banco. Na memória os ids não são UUID.
+async function reachOf(userId: string, tenantId: string): Promise<EffectiveUserAccessScope> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return resolveActorAccessScope(await createDefaultUserAccessScopeStore(), { userId, tenantId });
+  if (!UUID_RE.test(tenantId) || !UUID_RE.test(userId)) return resolveUserAccessScope([]);
+  return (await resolveRepository()).readEffectiveReachForTenant(userId, tenantId);
+}
+
+export async function resolveActorReach(input: {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+}): Promise<EffectiveUserAccessScope> {
+  return reachOf(input.actorUserId, input.tenantId);
 }
 
 export async function resolveUserTargetReach(input: {
@@ -46,8 +49,7 @@ export async function resolveUserTargetReach(input: {
   readonly actorUserId: string;
   readonly targetUserId: string;
 }): Promise<UserTargetReach> {
-  const reader = await resolveReader();
-  const actorScope = await scopeOf(reader, input.actorUserId, input.tenantId);
-  const targetScope = await scopeOf(reader, input.targetUserId, input.tenantId);
+  const actorScope = await reachOf(input.actorUserId, input.tenantId);
+  const targetScope = await reachOf(input.targetUserId, input.tenantId);
   return { actorScope, targetScope, sameUser: input.actorUserId === input.targetUserId };
 }

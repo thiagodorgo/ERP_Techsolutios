@@ -9,6 +9,7 @@ import type {
 } from "./scheduled-notification.types.js";
 import {
   duplicateClientActionError,
+  type HiddenSources,
   type ScheduledNotificationRepository,
 } from "./scheduled-notification.repository.js";
 
@@ -62,10 +63,10 @@ export class PrismaScheduledNotificationRepository implements ScheduledNotificat
   async listByCreator(
     tenantId: string,
     createdBy: string,
-    filters?: ScheduledNotificationListFilters,
+    filters?: ScheduledNotificationListFilters & Partial<HiddenSources>,
   ): Promise<ScheduledNotification[]> {
     const records = await this.client.scheduledNotification.findMany({
-      where: { tenant_id: tenantId, created_by: createdBy, deleted_at: null },
+      where: { tenant_id: tenantId, created_by: createdBy, deleted_at: null, ...visibleSourcesWhere(filters) },
       orderBy: [{ created_at: "desc" }, { id: "desc" }],
       take: filters?.limit ?? 20,
       skip: filters?.offset ?? 0,
@@ -73,16 +74,16 @@ export class PrismaScheduledNotificationRepository implements ScheduledNotificat
     return records.map(mapRecord);
   }
 
-  countByCreator(tenantId: string, createdBy: string): Promise<number> {
+  countByCreator(tenantId: string, createdBy: string, filters?: Partial<HiddenSources>): Promise<number> {
     return this.client.scheduledNotification.count({
-      where: { tenant_id: tenantId, created_by: createdBy, deleted_at: null },
+      where: { tenant_id: tenantId, created_by: createdBy, deleted_at: null, ...visibleSourcesWhere(filters) },
     });
   }
 
   // CENTRAL tenant-wide (PR-20): qualquer criador, INCLUINDO canceladas (sem gate de deleted_at → histórico).
   async listByTenant(
     tenantId: string,
-    filters?: ScheduledNotificationCentralFilters,
+    filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>,
   ): Promise<ScheduledNotification[]> {
     const records = await this.client.scheduledNotification.findMany({
       where: centralWhere(tenantId, filters),
@@ -93,15 +94,15 @@ export class PrismaScheduledNotificationRepository implements ScheduledNotificat
     return records.map(mapRecord);
   }
 
-  countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<number> {
+  countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>): Promise<number> {
     return this.client.scheduledNotification.count({ where: centralWhere(tenantId, filters) });
   }
 
   // soft-cancel tenant-wide ATÔMICO: um único UPDATE que só casa deleted_at NULL ∧ status=pending → nunca
   // cancela uma já-disparada/já-cancelada nem cross-tenant (RLS + where). null quando 0 linhas.
-  async cancelCentral(tenantId: string, id: string): Promise<ScheduledNotification | null> {
+  async cancelCentral(tenantId: string, id: string, filters?: Partial<HiddenSources>): Promise<ScheduledNotification | null> {
     const result = await this.client.scheduledNotification.updateManyAndReturn({
-      where: { tenant_id: tenantId, id, deleted_at: null, status: "pending" },
+      where: { tenant_id: tenantId, id, deleted_at: null, status: "pending", ...visibleSourcesWhere(filters) },
       data: { status: "cancelled", deleted_at: new Date() },
       limit: 1,
     });
@@ -171,20 +172,20 @@ export class RlsPrismaScheduledNotificationRepository implements ScheduledNotifi
   findById(tenantId: string, id: string): Promise<ScheduledNotification | null> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).findById(tenantId, id));
   }
-  listByCreator(tenantId: string, createdBy: string, filters?: ScheduledNotificationListFilters): Promise<ScheduledNotification[]> {
+  listByCreator(tenantId: string, createdBy: string, filters?: ScheduledNotificationListFilters & Partial<HiddenSources>): Promise<ScheduledNotification[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).listByCreator(tenantId, createdBy, filters));
   }
-  countByCreator(tenantId: string, createdBy: string): Promise<number> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).countByCreator(tenantId, createdBy));
+  countByCreator(tenantId: string, createdBy: string, filters?: Partial<HiddenSources>): Promise<number> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).countByCreator(tenantId, createdBy, filters));
   }
-  listByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<ScheduledNotification[]> {
+  listByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>): Promise<ScheduledNotification[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).listByTenant(tenantId, filters));
   }
-  countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters): Promise<number> {
+  countByTenant(tenantId: string, filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>): Promise<number> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).countByTenant(tenantId, filters));
   }
-  cancelCentral(tenantId: string, id: string): Promise<ScheduledNotification | null> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).cancelCentral(tenantId, id));
+  cancelCentral(tenantId: string, id: string, filters?: Partial<HiddenSources>): Promise<ScheduledNotification | null> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).cancelCentral(tenantId, id, filters));
   }
   softCancel(tenantId: string, id: string): Promise<ScheduledNotification | null> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaScheduledNotificationRepository(tx).softCancel(tenantId, id));
@@ -208,17 +209,23 @@ export async function createPrismaScheduledNotificationRepository(): Promise<Rls
   return new RlsPrismaScheduledNotificationRepository(prisma);
 }
 
+// Tira da consulta as origens escondidas da pessoa. A linha sem origem (`NULL`) entra à parte: `NOT IN` a descartaria.
+function visibleSourcesWhere(filters: Partial<HiddenSources> | undefined): Prisma.ScheduledNotificationWhereInput {
+  return { AND: [{ OR: [{ source_type: null }, { source_type: { notIn: [...(filters?.hiddenSourceTypes ?? [])] } }] }] };
+}
+
 // WHERE da CENTRAL: tenant + (situação) + (período sobre notify_at). SEM gate de deleted_at → inclui canceladas
 // (histórico). A RLS é a autoridade de isolamento; o tenant_id explícito é defesa-em-camadas.
 function centralWhere(
   tenantId: string,
-  filters?: ScheduledNotificationCentralFilters,
+  filters?: ScheduledNotificationCentralFilters & Partial<HiddenSources>,
 ): Prisma.ScheduledNotificationWhereInput {
   const notifyAt: Prisma.DateTimeFilter = {};
   if (filters?.notifyAtFrom !== undefined) notifyAt.gte = filters.notifyAtFrom;
   if (filters?.notifyAtTo !== undefined) notifyAt.lte = filters.notifyAtTo;
   return {
     tenant_id: tenantId,
+    ...visibleSourcesWhere(filters),
     ...(filters?.status !== undefined ? { status: filters.status } : {}),
     ...(notifyAt.gte !== undefined || notifyAt.lte !== undefined ? { notify_at: notifyAt } : {}),
   };

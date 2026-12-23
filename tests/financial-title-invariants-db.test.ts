@@ -416,6 +416,8 @@ async function startApi(h: Harness, seed: Seed) {
   const deletePermission = await ensurePermission(h.client, FINANCIAL_TITLE_PERMISSIONS.delete);
   await h.client.rolePermission.create({ data: { role_id: role.id, permission_id: deletePermission.id } });
   await h.client.userRoleAssignment.create({ data: { tenant_id: seed.tenantId, user_id: seed.userId, role_id: role.id } });
+  // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+  await h.client.userAccessScope.create({ data: { tenant_id: seed.tenantId, user_id: seed.userId, scope_type: "ORGANIZATION", created_by: seed.userId, updated_by: seed.userId } });
   const service = new PrismaCoreSaasService(new PrismaCoreSaasStore(h.client, new repositories.TenantRepository(h.client), new repositories.UserRepository(h.client), new repositories.RoleRepository(h.client), new repositories.UserRoleRepository(h.client), new repositories.AuditLogRepository(h.client)));
   const server = createApp(service).listen(0);
   h.servers.push(server);
@@ -469,6 +471,7 @@ async function teardown(h: Harness) {
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from role_permissions where role_id in (select id from roles where tenant_id=$1::uuid)", tenantId);
+      await h.client.$executeRawUnsafe("delete from user_access_scopes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from user_role_assignments where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from roles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);

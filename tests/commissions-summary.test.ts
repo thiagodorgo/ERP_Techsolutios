@@ -55,6 +55,34 @@ test("summary date range includes boundaries and excludes outside window", async
   });
 });
 
+// B-REMUN-PERIODO-FECHADO — o campo de data da tela manda data pura: é o dia de São Paulo, com o último dia incluso.
+test("período por data pura: 23:59 do último dia entra, 00:00 do seguinte não, em toda rota com from/to", async () => {
+  await withSummaryApi(async ({ baseUrl, ids, repo }) => {
+    seed(repo, ids.tenantA.id, ids.operatorA, 1, "2026-06-01T02:59:59.999Z"); //  31/05 23:59 → maio
+    seed(repo, ids.tenantA.id, ids.operatorA, 2, "2026-06-01T03:00:00.000Z"); //  01/06 00:00
+    seed(repo, ids.tenantA.id, ids.operatorA, 4, "2026-06-30T00:00:00.000Z"); //  29/06 21:00
+    seed(repo, ids.tenantA.id, ids.operatorA, 8, "2026-07-01T02:59:59.999Z"); //  30/06 23:59
+    seed(repo, ids.tenantA.id, ids.operatorA, 16, "2026-07-01T03:00:00.000Z"); // 01/07 00:00 → julho
+    const get = async (path: string, userId: string, role: string) =>
+      fetch(`${baseUrl}/api/v1/commissions/${path}`, { headers: authHeaders(ids.tenantA.id, userId, role) });
+    const gestor = randomUUID();
+    const total = async (query: string) => dataOf(await readJson(await get(`statements/summary?${query}`, gestor, "tenant_admin"))).total;
+
+    assert.equal(await total("from=2026-05-01&to=2026-05-31"), 1);
+    assert.equal(await total("from=2026-06-01&to=2026-06-30"), 14);
+    assert.equal(await total("from=2026-07-01&to=2026-07-31"), 16);
+    assert.equal(await total("from=2026-06-30&to=2026-06-30"), 8, "período de um dia só");
+
+    const junho = "from=2026-06-01&to=2026-06-30";
+    assert.equal(dataOf(await readJson(await get(`statements/my-summary?${junho}`, ids.operatorA, "operator"))).total, 14);
+    assert.equal((await readJson(await get(`calculations?${junho}`, gestor, "tenant_admin"))).items?.length, 3);
+    assert.equal((await readJson(await get(`calculations/mine?${junho}`, ids.operatorA, "operator"))).items?.length, 3);
+
+    const inexistente = await get("statements/summary?from=2026-06-01&to=2026-06-31", gestor, "tenant_admin");
+    assert.equal(inexistente.status, 400, "31/06 não existe: recusa em vez de rolar para julho");
+  });
+});
+
 test("my-summary fixes payeeId to the actor and ignores a forged payee_id", async () => {
   await withSummaryApi(async ({ baseUrl, ids, repo }) => {
     seed(repo, ids.tenantA.id, ids.operatorA, 120, "2026-06-05T10:00:00.000Z");

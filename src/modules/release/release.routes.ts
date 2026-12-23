@@ -4,7 +4,8 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { ReleaseController, type ReleaseServiceResolver } from "./release.controller.js";
+import { createDefaultLegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
+import { LegacyBilledPeriodCheckController, ReleaseController, type LegacyCheckServiceResolver, type ReleaseServiceResolver } from "./release.controller.js";
 import { createDefaultReleaseService } from "./release.service.js";
 
 type ControllerResult = {
@@ -27,9 +28,13 @@ export const RELEASE_PERMISSIONS = {
   transition: "impound:transition",
 } as const;
 
-export function createReleaseRouter(resolveService: ReleaseServiceResolver = createDefaultReleaseService): Router {
+export function createReleaseRouter(
+  resolveService: ReleaseServiceResolver = createDefaultReleaseService,
+  resolveCheckService: LegacyCheckServiceResolver = createDefaultLegacyBilledPeriodCheckService,
+): Router {
   const router = Router();
   const controller = new ReleaseController(resolveService);
+  const legacyCheck = new LegacyBilledPeriodCheckController(resolveCheckService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -42,6 +47,33 @@ export function createReleaseRouter(resolveService: ReleaseServiceResolver = cre
     requirePermission(RELEASE_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getLegacyBilledPeriod(request));
+    }),
+  );
+  // B-LEG-M03-CONFERENCIA-PERIODO (F2) — quem confere é quem já quita débitos E já vê o financeiro antigo: duas chaves que
+  // já existem. O alcance de organização inteira é do serviço, relido sob a trava. A fila tem dois segmentos fixos para não
+  // cair em /impound-processes/:processId.
+  router.get(
+    "/impound-processes/legacy-billed-periods/queue",
+    requirePermission("charging:settle"), // LEGACY_CHECK_QUEUE_SETTLE
+    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_QUEUE_FINANCIAL
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await legacyCheck.queue(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/release/legacy-billed-period/review",
+    requirePermission("charging:settle"), // LEGACY_CHECK_REVIEW_SETTLE
+    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_REVIEW_FINANCIAL
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await legacyCheck.review(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/release/legacy-billed-period",
+    requirePermission("charging:settle"), // LEGACY_CHECK_WRITE_SETTLE
+    requirePermission("legacy_archive:read_financial"), // LEGACY_CHECK_WRITE_FINANCIAL
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await legacyCheck.register(request));
     }),
   );
   router.get(
@@ -122,6 +154,23 @@ export function createReleaseRouter(resolveService: ReleaseServiceResolver = cre
     requirePermission(RELEASE_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.returnFromRepair(request));
+    }),
+  );
+  // B-LEG-M01-06a — transporte da liberação (transportador terceiro + campos) e consulta do
+  // transportador autorizado. Ambas release:process; o escopo (pátio do ator) é assertado no
+  // service — processo fora do escopo devolve 404 uniforme, sem revelar placa/validade/existência.
+  router.post(
+    "/impound-processes/:processId/release/transport",
+    requirePermission(RELEASE_PERMISSIONS.process),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.setTransport(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/release/carrier-check",
+    requirePermission(RELEASE_PERMISSIONS.process),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.carrierCheck(request));
     }),
   );
 

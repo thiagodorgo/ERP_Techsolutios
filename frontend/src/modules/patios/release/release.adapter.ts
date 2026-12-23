@@ -3,7 +3,12 @@ import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/mod
 import type { ChargeStatementView } from "../charges/charges.types";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
 import type {
+  CarrierCheckDto,
+  CarrierDenial,
+  CarrierState,
   RecipientRelationship,
+  ReleaseApproval,
+  ReleaseApprovalDocument,
   ReleaseCheckDto,
   ReleaseDto,
   ReleaseGatePrecondition,
@@ -12,6 +17,8 @@ import type {
   ReleaseTerm,
   ReleaseView,
   SettleResult,
+  SettlementPreview,
+  TransportMode,
 } from "./release.types";
 
 // (labels PT-BR de FALLBACK — o backend já devolve kindLabel/statusLabel/relationshipLabel; a UI reusa e só cai
@@ -51,6 +58,64 @@ const RELATIONSHIPS: readonly RecipientRelationship[] = ["OWNER", "ATTORNEY", "D
 export const RECIPIENT_RELATIONSHIP_OPTIONS: readonly { value: RecipientRelationship; label: string }[] =
   RELATIONSHIPS.map((value) => ({ value, label: RELATIONSHIP_LABELS[value] }));
 
+// ── B-LEG-M01-06b — transporte ────────────────────────────────────────────────────────────────────────────────
+export const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
+  CONVENIADO: "Transporte conveniado",
+  THIRD_PARTY: "Transporte por terceiro",
+};
+export const TRANSPORT_NOT_INFORMED = "Forma de saída não informada";
+
+// As três frases são as do sistema antigo e as mesmas do servidor.
+export const CARRIER_DENIAL_MESSAGES: Record<CarrierDenial, string> = {
+  not_registered: "Transportador não autorizado",
+  authorization_missing: "Reboque sem autorização cadastrada",
+  authorization_expired: "Autorização do transportador vencida",
+};
+export const CARRIER_UNVERIFIED_MESSAGE = "Não foi possível conferir o reboque";
+
+// A quem pedir a data da autorização: os perfis de pátio que alteram Reboques. Um teste confere cada um no catálogo de
+// permissões. O nome do perfil vem por inteiro ("gestor de unidade"): o perfil Gestor não cuida desse cadastro.
+export const CARRIER_HELP_PROFILES = [
+  { role: "legacy_yard_supervisor", label: "supervisor de pátio" },
+  { role: "legacy_unit_manager", label: "gestor de unidade" },
+  { role: "tenant_admin", label: "administrador da organização" },
+] as const;
+export const CARRIER_HELP_TEXT = `Peça a quem cuida do cadastro de Reboques: ${CARRIER_HELP_PROFILES.slice(0, -1).map((profile) => profile.label).join(", ")} ou ${CARRIER_HELP_PROFILES[CARRIER_HELP_PROFILES.length - 1].label}.`;
+
+export function isCarrierDenial(state: CarrierState): state is CarrierDenial {
+  return state in CARRIER_DENIAL_MESSAGES;
+}
+
+/** Placa como o servidor a guarda: maiúscula, sem hífen nem espaço. */
+export function normalizeCarrierPlate(value: string | null | undefined): string {
+  return (value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+export function isCarrierPlate(plate: string): boolean {
+  return plate.length === 7;
+}
+
+/** A validade é um DIA: os 10 primeiros caracteres, sem passar pelo fuso do navegador. */
+export function formatAuthorizationDay(value: string | null | undefined): string {
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return day ? `${day[3]}/${day[2]}/${day[1]}` : "—";
+}
+
+export function adaptCarrierCheck(response: unknown): CarrierCheckDto | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const registered = readBoolean(data, ["registered"]);
+  const authorized = readBoolean(data, ["authorized"]);
+  if (registered === undefined || authorized === undefined) return null;
+  const reason = readString(data, ["reason"]);
+  return {
+    registered,
+    authorized,
+    authorizedUntil: readString(data, ["authorizedUntil", "authorized_until"]) ?? null,
+    reason: reason && reason in CARRIER_DENIAL_MESSAGES ? (reason as CarrierDenial) : null,
+  };
+}
+
 export function getReleaseKindLabel(kind: ReleaseKind | string | null | undefined): string {
   return KIND_LABELS[(kind ?? "STANDARD") as ReleaseKind] ?? "Liberação";
 }
@@ -64,17 +129,25 @@ export function getRelationshipLabel(rel: RecipientRelationship | string | null 
   return RELATIONSHIP_LABELS[rel as RecipientRelationship] ?? "Quem retira";
 }
 
+export const SCREEN_OPERATION_DENIED_MESSAGE =
+  "Seu perfil não tem esta operação liberada nesta tela. Nada foi gravado. Peça ao administrador da organização para conferir o acesso.";
+
 // ── reason 409/403 → PT-BR (white-label) ────────────────────────────────────────────────────────────────────
 // O `reason` vem do corpo do erro do backend ({ error: { code, reason } }). Cobre os 5 reasons do gate de
 // consumação (guardReleaseGate) + os do start (release_already_in_progress / release_freeze_retroactive) + a
 // saída para reparo (repair_deadline_invalid / release_for_repair_not_active). NUNCA vaza corpo cru.
 export function releaseActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
+    // Perfil do pátio: o servidor também confere se a operação está liberada na tela de onde ela foi pedida.
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
     // Start (salto A)
     case "release_already_in_progress":
       return "Já existe uma liberação em andamento para este processo.";
     case "release_freeze_retroactive":
       return "Não é possível congelar o total antes do fim do último período de diária já acumulado.";
+    case "release_renajud_active":
+      return "Veículo com Renajud ativo não pode ser liberado. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.";
     // Gate de consumação (salto B) — 5 reasons DISTINTOS (ordem de guardReleaseGate)
     case "release_reconciliation_pending":
       return "Reconcilie as diárias acumuladas além do congelamento antes de consumar a liberação.";
@@ -94,6 +167,58 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Identifique quem retira o veículo antes de consumar a liberação.";
     case "release_daily_charges_unpostable":
       return "Não foi possível lançar as diárias devidas: a organização não tem serviço de diária ou tarifa vigente para o período. Peça ao gestor para configurar a tarifa.";
+    // B-LEG-M01-06b — transporte e contato de quem retira
+    case "carrier_not_registered":
+      return `${CARRIER_DENIAL_MESSAGES.not_registered}. O reboque informado não está no cadastro ou está inativo. Veja "Como o veículo sai".`;
+    case "carrier_authorization_missing":
+      return `${CARRIER_DENIAL_MESSAGES.authorization_missing}. Veja "Como o veículo sai".`;
+    case "carrier_authorization_expired":
+      return `${CARRIER_DENIAL_MESSAGES.authorization_expired}. Veja "Como o veículo sai".`;
+    case "carrier_plate_missing":
+      return "Informe a placa do reboque para o transporte por terceiro.";
+    case "invalid_carrier_plate":
+      return "Placa do reboque inválida: são 7 letras e números.";
+    case "invalid_transport_mode":
+      return "Escolha como o veículo sai: transporte conveniado ou por terceiro.";
+    case "recipient_contact_missing":
+      return "Informe o telefone e a rua de quem retira antes de concluir a liberação.";
+    case "recipient_phone_invalid":
+      return "Telefone inválido: informe de 8 a 11 números, com o DDD.";
+    case "release_date_informed_future":
+      return "A data da liberação informada não pode ser depois de hoje.";
+    case "release_date_informed_invalid":
+      return "Data da liberação informada inválida.";
+    case "field_too_long":
+      return "Um dos campos passou do tamanho permitido. Encurte o texto e salve de novo.";
+    case "recipient_party_not_found":
+      return "A pessoa escolhida não foi encontrada. Atualize a lista de pessoas e escolha de novo.";
+    case "procuracao_required":
+      return "O procurador precisa da referência da procuração. Complete no cartão Pessoas do processo.";
+    case "third_party_authorization_required":
+      return "Informe a autorização do terceiro que vai retirar o veículo.";
+    case "invoice_recipient_role_missing":
+      return "Quem recebe a nota precisa estar entre as pessoas ativas do processo.";
+    // Vistoria de saída
+    case "yard_exit_inspection_pending":
+      return "Conclua a vistoria de saída antes de liberar o veículo.";
+    case "yard_exit_acknowledgement_pending":
+      return "A vistoria de saída tem diferenças: registre a ciência de quem retira e a observação.";
+    case "yard_exit_refusal_incomplete":
+      return "A recusa na vistoria de saída precisa do motivo e de duas testemunhas diferentes.";
+    // Período já cobrado no sistema antigo
+    case "legacy_billed_period_unconfirmed":
+      return "Falta conferir o período que o sistema antigo já cobrou deste veículo. Peça a conferência a quem cuida dos débitos.";
+    case "legacy_billed_period_unavailable":
+      return "Não foi possível consultar a conferência do período cobrado no sistema antigo. Tente de novo em instantes.";
+    // Liberação que mudou enquanto a tela estava aberta
+    case "release_completed":
+      return "Esta liberação já foi concluída.";
+    case "release_not_active":
+      return "Esta liberação não está mais em andamento.";
+    case "release_kind_mismatch":
+      return "Esta liberação não é uma saída para reparo.";
+    case "concurrent_custody_append":
+      return "Outra pessoa alterou este processo ao mesmo tempo. Confira os dados e tente de novo.";
     // Saída para reparo (art. 271 §2º)
     case "repair_deadline_invalid":
       return "Informe um prazo de reparo válido (até 60 dias, art. 23 §1º).";
@@ -136,13 +261,15 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
 }
 
 // ── Gate I5 (ESPELHO client-side de guardReleaseGate) ────────────────────────────────────────────────────────
-// As 5 pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem
-// retira). É HINT: mostra ao operador O QUE FALTA. O backend RE-VERIFICA sob lock (anti-TOCTOU) e é a AUTORIDADE.
+// As pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem retira →
+// reboque, só no transporte por terceiro → contato de quem retira). A situação do reboque não vem na liberação: quem
+// chama passa o resultado da consulta da placa SALVA; sem resultado, o item fica pendente. É HINT: mostra ao operador O QUE FALTA. O backend RE-VERIFICA sob lock (anti-TOCTOU) e é a AUTORIDADE.
 // Sem statement carregado (guia indisponível) a UI NÃO afirma que os débitos estão quitados — mantém pendente.
 export function deriveReleaseGate(
   release: ReleaseDto,
   checks: readonly ReleaseCheckDto[],
   statement: ChargeStatementView | null,
+  carrierState: CarrierState = "none",
 ): ReleaseGatePrecondition[] {
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
@@ -150,10 +277,12 @@ export function deriveReleaseGate(
   const requirementsMet = !checks.some((check) => check.required && !check.satisfied);
   const authorityRegistered = Boolean(release.authorityApprovedAt);
   const recipientIdentified = Boolean(release.recipientName);
+  const recipientContactInformed = Boolean(release.recipientPhone && release.recipientStreet);
 
-  return [
+  const preconditions: ReleaseGatePrecondition[] = [
     {
       key: "reconciliation_pending",
+      section: "quitacao",
       label: "Reconciliação do valor",
       detail: reconciliationConsistent
         ? "Sem diárias acumuladas além do congelamento."
@@ -164,6 +293,7 @@ export function deriveReleaseGate(
     },
     {
       key: "debts_unsettled",
+      section: "quitacao",
       label: "Débitos quitados",
       detail: debtsSettled
         ? "Todos os débitos exigíveis estão quitados (ou dispensados)."
@@ -174,6 +304,7 @@ export function deriveReleaseGate(
     },
     {
       key: "requirement_unmet",
+      section: "requisitos",
       label: "Requisitos do checklist",
       detail: requirementsMet
         ? "Todos os requisitos obrigatórios estão satisfeitos."
@@ -182,6 +313,7 @@ export function deriveReleaseGate(
     },
     {
       key: "authority_missing",
+      section: "autoridade",
       label: "Autorização da autoridade",
       detail: authorityRegistered
         ? "Ato da autoridade solicitante registrado."
@@ -190,6 +322,7 @@ export function deriveReleaseGate(
     },
     {
       key: "recipient_missing",
+      section: "quem-retira",
       label: "Quem retira identificado",
       detail: recipientIdentified
         ? "Pessoa que retira o veículo identificada."
@@ -197,9 +330,41 @@ export function deriveReleaseGate(
       satisfied: recipientIdentified,
     },
   ];
+
+  // Modo nulo (aberta antes desta regra) e conveniado não pedem reboque, como no servidor.
+  if (release.transportMode === "THIRD_PARTY") {
+    preconditions.push({
+      key: "carrier_not_authorized",
+      section: "transporte",
+      label: "Reboque autorizado",
+      detail: carrierGateDetail(carrierState),
+      satisfied: carrierState === "authorized",
+    });
+  }
+  // O contato só é exigido na restituição definitiva; a saída para reparo não o cobra.
+  if (release.kind !== "FOR_REPAIR") {
+    preconditions.push({
+      key: "recipient_contact_missing",
+      section: "quem-retira",
+      label: "Telefone e rua de quem retira",
+      detail: recipientContactInformed
+        ? "Telefone e rua informados."
+        : `Informe ${[release.recipientPhone ? null : "o telefone", release.recipientStreet ? null : "a rua"].filter(Boolean).join(" e ")} de quem retira.`,
+      satisfied: recipientContactInformed,
+    });
+  }
+  return preconditions;
 }
 
-// Predicado PURO de habilitação do "Consumar liberação" — só habilita com as 5 pré-condições satisfeitas
+function carrierGateDetail(state: CarrierState): string {
+  if (isCarrierDenial(state)) return `${CARRIER_DENIAL_MESSAGES[state]}.`;
+  if (state === "authorized") return "O reboque informado está autorizado.";
+  if (state === "checking") return "Conferindo o reboque…";
+  if (state === "unverified") return `${CARRIER_UNVERIFIED_MESSAGE}. Tente novamente.`;
+  return "A situação do reboque ainda não foi conferida.";
+}
+
+// Predicado PURO de habilitação do "Consumar liberação" — só habilita com todas as pré-condições satisfeitas
 // (defense-in-depth: o backend re-checa sob lock e devolve 409 IMPOUND_GUARD_FAILED com o reason real).
 export function isConsumeEnabled(preconditions: readonly ReleaseGatePrecondition[]): boolean {
   return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied);
@@ -253,7 +418,27 @@ export function adaptReleaseView(response: unknown): ReleaseView | null {
   const checks = (readArray(payload?.checks) ?? readArray(dataRecord?.checks) ?? [])
     .map((item) => adaptCheck(item))
     .filter((item): item is ReleaseCheckDto => Boolean(item));
-  return { data: release, checks };
+  return { data: { ...release, approval: adaptApproval(payload?.approval) }, checks };
+}
+
+// Só entra o que a tela entende: tipo desconhecido ou documento sem id não viram opção.
+function adaptApproval(input: unknown): ReleaseApproval | null {
+  const record = readRecord(input);
+  const documentType = readString(record, ["documentType", "document_type"]);
+  if (!record || (documentType !== "oficio" && documentType !== "mandado")) return null;
+  const documents = (readArray(record.documents) ?? []).flatMap((item): ReleaseApprovalDocument[] => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    return id
+      ? [{ id, uploadedAt: readString(row, ["uploadedAt", "uploaded_at"]) ?? "", uploadedByName: readString(row, ["uploadedByName", "uploaded_by_name"]) ?? null }]
+      : [];
+  });
+  return {
+    documentType,
+    documents,
+    checkedLegacy: readBoolean(record, ["checkedLegacy", "checked_legacy"]) ?? false,
+    samePersonReason: readString(record, ["samePersonReason", "same_person_reason"]) ?? null,
+  };
 }
 
 export function adaptReleaseData(response: unknown): ReleaseDto | null {
@@ -264,16 +449,145 @@ export function adaptReleaseData(response: unknown): ReleaseDto | null {
 export function adaptSettleResult(response: unknown): SettleResult {
   const payload = readRecord(response);
   const record = readRecord(payload?.data) ?? payload ?? {};
+  const settledTotal = readString(record, ["settledTotal", "settled_total"]);
+  const settledCount = readNumber(record, ["settledCount", "settled_count"]);
+  // Dinheiro: resposta sem o total não prova que o ato foi registrado. Quem chama confere no servidor.
+  const settlement = readRecord(record?.settlement);
+  const amount = settlement ? readString(settlement, ["amount"]) : null; // ACT_AMOUNT
+  if (!settledTotal || !MONEY.test(settledTotal) || settledCount === undefined || (amount !== null && !MONEY.test(amount ?? ""))) throw new SettlementContractError();
   const chargeIds = (readArray(record?.chargeIds) ?? readArray(record?.charge_ids) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
   return {
-    settledTotal: readString(record, ["settledTotal", "settled_total"]) ?? "0.00",
-    settledCount: readNumber(record, ["settledCount", "settled_count"]) ?? 0,
+    settledTotal,
+    settledCount,
     estornoCount: readNumber(record, ["estornoCount", "estorno_count"]) ?? 0,
     chargeIds,
-    titleId: readString(readRecord(record?.settlement), ["titleId", "title_id"]) ?? null,
+    titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
+    amount: amount ?? null,
+    replayed: record.replayed === true,
   };
+}
+
+/** O livro do processo soma mais do que entrou neste ato: houve pagamento antes, e ele tem rótulo próprio. */
+export const hasEarlierPayments = (result: SettleResult): boolean => result.settledTotal !== (result.amount ?? "0.00");
+
+/** Resposta da quitação fora do contrato: a tela mostra erro, nunca troca o que falta por zero. */
+export class SettlementContractError extends Error {
+  constructor() {
+    super("Resposta da quitação fora do contrato.");
+    this.name = "SettlementContractError";
+  }
+}
+
+const MONEY = /^\d+\.\d{2}$/;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ACCOUNT_PROBLEMS: readonly unknown[] = ["yard_account_missing", "yard_account_inactive", "account_currency_mismatch", null];
+
+export function adaptSettlementPreview(response: unknown): SettlementPreview {
+  const data = readRecord(readRecord(response)?.data);
+  const isCount = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+  const isDay = (value: unknown) => typeof value === "string" && ISO_DAY.test(value);
+  const account = data?.account === null ? null : readRecord(data?.account);
+  const valid =
+    data !== undefined &&
+    (data.kind === "payment" || data.kind === "reconciliation" || data.kind === "nothing_due") &&
+    typeof data.amount === "string" &&
+    MONEY.test(data.amount) &&
+    (data.kind === "payment") === /[1-9]/.test(data.amount) &&
+    typeof data.currency === "string" &&
+    data.currency !== "" &&
+    isCount(data.chargeCount) &&
+    isCount(data.reversedDailyCount) &&
+    (account === null || (typeof account?.id === "string" && account.id !== "" && typeof account.name === "string")) &&
+    ACCOUNT_PROBLEMS.includes(data.accountProblem) &&
+    isDay(data.today) &&
+    isDay(data.earliestPaidOn) &&
+    (data.cashSessionOpen === null || typeof data.cashSessionOpen === "boolean");
+  if (!valid) throw new SettlementContractError();
+  return {
+    kind: data.kind,
+    amount: data.amount,
+    currency: data.currency,
+    chargeCount: data.chargeCount,
+    reversedDailyCount: data.reversedDailyCount,
+    account: account ? { id: account.id, name: account.name } : null,
+    accountProblem: data.accountProblem,
+    today: data.today,
+    earliestPaidOn: data.earliestPaidOn,
+    cashSessionOpen: data.cashSessionOpen,
+  } as SettlementPreview;
+}
+
+export const AMOUNT_NOT_AVAILABLE_MESSAGE = "Valor não disponível para o seu perfil";
+
+/**
+ * Recusa da quitação em frase de quem atende o balcão. `null` = motivo que o contrato não prevê: não dá para afirmar que
+ * nada foi gravado, e quem chama trata como resposta que não chegou.
+ */
+export function settlementRefusalMessage(reason: string | null | undefined, status?: number): string | null {
+  switch (reason) {
+    case "amount_mismatch":
+      return "O valor em aberto mudou. Confira o valor novo com quem está pagando.";
+    case "no_pending_charges":
+      return "Não há mais nada em aberto neste veículo: o débito já foi quitado em outro registro. Confira os recebimentos antes de receber de novo.";
+    case "duplicate_action":
+      return "Este envio já tinha sido usado em outro registro. Confira os dados e registre de novo.";
+    case "settlement_reversed":
+      return "Ela foi estornada depois de registrada, e o débito voltou a ficar em aberto. Para receber, registre outra.";
+    case "ledger_conflict_retry":
+      return "Outra pessoa alterou os débitos deste veículo ao mesmo tempo, e nada foi gravado. Envie de novo.";
+    case "settle_after_auction_list":
+      return "Este veículo já entrou em um lote de leilão. A quitação não é mais feita por aqui.";
+    case "legacy_billed_period_unconfirmed":
+      return "Este veículo veio do sistema antigo e ainda está em conferência. Conclua a conferência antes de receber.";
+    case "fiscal_rito_required":
+      return "Há nota fiscal ativa neste processo e a quitação acertaria diárias já faturadas. Resolva a nota antes de receber.";
+    case "settlement_date_in_future":
+      return "A data do pagamento não pode ser depois de hoje.";
+    case "settlement_date_before_freeze":
+      return "A data do pagamento não pode ser antes do dia em que a liberação foi iniciada.";
+    case "period_closed":
+      return "O mês desta data já foi fechado no Financeiro. Use uma data de um mês aberto ou fale com o Financeiro.";
+    case "invalid_account_reference":
+      return "A conta de recebimento do pátio mudou enquanto a janela estava aberta. Confira a conta e registre de novo.";
+    case "account_inactive":
+    case "yard_account_inactive":
+      return "A conta de recebimento deste pátio está desativada. Peça ao gestor para reativar ou trocar em Pátios.";
+    case "yard_account_missing":
+      return "Este pátio não tem conta de recebimento. Peça ao gestor para cadastrar em Pátios.";
+    case "currency_mismatch":
+    case "account_currency_mismatch":
+      return "A conta de recebimento deste pátio é de outra moeda. Peça ao gestor para trocar em Pátios.";
+    case "cash_session_required":
+      return "Para receber em dinheiro, o caixa do pátio precisa estar aberto.";
+    case "cheque_required":
+      return "Cheque não é recebido por aqui. Registre o cheque no Financeiro.";
+    case "hosted_checkout_required":
+    case "grouped_multimeans_historical_only":
+    case "invalid_charge_selection":
+    case "required_field":
+    case "unknown_field":
+    case "invalid_amount":
+    case "invalid_date":
+    case "invalid_payment_method":
+    case "invalid_uuid":
+    case "invalid_charge_ids":
+      return "O servidor não aceitou os dados deste envio, e nada foi gravado. Confira o preenchimento e, se continuar, recarregue a página.";
+    case "module_not_enabled":
+      return "O módulo Pátios está desligado nesta organização. Fale com o administrador.";
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
+    case "permission_required":
+      return "Seu perfil não registra quitação. Peça ao administrador da organização para conferir o acesso.";
+    case "process_not_found":
+      return "Este processo não está disponível para você.";
+    default:
+      if (status === 401) return "Sua sessão terminou. Entre de novo para continuar.";
+      if (status === 403) return "Seu perfil não registra quitação. Peça ao administrador da organização para conferir o acesso.";
+      if (status === 404) return "Este processo não está disponível para você.";
+      return null;
+  }
 }
 
 function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | null {
@@ -283,6 +597,8 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
   const kind = coerceKind(readString(input, ["kind"]));
   const status = coerceStatus(readString(input, ["status"]));
   const relationship = coerceRelationship(readString(input, ["recipientRelationship", "recipient_relationship"]));
+  const mode = readString(input, ["transportMode", "transport_mode"]);
+  const transportMode = mode && mode in TRANSPORT_MODE_LABELS ? (mode as TransportMode) : null;
   return {
     id,
     processId: readString(input, ["processId", "process_id"]) ?? "",
@@ -294,12 +610,26 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     authorityApprovedAt: readString(input, ["authorityApprovedAt", "authority_approved_at"]) ?? null,
     authorityReference: readString(input, ["authorityReference", "authority_reference"]) ?? null,
     authorityNote: readString(input, ["authorityNote", "authority_note"]) ?? null,
+    approvedWithoutDocument: readBoolean(input, ["approvedWithoutDocument", "approved_without_document"]) ?? false,
+    approvedBySamePerson: readBoolean(input, ["approvedBySamePerson", "approved_by_same_person"]) ?? false,
     recipientName: readString(input, ["recipientName", "recipient_name"]) ?? null,
     recipientDocument: readString(input, ["recipientDocument", "recipient_document"]) ?? null,
     recipientRelationship: relationship,
     recipientPartyId: readString(input, ["recipientPartyId", "recipient_party_id"]) ?? null,
     invoiceRecipientRole: (readString(input, ["invoiceRecipientRole", "invoice_recipient_role"]) as ReleaseDto["invoiceRecipientRole"]) ?? null,
     invoiceRecipientRoleLabel: readString(input, ["invoiceRecipientRoleLabel", "invoice_recipient_role_label"]) ?? null,
+    transportMode,
+    transportModeLabel: readString(input, ["transportModeLabel"]) ?? (transportMode ? TRANSPORT_MODE_LABELS[transportMode] : null),
+    carrierPlate: readString(input, ["carrierPlate", "carrier_plate"]) ?? null,
+    releaseDateInformed: readString(input, ["releaseDateInformed", "release_date_informed"]) ?? null,
+    recipientPhone: readString(input, ["recipientPhone", "recipient_phone"]) ?? null,
+    recipientPostalCode: readString(input, ["recipientPostalCode", "recipient_postal_code"]) ?? null,
+    recipientStreet: readString(input, ["recipientStreet", "recipient_street"]) ?? null,
+    recipientNumber: readString(input, ["recipientNumber", "recipient_number"]) ?? null,
+    recipientComplement: readString(input, ["recipientComplement", "recipient_complement"]) ?? null,
+    recipientNeighborhood: readString(input, ["recipientNeighborhood", "recipient_neighborhood"]) ?? null,
+    recipientCity: readString(input, ["recipientCity", "recipient_city"]) ?? null,
+    recipientState: readString(input, ["recipientState", "recipient_state"]) ?? null,
     recipientRelationshipLabel:
       readString(input, ["recipientRelationshipLabel"]) ?? (relationship ? getRelationshipLabel(relationship) : null),
     releasedAt: readString(input, ["releasedAt", "released_at"]) ?? null,
@@ -423,6 +753,7 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
   const charges = readRecord(data?.charges);
   if (!data || !issuer || !letterhead || !vehicle || !recipient || !yard || !amount) return null;
   const text = (input: Record<string, unknown>, key: string): string => (typeof input[key] === "string" ? (input[key] as string) : "");
+  const nullableText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" ? (input[key] as string) : null);
   const instant = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && (input[key] as string) ? (input[key] as string) : null);
   const chargeItems = (readArray(charges?.items) ?? [])
     .map((item) => readRecord(item))
@@ -432,8 +763,8 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       billingModeLabel: text(item, "billingModeLabel"),
       quantity: text(item, "quantity"),
       maxQuantity: instant(item, "maxQuantity"),
-      unitAmount: text(item, "unitAmount"),
-      total: text(item, "total"),
+      unitAmount: nullableText(item, "unitAmount"),
+      total: nullableText(item, "total"),
       periodText: instant(item, "periodText"),
     }));
   return {
@@ -470,14 +801,14 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       phone: text(recipient, "phone"),
     },
     yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
-    amount: { receivedTotal: text(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
+    amount: { receivedTotal: nullableText(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
     charges: charges
       ? {
           items: chargeItems,
           showMaxQuantity: charges.showMaxQuantity === true,
           showPeriod: charges.showPeriod === true,
-          total: text(charges, "total"),
-          currency: text(charges, "currency"),
+          total: nullableText(charges, "total"),
+          currency: nullableText(charges, "currency"),
           observation: text(charges, "observation"),
         }
       : null,

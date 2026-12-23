@@ -10,6 +10,10 @@ import {
   FinancialAccountError,
   type FinancialAccountActorContext,
 } from "../src/modules/financial-accounts/financial-account.types.js";
+import {
+  createMemoryFinancialEntryService,
+  resetFinancialEntryRuntimeForTests,
+} from "../src/modules/financial-entries/index.js";
 
 function actor(tenantId = randomUUID()): FinancialAccountActorContext {
   return {
@@ -21,8 +25,23 @@ function actor(tenantId = randomUUID()): FinancialAccountActorContext {
 }
 
 function service() {
+  resetFinancialEntryRuntimeForTests();
   resetFinancialAccountRuntimeForTests();
   return createMemoryFinancialAccountService();
+}
+
+async function addEntry(
+  ctx: FinancialAccountActorContext,
+  accountId: string,
+  amount = 10,
+) {
+  return createMemoryFinancialEntryService().create(ctx, {
+    account_id: accountId,
+    direction: "in",
+    amount,
+    payment_method: "pix",
+    occurred_at: "2026-12-21T12:00:00.000Z",
+  });
 }
 
 test("cria Conta com dados completos e registra createdBy do ator", async () => {
@@ -166,6 +185,94 @@ test("patch altera nome e registra updatedBy do ator", async () => {
   assert.equal(updated.kind, "wallet");
   assert.equal(updated.updatedBy, editor.userId);
   assert.equal(updated.createdBy, ctx.userId);
+});
+
+test("T9 abertura editável sem movimento", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account = await svc.create(ctx, { name: "Sem movimento", opening_balance: 100 });
+  const updated = await svc.update(ctx, account.id, { opening_balance: 200 });
+  assert.equal(updated.openingBalance, 200);
+  // M9: a abertura continua >= 0 também no PATCH (saldo devedor é lançamento, não abertura).
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { opening_balance: -1 }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 400 && error.reason === "invalid_opening_balance",
+  );
+  assert.equal((await svc.get(ctx, account.id)).openingBalance, 200);
+});
+
+test("T10/T11 movimento trava abertura e moeda, mas T12 mantém campos seguros editáveis", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account = await svc.create(ctx, { name: "Com movimento", opening_balance: 100 });
+  await addEntry(ctx, account.id);
+  for (const body of [{ opening_balance: 200 }, { currency: "BRL" }]) {
+    await assert.rejects(
+      () => svc.update(ctx, account.id, body),
+      (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 422 && error.reason === "account_has_movements",
+    );
+  }
+  const safe = await svc.update(ctx, account.id, { name: "Com movimento renomeada", notes: "seguro" });
+  assert.equal(safe.name, "Com movimento renomeada");
+  assert.equal(safe.notes, "seguro");
+  assert.equal(safe.openingBalance, 100);
+});
+
+test("T10b/T10d lançamento apagado trava abertura, explica ajuste e ajuste avulso continua aberto", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account = await svc.create(ctx, { name: "Histórico", opening_balance: 100 });
+  const entries = createMemoryFinancialEntryService();
+  const entry = await addEntry(ctx, account.id);
+  await entries.delete(ctx, entry.id);
+  const before = await svc.get(ctx, account.id);
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { opening_balance: 200 }),
+    (error: unknown) =>
+      error instanceof FinancialAccountError &&
+      error.statusCode === 422 &&
+      error.reason === "account_has_movements" &&
+      error.message === "Account has movements: correct the opening balance with an adjustment entry.",
+  );
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { currency: "BRL" }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 422 && error.reason === "account_has_movements",
+  );
+  const after = await svc.get(ctx, account.id);
+  assert.equal(after.openingBalance, before.openingBalance);
+  assert.equal(after.currency, before.currency);
+  assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime());
+  const balanceBefore = (await entries.balance(ctx, account.id)).balance;
+  assert.equal(balanceBefore, 100, "T10b: o lançamento apagado não conta no saldo; a abertura segue 100");
+  // CA-F2-DONO-3: a correção é por lançamento de ajuste avulso, que continua aceito (201 na rota).
+  const adjustment = await addEntry(ctx, account.id, 50);
+  assert.equal(adjustment.amount, 50);
+  assert.equal((await entries.balance(ctx, account.id)).balance, balanceBefore + 50);
+  assert.equal((await svc.get(ctx, account.id)).openingBalance, 100);
+});
+
+test("F2 precedência: conta inativa com histórico responde 404, não 422", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account = await svc.create(ctx, { name: "Inativa com histórico", opening_balance: 100 });
+  await addEntry(ctx, account.id);
+  await svc.delete(ctx, account.id);
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { opening_balance: 200 }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 404,
+  );
+});
+
+test("T10c lançamento apagado de outra conta não trava conta sem movimento", async () => {
+  const svc = service();
+  const ctx = actor();
+  const withHistory = await svc.create(ctx, { name: "Com histórico", opening_balance: 100 });
+  const clean = await svc.create(ctx, { name: "Limpa", opening_balance: 100 });
+  const entries = createMemoryFinancialEntryService();
+  const entry = await addEntry(ctx, withHistory.id);
+  await entries.delete(ctx, entry.id);
+  const updated = await svc.update(ctx, clean.id, { opening_balance: 200 });
+  assert.equal(updated.openingBalance, 200);
 });
 
 test("patch renomeando para nome de outra conta ATIVA → 409 duplicate_account", async () => {

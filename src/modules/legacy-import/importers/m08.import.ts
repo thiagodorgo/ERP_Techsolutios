@@ -6,6 +6,7 @@ import type { LegacyHistoricalRecordInput, LegacyImportCounters } from "../legac
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
+import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
 import {
   LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
   compileLegacyM08ArchivePlan, compileLegacyM08ColumnPlan, planLegacyAuthorityContacts, planLegacyBuyers,
@@ -58,6 +59,8 @@ export type ApplyLegacyM08PeopleResult = {
   readonly kinds: number; readonly roles: number; readonly bankAccountHolds: number; readonly autoMerges: number;
   readonly suggestions: number; readonly byOrganization: Readonly<Record<string, LegacyDeduplicationMetrics>>;
   readonly awaitingOwnerDecision: number;
+  /** Linhas fora do vivo por exclusão no antigo (a própria, ou a do veículo dono), por tabela; o original foi ao arquivo. */
+  readonly deletedInSource: Readonly<Record<string, number>>;
   readonly reconciliation: { readonly rowsRead: number; readonly accounted: number; readonly closed: boolean };
 };
 
@@ -130,17 +133,17 @@ export function tableCountersFromLedger(
   table: LegacyM08Table,
   rows: readonly LegacyM08Row[],
   ledger: RowLedger,
+  keysSeenInTable: Set<string>,
 ): LegacyImportCounters {
   let rowsWritten = 0n;
   let rowsHeld = 0n;
   let rowsSkippedStructureOnly = 0n;
-  const seen = new Set<string>();
   for (const row of rows) {
     const key = sourceKey(table, row);
-    const destination = key.trim().length === 0 || seen.has(key)
+    const destination = key.trim().length === 0 || keysSeenInTable.has(key)
       ? primaryLegacyM08Destination(undefined)
       : primaryLegacyM08Destination(ledger.get(key));
-    seen.add(key);
+    keysSeenInTable.add(key);
     if (destination === "historico" || destination === "trabalho") rowsWritten += 1n;
     else if (destination === "espera") rowsHeld += 1n;
     else if (destination === "estrutura") rowsSkippedStructureOnly += 1n;
@@ -170,6 +173,17 @@ function sourceKey(table: LegacyM08Table, row: LegacyM08Row): string {
 
 function isClosedEntry(table: LegacyM08Table, row: LegacyM08Row): boolean {
   return table === "veiculos" && text(row.ve_data_saida).trim().length > 0;
+}
+
+/** Tabelas filhas que criam pessoa a partir do veículo: a coluna que aponta o dono. */
+const VEHICLE_KEY_COLUMN: Partial<Record<LegacyM08Table, string>> = {
+  veiculos_adicional: "vea_id_veic",
+  veiculos_documentos: "vd_id_veiculo",
+};
+
+function belongsToDeletedVehicle(table: LegacyM08Table, row: LegacyM08Row, deletedVehicleKeys: ReadonlySet<string>): boolean {
+  const column = VEHICLE_KEY_COLUMN[table];
+  return column !== undefined && deletedVehicleKeys.has(text(row[column]));
 }
 
 function closedEntryDocumentMaps(table: LegacyM08Table, row: LegacyM08Row) {
@@ -258,6 +272,10 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
   const organizationMap = input.sourceOrganizationMap ?? {};
   const result: MutableResult = { rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0, kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0, awaitingOwnerDecision: 0 };
   const byOrganization = new Map<string, MutableOrganizationMetrics>();
+  const deletedInSource: Record<string, number> = {};
+  const deletedVehicleKeys = new Set(
+    (input.rows.veiculos ?? []).filter((row) => isLegacyRowDeleted("veiculos", row)).map((row) => sourceKey("veiculos", row)),
+  );
   let reconciliationWritten = 0;
   let reconciliationHeld = 0;
   let reconciliationSkippedStructureOnly = 0;
@@ -270,6 +288,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       continue;
     }
     if (STRUCTURE_ONLY.has(table)) result.structureOnly += 1;
+    const keysSeenInTable = new Set<string>();
     for (const [branchCode, partitionRows] of partitionRowsByOrganization(table, rows)) {
       const organization = byOrganization.get(branchCode) ?? {
         entries: 0, partiesCreated: 0, partiesReused: 0, autoMerges: 0, suggestions: 0,
@@ -277,7 +296,12 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       };
       byOrganization.set(branchCode, organization);
       organization.entries += partitionRows.length;
-      const plan = planFor(table, partitionRows.filter((row) => !isClosedEntry(table, row)));
+      const liveRows = partitionRows.filter((row) => !isLegacyRowDeleted(table, row));
+      const projectedRows = liveRows.filter((row) => !belongsToDeletedVehicle(table, row, deletedVehicleKeys));
+      if (projectedRows.length < partitionRows.length) {
+        deletedInSource[table] = (deletedInSource[table] ?? 0) + partitionRows.length - projectedRows.length;
+      }
+      const plan = planFor(table, projectedRows.filter((row) => !isClosedEntry(table, row)));
       organization.plannedParties.push(...plan.parties);
       organization.suggestions = summarizePartyDeduplication(organization.plannedParties).suggestions;
       const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
@@ -318,6 +342,8 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
           }
         }
       }
+      // `autoridades` e `motoristas` são arquivadas pelo M09: a linha excluída já tem destino, só não cria pessoa.
+      for (const row of partitionRows) if (isLegacyRowDeleted(table, row)) mark(ledger, sourceKey(table, row), "historico");
       if (branchCode && branchId === null) {
         for (const row of partitionRows) {
           await writeRowHold(ctx, { sourceTable: table, sourceKey: sourceKey(table, row), issueCode: "ORPHAN_PARENT", severity: "blocking", reason: "organizacao_sem_depara_aprovado" });
@@ -343,11 +369,13 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       if (table === "conta_corrente" && !LEGACY_M08_CONTA_CORRENTE_DESTINO_DECIDIDO) {
         for (const row of partitionRows) {
-          mark(ledger, sourceKey(table, row), "espera");
+          const key = sourceKey(table, row);
+          if (primaryLegacyM08Destination(ledger.get(key)) !== "sem_destino") continue;
+          mark(ledger, key, "espera");
           result.awaitingOwnerDecision += 1;
         }
       }
-      const tableCounters = tableCountersFromLedger(table, partitionRows, ledger);
+      const tableCounters = tableCountersFromLedger(table, partitionRows, ledger, keysSeenInTable);
       reconcileLegacyImportCounters(tableCounters);
       reconciliationWritten += Number(tableCounters.rowsWritten);
       reconciliationHeld += Number(tableCounters.rowsHeld);
@@ -389,5 +417,5 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
   };
   reconcileLegacyImportCounters(reconciliationCounters);
   const accounted = reconciliationCounters.rowsWritten + reconciliationCounters.rowsHeld + reconciliationCounters.rowsSkippedStructureOnly;
-  return { ...result, byOrganization: metricsByOrganization, reconciliation: { rowsRead: result.rowsRead, accounted: Number(accounted), closed: true } };
+  return { ...result, byOrganization: metricsByOrganization, deletedInSource, reconciliation: { rowsRead: result.rowsRead, accounted: Number(accounted), closed: true } };
 }

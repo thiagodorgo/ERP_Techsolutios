@@ -175,6 +175,8 @@ test("commissions adapter: BRL / contagem / período com fallback '—'", async 
   assert.match(formatPeriodLabel("2026-06-01", ""), /A partir de/);
   assert.match(formatPeriodLabel("", "2026-06-30"), /Até/);
   assert.equal(formatPeriodLabel("", ""), "Todo o período");
+  // O servidor devolve o período como instantes: o rótulo continua no dia de São Paulo, nunca no dia seguinte.
+  assert.equal(formatPeriodLabel("2026-06-01T03:00:00.000Z", "2026-07-01T02:59:59.999Z"), "01/06/2026 – 30/06/2026");
 });
 
 test("commissions adapter: D-007 lista vazia/fallback preservados e query de período (from/to/payee_id/limit)", async () => {

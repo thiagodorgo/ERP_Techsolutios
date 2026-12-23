@@ -81,7 +81,8 @@ export class NotificationDispatchService {
     private readonly issuers?: LetterIssuerPort,
     private readonly parties?: LetterLegalPartyPort,
     // G1 (verificação iso982, emenda 19/12 "Pátio e organização") — o MESMO leitor de escopo do dossiê
-    // (`ImpoundService.getWithScope`). Ausente (memória/testes de unidade) ⇒ sem recorte, como o ImpoundService.
+    // (`ImpoundService.getWithScope`). B-SEG-RECORTE-PATIO F07a: ausente ⇒ 503 `scope_reader_unavailable` em toda
+    // porta com ator (só os resumos internos, sem ator, seguem sem leitor).
     private readonly scopeReader?: UserAccessScopeReader,
   ) {}
   async list(
@@ -180,6 +181,7 @@ export class NotificationDispatchService {
     channel: NotificationChannel,
     sentAt: Date,
   ): Promise<FirstDispatchInput> {
+    this.requireScopeReader();
     // G1 — processo fora do pátio do ator: o mesmo 404 de processo inexistente na emissão, antes de qualquer leitura.
     if (!(await this.canAccessProcess(actor, processId)))
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -618,6 +620,7 @@ export class NotificationDispatchService {
     processId: string,
     notificationId: string,
   ) {
+    this.requireScopeReader();
     const p = parseRequiredUuid(processId, "processId"),
       n = parseRequiredUuid(notificationId, "notificationId");
     const row = await this.notifications.findNotificationById(
@@ -634,10 +637,14 @@ export class NotificationDispatchService {
       );
     return { processId: p, notificationId: n, row };
   }
+  // B-SEG-RECORTE-PATIO F07a — sem leitor não se sabe o alcance do ator: 503 antes de qualquer leitura.
+  private requireScopeReader(): UserAccessScopeReader {
+    if (!this.scopeReader) throw scopeReaderUnavailable();
+    return this.scopeReader;
+  }
   // G1 — recorte de pátio/autoridade do processo com o predicado do dossiê (`canAccessScopedResource`).
   private async canAccessProcess(actor: NotificationActorContext, processId: string): Promise<boolean> {
-    if (!this.scopeReader) return true;
-    const scope = await resolveActorAccessScope(this.scopeReader, { userId: actor.userId, tenantId: actor.tenantId });
+    const scope = await resolveActorAccessScope(this.requireScopeReader(), { userId: actor.userId, tenantId: actor.tenantId });
     if (scope.organizationWide) return true;
     const location = await this.notifications.loadProcessLocation(actor.tenantId, processId);
     return Boolean(location) && canAccessScopedResource(scope, { yardId: location?.yardId, authorityId: location?.authorityId });
@@ -665,6 +672,9 @@ export class NotificationDispatchService {
   ): Promise<string | undefined> {
     return this.recipients.findRoleId(tenantId, processId, partyId, role);
   }
+}
+export function scopeReaderUnavailable(): NotificationError {
+  return new NotificationError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
 }
 function assertPostalAddress(
   channel: NotificationChannel,

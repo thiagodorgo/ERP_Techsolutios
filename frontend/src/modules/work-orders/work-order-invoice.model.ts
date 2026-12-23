@@ -102,6 +102,8 @@ export const INVOICE_UI_REASONS: Readonly<Record<string, InvoiceOutcome>> = Obje
   "403 permission_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 role_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 module_not_enabled": { message: "O Financeiro não está habilitado nesta organização.", reload: false, retry: false, keepOpen: false },
+  "403 area_needs_whole_company": { message: "Esta área é de quem vê a empresa inteira, e nada foi faturado. Fale com o administrador.", reload: false, retry: false, keepOpen: false },
+  "503 access_scope_unavailable": { message: "Não conseguimos conferir o seu acesso agora, e nada foi faturado. Tente de novo em instantes.", reload: false, retry: true, keepOpen: true },
   "401 session_inactive": { message: "Sua sessão terminou, e nada foi faturado. Entre de novo para faturar.", reload: false, retry: false, keepOpen: false },
   "503 session_check_unavailable": { message: "Não deu para faturar agora, e nada foi faturado. Tente de novo.", reload: false, retry: true, keepOpen: true },
   "403 password_change_required": { message: "Troque a sua senha antes de faturar. Nada foi faturado.", reload: false, retry: false, keepOpen: false },
@@ -112,6 +114,7 @@ export const INVOICE_UI_REASONS: Readonly<Record<string, InvoiceOutcome>> = Obje
 // frase genérica, que não afirma nada. Retrato da A0 (sonda da Emenda 1 na `origin/main@24f7e792`): 72 pares, 18 na lista
 // acima e 54 aqui.
 export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Object.freeze({
+  "409 screen_organization_mismatch": "A tela é de outra organização: a recusa vem antes da rota e vale para toda gravação da web, não é regra do faturamento; a tela recomeça na organização nova.",
   // --- lançar, editar e apagar ITEM da OS (as outras ações da aba; não passam pela rota de faturamento)
   "400 invalid_client_action_id": "Id de ação da fila offline, no lançamento de item e na criação de título à mão; o faturamento não lê esse campo.",
   "400 invalid_description": "Descrição de item longa demais, no lançamento e na edição de item.",

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grv-patio-conta-alheia-t13",
+  "reason": "Registra no ratchet T13 as 5 chaves da conferência e do registro da conta do pátio (withAccountCheck em RlsPrismaYardRepository), com o motivo por chave também em NOVAS do guard.",
+  "decisionRef": "B-GRV-PATIO-CONTA-ALHEIA",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx\tRAW-SQL($queryRaw)\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA: trava a conta escolhida (`FOR NO KEY UPDATE`) e lê só a situação dela, para duas pessoas não dividirem a mesma conta sem confirmar. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-03b, T-PC-05)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA: trava a linha da pessoa (`FOR SHARE`) antes de reler as concessões no mesmo `tx` (molde de `charge.process-access.ts`). Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA: lê os pátios que já usam a conta, para decidir se ela serve ao alcance da pessoa e pedir a confirmação. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-01, T-PC-03)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.lockAccountTarget\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA: trava o pátio editado (`FOR NO KEY UPDATE`) e lê a conta atual. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06, T-PC-08)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.recordAccountChange\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-PATIO-CONTA-ALHEIA: grava o registro da troca com o `tenant_id` da operação, junto da gravação do pátio. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-04)."
+    }
+  ]
+}

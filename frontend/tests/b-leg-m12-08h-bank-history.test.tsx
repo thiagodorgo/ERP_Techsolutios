@@ -286,12 +286,13 @@ test("T-25 falha da baixa conserva releitura, não mente sucesso e reenvio conse
 // T-26 / T-27
 // -----------------------------------------------------------------------------------------------------
 
-function avulsoProps(onCreate: (payload: unknown) => Promise<unknown>, onCreated: (entry: unknown) => void) {
+function avulsoProps(onCreate: (payload: unknown) => Promise<unknown>, onCreated: (entry: unknown) => void, onUncertain: () => void = () => undefined) {
   return {
     accounts: ACCOUNTS,
     history: HISTORY,
     onCreate,
     onCreated,
+    onUncertain,
     onClose: () => undefined,
   };
 }
@@ -304,7 +305,7 @@ test("T-26 lançamento avulso valida os campos e envia o corpo correto, repetind
       async (payload) => {
         calls.push(payload);
         if (calls.length === 1) throw new ApiError(422, "x", "FINANCIAL_ENTRY_UNPROCESSABLE", "invalid_account_reference");
-        return ENTRY_FIXTURE.data;
+        return { entry: ENTRY_FIXTURE.data, replayed: false };
       },
       (entry) => { created.push(entry); },
     )),
@@ -351,7 +352,7 @@ test("T-27 sucesso avulso aciona onCreated (gatilho de refresh); falha mantém o
   let fail = true;
   const onCreate = async (payload: unknown) => {
     if (fail) throw new ApiError(500, "x", "INTERNAL", "boom");
-    return { ...ENTRY_FIXTURE.data, id: payload && (payload as { client_action_id: string }).client_action_id };
+    return { entry: { ...ENTRY_FIXTURE.data, id: payload && (payload as { client_action_id: string }).client_action_id }, replayed: false };
   };
   const onCreated = (entry: unknown) => { created.push(entry); };
   const m = await mount(
@@ -374,6 +375,76 @@ test("T-27 sucesso avulso aciona onCreated (gatilho de refresh); falha mantém o
     assert.equal(created.length, 1, "sucesso aciona onCreated/refresh");
     assert.equal(closeCalls, 0, "o componente avulso delega o fechamento ao onCreated");
     assert.equal((created[0] as { financial_category_id: string }).financial_category_id, "cat-historico-1");
+  } finally {
+    await m.unmount();
+  }
+});
+
+// -----------------------------------------------------------------------------------------------------
+// T-11 (B-GRV-AVULSO-REENVIO)
+// -----------------------------------------------------------------------------------------------------
+
+test("T-11 a tela do avulso fecha na repetição, explica o conflito e a falha incerta", async () => {
+  const UNCERTAIN = /Não deu para confirmar se o lançamento foi gravado\. Tente de novo aqui: ele não será gravado duas vezes\./;
+  const CONFLICT = /Este envio já foi registrado com outros dados\. Confira o extrato antes de tentar de novo\./;
+  const REPLAYED = /Este lançamento já estava gravado; nada foi duplicado\./;
+  const answers: Array<() => unknown> = [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => { throw new ApiError(500, "x", "INTERNAL_SERVER_ERROR", "unknown_error"); },
+    () => { throw new ApiError(409, "x", "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict"); },
+    () => { throw new ApiError(422, "x", "FINANCIAL_ENTRY_UNPROCESSABLE", "period_closed"); },
+    () => ({ entry: ENTRY_FIXTURE.data, replayed: true }),
+  ];
+  const keys: string[] = [];
+  const created: unknown[] = [];
+  let rereads = 0;
+  const m = await mount(
+    React.createElement(LancamentoAvulsoForm, avulsoProps(
+      async (payload) => {
+        keys.push((payload as { client_action_id: string }).client_action_id);
+        return answers[keys.length - 1]!();
+      },
+      (entry) => { created.push(entry); },
+      () => { rereads += 1; },
+    )),
+  );
+  try {
+    await change(byName(m.container, "conta"), "acc-1");
+    await change(byInput(m.container, "valor"), "10,00");
+    await change(byName(m.container, "historico"), "cat-historico-1");
+
+    await submit(formOf(m.container));
+    assert.match(text(m.container), UNCERTAIN, "rede: a frase diz que não confirmou");
+    assert.equal(rereads, 1, "rede: a página relê a lista uma vez");
+
+    await submit(formOf(m.container));
+    assert.match(text(m.container), UNCERTAIN, "5xx: mesma frase");
+    assert.equal(rereads, 2);
+
+    await change(byInput(m.container, "valor"), "20,00");
+    await submit(formOf(m.container));
+    assert.match(text(m.container), CONFLICT);
+    assert.doesNotMatch(text(m.container), UNCERTAIN);
+    assert.equal(rereads, 3, "conflito: há um lançamento gravado para conferir");
+
+    await submit(formOf(m.container));
+    assert.equal(rereads, 3, "recusa de negócio não gravou nada: não relê");
+    assert.doesNotMatch(text(m.container), UNCERTAIN);
+
+    await submit(formOf(m.container));
+    assert.match(text(m.container), REPLAYED);
+    assert.equal(rereads, 4, "repetido: a lista passa a mostrar o que já estava gravado");
+    assert.deepEqual(created, [], "repetido não é lançamento novo");
+    assert.deepEqual(
+      elements(formOf(m.container), (el) => el.localName === "button").map((button) => text(button)),
+      ["Fechar"],
+      "um só botão",
+    );
+
+    await submit(formOf(m.container));
+    assert.equal(keys.length, 5, "depois do aviso, Enter não envia de novo");
+    assert.equal(new Set(keys).size, 1, "a mesma chave em todo reenvio");
+    assert.match(keys[0]!, /\S{8,}/);
   } finally {
     await m.unmount();
   }
@@ -455,7 +526,7 @@ test("T-28 aparências A, B e C exibem/escondem Lançamento avulso pelo gate e c
 
 test("T-29 lançamento avulso usa Modal paisagem e grade de 2 colunas", () => {
   const html = renderToStaticMarkup(
-    React.createElement(LancamentoAvulsoForm, avulsoProps(async () => ENTRY_FIXTURE.data, () => undefined)),
+    React.createElement(LancamentoAvulsoForm, avulsoProps(async () => ({ entry: ENTRY_FIXTURE.data, replayed: false }), () => undefined)),
   );
   assert.match(html, /financeiro-entry-popup/);
   assert.match(html, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);

@@ -16,6 +16,7 @@ import type { ReleaseActorContext } from "../src/modules/release/release.types.j
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { DailyCap } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
 // Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
 async function quitFull<A>(
@@ -166,9 +167,10 @@ test("A2: livro vazio com tarifa T -> start lança 3 DAILY e consume bloqueia d�
   const release = createMemoryReleaseService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const dailies = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId })).filter((line) => line.kind === "DAILY");
   assert.equal(dailies.length, 3, "start deve lançar 3 diárias");
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -180,7 +182,7 @@ test("A3: legado congelado e livro vazio com tarifa -> consume bloqueia release_
   const release = createMemoryReleaseService();
   const releaseRepo = getMemoryReleaseRepositoryForTests();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -190,7 +192,8 @@ test("A3: legado congelado e livro vazio com tarifa -> consume bloqueia release_
     occurredAt: frozenAt,
     chargeBasis: { expectedDailyCount: 0, enteredAt: t0, frozenAt },
   });
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -207,7 +210,7 @@ test("A3b: legado congelado sem tarifa -> consume bloqueia release_daily_charges
     cap: "SIX_MONTHS",
     dailyServiceCatalogId: undefined,
   });
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -217,7 +220,8 @@ test("A3b: legado congelado sem tarifa -> consume bloqueia release_daily_charges
     occurredAt: frozenAt,
     chargeBasis: { expectedDailyCount: 0, enteredAt: t0, frozenAt },
   });
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_daily_charges_unpostable");
 });
 
@@ -229,7 +233,8 @@ test("B: controle (REMOVAL não quitada) -> permanece release_debts_unsettled", 
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -243,7 +248,8 @@ test("C: REMOVAL quitada antes do start -> consume bloqueia até quitar diárias
   await addRemoval(tenantId, ctx.processId, "150.00");
   await quitFull(charge, tenantId, ctx.processId, actor(tenantId));
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_debts_unsettled");
 });
 
@@ -253,7 +259,8 @@ test("D: entrada há 1h e livro vazio -> consume recusa release_no_charges_poste
   const ctx = await makeActiveProcess(tenantId, t0);
   const release = createMemoryReleaseService();
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_no_charges_posted");
 });
 
@@ -264,6 +271,7 @@ test("E: teto de 30 diárias -> start lança exatamente 30", async () => {
   const release = createMemoryReleaseService();
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await release.start(actor(tenantId), ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(actor(tenantId), ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   const dailies = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: ctx.processId })).filter((line) => line.kind === "DAILY");
   assert.equal(dailies.length, 30);
 });
@@ -279,8 +287,9 @@ test("E2: no teto de 30 diárias, consume libera sem shortfall residual", async 
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
-  await release.approve(who, ctx.processId, { authority_reference: "AUT-E2" });
+  await release.approve(who, ctx.processId, { authority_reference: "AUT-E2", ...(await attachReleaseDocument(who, ctx.processId)) });
 
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
@@ -299,7 +308,7 @@ test("G: congelado há 2 dias com livro completo e quitado -> consume libera", a
   await addRemoval(tenantId, ctx.processId, "150.00");
 
   const frozenAt = new Date(Date.now() - (2 * MS_PER_DAY + 30 * 60 * 1000));
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -309,9 +318,10 @@ test("G: congelado há 2 dias com livro completo e quitado -> consume libera", a
     actorId: who.userId,
     occurredAt: frozenAt,
   } as never);
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
   await charge.accrueProcess(tenantId, ctx.processId, new Date(), who.userId);
   await quitFull(charge, tenantId, ctx.processId, who);
-  await release.approve(who, ctx.processId, { authority_reference: "AUT-1" });
+  await release.approve(who, ctx.processId, { authority_reference: "AUT-1", ...(await attachReleaseDocument(who, ctx.processId)) });
 
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
@@ -422,7 +432,7 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     approve: (actor: ReleaseActorContext, processId: string, body: Record<string, unknown>) => Promise<unknown>;
   };
 
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -432,6 +442,7 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     occurredAt: frozenAt,
     chargeBasis: { expectedDailyCount: 3, enteredAt: t0, frozenAt },
   });
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
 
   release.chargeState = async () => ({
     nDueNow: 3,
@@ -447,7 +458,7 @@ test("U-4: consume prioriza release_daily_charges_missing quando shortfall>0 e h
     frozenAt,
   });
 
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_daily_charges_missing");
 });
 
@@ -463,7 +474,7 @@ test("U-5: consume falha com release_gate_unresolved quando chargeState retorna 
     approve: (actor: ReleaseActorContext, processId: string, body: Record<string, unknown>) => Promise<unknown>;
   };
 
-  await releaseRepo.startReleaseAtomic({
+  const montada = await releaseRepo.startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -473,11 +484,12 @@ test("U-5: consume falha com release_gate_unresolved quando chargeState retorna 
     occurredAt: new Date(),
     chargeBasis: { expectedDailyCount: 0, enteredAt: t0, frozenAt: null },
   });
+  await releaseRepo.setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
 
   release.closeDailies = async () => ({ examined: true, accrued: 0, errors: 0 });
   release.chargeState = async () => undefined;
 
-  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT" });
+  await release.approve(actor(tenantId), ctx.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(actor(tenantId), ctx.processId)) });
   await expectReason(release.consume(actor(tenantId), ctx.processId), "release_gate_unresolved");
 });
 
@@ -535,7 +547,7 @@ test("U-7: consume em estado sem aresta habilitada recusa pela legalidade antes 
   const tenantId = await reset();
   const t0 = new Date(Date.now() - (3 * MS_PER_DAY + 2 * 3_600_000));
   const ctx = await makeActiveProcess(tenantId, t0);
-  await getMemoryReleaseRepositoryForTests().startReleaseAtomic({
+  const montada = await getMemoryReleaseRepositoryForTests().startReleaseAtomic({
     tenantId,
     processId: ctx.processId,
     expectedFrom: "ACTIVE_CUSTODY",
@@ -545,6 +557,7 @@ test("U-7: consume em estado sem aresta habilitada recusa pela legalidade antes 
     occurredAt: new Date(),
     chargeBasis: { expectedDailyCount: 0, enteredAt: t0, frozenAt: null },
   });
+  await getMemoryReleaseRepositoryForTests().setRecipient({ tenantId, releaseId: montada.release.id, recipientPhone: "11987654321", recipientStreet: "Rua Um" });
   await getMemoryImpoundRepositoryForTests().applyTransition({
     tenantId,
     processId: ctx.processId,

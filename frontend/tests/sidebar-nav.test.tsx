@@ -469,6 +469,7 @@ test("[06a·C2] nenhum RoleKind, a allowlist MVP nem o registro tenantNavigation
 
 const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: string }[] = [
   { file: "src/modules/process-reports/process-reports.service.ts", line: 'export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;' },
+  { file: "src/modules/stock-custody/stock-custody.service.ts", line: 'export const STOCK_API_PATH = "/reports/stock";' },
 ];
 
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {
@@ -486,7 +487,12 @@ test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", (
           allowedHits.set(key, (allowedHits.get(key) ?? 0) + 1);
           return;
         }
-        if (literal.test(line)) hits.push(`${relative}:${index + 1}`);
+        // B-FROTA-COMPRAS c1 reintroduz o recurso somente como endpoint do servidor. A tela nova
+        // responde em /fleet/purchase-orders; chamadas apiRequest não ressuscitam o deep-link aposentado.
+        const approvedApiCall = file.endsWith("purchase-orders.service.ts") && line.includes("apiRequest");
+        if (!approvedApiCall && literal.test(line)) {
+          hits.push(`${relative}:${index + 1}`);
+        }
       });
   }
   assert.deepEqual(hits, []);

@@ -8,7 +8,8 @@ import type { UnrecoverableInput } from "../auction.types";
 // ACTIVE_CUSTODY — entrada do rito de leilão: (1) "Marcar elegível a leilão" (o backend resolve as 6 pré-condições
 // REAIS: convênio público, prazo >= 60d, trilha de notificações, notificação inicial ao proprietário, cadeia I2,
 // sem liberação em curso — a UI NÃO as deriva, só as lista como "verificado no servidor"); (2) "Reciclar por
-// inservibilidade" (§§16-18: sucata/inservível + fundamento) — IRREVERSÍVEL → CONFIRMAÇÃO explícita.
+// inservibilidade" (§§16-18: sucata/inservível + fundamento) — IRREVERSÍVEL → CONFIRMAÇÃO explícita. A (2) só existe
+// com `canRecycle`: a reciclagem direta nasce desativada no servidor.
 const hintRow: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "#64748B", padding: "4px 0" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
@@ -23,12 +24,14 @@ const SERVER_PRECONDITIONS = [
 
 export function EligibilityPanel({
   canTransition,
+  canRecycle,
   busy,
   error,
   onMarkEligible,
   onRecycleUnrecoverable,
 }: {
   readonly canTransition: boolean;
+  readonly canRecycle: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onMarkEligible: () => void;
@@ -60,8 +63,8 @@ export function EligibilityPanel({
       ) : null}
 
       <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px" }}>
-        Torne o processo elegível a leilão quando o rito administrativo estiver cumprido, ou recicle diretamente um bem
-        inservível (§§16-18).
+        Torne o processo elegível a leilão quando o rito administrativo estiver cumprido
+        {canRecycle ? ", ou recicle diretamente um bem inservível (§§16-18)." : "."}
       </p>
 
       <div style={{ marginBottom: 12 }}>
@@ -78,15 +81,17 @@ export function EligibilityPanel({
           <Button type="button" onClick={onMarkEligible} disabled={busy} aria-label="Marcar elegível a leilão">
             <Gavel size={15} aria-hidden /> {busy ? "Processando…" : "Marcar elegível a leilão"}
           </Button>
-          <Button type="button" variant="danger" onClick={() => setRecycleOpen(true)} disabled={busy} aria-label="Reciclar por inservibilidade">
-            <Recycle size={15} aria-hidden /> Reciclar por inservibilidade
-          </Button>
+          {canRecycle ? ( // RECYCLE_BUTTON_ONLY_WHEN_ON
+            <Button type="button" variant="danger" onClick={() => setRecycleOpen(true)} disabled={busy} aria-label="Reciclar por inservibilidade">
+              <Recycle size={15} aria-hidden /> Reciclar por inservibilidade
+            </Button>
+          ) : null}
         </div>
       ) : (
         <EmptyState title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
       )}
 
-      <Modal title="Reciclar por inservibilidade" open={recycleOpen} onClose={() => setRecycleOpen(false)}>
+      <Modal title="Reciclar por inservibilidade" open={canRecycle && recycleOpen} onClose={() => setRecycleOpen(false)}>
         <form onSubmit={handleRecycle} noValidate>
           {localError ? (
             <Alert title="Não foi possível reciclar" tone="danger">

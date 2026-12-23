@@ -39,6 +39,9 @@ export type AccrualParams = {
   readonly dateRules?: DailyDateRules; // regras de meia-noite/pernoite (só DATE_BASED)
   readonly dailyFreeAllowance?: number | null; // F — franquia da diária (parte inteira); null/0 = sem
   readonly dailyItemCap?: number | null; // C — teto do item diária (parte inteira); null/0 = sem
+  // B-LEG-M03-CONFERENCIA-PERIODO — último dia ("AAAA-MM-DD", inclusive) já cobrado E recebido pelo sistema antigo.
+  // undefined = o processo não veio do antigo; null = o antigo não cobrou nada. Comparado como TEXTO, nunca por fuso.
+  readonly legacyBilledThrough?: string | null;
 };
 
 // As duas regras de data da R-6 (mutuamente exclusivas — a combinação é recusada no validador do perfil).
@@ -66,7 +69,8 @@ export type AccrualSummary = {
   readonly capCount: number | null; // teto em diárias (null = ilimitado)
   readonly nCharged: number; // max(0, nDue − F) — depois da franquia da diária (R-6)
   readonly freeAllowanceCount: number; // períodos consumidos pela franquia (nDue − nCharged)
-  readonly nAccrue: number; // min(nCharged, C, cap do motor) — o que efetivamente acumula
+  readonly nAccrue: number; // min(nCharged, C, cap do motor) − legacyCoveredCount — o que o ERP efetivamente acumula
+  readonly legacyCoveredCount: number; // diárias devidas que o sistema antigo já cobrou (contam no teto, não no ERP)
   readonly capReached: boolean;
 };
 
@@ -278,24 +282,45 @@ export function summarizeAccrual(params: AccrualParams): AccrualSummary {
   const nCharged = Math.max(0, nDue - integerTerm(params.dailyFreeAllowance));
   const itemCap = integerTerm(params.dailyItemCap);
   const afterItemCap = itemCap > 0 ? Math.min(nCharged, itemCap) : nCharged;
-  const nAccrue = capCount === null ? afterItemCap : Math.min(afterItemCap, capCount);
+  const grossAccrue = capCount === null ? afterItemCap : Math.min(afterItemCap, capCount);
+  // O teto e a franquia contam da entrada original; os dias que o antigo já cobrou saem DEPOIS deles.
+  const legacyCoveredCount = countLegacyCovered(params, grossAccrue);
+  const nAccrue = grossAccrue - legacyCoveredCount;
   return {
     nDue,
     capCount,
     nCharged,
     freeAllowanceCount: nDue - nCharged,
     nAccrue,
+    legacyCoveredCount,
     capReached: capCount !== null && nCharged >= capCount,
   };
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — quantas das diárias devidas (do primeiro período em diante) o sistema antigo já
+// cobrou: as que têm data até o último dia informado. Nos modelos de 24 horas e de calendário a etiqueta da diária não
+// pula os dias grátis, então a franquia desloca a busca; no modelo por data o periodFor já desloca.
+export function countLegacyCovered(params: AccrualParams, grossAccrue: number): number {
+  const through = params.legacyBilledThrough;
+  if (!through) return 0;
+  const shift = params.model === "DATE_BASED" ? 0 : integerTerm(params.dailyFreeAllowance);
+  let covered = 0;
+  while (covered < grossAccrue && periodFor(covered + 1 + shift, params).refDate <= through) covered += 1;
+  return covered;
 }
 
 // Lista ORDENADA dos períodos devidos [1..nAccrue] com legenda de data + instante de resolução de tarifa.
 // PURA e determinística: re-run com o mesmo asOf devolve o mesmo conjunto (idempotência à montante do repo).
 export function computeDuePeriods(params: AccrualParams): readonly DuePeriod[] {
-  const { nAccrue } = summarizeAccrual(params);
+  const { nAccrue, legacyCoveredCount } = summarizeAccrual(params);
+  // Com dias já cobrados no antigo, a etiqueta pula também os dias grátis (a MESMA busca de countLegacyCovered): sem
+  // isso uma diária do ERP sairia com a data de um dia que o recibo antigo já traz. Sem data do antigo, nada muda.
+  const labelShift = params.legacyBilledThrough && params.model !== "DATE_BASED" ? integerTerm(params.dailyFreeAllowance) : 0;
+  const skipped = legacyCoveredCount + labelShift;
   const periods: DuePeriod[] = [];
   for (let n = 1; n <= nAccrue; n += 1) {
-    periods.push(periodFor(n, params));
+    const period = periodFor(n + skipped, params);
+    periods.push(skipped === 0 ? period : { ...period, periodSeq: n });
   }
   return periods;
 }
@@ -319,6 +344,7 @@ export type AccrualParamsSource = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: number | null;
   readonly dailyItemCap?: number | null;
+  readonly legacyBilledThrough?: string | null;
 };
 
 // B-LEG-M03-03a (R-6/A-06) — CONSTRUTOR ÚNICO dos parâmetros do motor: todo ponto que chama o motor monta
@@ -337,6 +363,7 @@ export function buildAccrualParams(ctx: AccrualParamsSource, asOf: Date): Accrua
     dateRules: { midnight: ctx.dailyDateMidnightRule === true, overnight: ctx.dailyDateOvernightRule === true },
     dailyFreeAllowance: integerTerm(ctx.dailyFreeAllowance),
     dailyItemCap: integerTerm(ctx.dailyItemCap),
+    ...(ctx.legacyBilledThrough === undefined ? {} : { legacyBilledThrough: ctx.legacyBilledThrough }),
   };
 }
 

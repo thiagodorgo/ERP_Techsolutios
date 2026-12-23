@@ -222,10 +222,14 @@ export type AuctionView = {
   readonly maxAttempts: number;
   readonly status: ImpoundStatus;
   readonly resalePending: boolean;
+  // B-GRV-LEILAO-SEGREGACAO — por que QUEM ESTÁ LENDO não pode confirmar o pagamento (só o GET calcula). Não diz quem registrou.
+  readonly closeBlockedReason?: "self_confirmation_forbidden" | null;
   readonly custodySeq?: number;
   // B-LEG-M12-07 — financeira do veículo financiado (enriquecida no GET; as mutações devolvem id/name null).
   readonly financialInstitutionId?: string;
   readonly financialInstitutionName?: string;
+  // B-LEG-M06-05a — só o GET projeta a retirada (G-01); as demais rotas nunca recebem este campo.
+  readonly pickupState?: AuctionPickupState;
 };
 
 // Estado bruto lido/aplicado pelo repositório (status do processo + tentativas + editais). O serviço deriva o
@@ -375,6 +379,9 @@ export type RecordSaleInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
+  // B-GRV-LEILAO-SEGREGACAO — presente quando o resultado vem do evento: o lote ativo é relido sob a trava. A venda pela
+  // tela do processo não o informa e segue como antes.
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly winnerRef?: string;
   readonly soldAmount?: string; // string Decimal(12,2) canônica; undefined ⇒ trata como abaixo do mínimo
@@ -599,8 +606,105 @@ export class AuctionError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    // Só nomes de campo (nunca o conteúdo): o que mudou num resultado reenviado.
+    readonly changed?: readonly string[],
   ) {
     super(message);
     this.name = "AuctionError";
   }
 }
+
+// ── B-LEG-M06-05a — retirada física pelo arrematante (autorização imutável + ato de saída) ──
+// Versão do termo fotografada nos dois atos. O impresso (F2) lê esta versão; nunca muda depois de gravada.
+export const AUCTION_PICKUP_TERM_TEMPLATE_VERSION = "auction-pickup-v1";
+export const AUCTION_PICKUP_TRANSPORT_MODALITIES = ["DRIVEN", "TOWED", "CARRIER"] as const;
+export type AuctionPickupTransportModality = (typeof AUCTION_PICKUP_TRANSPORT_MODALITIES)[number];
+// Transporte allowlisted (§3.1): modalidade, placa e nome do transportador. Nada de arquivo, base64 ou caminho.
+export type AuctionPickupTransport = {
+  readonly modality: AuctionPickupTransportModality | null;
+  readonly plate: string | null;
+  readonly carrierName: string | null;
+};
+// Corpo normalizado da autorização (e da correção). Hora, autor e organização vêm do servidor/sessão.
+export type AuctionPickupAuthorizationFields = {
+  readonly winnerPartyId: string;
+  readonly collectorPartyId: string;
+  readonly collectorRelationship: string | null;
+  readonly authorizationDocumentReference: string | null;
+  readonly transport: AuctionPickupTransport;
+  readonly observation: string | null;
+};
+export type AuctionPickupRestrictionAlert = { readonly type: string; readonly label: string; readonly ref: string };
+export type AuctionPickupAuthorizationRecord = AuctionPickupAuthorizationFields & {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly soldRound: number;
+  readonly winnerRoleId: string;
+  readonly collectorRoleId: string;
+  readonly partySnapshot: unknown;
+  readonly restrictionAlerts: readonly AuctionPickupRestrictionAlert[];
+  readonly supersedesId: string | null;
+  readonly authorizedAt: Date;
+  readonly authorizedBy: string;
+  readonly termTemplateVersion: string;
+};
+export type AuctionPickupRevocationRecord = {
+  readonly id: string;
+  readonly revokedAuthorizationId: string;
+  readonly replacementAuthorizationId: string;
+  readonly reason: string;
+  readonly revokedBy: string;
+  readonly revokedAt: Date;
+};
+export type AuctionPickupRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly authorizationId: string;
+  readonly processExitId: string;
+  readonly pickedUpByPartyId: string;
+  readonly pickedUpAt: Date;
+  readonly recordedBy: string;
+  readonly termTemplateVersion: string;
+};
+// Escopo efetivo do ator já resolvido pelo serviço (memória) ou pelo leitor transacional (Prisma).
+export type AuctionPickupActorScope = import("../core-saas/access-scope/user-access-scope.js").EffectiveUserAccessScope;
+export type AuthorizeAuctionPickupInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly fields: AuctionPickupAuthorizationFields;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type AuthorizeAuctionPickupResult = { readonly authorization: AuctionPickupAuthorizationRecord; readonly created: boolean };
+export type RecordAuctionPickupInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type RecordAuctionPickupResult = { readonly pickup: AuctionPickupRecord; readonly created: boolean };
+export type ReplacePickupAuthorizationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly authorizationId: string;
+  readonly actorId: string;
+  readonly reason: string;
+  readonly fields: AuctionPickupAuthorizationFields;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type PickupReplacementResult = {
+  readonly authorization: AuctionPickupAuthorizationRecord;
+  readonly revocation: AuctionPickupRevocationRecord;
+  readonly created: boolean;
+};
+// Projeção só do GET (G-01): a versão vigente e a saída, nunca o histórico inteiro nem a PII integral.
+export type AuctionPickupState = {
+  readonly authorization?: AuctionPickupAuthorizationRecord;
+  readonly versionCount: number;
+  readonly pickup?: AuctionPickupRecord;
+};

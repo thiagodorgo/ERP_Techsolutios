@@ -1,13 +1,15 @@
 import { RefreshCw, Unlock } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
 import { DenseListPagination, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Checkbox, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Checkbox, EmptyState, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import type { ProcessesFilters, ProcessListItem } from "../../processes/processes.types";
 import { useProcesses } from "../../processes/useProcesses";
 import { listYardsFromApi } from "../../yards/yards.service";
@@ -40,6 +42,10 @@ export function filterReleaseQueueRows(rows: readonly ProcessListItem[], rawSear
 export function LiberacoesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  // B-LEG-M03-CONFERENCIA-PERIODO (F3) — `?aba=conferencia`; sem as duas chaves, a página segue só com as liberações.
+  const canCheckLegacy = useCanCheckLegacyBilling();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showLegacy = canCheckLegacy && searchParams.get("aba") === "conferencia";
   const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -90,10 +96,30 @@ export function LiberacoesPage() {
           <p>Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante).</p>
         </div>
         <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />
+          {showLegacy ? null : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
         </div>
       </header>
 
+      {canCheckLegacy ? (
+        <Tabs
+          tabs={[
+            { id: "liberacoes", label: "Liberações em andamento" },
+            { id: "conferencia", label: "Conferência do sistema antigo" },
+          ]}
+          active={showLegacy ? "conferencia" : "liberacoes"}
+          onChange={(id) =>
+            setSearchParams((current) => {
+              const params = new URLSearchParams(current);
+              if (id === "conferencia") params.set("aba", id);
+              else params.delete("aba");
+              return params;
+            })
+          }
+        />
+      ) : null}
+
+      {showLegacy ? <ConferenciaPeriodoAba /> : (
+        <>
       {error ? (
         <Alert title="Não foi possível carregar as liberações" tone="warning">
           {error}{" "}
@@ -146,6 +172,8 @@ export function LiberacoesPage() {
           </>
         ) : null}
       </Card>
+        </>
+      )}
     </section>
   );
 }

@@ -97,6 +97,10 @@ export type CreateFinancialEntryInput = {
   readonly clientActionId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  readonly reserveAccount?: boolean;
+  // B-GRV-FIN-DEADLOCK F2 — a porta DESFAZ um lançamento (estorno, devolução de cheque): a conta desativada é aceita só
+  // com o motivo escrito. Ausente = dinheiro novo, e a conta desativada segue recusada. Nunca vai para a linha gravada.
+  readonly undo?: { readonly reason: string | undefined };
 };
 
 // PATCH — editáveis: category/description. IMUTÁVEIS pós-create: amount/direction/account/occurred_at/

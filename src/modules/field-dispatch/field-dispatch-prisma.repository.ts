@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
 import { isWorkOrderUuid } from "../work-orders/work-order.validators.js";
+import { workOrderYardReadWhere } from "../work-orders/work-order-yard-scope.js";
 import type {
   ChangeFieldDispatchStatusInput,
   CreateFieldDispatchInput,
@@ -431,6 +432,7 @@ function buildWhere(input: ListFieldDispatchesInput): Prisma.FieldDispatchWhereI
     ...(input.workOrderAssignedOperatorIn
       ? { work_order: { assigned_operator_id: { in: input.workOrderAssignedOperatorIn.filter(isWorkOrderUuid) } } }
       : {}),
+    ...(input.workOrderYardRead ? { AND: [{ work_order: workOrderYardReadWhere(input.workOrderYardRead) }] } : {}), // OS-PATIO:despacho-lista
     ...(input.search
       ? {
           OR: [

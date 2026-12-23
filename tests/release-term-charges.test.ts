@@ -1,6 +1,9 @@
 // B-LEG-IMPRESSOS-F2c-srv — os itens cobrados no termo de liberação, pela rota da F2a (plano F2, Emenda 3, E3.6;
 // E4.2; E5.1). P-F2c-2 = A (D-DONO-0612-RESPOSTAS-TARDE): todo papel que lê o termo recebe os itens, inclusive o
 // operador de pátio, e as rotas de cobrança seguem fechadas para ele. Só dado fictício.
+// B-GRV-VALOR-SEM-PERMISSAO (decisão do dono, decisoes-dono.md:663): o operador de pátio (único leitor do termo
+// sem charging:read) recebe os ITENS sem os campos de VALOR — o T-F2c-09 confere a forma redigida exata para ele
+// e mantém a referência cheia, inalterada, para os 8 papéis com charging:read.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -211,11 +214,23 @@ test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o 
   assert.equal(ROLE_PERMISSIONS.legacy_yard_operator.includes("charging:read"), false);
   const reference = (await getTerm(x1.processId)).body.data.charges;
   assert.ok(reference.items.length > 0);
+  // B-GRV-VALOR-SEM-PERMISSAO — referência redigida: mesma forma do termo, campos de VALOR em null. É o que
+  // deve ver quem lê o termo SEM charging:read (o operador de pátio). Decisão do dono: o operador de pátio vê o
+  // termo, sem recibos e sem valores (itens preservados: nome, quantidade, período, observação).
+  const redactedReference = {
+    ...reference,
+    items: reference.items.map((item: Record<string, unknown>) => ({ ...item, unitAmount: null, total: null })),
+    total: null,
+    currency: null,
+  };
   for (const role of roles) {
     const got = await getTerm(x1.processId, ORG_A, role);
     if (readers.includes(role)) {
       assert.equal(got.status, 200, role);
-      assert.deepEqual(got.body.data.charges, reference, role);
+      // NÃO é asserção mais fraca: quem tem charging:read confere a referência cheia; quem não tem confere a
+      // forma redigida EXATA. Os 8 papéis com charging:read mantêm deepEqual contra `reference` (inalterados).
+      const expected = ROLE_PERMISSIONS[role].includes("charging:read") ? reference : redactedReference;
+      assert.deepEqual(got.body.data.charges, expected, role);
     } else {
       for (const sentinel of ["Remoção leve A", "Desconto combinado", "150.00"]) assert.equal(got.text.includes(sentinel), false, `${role}: ${sentinel}`);
       assert.equal(got.status, 403, role);
@@ -226,6 +241,12 @@ test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o 
   assert.equal(yardOperator.status, 200);
   assert.equal(yardOperator.body.data.charges.observation, "Remoção com guincho leve / Desconto combinado");
   assert.equal(yardOperator.body.data.charges.items[0].name, "Remoção leve A");
+  // B-GRV-VALOR-SEM-PERMISSAO — o termo continua saindo para o operador de pátio, SEM campos de valor.
+  assert.equal(yardOperator.body.data.charges.items[0].unitAmount, null);
+  assert.equal(yardOperator.body.data.charges.items[0].total, null);
+  assert.equal(yardOperator.body.data.charges.total, null);
+  assert.equal(yardOperator.body.data.charges.currency, null);
+  assert.equal(yardOperator.body.data.amount.receivedTotal, null);
 });
 
 test("T-F2c-11: outra organização e outro pátio dão 404 sem dado e sem chamar o leitor", async () => {

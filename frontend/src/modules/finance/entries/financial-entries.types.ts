@@ -49,6 +49,12 @@ export type CreateFinancialEntryPayload = {
   readonly client_action_id?: string;
 };
 
+/** B-GRV-AVULSO-REENVIO — resposta do POST /financial-entries: `replayed: true` quando a chave de envio já existia (200); nada foi gravado duas vezes. */
+export type CreateFinancialEntryResult = {
+  readonly entry: FinancialEntry;
+  readonly replayed: boolean;
+};
+
 export type FinancialEntriesData = {
   readonly items: readonly FinancialEntry[];
   readonly pagination: { readonly limit: number; readonly offset: number; readonly total: number };

@@ -3,7 +3,7 @@
 // ou NA (PLATAFORMA, PUBLICA ou SESSAO_PROPRIA com motivo) em tests/fixtures/seg-rotas-escopo.json.
 //
 //   T-C01 · toda rota montada tem declaração, e toda declaração é de rota viva;
-//   T-C02 · as 15 candidatas têm a classe fixada (7 PATIO, 4 ORGANIZACAO REVISADO, 4 LEGADO na base);
+//   T-C02 · as 15 candidatas têm a classe fixada (11 PATIO, 4 ORGANIZACAO REVISADO);
 //   T-C03 · forma por classe, prova PATIO no código, NA PLATAFORMA só em caminho de plataforma, 401/403 sem ator;
 //   T-C04 · catraca: LEGADO só na base congelada, e a base com TETO_LEGADO entradas (só desce);
 //   T-C05 · mutação: rota injetada zz-seg-sem-escopo sem declaração acende o censo;
@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 631;
+const TETO_LEGADO = 627;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -28,6 +28,7 @@ const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = 
 
 const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
 const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
+const PATIO_FILIAL = "src/modules/branches/branch.service.ts#canAccessScopedResource";
 const CANDIDATAS_PATIO: Record<string, string> = {
   "GET /api/v1/price-tables/yard-sheets": PATIO_PLANILHA,
   "GET /api/v1/price-tables/yard-sheets/:sheetId": PATIO_PLANILHA,
@@ -80,7 +81,7 @@ test("SEG-ROTAS C01 · toda rota montada tem declaração de escopo, e toda decl
   );
 });
 
-test("SEG-ROTAS C02 · as 15 candidatas têm a classe fixada (7 PATIO, 4 ORGANIZACAO REVISADO, 4 LEGADO na base)", () => {
+test("SEG-ROTAS C02 · as 15 candidatas têm a classe fixada (11 PATIO, 4 ORGANIZACAO REVISADO)", () => {
   for (const [rota, prova] of Object.entries(CANDIDATAS_PATIO)) {
     assert.deepEqual(instantaneo[rota], { escopo: "PATIO", prova }, `${rota} é PATIO`);
   }
@@ -89,8 +90,8 @@ test("SEG-ROTAS C02 · as 15 candidatas têm a classe fixada (7 PATIO, 4 ORGANIZ
     assert.equal(instantaneo[rota]?.motivo, MOTIVO_FILIAL, `${rota}: motivo da decisão do dono`);
   }
   for (const rota of ESCRITAS_FILIAL) {
-    assert.deepEqual(instantaneo[rota], { escopo: "ORGANIZACAO", motivo: "LEGADO" }, `${rota}: LEGADO (B-SEG-FILIAL-ESCRITA)`);
-    assert.ok(base.includes(rota), `${rota} na base congelada`);
+    assert.deepEqual(instantaneo[rota], { escopo: "PATIO", prova: PATIO_FILIAL }, `${rota}: exige a filial ou a empresa inteira (B-SEG-FILIAL-ESCRITA)`);
+    assert.equal(base.includes(rota), false, `${rota} fora da base congelada`);
   }
 });
 
@@ -100,7 +101,10 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
-  assert.equal(patio.length, 16, "16 rotas PATIO"); // 12 + 4 do B-J4 (lote e caixa)
+  // + 2 da abertura do processo (B-FECHA-RECEPCAO-TELA F0): GET /impound-processes/entry-options e GET
+  // /impound-processes/entry-charge-suggestion. O recorte é provado em tests/b-fecha-recepcao-acesso-db.test.ts (T-REC-11b e 11c).
+  // + 2 das fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1), provadas em tests/leg-fotos-antigo-processo-db.test.ts.
+  assert.equal(patio.length, 37, "37 rotas PATIO (12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4)");
   for (const valor of patio) assert.ok(censo.provaConfere(valor.prova), `prova ${valor.prova} existe no código`);
 });
 

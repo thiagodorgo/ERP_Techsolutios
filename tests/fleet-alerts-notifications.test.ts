@@ -5,7 +5,12 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import type { NotificationRecipientCandidate } from "../src/modules/notifications/notification.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+// Os alertas da Frota só chegam a quem tem a tela liberada: aqui, todo ator e todo destinatário já a têm.
+grantFleetScreensForRouteTests();
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const addDays = (base: Date, days: number): Date => new Date(base.getTime() + days * MS_PER_DAY);
@@ -306,7 +311,7 @@ test("[F10] runFleetAlerts is idempotent with an injected now (2× = same counts
 
     await seedAllDomains(ctx, tenantA, now);
 
-    const context = { tenantId: tenantA, recipientUserIds: [r1, r2], now };
+    const context = { tenantId: tenantA, recipients: [candidate(r1, ["manager"]), candidate(r2, ["manager"])], now };
     const first = await ctx.runFleetAlerts(context);
     const second = await ctx.runFleetAlerts(context);
 
@@ -354,7 +359,7 @@ type MemoryRepos = {
 
 type FleetAlertsApiContext = MemoryRepos & {
   readonly baseUrl: string;
-  readonly runFleetAlerts: (context: { tenantId: string; recipientUserIds: readonly string[]; now?: Date }) => Promise<{
+  readonly runFleetAlerts: (context: { tenantId: string; recipients: readonly NotificationRecipientCandidate[]; now?: Date }) => Promise<{
     maintenance: number;
     fines: number;
     insurance: number;
@@ -486,7 +491,7 @@ function summaryOf(data: { maintenance: number; fines: number; insurance: number
 }
 
 function candidate(userId: string, roles: readonly Role[], status = "active"): NotificationRecipientCandidate {
-  return { userId, status, roles, permissions: [] };
+  return { userId, status, roles, permissions: [...FLEET_SCREEN_PERMISSION_KEYS] };
 }
 
 function authHeaders(

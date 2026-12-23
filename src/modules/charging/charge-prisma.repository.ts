@@ -1,8 +1,10 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -18,18 +20,27 @@ import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { readLegacyChargeBasisTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
+  assertSystemDailyReversalText,
   buildChargeEventPayload,
   buildSettlementEventPayload,
+  buildSettlementReversalEventPayload,
+  settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
+  SETTLEMENT_DAILY_REVERSAL_TEXT,
+  legacyHoldUnderLockError,
+  removalAlreadyChargedError,
+  withReceiptEntryNotice,
   type ChargeRepository,
-  type FinishRunInput,
+  type CheckpointRunInput,
+  type ClaimRunInput,
+  type ClaimRunResult,
   type ReconcileRemovalExitInput,
   type ReconcileRemovalExitResult,
   type RemovalExitTargetResolver,
-  type StartRunInput,
 } from "./charge.repository.js";
 import {
   ChargeError,
@@ -44,12 +55,16 @@ import {
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type CreateRemovalChargeInput,
-  type DailyAccrualRun,
   type EntryCompositionReceipt,
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementReceipt,
   type ManualSettlementStore,
+  type PeekedManualSettlement,
+  type ReopenSettledChargesInput,
+  type SettlementReversalStore,
+  type StoredSettlementReversal,
+  SettlementReversalDuplicateError,
   type ProcessCharge,
   type RegisterEntryCompositionInput,
   type RegisterEntryCompositionResult,
@@ -58,16 +73,43 @@ import {
   type ReverseDailyChargesInput,
   type ChargeLockedYardScope,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type SettlementUnitContext,
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
   type StoredManualSettlement,
   type StoredManualSettlementLine,
 } from "./charge.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+type TakenRunRow = {
+  readonly id: string;
+  readonly cursor_process_id: string | null;
+  readonly processed_count: number;
+  readonly accrued_count: number;
+  readonly error_count: number;
+};
+
+// B-GRV-VARREDURA-DIARIA-500 — quem a volta de diárias visita. ÚNICO lugar do filtro: a página e a contagem do que falta
+// usam este mesmo fragmento.
+// Processos com t0 (entered_at) que ainda podem acumular diária: frozen_at NULL (ativa) OU congelado no ARREMATE
+// (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
+// ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
+// terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
+// B-GRV-ANULADO-GERA-DIARIA — o anulado nunca é candidato, nem o antigo sem `frozen_at`.
+// B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo ainda não conferido também não entra, nem na lista nem na contagem.
+function accrualCandidateWhere(tenantId: string): Prisma.Sql {
+  return Prisma.sql`tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED') AND voided_at IS NULL AND NOT (${legacyHoldPredicate})`; // LEGACY_HOLD_SWEEP
+}
+
+// Só depois do cursor, na ordem do `id`, que nunca muda (a data de entrada pode ser corrigida no meio da volta).
+function afterCursor(afterId: string | undefined): Prisma.Sql {
+  return afterId ? Prisma.sql`AND id > ${afterId}::uuid` : Prisma.empty;
+}
 
 type LockedProcessRow = {
   readonly status: string;
@@ -90,6 +132,23 @@ function toTermNumber(value: unknown): number | null {
   const asNumber = Number(String(value));
   return Number.isFinite(asNumber) ? asNumber : null;
 }
+
+// B-LEG-M03-CONFERENCIA-PERIODO — a MESMA regra de decideLegacyChargeBasis, em SQL, para a varredura: processo mapeado do
+// sistema antigo cujo último registro não é "conferido" COM resposta. Comum e só promovido do arquivo ficam de fora. A
+// varredura lê uma página dos mais antigos; sem isto os parados ocupariam as vagas dela.
+const legacyHoldPredicate = Prisma.sql`
+  EXISTS (
+    SELECT 1 FROM legacy_record_maps lrm
+    WHERE lrm.tenant_id = impound_processes.tenant_id AND lrm.source_system = 'patio_legacy'
+      AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = impound_processes.id
+  )
+  AND NOT COALESCE((
+    SELECT lbc.status = 'confirmed' AND lbc.other_charges IS NOT NULL
+    FROM legacy_billed_period_checks lbc
+    WHERE lbc.tenant_id = impound_processes.tenant_id AND lbc.impound_process_id = impound_processes.id
+    ORDER BY lbc.seq DESC
+    LIMIT 1
+  ), false)`;
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
 // INSERT do encargo + append do CustodyEvent (REPLICA FIEL de insertEventTx reusando só as PURAS computeEventHash/
@@ -227,13 +286,18 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
-      const clash = await this.client.$queryRaw<Array<{ one: number }>>`
-        SELECT 1 AS one FROM process_charges
-        WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = 'REMOVAL'
+      const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`
+        SELECT r.total_amount <> 0 AND r.total_amount + COALESCE((
+          SELECT SUM(a.total_amount) FROM process_charges a
+          WHERE a.tenant_id = r.tenant_id AND a.process_id = r.process_id
+            AND a.kind = 'ADJUSTMENT' AND a.client_action_id IS NULL AND a.adjustment_of_charge_id = r.id
+        ), 0) = 0 AS reversed
+        FROM process_charges r
+        WHERE r.tenant_id = ${input.tenantId}::uuid AND r.process_id = ${input.processId}::uuid AND r.kind = 'REMOVAL'
         LIMIT 1
       `;
       if (clash.length > 0) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+        throw removalAlreadyChargedError(clash[0]?.reversed === true);
       }
     }
     const chargeRow = await this.client.processCharge.create({
@@ -248,6 +312,9 @@ export class PrismaChargeRepository implements ChargeRepository {
         total_amount: input.totalAmount,
         currency: input.currency,
         adjustment_of_charge_id: input.adjustmentOfChargeId ?? null,
+        // B-GRV-COBRANCA-MANUAL-REENVIO: coluna PRÓPRIA; client_action_id em ajuste é a marca do reajuste de saída.
+        manual_action_id: input.manualActionId ?? null, // ajuste e adicional
+        manual_request_hash: input.manualRequestHash ?? null,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -260,6 +327,12 @@ export class PrismaChargeRepository implements ChargeRepository {
       actorId: input.actorId,
     });
     return charge;
+  }
+
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const row = await this.client.processCharge.findFirst({ where: { tenant_id: tenantId, manual_action_id: manualActionId } });
+    if (!row || row.manual_request_hash === null) return undefined;
+    return { charge: mapCharge(row), createdBy: row.created_by ?? undefined, manualRequestHash: row.manual_request_hash };
   }
 
   async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -469,6 +542,8 @@ export class PrismaChargeRepository implements ChargeRepository {
         franchise_applied: terms.franchiseApplied,
         cap_applied: terms.capApplied,
         cap_base_quantity: terms.capBaseQuantity,
+        manual_action_id: input.manualActionId ?? null, // item do catálogo
+        manual_request_hash: input.manualRequestHash ?? null,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -506,12 +581,13 @@ export class PrismaChargeRepository implements ChargeRepository {
       `;
       const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(SETTLEMENT_DAILY_REVERSAL_TEXT);
       const chargeRow = await this.client.processCharge.create({
         data: {
           tenant_id: input.tenantId,
           process_id: input.processId,
           kind: "ADJUSTMENT",
-          description: "Estorno de diária sobre-acumulada (reconciliação de liberação)",
+          description: SETTLEMENT_DAILY_REVERSAL_TEXT,
           quantity: "1.00",
           unit_amount: centsToMoney(Math.abs(residualCents)),
           total_amount: centsToMoney(residualCents),
@@ -562,6 +638,41 @@ export class PrismaChargeRepository implements ChargeRepository {
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
   }
 
+  // B-LEG-M03-08a — reabre as cobranças do ato estornado, sob a trava do processo: UPDATE restrito a settled_*/updated_*
+  // (NUNCA amount), só nos ids do recibo e só com o carimbo DAQUELE ato. Contagem diferente desfaz a unidade inteira.
+  async reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number> {
+    const idsLiteral = `{${input.chargeIds.join(",")}}`;
+    const reopened = await this.client.$queryRaw<Array<{ id: string }>>`
+      UPDATE process_charges
+      SET settled_at = NULL, settlement_note = NULL, updated_by = ${input.actorId}::uuid, updated_at = now()
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND id = ANY(${idsLiteral}::uuid[]) AND settled_at = ${input.settledAt}
+      RETURNING id
+    `;
+    if (reopened.length !== input.chargeIds.length) throw settlementStateChangedError(); // REVERSAL_REOPEN_COUNT
+    const head = await this.lockProcess(input.tenantId, input.processId); // head atual sob o MESMO lock
+    await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
+      type: "SETTLEMENT_REVERSAL",
+      payload: buildSettlementReversalEventPayload(input.settlementId, input.chargeIds),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return reopened.length;
+  }
+
+  // B-LEG-M03-08a — o requisito de quitação da liberação EM ANDAMENTO volta a pendente. A nota e o anexo ficam; a
+  // autorização da autoridade não é tocada.
+  async resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE release_requirement_checks c
+      SET satisfied = false, checked_at = NULL, checked_by = NULL, updated_at = now()
+      FROM impound_releases r
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.process_id = ${processId}::uuid
+        AND r.status IN ('IN_PROGRESS', 'AUTHORIZED')
+        AND c.tenant_id = r.tenant_id AND c.release_id = r.id AND c.code = 'DEBTS_SETTLED'
+    `;
+  }
+
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
   // reusado pela reconciliação da correção da data de entrada. Idempotente por valor sob FOR UPDATE do processo.
   async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
@@ -579,6 +690,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
       if (residualCents !== 0 && reversed === 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_ENTRY_CORRECTION
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(input.description);
       const chargeRow = await this.client.processCharge.create({
         data: {
           tenant_id: input.tenantId,
@@ -607,11 +719,34 @@ export class PrismaChargeRepository implements ChargeRepository {
     return reversed;
   }
 
+  // B-LEG-M03-CONFERENCIA-PERIODO — a liberação exige quitação em TODA linha exigível; a diária que a correção da
+  // conferência zerou não tem o que pagar. Carimba só diária NÃO quitada, com ajuste apontando para ela e líquido zero.
+  async stampReversedDailies(tenantId: string, processId: string, chargeIds: readonly string[], note: string, occurredAt: Date, actorId?: string): Promise<number> {
+    if (chargeIds.length === 0) return 0;
+    const locked = await this.lockProcess(tenantId, processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    return this.client.$executeRaw`
+      UPDATE process_charges d
+      SET settled_at = ${occurredAt}, settlement_note = ${note}, updated_by = ${actorId ?? null}::uuid, updated_at = now()
+      WHERE d.tenant_id = ${tenantId}::uuid AND d.process_id = ${processId}::uuid
+        AND d.id = ANY(${[...chargeIds]}::uuid[]) AND d.kind = 'DAILY' AND d.settled_at IS NULL
+        AND d.total_amount + (
+          SELECT SUM(a.total_amount) FROM process_charges a
+          WHERE a.tenant_id = d.tenant_id AND a.process_id = d.process_id
+            AND a.kind = 'ADJUSTMENT' AND a.client_action_id IS NULL AND a.adjustment_of_charge_id = d.id
+        ) = 0
+    `;
+  }
+
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma; decidido SOB a trava, vale também para a corrida.
+    if (locked.status === "CANCELLED") return { created: false };
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
@@ -656,6 +791,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     `;
     if (existing.length > 0) return undefined;
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
+    if (lockedCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (lockedCtx?.enteredAt) {
       const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
       const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
@@ -680,6 +816,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!lockedCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
+    if (lockedCtx.legacyHold) throw legacyHoldUnderLockError(); // LEGACY_HOLD_LOCK
     const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
     const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
@@ -692,9 +829,11 @@ export class PrismaChargeRepository implements ChargeRepository {
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
+  // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem `frozen_at`, conta como congelado na data da anulação.
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const rows = await this.client.$queryRaw<
       Array<{
+        status: string;
         entered_at: Date | null;
         frozen_at: Date | null;
         timezone: string;
@@ -710,12 +849,12 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_quantity_cap: unknown;
       }>
     >`
-      SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
              ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
-             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap
+             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
@@ -729,9 +868,12 @@ export class PrismaChargeRepository implements ChargeRepository {
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
       ORDER BY started_at ASC
     `;
+    const legacyBasis = await readLegacyChargeBasisTx(this.client as Prisma.TransactionClient, tenantId, processId);
     return {
       tenantId,
       processId,
+      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,
       timezone: row.timezone,
@@ -749,38 +891,113 @@ export class PrismaChargeRepository implements ChargeRepository {
     };
   }
 
-  async listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    // Processos com t0 (entered_at) que ainda podem acumular diária: frozen_at NULL (ativa) OU congelado no ARREMATE
-    // (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
-    // ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
-    // terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
+  async listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM impound_processes
-      WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')
-      ORDER BY entered_at ASC
+      WHERE ${accrualCandidateWhere(tenantId)} ${afterCursor(afterId)}
+      ORDER BY id ASC
       LIMIT ${limit}
     `;
     return rows.map((row) => row.id);
   }
 
-  async startRun(input: StartRunInput): Promise<DailyAccrualRun> {
-    const row = await this.client.dailyAccrualRun.create({
-      data: { tenant_id: input.tenantId, run_date: refDateToDb(input.runDate) as Date, status: "running" },
-    });
-    return mapRun(row);
+  async countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number> {
+    const [row] = await this.client.$queryRaw<Array<{ total: number }>>`
+      SELECT count(*)::int AS total FROM impound_processes
+      WHERE ${accrualCandidateWhere(tenantId)} ${afterCursor(afterId)}
+    `;
+    return row?.total ?? 0;
   }
 
-  async finishRun(input: FinishRunInput): Promise<void> {
-    await this.client.dailyAccrualRun.update({
-      where: { id: input.runId },
-      data: {
-        status: input.status,
-        processed_count: input.processedCount,
-        accrued_count: input.accruedCount,
-        error_count: input.errorCount,
-        finished_at: new Date(),
-      },
-    });
+  // Toma a volta da organização sob trava nominada (só esta transação curta). Prazos no relógio do BANCO:
+  // clock_timestamp(), porque now() é a hora do início da transação e a trava pode ter feito esperar.
+  async claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
+    await acquireNamedLockExclusive(this.client as Prisma.TransactionClient, `daily_accrual_run:${input.tenantId}`);
+    // `running` sem reserva é resto da versão anterior, que não gravava o ponto: fecha e começa outra.
+    await this.client.$executeRaw`
+      UPDATE daily_accrual_runs SET status = 'failed', finished_at = clock_timestamp()
+      WHERE tenant_id = ${input.tenantId}::uuid AND status = 'running' AND lease_token IS NULL
+    `;
+    // Tomada numa sentença só, com a situação e a reserva vencida no filtro: o ponto atrasado de quem estava com a volta
+    // (que não passa pela trava da organização) ou grava antes, e o filtro é reavaliado sobre a linha nova, ou não grava.
+    // A volta nunca recua. O RETURNING devolve o ponto da linha efetivamente tomada.
+    const [taken] = await this.client.$queryRaw<TakenRunRow[]>`
+      UPDATE daily_accrual_runs
+      SET status = 'running', lease_token = ${input.token}::uuid,
+          lease_until = clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision),
+          last_progress_at = clock_timestamp(), remaining_count = NULL, slice_count = slice_count + 1
+      WHERE tenant_id = ${input.tenantId}::uuid
+        AND id = (
+          SELECT id FROM daily_accrual_runs
+          WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+          ORDER BY started_at DESC, id DESC
+          LIMIT 1
+        )
+        AND status IN ('running', 'partial')
+        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+      RETURNING id, cursor_process_id, processed_count, accrued_count, error_count
+    `;
+    if (taken) {
+      return {
+        kind: "claimed",
+        runId: taken.id,
+        cursorProcessId: taken.cursor_process_id ?? undefined,
+        processedCount: taken.processed_count,
+        accruedCount: taken.accrued_count,
+        errorCount: taken.error_count,
+      };
+    }
+    // Zero linha tomada: ou alguém está com a volta aberta, ou não há volta aberta.
+    const [open] = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM daily_accrual_runs
+      WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+      LIMIT 1
+    `;
+    if (open) return { kind: "busy" };
+    const [lastCompleted] = await this.client.$queryRaw<Array<{ too_recent: boolean }>>`
+      SELECT finished_at > clock_timestamp() - make_interval(secs => ${input.minIntervalMs / 1000}::double precision) AS too_recent
+      FROM daily_accrual_runs
+      WHERE tenant_id = ${input.tenantId}::uuid AND status = 'completed' AND finished_at IS NOT NULL
+      ORDER BY finished_at DESC
+      LIMIT 1
+    `;
+    if (lastCompleted?.too_recent) return { kind: "not_due" };
+    const [created] = await this.client.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO daily_accrual_runs (tenant_id, run_date, status, lease_token, lease_until, last_progress_at, slice_count)
+      VALUES (${input.tenantId}::uuid, ${input.runDate}::date, 'running', ${input.token}::uuid,
+              clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision), clock_timestamp(), 1)
+      RETURNING id
+    `;
+    return { kind: "claimed", runId: created.id, processedCount: 0, accruedCount: 0, errorCount: 0 };
+  }
+
+  // O token no filtro é a prova de posse: outra passada tomou a volta ⇒ zero linha ⇒ `false`, sem gravar nada.
+  async checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    const open = input.status === "running";
+    const completed = input.status === "completed";
+    const affected = await this.client.$executeRaw`
+      UPDATE daily_accrual_runs
+      SET status = ${input.status},
+          cursor_process_id = ${input.cursorProcessId ?? null}::uuid,
+          processed_count = ${input.processedCount}::int,
+          accrued_count = ${input.accruedCount}::int,
+          error_count = ${input.errorCount}::int,
+          remaining_count = ${input.remainingCount ?? null}::int,
+          last_progress_at = clock_timestamp(),
+          lease_token = CASE WHEN ${open}::boolean THEN lease_token END,
+          lease_until = CASE WHEN ${open}::boolean
+            THEN clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision) END,
+          finished_at = CASE WHEN ${completed}::boolean THEN clock_timestamp() END
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.runId}::uuid AND lease_token = ${input.token}::uuid
+    `;
+    return affected === 1;
+  }
+
+  async lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    const [row] = await this.client.$queryRaw<Array<{ at: Date | null }>>`
+      SELECT max(last_progress_at) AS at FROM daily_accrual_runs WHERE tenant_id = ${tenantId}::uuid
+    `;
+    return row?.at ?? undefined;
   }
 
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
@@ -939,6 +1156,10 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createManualCharge(input));
   }
 
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).findManualChargeByAction(tenantId, manualActionId));
+  }
+
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaChargeRepository(tx).findRemovalByClientAction(tenantId, clientActionId),
@@ -986,16 +1207,24 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).loadAccrualContext(tenantId, processId));
   }
 
-  listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).listAccrualCandidates(tenantId, limit));
+  listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).listAccrualCandidates(tenantId, limit, afterId));
   }
 
-  startRun(input: StartRunInput): Promise<DailyAccrualRun> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).startRun(input));
+  countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).countAccrualCandidatesAfter(tenantId, afterId));
   }
 
-  finishRun(input: FinishRunInput): Promise<void> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).finishRun(input));
+  claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).claimRun(input));
+  }
+
+  checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).checkpointRun(input));
+  }
+
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).lastAccrualProgressAt(tenantId));
   }
 }
 
@@ -1128,34 +1357,6 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
   };
 }
 
-type RunRecord = {
-  readonly id: string;
-  readonly tenant_id: string;
-  readonly run_date: Date;
-  readonly status: string;
-  readonly processed_count: number;
-  readonly accrued_count: number;
-  readonly error_count: number;
-  readonly started_at: Date;
-  readonly finished_at: Date | null;
-  readonly created_at: Date;
-};
-
-function mapRun(record: RunRecord): DailyAccrualRun {
-  return {
-    id: record.id,
-    tenantId: record.tenant_id,
-    runDate: dbDateToStr(record.run_date),
-    status: record.status as DailyAccrualRun["status"],
-    processedCount: record.processed_count,
-    accruedCount: record.accrued_count,
-    errorCount: record.error_count,
-    startedAt: record.started_at,
-    finishedAt: record.finished_at ?? undefined,
-    createdAt: record.created_at,
-  };
-}
-
 // @db.Date ↔ "YYYY-MM-DD" (armazenado como UTC midnight).
 function refDateToDb(refDate: string | undefined): Date | null {
   return refDate ? new Date(`${refDate}T00:00:00.000Z`) : null;
@@ -1273,6 +1474,85 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     }));
     return mapStoredSettlement(record as unknown as SettlementRecord, lines);
   }
+
+  async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const rows = await this.tx.impoundManualSettlement.findMany({
+      where: { tenant_id: tenantId, process_id: processId }, // SETTLEMENT_LIST_BY_PROCESS
+      orderBy: [{ paid_at: "desc" }, { id: "desc" }],
+      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      paidAt: row.paid_at,
+      amount: row.amount.toFixed(2),
+      currency: (row.receipt_snapshot as unknown as ManualSettlementReceipt).currency,
+      paymentMethod: row.payment_method,
+      reversedAt: row.reversal?.occurred_at ?? null,
+    }));
+  }
+}
+
+/** B-LEG-M03-08a — depósito do estorno ligado à tx corrente. P2002 (recibo ou chave de ação) vira o erro-marcador. */
+export class PrismaSettlementReversalStore implements SettlementReversalStore {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  async insert(record: StoredSettlementReversal): Promise<StoredSettlementReversal> {
+    try {
+      await this.tx.impoundSettlementReversal.create({
+        data: {
+          id: record.id,
+          tenant_id: record.tenantId,
+          process_id: record.processId,
+          settlement_id: record.settlementId,
+          title_id: record.titleId,
+          original_entry_id: record.originalEntryId,
+          counter_entry_id: record.counterEntryId,
+          actor_user_id: record.actorUserId,
+          client_action_id: record.clientActionId,
+          request_fingerprint: record.requestFingerprint,
+          reason: record.reason,
+          reopened_charge_count: record.reopenedChargeCount,
+          occurred_at: record.occurredAt,
+        },
+      });
+      return record;
+    } catch (error) {
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
+        throw new SettlementReversalDuplicateError("impound_settlement_reversals");
+      }
+      throw error;
+    }
+  }
+
+  async findBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
+    const row = await this.tx.impoundSettlementReversal.findFirst({ where: { tenant_id: tenantId, settlement_id: settlementId } });
+    return row ? mapSettlementReversal(row) : undefined;
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined> {
+    const row = await this.tx.impoundSettlementReversal.findFirst({
+      where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
+    });
+    return row ? mapSettlementReversal(row) : undefined;
+  }
+}
+
+function mapSettlementReversal(row: ImpoundSettlementReversal): StoredSettlementReversal {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    processId: row.process_id,
+    settlementId: row.settlement_id,
+    titleId: row.title_id,
+    originalEntryId: row.original_entry_id,
+    counterEntryId: row.counter_entry_id,
+    actorUserId: row.actor_user_id,
+    clientActionId: row.client_action_id,
+    requestFingerprint: row.request_fingerprint,
+    reason: row.reason,
+    reopenedChargeCount: row.reopened_charge_count,
+    occurredAt: row.occurred_at,
+  };
 }
 
 /** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
@@ -1286,26 +1566,52 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
       return work({
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
-        settlements: new PrismaManualSettlementStore(tx),
+        reversals: new PrismaSettlementReversalStore(tx),
+        postDueDailies: async (tenant, processId, now, actorId) => {
+          const { closeDailiesInReleaseTransaction } = await import("./charge.accrual.service.js");
+          return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);
+        },
+        resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
-        loadReceiptSources: (tenant, processId, catalogIds) => loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds),
+        ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), (tenant, processId, catalogIds) =>
+          loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds)),
         retainReceiptLogo: (tenant, attachmentId) =>
           new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
       });
     });
   }
 
-  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId),
-    );
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const stored = await new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId);
+      if (!stored) return undefined;
+      return { ...stored, reversed: (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
+    });
   }
 
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaManualSettlementStore(tx).findById(tenantId, settlementId),
+    );
+  }
+
+  peekReversal(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaSettlementReversalStore(tx).findByAction(tenantId, actorUserId, clientActionId),
+    );
+  }
+
+  findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, settlementId),
+    );
+  }
+
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaManualSettlementStore(tx).listByProcess(tenantId, processId),
     );
   }
 }
@@ -1324,6 +1630,8 @@ export async function loadSettlementReceiptSourcesInTx(
     where: { tenant_id: tenantId, id: processId },
     select: {
       entered_at: true,
+      billing_entry_locked_at: true,
+      billing_entered_at: true,
       origin_authority: true,
       removal_document_number: true,
       vehicle_category: true,
@@ -1357,6 +1665,11 @@ export async function loadSettlementReceiptSourcesInTx(
   return {
     process: {
       enteredAt: process.entered_at,
+      entryNotice: entryCorrectedNotice({
+        enteredAt: process.entered_at ?? undefined,
+        billingEntryLockedAt: process.billing_entry_locked_at ?? undefined,
+        billingEnteredAt: process.billing_entered_at ?? undefined,
+      }),
       originAuthority: process.origin_authority,
       removalDocumentNumber: process.removal_document_number,
       vehicleTypeName: process.vehicle_type?.name ?? null,

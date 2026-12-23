@@ -360,6 +360,16 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-fleet-purchase-orders",
+    label: "Pedidos de compra",
+    path: "/fleet/purchase-orders",
+    scope: "fleet",
+    mode: "operation",
+    requiredPermissions: ["purchase_orders:read"],
+    icon: "ShoppingCart",
+    status: "implemented",
+  },
+  {
     id: "tenant-fleet-fines",
     label: "Multas",
     path: "/fleet/fines",
@@ -411,6 +421,18 @@ export const tenantNavigation: NavigationItem[] = [
     mode: "operation",
     requiredPermissions: ["inventory_items:read"],
     icon: "Package",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). A busca de telas aceita QUALQUER permissão da lista, por isso só a
+    // chave da tela entra: com reports:read aqui, quem não vê valores acharia o item. A rota exige as três.
+    id: "tenant-reports-stock",
+    label: "Estoque em custódia",
+    path: "/relatorios/estoque",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["screen:reports.stock"],
+    icon: "CarFront",
     status: "implemented",
   },
   {

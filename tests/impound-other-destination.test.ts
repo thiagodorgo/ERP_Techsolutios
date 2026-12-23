@@ -201,7 +201,8 @@ test("T-27: saida preserva frozenAt anterior e congela processo ainda aberto", a
   const repo = getMemoryImpoundRepositoryForTests();
   const frozenAt = new Date(Date.now() - 30_000);
   const exitAt = new Date();
-  repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "AUCTION_CLOSED", frozenAt }));
+  // B-LEG-M06-05a (E05): AUCTION_CLOSED só sai pela retirada do arrematante; a preservação do congelamento usa outra origem congelada.
+  repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "DIRECT_RECYCLING", frozenAt }));
 
   const frozenResult = await ctx.service.exitToOtherDestination(
     ctx.actor,

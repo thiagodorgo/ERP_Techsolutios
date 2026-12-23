@@ -219,6 +219,9 @@ async function withSideHarness(work: (h: SideHarness) => Promise<void>): Promise
     }
     await client.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: fullUser.id, role_id: fullRole.id } });
     await client.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: cadastroUser.id, role_id: cadastroRole.id } });
+    // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+    await client.userAccessScope.create({ data: { tenant_id: tenantId, user_id: fullUser.id, scope_type: "ORGANIZATION", created_by: fullUser.id, updated_by: fullUser.id } });
+    await client.userAccessScope.create({ data: { tenant_id: tenantId, user_id: cadastroUser.id, scope_type: "ORGANIZATION", created_by: cadastroUser.id, updated_by: cadastroUser.id } });
 
     const centerId = await withTenantRls(client, tenantId, (tx) =>
       tx.costCenter.create({ data: { tenant_id: tenantId, name: "Oficina" } }),
@@ -344,6 +347,7 @@ async function withSideHarness(work: (h: SideHarness) => Promise<void>): Promise
       await client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from role_permissions where role_id in (select id from roles where tenant_id=$1::uuid)", tenantId);
+      await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id=$1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);

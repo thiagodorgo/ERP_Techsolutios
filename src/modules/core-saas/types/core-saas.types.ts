@@ -84,6 +84,11 @@ export type CreateUserInput = {
   readonly branchIds?: readonly string[];
   readonly status?: UserStatus;
   readonly actorUserId?: string;
+  // B-SEG-ADMIN-ESCOPO — só o console da plataforma preenche (nunca o corpo de uma rota): o administrador criado numa
+  // organização sem nenhum usuário ativo de alcance total nasce com ORGANIZATION. Exige o perfil `tenant_admin`.
+  readonly firstManagerScope?: "organization";
+  // Quem criou pelo console. Não é usuário da organização, por isso não cabe em `actorUserId`: vai só à auditoria.
+  readonly platformActorUserId?: string;
 };
 
 export type GrantUserAccessInput = {
@@ -107,6 +112,14 @@ export type UpdateUserInput = {
   readonly name?: string;
   readonly roles?: readonly string[];
   readonly status?: UserStatus;
+};
+
+// B-USERS-CONCESSAO-PAINEL (§2.3) — conceder (`granted: true`) ou retirar (`false`) SÓ o papel `organization_view`.
+// Nenhum papel, nome ou status vem de fora: o papel é uma constante do servidor e o tenant vem do claim.
+export type SetOrganizationViewInput = {
+  readonly userId: string;
+  readonly tenantId: string;
+  readonly granted: boolean;
 };
 
 export type UserPermissionGrantEffect = "allow" | "deny";

@@ -103,7 +103,8 @@ export function buildRbacContract(baseFile, changesDirectory) {
         permissions.splice(index, 1);
       } else if (operation.kind === "add-role") {
         assertText(role, `${file}: role`);
-        if (!Array.isArray(operation.permissions) || operation.permissions.length === 0) throw new Error(`${file}: permissões ausentes para ${role}`);
+        // Papel sem chave nenhuma só entra declarado (`withoutPermissions: true`): lista vazia por esquecimento segue recusada.
+        if (!Array.isArray(operation.permissions) || (operation.permissions.length === 0) !== (operation.withoutPermissions === true)) throw new Error(`${file}: permissões ausentes para ${role}`);
         if (!['platform', 'tenant'].includes(operation.authority)) throw new Error(`${file}: authority inválida para ${role}`);
         for (const slot of [`default:${operation.after ?? "<inicio>"}`, `${operation.authority}:${operation.authorityAfter ?? "<inicio>"}`]) {
           if (orderSlots.has(slot)) throw new Error(`${file}: conflito de ordem em ${slot}`);

@@ -451,6 +451,68 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
         assert.equal(payload.error?.reason, "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
       }
     }
+
+    // T-08b c1: a porta do pedido usa a chave exata, antes do service/repository.
+    const routeCases = [
+      { role: "finance", method: "PATCH", path: `/api/v1/purchase-orders/${randomUUID()}`, body: { title: "X" }, expected: 403 },
+      { role: "manager", method: "POST", path: `/api/v1/purchase-orders/${randomUUID()}/approve`, body: {}, expected: 403 },
+      { role: "operator", method: "PATCH", path: `/api/v1/purchase-orders/${randomUUID()}`, body: { title: "X" }, expected: 404 },
+      { role: "finance", method: "POST", path: `/api/v1/purchase-orders/${randomUUID()}/approve`, body: {}, expected: 404 },
+    ] as const;
+    // EM-FROTAC-R6: a porta também exige a tela, que só existe por concessão nominal. Os quatro atores a recebem
+    // direto no armazenamento em memória (F2a: a organização não libera a Frota); assim o 403 continua a ser da chave de ação, e o 404 prova que a porta abriu.
+    const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { PersistentAuthorizationService }, { createPurchaseOrderRouter }] = await Promise.all([
+      import("express"),
+      import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("../src/modules/core-saas/services/persistent-authorization.service.js"),
+      import("../src/modules/purchase-orders/purchase-order.routes.js"),
+    ]);
+    const authorization = new PersistentAuthorizationService(
+      { listByUserForTenant: async (userId, tenantId) => core.getUserForTenant(userId, tenantId).roles.map((key) => ({ role: { id: key, key } })) },
+      { listPermissionsByRoleId: async (role) => ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS].map((key) => ({ permission: { key } })) },
+      { findStatusForTenant: async () => ({ status: "active" }) },
+      {
+        listByUserForTenant: async (userId, tenantId) =>
+          core.listUserPermissionGrants(userId, tenantId).map((grant) => ({
+            effect: grant.effect, starts_at: grant.startsAt, expires_at: grant.expiresAt, revoked_at: grant.revokedAt, permission: { key: grant.permission },
+          })),
+      },
+    );
+    const nominalApp = express();
+    nominalApp.use(express.json(), attachAuthenticatedActor());
+    nominalApp.use("/api/v1", createPurchaseOrderRouter({ resolveAuthorization: (input) => authorization.resolveForActor(input) }));
+    const nominalServer = nominalApp.listen(0);
+    try {
+      await new Promise<void>((resolve) => nominalServer.once("listening", resolve));
+      const nominalPort = (nominalServer.address() as { port: number }).port;
+      for (const scenario of routeCases) {
+        const email = `pedido-${randomUUID()}@example.com`;
+        const userId = core.createUser({ tenantId: tenant.id, name: scenario.role, email, roles: [scenario.role as never] }).id;
+        const permission = "screen:fleet.purchase-orders";
+        (core as unknown as { permissionGrants: Map<string, unknown> }).permissionGrants.set(`${tenant.id}:${userId}:${permission}:allow`, {
+          id: randomUUID(),
+          userId,
+          permission,
+          effect: "allow",
+          startsAt: new Date(Date.now() - 60_000),
+          expiresAt: new Date(Date.now() + 86_400_000),
+          revokedAt: null,
+          reason: "liberação nominal da tela",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+        const token = await signAccessToken({ user_id: userId, tenant_id: tenant.id, email, roles: [scenario.role] });
+        const response = await fetch(`http://127.0.0.1:${nominalPort}${scenario.path}`, {
+          method: scenario.method,
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify(scenario.body),
+        });
+        assert.equal(response.status, scenario.expected, `${scenario.role} ${scenario.method} usa a chave exata`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => nominalServer.close(() => resolve()));
+    }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -472,4 +534,51 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
   assert.deepEqual(await ids(["purchase_orders:read"]), [orderApproval.id]);
   await assert.rejects(() => approvals.get(reader([]), orderApproval.id), (e: unknown) => e instanceof ApprovalError && e.statusCode === 404);
   await assert.rejects(() => approvals.get(reader(["purchase_orders:read"]), quoteApproval.id), (e: unknown) => e instanceof ApprovalError && e.statusCode === 404);
+});
+
+// ══ Fatia (c1) — pedido, aprovação e permissões (sem recebimento) ══
+
+test("[CA-04b] pedido cria pendência e só finance ou tenant_admin decide pelas duas portas", async () => {
+  const module = await import("../src/modules/purchase-orders/purchase-order.service.js");
+  resetSupplierRuntimeForTests();
+  resetApprovalRuntimeForTests();
+  getMemoryUserAccessScopeStoreForTests().reset();
+  module.resetPurchaseOrderRuntimeForTests();
+
+  const tenantId = randomUUID();
+  const requester = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["purchase_orders:read", "purchase_orders:create", "purchase_orders:update"] };
+  const finance = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["purchase_orders:read", "purchase_orders:approve", "work_orders:approve"] };
+  for (const actor of [requester, finance]) {
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] } as never);
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, actor.userId, { type: "ORGANIZATION", resourceId: null });
+  }
+  const supplier = await createMemorySupplierService().create(requester as never, { name: "Fornecedor C1" });
+  const orders = module.createMemoryPurchaseOrderService();
+  const created = await orders.create(requester as never, {
+    supplier_id: supplier.id,
+    title: "Peças da revisão",
+    items: [{ description: "Filtro", quantity: "2", unit_value: "19.90" }],
+  });
+  assert.equal(created.status, "draft");
+  assert.equal(created.items[0]?.unit_value, "19.90");
+  const submitted = await orders.update(requester as never, created.id, { status: "submitted" });
+  assert.equal(submitted.status, "submitted");
+  assert.ok(submitted.approval_id);
+  await assert.rejects(() => orders.approve(requester as never, created.id, {}), (error: unknown) => error instanceof ApprovalError && error.reason === "self_decision");
+  const approved = await orders.approve(finance as never, created.id, {});
+  assert.equal(approved.status, "approved");
+  assert.equal((await orders.get(finance as never, created.id)).status, "approved");
+});
+
+test("[CA-08] backend recusa com 403 update e approve sem a chave exata", async () => {
+  const keys = ["purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"] as const;
+  for (const key of keys) assert.ok((PERMISSION_CATALOG as readonly string[]).includes(key), `${key} no catálogo`);
+  assert.ok((ROLE_PERMISSIONS.operator as readonly string[]).includes("purchase_orders:update"));
+  assert.ok((ROLE_PERMISSIONS.manager as readonly string[]).includes("purchase_orders:update"));
+  assert.ok((ROLE_PERMISSIONS.inventory as readonly string[]).includes("purchase_orders:receive"));
+  assert.ok((ROLE_PERMISSIONS.manager as readonly string[]).includes("purchase_orders:receive"));
+  assert.ok((ROLE_PERMISSIONS.finance as readonly string[]).includes("purchase_orders:approve"));
+  assert.ok((ROLE_PERMISSIONS.tenant_admin as readonly string[]).includes("purchase_orders:approve"));
+  assert.equal((ROLE_PERMISSIONS.platform_admin as readonly string[]).includes("purchase_orders:approve"), false);
+  assert.equal((ROLE_PERMISSIONS.super_admin as readonly string[]).includes("purchase_orders:approve"), false);
 });

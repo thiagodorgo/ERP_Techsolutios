@@ -127,16 +127,19 @@ export type SettlementResult = {
   readonly lines: SettlementLine[];
 };
 
-// Corpo do POST /commissions/settlements — a UI só envia os ids selecionados + data/descrição opcionais;
-// o backend é a autoridade (valor travado a calc.amount, tipos fixados no seam).
+// Corpo do POST /commissions/settlements — os ids selecionados, o profissional e o período CONFERIDOS (o backend recusa
+// tudo se uma linha não for deles) + data/descrição opcionais; o backend é a autoridade (valor travado a calc.amount).
 export type SettleCommissionsInput = {
   readonly calculationIds: readonly string[];
+  readonly payeeId: string;
+  readonly from?: string;
+  readonly to?: string;
   readonly settlementDate?: string;
   readonly description?: string;
 };
 
 // Resultado tipado do serviço de settle — sucesso (result) ou falha honesta com mensagem PT-BR segura.
-// `not_found` (404) e `not_a_professional` (422) são erros de requisição inteira (a tx aborta no backend).
+// `not_found` (404), `selection_changed` (409) e `not_a_professional` (422) são erros de requisição inteira: nada foi pago.
 export type SettleCommissionsResult =
   | { readonly kind: "ok"; readonly result: SettlementResult }
-  | { readonly kind: "not_found" | "not_a_professional" | "forbidden" | "error"; readonly message: string };
+  | { readonly kind: "not_found" | "selection_changed" | "not_a_professional" | "forbidden" | "error"; readonly message: string };

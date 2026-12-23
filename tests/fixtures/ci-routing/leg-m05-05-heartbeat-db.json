@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-05-heartbeat-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige PostgreSQL real, transações concorrentes e papel NOSUPERUSER NOBYPASSRLS para provar que a carga do repasse repete a transação inteira quando a renovação da trava coincide, sem escrita parcial nem duplicata."
+}

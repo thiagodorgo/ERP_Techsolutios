@@ -1,16 +1,21 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
+  adaptCarrierCheck,
   adaptReleaseCheckResponse,
   adaptReleaseData,
   adaptReleaseTerm,
   adaptReleaseView,
+  adaptSettlementPreview,
   adaptSettleResult,
   releaseActionErrorMessage,
+  SettlementContractError,
 } from "./release.adapter";
 import type {
   ApproveInput,
+  CarrierCheckDto,
   ForRepairInput,
+  RecipientContactKey,
   RecipientInput,
   ReleaseApiContext,
   ReleaseCheckDto,
@@ -18,7 +23,9 @@ import type {
   ReleaseTerm,
   ReleaseView,
   RevertInput,
+  SettlementPreview,
   SettleResult,
+  TransportInput,
 } from "./release.types";
 
 // Ω5P PR-11 — cliente da Liberação I5. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO (`apiRequest`:
@@ -46,6 +53,13 @@ function releaseErrorMessage(reason: string | null, status: number): string {
       return "Não foi possível identificar este envio. Recarregue o dossiê e tente de novo.";
     case "revert_client_action_payload_mismatch":
       return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    // B-SUPERVISOR-AUTORIZA-SAIDA — as recusas da autorização dada por dentro.
+    case "authority_reference_required":
+      return "Informe o número do documento de liberação.";
+    case "release_document_required":
+      return "O documento escolhido não serve ou não está mais guardado. Escolha ou anexe o documento desta passagem do veículo.";
+    case "release_second_person_required":
+      return "Você conferiu a cobrança do sistema antigo deste veículo: peça a outra pessoa para autorizar ou escreva o motivo.";
     default:
       return releaseActionErrorMessage(reason, status);
   }
@@ -111,6 +125,32 @@ export async function setRecipient(context: ReleaseApiContext, processId: string
   }
 }
 
+// GET /release/carrier-check (release:process) — situação do reboque pela placa, sem gravar nada. Resposta fora do contrato
+// é erro: a tela nunca pode ler "autorizado" de uma resposta que não entendeu.
+export async function checkCarrier(context: ReleaseApiContext, processId: string, plate: string): Promise<CarrierCheckDto> {
+  try {
+    const response = await apiRequest<unknown>(releasePath(processId, `/carrier-check?plate=${encodeURIComponent(plate)}`), context);
+    const check = adaptCarrierCheck(response);
+    if (!check) throw new ReleaseActionError(502, "carrier_check_contract_invalid");
+    return check;
+  } catch (error) {
+    if (error instanceof ReleaseActionError) throw error;
+    rethrow(error);
+  }
+}
+
+// POST /release/transport (release:process) — como o veículo sai (conveniado, ou terceiro com a placa do reboque).
+export async function setTransport(context: ReleaseApiContext, processId: string, input: TransportInput): Promise<ReleaseDto | null> {
+  try {
+    const body: Record<string, unknown> = { transport_mode: input.transportMode };
+    if (input.transportMode === "THIRD_PARTY" && input.carrierPlate) body.carrier_plate = input.carrierPlate;
+    const response = await apiRequest<unknown>(releasePath(processId, "/transport"), { ...context, method: "POST", body });
+    return adaptReleaseData(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 // POST /release/checks (release:process) — marca UM requisito do checklist (code/satisfied/note?).
 export async function setRequirementCheck(
   context: ReleaseApiContext,
@@ -128,10 +168,12 @@ export async function setRequirementCheck(
   }
 }
 
-// POST /release/approve (release:approve) — ATO DA AUTORIDADE (idempotente).
+// POST /release/approve (release:approve) — autorização da saída com o documento guardado (idempotente).
 export async function approveRelease(context: ReleaseApiContext, processId: string, input: ApproveInput): Promise<ReleaseDto | null> {
   try {
     const body: Record<string, unknown> = {};
+    if (input.documentId) body.document_id = input.documentId;
+    if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
     if (input.authorityReference?.trim()) body.authority_reference = input.authorityReference.trim();
     if (input.authorityNote?.trim()) body.authority_note = input.authorityNote.trim();
     const response = await apiRequest<unknown>(releasePath(processId, "/approve"), { ...context, method: "POST", body });
@@ -188,20 +230,45 @@ export async function returnFromRepair(context: ReleaseApiContext, processId: st
   }
 }
 
-// POST /impound-processes/:id/charges/settle (charging:settle) — QUITAÇÃO manual (SEM PSP/PIX, D-Ω5P-07). A
-// aritmética/reconciliação vive no backend; a UI só exibe o resultado (settledTotal/estornoCount).
-export async function settleCharges(context: ReleaseApiContext, processId: string): Promise<SettleResult> {
+// GET /impound-processes/:id/charges/settlement-preview (as DUAS chaves do ato): o valor, a conta e as datas que a
+// quitação aceita agora. Só leitura.
+export async function getSettlementPreview(context: ReleaseApiContext, processId: string): Promise<SettlementPreview> {
   try {
-    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/settle`, {
-      ...context,
-      method: "POST",
-      body: {},
-    });
-    return adaptSettleResult(response);
+    return adaptSettlementPreview(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/settlement-preview`, context));
   } catch (error) {
     rethrow(error);
   }
 }
+
+// POST /impound-processes/:id/charges/settle (charging:settle) — QUITAÇÃO manual (SEM PSP/PIX, D-Ω5P-07). A
+// aritmética/reconciliação vive no backend; a UI devolve o valor da prévia e só exibe o resultado.
+export async function settleCharges(context: ReleaseApiContext, processId: string, body: Record<string, unknown>): Promise<SettleResult> {
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/charges/settle`, {
+      ...context,
+      method: "POST",
+      body,
+    });
+    const result = adaptSettleResult(response);
+    // Pagamento sem o valor do ato não prova o que entrou: quem chama confere no servidor.
+    if (body.payment_method !== undefined && result.amount === null) throw new SettlementContractError();
+    return result;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+const CONTACT_BODY_KEYS: Record<RecipientContactKey, string> = {
+  recipientPhone: "recipient_phone",
+  recipientPostalCode: "recipient_postal_code",
+  recipientStreet: "recipient_street",
+  recipientNumber: "recipient_number",
+  recipientComplement: "recipient_complement",
+  recipientNeighborhood: "recipient_neighborhood",
+  recipientCity: "recipient_city",
+  recipientState: "recipient_state",
+  releaseDateInformed: "release_date_informed",
+};
 
 // Corpo em snake_case (contrato REST do backend — release.service.ts). Só campos preenchidos.
 function toRecipientBody(input: RecipientInput): Record<string, unknown> {
@@ -212,5 +279,9 @@ function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   if (input.recipientPartyId) body.recipient_party_id = input.recipientPartyId;
   if (input.invoiceRecipient) body.invoice_recipient = input.invoiceRecipient;
   if (input.recipientAuthorization?.trim()) body.recipient_authorization = input.recipientAuthorization.trim();
+  for (const key of Object.keys(CONTACT_BODY_KEYS) as RecipientContactKey[]) {
+    const value = input[key]?.trim();
+    if (value) body[CONTACT_BODY_KEYS[key]] = value;
+  }
   return body;
 }

@@ -75,10 +75,17 @@ export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
   return errors;
 }
 
-// Situação (isActive) da equipe — feminino: Ativa/Inativa.
+// Tipo da equipe: a equipe administrativa É o departamento do sistema anterior (M12 pergunta 4 = A).
 export function getTeamTypeLabel(type: string | null | undefined): string {
-  return type === "administrative" ? "Administrativa" : "Operacional";
+  return type === "administrative" ? "Departamento" : "Operacional";
 }
+
+// Departamento é rótulo administrativo do usuário, nunca recorte de operação: fica fora do escopo de acesso.
+export function isAdministrativeTeam(team: { readonly type?: string | null }): boolean {
+  return team.type === "administrative";
+}
+
+// Situação (isActive) da equipe — feminino: Ativa/Inativa.
 export function getTeamStatusLabel(isActive: boolean): string {
   return isActive ? "Ativa" : "Inativa";
 }

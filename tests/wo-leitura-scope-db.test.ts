@@ -148,6 +148,8 @@ if (!connectionString) {
         for (const key of roles) {
           await sql("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, id, await papelDaOrg(tenantId, key));
         }
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira. O recorte medido aqui é o do técnico pela OS.
+        await sql("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, id);
         emails.set(id, email);
         papeisDo.set(id, roles);
         orgDo.set(id, tenantId);
@@ -177,6 +179,12 @@ if (!connectionString) {
         AUD_SO: await novoUsuario(T, "auditor-sozinho", ["auditor"]),
         XT: await novoUsuario(TX, "tec-xt", ["field_technician"]),
       };
+      // B-SEG-OS-PATIO — quem lê a organização inteira nestes casos tem a empresa inteira gravada; o recorte medido aqui é o do
+      // técnico pela OS, que não depende de alcance.
+      await sql(
+        "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) SELECT tenant_id, id, 'ORGANIZATION', id, id FROM users WHERE tenant_id = ANY($1::uuid[]) ON CONFLICT DO NOTHING",
+        [T, TX],
+      );
       const perfilA = await novoPerfil(T, u.A, "Tecnico A");
       const perfilB = await novoPerfil(T, u.B, "Tecnico B");
       // A2, S, F, V, TEC e AU ficam SEM perfil de propósito (A2 atribuído pelo user id; S/F/V/TEC/AU sem OS atribuída).
@@ -297,7 +305,13 @@ if (!connectionString) {
       // D-NEG · technician — o technician sozinho (sem field_dispatch:read, como finance+tec) é escopado: sem OS atribuída,
       // recebe o inexistente, a lista sem a OS-X e o painel com total = 0.
       for (const e of ENTRADAS.filter((x) => !DESPACHO.has(x.r))) await t.test(`D-NEG · technician · ${e.r}`, () => negado(e, h(u.TEC), 0, `D-NEG technician ${e.r}`));
-      for (const e of ENTRADAS) await t.test(`D-UNIAO · field_dispatcher+ft · ${e.r}`, () => le(e, h(u.U), `D-UNIAO ${e.r}`));
+      const VISTORIA = new Set(["R10a", "R10b", "R11", "R12"]);
+      for (const e of ENTRADAS.filter((entrada) => !VISTORIA.has(entrada.r))) {
+        await t.test(`D-UNIAO · field_dispatcher+ft · ${e.r}`, () => le(e, h(u.U), `D-UNIAO ${e.r}`));
+      }
+      for (const e of ENTRADAS.filter((entrada) => entrada.r === "R10a" || entrada.r === "R10b")) {
+        await t.test(`D-MODULO · field_dispatcher+ft · ${e.r}`, () => negado(e, h(u.U), 0, `D-MODULO ${e.r}`));
+      }
 
       // D-MESMA-REGRA (Emenda 3.1 §3.3 + Emenda 3.2 §3.2): S (support+ft, 19), F (finance+tec, 16 sem R13-R15),
       // V (viewer+tec, 19) e AU (auditor+ft, 19), sem OS atribuída (total = 0).

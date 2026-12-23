@@ -24,6 +24,7 @@ import type { CommissionCalculation } from "../src/modules/finance/commissions/c
 // filtro-modal-ao-entrar (D-Ω4C-REM-MODAL) e o grid vazio honesto (D-007, sem fabricar linhas).
 
 const SAMPLE_ID = "11111111-1111-4111-8111-111111111111";
+const PAYEE_ID = "22222222-2222-4222-8222-222222222222";
 
 // ── (a) util CSV compartilhado (D-Ω4C-REM-CSV) ────────────────────────────────────────────
 test("csv util: csvCell escapa `;`, aspas e quebra de linha; buildCsv usa `;` e `\\r\\n`", () => {
@@ -130,7 +131,7 @@ function stubFetch(status: number, body: unknown) {
 test("settleCommissions: modo mock não liquida (parada honesta de demonstração)", async () => {
   process.env.VITE_USE_MOCKS = "true";
   try {
-    const outcome = await settleCommissions({}, { calculationIds: [SAMPLE_ID] });
+    const outcome = await settleCommissions({}, { calculationIds: [SAMPLE_ID], payeeId: PAYEE_ID });
     assert.equal(outcome.kind, "error");
   } finally {
     process.env.VITE_USE_MOCKS = "";
@@ -139,7 +140,7 @@ test("settleCommissions: modo mock não liquida (parada honesta de demonstraçã
 
 test("settleCommissions: seleção vazia → erro honesto sem chamar a API", async () => {
   process.env.VITE_USE_MOCKS = "";
-  const outcome = await settleCommissions({}, { calculationIds: [] });
+  const outcome = await settleCommissions({}, { calculationIds: [], payeeId: PAYEE_ID });
   assert.equal(outcome.kind, "error");
 });
 
@@ -150,7 +151,7 @@ test("settleCommissions: sucesso 200 → kind ok com o resultado da liquidação
     data: { settlementDate: "2026-07-23", settledCount: 1, settledTotal: 100, lines: [{ calculationId: "a", outcome: "settled", statementGroupId: "g1", operatorProfileId: "op-1" }] },
   });
   try {
-    const outcome = await settleCommissions({}, { calculationIds: ["a"], settlementDate: "2026-07-23" });
+    const outcome = await settleCommissions({}, { calculationIds: ["a"], payeeId: PAYEE_ID, settlementDate: "2026-07-23" });
     assert.equal(outcome.kind, "ok");
     if (outcome.kind === "ok") assert.equal(outcome.result.settledCount, 1);
   } finally {
@@ -164,13 +165,13 @@ test("settleCommissions: 404/422/403 → desfechos tipados honestos (sem vazar c
   const original = globalThis.fetch;
   try {
     globalThis.fetch = stubFetch(404, {});
-    assert.equal((await settleCommissions({}, { calculationIds: ["a"] })).kind, "not_found");
+    assert.equal((await settleCommissions({}, { calculationIds: ["a"], payeeId: PAYEE_ID })).kind, "not_found");
 
     globalThis.fetch = stubFetch(422, {});
-    assert.equal((await settleCommissions({}, { calculationIds: ["a"] })).kind, "not_a_professional");
+    assert.equal((await settleCommissions({}, { calculationIds: ["a"], payeeId: PAYEE_ID })).kind, "not_a_professional");
 
     globalThis.fetch = stubFetch(403, {});
-    assert.equal((await settleCommissions({}, { calculationIds: ["a"] })).kind, "forbidden");
+    assert.equal((await settleCommissions({}, { calculationIds: ["a"], payeeId: PAYEE_ID })).kind, "forbidden");
   } finally {
     globalThis.fetch = original;
     process.env.VITE_USE_MOCKS = "";

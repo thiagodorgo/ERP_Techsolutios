@@ -18,11 +18,13 @@ import {
   type LegacyImportLeaseIdentity,
   type LegacyImportRepository,
   type LegacyM02InspectionCounters,
+  type LegacyM01ProjectionCounters,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
   type ProjectLegacyGeographicCatalogInput,
   type ProjectLegacyM02InspectionsInput,
+  type ProjectLegacyM01ProcessesInput,
   type ProjectLegacyM09FoundationInput,
   type PutLegacyRecordMapInput,
   type ResumeLegacyImportBatchInput,
@@ -32,8 +34,9 @@ import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/d
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
-import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
+import { applyLegacyM01Projection } from "./importers/m01-projection.import.js";
 import {
   decideStoredOutcome,
   lockHistoricalAttachmentByOrigin,
@@ -809,7 +812,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   // B-GRV-LEGADO-IDEMPOTENCIA (#959): com lease, o fence `lockAndAssertLegacyImportLease` vem logo depois do contexto
   // RLS (a tabela da lease é FORCE RLS) e antes de qualquer leitura ou escrita de domínio; o FOR UPDATE fica preso até o
   // commit. Sob RepeatableRead, um heartbeat que renove a lease entre o snapshot e o fence aborta a transação com erro
-  // de serialização (falha fechado, nada grava).
+  // de serialização: nada grava, e a transação INTEIRA é repetida (snapshot, contexto RLS e fence novos), com teto. Nada
+  // lido numa tentativa passa para a seguinte; só o dia de negócio, capturado antes, é o mesmo.
   projectM05Archive(
     tenantId: string,
     input: M05ArchiveInput,
@@ -817,9 +821,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<M05ArchiveCounters> {
     const taxReader = this.m05TaxReader;
     const businessDay = taxReader?.businessDay(this.clock());
-    return this.client.$transaction(async (tx) => {
+    return retryLegacyM05Serialization(() => this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
-      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
       let fiscalProfile: Promise<M05FiscalProfile> | undefined;
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
@@ -945,7 +949,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
       }
       return result;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
   }
 
   /**
@@ -1149,6 +1153,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             data: { authorized_until: authorizedUntil, updated_by: actor },
           });
         },
+        listProviderVehiclesAuthorizedBy: async (sourceKey) => {
+          const maps = await tx.legacyRecordMap.findMany({
+            where: {
+              tenant_id: tenantId, source_system: sourceSystem, source_table: "veiculos_autorizados", source_key: sourceKey,
+              OR: [{ target_model: "ProviderVehicle" }, { target_model: { startsWith: AUTHORIZATION_GRANT_MODEL_PREFIX } }],
+            },
+            select: { target_id: true, target_model: true },
+          });
+          const vehicles = await tx.providerVehicle.findMany({
+            where: { tenant_id: tenantId, id: { in: [...new Set(maps.map((map) => map.target_id))] } },
+            select: { id: true, authorized_until: true },
+          });
+          return vehicles.map((vehicle) => ({
+            providerVehicleId: vehicle.id,
+            authorizedUntil: vehicle.authorized_until,
+            targetModels: maps.filter((map) => map.target_id === vehicle.id).map((map) => map.target_model),
+          }));
+        },
         resolveMotoristaUserId: async (sourceKey) => {
           const usId = userByMotorista.get(sourceKey);
           if (!usId) return null;
@@ -1302,6 +1324,20 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }),
     };
     return applyLegacyM02Inspections(fencedClient as unknown as PrismaClient, tenantId, input);
+  }
+
+  readTenantModules(tenantId: string): Promise<readonly string[]> {
+    return this.client.tenant
+      .findUnique({ where: { id: tenantId }, select: { modules: true } })
+      .then((tenant) => tenant?.modules ?? []);
+  }
+
+  projectM01Processes(
+    tenantId: string,
+    input: ProjectLegacyM01ProcessesInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM01ProjectionCounters> {
+    return applyLegacyM01Projection(this.client, tenantId, input, lease);
   }
 
   listRecordMapsByNormalizedSource(
@@ -1501,6 +1537,43 @@ function assertNonBlank(value: string, reason: string, trim: boolean): void {
   if ((trim ? value.trim() : value).length === 0) {
     throw new LegacyImportError("invalid_legacy_import_input", reason);
   }
+}
+
+// M05 sob RepeatableRead: só a falha de serialização, que o banco manda resolver repetindo a transação inteira, repete.
+// Lease perdida, erro de domínio e qualquer outro erro sobem na primeira vez; no teto, sobe a última falha.
+const LEGACY_M05_SERIALIZATION_RETRY_LIMIT = 5;
+const SERIALIZATION_CODES: ReadonlySet<string> = new Set(["P2034", "40001", "40P01"]);
+
+async function retryLegacyM05Serialization<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= LEGACY_M05_SERIALIZATION_RETRY_LIMIT || !isLegacyM05SerializationFailure(error)) throw error;
+    }
+  }
+}
+
+// Com o adaptador de driver, o código do Postgres chega aninhado (`P2010` → `meta.driverAdapterError.cause`); sem ele,
+// como `P2034`. A busca olha só campos estruturados, nunca a mensagem.
+function isLegacyM05SerializationFailure(error: unknown, depth = 0): boolean {
+  if (depth > 6 || typeof error !== "object" || error === null) return false;
+  const record = error as Record<string, unknown>;
+  for (const key of ["code", "originalCode"]) {
+    const value = record[key];
+    if (typeof value === "string" && SERIALIZATION_CODES.has(value)) return true;
+  }
+  if (record.kind === "TransactionWriteConflict") return true;
+  return ["meta", "driverAdapterError", "cause"].some((key) => isLegacyM05SerializationFailure(record[key], depth + 1));
+}
+
+/** Fence do M05: com lease, confirma e prende o dono antes de qualquer leitura ou escrita de domínio, a cada tentativa. */
+async function assertLegacyM05LeaseBeforeProjection(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lease: LegacyImportLeaseIdentity | undefined,
+): Promise<void> {
+  if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
 }
 
 async function acquireLeaseOnTx(

@@ -9,7 +9,8 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
-import { assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
+import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
   EmailInGroupError,
@@ -30,6 +31,7 @@ import {
   type LegacyUserSummary,
   type ListTenantOptions,
   type LoginCandidate,
+  type SetOrganizationViewInput,
   type Tenant,
   type TenantMembership,
   type UpdateUserInput,
@@ -182,6 +184,7 @@ export class PrismaCoreSaasService {
     );
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
 
     // B-USERS-ACESSO-SEG (S2, Achado 1 + UEM-01) — o usuário novo nasce com uma senha PROVISÓRIA: o store grava
     // só o hash, com a marca "trocar no próximo acesso" (P1), na MESMA transação da criação; a provisória em
@@ -232,6 +235,7 @@ export class PrismaCoreSaasService {
     actor: AuthenticatedActor,
   ): Promise<GrantedUserAccess> {
     if (input.tenantId !== actor.tenantId) throw accessDeniedAcrossTenants();
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor.roles, currentRoles: [], nextRoles: ["field_technician"] });
     const tenant = await this.store.findTenantById(input.tenantId);
     if (!tenant) throw notFound("tenant_not_found", `Tenant not found: ${input.tenantId}`);
     if (tenant.status !== "active") {
@@ -353,6 +357,14 @@ export class PrismaCoreSaasService {
     });
   }
 
+  // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão estreita: o tenant vem do claim (a rota o põe), o papel é constante
+  // do servidor; toda a regra (trava, 404, idempotência, 422, 503, uma linha, auditoria) vive no store, numa transação.
+  async setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User> {
+    assertTenantId(input.tenantId);
+
+    return this.store.setOrganizationView({ ...input, actorUserId: actor?.userId, actorRoles: actor?.roles });
+  }
+
   async listUsersForTenant(tenantId: string): Promise<User[]> {
     assertTenantId(tenantId);
 
@@ -423,6 +435,7 @@ export class PrismaCoreSaasService {
   ): Promise<UserPermissionGrant> {
     const normalized = validatePermissionGrantInput(input);
     if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
+    assertTenantMayGrant(normalized.permission, normalized.effect);
     const client = await this.identityPrisma();
 
     return withTenantRls(client, normalized.tenantId, async (tx) => {

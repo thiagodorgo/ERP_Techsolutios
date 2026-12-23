@@ -6,6 +6,7 @@ import {
   loginWithJwt,
   logoutWithJwt,
   PasswordChangeError,
+  postAccountLink,
   refreshWithJwt,
   startForcedEnrollment,
   verifySecondFactorWithJwt,
@@ -17,6 +18,7 @@ import {
   getStoredRefreshToken,
   getStoredToken,
   setStoredAuthSession,
+  storeEntrySession,
   updateStoredAuthTokens,
 } from "./auth.storage";
 import type { AuthSession, LoginCredentials } from "./types";
@@ -34,26 +36,26 @@ export async function login(credentials: LoginCredentials): Promise<AuthSession>
 
     // Perfil (plataforma/gestor/despacho/financeiro/admin/auditor) resolvido pelo e-mail.
     const session = mockSessionForEmail(credentials.email);
-    setStoredAuthSession(session);
+    storeEntrySession(session);
     return session;
   }
 
   const session = await loginWithJwt(credentials);
-  setStoredAuthSession(session);
+  storeEntrySession(session);
 
   return session;
 }
 
 export async function verifySecondFactor(challengeToken: string, code: string): Promise<AuthSession> {
   const session = await verifySecondFactorWithJwt(challengeToken, code);
-  setStoredAuthSession(session);
+  storeEntrySession(session);
   return session;
 }
 
 export { confirmForcedEnrollment, startForcedEnrollment };
 
 export function storeCompletedSecondFactorSession(session: AuthSession): void {
-  setStoredAuthSession(session);
+  storeEntrySession(session);
 }
 
 export function holdSecondFactorChallenge(challenge: import("./types").SecondFactorChallenge): void {
@@ -144,3 +146,13 @@ async function refreshStoredSession(): Promise<AuthSession> {
 }
 
 export { clearStoredAuthSession, getStoredAuthSession, getStoredToken, setStoredAuthSession };
+
+// B-USUARIO-CONVITE-EMAIL (F4) — as duas portas públicas do link do e-mail. Cada página chama a SUA rota: o convite cria a
+// senha (`/accept-invitation`), a recuperação troca a senha (`/reset-password`). Nenhuma sessão é criada aqui.
+export function acceptInvitation(token: string, password: string): Promise<void> {
+  return postAccountLink("/auth/invitations/accept", token, password);
+}
+
+export function completePasswordRecovery(token: string, password: string): Promise<void> {
+  return postAccountLink("/auth/password-recovery/complete", token, password);
+}

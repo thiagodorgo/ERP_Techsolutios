@@ -37,6 +37,7 @@ export type CustodyEventType =
   | "NOTIFICATION"
   | "STATUS_CHANGE"
   | "RELEASE"
+  | "SETTLEMENT_REVERSAL"
   | "AUCTION_PREP"
   | "AUCTION_LOTTED"
   | "AUCTION_SOLD"
@@ -207,6 +208,9 @@ export type ProcessDetail = ProcessListItem & {
   readonly ownerAddress?: ProcessOwnerAddress | null;
   // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
   readonly declaredEnteredAt?: string | null;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — entrada corrigida depois do encerramento: a cobrança segue pela data de billingEnteredAt.
+  readonly entryRecordOnly?: boolean;
+  readonly billingEnteredAt?: string | null;
   // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
   readonly legalRestrictions?: readonly LegalRestriction[];
   readonly operationalProfile?: OperationalProfile | null;
@@ -244,7 +248,8 @@ export type LegalRestriction = {
 export type OperationalProfile = {
   readonly removalKm: string | null;
   readonly removalPlatformType: string | null;
-  readonly declaredVehicleValue: string | null;
+  /** Ausente (undefined) = o perfil não pode ver valores; null = não informado. */
+  readonly declaredVehicleValue?: string | null;
   readonly updatedAt: string | null;
 };
 
@@ -260,7 +265,7 @@ export type ProcessBranchOptions = {
 
 // Aviso que a criação devolve junto do processo (ex.: sem tarifa vigente para a filial e a categoria).
 export type ProcessCreateWarning = { readonly code: string; readonly message: string };
-export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[] };
+export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[]; readonly replayed: boolean };
 
 // Evento da cadeia de custódia (I2) — hashes/seq/prev_hash são PROVA (exibíveis). payload = dado do evento.
 export type CustodyEventItem = {
@@ -354,7 +359,15 @@ export type InspectionView = {
   readonly complete: boolean;
   readonly stages: InspectionPhotoStageDescriptor[];
   readonly positions: InspectionPhotoPositionDescriptor[];
+  // B-FECHA-RECEPCAO-TELA — valor opaco do rascunho, devolvido em `expected_draft_revision` ao salvar; ausente = não mandar.
+  readonly draftRevision?: string;
 } | null;
+
+/** A vistoria gravada por um salvamento ou pela conclusão, com a revisão nova do rascunho. */
+export type InspectionDraftResult = {
+  readonly inspection: InspectionData;
+  readonly draftRevision?: string;
+};
 
 export type ProcessesPagination = {
   readonly limit: number;
@@ -475,6 +488,9 @@ export type ProcessOwnerAddress = {
 // Criação manual MÍNIMA (R3): identidade + origin_authority (req) + profile_id (req) + yard_id (opcional).
 // D-Ω5P-09: bem não identificado exige justificativa (unidentifiedReason). O processo nasce IN_REMOVAL.
 export type ProcessCreatePayload = {
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio (mora no rascunho) e a confirmação do aviso de placa já aberta.
+  readonly actionId?: string;
+  readonly confirmOpenProcess?: boolean;
   readonly profileId: string;
   readonly originAuthority: string;
   readonly yardId?: string;
@@ -775,5 +791,6 @@ export type ReentryReason = "ERROR_CORRECTION" | "CUSTODY_EXTENSION" | "NEW_REMO
 
 export type HoldProcessInput = { readonly foundation: string };
 export type ReleaseProcessHoldInput = { readonly reason: string; readonly documentReference: string };
-export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string };
+// `duplicateOfProcessId` só vai quando a pessoa marca "É repetido de outro processo" e escolhe o que fica.
+export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string; readonly duplicateOfProcessId?: string };
 export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };

@@ -11,6 +11,7 @@ import type {
   AuctionEventStatus,
   AuctionEventSummary,
   AuctionFunnelProcessRow,
+  AuctionReleasedRow,
   AuctionFunnelSummary,
   AuctionLotRow,
   AuctionOutcome,
@@ -104,6 +105,10 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "A reciclagem direta exige a classificação do bem como sucata ou inservível (§§16-18).";
     case "recycling_release_in_progress":
       return "Há uma liberação em andamento; o veículo não pode ir para reciclagem direta.";
+    case "recycling_blocked_by_renajud":
+      return "Veículo com Renajud ativo não pode ir para reciclagem. Dê baixa na restrição antes.";
+    case "direct_recycling_disabled":
+      return "A reciclagem direta está desativada. O veículo continua no pátio.";
     // Preparo do certame.
     case "prep_classification_not_conserved":
       return "A preparação do leilão exige um edital com classificação Conservado (art. 328).";
@@ -127,9 +132,17 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "O valor arrematado precisa ser ao menos o lance mínimo da rodada lotada (art. 328).";
     case "sale_note_missing":
       return "Informe a referência da nota do leilão (art. 34) para registrar o arremate.";
+    case "auction_result_differs":
+      return "Este resultado é diferente do que já está gravado nesta rodada. Nada foi alterado. Confira o valor, o arrematante, a nota e se a venda não foi marcada como não paga.";
+    case "auction_date_not_accepted":
+      return "O sistema ainda não registra a data do leilão. Retire a data e envie de novo. Nada foi alterado.";
     // Consumação / inadimplência / reclamado.
     case "close_payment_unconfirmed":
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
+    case "self_confirmation_forbidden":
+      return "Você registrou este arremate. A confirmação do pagamento precisa ser feita por outra pessoa com acesso ao leilão, de qualquer pátio da organização.";
+    case "sale_author_unknown":
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
@@ -341,6 +354,8 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     edicts,
     resalePending: dataRecord.resalePending === true || dataRecord.resale_pending === true,
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
+    closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
+    directRecyclingEnabled: dataRecord.directRecyclingEnabled === true,
   };
 }
 
@@ -584,7 +599,7 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
   const processRestricted = item.process_restricted === true || item.processRestricted === true;
   const process = readRecord(item.process);
   const restrictionAlerts = (readArray(process?.restriction_alerts ?? process?.restrictionAlerts) ?? [])
-    .map((alert) => (typeof alert === "string" ? alert : readString(readRecord(alert), ["reason", "type"]) ?? null))
+    .map((alert) => (typeof alert === "string" ? alert : readString(readRecord(alert), ["label", "reason", "type"]) ?? null))
     .filter((alert): alert is string => Boolean(alert));
   return {
     id,
@@ -718,6 +733,49 @@ export function adaptAuctionFunnelProcessList(response: unknown, nowMs: number):
   const items = (readArray(payload?.items) ?? [])
     .map((raw) => adaptAuctionFunnelProcessRow(raw, nowMs))
     .filter((row): row is AuctionFunnelProcessRow => Boolean(row));
+  const pagination = readRecord(payload?.pagination);
+  return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
+}
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — a lista "Liberados por leilão" (GET /impound-processes?queue=auction&status=AUCTION_CLOSED).
+// Só o que a tela mostra: nenhum campo de proprietário é lido (dado pessoal fica no dossiê).
+export function adaptAuctionReleasedRow(input: unknown, nowMs: number): AuctionReleasedRow | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const plate = readString(item, ["vehiclePlate", "vehicle_plate"]) ?? null;
+  const unidentified = item.vehicleUnidentified === true || item.vehicle_unidentified === true;
+  const brandModelColor = [
+    readString(item, ["vehicleBrand", "vehicle_brand"]),
+    readString(item, ["vehicleModel", "vehicle_model"]),
+    readString(item, ["vehicleColor", "vehicle_color"]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const enteredAt = readString(item, ["enteredAt", "entered_at"]) ?? null;
+  const days = enteredAt ? Math.max(0, Math.floor((nowMs - new Date(enteredAt).getTime()) / 86400000)) : null;
+  const event = readRecord(item.activeAuctionEvent ?? item.active_auction_event);
+  const sectorUop = [readString(item, ["branchName", "branch_name"]), readString(item, ["uopName", "uop_name"])].filter(Boolean).join(" · ");
+  return {
+    id,
+    plate,
+    sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
+    vehicleLabel: brandModelColor || (unidentified ? "Não identificado" : "Sem dados do veículo"),
+    auctionEventName: event ? readString(event, ["name"]) ?? null : null,
+    enteredAt,
+    daysInYard: days !== null && Number.isFinite(days) ? days : null,
+    originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
+    statusLabel: readString(item, ["statusLabel", "status_label"]) ?? "",
+    sectorUop: sectorUop || null,
+  };
+}
+
+export function adaptAuctionReleasedList(response: unknown, nowMs: number): { items: AuctionReleasedRow[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? [])
+    .map((raw) => adaptAuctionReleasedRow(raw, nowMs))
+    .filter((row): row is AuctionReleasedRow => Boolean(row));
   const pagination = readRecord(payload?.pagination);
   return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
 }

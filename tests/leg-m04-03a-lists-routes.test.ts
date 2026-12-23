@@ -8,7 +8,7 @@ import type { Permission } from "../src/modules/core-saas/permissions/catalog.js
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { abrirArnesDoGate } from "./helpers/san3-18-gate.js";
 
-// B-LEG-M04-03a (T4) — as DUAS rotas de lista na forma real: a matriz dos 31 perfis do catálogo com o
+// B-LEG-M04-03a (T4) — as DUAS rotas de lista na forma real: a matriz dos 32 perfis do catálogo com o
 // motivo certo de cada 403, o recorte de lado valendo nas LINHAS E NO TOTAL (R8/M9), o 403 do lado
 // pedido e não permitido, os 400 de parâmetro inválido, os campos exatos do contrato (§5.1, sem
 // tenant_id) e o caso JWT da classe de módulo da emenda em-m0403a-q4-870: com Financeiro provisionado
@@ -17,10 +17,10 @@ import { abrirArnesDoGate } from "./helpers/san3-18-gate.js";
 // Molde do arnês: tests/leg-m04-02a-title-access-routes.test.ts (dev-headers) e
 // tests/b-leg-m08-05p-address-route.test.ts (gate JWT).
 
-test("T4: matriz dos 31 perfis do catálogo × 2 rotas — 200/403 com o motivo certo", async () => {
+test("T4: matriz dos 32 perfis do catálogo × 2 rotas — 200/403 com o motivo certo", async () => {
   await withListsApi(async ({ baseUrl, tenantA }) => {
     const { DEFAULT_ROLES, ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
-    assert.equal(DEFAULT_ROLES.length, 31, "o catálogo tem 31 perfis");
+    assert.equal(DEFAULT_ROLES.length, 32, "o catálogo tem 32 perfis");
     for (const role of DEFAULT_ROLES) {
       // Oráculo independente: lido do catálogo, sem chamar canActOnTitle/titleRoutePermissions.
       const perms: readonly string[] = ROLE_PERMISSIONS[role];

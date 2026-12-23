@@ -1,6 +1,6 @@
 import type { OfficialAuctioneer, OfficialAuthoritySeal, OfficialSignatory } from "./letter-cadastros.types.js";
 
-export function toAuctioneerDto(value: OfficialAuctioneer) { return { id: value.id, branchId: value.branchId, name: value.name, registrationNumber: value.registrationNumber, status: value.status }; }
+export function toAuctioneerDto(value: OfficialAuctioneer, canEdit: boolean) { return { id: value.id, branchId: value.branchId, name: value.name, registrationNumber: value.registrationNumber, ...(canEdit ? { email: value.email } : {}), status: value.status }; }
 export function toSignatoryDto(value: OfficialSignatory, canReadPersonal: boolean) {
   return { id: value.id, branchId: value.branchId, authorityUnitId: value.authorityUnitId, role: value.signatoryRole, documentType: value.documentType,
     ...(canReadPersonal ? { fullName: value.fullName, functionalCard: value.functionalCard } : {}), position: value.position,

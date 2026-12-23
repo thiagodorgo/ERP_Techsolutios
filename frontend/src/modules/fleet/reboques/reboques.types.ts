@@ -34,7 +34,15 @@ export function getProviderVehicleKindLabel(kind: string | null | undefined): st
   return (PROVIDER_VEHICLE_KIND_LABELS as Record<string, string>)[kind] ?? kind;
 }
 
-/** DTO de LISTA do backend `/api/v1/provider-vehicles` (sem `authorizedUntil`/`branchId`). */
+/** Situação da autorização de transporte, calculada no servidor (a validade é um DIA no fuso de negócio). */
+export type ReboqueAuthorizationStatus = "VALID" | "EXPIRING" | "EXPIRED" | "NONE";
+
+/** Filtro de situação aceito pelo servidor (`?authorization=`). */
+export type ReboqueAuthorizationFilter = "valid" | "expiring" | "expired" | "none";
+
+export const AUTHORIZATION_FILTERS: readonly ReboqueAuthorizationFilter[] = ["valid", "expiring", "expired", "none"];
+
+/** DTO de LISTA do backend `/api/v1/provider-vehicles` (com a situação da autorização; sem `branchId`). */
 export type ReboqueItem = {
   readonly id: string;
   readonly plate: string;
@@ -43,6 +51,8 @@ export type ReboqueItem = {
   readonly isActive: boolean;
   /** Presente no DTO único; ausente no DTO de lista. */
   readonly authorizedUntil?: string | null;
+  /** Situação calculada pelo servidor; ausente só em resposta antiga. */
+  readonly authorizationStatus?: ReboqueAuthorizationStatus;
   readonly createdAt: string;
 };
 
@@ -65,6 +75,9 @@ export type ReboquesFilters = {
   readonly search: string;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  // Situação da autorização e só ativos: filtros do servidor (o bloco clicado busca a lista já filtrada).
+  readonly authorization?: ReboqueAuthorizationFilter;
+  readonly isActive?: boolean;
 };
 
 export type ReboquesApiContext = {
@@ -85,4 +98,7 @@ export type ReboqueCreatePayload = {
   readonly supplierId: string | null;
 };
 
-export type ReboqueUpdatePayload = Partial<ReboqueCreatePayload>;
+// Edição: só vão os campos que a pessoa mudou (um campo ausente nunca mexe no que outra pessoa gravou).
+export type ReboqueUpdatePayload = Partial<ReboqueCreatePayload> & { readonly renewAuthorization?: true };
+
+export type ReboqueAuthorizationTotals = Readonly<Record<ReboqueAuthorizationFilter, number | null>>;

@@ -79,6 +79,9 @@ export function ComprovanteLeilao({
             <Field label="Marca / Modelo" text={[process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || "—"} />
             <Field label="Autoridade solicitante" text={process.originAuthority || "—"} />
             <Field label="Entrada no pátio" text={formatProcessDateTime(process.enteredAt)} />
+            {process.entryRecordOnly && process.billingEnteredAt !== process.enteredAt ? (
+              <Field label="Sobre a entrada" text="Data corrigida depois do leilão encerrado; os valores não mudaram." />
+            ) : null}
             <Field label="Rodada da venda" text={settlement.soldRound != null ? `${settlement.soldRound}ª` : "—"} />
           </div>
 

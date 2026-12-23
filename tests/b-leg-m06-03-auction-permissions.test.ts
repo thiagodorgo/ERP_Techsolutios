@@ -89,8 +89,15 @@ test("B-LEG-M06-03 · rota direta exige ação específica e a tela classificada
       `/api/v1/impound-processes/${PROCESS_ID}/auction/eligibility`,
       ["impound:transition", "auction:manage", AUCTION_SCREEN],
     );
+    assert.notEqual(withoutScreenPath.status, 403, "com a chave da tela, a página informada não decide");
+    const withoutScreenKey = await call(
+      baseUrl,
+      `/api/v1/impound-processes/${PROCESS_ID}/auction/eligibility`,
+      ["impound:transition", "auction:manage"],
+      "/patios/leiloes",
+    );
     assert.deepEqual(
-      { status: withoutScreenPath.status, reason: withoutScreenPath.reason },
+      { status: withoutScreenKey.status, reason: withoutScreenKey.reason },
       { status: 403, reason: "screen_permission_required" },
     );
 

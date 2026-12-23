@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-interligada-f0-db.test.ts",
+  "destination": "postgres",
+  "reason": "Teste -db do reenvio do abastecimento: app HTTP real contra PostgreSQL com papel efemero NOSUPERUSER NOBYPASSRLS; exige DATABASE_URL."
+}

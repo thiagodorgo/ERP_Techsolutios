@@ -22,7 +22,7 @@ export type ChargeActorContext = {
 export const CHARGE_KINDS = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 
-export const ACCRUAL_RUN_STATUSES = ["running", "completed", "failed"] as const;
+export const ACCRUAL_RUN_STATUSES = ["running", "partial", "completed", "failed"] as const;
 export type AccrualRunStatus = (typeof ACCRUAL_RUN_STATUSES)[number];
 
 // Encargo do ledger. Money = string canônica "0.00" (Decimal(12,2)); refDate = "YYYY-MM-DD" (legenda local).
@@ -65,6 +65,9 @@ export type DailyAccrualRun = {
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+  // B-GRV-VARREDURA-DIARIA-500 — quantos processos faltavam quando a volta parou e em quantas fatias ela foi feita.
+  readonly remainingCount?: number;
+  readonly sliceCount: number;
   readonly startedAt: Date;
   readonly finishedAt?: Date;
   readonly createdAt: Date;
@@ -98,6 +101,9 @@ export type CreateManualChargeInput = {
   // B-LEG-M03-03r — o ator autenticado da rota: com ele, o repositório decide o recorte de pátio SOB a trava do
   // processo (guarda na transação). Ausente só nos ramos de SISTEMA (motor, jobs), que seguem a via de hoje.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
 
 export type CreateRemovalChargeInput = {
@@ -205,6 +211,8 @@ export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
 export type AccrualContext = {
   readonly tenantId: string;
   readonly processId: string;
+  // Situação do processo, lida junto do resto. `frozenAt` NÃO diz que a liberação está aberta: quem já saiu também o guarda.
+  readonly processStatus?: string;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
   readonly timezone: string;
@@ -221,6 +229,11 @@ export type AccrualContext = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: number | null; // F — regime_daily_free_allowance
   readonly dailyItemCap?: number | null; // C — regime_daily_quantity_cap
+  // B-LEG-M03-CONFERENCIA-PERIODO — só em processo mapeado do sistema antigo (o só promovido do arquivo segue sem os
+  // dois até a P2). legacyHold = a conferência não está "conferido" com resposta: nenhuma diária é lançada nem débito
+  // quitado. legacyBilledThrough: undefined = não veio do antigo; null = o antigo não cobrou nada (ou ainda parado).
+  readonly legacyHold?: boolean;
+  readonly legacyBilledThrough?: string | null;
 };
 
 export type AccrueProcessResult = {
@@ -244,6 +257,8 @@ export type ChargeStatementCap = {
 };
 
 export type ChargeStatement = {
+  // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
+  readonly underReview?: true;
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
@@ -260,6 +275,9 @@ export type ChargeStatement = {
     readonly total: string;
     readonly balance: string;
     readonly blocked?: "no_current_tariff";
+    // B-LEG-M03-CONFERENCIA-PERIODO — a causa, quando é a conferência do sistema antigo. Fica num campo próprio porque o
+    // leilão só recusa o lote ao ler o valor conhecido de `blocked`: um valor novo ali passaria com saldo incompleto.
+    readonly blockedBy?: "legacy_billed_period_unconfirmed";
   };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
@@ -296,6 +314,17 @@ export type ReverseDailyChargesInput = {
   readonly estornos: readonly EstornoInstruction[]; // DAILYs a estornar (service-computed; idempotente no repo)
   readonly description: string;
   readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
+/** B-LEG-M03-08a — reabertura das cobranças de UM ato estornado: só os ids do recibo, só com o carimbo daquele ato. */
+export type ReopenSettledChargesInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly chargeIds: readonly string[];
+  readonly settledAt: Date; // `paid_at` do ato: carimbo diferente = o ledger mudou, e nada é reaberto
+  readonly actorId: string;
   readonly occurredAt: Date;
 };
 
@@ -356,7 +385,25 @@ export type CreateChargeWithItemInput = {
   readonly occurredAt: Date;
   // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação); ausente nos ramos de SISTEMA.
   readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
 };
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — identidade do envio de um lançamento à mão. Não entra em DTO, evento nem auditoria.
+export type ManualChargeKey = {
+  readonly manualActionId: string;
+  readonly manualRequestHash: string;
+};
+
+/** A cobrança já gravada com a chave, com o que decide se o envio é o mesmo. */
+export type StoredManualCharge = {
+  readonly charge: ProcessCharge;
+  readonly createdBy?: string;
+  readonly manualRequestHash: string;
+};
+
+export type SubmitManualChargeResult = { readonly charge: ProcessCharge; readonly replayed: boolean };
 
 export type EntryCompositionReceipt = {
   readonly tenantId: string;
@@ -398,6 +445,11 @@ export interface SettlementChargePort {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   settleProcess(input: SettleProcessInput): Promise<SettleResult>;
+  /**
+   * B-LEG-M03-08a — tira o carimbo `settled_*` das cobranças do ato (nunca `amount`) e encadeia 1 evento
+   * SETTLEMENT_REVERSAL, sob a trava do processo. A contagem tem de bater com a do recibo; senão 409 e nada muda.
+   */
+  reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number>;
 }
 
 /** Recorte do processo travado (FOR UPDATE) que o ato precisa: status do corte de leilão + identificação do pagador. */
@@ -495,6 +547,8 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
   readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
+  /** Só quando a entrada foi corrigida depois da saída: o recibo mostra a data nova com as diárias da antiga. */
+  readonly entryNotice?: string;
   readonly call: { readonly origin: string; readonly removalDocumentNumber: string | null };
   readonly vehicle: {
     readonly type: string | null;
@@ -515,6 +569,7 @@ export type ManualSettlementReceipt = ManualSettlementReceiptV1 | ManualSettleme
 export type SettlementReceiptSources = {
   readonly process: {
     readonly enteredAt: Date | null;
+    readonly entryNotice?: string;
     readonly originAuthority: string;
     readonly removalDocumentNumber: string | null;
     readonly vehicleTypeName: string | null;
@@ -587,6 +642,8 @@ export type StoredManualSettlement = {
   readonly createdAt: Date;
 };
 
+export type PeekedManualSettlement = StoredManualSettlement & { readonly reversed: boolean };
+
 export type InsertManualSettlementInput = {
   readonly id: string;
   readonly tenantId: string;
@@ -623,7 +680,64 @@ export interface ManualSettlementStore {
   insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
   findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
   findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — atos do processo, do mais novo para o mais antigo (`paid_at` desc, `id` desc). */
+  listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
+
+/** B-LEG-M03-08a — o estorno de um ato, como está gravado (impound_settlement_reversals, só-inserção). */
+export type StoredSettlementReversal = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly settlementId: string;
+  readonly titleId: string;
+  readonly originalEntryId: string;
+  readonly counterEntryId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly reason: string;
+  readonly reopenedChargeCount: number;
+  readonly occurredAt: Date;
+};
+
+/** Violação de unicidade do estorno (recibo ou chave de ação): a transação caiu; o serviço relê fora dela. */
+export class SettlementReversalDuplicateError extends Error {
+  constructor(readonly constraint: string) {
+    super(`Settlement reversal unique violation: ${constraint}`);
+    this.name = "SettlementReversalDuplicateError";
+  }
+}
+
+/** Depósito do estorno, ligado à transação corrente (nunca abre tx própria). */
+export interface SettlementReversalStore {
+  insert(record: StoredSettlementReversal): Promise<StoredSettlementReversal>;
+  findBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined>;
+  findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined>;
+}
+
+export type SettlementReversalResult = {
+  readonly reversal: StoredSettlementReversal;
+  readonly amount: string;
+  readonly currency: string;
+  readonly replayed: boolean;
+};
+
+/** Recibo original (imutável) mais o estorno, quando houver. */
+export type ManualSettlementReceiptDetail = {
+  readonly receipt: ManualSettlementReceipt;
+  readonly reversal: StoredSettlementReversal | null;
+};
+
+/** B-LEG-M03-04d — item da lista de recibos: só o que a tela mostra na linha (sem organização, ator ou snapshot). */
+export type SettlementReceiptListItem = {
+  readonly id: string;
+  readonly paidAt: Date;
+  readonly amount: string;
+  readonly currency: string;
+  readonly paymentMethod: string;
+  readonly reversedAt: Date | null; // B-LEG-M03-08a — quando o ato foi estornado; nulo enquanto vale
+};
 
 /**
  * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
@@ -634,6 +748,7 @@ export type SettlementUnitContext = {
   readonly fin: FinancialUowContext;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
+  readonly reversals: SettlementReversalStore; // B-LEG-M03-08a
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
@@ -648,18 +763,33 @@ export type SettlementUnitContext = {
    * (inexistente, apagado ou não armazenado): o recibo então sai sem logo.
    */
   retainReceiptLogo(tenantId: string, attachmentId: string): Promise<boolean>;
+  /**
+   * B-LEG-M03-08a — lança, NESTA unidade, os dias devidos sem cobrança, com o motor da varredura (mesma tarifa, mesmo
+   * teto, mesma cobertura). Se o ato recusar depois, os dias lançados somem com ele.
+   */
+  postDueDailies(tenantId: string, processId: string, now: Date, actorId: string): Promise<AccrueProcessResult>;
+  /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
+  resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
 export interface SettlementUnitRunner {
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
-  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-08a — traz, da MESMA leitura, se o ato já foi estornado (repetir uma quitação estornada recusa). */
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined>;
   /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-08a — leituras do estorno FORA da unidade (repetição, disputa e leitura do recibo). */
+  peekReversal(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined>;
+  findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined>;
+  /** B-LEG-M03-04d — leitura tenant-scoped dos atos de um processo, para a lista de recibos. */
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
 
-export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;
+/** O motor da varredura do próprio serviço. Só a unidade de memória o usa: no banco, o motor é montado na transação. */
+export type DailyPoster = SettlementUnitContext["postDueDailies"];
+export type SettlementUnitResolver = (postDailies: DailyPoster) => Promise<SettlementUnitRunner>;
 
 // ── B-LEG-M03-03r — unidade de LEITURA de dinheiro de um ator (ledger e memória de cálculo) ─────────────────────
 // Processo FOR SHARE → pátio FOR SHARE → ator FOR SHARE → recorte decidido NA transação; a consulta ao ledger
@@ -668,6 +798,7 @@ export interface ChargeLedgerReadPort {
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
 }
 
 export type ChargeActorReadScope = {

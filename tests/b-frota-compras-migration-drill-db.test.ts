@@ -9,6 +9,8 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // B-FROTA-COMPRAS fatia (a) — drill por prefixo da migração aditiva
@@ -297,4 +299,67 @@ async function quoteState(db: ReturnType<typeof createPrismaClient>): Promise<Qu
                  WHERE p.key LIKE 'purchase_quotes:%')::text) AS permissions`,
   );
   return row!;
+}
+
+// ══ Fatia (c1) — T-10c: duas migrações nominais, sem vencimento nem rota de recebimento ══
+const ORDER_MIGRATION = "20261221210000_add_purchase_order";
+const ORDER_GRANT_MIGRATION = "20261221210100_grant_purchase_order_permissions";
+const orderSql = readMigration(ORDER_MIGRATION);
+const orderGrantSql = readMigration(ORDER_GRANT_MIGRATION);
+
+test("[CA-05] migrações 20261221210000 e 20261221210100 aplicam por prefixo, reaplicam e revertem", () => {
+  for (const source of [orderSql, orderGrantSql]) {
+    const executable = source.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
+    assert.equal(executable[0]?.trim(), "BEGIN;");
+    assert.equal(executable.at(-1)?.trim(), "COMMIT;");
+  }
+  assert.equal(/due_?date|dueDate|vencimento|payment_term|prazo/i.test(orderSql), false, "c1 não decide vencimento");
+  assert.ok(orderSql.includes('CREATE UNIQUE INDEX "purchase_order_receipts_idempotency_key"'));
+  for (const table of ["purchase_orders", "purchase_order_items", "purchase_order_receipts", "purchase_order_receipt_items"]) {
+    assert.ok(orderSql.includes(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY;`), `${table} com RLS FORCE`);
+  }
+  const grantPairs = orderGrantSql.slice(orderGrantSql.indexOf("AND (r.key, p.key) IN ("));
+  const pairs = [...grantPairs.matchAll(/\('([^']+)', '([^']+)'\)/g)].map((match) => `${match[1]}→${match[2]}`);
+  assert.deepEqual(pairs, [
+    "operator→purchase_orders:update", "manager→purchase_orders:update",
+    "inventory→purchase_orders:receive", "manager→purchase_orders:receive",
+    "finance→purchase_orders:approve", "tenant_admin→purchase_orders:approve",
+  ]);
+});
+
+if (connectionString) {
+  let c1Admin: ReturnType<typeof createPrismaClient> | undefined;
+  let c1Db: ReturnType<typeof createPrismaClient> | undefined;
+  let c1Database: string | undefined;
+  after(async () => {
+    await c1Db?.$disconnect();
+    if (c1Admin && c1Database) await c1Admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${c1Database}" WITH (FORCE)`);
+    await c1Admin?.$disconnect();
+  });
+  test("[CA-05] T-10c objetos de c1 têm RLS FORCE, índice UNIQUE e seis grants exatos", async () => {
+    c1Admin = createPrismaClient(connectionString);
+    const source = new URL(connectionString);
+    const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+    c1Database = `${base}_frota_c1_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
+    assert.match(c1Database, /^[a-z0-9_]+$/);
+    await c1Admin.$executeRawUnsafe(`CREATE DATABASE "${c1Database}" TEMPLATE template0`);
+    const target = new URL(connectionString); target.pathname = `/${c1Database}`; const drillUrl = target.toString();
+    const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+    const deploy = () => execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000 });
+    deploy(); deploy();
+    c1Db = createPrismaClient(drillUrl);
+    for (const role of ["operator", "manager", "inventory", "finance", "tenant_admin"]) {
+      await ensureSharedGlobalRole(c1Db, { key: role, name: role, scope: "tenant" });
+    }
+    for (const statement of statementsOf(orderGrantSql)) await c1Db.$executeRawUnsafe(statement);
+    const [state] = await c1Db.$queryRawUnsafe<Array<{ indexdef: string; tables: string; grants: string }>>(
+      `SELECT
+         (SELECT indexdef FROM pg_indexes WHERE indexname = 'purchase_order_receipts_idempotency_key') AS indexdef,
+         (SELECT string_agg(relname || ':' || relforcerowsecurity::text, ',' ORDER BY relname) FROM pg_class WHERE relname IN ('purchase_orders','purchase_order_items','purchase_order_receipts','purchase_order_receipt_items')) AS tables,
+         (SELECT string_agg(r.key || '→' || p.key, ',' ORDER BY r.key, p.key) FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key IN ('purchase_orders:update','purchase_orders:receive','purchase_orders:approve')) AS grants`,
+    );
+    assert.equal(state?.indexdef, "CREATE UNIQUE INDEX purchase_order_receipts_idempotency_key ON public.purchase_order_receipts USING btree (tenant_id, purchase_order_id, client_action_id)");
+    assert.equal(state?.tables, "purchase_order_items:true,purchase_order_receipt_items:true,purchase_order_receipts:true,purchase_orders:true");
+    assert.equal(state?.grants, "finance→purchase_orders:approve,inventory→purchase_orders:receive,manager→purchase_orders:receive,manager→purchase_orders:update,operator→purchase_orders:update,tenant_admin→purchase_orders:approve");
+  });
 }

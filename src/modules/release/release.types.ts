@@ -10,6 +10,7 @@ import type { ProcessPartyRoleRepository } from "../parties/process-party.reposi
 import type { PartyRepository } from "../parties/party.repository.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
+import type { CustodyDocumentType } from "../attachments/attachment.types.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -37,6 +38,36 @@ export type RecipientRelationship = (typeof RECIPIENT_RELATIONSHIPS)[number];
 // Quem recebe a nota (B-LEG-M08-03; o M07 consome): proprietário, procurador ou condutor, como no velho.
 export const INVOICE_RECIPIENT_ROLES = ["OWNER", "ATTORNEY", "DRIVER"] as const;
 export type InvoiceRecipientRole = (typeof INVOICE_RECIPIENT_ROLES)[number];
+
+// B-LEG-M01-06a — modo de transporte declarado (app-validado, CHECK no banco prende o predicado; a exigência
+// vive no SERVICE: THIRD_PARTY requer transportador autorizado, CONVENIADO/NULL passam). P-06-1=A: a mesma
+// trava vale na saída FOR_REPAIR.
+export const TRANSPORT_MODES = ["CONVENIADO", "THIRD_PARTY"] as const;
+export type TransportMode = (typeof TRANSPORT_MODES)[number];
+
+// B-LEG-M01-06a — resposta do GET …/release/carrier-check (T-02). vehicleId NÃO é exposto; reasons SEM o
+// prefixo carrier_ (contrato do plano): not_registered cobre placa inexistente E is_active=false;
+// authorization_missing quando registered=true e sem data; authorization_expired quando o dia passou no fuso do pátio.
+export type CarrierDenial = "not_registered" | "authorization_missing" | "authorization_expired";
+
+export type CarrierCheckView = {
+  readonly registered: boolean;
+  readonly authorized: boolean;
+  readonly authorizedUntil: string | null;
+  readonly reason: CarrierDenial | null;
+};
+
+// B-LEG-M01-06a — resolução do transportador autorizado (provider_vehicles por tenant + placa normalizada).
+// registered=false cobre placa inexistente E is_active=false (T-02); authorized só vale quando registered e a
+// validade, que é um DIA, existe e não passou no fuso do pátio; denial diz por que não vale. vehicleId e authorizedUntil
+// alimentam o retrato gravado no consume (E3(e)) — nunca o objeto resolvido pelo service.
+export type CarrierResolution = {
+  readonly registered: boolean;
+  readonly authorized: boolean;
+  readonly denial: CarrierDenial | null;
+  readonly vehicleId: string | null;
+  readonly authorizedUntil: Date | null;
+};
 
 // Item do checklist de liberação — SNAPSHOT do JurisdictionProfile.releaseRequirements no ATO (I9).
 export type ReleaseRequirementCheck = {
@@ -69,12 +100,35 @@ export type ImpoundRelease = {
   // Ω5P PR-19 — proveniência: credencial do authority-portal que aprovou (D-Ω5P-AUTH-09). undefined = via stand-in
   // release:approve (tenant_admin/manager) — NUNCA exposto na resposta pública do portal (§2.8).
   readonly authorityCredentialId?: string;
+  /** Anexo que sustenta a autorização dada por dentro; vazio no portal da autoridade e no que é anterior à regra. */
+  readonly authorityDocumentId?: string;
+  /** Texto livre de quem conferiu o sistema antigo e autorizou. Nunca em auditoria, log ou aviso. */
+  readonly authoritySamePersonReason?: string;
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
   // B-LEG-M08-03 — quem retira escolhido entre as pessoas do processo (os campos de texto acima continuam como retrato).
   readonly recipientPartyId?: string;
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a — transporte declarado + retrato do transportador (§2.8: placa e PII só na tabela de
+  // domínio; NUNCA no evento RELEASE, na cadeia hash, no audit ou em resposta de erro).
+  readonly transportMode?: TransportMode;
+  readonly carrierPlate?: string;
+  readonly carrierVehicleId?: string;
+  readonly carrierAuthorizedUntil?: Date;
+  // release_date_informed (P-06-2=A): dado declarativo, passada/hoje no fuso do pátio; released_at segue o
+  // instante real do servidor.
+  readonly releaseDateInformed?: Date;
+  // Contato do retirador (PII — §2.8). phone/street são re-checados sob lock no consume e na saída FOR_REPAIR
+  // (reason recipient_contact_missing — EM-M01-06a OPÇÃO A).
+  readonly recipientPhone?: string;
+  readonly recipientPostalCode?: string;
+  readonly recipientStreet?: string;
+  readonly recipientNumber?: string;
+  readonly recipientComplement?: string;
+  readonly recipientNeighborhood?: string;
+  readonly recipientCity?: string;
+  readonly recipientState?: string;
   readonly releasedAt?: Date;
   readonly repairDeadline?: Date;
   readonly settledTotal?: string;
@@ -87,6 +141,29 @@ export type ImpoundRelease = {
 export type ReleaseView = {
   readonly release: ImpoundRelease;
   readonly checks: readonly ReleaseRequirementCheck[];
+  /** Só na leitura e só para quem autoriza neste pátio. */
+  readonly approval?: ReleaseApprovalView;
+};
+
+export type ReleaseApprovalDocument = {
+  readonly id: string;
+  readonly documentType: CustodyDocumentType;
+  readonly uploadedAt: Date;
+  readonly uploadedByName?: string;
+};
+
+export type ReleaseApprovalView = {
+  readonly documentType: CustodyDocumentType;
+  readonly documents: readonly ReleaseApprovalDocument[];
+  readonly checkedLegacy: boolean;
+  readonly samePersonReason?: string;
+};
+
+export type ReleaseApprovalQuery = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: CustodyDocumentType;
+  readonly userId: string;
 };
 
 export type YardExitProofPort = (
@@ -151,7 +228,7 @@ export type StartReleaseInput = {
 
 // Ω5P PR-10b — cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar o processo (montar). Sem checklist (o
 // FOR_REPAIR não exige requisitos — art. 271 §2º ≠ §1º). O partial-unique barra 2 liberações em curso.
-export type StartForRepairInput = {
+export type StartForRepairInput = RecipientContactFields & {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedStatus: ImpoundStatus; // ACTIVE_CUSTODY (defensivo, evita dossiê órfão)
@@ -161,6 +238,10 @@ export type StartForRepairInput = {
   readonly recipientRelationship?: RecipientRelationship;
   readonly recipientPartyId?: string;
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a (§1 item 10): o dossiê de reparo aceita os MESMOS campos de contato, data e transporte.
+  readonly releaseDateInformed?: Date;
+  readonly transportMode?: TransportMode;
+  readonly carrierPlate?: string;
   readonly actorId?: string;
 };
 
@@ -185,7 +266,20 @@ export type ReturnFromRepairInput = {
   readonly occurredAt: Date;
 };
 
-export type SetRecipientInput = {
+// B-LEG-M01-06a — contato de quem retira (PII, §2.8). undefined = não muda; null = apaga (a pessoa escolhida mudou e
+// não tem esse contato no cadastro: o da pessoa anterior não pode ficar no retrato).
+export type RecipientContactFields = {
+  readonly recipientPhone?: string | null;
+  readonly recipientPostalCode?: string | null;
+  readonly recipientStreet?: string | null;
+  readonly recipientNumber?: string | null;
+  readonly recipientComplement?: string | null;
+  readonly recipientNeighborhood?: string | null;
+  readonly recipientCity?: string | null;
+  readonly recipientState?: string | null;
+};
+
+export type SetRecipientInput = RecipientContactFields & {
   readonly tenantId: string;
   readonly releaseId: string;
   readonly recipientName?: string;
@@ -193,6 +287,19 @@ export type SetRecipientInput = {
   readonly recipientRelationship?: RecipientRelationship;
   readonly recipientPartyId?: string;
   readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a (§1 item 7) — contato do retirador e data informada (T-09/T-10).
+  readonly releaseDateInformed?: Date;
+  readonly actorId?: string;
+};
+
+// B-LEG-M01-06a (§1 item 3) — POST …/release/transport: SOBRESCREVE modo + placa normalizada do release ATIVO. Após o
+// consume → 409 release_completed (T-01). THIRD_PARTY sem placa → 422 carrier_plate_missing (service; o CHECK do
+// banco cobre o INSERT direto). carrierPlate null apaga a placa do terceiro (passou a conveniado).
+export type SetTransportInput = {
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly transportMode: TransportMode;
+  readonly carrierPlate: string | null;
   readonly actorId?: string;
 };
 
@@ -216,6 +323,19 @@ export type ApproveReleaseInput = {
   // Ω5P PR-19 — SOMA-SE ao stand-in (D-Ω5P-AUTH-09): undefined nesta via de sempre (stand-in release:approve, sem
   // mudança); setado SÓ quando a via é o authority-portal (a credencial que decidiu, nunca o actorId de usuário).
   readonly authorityCredentialId?: string;
+};
+
+// B-SUPERVISOR-AUTORIZA-SAIDA — autorização dada POR DENTRO: sempre com o documento guardado desta passagem. O portal da
+// autoridade continua em `approve`, que não muda.
+export type ApproveWithDocumentInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly actorId: string;
+  readonly reference: string;
+  readonly documentId: string;
+  readonly note?: string;
+  readonly samePersonReason?: string;
 };
 
 // Consumação (salto B). O gate resolvido pelo serviço é RE-VERIFICADO sob FOR UPDATE no repo (anti-TOCTOU).

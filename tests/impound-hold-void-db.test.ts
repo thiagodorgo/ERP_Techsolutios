@@ -225,9 +225,14 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
     const sold = await seedProcess(tenantA.id, yardA.id, profileA.id, "AUCTION_CLOSED", "SOLD", true);
     const held = await post(manager, `/api/v1/impound-processes/${sold.id}/hold`, { foundation: "Ordem documentada" });
     assert.equal(held.response.status, 201, JSON.stringify(held.body));
+    // B-LEG-M06-05a: o arrematado não tem saída genérica; o portão transacional do bloqueio é provado num processo
+    // em custódia, cuja origem admite a saída, para que só a ordem ativa a impeça.
+    const custody = await seedProcess(tenantA.id, yardA.id, profileA.id, "ACTIVE_CUSTODY", "CUST", true);
+    const custodyHeld = await post(manager, `/api/v1/impound-processes/${custody.id}/hold`, { foundation: "Ordem documentada" });
+    assert.equal(custodyHeld.response.status, 201, JSON.stringify(custodyHeld.body));
     await assert.rejects(
       new RlsPrismaImpoundRepository(runtimeRole.client).performOtherDestinationExit({
-        tenantId: tenantA.id, processId: sold.id, destinationType: "OTHER",
+        tenantId: tenantA.id, processId: custody.id, destinationType: "OTHER",
         exitAt: new Date(), reason: "Prova do portão transacional", actorId: manager.id,
         recordedAt: new Date(),
       }),
@@ -245,7 +250,23 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
       reason: "Ordem levantada", document_reference: "OFÍCIO-M0105",
     });
     assert.equal(released.response.status, 200, JSON.stringify(released.body));
-    const exitAllowed = await post(manager, `/api/v1/impound-processes/${sold.id}/exits`, {
+    const soldGenericExit = await post(manager, `/api/v1/impound-processes/${sold.id}/exits`, {
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento",
+    });
+    assert.equal(soldGenericExit.response.status, 409, JSON.stringify(soldGenericExit.body));
+    assert.equal(soldGenericExit.body.error?.reason, "exit_requires_auction_pickup");
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenantA.id, process_id: sold.id } }), 0);
+    const custodyBlocked = await post(manager, `/api/v1/impound-processes/${custody.id}/exits`, {
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada",
+    });
+    assert.equal(custodyBlocked.response.status, 409, JSON.stringify(custodyBlocked.body));
+    assert.equal(custodyBlocked.body.error?.reason, "impound_exit_held");
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenantA.id, process_id: custody.id } }), 0);
+    const custodyReleased = await post(manager, `/api/v1/impound-processes/${custody.id}/hold/release`, {
+      reason: "Ordem levantada", document_reference: "OFÍCIO-M0105",
+    });
+    assert.equal(custodyReleased.response.status, 200, JSON.stringify(custodyReleased.body));
+    const exitAllowed = await post(manager, `/api/v1/impound-processes/${custody.id}/exits`, {
       destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento",
     });
     assert.equal(exitAllowed.response.status, 201, JSON.stringify(exitAllowed.body));

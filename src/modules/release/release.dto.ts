@@ -1,13 +1,17 @@
 import type {
   ImpoundRelease,
   RecipientRelationship,
+  ReleaseApprovalView,
   ReleaseKind,
   ReleaseRequirementCheck,
   ReleaseStatus,
   ReleaseView,
   ReleaseTerm,
+  TransportMode,
 } from "./release.types.js";
-import { maskDocument, maskName } from "../parties/party.dto.js";
+import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
+import { approvedWithoutDocument } from "./release-approval.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -37,10 +41,21 @@ const INVOICE_RECIPIENT_LABELS: Record<string, string> = {
   DRIVER: "Condutor",
 };
 
+// B-LEG-M01-06a — rótulos PT-BR do transporte (linguagem de papel, nunca termo técnico na UI).
+const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
+  CONVENIADO: "Transporte conveniado",
+  THIRD_PARTY: "Transporte por terceiro",
+};
+
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (release:process / impound:read) — recipient_* são dados de domínio visíveis ao operador autorizado (RLS +
 // permissão), mas JAMAIS entram no payload da cadeia nem no audit. O portal público (Fase 5) usará DTO minimizado.
-export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false) {
+// B-LEG-M01-06a (§2.8): os campos de transporte/contato seguem a MESMA regra já documentada — sem
+// parties:read_personal, máscara pelo padrão dos contatos da Party (phone/postalCode → maskDocument;
+// street/city → maskText; number/complement/neighborhood → omitidos); carrierPlate é dado de veículo de
+// terceiro, visível ao operador autorizado (o velho exibia na lista do pátio). Nada disso entra em cadeia,
+// audit, log, telemetria ou resposta de erro.
+export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false, chargingRead = false) {
   return {
     id: release.id,
     processId: release.processId,
@@ -52,6 +67,9 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     authorityApprovedAt: release.authorityApprovedAt ? release.authorityApprovedAt.toISOString() : null,
     authorityReference: release.authorityReference ?? null,
     authorityNote: release.authorityNote ?? null,
+    // Marcas da autorização dada por dentro. O motivo escrito não sai aqui: só em `approval`, para quem autoriza.
+    approvedWithoutDocument: approvedWithoutDocument(release),
+    approvedBySamePerson: release.authoritySamePersonReason !== undefined,
     recipientName: personalDataRead ? release.recipientName ?? null : maskName(release.recipientName),
     recipientDocument: personalDataRead ? release.recipientDocument ?? null : maskDocument(release.recipientDocument),
     recipientRelationship: release.recipientRelationship ?? null,
@@ -59,12 +77,27 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     recipientPartyId: release.recipientPartyId ?? null,
     invoiceRecipientRole: release.invoiceRecipientRole ?? null,
     invoiceRecipientRoleLabel: release.invoiceRecipientRole ? INVOICE_RECIPIENT_LABELS[release.invoiceRecipientRole] : null,
+    // B-LEG-M01-06a — transporte declarado + retrato do transportador + contato do retirador (§2.8; aditivo).
+    transportMode: release.transportMode ?? null,
+    transportModeLabel: release.transportMode ? TRANSPORT_MODE_LABELS[release.transportMode] : null,
+    carrierPlate: release.carrierPlate ?? null,
+    carrierAuthorizedUntil: release.carrierAuthorizedUntil ? authorizationUntilIso(release.carrierAuthorizedUntil) : null,
+    // P-06-2=A: data INFORMADA (yyyy-mm-dd); released_at segue sendo o instante real do servidor.
+    releaseDateInformed: release.releaseDateInformed ? release.releaseDateInformed.toISOString().slice(0, 10) : null,
+    recipientPhone: personalDataRead ? release.recipientPhone ?? null : maskDocument(release.recipientPhone),
+    recipientPostalCode: personalDataRead ? release.recipientPostalCode ?? null : maskDocument(release.recipientPostalCode),
+    recipientStreet: personalDataRead ? release.recipientStreet ?? null : maskText(release.recipientStreet),
+    recipientNumber: personalDataRead ? release.recipientNumber ?? null : null,
+    recipientComplement: personalDataRead ? release.recipientComplement ?? null : null,
+    recipientNeighborhood: personalDataRead ? release.recipientNeighborhood ?? null : null,
+    recipientCity: personalDataRead ? release.recipientCity ?? null : maskText(release.recipientCity),
+    recipientState: release.recipientState ?? null,
     releasedAt: release.releasedAt ? release.releasedAt.toISOString() : null,
     repairDeadline: release.repairDeadline ? release.repairDeadline.toISOString() : null,
     // Ω5P PR-10b — observabilidade do estouro do prazo (art. 23 §1º): now > repair_deadline. NÃO muda o estado
     // (o veículo permanece RELEASED_FOR_REPAIR); a coerção (reapreensão/leilão) é Fase 4. Calculado no ato.
     repairOverdue: release.repairDeadline ? Date.now() > release.repairDeadline.getTime() : false,
-    settledTotal: release.settledTotal ?? null,
+    settledTotal: chargingRead ? release.settledTotal ?? null : null,
     createdBy: release.createdBy ?? null,
     updatedBy: release.updatedBy ?? null,
     createdAt: release.createdAt.toISOString(),
@@ -89,14 +122,30 @@ export function toReleaseRequirementCheckDto(check: ReleaseRequirementCheck) {
   };
 }
 
-export function toReleaseViewDto(view: ReleaseView, personalDataRead = false) {
+export function toReleaseViewDto(view: ReleaseView, personalDataRead = false, chargingRead = false) {
   return {
-    data: toImpoundReleaseDto(view.release, personalDataRead),
+    data: toImpoundReleaseDto(view.release, personalDataRead, chargingRead),
     checks: view.checks.map(toReleaseRequirementCheckDto),
+    approval: view.approval ? toReleaseApprovalDto(view.approval) : null,
   };
 }
 
-export function toReleaseTermDto(term: ReleaseTerm) {
+// Lista fechada: tipo, data e quem anexou. Nunca o nome do arquivo, que pode trazer dado pessoal.
+function toReleaseApprovalDto(approval: ReleaseApprovalView) {
+  return {
+    documentType: approval.documentType,
+    documents: approval.documents.map((document) => ({
+      id: document.id,
+      documentType: document.documentType,
+      uploadedAt: document.uploadedAt.toISOString(),
+      uploadedByName: document.uploadedByName ?? null,
+    })),
+    checkedLegacy: approval.checkedLegacy,
+    samePersonReason: approval.samePersonReason ?? null,
+  };
+}
+
+export function toReleaseTermDto(term: ReleaseTerm, chargingRead = false) {
   const ownerDocument = term.vehicle.ownerDocument;
   const personalDataMasked = !term.personalDataRead;
   return {
@@ -126,7 +175,10 @@ export function toReleaseTermDto(term: ReleaseTerm) {
       phone: term.personalDataRead ? term.recipient.phone : (maskDocument(term.recipient.phone) ?? ""),
     },
     yard: term.yard,
-    amount: term.amount,
+    amount: {
+      ...term.amount,
+      receivedTotal: chargingRead ? term.amount.receivedTotal : null,
+    },
     // B-LEG-IMPRESSOS-F2c-srv — lista fechada de chaves, sem id nenhum (§2.8).
     charges: {
       items: term.charges.items.map((item) => ({
@@ -134,14 +186,14 @@ export function toReleaseTermDto(term: ReleaseTerm) {
         billingModeLabel: item.billingModeLabel,
         quantity: item.quantity,
         maxQuantity: item.maxQuantity,
-        unitAmount: item.unitAmount,
-        total: item.total,
+        unitAmount: chargingRead ? item.unitAmount : null,
+        total: chargingRead ? item.total : null,
         periodText: item.periodText,
       })),
       showMaxQuantity: term.charges.showMaxQuantity,
       showPeriod: term.charges.showPeriod,
-      total: term.charges.total,
-      currency: term.charges.currency,
+      total: chargingRead ? term.charges.total : null,
+      currency: chargingRead ? term.charges.currency : null,
       observation: term.charges.observation,
     },
     personalDataMasked, // release-term-allowlist

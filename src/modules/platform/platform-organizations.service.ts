@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
+import { sendCreationInvitation, withCreationInvitation, type CreationInvitationStatus } from "../auth/services/creation-invitation.js";
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
 import { InMemoryEconomicGroupsRepository } from "../subscription-billing/economic-groups/economic-groups.repository.js";
 import { EconomicGroupsService, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
@@ -84,18 +85,25 @@ export class PlatformOrganizationsService {
     const profile = await this.runOptional(input.profile, async () => { await this.profiles.upsert(row.id, input.profile!, new Date()); });
     const subscription = await this.runOptional(input.plan, async () => { await this.subscriptions.putSubscription(row.id, { planCode: input.plan!.code, validFrom: new Date() }); });
     let temporaryPassword: string | undefined;
+    let invitation: CreationInvitationStatus | undefined;
     let admin: ProvisioningStep;
     if (!input.admin) admin = { status: "skipped" };
     else if (group.status === "failed") admin = { status: "skipped", reason: "group_step_failed" };
     else {
       try {
         if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-        const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId });
-        temporaryPassword = created.temporaryPassword; admin = { status: "done" };
+        const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
+        // B-USUARIO-CONVITE-EMAIL (CA-04) — o convite nasce na organização NOVA (`row.id`); no modo memória a
+        // criação não gera provisória e nada muda.
+        if (created.temporaryPassword !== undefined) {
+          const invited = withCreationInvitation(created, await sendCreationInvitation({ tenantId: row.id, userId: created.id, actorUserId, active: true }));
+          temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status;
+        }
+        admin = { status: "done" };
       } catch (error) { admin = failed(error); }
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {
@@ -136,10 +144,16 @@ export class PlatformOrganizationsService {
     const row = await this.requireTenant(id); this.assertNotPlatform(row);
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId });
-    return { user: { id: user.id, name: user.name, email: user.email }, ...(user.temporaryPassword ? { temporaryPassword: user.temporaryPassword } : {}) };
+    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
+    const base = { user: { id: user.id, name: user.name, email: user.email } };
+    if (user.temporaryPassword === undefined) return base;
+    const invited = withCreationInvitation(user, await sendCreationInvitation({ tenantId: id, userId: user.id, actorUserId, active: true }));
+    return { ...base, invitation: invited.invitation, ...(invited.temporaryPassword ? { temporaryPassword: invited.temporaryPassword } : {}) };
   }
 
+  // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a
+  // organização ainda não tiver ninguém ativo com alcance total. O ator da plataforma segue para a auditoria.
+  private firstManager(platformActorUserId: string) { return { firstManagerScope: "organization", platformActorUserId } as const; }
   private async createRecord(name: string, group: CreatePlatformTenantDto["group"], actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
   private async requireTenant(id: string) { const row = await this.organizations.findById(id); if (!row) throw new CoreSaasError(404, "NOT_FOUND", "platform_tenant_not_found", "Platform tenant not found."); return row; }
   private async requireGroup(id: string) { try { return await this.groups.getGroup(id); } catch { throw new CoreSaasError(404, "NOT_FOUND", "group_not_found", "Economic group not found."); } }

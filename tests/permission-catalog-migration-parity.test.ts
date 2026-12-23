@@ -93,7 +93,6 @@ const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "tags:update",
   "pois:update",
   "jurisdiction:update",
-  "release:approve",
   "vehicle_identity:merge",
   "service_quotes:update",
   "service_quotes:approve",

@@ -123,7 +123,7 @@ function sharesYardOrBranch(left: EffectiveUserAccessScope, right: EffectiveUser
 }
 
 // Todo recurso do escopo interno está no externo. ORGANIZATION interno só cabe em externo ORGANIZATION.
-function scopeFitsWithin(inner: EffectiveUserAccessScope, outer: EffectiveUserAccessScope): boolean {
+export function scopeFitsWithin(inner: EffectiveUserAccessScope, outer: EffectiveUserAccessScope): boolean {
   if (outer.organizationWide) return true;
   if (inner.organizationWide) return false;
   const pairs: ReadonlyArray<readonly [ReadonlySet<string>, ReadonlySet<string>]> = [

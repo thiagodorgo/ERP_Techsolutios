@@ -11,6 +11,7 @@ import {
   Calculator,
   CalendarCheck,
   Car,
+  CarFront,
   CheckCircle,
   CircleUserRound,
   ClipboardList,
@@ -41,6 +42,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  ShoppingCart,
   ShieldCheck,
   Smartphone,
   Tablet,
@@ -85,6 +87,7 @@ const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon
 const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
+const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
 const MULTAS: NavItem = { label: "Multas", path: "/fleet/fines", icon: Gavel };
 const SEGUROS: NavItem = { label: "Seguros", path: "/fleet/insurance", icon: ShieldCheck };
 const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTriangle };
@@ -105,6 +108,7 @@ const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
 const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatorios/entradas-saidas", icon: ClipboardList };
 const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
+const ESTOQUE_CUSTODIA: NavItem = { label: "Estoque em custódia", path: "/relatorios/estoque", icon: CarFront };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -184,13 +188,13 @@ const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
@@ -210,7 +214,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -221,10 +225,10 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   despacho: [DESPACHOS, MAPA],
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
-  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
-  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
   patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
@@ -266,8 +270,8 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // AUDITORIA sai: o guard da rota é audit:read, que a matriz (l.56, "scoped") não concede sem recorte — o item só
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
-    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
+    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -323,6 +327,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/classificacoes-financeiras",
   "/relatorios/entradas-saidas",
   "/relatorios/remocoes",
+  "/relatorios/estoque",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
   "/cadastros/cidades",
@@ -339,6 +344,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/tarifas",
   "/fleet/fuel",
   "/fleet/maintenance",
+  "/fleet/purchase-orders",
   "/fleet/fines",
   "/fleet/insurance",
   "/fleet/damages",
@@ -466,6 +472,13 @@ export function canAccessFinancialClassifications(permissions: readonly string[]
   return hasRead && permissions.includes("screen:registry.financialClassifications");
 }
 
+/** B-LEG-M13-03 F2 — leitura de relatório E de valores E chave nominal da tela (dinheiro: as três, nunca "qualquer uma"). */
+export function canAccessStockCustody(permissions: readonly string[]): boolean {
+  const hasRead = permissions.includes("reports:read");
+  const hasMoney = permissions.includes("reports:money:read");
+  return hasRead && hasMoney && permissions.includes("screen:reports.stock");
+}
+
 export type ProcessReportKey = "movements" | "removals";
 export const PROCESS_REPORT_ACCESS: Readonly<Record<ProcessReportKey, { readonly path: string; readonly read: readonly string[]; readonly screen: string }>> = {
   movements: { path: ENTRADAS_SAIDAS.path, read: ["reports:read", "reports:yard_in_out"], screen: "screen:reports.processMovements" },
@@ -533,6 +546,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessFinancialClassifications(permissions)) {
     hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
+  }
+  if (permissions && !canAccessStockCustody(permissions)) {
+    hidden.add(ESTOQUE_CUSTODIA.path);
   }
   // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
   // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).

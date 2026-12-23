@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, Plus, RefreshCw, Trash2, UserRound, Wallet } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
@@ -57,6 +57,8 @@ const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "ce
 export function ExtratoProfissionalPage() {
   const { operatorProfileId: paramId } = useParams();
   const navigate = useNavigate();
+  // Trocar o profissional recomeça a tela; quem veio do seletor (setas do teclado) continua com o foco nele.
+  const veioDoSeletor = (useLocation().state as { readonly seletor?: boolean } | null)?.seletor === true;
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -112,7 +114,7 @@ export function ExtratoProfissionalPage() {
     (id: string) => {
       setActionError(null);
       setActionNotice(null);
-      navigate(id ? `/fleet/statement/${id}` : "/fleet/statement");
+      navigate(id ? `/fleet/statement/${id}` : "/fleet/statement", { state: { seletor: true } });
     },
     [navigate],
   );
@@ -135,6 +137,8 @@ export function ExtratoProfissionalPage() {
       } catch (removeError) {
         // RN-EXT-01 — 409 statement_entry_locked → mensagem do AutEM (trava de integridade).
         setActionError(interpretRemoveError(removeError));
+        // Falhou, mas pode ter saído (ou outra pessoa já o retirou): o extrato relido mostra o que vale.
+        await refresh();
       } finally {
         setBusyGroupId(null);
       }
@@ -264,6 +268,7 @@ export function ExtratoProfissionalPage() {
             <Select
               label="Profissional"
               value={selectedId}
+              autoFocus={veioDoSeletor}
               aria-label="Selecionar profissional"
               onChange={(event) => changeProfessional(event.target.value)}
             >
@@ -416,6 +421,7 @@ export function ExtratoProfissionalPage() {
             setActionNotice("Ajuste registrado no extrato.");
             void refresh();
           }}
+          onReload={() => void refresh(true)}
         />
       ) : null}
     </section>

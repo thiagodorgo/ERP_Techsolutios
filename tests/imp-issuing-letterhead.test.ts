@@ -147,10 +147,10 @@ async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
-test("T-01: os 31 papéis — 200 com o timbre para quem tem impound:read, 403 permission_required para quem não tem", async () => {
+test("T-01: os 32 papéis — 200 com o timbre para quem tem impound:read, 403 permission_required para quem não tem", async () => {
   await withFixture(async (f) => {
     const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
-    assert.equal(roles.length, 31);
+    assert.equal(roles.length, 32);
     for (const role of roles) {
       const got = await json(f, `/impound-processes/${f.processA}/issuing-letterhead`, headers(f, 0, role));
       if (ROLE_PERMISSIONS[role].includes("impound:read")) assert.equal(got.status, 200, role);

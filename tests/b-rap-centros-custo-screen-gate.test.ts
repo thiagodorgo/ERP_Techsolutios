@@ -42,16 +42,16 @@ test("T-06 catálogo classifica GET/POST/PATCH de centros de custo para a tela �
   }
 });
 
-test("T-06 legacy finance exige ação, tela única e caminho; caminho e chave antigos negam sem chamar o serviço", async () => {
+test("T-06 legacy finance exige ação e a chave da tela única, com qualquer página; a chave antiga nega sem chamar o serviço", async () => {
   for (const attempt of ATTEMPTS) {
     const allowed = await run(attempt, [attempt.action, SCREEN], PATH);
     assert.deepEqual(allowed, { status: 0, reason: "", nextCalls: 1 }, `${attempt.method} permitido`);
 
     const noHeader = await run(attempt, [attempt.action, SCREEN], undefined);
-    assert.deepEqual(noHeader, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
+    assert.deepEqual(noHeader, { status: 0, reason: "", nextCalls: 1 }, "a página informada não decide");
 
     const wrongPath = await run(attempt, [attempt.action, SCREEN], "/cadastros/financeiras");
-    assert.deepEqual(wrongPath, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
+    assert.deepEqual(wrongPath, { status: 0, reason: "", nextCalls: 1 });
 
     const noAction = await run(attempt, [SCREEN], PATH);
     assert.deepEqual(noAction, { status: 403, reason: "permission_required", nextCalls: 0 });
@@ -59,8 +59,10 @@ test("T-06 legacy finance exige ação, tela única e caminho; caminho e chave a
     const noScreen = await run(attempt, [attempt.action], PATH);
     assert.deepEqual(noScreen, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
 
-    const oldPath = await run(attempt, [attempt.action, SCREEN], OLD_PATH);
-    assert.deepEqual(oldPath, { status: 403, reason: "screen_permission_required", nextCalls: 0 }, `${attempt.method} caminho antigo`);
+    for (const path of [undefined, "/cadastros/financeiras", OLD_PATH]) {
+      const noKey = await run(attempt, [attempt.action], path);
+      assert.deepEqual(noKey, { status: 403, reason: "screen_permission_required", nextCalls: 0 }, `${attempt.method} sem a chave`);
+    }
 
     const oldKey = await run(attempt, [attempt.action, OLD_SCREEN], PATH);
     assert.deepEqual(oldKey, { status: 403, reason: "screen_permission_required", nextCalls: 0 }, `${attempt.method} chave antiga`);

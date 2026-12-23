@@ -10,10 +10,22 @@ Uma diferença financeira só deixa de bloquear quando vem acompanhada de explic
 
 ## M08 — pessoas (B-LEG-M08-08)
 
-Cada linha das 19 tabelas recebe um destino primário, nesta precedência: `estrutura`, `histórico`, `trabalho` ou `espera`. A soma é conferida por tabela e por código da empresa antiga, dentro da mesma transação que grava o checkpoint. Linha repetida, sem chave ou sem destino recusa a partição antes do commit.
+Cada linha das 19 tabelas recebe um destino primário, nesta precedência: `estrutura`, `histórico`, `trabalho` ou `espera`. A soma é conferida por tabela e por código da empresa antiga, dentro da mesma transação que grava o checkpoint. Linha repetida, sem chave ou sem destino recusa a partição antes do commit. A chave de origem é única na tabela inteira, em qualquer empresa: a mesma chave em duas empresas da mesma tabela recusa a partição da segunda, e o lote não fecha.
 
 O ensaio informa por empresa somente oito agregados: entradas, pessoas tocadas, pessoas criadas, pessoas reaproveitadas, fusões automáticas por documento válido, sugestões sem fusão, esperas e esperas por motivo. O código da empresa antiga é a chave do agregado; nome, documento, contato e demais dados pessoais não entram no relatório.
 
-Enquanto a P-D3 não tiver decisão do dono, cada linha de `conta_corrente` fica no destino contábil `espera`, sem criar pendência, e é mostrada separadamente em `awaitingOwnerDecision`. Nenhum destino financeiro foi presumido.
+Enquanto a P-D3 não tiver decisão do dono, cada linha de `conta_corrente` sem outro destino fica no destino contábil `espera`, sem criar pendência, e é mostrada separadamente em `awaitingOwnerDecision`. Nenhum destino financeiro foi presumido.
 
 A carga real continua proibida até a virada e até o fechamento das travas do leitor legado. Esta reconciliação usa somente fixtures sintéticas no ensaio.
+
+## M01 — excluídos no sistema antigo (B-GRV-CARGA-EXCLUIDOS)
+
+A conta da projeção de veículos fecha com o excluído à parte: `lidas = processos + espera + já carregados + excluídos`.
+No total do lote, processo, já carregado e excluído somam como preservados (`rows_written`); só a espera soma em
+`rows_held`. O checkpoint guarda `excluded`, `excludedByReason` (o primeiro sinal que casa: dinheiro recebido, cobrança
+aberta, item travado, foto ou vistoria, nada preso) e `noticesByReason`, que são avisos fora da soma. Vistoria de veículo
+excluído fica no arquivo, conta em `excluded` do M02 e não vira pendência.
+
+Toda coluna de exclusão do sistema antigo está em `src/modules/legacy-import/contracts/legacy-deletion-marks.ts`, com o
+tratamento de cada importador; `tests/b-grv-carga-marcas-guard.test.ts` cai com coluna nova ou importador novo sem dono.
+Na carga de pessoas, a linha excluída (e a filha de veículo excluído) vai ao arquivo e não cria pessoa.

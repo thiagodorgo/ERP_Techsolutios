@@ -17,6 +17,7 @@ import type {
   ProfilesView,
   ScreenMatrix,
 } from "../access-profiles.types";
+import { hasOrganizationView } from "../users.adapter";
 import { UsersFilterChips } from "../components/UsersAccessPanels";
 import { useAccessProfiles } from "../useAccessProfiles";
 
@@ -208,8 +209,9 @@ export function isBroadAccess(role: EnrichedRole): boolean {
   return role.kind !== "platform" && (role.permissions.includes("users.manage") || role.permissions.includes("roles.manage"));
 }
 
+// A "Visão da organização" é concessão da ficha da pessoa, não perfil: fica fora desta tela.
 export function visibleProfiles(roles: readonly EnrichedRole[]): EnrichedRole[] {
-  return roles.filter((role) => role.kind !== "platform");
+  return roles.filter((role) => role.kind !== "platform" && !hasOrganizationView([role.role]));
 }
 
 export function filterProfiles(

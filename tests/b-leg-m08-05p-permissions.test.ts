@@ -79,6 +79,7 @@ const EXPECTED_PARTY_ACCESS: Readonly<Record<Role, readonly string[]>> = {
   legacy_complement_manage_users: [],
   legacy_complement_notify_presentations: ["parties:read", "parties:read_personal", "parties:update_address"],
   legacy_complement_transport_authorizations: ["parties:screen_authorized_transporters"], legacy_complement_management_reports: [],
+  organization_view: [],
 };
 
 function rolesWith(permission: Permission): string[] {
@@ -462,8 +463,8 @@ test("T-C9: Gestor recebe a carta completa, igual à do supervisor, e a abertura
     getMemoryPartyRepositoryForTests().reset();
   }
 });
-test("T-C11: tabela fixa dos 31 papéis impede qualquer delta lateral", () => {
-  assert.equal(DEFAULT_ROLES.length, 31);
+test("T-C11: tabela fixa dos 32 papéis impede qualquer delta lateral", () => {
+  assert.equal(DEFAULT_ROLES.length, 32);
   assert.deepEqual(Object.keys(EXPECTED_PARTY_ACCESS), [...DEFAULT_ROLES]);
   for (const role of DEFAULT_ROLES) assert.deepEqual(RELEVANT(ROLE_PERMISSIONS[role]), EXPECTED_PARTY_ACCESS[role], role);
 });

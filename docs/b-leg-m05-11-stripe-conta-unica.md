@@ -44,3 +44,31 @@ Tarifa efetiva ausente ou diferente abre uma única `BillingProviderReconciliati
 ou alterar pagador, total ou partes. `platform:billing:read` consulta; `platform:billing:settle` registra uma decisão
 filha imutável e fecha OPEN→CLOSED sem efeito monetário automático. A fila de reconciliação é global e sem RLS,
 como `billing_statement_refs`; somente as rotas do Console da Plataforma a expõem.
+
+## Travas do adaptador antes de ligar o Stripe
+
+Consulta documental em 2026-12-23, sem credencial e sem chamada à API:
+
+- **Tarifa efetiva:** `latest_charge` vem como id e é nulo até a primeira tentativa de confirmação; por isso `getCharge`
+  pede `expand[]=latest_charge.balance_transaction`. O `balance_transaction` também pode ser nulo (captura assíncrona).
+  Tarifa ausente, inválida ou em moeda diferente de BRL fica ausente e segue para a reconciliação; nunca vira zero.
+- **Reembolso:** antes do POST, o adaptador relê a cobrança com `expand[]=latest_charge`. Exige BRL, `amount_received`
+  positivo e `amount_refunded` conhecido, e recusa o valor que passar de `amount_received - amount_refunded`. Assim,
+  vários parciais somados não passam do recebido. Em toda recusa não há POST. Entre a leitura e o POST, o Stripe é a
+  autoridade: ele também recusa reembolso acima do saldo restante.
+- **Busca por referência:** página sem lista, ou com qualquer valor ausente, zero, negativo, fracionário ou inseguro,
+  falha inteira. Não sai lista parcial nem candidato de valor zero.
+
+Fontes: `https://docs.stripe.com/api/payment_intents/object`, `https://docs.stripe.com/api/charges/object`,
+`https://docs.stripe.com/api/refunds/create`, `https://docs.stripe.com/api/expanding_objects` e
+`https://docs.stripe.com/api/balance_transactions/object`.
+
+O item `balance_transaction_refetch_for_fee` sai da lista pendente do adaptador; `confirmation_event_delay` continua
+pendente de homologação. O Stripe segue desligado: nenhuma destas travas o liga.
+
+Limites conhecidos, a resolver antes de ligar:
+
+- O reembolso não envia chave de idempotência, porque a porta comum não a
+  recebe. Se a resposta de um parcial se perder e ele for repetido, o segundo parcial é aceito enquanto couber no saldo.
+- A busca por referência usa a API de busca do Stripe, que não garante ver uma cobrança recém-criada
+  (`https://docs.stripe.com/search`, atualização dos dados). Lista vazia logo depois de um POST não prova ausência.

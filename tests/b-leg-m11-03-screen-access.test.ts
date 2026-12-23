@@ -16,6 +16,8 @@ import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.regist
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
   "/change-password",
+  "/accept-invitation", // B-USUARIO-CONVITE-EMAIL F4: página pública do link do e-mail, sem sessão (como /login)
+  "/reset-password", // B-USUARIO-CONVITE-EMAIL F4: idem, recuperação de senha
   "/select-context",
   "/patios",
   "/finance/charges",
@@ -40,8 +42,16 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
   assert.ok(
     TENANT_SCREEN_PERMISSION_KEYS.filter(
-      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission),
+      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
+  );
+  // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — Estoque em custódia mostra saldo: só quatro perfis, e a Consulta não é um deles.
+  const stock = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "reports.stock");
+  assert.deepEqual([stock?.path, stock?.actionPermissions], ["/relatorios/estoque", ["screen:reports.stock"]]);
+  assert.deepEqual(NAVIGATION_REGISTRY.find((item) => item.id === "reports.stock")?.requiredPermissions, ["reports:money:read"]);
+  assert.deepEqual(
+    Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.stock")).map(([role]) => role).sort(),
+    ["auditor", "finance", "manager", "tenant_admin"],
   );
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
@@ -84,8 +94,10 @@ test("A-03: operação de tela exige módulo, tela classificada e ação no back
     json(body: { error?: { reason?: string } }) { reason = body.error?.reason ?? ""; return this; },
   };
 
+  // B-GRV-TELA-OPERACAO-PATIO: sem nenhuma das telas ligadas, 403 — a página informada não substitui a chave.
+  const withoutScreenKey = { ...baseRequest.tenantContext, permissions: ["impound:read"] };
   await middleware(
-    { ...baseRequest, header: () => undefined } as never,
+    { ...baseRequest, tenantContext: withoutScreenKey, header: () => "/patios/processos/process-1" } as never,
     response as never,
     (() => { nextCalls += 1; }) as never,
   );
@@ -102,6 +114,13 @@ test("A-03: operação de tela exige módulo, tela classificada e ação no back
   );
   assert.equal(status, 0);
   assert.equal(nextCalls, 1);
+  await middleware(
+    { ...baseRequest, header: () => undefined } as never,
+    response as never,
+    (() => { nextCalls += 1; }) as never,
+  );
+  assert.equal(status, 0, "com a chave, a falta do cabeçalho não barra");
+  assert.equal(nextCalls, 2);
   assert.deepEqual(
     screensForOperation("GET", "/api/v1/impound-processes/process-1").map((screen) => screen.permission),
     ["screen:patios.processes", permission],

@@ -15,13 +15,16 @@ import { AUTHORITY_UNIT_MAX_DEPTH, type AuthorityUnitActorContext } from "../src
 // B-LEG-M09-02 — unidades da autoridade: CRUD + desativação LÓGICA (T-001), resolução recursiva de
 // descendentes com teto/guarda de ciclo e isolamento por tenant (T-002) e a matriz 403 do RBAC (T-017).
 
+// B-SEG-RECORTE-PATIO F10c — a escrita exige o leitor de alcance; estes casos supõem a organização inteira.
+const ORGANIZATION_READER = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
 function actor(): AuthorityUnitActorContext {
   return { tenantId: randomUUID(), userId: randomUUID() };
 }
 
 test("T-001 CRUD de unidade: cria órgão/filha/neta, lista com filtros e desativa sem apagar a linha", async () => {
   const repository = new InMemoryAuthorityUnitRepository();
-  const service = new AuthorityUnitService(repository);
+  const service = new AuthorityUnitService(repository, ORGANIZATION_READER);
   const a = actor();
 
   const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Central" });
@@ -72,7 +75,7 @@ test("T-001 CRUD de unidade: cria órgão/filha/neta, lista com filtros e desati
 
 test("T-002 descendantUnitIds: self+filhos+neta, EXCLUI ancestrais e outro tenant, com teto e guarda de ciclo", async () => {
   const repository = new InMemoryAuthorityUnitRepository();
-  const service = new AuthorityUnitService(repository);
+  const service = new AuthorityUnitService(repository, ORGANIZATION_READER);
   const a = actor();
   const orgao = await service.create(a, { kind: "ORGAO", name: "Órgão Raiz" });
   const delegacia = await service.create(a, { kind: "DELEGACIA", name: "Delegacia A", parent_unit_id: orgao.id });
@@ -99,7 +102,7 @@ test("T-002 descendantUnitIds: self+filhos+neta, EXCLUI ancestrais e outro tenan
 
   // TETO de profundidade: cadeia maior que o teto devolve no máximo 1 (raiz) + MAX_DEPTH níveis.
   const cadeia = new InMemoryAuthorityUnitRepository();
-  const servicoCadeia = new AuthorityUnitService(cadeia);
+  const servicoCadeia = new AuthorityUnitService(cadeia, ORGANIZATION_READER);
   let pai: string | null = null;
   let raizCadeia = "";
   for (let level = 0; level < AUTHORITY_UNIT_MAX_DEPTH + 8; level += 1) {

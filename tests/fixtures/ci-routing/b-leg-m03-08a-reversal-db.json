@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-08a-reversal-db.test.ts",
+  "destination": "postgres",
+  "reason": "Estorno da quitação exige PostgreSQL: transação, travas, corrida, recorte de pátio e RLS sob papel sem privilégio."
+}

@@ -14,6 +14,8 @@ export type LegacyBilledPeriodResult = {
   readonly status: LegacyBilledPeriodStatus;
   readonly checkedAt: Date | null;
   readonly legacyBilledThrough: Date | null;
+  // Resposta sobre as OUTRAS cobranças do antigo (reboque, taxas). Ausente quando não há registro; nunca sai no contrato.
+  readonly otherCharges?: string | null;
 };
 
 export type ReleaseLegacyBilledPeriodPort = (
@@ -28,6 +30,7 @@ type LegacyBilledPeriodDecisionInput = {
     readonly status: string;
     readonly checkedAt: Date;
     readonly legacyBilledThrough: Date | null;
+    readonly otherCharges: string | null;
   } | null;
 };
 
@@ -39,7 +42,9 @@ export function decideLegacyBilledPeriod(input: LegacyBilledPeriodDecisionInput)
   if (input.latest === null) {
     return { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null };
   }
-  const status = input.latest.status === "confirmed" || input.latest.status === "divergent"
+  // "Conferido" sem a resposta sobre as outras cobranças do antigo conta como pendente (falha fechada).
+  const answered = input.latest.otherCharges !== null;
+  const status = (input.latest.status === "confirmed" && answered) || input.latest.status === "divergent"
     ? input.latest.status
     : "pending";
   return {
@@ -47,7 +52,85 @@ export function decideLegacyBilledPeriod(input: LegacyBilledPeriodDecisionInput)
     status,
     checkedAt: input.latest.checkedAt,
     legacyBilledThrough: input.latest.legacyBilledThrough,
+    otherCharges: input.latest.otherCharges,
   };
+}
+
+// O antigo cobrou e recebeu TUDO o que o veículo devia: a liberação pode sair sem cobrança nova no ERP. "Nada cobrado"
+// (sem data) e "há outras cobranças em aberto" continuam exigindo cobrança lançada; diária esperada também.
+export function isLegacyPaidInFull(result: LegacyBilledPeriodResult, expectedDailyCount: number): boolean {
+  return result.applies
+    && result.status === "confirmed"
+    && result.legacyBilledThrough !== null
+    && result.otherCharges === "none"
+    && expectedDailyCount === 0;
+}
+
+// Base da diária de um processo do antigo: hold = parada até "conferido" com resposta; through = último dia cobrado.
+export type LegacyChargeBasis = { readonly hold: boolean; readonly through: string | null };
+
+export function decideLegacyChargeBasis(
+  legacyMapped: number,
+  latest: LegacyBilledPeriodDecisionInput["latest"],
+): LegacyChargeBasis | null {
+  // Comum ou SÓ promovido do arquivo (P2 aberta): a diária corre como hoje.
+  if (legacyMapped === 0) return null; // LEGACY_BASIS_ORIGIN
+  const result = decideLegacyBilledPeriod({ legacyMapped: true, promotedFromArchive: false, latest });
+  const hold = result.status !== "confirmed";
+  // Coluna DATE: a data sai como texto, sem fuso.
+  return { hold, through: hold ? null : result.legacyBilledThrough?.toISOString().slice(0, 10) ?? null };
+}
+
+export async function readLegacyChargeBasisTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<LegacyChargeBasis | null> {
+  const legacyMapped = await countLegacyMapTx(tx, tenantId, processId);
+  return decideLegacyChargeBasis(legacyMapped, legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId));
+}
+
+// Alguém já respondeu aqui sobre as outras cobranças do antigo? A carga F11b chama isto e PULA o processo respondido
+// (P-F11B-RESPEITA-CONFERENCIA). Vale qualquer registro com resposta: o que foi lançado continua no livro mesmo que o
+// registro seguinte seja "divergente".
+export async function legacyOtherChargesAnsweredTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<boolean> {
+  const answered = await tx.legacyBilledPeriodCheck.count({
+    where: { tenant_id: tenantId, impound_process_id: processId, other_charges: { not: null } },
+  });
+  return answered > 0;
+}
+
+function countLegacyMapTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<number> {
+  return tx.legacyRecordMap.count({
+    where: {
+      tenant_id: tenantId,
+      source_system: "patio_legacy",
+      source_table: "veiculos",
+      target_model: "ImpoundProcess",
+      target_id: processId,
+    },
+  });
+}
+
+async function readLatestCheckTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<LegacyBilledPeriodDecisionInput["latest"]> {
+  const latest = await tx.legacyBilledPeriodCheck.findFirst({
+    where: { tenant_id: tenantId, impound_process_id: processId },
+    orderBy: { seq: "desc" },
+  });
+  return latest ? {
+    status: latest.status,
+    checkedAt: latest.checked_at,
+    legacyBilledThrough: latest.legacy_billed_through,
+    otherCharges: latest.other_charges,
+  } : null;
 }
 
 export async function readLegacyBilledPeriodTx(
@@ -56,15 +139,7 @@ export async function readLegacyBilledPeriodTx(
   processId: string,
 ): Promise<LegacyBilledPeriodResult> {
   const [legacyMapped, promotedFromArchive, latest] = await Promise.all([
-    tx.legacyRecordMap.count({
-      where: {
-        tenant_id: tenantId,
-        source_system: "patio_legacy",
-        source_table: "veiculos",
-        target_model: "ImpoundProcess",
-        target_id: processId,
-      },
-    }),
+    countLegacyMapTx(tx, tenantId, processId),
     tx.historicalLink.count({
       where: {
         tenant_id: tenantId,
@@ -73,19 +148,12 @@ export async function readLegacyBilledPeriodTx(
         relation: PROMOTION_LINK_RELATION,
       },
     }),
-    tx.legacyBilledPeriodCheck.findFirst({
-      where: { tenant_id: tenantId, impound_process_id: processId },
-      orderBy: { seq: "desc" },
-    }),
+    readLatestCheckTx(tx, tenantId, processId),
   ]);
   return decideLegacyBilledPeriod({
     legacyMapped: legacyMapped > 0,
     promotedFromArchive: promotedFromArchive > 0,
-    latest: latest ? {
-      status: latest.status,
-      checkedAt: latest.checked_at,
-      legacyBilledThrough: latest.legacy_billed_through,
-    } : null,
+    latest,
   });
 }
 
@@ -94,7 +162,7 @@ export async function assertLegacyBilledPeriodConfirmedTx(
   tenantId: string,
   processId: string,
   _gesture: "start" | "consume",
-): Promise<void> {
+): Promise<LegacyBilledPeriodResult> {
   let result: LegacyBilledPeriodResult;
   try {
     result = await readLegacyBilledPeriodTx(tx, tenantId, processId);
@@ -104,6 +172,7 @@ export async function assertLegacyBilledPeriodConfirmedTx(
   if (result.applies && result.status !== "confirmed") {
     throw unconfirmedError();
   }
+  return result;
 }
 
 export function createPrismaLegacyBilledPeriodReader(client: PrismaClient): ReleaseLegacyBilledPeriodPort {

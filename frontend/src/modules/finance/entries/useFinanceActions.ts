@@ -5,7 +5,7 @@ import type { CreateFinancialAccountPayload, FinancialAccount } from "../account
 import { deleteFinancialTitle, getFinancialTitle, payFinancialTitle, updateFinancialTitle } from "../titles/financial-titles.service";
 import type { BaixaPaymentMethod, FinancialTitle, PatchFinancialTitlePayload, PayFinancialTitlePayload } from "../titles/financial-titles.types";
 import { cancelCheque, createFinancialEntry, deleteFinancialEntry, getFinancialEntry, listPendingChequesForTitle, reconcileFinancialEntry, reverseFinancialEntry, unlinkChequeFromTitle } from "./financial-entries.service";
-import type { CreateFinancialEntryPayload, DivergenceType, FinanceApiContext, FinancialEntry, ReconcilePayload, TitleCheque, UnlinkResult } from "./financial-entries.types";
+import type { CreateFinancialEntryPayload, CreateFinancialEntryResult, DivergenceType, FinanceApiContext, FinancialEntry, ReconcilePayload, TitleCheque, UnlinkResult } from "./financial-entries.types";
 
 // B-SAN3-12b (§6.3 do plano) — as AÇÕES de dinheiro do Financeiro, as mesmas nas 3 aparências: baixar, reler o título,
 // ler os cheques pendentes do título, trocar a vinculação do cheque, cancelar o cheque desvinculado (E2/R5),
@@ -110,10 +110,10 @@ export type FinanceActions = {
   readonly reconcile: (entryId: string, payload: ReconcilePayload) => Promise<FinancialEntry>;
   readonly rereadEntry: (entryId: string) => Promise<FinancialEntry>;
   readonly createAccount: (payload: CreateFinancialAccountPayload) => Promise<FinancialAccount>;
-  readonly createEntry: (payload: CreateFinancialEntryPayload) => Promise<FinancialEntry>;
+  readonly createEntry: (payload: CreateFinancialEntryPayload) => Promise<CreateFinancialEntryResult>;
   // B-J4-FINANCEIRO-DIA — estorno/exclusão de lançamento e edição/exclusão de título.
-  readonly reverseEntry: (entryId: string) => Promise<FinancialEntry>;
-  readonly deleteEntry: (entryId: string) => Promise<void>;
+  readonly reverseEntry: (entryId: string, reason?: string) => Promise<FinancialEntry>;
+  readonly deleteEntry: (entryId: string, reason?: string) => Promise<void>;
   readonly updateTitle: (titleId: string, patch: PatchFinancialTitlePayload) => Promise<FinancialTitle>;
   readonly deleteTitle: (titleId: string) => Promise<void>;
 };
@@ -130,8 +130,8 @@ export function useFinanceActions(context: FinanceApiContext): FinanceActions {
       rereadEntry: (entryId) => getFinancialEntry(context, entryId),
       createAccount: (payload) => createFinancialAccount(context, payload),
       createEntry: (payload) => createFinancialEntry(context, payload),
-      reverseEntry: (entryId) => reverseFinancialEntry(context, entryId),
-      deleteEntry: (entryId) => deleteFinancialEntry(context, entryId),
+      reverseEntry: (entryId, reason) => reverseFinancialEntry(context, entryId, reason),
+      deleteEntry: (entryId, reason) => deleteFinancialEntry(context, entryId, reason),
       updateTitle: (titleId, patch) => updateFinancialTitle(context, titleId, patch),
       deleteTitle: (titleId) => deleteFinancialTitle(context, titleId),
     }),

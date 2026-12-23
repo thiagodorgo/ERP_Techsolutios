@@ -10,6 +10,7 @@ import {
   type UserAccessScopeReader,
   type UserAccessScopeType,
 } from "../access-scope/user-access-scope.js";
+import { assertWriterCoversTarget, assertWriterMayTouchTarget } from "../access-scope/effective-reach.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // B-LEG-M09-02 — escrita/leitura do escopo de acesso do usuário (tabela user_access_scopes, linha-por-tipo,
@@ -188,6 +189,23 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       await tx.$queryRaw`
         SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.userId}::uuid FOR NO KEY UPDATE /* recorte-patio-03r scope-replace */
       `;
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — a rota já recusou; aqui a conta é refeita sob a trava, para a troca que chegou antes.
+      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
+      await assertWriterMayTouchTarget(tx, writerAndTarget);
+      // B-FECHA-CADASTROS-USUARIO — departamento (equipe administrativa) não é escopo de acesso. O tipo NÃO entra no
+      // WHERE: filtrada no SQL, a equipe que um PATCH em voo está mudando ainda apareceria como operacional e passaria
+      // sem trava; sem o filtro, o FOR SHARE espera o PATCH e devolve o tipo confirmado. Equipe de outra organização
+      // não aparece e segue o caminho do UUID inexistente. Antes do deleteMany: a recusa não apaga o escopo vigente.
+      const teamIds = input.scopes.flatMap((scope) => (scope.scopeType === "TEAM" && scope.resourceId ? [scope.resourceId] : []));
+      if (teamIds.length > 0) {
+        const teams = await tx.$queryRaw<Array<{ id: string; type: string }>>`
+          SELECT id, type FROM teams WHERE tenant_id = ${input.tenantId}::uuid AND id = ANY(${teamIds}::uuid[]) ORDER BY id FOR SHARE /* fecha-cadusu team-type */
+        `;
+        const administrativeTeamIds = teams.filter((team) => team.type === "administrative").map((team) => team.id);
+        if (administrativeTeamIds.length > 0) {
+          throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "team_scope_administrative", "TEAM scope requires an operational team.");
+        }
+      }
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {
         await tx.userAccessScope.createMany({
@@ -200,6 +218,9 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
           })),
         });
       }
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — lista vazia num administrador vale empresa inteira: quem decide é o alcance que
+      // sobrou, não o que foi pedido. A recusa desfaz o deleteMany.
+      await assertWriterCoversTarget(tx, writerAndTarget);
       return tx.userAccessScope.findMany({
         where: { tenant_id: input.tenantId, user_id: input.userId },
         orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],

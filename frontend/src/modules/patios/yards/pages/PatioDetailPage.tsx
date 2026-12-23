@@ -167,16 +167,20 @@ export function PatioDetailPage() {
   // remove (replace, sem lixo no histórico); montar com ?dossie= já preenchido (refresh/link) abre automaticamente.
   const [searchParams, setSearchParams] = useSearchParams();
   const dossieProcessId = searchParams.get(DOSSIE_PARAM);
+  // B-GRV-TELA-TROCA-DE-REGISTRO (F1c) — com janela ou aviso à vista sobre a ficha, ela não troca de veículo (Voltar, Avançar,
+  // link): título, dados e gravação seguem no veículo em que a pessoa digitou. Solta a trava, abre a do endereço, do zero.
+  const [heldDossie, setHeldDossie] = useState<string | null>(null);
+  const shownDossie = heldDossie ?? dossieProcessId;
 
   const openDossie = useCallback(
     (processId: string) => setSearchParams(setDossieParam(searchParams, processId)),
     [searchParams, setSearchParams],
   );
 
-  const closeDossie = useCallback(
-    () => setSearchParams(clearDossieParam(searchParams), { replace: true }),
-    [searchParams, setSearchParams],
-  );
+  const closeDossie = useCallback(() => {
+    setHeldDossie(null);
+    setSearchParams(clearDossieParam(searchParams), { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const context = useMemo(
     () => ({
@@ -531,7 +535,9 @@ export function PatioDetailPage() {
 
       {/* Ω-VID PR-07 — dossiê do veículo (modal grande com abas), aberto pela vaga ocupada e por ?dossie= (deep-link).
           A presença do param dirige a abertura (refresh/link compartilhado reabrem o modal no processo certo). */}
-      {dossieProcessId ? <VehicleDossieModal processId={dossieProcessId} onClose={closeDossie} /> : null}
+      {shownDossie ? (
+        <VehicleDossieModal key={shownDossie} processId={shownDossie} otherRequested={shownDossie !== dossieProcessId} onHoldChange={setHeldDossie} onClose={closeDossie} />
+      ) : null}
     </section>
   );
 }

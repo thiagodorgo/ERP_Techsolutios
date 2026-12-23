@@ -275,9 +275,9 @@ test("T-F2a-13: autoridade, ausência de alçada e concessão total", async () =
   }
 });
 
-test("T-F2a-14: matriz fechada dos 31 papéis deriva do catálogo", async () => {
+test("T-F2a-14: matriz fechada dos 32 papéis deriva do catálogo", async () => {
   const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
-  assert.equal(roles.length, 31);
+  assert.equal(roles.length, 32);
   const calculated = roles.filter((role) => ROLE_PERMISSIONS[role].includes("impound:read") && ROLE_PERMISSIONS[role].includes("release:process"));
   assert.deepEqual(calculated.sort(), ["tenant_admin", "platform_admin", "super_admin", "manager", "legacy_release_operator", "legacy_yard_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"].sort());
   for (const role of roles) {
@@ -330,8 +330,12 @@ test("T-F2a-15: serviço sem leitores fecha pela rota antes de qualquer leitura"
 });
 
 test("T-F2a-16: perfil legado precisa da tela de liberações", async () => {
-  for (const path of ["", "/patios/processos"]) {
-    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+  for (const path of ["", "/patios/processos", "/patios/liberacoes"]) {
+    // B-GRV-TELA-OPERACAO-PATIO: com a chave da tela a trava abre de qualquer página; sem ela, de nenhuma.
+    const withKey = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path });
+    assert.notEqual(withKey.body.error?.reason, "screen_permission_required", path);
+    const semTela = ROLE_PERMISSIONS.legacy_release_operator.filter((p) => !p.startsWith("screen:patios.")).join(",");
+    const got = await getTerm(f.x1, ORG_A, "legacy_release_operator", { "x-screen-path": path, "x-permissions": semTela });
     assert.equal(got.status, 403);
     assert.equal(got.body.error.reason, "screen_permission_required");
   }
@@ -341,4 +345,18 @@ test("T-F2a-17: módulo de liberação não contém ramo de organização inteir
   const { readFileSync } = await import("node:fs");
   const text = readFileSync(new URL("../src/modules/release/release.service.ts", import.meta.url), "utf8");
   assert.equal(text.includes("organizationWide"), false);
+});
+
+test("release term prefers current Party phone and falls back to recipient snapshot", async () => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const repo = getMemoryReleaseRepositoryForTests();
+  const gravar = async (row: Row, recipientPhone: string) => {
+    const view = await repo.getActiveReleaseView(ORG_A, row.processId);
+    await repo.setRecipient({ tenantId: ORG_A, releaseId: view!.release.id, recipientPhone });
+  };
+  await gravar(f.x1, "11988887777");
+  assert.equal((await getTerm(f.x1)).body.data.recipient.phone, "11999990011", "com contato corrente, vale o do cadastro");
+  await gravar(f.x2, "11988887777");
+  assert.equal((await getTerm(f.x2)).body.data.recipient.phone, "11988887777", "sem contato no cadastro, vale o retrato da liberação");
+  assert.equal((await getTerm(f.x2, ORG_A, "manager", SEM_PESSOAL)).body.data.recipient.phone, "********777", "o retrato segue a mesma máscara");
 });

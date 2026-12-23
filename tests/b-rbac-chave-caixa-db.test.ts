@@ -22,7 +22,7 @@ import {
 // Só chaves do catálogo vão ao banco: nenhuma chave inventada na tabela global `permissions`.
 //   D1  /me de cada papel = catálogo do papel, com falta e sobra vazias (o operator é o controle);
 //   D3  menu: tenant_admin e operator veem /cadastros/financeiras porque ambos têm a ação;
-//   D4  trava de tela do perfil legacy (200 na tela concedida, 403 em outra) e negação individual.
+//   D4  trava de tela do perfil legacy (200 com a chave, de qualquer página) e negação individual.
 // Na base, D1 (legacy_yard_operator, tenant_admin), D3 e D4 ficam vermelhos: a chave de tela some.
 // -----------------------------------------------------------------------------------------------
 
@@ -163,7 +163,8 @@ if (!connectionString) {
 
     const outra = await rota("/patios/outra-tela");
 
-    assert.deepEqual([outra.status, outra.body.error?.reason], [403, "screen_permission_required"]);
+    // B-GRV-TELA-OPERACAO-PATIO: a página informada não decide; a chave da tela, sim (a negação abaixo fecha as duas).
+    assert.equal(outra.status, 200, JSON.stringify(outra.body).slice(0, 200));
 
     const chave = "screen:patios.inspectionReview";
     const permission = await ensurePermission(c.h.admin, chave);
@@ -184,6 +185,9 @@ if (!connectionString) {
     const negada = await rota("/patios/conferencia-vistorias");
 
     assert.deepEqual([negada.status, negada.body.error?.reason], [403, "screen_permission_required"]);
+    const negadaDeOutra = await rota("/patios/outra-tela");
+
+    assert.deepEqual([negadaDeOutra.status, negadaDeOutra.body.error?.reason], [403, "screen_permission_required"]);
     assert.equal((await me(c)).includes(chave), false);
   });
 }

@@ -2,8 +2,6 @@
 // Não depende de seed: cria organizações, papéis, permissões e concessões próprias.
 // As corridas são paradas por TRAVA de uma conexão externa, nunca por relógio: ela segura uma linha, o teste espera o
 // produto ficar bloqueado nela (tests/helpers/pg-barrier.ts), confere o que já foi gravado e solta.
-// Ficam para a etapa B, com os dois PRs do Financeiro na main: T-J4-14 (lote × estorno/baixa do mesmo título), T-J4-23
-// (nova tentativa) e a metade do T-J4-16 em que a conta é inativada durante o lote.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -15,7 +13,14 @@ import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { buildApplicationName, countBlockedStatements, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import {
+  buildApplicationName,
+  countBlockedStatements,
+  dropHarnessObjects,
+  runHarnessDdl,
+  waitForOwnBlockedStatement,
+  withApplicationName,
+} from "./helpers/pg-barrier.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const APP = buildApplicationName("b-j4-lote");
@@ -260,6 +265,81 @@ if (!connectionString) {
       await release();
       assert.equal((await waiting).status, 201);
     });
+  });
+
+  test("T-J4-14 lote e estorno ou baixa do mesmo título terminam os dois", async () => {
+    const o = await organization();
+    const actor = await o.user("org");
+    const yardId = await o.yard();
+    const a = await o.account([yardId]);
+    const pay = (id: string, amount: number) => call(actor, "POST", `/financial-titles/${id}/pay`, { account_id: a, yard_id: yardId, amount, payment_method: "pix" });
+    // O lote segura o título e para no INSERT dele (linha do pátio); o outro espera em financial_titles, antes de gravar.
+    const race = async (id: string, amount: number, other: () => Promise<Reply>): Promise<[Reply, Reply]> => {
+      let replies!: [Reply, Reply];
+      await holding((tx) => tx.$queryRaw`SELECT id FROM yards WHERE id = ${yardId}::uuid FOR UPDATE`, async (release) => {
+        const batch = settle(actor, yardId, [item(id, part(amount, a))]);
+        await blockedOn("financial_settlement_batches", "lote no INSERT do lote");
+        const second = other();
+        await blockedOn("financial_titles", "o segundo no título");
+        await release();
+        replies = await Promise.all([batch, second]);
+      });
+      return replies;
+    };
+    const paidOf = async (id: string) => Number((await admin.financialTitle.findFirstOrThrow({ where: { id } })).paid_amount);
+
+    const t1 = await o.title(yardId);
+    const [batch1, payment] = await race(t1, 100, () => pay(t1, 100));
+    assert.equal(batch1.status, 201, JSON.stringify(batch1.body));
+    assert.equal(payment.status, 422, JSON.stringify(payment.body));
+    assert.equal(await paidOf(t1), 100);
+
+    const t2 = await o.title(yardId);
+    const partial = await pay(t2, 40);
+    assert.equal(partial.status, 201, JSON.stringify(partial.body));
+    const [batch2, reversal] = await race(t2, 60, () => call(actor, "POST", `/financial-entries/${partial.body.data.id}/reverse`));
+    assert.deepEqual([batch2.status, reversal.status], [201, 201], JSON.stringify([batch2.body, reversal.body]));
+    assert.equal(await paidOf(t2), 60, "pago = soma líquida");
+  });
+
+  test("T-J4-23 conflito nas 2 primeiras tentativas grava um lote só", async () => {
+    const o = await organization();
+    const actor = await o.user("org");
+    const yardId = await o.yard();
+    const a = await o.account([yardId]);
+    const name = `zz_j4_conflito_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    let failure: unknown;
+    try {
+      await runHarnessDdl(admin, `CREATE SEQUENCE ${name}_s`);
+      // A sequência conta as tentativas e não volta no rollback; SECURITY DEFINER porque ela é do dono do arnês.
+      await runHarnessDdl(admin, `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $f$ BEGIN IF nextval('${name}_s') <= 2 THEN RAISE EXCEPTION 'conflito injetado' USING ERRCODE = '40P01'; END IF; RETURN NEW; END $f$`);
+      await runHarnessDdl(admin, `CREATE TRIGGER ${name} AFTER INSERT ON financial_settlement_batches FOR EACH ROW WHEN (NEW.tenant_id = '${o.tenantId}'::uuid) EXECUTE FUNCTION ${name}()`);
+      const reply = await settle(actor, yardId, [item(await o.title(yardId), part(100, a)), item(await o.title(yardId), part(50, a), part(50, a, "transfer"))]);
+      assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      const [count] = await admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT last_value::int AS n FROM ${name}_s`);
+      assert.equal(count!.n, 3, "duas desfeitas pelo banco e a terceira grava");
+      assert.deepEqual(await o.rows(), { entries: 3, cheques: 0, batches: 1, paid: "200.00" });
+    } catch (error) {
+      failure = error;
+    } finally {
+      await dropHarnessObjects(admin, failure, [`DROP TRIGGER IF EXISTS ${name} ON financial_settlement_batches`, `DROP FUNCTION IF EXISTS ${name}()`, `DROP SEQUENCE IF EXISTS ${name}_s`]);
+    }
+    if (failure !== undefined) throw failure;
+  });
+
+  test("T-J4-16 a conta inativada durante o lote é vista, também quando só há cheque", async () => {
+    const o = await organization();
+    const actor = await o.user("org");
+    const yardId = await o.yard();
+    const a = await o.account([yardId]);
+    const id = await o.title(yardId);
+    await holding((tx) => tx.$executeRaw`UPDATE financial_accounts SET is_active = false WHERE id = ${a}::uuid`, async (release) => {
+      const waiting = settle(actor, yardId, [item(id, cheque(100, a))]);
+      await blockedOn("financial_accounts", "lote na conta que está sendo inativada");
+      await release();
+      assert.deepEqual(reason(await waiting), [422, "account_inactive"]);
+    });
+    assert.deepEqual(await o.rows(), { entries: 0, cheques: 0, batches: 0, paid: "0.00" });
   });
 
   test("T-J4-15 lote em mês fechado não grava, nem fechando na corrida", async () => {

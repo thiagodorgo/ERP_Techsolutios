@@ -55,8 +55,9 @@ a referência do login é `docs/claude-code-handoff/screen-refs/login-patiosul.r
   azuis) é o bloco das telas azuis pelos tokens, não este passo.
 - **Cor só por token.** Nas telas da marca (o login e a sidebar), nenhuma cor é escrita solta no componente nem na folha
   de estilo da tela: toda cor vem de um token `--ps-*`.
-- **Três cores do sistema.** A Grafite é o valor de base (`:root`). A Branca e a Preta trocam os valores pelo atributo
-  `data-tema` no elemento raiz da página. O cartão do login é branco nas três.
+- **Quatro esquemas de cores.** A Grafite é o valor de base (`:root`). A Branca, a Preta e o Azul-marinho (valor `azul`) trocam
+  os valores pelo atributo `data-tema` no elemento raiz da página. O cartão do login é branco em todos. Escuro e Alto contraste
+  só entram na F9 do `B-CONFIGURACOES-USUARIO`, quando as telas seguirem o esquema.
 - **Os vermelhos não se unificam aqui.** O sistema já tem `--color-status-danger` (`#DC2626`); a marca traz `--ps-perigo`
   (`#B42318`, a faixa de erro do login) e `--ps-sb-contador` (`#BF0000`, a pílula do contador), das maquetes aprovadas.
   Unificar os vermelhos é do bloco das telas azuis pelos tokens; ninguém "alinha" por conta própria.
@@ -93,16 +94,21 @@ sólido, 8,24 e 6,36. A medida na tela renderizada é do aceite da sidebar.
 
 ### Tokens novos da sidebar e do shell da organização (fatia S1, 2026-11-28)
 
-A referência é `docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html`. Todos ficam só no `:root`: nenhum
-entra num bloco `data-tema`, porque a sidebar e o fundo do shell ficam em grafite nas 3 cores do sistema até as aparências
-Branca e Preta da sidebar serem aprovadas (`P-MARCA-SIDEBAR-BRANCA-PRETA`). As classes do shell e da sidebar não leem
-nenhum dos 7 tokens que trocam com a cor do sistema (guarda T-S15). Os de apoio são os literais da maquete aprovada.
+A referência é `docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html`. O `:root` guarda os valores do Grafite.
+Desde a F3 do `B-CONFIGURACOES-USUARIO` (maquete aprovada em 22/12), a Branca, a Preta e o Azul-marinho trocam estes tokens em
+blocos `:root[data-tema=…] .ps-palco` (a moldura e a sidebar); os blocos `:root[data-tema=…]` da entrada continuam sem nenhum
+`--ps-sb-*` (guarda T-S15). As classes do shell e da sidebar não leem nenhum dos 7 tokens da entrada que trocam. Os de apoio são
+os literais da maquete aprovada. Entraram na F3: `--ps-sb-sobre-contador`, `--ps-sb-ativo-barra` (a barra escura do item ativo
+na Branca), `--ps-sb-foco`, `--ps-sb-marca`, `--ps-sb-avatar-fundo`, `--ps-sb-avatar-texto` e `--ps-sb-borda-botao-icone`; e, na
+entrada, `--ps-acao`, `--ps-acao-hover` e `--ps-sobre-acao` (o botão principal: amarelo, e azul no Azul-marinho). Contraste de todos
+os pares: `frontend/tests/b-config-usuario-esquemas.test.ts` (texto 4,5; ícone, foco e marca 3).
 
 | Token | Valor | Uso |
 |---|---|---|
 | `--ps-sb-desfoque` | `blur(18px) saturate(140%)` | o desfoque do vidro da sidebar |
-| `--ps-sb-fundo-shell` | o degradê da Grafite: 155 graus, `#6F7373`, `#4C5050` a 45%, `#2B2E2E` | fundo do shell, fixo nas 3 cores (no lugar do `--ps-painel`, que troca) |
-| `--ps-sb-anel-ponto` | `#3A3E3E` | anel do ponto do avatar, fixo nas 3 cores (no lugar do `--ps-grafite`, que troca) |
+| `--ps-sb-fundo-shell` | o degradê da Grafite: 155 graus, `#6F7373`, `#4C5050` a 45%, `#2B2E2E` | a moldura: fundo do shell (Branca `#ECECE8`→`#DDDDD7`; Preta `#1C1C1C`→`#000`; Azul-marinho `#2A5680`→`#0B263F`) |
+| `--ps-sb-solido` | `#34383A` | fundo da sidebar (Branca `#FFFFFF`; Preta `#0E0E0E`; Azul-marinho `#12385C`) |
+| `--ps-sb-anel-ponto` | `#3A3E3E` | anel do ponto do avatar, no tom da sidebar de cada esquema |
 | `--ps-sb-brasa` | `rgba(184,64,30,.45)`, em degradê radial no canto de baixo | o calor no fundo do shell |
 | `--ps-sb-borda` | `rgba(255,255,255,.11)` | borda do painel da sidebar |
 | `--ps-sb-sombra` | `inset 0 1px 0 rgba(255,255,255,.09), 0 18px 40px rgba(0,0,0,.35)` | sombra do painel da sidebar |
@@ -110,9 +116,8 @@ nenhum dos 7 tokens que trocam com a cor do sistema (guarda T-S15). Os de apoio 
 | `--ps-sb-realce` e `--ps-sb-realce-hover` | `rgba(255,255,255,.06)` e `rgba(255,255,255,.08)` | fundo dos botões pequenos e do bloco de quem entrou; item sob o mouse |
 | `--ps-sb-btn-borda` e `--ps-sb-btn-hover` | `rgba(255,255,255,.13)` | borda e fundo sob o mouse do sino e do gatilho de aparência |
 | `--ps-sb-btn-icone` | `#E9E9E6` | ícone do sino e do gatilho de aparência |
-| `--ps-sb-marca-fundo` e `--ps-sb-marca-borda` | `rgba(0,0,0,.28)` e `rgba(255,255,255,.10)` | a moldura do ícone da marca |
-| `--ps-sb-campo-fundo`, `--ps-sb-campo-texto` e `--ps-sb-campo-hover` | `rgba(0,0,0,.24)`, `rgba(255,255,255,.60)` e `rgba(255,255,255,.20)` | o campo da busca |
-| `--ps-sb-kbd-borda` e `--ps-sb-kbd-texto` | `rgba(255,255,255,.20)` e `rgba(255,255,255,.62)` | a tecla "Ctrl K" |
+| `--ps-sb-campo-fundo`, `--ps-sb-campo-texto` e `--ps-sb-campo-hover` | `rgba(0,0,0,.24)`, `rgba(255,255,255,.72)` e `rgba(255,255,255,.20)` | o campo da busca |
+| `--ps-sb-kbd-borda` e `--ps-sb-kbd-texto` | `rgba(255,255,255,.20)` e `rgba(255,255,255,.72)` | a tecla "Ctrl K" |
 | `--ps-sb-traco` | `rgba(255,255,255,.16)` | o traço que substitui o rótulo do grupo na recolhida |
 | `--ps-sb-rolagem` | `rgba(255,255,255,.20)` | a barra de rolagem do menu |
 | `--ps-sb-borda-botao` e `--ps-sb-borda-botao-sombra` | `#F4F4F2` e `0 2px 8px rgba(0,0,0,.35)` | o botão redondo de recolher, na borda |
@@ -145,8 +150,9 @@ nenhum dos 7 tokens que trocam com a cor do sistema (guarda T-S15). Os de apoio 
 
 O resto (cartão, textos, campos, botão, link, foco e faixas) é igual nas três. Os valores da Branca e da Preta são os da
 maquete aprovada (aparências 2 e 3). O logo entra sem a linha do site, porque o repositório é público
-(`P-MARCA-LOGO-SEM-SITE`). Por enquanto a cor escolhida só aparece no login: a sidebar só tem desenho aprovado em grafite
-(`P-MARCA-SIDEBAR-BRANCA-PRETA`), e as telas de dentro seguem nos tokens azuis até o bloco das telas azuis pelos tokens.
+(`P-MARCA-LOGO-SEM-SITE`). A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
+conteúdo das telas segue claro e vários botões seguem no azul de hoje até a F8 (cores por módulo). O Azul-marinho troca na entrada
+o painel e o botão (`#1D4ED8`, branco sobre ele 6,7) e o link; o Escuro e o Alto contraste são da F9.
 
 ## Typography
 - Sans-serif UI family for clarity and density

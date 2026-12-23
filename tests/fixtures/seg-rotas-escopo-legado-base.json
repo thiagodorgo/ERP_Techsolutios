@@ -1,6 +1,5 @@
 [
   "DELETE /api/v1/attachments/:attachmentId",
-  "DELETE /api/v1/branches/:branchId/logo",
   "DELETE /api/v1/cheques/:chequeId",
   "DELETE /api/v1/damages/:damageId/attachments/:attachmentId",
   "DELETE /api/v1/financial-accounts/:financialAccountId",
@@ -321,7 +320,6 @@
   "GET /api/v1/yards/:yardId/occupancy",
   "PATCH /api/v1/auction-events/:eventId",
   "PATCH /api/v1/authority-units/:unitId",
-  "PATCH /api/v1/branches/:branchId",
   "PATCH /api/v1/cheques/:chequeId",
   "PATCH /api/v1/cost-centers/:costCenterId",
   "PATCH /api/v1/customers/:customerId",
@@ -406,8 +404,6 @@
   "POST /api/v1/authority-credentials/:credentialId/rotate-password",
   "POST /api/v1/authority-credentials/:credentialId/suspend",
   "POST /api/v1/authority-units",
-  "POST /api/v1/branches",
-  "POST /api/v1/branches/:branchId/logo",
   "POST /api/v1/cheques",
   "POST /api/v1/cheques/:chequeId/bounce",
   "POST /api/v1/cheques/:chequeId/cancel",

@@ -33,7 +33,7 @@ const managerActor: InsuranceActorContext = {
   tenantId: TENANT,
   userId: USER,
   roles: ["manager"],
-  permissions: [],
+  permissions: ["screen:fleet.insurance"],
 };
 
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -359,7 +359,7 @@ test("[SEG-esc] vencimento Ã© lembrete PRIVADO: ator sem notifications:create NÃ
   const CREATOR = randomUUID();
   const OTHER_1 = randomUUID();
   const OTHER_2 = randomUUID();
-  const notifLessActor: InsuranceActorContext = { tenantId: TENANT, userId: CREATOR, roles: [], permissions: ["insurance_policies:create"] };
+  const notifLessActor: InsuranceActorContext = { tenantId: TENANT, userId: CREATOR, roles: [], permissions: ["insurance_policies:create", "screen:fleet.insurance"] };
   notifRepo.setRecipientCandidatesForTests(TENANT, [
     { userId: CREATOR, status: "active", roles: [], permissions: ["insurance_policies:create"] },
     { userId: OTHER_1, status: "active", roles: [], permissions: [] },

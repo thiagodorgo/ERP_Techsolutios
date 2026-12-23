@@ -61,6 +61,7 @@ const ENTRADAS: Entrada[] = R_ROTAS.filter((x) => CLASSES_DO_BLOCO.includes(INST
   marcador: INSTANTANEO[x.chave].marcador ?? "",
 }));
 const DESPACHO = new Set(["R13", "R14", "R15"]);
+const VISTORIA = new Set(["R10a", "R10b", "R11", "R12"]);
 
 type Papel = { readonly nome: string; readonly roles: string };
 const FT: Papel = { nome: "ft", roles: "field_technician" };
@@ -262,10 +263,54 @@ test("L-WIDE — o manager (organização inteira) lê a OS-X em toda rota do bl
 test("L-UNIAO — quem acumula um papel que ALARGA (tenant_wide) com o de campo lê a OS-X (regra de presença)", async (t) => {
   await withApi(async (ctx) => {
     for (const p of UNIOES) for (const e of ENTRADAS) {
-      if (!alcanca(p, e)) continue;
+      if (!alcanca(p, e) || (p.nome.startsWith("field_dispatcher+") && VISTORIA.has(e.r))) continue;
       await t.test(`L-UNIAO · ${p.nome} · ${e.r}`, () => assertLe(ctx, e, ctx.h(ctx.u.B, p.roles), `L-UNIAO ${p.nome} ${e.r}`));
     }
   });
+});
+
+test("L-MODULO — Operação de Campo não alarga as vistorias do papel de campo", async (t) => {
+  await withApi(async (ctx) => {
+    for (const p of UNIOES.filter((papel) => papel.nome.startsWith("field_dispatcher+"))) {
+      for (const e of ENTRADAS.filter((entrada) => VISTORIA.has(entrada.r))) {
+        await t.test(`L-MODULO · ${p.nome} · ${e.r}`, () =>
+          assertNegado(ctx, e, ctx.h(ctx.u.B, p.roles), 1, `L-MODULO ${p.nome} ${e.r}`),
+        );
+      }
+    }
+  });
+});
+
+test("L-MODULO-OS — Operação de Campo continua alargando o console operacional", async (t) => {
+  await withApi(async (ctx) => {
+    for (const p of UNIOES.filter((papel) => papel.nome.startsWith("field_dispatcher+"))) {
+      for (const e of ENTRADAS.filter((entrada) => ["R1", "R2", "R13", "R18"].includes(entrada.r))) {
+        await t.test(`L-MODULO-OS · ${p.nome} · ${e.r}`, () =>
+          assertLe(ctx, e, ctx.h(ctx.u.B, p.roles), `L-MODULO-OS ${p.nome} ${e.r}`),
+        );
+      }
+    }
+  });
+});
+
+test("L-VISAO — com a Visão da organização, o papel de campo lê a OS-X em toda rota do bloco, vistoria inclusive; a escrita segue só na dele", async (t) => {
+  const comVisao: Papel[] = ["field_technician", "technician", "support,field_technician", "field_dispatcher,field_technician"].map((roles) => ({
+    nome: `${roles}+visao`,
+    roles: `${roles},organization_view`,
+  }));
+  await withApi(async (ctx) => {
+    for (const p of comVisao) for (const e of ENTRADAS) {
+      if (!alcanca(p, e)) continue;
+      await t.test(`L-VISAO · ${p.nome} · ${e.r}`, () => assertLe(ctx, e, ctx.h(ctx.u.B, p.roles), `L-VISAO ${p.nome} ${e.r}`));
+    }
+  });
+  const { actorMutatesAssignedOnly, actorReadsAssignedOnly } = await import("../src/modules/work-orders/work-order.types.js");
+  for (const papel of ["field_technician", "technician"]) {
+    const ator = { tenantId: "t", userId: "u", roles: [papel, "organization_view"], permissions: [] } as never;
+    assert.equal(actorReadsAssignedOnly(ator), false, `${papel}: lê a organização`);
+    assert.equal(actorReadsAssignedOnly(ator, "vistoria"), false, `${papel}: lê a vistoria`);
+    assert.equal(actorMutatesAssignedOnly(ator), true, `${papel}: escreve só na dele`);
+  }
 });
 
 test("L-MESMA-REGRA — quem acumula suporte, estoque, financeiro, visualizador ou auditor com o de campo lê só o que é dele, em toda rota (D-DONO-1811-71-MESMA-REGRA, D-DONO-1811-71-VISAO-SO-COM-PERMISSAO)", async (t) => {

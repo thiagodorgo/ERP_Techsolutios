@@ -14,6 +14,9 @@ declare module "express-serve-static-core" {
   }
 }
 
+// Leitura não é recusada: a tela recomeça sozinha na organização nova.
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 export type AttachAuthenticatedActorOptions = {
   readonly acceptPasswordChangeSession?: boolean;
 };
@@ -87,6 +90,15 @@ export function attachAuthenticatedActor(options: AttachAuthenticatedActorOption
 
       if (payload.scope === "password_change" && options.acceptPasswordChangeSession !== true) {
         sendPasswordChangeRequired(response);
+        return;
+      }
+
+      // O cabeçalho diz de qual organização é a TELA que pediu, e SÓ recusa: nunca escolhe nem concede organização, que
+      // continua sendo a da sessão. Sem ele (aplicativo, portais, integrações) nada muda. 409, e não 401, que derruba a sessão.
+      const screenOrganization = readHeader(request, "x-screen-organization");
+
+      if (screenOrganization && !READ_METHODS.has(request.method) && screenOrganization !== payload.tenant_id) {
+        sendScreenOrganizationMismatch(response);
         return;
       }
 
@@ -191,6 +203,16 @@ function sendSessionCheckUnavailable(response: Response): void {
       code: "SERVICE_UNAVAILABLE",
       reason: "session_check_unavailable",
       message: "Unable to verify the session right now. Try again.",
+    },
+  });
+}
+
+function sendScreenOrganizationMismatch(response: Response): void {
+  response.status(409).json({
+    error: {
+      code: "ORGANIZATION_CHANGED",
+      reason: "screen_organization_mismatch",
+      message: "The screen belongs to another organization. Nothing was saved.",
     },
   });
 }

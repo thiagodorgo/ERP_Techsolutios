@@ -15,6 +15,7 @@ import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetRe
 import type { ReleaseActorContext } from "../../src/modules/release/release.types.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../../src/modules/tariffs/tariff.service.js";
+import { attachReleaseDocument } from "../helpers/release-approval-document.js";
 
 // B-LEG-M08-03 — quem retira entre as pessoas do processo: relação derivada do papel, procuração exigida para
 // procurador, terceiro com autorização explícita, quem recebe a nota, isolamento e cadeia sem PII. Fixtures sintéticas.
@@ -220,8 +221,9 @@ test("consumação com quem retira por pessoa: comprovante persiste e a cadeia N
     const release = createMemoryReleaseService();
     const charge = createMemoryChargeService();
     await release.start(who, processId, { recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
+    await release.setRecipient(who, processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await quitFull(charge, tenantId, processId, who);
-    await release.approve(who, processId, { authority_reference: "OFICIO-2026-0042" });
+    await release.approve(who, processId, { authority_reference: "OFICIO-2026-0042", ...(await attachReleaseDocument(who, processId)) });
     const consumed = await release.consume(who, processId);
     assert.equal(consumed.release.status, "COMPLETED");
     assert.equal(consumed.release.recipientPartyId, owner.party.id);

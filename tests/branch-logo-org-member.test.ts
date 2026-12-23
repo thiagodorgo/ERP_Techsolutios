@@ -94,10 +94,10 @@ async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
-test("T-logo-01: os 31 papéis leem somente o binário do logo da própria organização", async () => {
+test("T-logo-01: os 32 papéis leem somente o binário do logo da própria organização", async () => {
   await withFixture(async (f) => {
     const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
-    assert.equal(roles.length, 31);
+    assert.equal(roles.length, 32);
     for (const role of roles) {
       const got = await image(f, `/branches/${f.branches[0]}/logo`, headers(f, 0, role));
       assert.equal(got.status, 200, role);

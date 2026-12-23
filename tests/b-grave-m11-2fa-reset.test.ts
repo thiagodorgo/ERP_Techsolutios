@@ -402,6 +402,7 @@ test("T-32 mem censo da lista fechada: toda chave do catalogo que casa a rede de
   const NAO_CONCEDE_ACESSO: ReadonlyMap<string, string> = new Map([
     ["legacy_archive:read_access_log", "leitura de log arquivado; não concede nem administra acesso"],
     ["users.read", "leitura de usuários; não administra acesso"],
+    ["users:grant_organization_view", "dá e tira só a Visão da organização, leitura sem chave nenhuma; não dá permissão nem mexe em conta"],
     ["users:read", "leitura de usuários (forma legada); não administra acesso"],
     ["vehicle_identity:merge", "vínculo de identidade de VEÍCULO; não é acesso de conta"],
     ["sessions:read", "leitura de sessões; não as revoga nem administra acesso"],

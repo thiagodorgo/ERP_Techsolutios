@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
   createMemoryFinancialTitleService,
@@ -42,6 +43,7 @@ import {
 import {
   InMemoryFinancialEntryRepository,
   accountInactiveError,
+  undoReasonRequiredError,
   accountNotFoundError,
   accountNotLinkedToYardError,
   alreadyReversedError,
@@ -54,11 +56,14 @@ import {
   entryNotFoundError,
   invalidAccountReferenceError,
   invalidFinancialCategoryReferenceError,
+  ledgerConflictError,
+  ledgerWriteFailureError,
   periodClosedError,
   reconciliationStaleError,
   settlementEntryImmutableError,
   titleRestoreConflictError,
   yardRequiredError,
+  yardSettlementEntryImmutableError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -67,7 +72,9 @@ import {
   type FinancialStatementReader,
   type FinancialYardAccess,
 } from "./financial-entry.repository.js";
-import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
+import { runLedgerWrite } from "./ledger-conflict-retry.js";
+import { registerMemoryFinancialAccountEntryReader } from "../financial-accounts/financial-account.repository.js";
+import { isSameActorSameAction, isSameLooseEntry, type LooseEntryAttempt, type LooseEntryFacts, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import {
   InMemoryFinancialAbatementRepository,
   type FinancialAbatementReplayReader,
@@ -105,6 +112,7 @@ import {
   parseOptionalCategory,
   parseOptionalClientActionId,
   parseOptionalDescription,
+  parseOptionalUndoReason,
   parseOptionalDivergenceType,
   parseOptionalFilterBoolean,
   parseOptionalFilterDate,
@@ -309,6 +317,8 @@ interface UndoLinkReaders {
   hasActiveReversal(tenantId: string, entryId: string): Promise<boolean>;
   /** Existe cheque ATIVO vinculado a este lançamento (por cleared_entry_id/bounce_entry_id)? */
   hasActiveChequeLink(tenantId: string, entryId: string): Promise<boolean>;
+  /** O lançamento nasceu da quitação de um veículo no pátio (`impound_manual_settlements.entry_id`)? */
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean>;
 }
 
 /**
@@ -341,7 +351,13 @@ const UNDO_EXTRA_DETECTORS = {
     delete: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
   },
+  yard_settlement: {
+    delete: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
+    reverse: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
+  },
 } as const satisfies Record<UndoOwnerId, Record<UndoRoute, UndoExtraDetector>>;
+
+const logger = createLogger();
 
 export class FinancialEntryService {
   constructor(
@@ -371,6 +387,7 @@ export class FinancialEntryService {
     reversalPairImmutable: reversalPairImmutableError,
     settlementEntryImmutable: settlementEntryImmutableError,
     chequeEntryImmutable: chequeEntryImmutableError,
+    yardSettlementEntryImmutable: yardSettlementEntryImmutableError,
   });
 
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
@@ -420,7 +437,7 @@ export class FinancialEntryService {
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
-    return this.repository.create({
+    return runLedgerWrite(() => this.repository.create({
       tenantId: actor.tenantId,
       accountId: account.id,
       yardId,
@@ -436,7 +453,99 @@ export class FinancialEntryService {
       clientActionId,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+      reserveAccount: true,
+    }));
+  }
+
+  // B-GRV-AVULSO-REENVIO — reenvio do AVULSO com a mesma `client_action_id`: devolve o lançamento já gravado
+  // (`replayed: true` → HTTP 200) ou recusa com 409 `client_action_conflict` sem detalhes. Sem chave, nada muda.
+  // Com chave, falha SEM resposta de negócio (driver, prazo da transação) pode ter gravado ou não: sai como 500, que a tela
+  // lê como "não deu para confirmar", nunca como o 400 que manda recomeçar com outra chave. O erro original vai para o log.
+  async createOrReplay(
+    actor: FinancialEntryActorContext,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: boolean }> {
+    try {
+      return await this.createOrReplayLoose(actor, body);
+    } catch (error) {
+      const answered = typeof (error as { readonly statusCode?: unknown } | null)?.statusCode === "number";
+      if (answered || parseOptionalClientActionId(body.client_action_id ?? body.clientActionId) === undefined) throw error;
+      logger.error({ err: error, tenantId: actor.tenantId }, "financial-entries.create: falha sem resposta de negócio num avulso com chave");
+      throw ledgerWriteFailureError();
+    }
+  }
+
+  // As validações de hoje rodam dentro da tentativa (via create): depois de QUALQUER recusa do domínio (conta, mês, colisão)
+  // a chave é relida, porque o outro envio pode ter confirmado no meio (E-02).
+  private async createOrReplayLoose(
+    actor: FinancialEntryActorContext,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: boolean }> {
+    const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    const known = clientActionId === undefined ? undefined : await this.findLooseHolder(actor.tenantId, clientActionId);
+    if (known !== undefined) return this.replayLooseEntry(actor, known, body);
+    try {
+      return { entry: await this.create(actor, body), replayed: false };
+    } catch (error) {
+      if (clientActionId === undefined || !(error instanceof FinancialEntryError)) throw error;
+      const winner = await this.findLooseHolder(actor.tenantId, clientActionId);
+      if (winner === undefined) throw error.reason === "duplicate_payment" ? ledgerConflictError() : error;
+      return this.replayLooseEntry(actor, winner, body);
+    }
+  }
+
+  // O replay do avulso usa SÓ parsers puros (nunca resolveActiveAccount/assertPeriodOpen): conta
+  // inativa ou competência fechada NÃO impedem devolver o detentor já gravado (T-02/T-13A/B).
+  // "Mesmos dados" = ator, conta, pátio (só quando presente na tentativa), direção, valor, meio, categoria, categoria financeira, descrição e
+  // data de ocorrência (só quando presente na tentativa; ausente → não comparada). Moeda informada tem de ser a do
+  // lançamento gravado, como na criação (422 currency_mismatch). UUIDs em
+  // minúsculas dos dois lados (os parsers não normalizam caixa). Sem ator no detentor (legado) →
+  // nunca é replay: 409 (fail-closed).
+  private async replayLooseEntry(
+    actor: FinancialEntryActorContext,
+    stored: FinancialEntry,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: true }> {
+    const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+    resolveCurrency(body.currency, stored.currency);
+    const attempt: LooseEntryAttempt = {
+      actorUserId: actor.userId.toLowerCase(),
+      accountId: parseRequiredUuid(body.account_id ?? body.accountId, "accountId").toLowerCase(),
+      yardId: parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")?.toLowerCase(),
+      direction: parseDirection(body.direction),
+      looseAmountCents: Math.round(parseAmount(body.amount) * 100),
+      paymentMethod: parsePaymentMethod(body.payment_method ?? body.paymentMethod),
+      category: parseOptionalCategory(body.category),
+      financialCategoryId: parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId")?.toLowerCase(),
+      description: parseOptionalDescription(body.description),
+      occurredAtMs:
+        rawOccurredAt === undefined || rawOccurredAt === null || rawOccurredAt === ""
+          ? undefined
+          : parseOccurredAt(rawOccurredAt).getTime(),
+    };
+    const facts: LooseEntryFacts = {
+      createdBy: stored.createdBy?.toLowerCase(),
+      accountId: stored.accountId.toLowerCase(),
+      yardId: stored.yardId?.toLowerCase(),
+      direction: stored.direction,
+      looseAmountCents: Math.round(stored.amount * 100),
+      paymentMethod: stored.paymentMethod,
+      category: stored.category ?? undefined,
+      financialCategoryId: stored.financialCategoryId?.toLowerCase(),
+      description: stored.description ?? undefined,
+      occurredAtMs: stored.occurredAt.getTime(),
+    };
+    // C-06 — o pátio entra na comparação quando vem no pedido (sem ele, quem carimbou foi o servidor), e quem não alcança o
+    // pátio do lançamento gravado não o recebe de volta: a MESMA recusa opaca, que não diz se a chave existe.
+    if (!isSameLooseEntry(facts, attempt) || !(await this.canSeeEntry(actor, stored))) throw clientActionConflictError();
+    return { entry: stored, replayed: true };
+  }
+
+  // Detentor do avulso pela chave. SEM catch (diferente do readReplayHolderFailClosed do título):
+  // falha de leitura → 5xx pelo handler global, NUNCA 409 (o plano proíbe converter leitura em conflito).
+  private async findLooseHolder(tenantId: string, clientActionId: string): Promise<FinancialEntry | undefined> {
+    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
+    return reader.findActiveLooseEntryByClientActionId(tenantId, clientActionId);
   }
 
   async get(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
@@ -466,16 +575,17 @@ export class FinancialEntryService {
     return updated;
   }
 
-  async delete(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
+  async delete(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
+    const undoReason = parseOptionalUndoReason(body.reason);
     const current = await this.getWritable(actor, financialEntryId);
     this.assertMutable(current);
     // B-O6R-02 ciclo 3 · C2 (P5) — os guards de VÍNCULO DE AGREGADO deixaram de ser uma sequência de
     // ifs escrita à mão e passaram a ser a ORDEM `DELETE_UNDO_ORDER` percorrida contra a tabela de
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
-    // Precedência integral desta rota (inalterada):
-    // 404 → entry_reconciled → reversal_pair_immutable → settlement_entry_immutable →
-    // cheque_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
+    // Precedência integral desta rota:
+    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
     // precedência PÚBLICA de erros e leem do POOL. Nada aqui muda o contrato. A defesa que DECIDE contra
@@ -484,9 +594,10 @@ export class FinancialEntryService {
     // re-check, e a corrida fabricava saldo — medido 19/20 em memória, §0.1 do plano).
     await this.assertUndoAllowed("delete", DELETE_UNDO_ORDER, actor, current, this.poolUndoReaders());
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
+    await this.assertUndoableAccount(actor.tenantId, current.accountId, undoReason);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
+    return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único, a
       // MESMA do `reverse`) — sem isso o delete×reverse cruzaria a ordem de aquisição e poderia travar.
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
@@ -506,12 +617,21 @@ export class FinancialEntryService {
       // fechamento, então ou a exclusão entra antes e o fechamento não a soma, ou ela espera e é recusada.
       if (locked.cashSessionId !== undefined && !(await ctx.lockCashSessionIfOpen(locked.cashSessionId))) throw cashSessionClosedError(); // exclusao no caixa
 
+      // F2 — o motivo fica na própria linha excluída, na mesma transação (a auditoria grava depois, fora dela).
+      if (undoReason !== undefined) {
+        await ctx.entries.update({
+          tenantId: actor.tenantId,
+          financialEntryId: locked.id,
+          description: [locked.description, `Excluído. Motivo: ${undoReason}`].filter(Boolean).join(" | "),
+          updatedBy: actor.userId,
+        });
+      }
       const removed = await ctx.entries.softDelete(actor.tenantId, locked.id, actor.userId);
       if (!removed) {
         throw entryNotFoundError();
       }
       return removed;
-    });
+    }));
   }
 
   // ESTORNO (P-Ω4-ESTORNO + B-O6R-02 F4, Ω6R-DIN-002) — cria um CONTRA-lançamento (direção invertida,
@@ -523,7 +643,8 @@ export class FinancialEntryService {
   // original é lido com FOR UPDATE — o 2º estorno bloqueia nesse row lock e o re-check de reversão
   // ativa (na mesma tx) o mata; o índice parcial financial_entries_reversal_of_active_key é backstop.
   // O contra-lançamento nasce SEM title_id (não duplica contagem da liquidação).
-  async reverse(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
+  async reverse(actor: FinancialEntryActorContext, financialEntryId: string, body: RawRecord = {}): Promise<FinancialEntry> {
+    const undoReason = parseOptionalUndoReason(body.reason);
     const original = await this.getWritable(actor, financialEntryId);
     if (original.titleId != null) {
       const titleService = await this.resolveTitleService();
@@ -539,9 +660,9 @@ export class FinancialEntryService {
     // original já estornado é `already_reversed`, 409, mais abaixo). A tabela preserva a diferença,
     // não a unifica. E `title_settlement` é `allow` aqui — `reverse` É o fluxo do agregado título —,
     // o que antes era a AUSÊNCIA de um if e agora é uma linha assinada.
-    // Precedência integral desta rota (inalterada):
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → already_reversed
-    // → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
+    // Precedência integral desta rota:
+    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
+    // → already_reversed → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
     await this.assertUndoAllowed("reverse", REVERSE_UNDO_ORDER, actor, original, this.poolUndoReaders());
     // FAST-FAIL (precedência de erros preservada); a defesa que decide é o re-check DENTRO da unidade.
     if (await this.repository.findActiveReversalOf(actor.tenantId, original.id)) {
@@ -551,81 +672,30 @@ export class FinancialEntryService {
     const occurredAt = new Date();
     const competencia = deriveCompetencia(occurredAt);
     await this.assertPeriodOpen(actor.tenantId, competencia);
+    await this.assertUndoableAccount(actor.tenantId, original.accountId, undoReason);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
+    return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
+      // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
+      // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
+      // de criado, então o da leitura vale.
+      if (original.titleId != null) await ctx.titles.findByIdForUpdate(actor.tenantId, original.titleId);
 
-      // FOR UPDATE do ORIGINAL: serializa estornos concorrentes do mesmo lançamento. A tupla travada
-      // é a fonte estável dos re-checks e dos valores copiados para a contrapartida.
-      const locked = await ctx.entries.findByIdForUpdate(actor.tenantId, original.id);
-      if (!locked || locked.deletedAt != null) {
-        throw entryNotFoundError();
-      }
-      this.assertMutable(locked);
-      // Re-check DENTRO da tx: quem perdeu a corrida acorda aqui vendo a contrapartida commitada → 409.
-      if (await ctx.entries.findActiveReversalOf(actor.tenantId, locked.id)) {
-        throw alreadyReversedError();
-      }
-
-      const counter = await ctx.entries.create({
+      // O miolo (trava do original, contrapartida, devolução ao título) é compartilhado com o estorno da quitação
+      // do pátio (B-LEG-M03-08a): uma só sequência de dinheiro, extraída, nunca copiada.
+      const { counter } = await reverseEntryInUnit(ctx, {
         tenantId: actor.tenantId,
-        accountId: locked.accountId,
-        // B-J4 (ET-3 d) — o pátio é o do original e o caixa é o aberto AGORA (o do original pode já ter fechado).
-        // Lançamento antigo sem pátio estorna sem caixa: o dinheiro dele nunca passou por caixa nenhum.
-        yardId: locked.yardId,
-        direction: locked.direction === "in" ? "out" : "in",
-        amount: locked.amount,
-        currency: locked.currency,
-        paymentMethod: locked.paymentMethod,
-        category: locked.category,
-        financialCategoryId: locked.financialCategoryId,
+        userId: actor.userId,
+        entryId: original.id,
         occurredAt,
         competencia,
-        description: `Estorno de ${locked.id}`,
-        reversalOf: locked.id,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
+        description: undoReason === undefined ? undefined : `Estorno de ${original.id}. Motivo: ${undoReason}`,
+        undo: { reason: undoReason },
       });
-
-      // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
-      // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
-      if (locked.titleId != null) {
-        const lockedTitle = await ctx.titles.findByIdForUpdate(actor.tenantId, locked.titleId);
-        const settlementAbatement = lockedTitle?.abatementAmount
-          ? await ctx.abatements.findActiveBySettlementEntry(actor.tenantId, locked.id)
-          : undefined;
-        const titleAbatement = lockedTitle?.abatementAmount
-          ? await ctx.abatements.findActiveByTitle(actor.tenantId, locked.titleId)
-          : undefined;
-        if (titleAbatement !== undefined && settlementAbatement === undefined) {
-          throw titleHasActiveAbatementError();
-        }
-        const restored = await ctx.titles.restorePaymentGuarded({
-          tenantId: actor.tenantId,
-          financialTitleId: locked.titleId,
-          amount: locked.amount,
-          abatementAmount: settlementAbatement?.amount,
-          updatedBy: actor.userId,
-        });
-        if (!restored) {
-          throw titleRestoreConflictError();
-        }
-        if (settlementAbatement !== undefined) {
-          await createAbatementInUnit(ctx, {
-            tenantId: actor.tenantId,
-            titleId: locked.titleId,
-            settlementEntryId: counter.id,
-            amount: settlementAbatement.amount,
-            reason: "Estorno do abatimento",
-            reversesAbatementId: settlementAbatement.id,
-            createdBy: actor.userId,
-          });
-        }
-      }
       return counter;
-    });
+    }));
   }
 
   // RECONCILE (Ω4-5, fecha P-Ω4-5-DIVERGENCE) — write-path da conciliação bancária. reconciled=true carimba
@@ -833,7 +903,7 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     try {
-      return await uow.run(actor.tenantId, async (ctx) => {
+      return await runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
         // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
         // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
         // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
@@ -856,7 +926,7 @@ export class FinancialEntryService {
           clientActionId,
           financialCategoryId,
         });
-      });
+      }));
     } catch (error) {
       // B-LEG-M04-03c (R6.2) — SÓ a colisão da chave de idempotência da baixa vira classificação, e
       // SÓ depois que a unidade já desfez (o detentor vencedor está commitado). Qualquer outro erro
@@ -1052,6 +1122,14 @@ export class FinancialEntryService {
     return account;
   }
 
+  // F2 (decisão do dono, 22/12) — DESFAZER em conta desativada: só com o motivo escrito. Checagem antecipada; no estorno a
+  // conta é relida sob trava no INSERT. Dinheiro novo segue em `resolveActiveAccount`.
+  private async assertUndoableAccount(tenantId: string, accountId: string, reason: string | undefined): Promise<void> {
+    if (reason !== undefined) return;
+    const account = await this.accountReader.findAccount(tenantId, accountId);
+    if (account && !account.isActive) throw undoReasonRequiredError();
+  }
+
   // Localiza um lançamento ESCREVÍVEL (existe, do tenant, não deletado). Fonte do 404 e da competência
   // que o chokepoint consulta antes de qualquer mutação (update/delete/reverse).
   private async getWritable(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
@@ -1130,9 +1208,7 @@ export class FinancialEntryService {
   }
 
   private assertMutable(entry: FinancialEntry): void {
-    if (entry.reconciled) {
-      throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "entry_reconciled", "A reconciled financial entry is immutable.");
-    }
+    assertEntryMutable(entry);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1177,6 +1253,7 @@ export class FinancialEntryService {
         const chequeLinks = await this.resolveChequeLinkReader();
         return (await chequeLinks.findActiveByLinkedEntry(tenantId, entryId)) != null;
       },
+      hasYardSettlement: (tenantId, entryId) => this.repository.hasYardSettlement(tenantId, entryId),
     };
   }
 
@@ -1187,6 +1264,7 @@ export class FinancialEntryService {
         (await ctx.entries.findActiveReversalOf(tenantId, entryId)) != null,
       hasActiveChequeLink: async (tenantId, entryId) =>
         (await ctx.cheques.findActiveByLinkedEntry(tenantId, entryId)) != null,
+      hasYardSettlement: (tenantId, entryId) => ctx.entries.hasYardSettlement(tenantId, entryId),
     };
   }
 
@@ -1338,6 +1416,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialCategoryId: input.financialCategoryId,
     createdBy: input.userId,
     updatedBy: input.userId,
+    reserveAccount: input.reserved === undefined, // o lote já reservou todas as contas dele
   });
 
   // O CAS que decide a corrida. 0 linhas → classifica com leitura ESTÁVEL (FOR UPDATE) e aborta —
@@ -1402,11 +1481,109 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
   return entry;
 }
 
+export type ReverseEntryInUnitInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly entryId: string;
+  readonly occurredAt: Date;
+  readonly competencia: string;
+  readonly description?: string;
+  readonly undo?: { readonly reason: string | undefined };
+};
+
+/**
+ * Sequência in-tx do ESTORNO (exatamente a do `reverse` antes da extração, B-LEG-M03-08a). O chamador garante que a
+ * trava SHARED do período de `competencia` já foi tomada na MESMA transação, antes de qualquer row lock, e que a
+ * política de desfazimento da sua porta foi aplicada — esta função não decide quem pode desfazer o quê.
+ */
+export async function reverseEntryInUnit(
+  ctx: FinancialUowContext,
+  input: ReverseEntryInUnitInput,
+): Promise<{ readonly counter: FinancialEntry; readonly restoredTitle?: FinancialTitle }> {
+  // FOR UPDATE do ORIGINAL: serializa estornos concorrentes do mesmo lançamento. A tupla travada
+  // é a fonte estável dos re-checks e dos valores copiados para a contrapartida.
+  const locked = await ctx.entries.findByIdForUpdate(input.tenantId, input.entryId);
+  if (!locked || locked.deletedAt != null) {
+    throw entryNotFoundError();
+  }
+  assertEntryMutable(locked);
+  // Re-check DENTRO da tx: quem perdeu a corrida acorda aqui vendo a contrapartida commitada → 409.
+  if (await ctx.entries.findActiveReversalOf(input.tenantId, locked.id)) {
+    throw alreadyReversedError();
+  }
+
+  const counter = await ctx.entries.create({
+    tenantId: input.tenantId,
+    accountId: locked.accountId,
+    // B-J4 (ET-3 d) — o pátio é o do original e o caixa é o aberto AGORA (o do original pode já ter fechado).
+    // Lançamento antigo sem pátio estorna sem caixa: o dinheiro dele nunca passou por caixa nenhum.
+    yardId: locked.yardId,
+    direction: locked.direction === "in" ? "out" : "in",
+    amount: locked.amount,
+    currency: locked.currency,
+    paymentMethod: locked.paymentMethod,
+    category: locked.category,
+    financialCategoryId: locked.financialCategoryId,
+    occurredAt: input.occurredAt,
+    competencia: input.competencia,
+    description: input.description ?? `Estorno de ${locked.id}`,
+    reversalOf: locked.id,
+    createdBy: input.userId,
+    updatedBy: input.userId,
+    undo: input.undo,
+  });
+
+  // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
+  // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
+  let restoredTitle: FinancialTitle | undefined;
+  if (locked.titleId != null) {
+    const lockedTitle = await ctx.titles.findByIdForUpdate(input.tenantId, locked.titleId);
+    const settlementAbatement = lockedTitle?.abatementAmount
+      ? await ctx.abatements.findActiveBySettlementEntry(input.tenantId, locked.id)
+      : undefined;
+    const titleAbatement = lockedTitle?.abatementAmount
+      ? await ctx.abatements.findActiveByTitle(input.tenantId, locked.titleId)
+      : undefined;
+    if (titleAbatement !== undefined && settlementAbatement === undefined) {
+      throw titleHasActiveAbatementError();
+    }
+    restoredTitle = await ctx.titles.restorePaymentGuarded({
+      tenantId: input.tenantId,
+      financialTitleId: locked.titleId,
+      amount: locked.amount,
+      abatementAmount: settlementAbatement?.amount,
+      updatedBy: input.userId,
+    });
+    if (!restoredTitle) {
+      throw titleRestoreConflictError();
+    }
+    if (settlementAbatement !== undefined) {
+      await createAbatementInUnit(ctx, {
+        tenantId: input.tenantId,
+        titleId: locked.titleId,
+        settlementEntryId: counter.id,
+        amount: settlementAbatement.amount,
+        reason: "Estorno do abatimento",
+        reversesAbatementId: settlementAbatement.id,
+        createdBy: input.userId,
+      });
+    }
+  }
+  return { counter, restoredTitle };
+}
+
+function assertEntryMutable(entry: FinancialEntry): void {
+  if (entry.reconciled) {
+    throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "entry_reconciled", "A reconciled financial entry is immutable.");
+  }
+}
+
 async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {
   await ctx.abatements.create(input);
 }
 
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+registerMemoryFinancialAccountEntryReader((tenantId, accountId) => memoryEntryRepository.hasAnyEntries(tenantId, accountId));
 const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;
 

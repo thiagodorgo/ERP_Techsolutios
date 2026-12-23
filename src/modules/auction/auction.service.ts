@@ -22,16 +22,25 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionReferenceInstant, auctionRestrictionReasons, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
+import { assertAuctionPickupScope, pickupError, pickupReplacementError } from "./auction.repository.js";
+import { buildPartySnapshot, getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { ImpoundError } from "../impound/impound.types.js";
+import { AUCTION_PICKUP_TRANSPORT_MODALITIES, type AuctionPickupAuthorizationFields, type AuctionPickupTransportModality, type AuthorizeAuctionPickupResult, type PickupReplacementResult, type RecordAuctionPickupResult } from "./auction.types.js";
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
+import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
+import { assertSecondPerson, isSaleAuthor, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
 import {
   AuctionError,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
   type AuctionEdict,
+  type AuctionOutcome,
   type AuctionProfile,
+  type AuctionResultImportRowRecord,
   type AuctionStateSnapshot,
   type AuctionView,
   type RecordAttemptResult,
@@ -71,6 +80,29 @@ export type AuctionInspectionCompletePort = (tenantId: string, processId: string
 export type AuctionRemovalPostedPort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionOwnerArSummaryPort = (tenantId: string, processId: string) => Promise<OwnerArSummary>;
 
+type EventLotLineCode = "LOT_NOT_FOUND" | "LOT_NOT_IN_EVENT" | "LOT_PROCESS_MISMATCH";
+const EVENT_LOT_LINE_REASONS: Record<EventLotLineCode, string> = {
+  LOT_NOT_FOUND: "Lote não encontrado ou pertence a outra organização.",
+  LOT_NOT_IN_EVENT: LOT_NOT_IN_EVENT_MESSAGE,
+  LOT_PROCESS_MISMATCH: "O lote e o processo desta linha não são do mesmo veículo. Confira a linha.",
+};
+
+// Linha devolvida pela importação (§2.8: sem arrematante, sem nota; `changed` leva só nomes de campo).
+type ImportLine = { readonly row: number; readonly status: string; readonly code?: string; readonly reason?: string; readonly attempt_id?: string; readonly changed?: readonly string[] };
+
+function tallyImport(lines: readonly ImportLine[]) {
+  const count = (status: string) => lines.filter((line) => line.status === status).length;
+  const rejectedCount = count("REJECTED");
+  return { appliedCount: count("APPLIED"), replayedCount: count("REPLAYED"), rejectedCount, status: rejectedCount > 0 ? "PARTIAL" : "COMPLETE" };
+}
+
+// B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta está desativada até ordem do dono. Vem antes de qualquer leitura ou
+// gravação: o ato lança diárias e desfaz congelamento antes de mudar a situação, e a resposta não revela o veículo.
+function assertDirectRecyclingEnabled(): void {
+  if (env.AUCTION_INTERNAL_CONDUCT_ENABLED === true) return;
+  throw new AuctionError(409, "AUCTION_GUARD_FAILED", "direct_recycling_disabled", "A reciclagem direta está desativada. O veículo continua no pátio.");
+}
+
 export class AuctionService {
   constructor(
     private readonly repository: AuctionRepository,
@@ -102,16 +134,83 @@ export class AuctionService {
   }
 
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
-  async get(actor: { tenantId: string }, processId: string): Promise<AuctionView> {
+  // B-LEG-M06-05a (G-01) — o GET passa a aplicar o alcance do ator (pátio/autoridade do processo) ANTES de projetar;
+  // fora do alcance = o mesmo 404 de inexistente. Só aqui a retirada (versão vigente + saída) entra na visão.
+  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const [snapshot, process] = await Promise.all([
       this.repository.getState(actor.tenantId, normalizedId),
       this.impound.findProcessById(actor.tenantId, normalizedId),
     ]);
-    if (!snapshot) {
+    if (!snapshot || !process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    return this.toView(snapshot, process?.financialInstitutionId, process?.financialInstitutionName);
+    assertAuctionPickupScope(await this.pickupScope(actor), process);
+    const pickupState = await this.repository.getPickupState?.(actor.tenantId, normalizedId);
+    const closeBlocked = snapshot.status === "AUCTIONED" && isSaleAuthor(snapshot.attempts, actor.userId);
+    return {
+      ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName),
+      pickupState,
+      closeBlockedReason: closeBlocked ? "self_confirmation_forbidden" : null,
+    };
+  }
+
+  // ── B-LEG-M06-05a — retirada física pelo arrematante ──
+  // Relógio do servidor: um instante por ato (T-A08). Campos temporais do corpo nunca governam o tempo.
+  private pickupClock: () => Date = () => new Date();
+  setPickupClockForTests(clock: () => Date): void { this.pickupClock = clock; }
+
+  private pickupScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope> {
+    return resolveScope(this.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "", roles: [], permissions: [] });
+  }
+
+  private requirePickupRepository() {
+    const repository = this.repository;
+    if (!repository.authorizeAuctionPickupAtomic || !repository.recordAuctionPickupAtomic || !repository.replacePickupAuthorizationAtomic) {
+      throw new Error("auction_pickup_repository_unavailable");
+    }
+    return repository as Required<Pick<AuctionRepository, "authorizeAuctionPickupAtomic" | "recordAuctionPickupAtomic" | "replacePickupAuthorizationAtomic">>;
+  }
+
+  // Ordem das guardas: permissão (403) → processo e alcance (404 uniforme) → condição/corpo (409/422) → ato atômico,
+  // que rederiva tudo sob o lock (inclusive o alcance pelo leitor transacional no Prisma).
+  private async requirePickupProcess(actor: AuctionActorContext, processId: string, keys: readonly string[]) {
+    assertPickupPermissions(actor, keys);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const scope = await this.pickupScope(actor);
+    assertAuctionPickupScope(scope, process);
+    return { process, scope, normalizedId };
+  }
+
+  // POST .../auction/pickup-authorization (auction:pickup + impound:transition). 201 nova; 200 reentrega idêntica.
+  async authorizePickup(actor: AuctionActorContext, processId: string, body: RawRecord): Promise<AuthorizeAuctionPickupResult> {
+    const { process, scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
+    const fields = parsePickupAuthorizationFields(body);
+    if (process.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
+    return this.requirePickupRepository().authorizeAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, fields, occurredAt: this.pickupClock(), scope });
+  }
+
+  // POST .../auction/pickup (auction:pickup + impound:transition). Corpo ignorado: identidade, autorização, documento,
+  // transporte e hora vêm da autorização vigente e do servidor.
+  async recordPickup(actor: AuctionActorContext, processId: string): Promise<RecordAuctionPickupResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
+    return this.requirePickupRepository().recordAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, occurredAt: this.pickupClock(), scope });
+  }
+
+  // POST .../auction/pickup-authorizations/:authorizationId/replace — correção antes da saída, por OUTRO aprovador com
+  // concessão individual de auction:pickup_authorization_revoke (o Prisma rederiva a concessão e o autor sob o lock).
+  async replacePickupAuthorization(actor: AuctionActorContext, processId: string, authorizationId: string, body: RawRecord): Promise<PickupReplacementResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_REPLACE_PERMISSIONS);
+    const normalizedAuthorizationId = parseRequiredUuid(authorizationId, "authorizationId");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length === 0) {
+      throw pickupReplacementError(422, "replacement_reason_required");
+    }
+    if (reason.length > PICKUP_TEXT_MAX) throw pickupReplacementError(422, "replacement_reason_too_long");
+    const fields = parsePickupAuthorizationFields(body);
+    return this.requirePickupRepository().replacePickupAuthorizationAtomic({ tenantId: actor.tenantId, processId: normalizedId, authorizationId: normalizedAuthorizationId, actorId: actor.userId, reason, fields, occurredAt: this.pickupClock(), scope });
   }
 
   // POST /impound-processes/:id/auction/eligibility — GATE de elegibilidade (impound:transition). O serviço computa as
@@ -206,6 +305,7 @@ export class AuctionService {
   // Reclassify PURA, 3 reasons 409 DISTINTOS) e, se passam, aciona reclassifyScrapAtomic (re-verifica sob FOR UPDATE,
   // expectedFrom=AUCTION_ELIGIBLE). setFrozenAt=true (T_stop §5). AUCTION_ELIGIBLE→DIRECT_RECYCLING.
   async reclassifyScrap(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+    assertDirectRecyclingEnabled(); // RECYCLE_SCRAP_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
@@ -228,6 +328,7 @@ export class AuctionService {
     };
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { auctionReclassify: gate });
+    await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito scrap
     const scrapThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const scrapChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyScrapAtomic({
@@ -248,6 +349,7 @@ export class AuctionService {
   // (fundamento) é EXIGIDO pela guarda (reason_required) mas NÃO entra no payload da cadeia (§2.8 — a cadeia carrega
   // só o reason CODIFICADO unrecoverable_direct); vai ao audit best-effort (trilha interna do ato).
   async reclassifyUnrecoverable(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
+    assertDirectRecyclingEnabled(); // RECYCLE_UNRECOVERABLE_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
@@ -272,6 +374,7 @@ export class AuctionService {
     };
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { unrecoverable: gate, reason });
+    await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito unrecoverable
     const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
@@ -407,25 +510,27 @@ export class AuctionService {
 
   // POST .../auction/sale (impound:transition). LOTTED→AUCTIONED (ARREMATE sem congelar; o congelamento é no fechamento). Gate: winner_ref
   // presente E sold_amount>=min_bid (piso r1>=avaliação/r2>=50% encodado no min_bid pelo avaliador) E nota presente.
+  // eventId só vem do registro pelo evento (nunca do corpo): o repo relê o lote ativo sob a trava.
   // Grava a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia (soldAmount string). Idempotente por round.
-  async recordSale(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<RecordSaleResult> {
+  async recordSale(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, eventId?: string): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
-    // Idempotência (evita o self-loop AUCTIONED→AUCTIONED numa reentrega): se a rodada já arrematou, devolve-a.
-    if (process.status !== "LOTTED") {
-      const state = await this.repository.getState(actor.tenantId, normalizedId);
-      const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
-      if (existing?.outcome === "SOLD") {
-        return { attempt: existing, created: false, status: state?.status ?? process.status };
-      }
-    }
+    assertNoAuctionDate(body);
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
     const soldAmount = parseOptionalMoney(body.sold_amount ?? body.soldAmount, "sold_amount");
     const saleNoteReference = parseOptionalLabel(body.sale_note_reference ?? body.saleNoteReference, "sale_note_reference");
+    // Rodada que já arrematou: a mesma venda, ainda de pé, é repetição; qualquer diferença recusa antes de tocar em
+    // congelamento ou diária. O repositório compara de novo sob a trava.
+    const saved = await this.repository.getState(actor.tenantId, normalizedId);
+    const existing = saved?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
+    if (saved && existing?.outcome === "SOLD") {
+      assertSameSale(existing, saved.attempts, { soldAmount, winnerRef, saleNoteReference });
+      return { attempt: existing, created: false, status: saved.status };
+    }
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
     // CRÍTICO-1: as flags amarram a venda à rodada LOTADA e repetem PREP+LOT dessa rodada (o repo RE-VERIFICA sob lock).
     const gate = {
@@ -441,7 +546,8 @@ export class AuctionService {
     if (saleCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", saleCustodyGap, "Custody documentation is incomplete for auction sale.");
     }
-    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
+    // Só em lote: se outra venda confirmou no meio, o congelamento já é o do arremate dela e não se desfaz.
+    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId, "LOTTED");
     void saleThawed;
     const saleOccurredAt = new Date();
     const saleClosing = await this.closeDailies(actor.tenantId, normalizedId, saleOccurredAt, actor.userId);
@@ -473,6 +579,7 @@ export class AuctionService {
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
+      eventId,
       roundNumber,
       winnerRef,
       soldAmount,
@@ -500,6 +607,9 @@ export class AuctionService {
     const paymentConfirmed = body.payment_confirmed === true || body.paymentConfirmed === true;
     const closeOccurredAt = new Date();
     const decision = resolveTransition(process, "AUCTION_CLOSED", { auctionClose: { paymentUnconfirmed: !paymentConfirmed } });
+    // Antes de fechar as diárias, para a recusa não lançar nada; a conferência que vale é a do repositório, sob a trava.
+    const saleState = await this.repository.getState(actor.tenantId, normalizedId);
+    assertSecondPerson(saleState?.attempts ?? [], actor.userId, "self_confirmation_forbidden");
     // B-LEG-M06-04 §2.2: NÃO descongela e NÃO recomputa congelamento — reusa o frozen_at setado no arremate.
     // O chargeBasis do close = {enteredAt, frozenAt} do processo (já gravados) + nAccrueAtFreeze da chargeState naquele instante.
     const closeFrozenAt = process.frozenAt ?? closeOccurredAt;
@@ -717,6 +827,59 @@ export class AuctionService {
     });
   }
 
+  // B-GRV-LEILAO-SEGREGACAO — o processo de uma linha de resultado, só quando está em lote ATIVO deste evento. Com lote e
+  // processo na linha, os dois têm de casar. O número do lote no certame é informativo e não decide.
+  private async resolveEventLot(
+    actor: AuctionActorContext,
+    eventId: string,
+    input: { readonly lotId?: string; readonly processId?: string },
+  ): Promise<{ readonly processId: string } | { readonly code: EventLotLineCode }> {
+    const ref: AuctionEventLotRef = {
+      ...(input.lotId ? { lotId: parseRequiredUuid(input.lotId, "lot_id").toLowerCase() } : {}),
+      ...(input.processId ? { processId: parseRequiredUuid(input.processId, "process_id").toLowerCase() } : {}),
+    };
+    const eventLot = await this.repository.findActiveLotInEvent(actor.tenantId, eventId, ref.lotId ? { lotId: ref.lotId } : ref);
+    // Linha só com o lote e lote que não existe neste evento: o código de sempre.
+    if (!eventLot && ref.lotId && !ref.processId && !(await this.repository.getLotById?.(actor.tenantId, eventId, ref.lotId))) return { code: "LOT_NOT_FOUND" };
+    if (!eventLot) return { code: "LOT_NOT_IN_EVENT" };
+    if (ref.processId && ref.processId !== eventLot.processId) return { code: "LOT_PROCESS_MISMATCH" };
+    return { processId: eventLot.processId };
+  }
+
+  // Lista e importação: a rodada que já tem outro resultado recusa a linha dizendo o que mudou.
+  private async assertSameOutcome(tenantId: string, processId: string, roundNumber: number, outcome: AuctionOutcome): Promise<void> {
+    const state = await this.repository.getState(tenantId, processId);
+    const existing = state?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
+    if (existing && existing.outcome !== outcome) throw resultDiffersError({ outcome: existing.outcome }, { outcome });
+  }
+
+  // Arquivo já processado: o recibo conta o que aconteceu naquele dia. A venda dele que hoje não vale mais (não paga, ou
+  // gravada diferente) não pode voltar como concluída. Só lê: o recibo guardado não muda.
+  private async receiptLine(tenantId: string, receipt: AuctionResultImportRowRecord, line: (name: string) => string | undefined): Promise<ImportLine> {
+    const stored: ImportLine = { row: receipt.rowNumber, status: receipt.status, code: receipt.errorCode, reason: receipt.errorReason, attempt_id: receipt.attemptId };
+    const settled = receipt.status === "APPLIED" || receipt.status === "REPLAYED";
+    if (!receipt.processId || (!settled && receipt.errorCode !== RESULT_DIFFERS_LINE_CODE)) return stored;
+    const outcome = line("outcome") as AuctionOutcome;
+    const state = await this.repository.getState(tenantId, receipt.processId);
+    const attempt = state?.attempts.find((candidate) => candidate.roundNumber === Number(line("round_number")));
+    if (!state || !attempt) return stored;
+    try {
+      if (outcome !== "SOLD" || attempt.outcome !== "SOLD") {
+        await this.assertSameOutcome(tenantId, receipt.processId, attempt.roundNumber, outcome);
+      } else {
+        assertSameSale(attempt, state.attempts, {
+          soldAmount: parseOptionalMoney(line("sold_amount"), "sold_amount"),
+          winnerRef: parseOptionalLabel(line("winner_ref"), "winner_ref"),
+          saleNoteReference: parseOptionalLabel(line("sale_note_reference"), "sale_note_reference"),
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof AuctionError) || !error.changed) throw error;
+      return { ...stored, status: "REJECTED", code: RESULT_DIFFERS_LINE_CODE, reason: error.message, changed: error.changed };
+    }
+    return stored;
+  }
+
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
   async recordResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
@@ -737,25 +900,22 @@ export class AuctionService {
           failedCount++;
           continue;
         }
+        assertNoAuctionDate(item);
         const roundNumber = parseRoundNumber(item.round_number ?? item.roundNumber);
         const lotId = typeof item.lot_id === "string" ? item.lot_id.trim() : undefined;
         const processId = typeof item.process_id === "string" ? item.process_id.trim() : typeof item.processId === "string" ? item.processId.trim() : undefined;
-        // lotId → processId lookup via repository
-        let resolvedProcessId = processId;
-        if (!resolvedProcessId && lotId) {
-          const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, lotId);
-          if (!lot) {
-            rows.push({ row: i + 1, code: "LOT_NOT_FOUND", reason: "Lote não encontrado ou pertence a outra organização." });
-            failedCount++;
-            continue;
-          }
-          resolvedProcessId = lot.processId;
-        }
-        if (!resolvedProcessId) {
+        if (!processId && !lotId) {
           rows.push({ row: i + 1, code: "PROCESS_MISSING", reason: "process_id ou lot_id obrigatório." });
           failedCount++;
           continue;
         }
+        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId });
+        if ("code" in target) {
+          rows.push({ row: i + 1, code: target.code, reason: EVENT_LOT_LINE_REASONS[target.code] });
+          failedCount++;
+          continue;
+        }
+        const resolvedProcessId = target.processId;
         const itemBody: RawRecord = {
           round_number: roundNumber,
           outcome: item.outcome,
@@ -766,9 +926,13 @@ export class AuctionService {
           external_ref: item.external_ref,
           origin: item.origin ?? "MANUAL",
         };
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
+        let created = true;
         if (outcome === "SOLD") {
-          result = await this.recordSale(actor, resolvedProcessId, itemBody);
+          const sale = await this.recordSale(actor, resolvedProcessId, itemBody, normalizedEventId);
+          created = sale.created;
+          result = sale;
         } else if (outcome === "DESERTED") {
           // recordDesertedAfterLot requires custody_seq (optimistic lock).
           // In batch mode, we fetch the current custodySeqHead from the process and inject it.
@@ -783,14 +947,16 @@ export class AuctionService {
           const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
           result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
         } else {
-          result = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          const defaulted = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          created = defaulted.created;
+          result = defaulted;
         }
-        rows.push({ row: i + 1, processId: resolvedProcessId, result, created: true });
+        rows.push({ row: i + 1, processId: resolvedProcessId, result, created });
         appliedCount++;
       } catch (err) {
         // Handle both AuctionError and ImpoundError (thrown by resolveTransition guards)
-        const ae = (err instanceof AuctionError || (err instanceof Error && "reason" in err)) ? (err as { reason?: string; message?: string }) : null;
-        rows.push({ row: i + 1, code: ae?.reason ?? "ERROR", reason: ae?.message ?? String(err) });
+        const ae = (err instanceof AuctionError || (err instanceof Error && "reason" in err)) ? (err as { reason?: string; message?: string; changed?: readonly string[] }) : null;
+        rows.push({ row: i + 1, code: resultLineCode(ae?.reason) ?? "ERROR", reason: ae?.message ?? String(err), ...(ae?.changed ? { changed: ae.changed } : {}) });
         failedCount++;
       }
     }
@@ -826,6 +992,10 @@ export class AuctionService {
       const idx = headers.indexOf(name);
       return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
     };
+    const lineReader = (rowNumber: number) => {
+      const cols = (dataLines[rowNumber - 2] ?? "").split(",");
+      return (name: string) => getCol(cols, name);
+    };
 
     // Idempotência de arquivo (a): replay do MESMO sha em batch TERMINAL (COMPLETE/PARTIAL) → MESMO batch + recibos já
     // persistidos, sem novo efeito. Batch PROCESSING/INTERRUPTED (janela de crash entre o commit do ato e a gravação do
@@ -834,13 +1004,9 @@ export class AuctionService {
     const reconcile = existing !== undefined && (existing.status === "PROCESSING" || existing.status === "INTERRUPTED");
     if (existing && !reconcile) {
       const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
-      return {
-        importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount,
-        appliedCount: existing.appliedCount, replayedCount: existing.replayedCount, rejectedCount: existing.rejectedCount,
-        status: existing.status,
-        rows: receipts.map((r) => ({ row: r.rowNumber, status: r.status, code: r.errorCode, reason: r.errorReason, attempt_id: r.attemptId })),
-        created: false,
-      };
+      const lines: ImportLine[] = [];
+      for (const receipt of receipts) lines.push(await this.receiptLine(actor.tenantId, receipt, lineReader(receipt.rowNumber)));
+      return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
     }
 
     // Cria (ou REIVINDICA, se um import concorrente venceu a janela) o batch PROCESSING.
@@ -848,7 +1014,7 @@ export class AuctionService {
 
     // Recibos já persistidos (mapa por row_number) — usado para PRESERVAR vereditos terminais na reconciliação.
     const persistedReceipts = existing ? ((await this.repository.listResultImportRows?.(actor.tenantId, importId)) ?? []) : [];
-    const receiptByRow = new Map(persistedReceipts.map((r) => [r.rowNumber, r as unknown as { status: string; code?: string; reason?: string; attempt_id?: string }]));
+    const receiptByRow = new Map(persistedReceipts.map((r) => [r.rowNumber, r]));
 
     // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII) — só para linhas SEM recibo persistido.
     for (let i = 0; i < dataLines.length; i++) {
@@ -867,7 +1033,7 @@ export class AuctionService {
     let appliedCount = 0;
     let replayedCount = 0;
     let rejectedCount = 0;
-    const rows: unknown[] = [];
+    const rows: ImportLine[] = [];
     for (const persisted of persistedReceipts) {
       if (persisted.status === "APPLIED") appliedCount++;
       else if (persisted.status === "REPLAYED") replayedCount++;
@@ -881,11 +1047,12 @@ export class AuctionService {
       // Veredito terminal já persistido → preserva intocado (recibo + contador já contados acima).
       const persisted = receiptByRow.get(lineNo);
       if (persisted && (persisted.status === "APPLIED" || persisted.status === "REPLAYED" || persisted.status === "REJECTED")) {
-        rows.push({ row: lineNo, status: persisted.status, code: persisted.code, reason: persisted.reason, attempt_id: persisted.attempt_id });
+        rows.push(await this.receiptLine(actor.tenantId, persisted, lineReader(lineNo)));
         continue;
       }
       const outcome = getCol(cols, "outcome") ?? "";
       const externalRef = getCol(cols, "external_ref");
+      let targetProcessId: string | undefined;
       try {
         if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
           rows.push({ row: lineNo, status: "REJECTED", code: "OUTCOME_INVALID", reason: `Resultado inválido: "${outcome}"` });
@@ -893,6 +1060,7 @@ export class AuctionService {
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "OUTCOME_INVALID", errorReason: `Resultado inválido: "${outcome}"` });
           continue;
         }
+        assertNoAuctionDate(Object.fromEntries(headers.map((name, index) => [name, cols[index]])));
         const roundNumber = Number(getCol(cols, "round_number") ?? "0");
         if (!Number.isInteger(roundNumber) || roundNumber < 1) {
           rows.push({ row: lineNo, status: "REJECTED", code: "ROUND_INVALID", reason: "round_number deve ser inteiro >= 1." });
@@ -900,34 +1068,35 @@ export class AuctionService {
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "ROUND_INVALID", errorReason: "round_number deve ser inteiro >= 1." });
           continue;
         }
-        let resolvedProcessId = getCol(cols, "process_id");
+        const processId = getCol(cols, "process_id");
         const lotId = getCol(cols, "lot_id");
-        if (!resolvedProcessId && lotId) {
-          const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, lotId);
-          if (!lot) {
-            rows.push({ row: lineNo, status: "REJECTED", code: "LOT_NOT_FOUND", reason: "Lote não encontrado ou pertence a outra organização." });
-            rejectedCount++;
-            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "LOT_NOT_FOUND", errorReason: "Lote não encontrado ou pertence a outra organização." });
-            continue;
-          }
-          resolvedProcessId = lot.processId;
-        }
-        if (!resolvedProcessId) {
+        if (!processId && !lotId) {
           rows.push({ row: lineNo, status: "REJECTED", code: "PROCESS_MISSING", reason: "process_id ou lot_id obrigatório na importação." });
           rejectedCount++;
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "PROCESS_MISSING", errorReason: "process_id ou lot_id obrigatório na importação." });
           continue;
         }
+        const target = await this.resolveEventLot(actor, normalizedEventId, { lotId, processId });
+        if ("code" in target) {
+          const reason = EVENT_LOT_LINE_REASONS[target.code];
+          rows.push({ row: lineNo, status: "REJECTED", code: target.code, reason });
+          rejectedCount++;
+          await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: target.code, errorReason: reason });
+          continue;
+        }
+        const resolvedProcessId = target.processId;
         const itemBody: RawRecord = {
           round_number: roundNumber, outcome,
           sold_amount: getCol(cols, "sold_amount"), winner_ref: getCol(cols, "winner_ref"),
           sale_note_reference: getCol(cols, "sale_note_reference"), lot_number: getCol(cols, "lot_number") || undefined,
           external_ref: externalRef || undefined, origin: "FILE_IMPORT",
         };
+        targetProcessId = resolvedProcessId;
+        await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let attemptId: string | undefined;
         let replayed = false;
         if (outcome === "SOLD") {
-          const soldRes = await this.recordSale(actor, resolvedProcessId, itemBody);
+          const soldRes = await this.recordSale(actor, resolvedProcessId, itemBody, normalizedEventId);
           attemptId = soldRes.attempt.id;
           replayed = soldRes.created === false;
         } else if (outcome === "DESERTED") {
@@ -960,10 +1129,10 @@ export class AuctionService {
       } catch (err) {
         const ae = err instanceof AuctionError ? err : null;
         rejectedCount++;
-        const code = ae?.reason ?? "ERROR";
+        const code = resultLineCode(ae?.reason) ?? "ERROR";
         const reason = ae?.message ?? String(err);
-        rows.push({ row: lineNo, status: "REJECTED", code, reason });
-        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: code, errorReason: reason });
+        rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
+        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
       }
     }
 
@@ -971,7 +1140,7 @@ export class AuctionService {
     if (this.repository.finalizeResultImport) {
       await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status: finalStatus, appliedCount, replayedCount, rejectedCount });
     }
-    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, replayedCount, rejectedCount, status: finalStatus, rows, created: !existing };
+    return { importId, fileSha256, rowCount: dataLines.length, ...tallyImport(rows), rows, created: !existing };
   }
 
   // Cria o batch PROCESSING; se outro import concorrente do MESMO sha venceu a corrida (unique event_id+file_sha256),
@@ -1129,6 +1298,7 @@ export class AuctionService {
 const memoryAuctionRepository = new InMemoryAuctionRepository(
   getMemoryImpoundRepositoryForTests(),
   (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
+  (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
 );
 const memoryChargeService = createMemoryChargeService();
 let defaultAuctionServicePromise: Promise<AuctionService> | undefined;
@@ -1140,6 +1310,7 @@ async function memoryVerifyChain(tenantId: string, processId: string): Promise<V
 }
 
 export function createMemoryAuctionService(): AuctionService {
+  wireMemoryAuctionPickupDeps();
   return new AuctionService(
     memoryAuctionRepository,
     getMemoryImpoundRepositoryForTests(),
@@ -1166,6 +1337,38 @@ export function createMemoryAuctionService(): AuctionService {
     getMemoryUserAccessScopeStoreForTests(),
     (tenantId, processId) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
+}
+
+// B-LEG-M06-05a — paridade de memória da retirada: pessoas, papéis, restrições, ordem M01 e vaga dos stores de memória.
+function wireMemoryAuctionPickupDeps(): void {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  memoryAuctionRepository.setPickupDeps({
+    findParty: (tenantId, partyId) => getMemoryPartyRepositoryForTests().findById(tenantId, partyId),
+    findActiveRoles: (tenantId, processId, role) => roles.findActiveByRole(tenantId, processId, role),
+    findRoleById: (tenantId, roleId) => roles.findById(tenantId, roleId),
+    createRole: (input) => roles.create({ ...input, snapshot: input.snapshot as Parameters<typeof roles.create>[0]["snapshot"] }),
+    snapshotOf: (party, extras) => buildPartySnapshot(party as Parameters<typeof buildPartySnapshot>[0], extras),
+    listLegalRestrictions: (tenantId, processId) => impound.listLegalRestrictions(tenantId, processId),
+    hasActiveHold: async (tenantId, processId) => {
+      try {
+        await impound.assertNoActiveExitHold(tenantId, processId);
+        return false;
+      } catch (error) {
+        if (error instanceof ImpoundError && error.reason === "impound_exit_held") return true;
+        throw error;
+      }
+    },
+    vacateSpots: async (tenantId, processId, actorId) => {
+      const process = await impound.findProcessById(tenantId, processId);
+      if (!process?.yardId) return;
+      const yard = getMemoryYardRepositoryForTests();
+      const spots = await yard.listSpotsByYard({ tenantId, yardId: process.yardId });
+      for (const spot of spots.filter((candidate) => candidate.currentProcessId === processId)) {
+        await yard.vacate({ tenantId, spotId: spot.id, actorId, expectedProcessId: processId });
+      }
+    },
+  });
 }
 
 export function getMemoryAuctionRepositoryForTests(): InMemoryAuctionRepository {
@@ -1384,6 +1587,69 @@ async function snapshotBalanceForLot(
 
 // B-LEG-M06-01c-P2 (P2-1.1) — resolução de escopo compartilhada por AuctionService e AuctionEventService.
 // Sem reader (construção direta legada) equivale a organização toda, preservando o comportamento antigo.
+// ── B-LEG-M06-05a — chaves e corpo dos atos de retirada ──
+const PICKUP_WRITE_PERMISSIONS = ["auction:pickup", "impound:transition"] as const;
+const PICKUP_REPLACE_PERMISSIONS = ["auction:pickup", "impound:transition", "auction:pickup_authorization_revoke"] as const;
+const PICKUP_TEXT_MAX = 500;
+
+// Segunda camada (o middleware é a primeira): cada chave é conferida no serviço, sem atalho de papel.
+function assertPickupPermissions(actor: AuctionActorContext, keys: readonly string[]): void {
+  const granted = new Set<string>(actor.permissions ?? []);
+  for (const key of keys) {
+    if (!granted.has(key)) throw new AuctionError(403, "AUCTION_FORBIDDEN", "permission_required", "Permission is required for this action.");
+  }
+}
+
+function pickupOptionalText(value: unknown, field: string, max: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw pickupError(422, `${field}_invalid`);
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > max) throw pickupError(422, `${field}_too_long`);
+  return trimmed;
+}
+
+// Allowlist estrita do corpo (§3.3): pessoas, relação, documento da autorização, transporte e observação. Qualquer
+// outro campo (inclusive hora, autor, organização, papel, arquivo) é ignorado.
+function parsePickupAuthorizationFields(body: RawRecord): AuctionPickupAuthorizationFields {
+  const winnerPartyId = parsePickupPartyId(body.winner_party_id, "winner_party");
+  const collectorPartyId = parsePickupPartyId(body.collector_party_id, "collector_party");
+  const collectorRelationship = pickupOptionalText(body.collector_relationship, "collector_relationship", 120);
+  const authorizationDocumentReference = pickupOptionalText(body.authorization_document_reference, "authorization_document_reference", 120);
+  if (collectorPartyId !== winnerPartyId) {
+    if (!collectorRelationship) throw pickupError(422, "collector_relationship_required");
+    if (!authorizationDocumentReference) throw pickupError(422, "authorization_document_required");
+  }
+  const rawTransport = body.transport;
+  if (rawTransport !== undefined && rawTransport !== null && (typeof rawTransport !== "object" || Array.isArray(rawTransport))) {
+    throw pickupError(422, "transport_invalid");
+  }
+  const transport = (rawTransport ?? {}) as RawRecord;
+  const modality = transport.modality === undefined || transport.modality === null ? null : transport.modality;
+  if (modality !== null && !(AUCTION_PICKUP_TRANSPORT_MODALITIES as readonly unknown[]).includes(modality)) throw pickupError(422, "transport_modality_invalid");
+  return {
+    winnerPartyId,
+    collectorPartyId,
+    collectorRelationship,
+    authorizationDocumentReference,
+    transport: {
+      modality: modality as AuctionPickupTransportModality | null,
+      plate: pickupOptionalText(transport.plate, "transport_plate", 10)?.toUpperCase() ?? null,
+      carrierName: pickupOptionalText(transport.carrier_name, "transport_carrier_name", 120),
+    },
+    observation: pickupOptionalText(body.observation, "observation", PICKUP_TEXT_MAX),
+  };
+}
+
+function parsePickupPartyId(value: unknown, field: string): string {
+  if (value === undefined || value === null || value === "") throw pickupError(422, `${field}_required`);
+  try {
+    return parseRequiredUuid(value, field);
+  } catch {
+    throw pickupError(422, `${field}_invalid`);
+  }
+}
+
 async function resolveScope(reader: UserAccessScopeReader | undefined, actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
   if (!reader) {
     return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
@@ -1503,7 +1769,7 @@ export class AuctionEventService {
       if (auctionDateIsPast(auctionOnStr, now, c.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
       if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
       if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
-      // FINANCING não bloqueia (T-03); RENAJUD, THEFT, BLOCK, JUDICIAL_CASE bloqueiam
+      // FINANCING e RENAJUD não bloqueiam (T-03: apto com aviso); THEFT, BLOCK, JUDICIAL_CASE bloqueiam
       reasons.push(...auctionRestrictionReasons(c.restrictionAlerts));
       if (!c.notificationTrailComplete) reasons.push("notification_incomplete");
       if (!c.chainOk) reasons.push("chain_broken");

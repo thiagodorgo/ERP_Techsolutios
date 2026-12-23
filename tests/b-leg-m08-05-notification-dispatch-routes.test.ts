@@ -350,17 +350,25 @@ test("T-U13 trilha pela rota (memória): delivery=awaiting_return e returned_und
 
 // ── Carta: sentinelas de dado pessoal (E1.3) ────────────────────────────────────────────────────────────────
 // Textos únicos semeados no cadastro. "Sentinelas = 0" = nenhuma delas em chave ou valor da resposta inteira.
+// A resposta e o registro de acesso trazem UUIDs sorteados: uma sentinela só com [0-9a-f-] (o número era "4321")
+// aparece neles por acaso e acusa vazamento que não houve. Por isso cada uma leva ao menos um caractere que UUID
+// não tem, e o teste logo abaixo trava isso.
 const SENTINELS = {
   name: "Zelia Sentinela Nominal",
   street: "Rua Sentinela Logradouro",
-  number: "4321",
+  number: "Lote 4321",
   neighborhood: "Bairro Sentinela",
   city: "Cidade Sentinela",
-  postalCode: "98765-432",
+  postalCode: "CEP 98765-432",
   email: "sentinela.carta@exemplo.test",
 } as const;
 const sentinelHits = (value: unknown, keys: readonly (keyof typeof SENTINELS)[] = Object.keys(SENTINELS) as (keyof typeof SENTINELS)[]) =>
   keys.filter((key) => JSON.stringify(value ?? null).includes(SENTINELS[key]));
+
+test("sentinelas da carta: nenhuma cabe num UUID, e a varredura não acusa um UUID que traz os mesmos dígitos", () => {
+  for (const [key, value] of Object.entries(SENTINELS)) assert.match(value, /[^0-9a-f-]/i, `${key}: ${value} caberia num UUID`);
+  assert.deepEqual(sentinelHits({ id: "43214321-4321-4321-8432-143214321432" }), []);
+});
 
 // Pessoa com TODAS as sentinelas no cadastro (endereço completo e e-mail) e papel ativo no processo.
 async function makeSentinelPerson(

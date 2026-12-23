@@ -207,10 +207,22 @@ function isRedisHostRefusedInProduction(hostname: string): boolean {
   return parsed.kind === "malformed";
 }
 
+function isRealCivilDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  const reconstructed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    reconstructed.getUTCFullYear() === year &&
+    reconstructed.getUTCMonth() === month - 1 &&
+    reconstructed.getUTCDate() === day
+  );
+}
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.string().default("info"),
+  LEGACY_M14_CUTOVER_DATE: z.string().trim().refine(isRealCivilDate, "Data civil inválida.").optional(),
   // P-SAN-CORS (Ω-INFRA-3) — allowlist de origens (CSV). Vazio = permissivo (reflete a origem da
   // requisição) em dev/test; em PRODUÇÃO o gate abaixo exige allowlist explícita sem curinga.
   CORS_ORIGIN: z.string().trim().default(""),
@@ -374,6 +386,9 @@ export const envSchema = z.object({
   // ── B-ASS-05 — cofre de credenciais dos provedores de pagamento e nota (plano §3.9, §4.5) ─────────────────────
   // Mestre do canal: sem ele, nada de outbox, webhook nem test-connection (B-ASS-06..08). DESLIGADO por padrão.
   BILLING_PROVIDERS_ENABLED: booleanFlag(false),
+  // B-RECICLAGEM-DIRETA-DESLIGA — condução interna do leilão. Nasce desligada e só liga com ordem do dono; hoje guarda as
+  // duas reciclagens diretas. Ausente, vazia ou escrita errada = desligada.
+  AUCTION_INTERNAL_CONDUCT_ENABLED: booleanFlag(false),
   // Chave do cofre: base64 de 32 bytes, NUNCA no banco nem no código. Vazia → cofre `unavailable` (gravar
   // credencial responde 503; o resto do app segue). Gates G-BILLING-VAULT e G-BILLING-VAULT-PREV abaixo.
   BILLING_VAULT_KEY: z.string().trim().default(""),
