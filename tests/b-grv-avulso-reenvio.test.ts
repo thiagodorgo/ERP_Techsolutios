@@ -109,7 +109,13 @@ test("T-10 em memória: mesma regra, sem auditoria repetida, e detentor sumido p
     const first = await entries.createOrReplay(ctx, body);
     assert.equal(first.replayed, false, "o primeiro envio grava (replayed:false → controlador audita)");
     const saldoDepoisDoPrimeiro = await entries.balance(ctx, account.id);
-    const second = await entries.createOrReplay(ctx, body);
+    // Chave conhecida se resolve pela leitura: o reenvio nem tenta gravar (M-04).
+    const repository = getMemoryFinancialEntryRepositoryForTests();
+    const create = repository.create.bind(repository);
+    let writes = 0;
+    repository.create = async (input) => { writes += 1; return create(input); };
+    const second = await entries.createOrReplay(ctx, body).finally(() => { repository.create = create; });
+    assert.equal(writes, 0, "o reenvio de chave conhecida não tenta gravar");
     assert.equal(second.replayed, true, "reenvio devolve replayed:true (e o controlador não audita de novo)");
     assert.equal(second.entry.id, first.entry.id, "o reenvio devolve o MESMO lançamento");
     assert.equal((await entries.list(ctx, {})).items.length, 1, "uma linha só");
