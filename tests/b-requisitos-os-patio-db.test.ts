@@ -429,11 +429,11 @@ if (!databaseUrl) {
     const carga = () => repositorio.projectM09Foundation!(m.org, {
       sourceSystem: "patio_legacy", importBatchId: lote.id, inventory, sourceOrganizationMap: {},
       authorityUnitRows: {
-        sectorRows: [],
-        delegaciaRows: [{ de_id: 7, de_nome: "Delegacia sintética", de_apagado: "N" }],
+        sectorRows: [{ st_id: 6, st_descricao: "Setor sintético", st_apagado: "N" }],
+        delegaciaRows: [{ de_id: 7, de_nome: "Delegacia sintética", de_setor: 6, de_apagado: "N" }],
         uopRows: [
-          { uop_id: 5, uop_nome: "UOP com pátio", uop_patio: 4, uop_apagado: "N" },
-          { uop_id: 6, uop_nome: "UOP de pátio desativado", uop_patio: 5, uop_apagado: "N" },
+          { uop_id: 5, uop_nome: "UOP com pátio", uop_delegacia: 7, uop_patio: 4, uop_apagado: "N" },
+          { uop_id: 6, uop_nome: "UOP de pátio desativado", uop_delegacia: 7, uop_patio: 5, uop_apagado: "N" },
         ],
       },
       autoridadeRows: [autoridade(1, { au_delegacia: 7, au_uop: 5 }), autoridade(2, { au_delegacia: 7 }), autoridade(3, { au_uop: 6 })],
@@ -444,6 +444,7 @@ if (!databaseUrl) {
     const naEspera = () => m.h.admin.legacyImportIssue.count({ where: { tenant_id: m.org, source_table: "atendimento", issue_code: "ORPHAN_PARENT", reason: "Chamado sem pátio resolvido." } });
 
     const primeira = await carga();
+    assert.deepEqual([primeira.units, primeira.credentials], [4, 3], "a carga entrou: as unidades e as credenciais dos chamados");
     assert.equal(primeira.removalCalls, 2);
     assert.deepEqual(await os(901), { yard_id: m.p1, authority_unit: { name: "Delegacia sintética" } }, "o pátio vem da UOP da mesma credencial, e a unidade não muda");
     assert.deepEqual((await os(904))?.yard_id, m.inativo, "o encerrado é história: aceita o pátio hoje desativado");
