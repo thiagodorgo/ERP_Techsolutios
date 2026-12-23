@@ -1,7 +1,7 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type {
-  WorkOrderAssignedToActorScope,
   WorkOrderEventType,
+  WorkOrderListReadScope,
   WorkOrderPriority,
   WorkOrderStatus,
 } from "../work-orders/work-order.types.js";
@@ -78,11 +78,10 @@ export type DashboardSummaryInput = {
   /** Fixed reference time so "today"/"this week"/"overdue" are deterministic. */
   readonly now: Date;
   /**
-   * B-WO-LEITURA — o papel de campo: as contagens de OS, a lista crítica e os eventos só das OS atribuídas a ele (o mesmo
-   * predicado da lista de OS). Ausente = organização inteira. O cadastro (clientes, viaturas, equipes, serviços) não muda.
+   * O recorte da lista de OS para o ator: as atribuídas a ele (B-WO-LEITURA) ou as dos pátios dele (B-SEG-OS-PATIO).
+   * Vale nas contagens de OS, na lista crítica e nos eventos. Ausente = organização inteira. O cadastro não muda.
    */
-  readonly assignedToActor?: WorkOrderAssignedToActorScope;
-};
+} & WorkOrderListReadScope;
 
 /**
  * Zero-filled status map so every status key is always present in the response,

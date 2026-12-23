@@ -486,7 +486,7 @@ test("F-GESTOR-VE-CONTROLE — users.read + a chave de conceder, sem users.manag
     assert.doesNotMatch(squash(description), /despachos|aprovações|vistorias|painel/);
     assert.match(
       squash(modal),
-      /Hoje vê só as ordens de serviço em que está escalado\. Com a visão, passa a ver as ordens de serviço e os despachos dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira, sem poder alterá-las\./,
+      /Hoje vê só as ordens de serviço em que está escalado\. Com a visão, passa a ver as ordens de serviço, as aprovações, os despachos e o painel dos pátios que alcança; e as vistorias da empresa inteira, sem poder alterá-las\./,
     );
     assert.match(squash(modal), /Vale a partir do próximo clique; a pessoa não precisa entrar de novo\./, "Q1 = (a)");
     assert.equal(elements(page.host, (el) => el.getAttribute("id") === "user-field-name").length, 0, "o formulário de edição não aparece");
@@ -625,15 +625,15 @@ test("F-TEXTOS — o efeito por perfil (Emenda 1: o técnico vê OS, vistorias e
   // checklist_runs:read e dashboard:read, e NÃO tem field_dispatch:read.
   assert.equal(
     organizationViewEffect(["technician"], true),
-    "Vê as ordens de serviço dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira. Os despachos, não: o perfil não os mostra. Continua alterando só as ordens de serviço em que está escalado.",
+    "Vê as ordens de serviço, as aprovações e o painel dos pátios que alcança; e as vistorias da empresa inteira. Os despachos, não: o perfil não os mostra. Continua alterando só as ordens de serviço em que está escalado.",
   );
   assert.equal(
     organizationViewEffect(["technician"], false),
-    "Hoje vê só as ordens de serviço em que está escalado. Com a visão, passa a ver as ordens de serviço dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira, sem poder alterá-las. Os despachos, não: o perfil não os mostra.",
+    "Hoje vê só as ordens de serviço em que está escalado. Com a visão, passa a ver as ordens de serviço, as aprovações e o painel dos pátios que alcança; e as vistorias da empresa inteira, sem poder alterá-las. Os despachos, não: o perfil não os mostra.",
   );
   assert.equal(
     organizationViewEffect(["field_technician"], true),
-    "Vê as ordens de serviço e os despachos dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira. Continua alterando só as ordens de serviço em que está escalado.",
+    "Vê as ordens de serviço, as aprovações, os despachos e o painel dos pátios que alcança; e as vistorias da empresa inteira. Continua alterando só as ordens de serviço em que está escalado.",
   );
   assert.equal(organizationViewEffect(["manager"], false), "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.");
   assert.equal(organizationViewEffect(["support"], true), "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.");

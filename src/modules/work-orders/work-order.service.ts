@@ -61,6 +61,7 @@ import type {
   WorkOrderStatus,
   WorkOrderTeamLink,
   WorkOrderVehicleLink,
+  WorkOrderListReadScope,
   WorkOrderYardReadScope,
 } from "./work-order.types.js";
 import {
@@ -1189,6 +1190,14 @@ export class WorkOrderService {
     if (!reach.recorded && actor.roles.includes("tenant_admin")) return undefined; // OS-PATIO:administrador
 
     return { yardIds: [...reach.scope.yardIds], assignedToActor: await this.resolveListActorScope(actor) };
+  }
+
+  /** B-SEG-OS-PATIO (F2) — o recorte que a lista aplica ao ator sem filtro no pedido. Os números usam este, e batem com ela. */
+  async listReadScopeFor(actor: WorkOrderActorContext): Promise<WorkOrderListReadScope> {
+    const assignedToActor = await this.readScopeFor(actor);
+    if (assignedToActor) return { assignedToActor };
+    const yardRead = await this.yardReadScopeFor(actor);
+    return yardRead ? { yardRead } : {};
   }
 
   /** B-SEG-OS-PATIO — destas OS, as que o recorte por pátio do ator deixa ler; `undefined` = sem recorte. */

@@ -428,6 +428,9 @@ export type WorkOrderYardReadScope = {
   readonly assignedToActor: WorkOrderAssignedToActorScope;
 };
 
+/** B-SEG-OS-PATIO (F2) — o recorte da lista para um ator: um dos dois, ou nenhum (a organização inteira). */
+export type WorkOrderListReadScope = Pick<ListWorkOrdersInput, "assignedToActor" | "yardRead">;
+
 /**
  * B-SAN3-13 (#32, plano v3 §3) — a OS é "do ator" na LISTA exatamente quando o guard de mutação
  * (`assertMutationObjectScope`) a deixaria mutar: `assigned_operator_id` = user id do ator OU = o perfil de campo

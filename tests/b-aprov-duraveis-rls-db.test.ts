@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { LEITURA_DA_EMPRESA_INTEIRA } from "./helpers/approval-read-scope.js";
 
 // B-APROVACOES-DURAVEIS (item 67 do portão; plano §4.1 T5; critério 3) — 0 LEITURA E 0 ESCRITA ENTRE ORGANIZAÇÕES, sob
 // um papel de banco SEM privilégio de contornar o isolamento (papel efêmero NOSUPERUSER NOBYPASSRLS do
@@ -134,7 +135,7 @@ if (!connection) {
     assert.deepEqual({ atualizadas, apagadas }, { atualizadas: 0, apagadas: 0 });
 
     // Pelo serviço, com o repositório em banco sobre o cliente do PAPEL.
-    const servico = new ApprovalService(new RlsPrismaApprovalRepository(doPapel));
+    const servico = new ApprovalService(new RlsPrismaApprovalRepository(doPapel), undefined, LEITURA_DA_EMPRESA_INTEIRA);
     const permissoes = resolvePermissionsForRoles(["manager"]);
     const atorDeA = { tenantId: a.tenantId, userId: a.decisor, roles: ["manager"], permissions: permissoes, explicitPermissions: true } as never;
     const naoAchou = (erro: unknown) => {
@@ -215,7 +216,7 @@ if (!connection) {
     assert.equal(semContexto, 2, "a conexão do T5b não leu as 2 organizações sem contexto: o RLS não está contornado");
 
     const repositorio = new RlsPrismaApprovalRepository(admin);
-    const servico = new ApprovalService(repositorio);
+    const servico = new ApprovalService(repositorio, undefined, LEITURA_DA_EMPRESA_INTEIRA);
 
     // O repositório, direto: com a organização A, a aprovação de B não existe, não é listada e não é decidida.
     assert.equal(await repositorio.findById(a.tenantId, b.aprovacao), null, "findById com a organização A devolveu a aprovação de B");
