@@ -182,16 +182,19 @@ async function seedCounter(
       data: { financial_account_id: account.id },
     });
   }
-  await h.admin.userAccessScope.create({
-    data: {
-      tenant_id: org.tenantId,
-      user_id: org.userId,
-      scope_type: "YARD",
-      yard_id: yard.id,
-      created_by: org.userId,
-      updated_by: org.userId,
-    },
-  });
+  // O administrador fica sem alcance gravado: vale como a empresa inteira, e só assim entra no Financeiro.
+  if (opts.roleKey !== "tenant_admin") {
+    await h.admin.userAccessScope.create({
+      data: {
+        tenant_id: org.tenantId,
+        user_id: org.userId,
+        scope_type: "YARD",
+        yard_id: yard.id,
+        created_by: org.userId,
+        updated_by: org.userId,
+      },
+    });
+  }
   const headers = await loginAs(h, org);
   return { tenantId: org.tenantId, userId: org.userId, yardId: yard.id, accountId, headers };
 }
@@ -377,6 +380,24 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   await h.admin.yard.update({ where: { id: other.yardId }, data: { active: false } });
   const quadroSemPatio = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: other.headers });
   assert.deepEqual(boardOf(quadroSemPatio), []);
+
+  // Caixa do outro pátio da mesma organização, na conta dele → 404 no detalhe e no fechamento, e segue aberto.
+  await h.admin.yard.update({ where: { id: yardB.id }, data: { financial_account_id: accountB.id } });
+  const doVizinho = await h.admin.financialCashSession.create({
+    data: { tenant_id: c.tenantId, yard_id: yardB.id, account_id: accountB.id, status: "open", opening_amount: 10, opened_by: c.userId },
+  });
+  for (const reply of [
+    await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${doVizinho.id}`, { headers: c.headers }),
+    await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${doVizinho.id}/close`, {
+      method: "POST",
+      headers: c.headers,
+      body: { counted_amount: "10.00" },
+    }),
+  ]) {
+    assert.equal(reply.status, 404, JSON.stringify(reply.body));
+    assert.equal(reasonOf(reply), "cash_session_not_found");
+  }
+  assert.equal((await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: doVizinho.id } })).status, "open");
 
   // Sessão fantasma → 404.
   const ghost = randomUUID();
