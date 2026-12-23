@@ -61,6 +61,7 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
   healthRouter: { roteador: "src/routes/health.routes.ts" },
   attachAuthenticatedActor: { fonte: "src/modules/auth/middleware/authenticated-actor.middleware.ts", definicao: "export function attachAuthenticatedActor(" },
   createModuleGate: { fonte: "src/modules/navigation/module-gate.middleware.ts", definicao: "export function createModuleGate(" },
+  createYardAreaGate: { fonte: "src/modules/navigation/yard-area-gate.middleware.ts", definicao: "export function createYardAreaGate(" },
   createWorkOrderFinancialRouter: { alvo: "o faturamento; os middlewares dele já são fontes do v2" },
 };
 

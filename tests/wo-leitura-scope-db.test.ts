@@ -148,6 +148,8 @@ if (!connectionString) {
         for (const key of roles) {
           await sql("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, id, await papelDaOrg(tenantId, key));
         }
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira. O recorte medido aqui é o do técnico pela OS.
+        await sql("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, id);
         emails.set(id, email);
         papeisDo.set(id, roles);
         orgDo.set(id, tenantId);

@@ -35,7 +35,19 @@
   "classe": "MIDDLEWARE",
   "n": 82
  },
+ "MIDDLEWARE /api/v1 · yardAreaGate": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/auth/users · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/auth/users · yardAreaGate": {
   "classe": "MIDDLEWARE",
   "n": 1
  },

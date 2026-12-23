@@ -146,6 +146,8 @@ if (!connectionString) {
       userId,
       roles[0]!.id,
     );
+    // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+    await h.admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, userId);
   }
 
   const actor = (tenantId: string) =>
@@ -312,6 +314,7 @@ if (!connectionString) {
         "DELETE FROM audit_logs WHERE tenant_id = $1::uuid",
         "DELETE FROM cloud_usage_events WHERE tenant_id = $1::uuid",
         "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)",
+        "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid",
         "DELETE FROM roles WHERE tenant_id = $1::uuid",
         "DELETE FROM users WHERE tenant_id = $1::uuid",

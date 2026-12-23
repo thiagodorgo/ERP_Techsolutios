@@ -99,6 +99,8 @@ if (!connectionString) {
       await client.userRoleAssignment.create({
         data: { tenant_id: tenant.id, user_id: finance.id, role_id: papelFinance.id },
       });
+      // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+      await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: finance.id, scope_type: "ORGANIZATION", created_by: finance.id, updated_by: finance.id } });
       await client.userPermissionGrant.create({
         data: {
           tenant_id: tenant.id,

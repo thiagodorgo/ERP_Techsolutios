@@ -102,6 +102,8 @@ export const INVOICE_UI_REASONS: Readonly<Record<string, InvoiceOutcome>> = Obje
   "403 permission_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 role_required": { message: "Seu perfil não permite faturar.", reload: false, retry: false, keepOpen: false },
   "403 module_not_enabled": { message: "O Financeiro não está habilitado nesta organização.", reload: false, retry: false, keepOpen: false },
+  "403 area_needs_whole_company": { message: "Esta área é de quem vê a empresa inteira, e nada foi faturado. Fale com o administrador.", reload: false, retry: false, keepOpen: false },
+  "503 access_scope_unavailable": { message: "Não conseguimos conferir o seu acesso agora, e nada foi faturado. Tente de novo em instantes.", reload: false, retry: true, keepOpen: true },
   "401 session_inactive": { message: "Sua sessão terminou, e nada foi faturado. Entre de novo para faturar.", reload: false, retry: false, keepOpen: false },
   "503 session_check_unavailable": { message: "Não deu para faturar agora, e nada foi faturado. Tente de novo.", reload: false, retry: true, keepOpen: true },
   "403 password_change_required": { message: "Troque a sua senha antes de faturar. Nada foi faturado.", reload: false, retry: false, keepOpen: false },

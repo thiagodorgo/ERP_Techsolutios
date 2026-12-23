@@ -176,6 +176,8 @@ if (!connectionString) {
           data: { tenant_id: tenant.id, name: `SAN3-04a ${papel}`, email: `san3-04a-${papel}-${suffix}@example.com` },
         });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIdPorPapel.get(papel)! } });
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+        await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
         const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [papel] });
         userPorPapel.set(papel, { id: user.id, email: user.email, token });
       }
@@ -289,6 +291,7 @@ if (!connectionString) {
       if (server) await closeServer(server);
       if (tenantId) {
         await client.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+        await client.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
         if (createdRoleIds.length) {
           await client.rolePermission.deleteMany({ where: { role_id: { in: createdRoleIds } } });

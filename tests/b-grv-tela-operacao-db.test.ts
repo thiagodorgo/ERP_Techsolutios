@@ -72,15 +72,21 @@ if (!connectionString) {
   }
 
   // A pessoa nasce com os papéis e só com o alcance do pátio A (e da filial dele, que os gestores precisam para criar pátio).
-  async function pessoa(m: { h: SessaoRealHarness; org: string; a: Local }, tag: string, papeis: readonly string[]): Promise<Pessoa> {
+  // Com `empresaInteira`, o alcance é o da organização: tarifas e títulos ainda não separam por pátio, e a trava por área
+  // (B-DEPLOY-ACESSOS-INICIAIS F6) recusa antes quem é restrito; o que estes casos medem é a tela e a permissão.
+  async function pessoa(m: { h: SessaoRealHarness; org: string; a: Local }, tag: string, papeis: readonly string[], empresaInteira = false): Promise<Pessoa> {
     const { h, org, a } = m;
     const ids = [];
     for (const papel of papeis) ids.push(await papelDoCatalogo(h, org, papel));
     const novo = await novoUsuario(h, org, tag, papeis[0]!);
     for (const role_id of ids.slice(1)) await h.admin.userRoleAssignment.create({ data: { tenant_id: org, user_id: novo.userId, role_id } });
     const autoria = { created_by: novo.userId, updated_by: novo.userId };
-    await h.admin.userAccessScope.create({ data: { tenant_id: org, user_id: novo.userId, scope_type: "YARD", yard_id: a.patio, ...autoria } });
-    await h.admin.userAccessScope.create({ data: { tenant_id: org, user_id: novo.userId, scope_type: "BRANCH", branch_id: a.filial, ...autoria } });
+    if (empresaInteira) {
+      await h.admin.userAccessScope.create({ data: { tenant_id: org, user_id: novo.userId, scope_type: "ORGANIZATION", ...autoria } });
+    } else {
+      await h.admin.userAccessScope.create({ data: { tenant_id: org, user_id: novo.userId, scope_type: "YARD", yard_id: a.patio, ...autoria } });
+      await h.admin.userAccessScope.create({ data: { tenant_id: org, user_id: novo.userId, scope_type: "BRANCH", branch_id: a.filial, ...autoria } });
+    }
     const sessao = await entrar(h, { tenantId: org, email: novo.email, password: novo.password });
     return { userId: novo.userId, headers: portador(sessao.accessToken), permissoes: await permissoesDosPapeis(papeis) };
   }
@@ -265,7 +271,7 @@ if (!connectionString) {
     const m = await mundo();
     const antes = await foto(m);
     for (const papel of GESTORES) {
-      const quem = m.pessoas.get(papel)!;
+      const quem = await pessoa(m, `tarifas-${papel.replaceAll("_", "-")}`, [papel], true);
       assert.ok(["tariffs:read", "tariffs:create", "tariffs:update", "screen:billing_catalog"].every((chave) => quem.permissoes.has(chave)));
       for (const local of [m.a, m.b, m.fora]) {
         for (const pagina of ["/cadastros/tarifas", "/patios/tarifas", undefined, "/pagina/que-nao-existe"]) {
@@ -309,7 +315,7 @@ if (!connectionString) {
 
   test("T-TOP-03 Contas a Receber desligada: as cinco operações de títulos seguem recusadas, embora Contas a Pagar esteja ligada", async () => {
     const m = await mundo();
-    const quem = await pessoa(m, "negado-receber", ["legacy_finance"]);
+    const quem = await pessoa(m, "negado-receber", ["legacy_finance"], true);
     const operacoes = [
       ["GET", "/financial-titles?view=payable_open", undefined],
       ["GET", "/financial-titles/next-document?direction=payable", undefined],
@@ -332,8 +338,8 @@ if (!connectionString) {
 
   test("T-TOP-03 perfis somam: Operador de pátio + Gestor não perde o que o Gestor abre sozinho", async () => {
     const m = await mundo();
-    const gestor = await pessoa(m, "gestor", ["manager"]);
-    const somado = await pessoa(m, "somado", ["legacy_yard_operator", "manager"]);
+    const gestor = await pessoa(m, "gestor", ["manager"], true);
+    const somado = await pessoa(m, "somado", ["legacy_yard_operator", "manager"], true);
     for (const caminho of ["/work-orders", "/teams", "/operations/dispatches", "/yards", "/tariffs", "/approvals/pending"]) {
       const sozinho = await chamar(m, gestor, "GET", caminho);
       const junto = await chamar(m, somado, "GET", caminho);

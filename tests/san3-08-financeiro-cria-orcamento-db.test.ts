@@ -149,6 +149,8 @@ if (!connectionString) {
           data: { tenant_id: tenant.id, name: `SAN3-08 finance-${quem}`, email: `san3-08-finance-${quem.toLowerCase()}-${suffix}@example.com` },
         });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: financeRoleId } });
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+        await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
         const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["finance"] });
         usuarios.set(quem, { id: user.id, token });
       }
