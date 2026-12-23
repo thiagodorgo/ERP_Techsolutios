@@ -552,6 +552,21 @@ if (!connectionString) {
   }
   const reopenMonths = (w: World) => exec(`DELETE FROM financial_period_closes WHERE tenant_id = $1::uuid`, w.tenantId);
 
+  // Junção do trem: B-LEG-M03-08a × desfazer em conta desativada. A sequência do estorno é uma só; a porta do Financeiro pede o
+  // motivo quando a conta está desativada, e a da quitação já traz o seu: ela segue funcionando e grava o motivo no ato.
+  test("estorno: conta desativada depois da quitacao nao impede o estorno, que grava o proprio motivo", async () => {
+    const w = await seedWorld("tjconta");
+    const p = await newProcess(w);
+    await addCharge(w, p, "150.00");
+    const act = await pay(w, p, "150.00");
+    await exec(`UPDATE financial_accounts SET is_active = false WHERE id = $1::uuid`, w.account);
+    const reply = await undo(w.org, p, act.id);
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    assert.deepEqual(await money(w, p), { cash: "0.00", due: "150.00", openTitles: 0, reversals: 1 });
+    const [stored] = await rows(`SELECT reason FROM impound_settlement_reversals WHERE tenant_id = $1::uuid`, w.tenantId);
+    assert.equal(stored!.reason, REASON);
+  });
+
   // ── T-05 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   test("estorno: outra organizacao e outro patio recebem 404", async () => {
