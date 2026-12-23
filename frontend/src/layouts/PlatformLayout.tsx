@@ -71,24 +71,24 @@ export function PlatformLayout() {
               style={{
                 flexShrink: 0,
                 height: 60,
-                background: "#fff",
-                borderBottom: "1px solid #E2E8F0",
+                background: "var(--surface-panel)",
+                borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
                 padding: "0 24px",
               }}
             >
-              <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
+              <div style={{ fontSize: 17, fontWeight: 800, color: "var(--text-strong)" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid #E2E8F0", borderRadius: 10, cursor: "pointer" }}>
-                  <Server size={15} style={{ color: "#64748B" }} />
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "#334155" }}>Todas as organizações</span>
-                  <ChevronDown size={14} style={{ color: "#94A3B8" }} />
+                <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "7px 11px", border: "1px solid var(--border-subtle)", borderRadius: 10, cursor: "pointer" }}>
+                  <Server size={15} style={{ color: "var(--text-secondary)" }} />
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--color-neutral-700)" }}>Todas as organizações</span>
+                  <ChevronDown size={14} style={{ color: "var(--text-muted)" }} />
                 </div>
-                <div style={{ position: "relative", width: 38, height: 38, borderRadius: 10, background: "#F1F5F9", display: "flex", alignItems: "center", justifyContent: "center", color: "#475569", cursor: "pointer" }}>
+                <div style={{ position: "relative", width: 38, height: 38, borderRadius: 10, background: "var(--color-neutral-50)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)", cursor: "pointer" }}>
                   <Bell size={18} />
-                  <span style={{ position: "absolute", top: 6, right: 7, width: 8, height: 8, borderRadius: "50%", background: "#EF4444", border: "1.5px solid #fff" }} />
+                  <span style={{ position: "absolute", top: 6, right: 7, width: 8, height: 8, borderRadius: "50%", background: "var(--color-status-danger)", border: "1.5px solid var(--surface-panel)" }} />
                 </div>
               </div>
             </header>

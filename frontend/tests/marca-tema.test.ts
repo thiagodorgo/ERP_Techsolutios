@@ -3,12 +3,12 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
-// B-MARCA-LOGIN-SIDEBAR (fatia L) — as 3 cores do sistema (Grafite, Branca e Preta): a guarda e o seletor.
+// B-MARCA-LOGIN-SIDEBAR (fatia L) e B-CONFIGURACOES-USUARIO (F3) — os esquemas do sistema (Grafite, Branca, Preta e Azul-marinho): a guarda e o seletor.
 //   T-L16 valor inválido ou ausente na guarda do aparelho = Grafite;
 //   T-L17 (a) o `theme.boot` aplica a chave do aparelho sem usuário; (b) escolher no menu grava as duas chaves; (c) o menu,
 //         ao montar, copia a pessoal para a do aparelho SÓ SE ela existir; (d) nada é gravado em chave `techsol.aparencia.`;
-//   T-L19 o seletor tem "Grafite", "Branca" e "Preta", sem "(aprovada)", e marca a cor em uso;
-//   T-L21 os 3 controles de cor têm 44 px de altura mínima, recebem foco por Tab e mudam por seta.
+//   T-L19 o seletor tem "Grafite", "Branca", "Preta" e "Azul-marinho", sem "(aprovada)", e marca a cor em uso;
+//   T-L21 os 4 controles de cor têm 44 px de altura mínima, recebem foco por Tab e mudam por seta.
 // O menu é o `AppearanceMenu` de verdade, montado com os provedores reais no DOM mínimo do repositório.
 process.env.VITE_USE_MOCKS = "false";
 
@@ -149,7 +149,7 @@ test("T-L17 a guarda: o boot sem usuário, a escolha no menu, a cópia ao montar
   assert.deepEqual([...dom.storage.keys()].filter((key) => key.startsWith("techsol.aparencia.")), [], "(d) nada em techsol.aparencia.");
 });
 
-test("T-L19 o seletor \"Cores do sistema\" tem Grafite, Branca e Preta, sem \"(aprovada)\", e marca a cor em uso", async () => {
+test("T-L19 o seletor \"Cores do sistema\" tem Grafite, Branca, Preta e Azul-marinho, sem \"(aprovada)\", e marca a cor em uso", async () => {
   freshTerrain();
   seedSession();
   dom.storage.set(DEVICE_KEY, "branca");
@@ -164,11 +164,11 @@ test("T-L19 o seletor \"Cores do sistema\" tem Grafite, Branca e Preta, sem \"(a
     const label = elements(menu.container, (el) => el.getAttribute("id") === labelId)[0];
     assert.equal(text(label ?? group).trim(), "Cores do sistema");
     const radios = colorRadios(menu.container);
-    assert.deepEqual(radios.map((el) => text(el).trim()), ["Grafite", "Branca", "Preta"]);
+    assert.deepEqual(radios.map((el) => text(el).trim()), ["Grafite", "Branca", "Preta", "Azul-marinho"]);
     assert.doesNotMatch(text(group), /aprovada/i, "sem \"(aprovada)\"");
     assert.deepEqual(
       radios.map((el) => el.getAttribute("aria-checked")),
-      ["false", "true", "false"],
+      ["false", "true", "false", "false"],
       "a Branca, que está em uso, vem marcada",
     );
     assert.equal(elements(group, (el) => el.getAttribute("role") === "menuitemradio").length, 0, "nenhum menuitemradio no seletor de cor");
@@ -177,7 +177,7 @@ test("T-L19 o seletor \"Cores do sistema\" tem Grafite, Branca e Preta, sem \"(a
   }
 });
 
-test("T-L21 os 3 controles de cor têm 44 px de altura mínima, recebem foco por Tab e mudam por seta dentro do grupo", async () => {
+test("T-L21 os 4 controles de cor têm 44 px de altura mínima, recebem foco por Tab e mudam por seta dentro do grupo", async () => {
   freshTerrain();
   seedSession();
   await bootThemeColor();
@@ -185,7 +185,7 @@ test("T-L21 os 3 controles de cor têm 44 px de altura mínima, recebem foco por
   try {
     await menu.open();
     const radios = colorRadios(menu.container);
-    assert.equal(radios.length, 3);
+    assert.equal(radios.length, 4);
     for (const radio of radios) {
       assert.equal(radio.localName, "button", "um botão de verdade");
       assert.ok(Number.parseFloat(String(radio.style.minHeight)) >= 44, `${text(radio).trim()}: altura mínima ${String(radio.style.minHeight)}`);
@@ -212,14 +212,17 @@ test("T-L21 os 3 controles de cor têm 44 px de altura mínima, recebem foco por
     await key(radioNamed(menu.container, "Branca")!, "ArrowRight");
     assert.equal(text(checked()!).trim(), "Preta");
     await key(radioNamed(menu.container, "Preta")!, "ArrowDown");
+    assert.equal(text(checked()!).trim(), "Azul-marinho", "a quarta cor");
+    assert.equal(theme(), "azul");
+    await key(radioNamed(menu.container, "Azul-marinho")!, "ArrowDown");
     assert.equal(text(checked()!).trim(), "Grafite", "dá a volta dentro do grupo");
     await key(radioNamed(menu.container, "Grafite")!, "ArrowUp");
-    assert.equal(text(checked()!).trim(), "Preta", "seta para cima: a anterior");
-    assert.equal(dom.doc.activeElement, radioNamed(menu.container, "Preta"));
-    assert.equal(stopped, 4, "a seta não passa para os itens do menu");
-    await key(radioNamed(menu.container, "Preta")!, "Tab");
-    assert.equal(stopped, 4, "o Tab segue a ordem normal");
-    assert.equal(text(checked()!).trim(), "Preta", "o Tab não muda a cor");
+    assert.equal(text(checked()!).trim(), "Azul-marinho", "seta para cima: a anterior");
+    assert.equal(dom.doc.activeElement, radioNamed(menu.container, "Azul-marinho"));
+    assert.equal(stopped, 5, "a seta não passa para os itens do menu");
+    await key(radioNamed(menu.container, "Azul-marinho")!, "Tab");
+    assert.equal(stopped, 5, "o Tab segue a ordem normal");
+    assert.equal(text(checked()!).trim(), "Azul-marinho", "o Tab não muda a cor");
   } finally {
     await menu.unmount();
   }
