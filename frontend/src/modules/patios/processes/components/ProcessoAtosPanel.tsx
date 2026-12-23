@@ -1,20 +1,21 @@
 import { Ban, Lock, LogIn, Unlock, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Button, Card } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { formatDate, getStatusLabel } from "../processes.adapter";
+import { formatDate, formatDateTime, getStatusLabel } from "../processes.adapter";
 import {
   holdProcess,
   ImpoundActionError,
+  listProcessesFromApi,
   newImpoundActionId,
   reenterProcess,
   releaseProcessHold,
   voidProcess,
 } from "../processes.service";
-import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, ReentryReason } from "../processes.types";
+import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, ProcessListItem, ReentryReason } from "../processes.types";
 
 // B-LEG-M01-05 (fatia 05c, D4) — "Atos do processo": os atos que a 05a e a 05b entregaram no servidor (bloquear,
 // levantar o bloqueio, anular e reentrar), num painel único no espaço da transição de estado, igual nas 3 aparências.
@@ -23,6 +24,7 @@ import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, Ree
 // ao administrador de plataforma). O servidor é a autoridade: a recusa dele vira frase de negócio no próprio cartão.
 const actBox: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
 const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8 };
+const checkRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 44, fontSize: 14, color: "var(--text-primary)", cursor: "pointer" };
 const descStyle: CSSProperties = { fontSize: 13, color: "var(--text-secondary)", margin: 0 };
 
 const HOLDABLE_STATUSES: readonly ImpoundStatus[] = ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
@@ -121,10 +123,52 @@ function ReleaseHoldCard({ activeHold, busy, run, onRelease }: { readonly active
   );
 }
 
-function VoidCard({ busy, run, onVoid }: { readonly busy: ActKind | null; readonly run: Run; readonly onVoid: (reason: string, clientActionId: string) => Promise<void> }) {
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — só o que ainda está chegando pode ser repetido de outro.
+const REPEATED_STATUSES: readonly ImpoundStatus[] = ["IN_REMOVAL", "RECEPTION"];
+type RepeatedOptions = { readonly state: "loading" | "ready" | "failed"; readonly items: readonly ProcessListItem[] };
+
+/** Os abertos da mesma placa (ou chassi) no mesmo pátio, pela lista de processos. Quem decide se é a mesma entrada é o servidor. */
+function useRepeatedOptions(process: ProcessDetail, context: ProcessesApiContext, wanted: boolean): RepeatedOptions {
+  const [options, setOptions] = useState<RepeatedOptions>({ state: "loading", items: [] });
+  const { id, yardId, vehiclePlate, vehicleChassis } = process;
+  useEffect(() => {
+    if (!wanted || !yardId) return;
+    const plate = vehiclePlate ?? "";
+    const search = plate ? undefined : (vehicleChassis ?? undefined);
+    if (!plate && !search) return setOptions({ state: "ready", items: [] });
+    let active = true;
+    setOptions({ state: "loading", items: [] });
+    void listProcessesFromApi(context, { yardId, plate, search, limit: 100 }).then((data) => {
+      if (!active) return;
+      const items = data.items.filter((item) => item.id !== id && !VOID_BLOCKED_STATUSES.includes(item.status)
+        && (plate ? item.vehiclePlate === plate : item.vehicleChassis === vehicleChassis));
+      setOptions({ state: data.source === "fallback" ? "failed" : "ready", items });
+    });
+    return () => { active = false; };
+  }, [context, id, yardId, vehiclePlate, vehicleChassis, wanted]);
+  return options;
+}
+
+function VoidCard({ process, context, canMarkRepeated, busy, run, onVoid }: {
+  readonly process: ProcessDetail;
+  readonly context: ProcessesApiContext;
+  readonly canMarkRepeated: boolean;
+  readonly busy: ActKind | null;
+  readonly run: Run;
+  readonly onVoid: (reason: string, clientActionId: string, duplicateOfProcessId?: string) => Promise<void>;
+}) {
   const [reason, setReason] = useState("");
+  const [repeated, setRepeated] = useState(false);
+  const [originalId, setOriginalId] = useState("");
+  const marked = canMarkRepeated && repeated;
+  const options = useRepeatedOptions(process, context, marked);
   // Um id por cartão montado: todo reenvio do mesmo cartão repete o id (o servidor devolve o ato já gravado).
-  const [clientActionId] = useState(newImpoundActionId);
+  const [clientActionId, setClientActionId] = useState(newImpoundActionId);
+  const choose = (next: { readonly repeated: boolean; readonly originalId: string }) => {
+    setRepeated(next.repeated);
+    setOriginalId(next.originalId);
+    setClientActionId(newImpoundActionId()); // outro pedido, outra chave
+  };
   return (
     <ActBox kind="void" icon={Ban} title="Anular processo" tone="danger">
       <p style={descStyle}>O registro e a trilha continuam consultáveis; o processo sai das filas.</p>
@@ -132,13 +176,40 @@ function VoidCard({ busy, run, onVoid }: { readonly busy: ActKind | null; readon
         <span>Motivo da anulação *</span>
         <textarea id="ato-anular-motivo" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} maxLength={2000} required aria-required="true" placeholder="Por que o processo está sendo anulado." />
       </label>
+      {canMarkRepeated ? (
+        <label style={checkRow} htmlFor="ato-anular-repetido">
+          <input id="ato-anular-repetido" type="checkbox" checked={repeated} onChange={(event) => choose({ repeated: event.target.checked, originalId: "" })} />
+          <span>É repetido de outro processo</span>
+        </label>
+      ) : null}
+      {marked && options.state === "loading" ? <p role="status" style={descStyle}>Procurando os processos abertos deste veículo no pátio…</p> : null}
+      {marked && options.state === "failed" ? <Alert title="Não foi possível listar os processos" tone="warning">Desmarque e marque de novo para tentar outra vez.</Alert> : null}
+      {marked && options.state === "ready" && options.items.length === 0 ? (
+        <p role="status" style={descStyle}>Não há outro processo aberto deste veículo neste pátio.</p>
+      ) : null}
+      {marked && options.items.length > 0 ? (
+        <>
+          <label className="ui-field" htmlFor="ato-anular-original">
+            <span>Processo que fica *</span>
+            <select id="ato-anular-original" className="ui-input" value={originalId} onChange={(event) => choose({ repeated: true, originalId: event.target.value })} required aria-required="true">
+              <option value="">Selecione o processo</option>
+              {options.items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {`${item.vehiclePlate ?? item.vehicleChassis ?? "Sem placa"} · ${item.statusLabel} · aberto em ${formatDateTime(item.createdAt)}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p style={descStyle}>As cobranças em aberto deste processo são zeradas com um ajuste, sem apagar nada. A vaga passa para o processo que fica, se ele ainda não tiver uma.</p>
+        </>
+      ) : null}
       <SubmitRow
         label="Anular processo"
         busyLabel="Registrando…"
         tone="danger"
         busy={busy === "void"}
-        disabled={busy !== null || !reason.trim()}
-        onClick={() => void run("void", () => onVoid(reason, clientActionId))}
+        disabled={busy !== null || !reason.trim() || (marked && !originalId)}
+        onClick={() => void run("void", () => onVoid(reason, clientActionId, marked ? originalId : undefined))}
       />
     </ActBox>
   );
@@ -178,11 +249,14 @@ function ReentryCard({ busy, run, onReenter }: { readonly busy: ActKind | null; 
 export function ProcessoAtosPanel({
   process,
   activeHold,
+  hasCharge = false,
   context,
   onDone,
 }: {
   readonly process: ProcessDetail;
   readonly activeHold: ActiveHold | null;
+  /** Há cobrança lançada, pela conta que a ficha já lê. Zerá-la exige também a permissão de lançar ajuste. */
+  readonly hasCharge?: boolean;
   readonly context: ProcessesApiContext;
   readonly onDone: () => void;
 }) {
@@ -193,6 +267,7 @@ export function ProcessoAtosPanel({
 
   const canHold = permissions.includes("impound:hold");
   const canVoid = permissions.includes("impound:void");
+  const canZeroCharges = permissions.includes("charging:create") && permissions.includes("screen:impound_charges");
   const canReenter = can("impound:create") && can("impound:transition");
 
   const status = process.status;
@@ -238,7 +313,14 @@ export function ProcessoAtosPanel({
           {showVoid ? (
             <>
               <ActError message={errors.void ?? null} />
-              <VoidCard busy={busy} run={run} onVoid={(reason, clientActionId) => voidProcess(context, process.id, { reason, clientActionId })} />
+              <VoidCard
+                process={process}
+                context={context}
+                canMarkRepeated={REPEATED_STATUSES.includes(status) && (!hasCharge || canZeroCharges)}
+                busy={busy}
+                run={run}
+                onVoid={(reason, clientActionId, duplicateOfProcessId) => voidProcess(context, process.id, { reason, clientActionId, duplicateOfProcessId })}
+              />
             </>
           ) : null}
           {showReentry ? (

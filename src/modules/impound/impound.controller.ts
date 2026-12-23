@@ -325,13 +325,14 @@ export class ImpoundController {
   async voidProcess(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.voidProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    const duplicateOf = result.voidAction.duplicateOfProcessId ? { duplicateOfProcessId: result.voidAction.duplicateOfProcessId } : {};
     await recordRequestAuditBestEffort(request, {
       action: "impound.void.created", resourceType: "impound_void_action", resourceId: result.voidAction.id,
       outcome: "success", severity: "warning",
-      metadata: { processId: result.process.id, voidActionId: result.voidAction.id },
+      metadata: { processId: result.process.id, voidActionId: result.voidAction.id, ...duplicateOf },
     });
     return { status: 201, data: { id: result.voidAction.id, status: result.process.status,
-      occurredAt: result.voidAction.occurredAt.toISOString() } };
+      occurredAt: result.voidAction.occurredAt.toISOString(), ...duplicateOf } };
   }
 
   async reenterProcess(request: Request) {

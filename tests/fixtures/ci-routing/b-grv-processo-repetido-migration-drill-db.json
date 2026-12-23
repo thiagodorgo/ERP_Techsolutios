@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-processo-repetido-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O ensaio cria e derruba um banco próprio para provar que a migração só acrescenta, reverte por prefixo e volta."
+}

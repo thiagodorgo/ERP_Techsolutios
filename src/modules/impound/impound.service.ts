@@ -86,7 +86,7 @@ import {
   parseLegalRestrictionUpdate,
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
-import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
 import {
   closeLegacyDailiesByDefault,
@@ -513,6 +513,15 @@ function openProcessVoidedError(): ImpoundError {
     "open_process_voided",
     "O processo aberto por este envio foi anulado. Para registrar a entrada, abra outro processo.",
   );
+}
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — zerar cobrança é desconto: exige as mesmas chaves da dispensa manual, além da anulação.
+function canWaiveCharges(actor: ImpoundActorContext): boolean {
+  return actor.permissions.includes("charging:create") && actor.permissions.includes("screen:impound_charges");
+}
+
+function voidChargePermissionError(): ImpoundError {
+  return new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_charge_permission_required", "Este processo tem cobrança. Anulá-lo exige também a permissão de lançar ajuste de cobrança.");
 }
 
 export class ImpoundService {
@@ -1796,6 +1805,8 @@ export class ImpoundService {
     }
     const reason = assertNonEmptyString(body.reason, "reason", 2000);
     const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    const duplicateOfProcessId = parseOptionalUuid(body.duplicate_of_process_id ?? body.duplicateOfProcessId, "duplicateOfProcessId");
+    if (duplicateOfProcessId !== undefined) return this.voidDuplicate(actor, process.id, process.yardId, { duplicateOfProcessId, reason, clientActionId });
     const { hasIssuedCharge, hasSentNotification, hasExit } = await this.repository.getVoidFinancialFacts(actor.tenantId, process.id);
     const blocksVoid = hasIssuedCharge || hasSentNotification;
     if (blocksVoid || hasExit) {
@@ -1806,6 +1817,30 @@ export class ImpoundService {
       actorId: actor.userId, clientActionId, reason,
       requestHash: createHash("sha256").update(JSON.stringify({ processId: process.id, reason })).digest("hex"),
       occurredAt: new Date(),
+    });
+  }
+
+  // O processo que fica passa pelo mesmo alcance do repetido (fora dele, 404 igual ao inexistente). Todo o resto é decidido
+  // pelo repositório sob a trava, inclusive se há cobrança a zerar: por isso a permissão vai junto como função.
+  private async voidDuplicate(
+    actor: ImpoundActorContext,
+    processId: string,
+    yardId: string,
+    request: { readonly duplicateOfProcessId: string; readonly reason: string; readonly clientActionId: string },
+  ): Promise<ImpoundVoidResult> {
+    const { process: original, scope } = await this.getWithScope(actor, request.duplicateOfProcessId);
+    if (!original.yardId || !canAccessRequiredYard(scope, original.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (original.id === processId || original.yardId !== yardId) throw duplicateNotSameFactError();
+    return this.repository.voidProcessAtomic({
+      tenantId: actor.tenantId, processId, yardId, actorId: actor.userId,
+      clientActionId: request.clientActionId, reason: request.reason, duplicateOfProcessId: original.id,
+      requestHash: createHash("sha256").update(JSON.stringify({ processId, reason: request.reason, duplicateOfProcessId: original.id })).digest("hex"),
+      occurredAt: new Date(),
+      assertCanZeroCharges: (hasChargeToZero) => {
+        if (hasChargeToZero && !canWaiveCharges(actor)) throw voidChargePermissionError();
+      },
     });
   }
 

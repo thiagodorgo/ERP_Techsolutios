@@ -50,7 +50,17 @@ export type ImpoundVoidAction = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** O processo que fica, quando o anulado é repetido dele. */
+  readonly duplicateOfProcessId?: string;
 };
+
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — distância máxima entre as duas aberturas para o segundo ser repetido do primeiro.
+export const DUPLICATE_OPEN_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** O que impede anular um repetido. A tela escolhe a frase por aqui; `message` já diz qual é. */
+export type DuplicateVoidEffect =
+  | "stage" | "payment" | "fiscal_document" | "notification" | "exit" | "release" | "hold" | "restriction" | "auction" | "evidence" | "adjustment";
+
 export type VoidProcessInput = {
   readonly tenantId: string;
   readonly processId: string;
@@ -60,6 +70,10 @@ export type VoidProcessInput = {
   readonly requestHash: string;
   readonly reason: string;
   readonly occurredAt: Date;
+  /** Só na anulação de repetido: o processo que fica. */
+  readonly duplicateOfProcessId?: string;
+  /** Recusa quem não pode zerar cobrança. O repositório chama sob a trava, com a conta relida. */
+  readonly assertCanZeroCharges?: (hasChargeToZero: boolean) => void;
 };
 export type ImpoundVoidResult = { readonly process: ImpoundProcess; readonly voidAction: ImpoundVoidAction };
 

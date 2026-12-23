@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-processo-repetido-db.test.ts",
+  "destination": "postgres",
+  "reason": "As travas de vaga e processo, a corrida entre duas anulações e o recorte entre pátios e organizações só valem no banco, sob papel sem superusuário e sem bypass de RLS."
+}
