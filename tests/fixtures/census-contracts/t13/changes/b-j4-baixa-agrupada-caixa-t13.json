@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "b-j4-baixa-agrupada-caixa-t13",
-  "reason": "Registra no ratchet T13 as 16 chaves da baixa agrupada, do caixa do dia e do pátio da conta (B-J4, etapa A), com o motivo por chave também no guard.",
+  "reason": "Registra no ratchet T13 as 15 chaves da baixa agrupada, do caixa do dia e do pátio da conta (B-J4). A leitura das contas do lote saiu da lista na etapa B: a reserva com trava é a do repositório de lançamentos, provada pelo gerador, com o motivo por chave também no guard.",
   "decisionRef": "B-J4-BAIXA-AGRUPADA-CAIXA",
   "operations": [
     {
@@ -63,11 +63,6 @@
       "kind": "add",
       "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.cheque\tcheque.findMany\tcheques\tPARAMETRO(tx)\t×1",
       "reason": "B-J4 (etapa A): cheques do lote, para a repetição devolver a mesma resposta, no `tx` do `withTenantRlsBudget` aberto por `PrismaFinancialSettlementBatchUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-16, T-J4-19, T-J4-20)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-entries/financial-settlement-batch-prisma.repository.ts\tPrismaFinancialSettlementBatchUow.own\ttx.financialAccount\tfinancialAccount.findMany\tfinancial_accounts\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): situação e moeda das contas do lote, no `tx` do `withTenantRlsBudget` aberto por `PrismaFinancialSettlementBatchUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-16, T-J4-19, T-J4-20)."
     },
     {
       "kind": "add",
