@@ -14,6 +14,7 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG — conserto do PR #527 (P-SESSAO-RESTRITA), ponta a ponta no app REAL (`createApp`)
@@ -70,15 +71,10 @@ if (!connectionString) {
       const createdGlobalRoleIds: string[] = [];
 
       for (const key of ["operator"]) {
-        const existing = await admin.role.findFirst({ where: { key, tenant_id: null }, select: { id: true } });
+        const shared = await ensureSharedGlobalRole(admin, { key, name: `Global ${key} (users-seg portão)`, scope: "system" });
 
-        if (!existing) {
-          const created = await admin.role.create({
-            data: { key, name: `Global ${key} (users-seg portão)`, scope: "system" },
-            select: { id: true },
-          });
-
-          createdGlobalRoleIds.push(created.id);
+        if (shared.created) {
+          createdGlobalRoleIds.push(shared.id);
         }
       }
 
@@ -125,7 +121,7 @@ if (!connectionString) {
         const tables = await h.admin.$queryRaw<Array<{ table_name: string }>>`
           SELECT c.table_name FROM information_schema.columns c
           JOIN information_schema.tables t ON t.table_name = c.table_name AND t.table_schema = c.table_schema
-          WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND t.table_type = 'BASE TABLE'
+          WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE'
             AND c.table_name LIKE 'work_order%'
         `;
 
@@ -140,13 +136,8 @@ if (!connectionString) {
 
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-      if (h.createdGlobalRoleIds.length > 0) {
-        await h.admin.$executeRaw`
-          DELETE FROM roles r
-          WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-        `;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();
@@ -154,6 +145,23 @@ if (!connectionString) {
   });
 
   type Org = Awaited<ReturnType<typeof createOrgWithUser>>;
+
+  // B-LEG-M11-05F (E4-4) — papel de plataforma é OBRIGADO ao 2º fator: o login devolve 401 com o passe
+  // do desafio. O helper atravessa o desafio pela API (cadastro + código, ou só o código) e devolve a
+  // resposta CONCLUÍDA do login, sem trocar o papel do alvo nem a asserção de escopo restrito.
+  async function loginComSegundoFator(
+    h: Harness,
+    body: { readonly tenantId: string; readonly email: string; readonly password: string },
+  ) {
+    const { completarSegundoFator } = await import("./helpers/users-seg-desativado-sessao.js");
+    const login = await requestJson(h.baseUrl, "/api/v1/auth/login", { method: "POST", body });
+
+    if (login.status === 401 && (login.body?.error?.code === "MFA_ENROLLMENT_REQUIRED" || login.body?.error?.code === "MFA_REQUIRED")) {
+      return completarSegundoFator(h.baseUrl, body.email, login.body.error as { code: string; challenge_token?: string });
+    }
+
+    return login;
+  }
 
   async function newOrg(h: Harness, tag: string, email?: string, password = "SenhaCasaPortao!1"): Promise<Org> {
     const suffix = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -284,12 +292,9 @@ if (!connectionString) {
     for (const platformRole of PLATFORM_ROLES) {
       const email = `a7-${platformRole}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
       const org = await newOrg(h, `a7-${platformRole}`, email, "SenhaProvisoriaA7!");
-      let platform = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } });
+      const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
-      if (!platform) {
-        platform = await h.admin.role.create({
-          data: { tenant_id: null, key: platformRole, name: `Papel ${platformRole}`, scope: "platform" },
-        });
+      if (platform.created) {
         h.createdGlobalRoleIds.push(platform.id);
       }
 
@@ -304,10 +309,7 @@ if (!connectionString) {
 
       assert.equal(marked.count, 1);
 
-      const login = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: org.password },
-      });
+      const login = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
 
       assert.equal(login.status, 200, platformRole);
 
@@ -327,12 +329,9 @@ if (!connectionString) {
     const email = `a8b-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
     const org = await newOrg(h, "a8b", email, "SenhaAntigaA8b!1");
     const admin = await adminOf(h, org);
-    let platform = await h.admin.role.findFirst({ where: { tenant_id: null, key: "super_admin" } });
+    const platform = await ensureSharedGlobalRole(h.admin, { key: "super_admin", name: "Papel super_admin", scope: "platform" });
 
-    if (!platform) {
-      platform = await h.admin.role.create({
-        data: { tenant_id: null, key: "super_admin", name: "Papel super_admin", scope: "platform" },
-      });
+    if (platform.created) {
       h.createdGlobalRoleIds.push(platform.id);
     }
 
@@ -351,10 +350,7 @@ if (!connectionString) {
 
     if (reset.status === 200) {
       const temporary = String(reset.body.data?.temporary_password ?? "");
-      const first = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: temporary },
-      });
+      const first = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: temporary });
 
       steps.push(`login-provisoria=${first.status}`);
 
@@ -366,10 +362,7 @@ if (!connectionString) {
 
       steps.push(`troca=${changed.status}`);
 
-      const second = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { tenantId: org.tenantId, email, password: "SenhaTomadaA8b!9" },
-      });
+      const second = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: "SenhaTomadaA8b!9" });
 
       steps.push(`login-nova=${second.status}`);
 
@@ -383,10 +376,7 @@ if (!connectionString) {
     assert.equal(reset.status, 403, `a cadeia de tomada: ${steps.join(" → ")}`);
     assert.equal(reset.body.error?.reason, "target_not_manageable");
 
-    const stillOld = await requestJson(h.baseUrl, "/api/v1/auth/login", {
-      method: "POST",
-      body: { tenantId: org.tenantId, email, password: org.password },
-    });
+    const stillOld = await loginComSegundoFator(h, { tenantId: org.tenantId, email, password: org.password });
 
     assert.equal(stillOld.status, 200, "a senha do alvo não mudou");
   });

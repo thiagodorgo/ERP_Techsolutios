@@ -14,11 +14,13 @@ export interface BranchRepository {
   list(input: ListBranchInput): Promise<ListBranchResult>;
   findById(tenantId: string, branchId: string): Promise<Branch | undefined>;
   update(input: UpdateBranchInput): Promise<Branch | undefined>;
+  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined>;
   reset?(): void;
 }
 
 export class InMemoryBranchRepository implements BranchRepository {
   private readonly branches = new Map<string, Branch>();
+  private readonly yards = new Map<string, { readonly tenantId: string; readonly branchId?: string }>();
 
   async create(input: CreateBranchInput): Promise<Branch> {
     if (this.hasCode(input.tenantId, input.code)) {
@@ -28,6 +30,9 @@ export class InMemoryBranchRepository implements BranchRepository {
     const now = new Date();
     const branch: Branch = {
       ...input,
+      // O logo só entra pelas rotas dedicadas (POST /branches/:id/logo) — nunca na criação.
+      logoAttachmentId: null,
+      letterheadGeometry: input.letterheadGeometry ?? "letterhead_70x70_120x70",
       id: randomUUID(),
       createdAt: now,
       updatedAt: now,
@@ -41,6 +46,9 @@ export class InMemoryBranchRepository implements BranchRepository {
     const filtered = this.sorted()
       .filter((branch) => branch.tenantId === input.tenantId)
       .filter((branch) => input.status === undefined || branch.status === input.status)
+      .filter((branch) => input.kind === undefined || branch.kind === input.kind)
+      .filter((branch) => input.parentBranchId === undefined || branch.parentBranchId === input.parentBranchId)
+      .filter((branch) => input.yardId === undefined || branch.yardId === input.yardId)
       .filter((branch) => matchesSearch(branch, input.search));
 
     return {
@@ -66,15 +74,54 @@ export class InMemoryBranchRepository implements BranchRepository {
 
     const updated: Branch = {
       ...current,
-      ...definedFields(input),
+      ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.code === undefined ? {} : { code: input.code }),
+      ...(input.kind === undefined ? {} : { kind: input.kind }),
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.parentBranchId === undefined ? {} : { parentBranchId: input.parentBranchId ?? undefined }),
+      ...(input.yardId === undefined ? {} : { yardId: input.yardId ?? undefined }),
+      ...(input.letterheadGeometry === undefined ? {} : { letterheadGeometry: input.letterheadGeometry }),
+      // INTERNO (rotas de logo): o PATCH público não envia logoAttachmentId (o service não o lê do body).
+      ...(input.logoAttachmentId === undefined ? {} : { logoAttachmentId: input.logoAttachmentId }),
+      ...definedFields({
+        cnpj: input.cnpj,
+        tradeName: input.tradeName,
+        stateRegistration: input.stateRegistration,
+        phone: input.phone,
+        companyEmail: input.companyEmail,
+        postalCode: input.postalCode,
+        street: input.street,
+        number: input.number,
+        complement: input.complement,
+        district: input.district,
+        city: input.city,
+        cityIbge: input.cityIbge,
+        state: input.state,
+        contactName: input.contactName,
+        contactEmail: input.contactEmail,
+        contactPhone: input.contactPhone,
+        accountantName: input.accountantName,
+        accountantEmail: input.accountantEmail,
+        accountantPhone: input.accountantPhone,
+      }),
       updatedAt: new Date(),
     };
     this.branches.set(updated.id, updated);
     return updated;
   }
 
+  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    const yard = this.yards.get(yardId);
+    return yard?.tenantId === tenantId ? yard.branchId ?? "" : undefined;
+  }
+
+  registerYardForTests(tenantId: string, yardId: string, branchId?: string): void {
+    this.yards.set(yardId, { tenantId, branchId });
+  }
+
   reset(): void {
     this.branches.clear();
+    this.yards.clear();
   }
 
   private hasCode(tenantId: string, code: string): boolean {
@@ -89,7 +136,11 @@ export class InMemoryBranchRepository implements BranchRepository {
 function matchesSearch(branch: Branch, search: string | undefined): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
-  return [branch.name, branch.code].some((value) => value.toLowerCase().includes(normalized));
+  if ([branch.name, branch.code].some((value) => value.toLowerCase().includes(normalized))) return true;
+  // B-LEG-M12-11b — busca por CNPJ compara SÓ dígitos (aceita busca mascarada), mínimo de 2 dígitos
+  // para não casar tudo com busca vazia de dígitos.
+  const digits = normalized.replace(/\D/g, "");
+  return digits.length >= 2 && (branch.cnpj ?? "").includes(digits);
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

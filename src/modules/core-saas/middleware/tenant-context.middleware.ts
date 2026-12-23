@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.middleware.js";
 import type { RequestActor } from "../../auth/types/auth.types.js";
 import {
-  isValidPermission,
+  canonicalizePermission,
   isValidRole,
   resolvePermissionsForRoles,
   uniquePermissions,
@@ -89,8 +89,8 @@ function parseRoles(values: readonly string[]): Role[] {
 
 function parsePermissions(values: readonly string[]): Permission[] {
   return values
-    .filter(isValidPermission)
-    .map((permission) => permission.toLowerCase() as Permission);
+    .map(canonicalizePermission)
+    .filter((permission): permission is Permission => permission !== undefined);
 }
 
 function readHeader(request: Request, headerName: string): string | undefined {

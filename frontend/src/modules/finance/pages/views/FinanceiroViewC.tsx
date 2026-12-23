@@ -1,17 +1,17 @@
-import { AlertTriangle, Banknote, CheckCircle2, Play, Receipt, SkipForward } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, Play, Plus, Receipt, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
 import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, fourteenDayDates, isOpenTitle, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
+import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows } from "./financeiro.shared";
+import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA C "Conferência do caixa" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderC`; tela-modelo imediata: FinanceiroViewA). Cabeçalho com "Começar a conferência" · 4 indicadores (3 passos + cheques) ·
@@ -186,12 +186,20 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       title="Conferência do caixa"
       subtitle={`${longToday()} · baixe o que venceu, confira o que entrou e saiu e concilie com o banco.`}
       actions={
-        canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
-            <Play size={14} aria-hidden="true" />
-            Começar a conferência
-          </button>
-        ) : undefined
+        <>
+          {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
+              <Play size={14} aria-hidden="true" />
+              Começar a conferência
+            </button>
+          ) : null}
+          {model.access.createEntry && !model.failed ? (
+            <button type="button" className="pat-btn" onClick={model.onNewEntry}>
+              <Plus size={15} aria-hidden="true" />
+              Lançamento avulso
+            </button>
+          ) : null}
+        </>
       }
     />
   );
@@ -243,7 +251,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
   const toSettle = allTitles.filter((title) => isOverdue(title) || dueToday(title));
   const routineTitles = allTitles.filter((title) => isOverdue(title) || dueToday(title) || upcoming(title));
   const matchesRoutineTarget = (title: FinancialTitle) => (state.target === "venc" ? isOverdue(title) : state.target === "hoje" ? dueToday(title) : state.target === "sem7" ? upcoming(title) : true);
-  const visibleTitles = routineTitles.filter((title) => matchesRoutineTarget(title) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  // B-LEG-M04-10 — título indicado no endereço (o recebimento da quitação, que nasce pago): ele entra mesmo fora da janela
+  // da rotina e fora dos em aberto, num grupo próprio; sem ele, a rotina segue igual.
+  const focusTarget = isTitleFocusTarget(state.target) ? state.target : null;
+  const focusTitles = focusTarget ? [...model.receivables.items, ...model.payables.items].filter((title) => title.active && titleMatchesTarget(title, focusTarget)) : [];
+  const visibleTitles = (focusTarget ? focusTitles : routineTitles.filter((title) => matchesRoutineTarget(title)))
+    .filter((title) => titleMatchesSearch(title, search))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
   const daily = model.aggregates[AGGREGATE_KEYS.routineDays(accountId)];
   const pendingDaily = model.aggregates[AGGREGATE_KEYS.routineDaysPending(accountId)];
@@ -312,11 +326,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
     );
   };
 
-  const titleGroups: readonly { readonly key: string; readonly label: string; readonly className: string; readonly rows: readonly FinancialTitle[] }[] = [
-    { key: "venc", label: "Vencidos", className: "financeiro-bc__group-head--overdue", rows: visibleTitles.filter(isOverdue) },
-    { key: "hoje", label: "Vencem hoje", className: "financeiro-bc__group-head--today", rows: visibleTitles.filter(dueToday) },
-    { key: "sem7", label: "Próximos dias", className: "", rows: visibleTitles.filter(upcoming) },
-  ];
+  const titleGroups: readonly { readonly key: string; readonly label: string; readonly className: string; readonly rows: readonly FinancialTitle[] }[] = focusTarget
+    ? [{ key: focusTarget, label: targetLabel(focusTarget), className: "", rows: visibleTitles }]
+    : [
+        { key: "venc", label: "Vencidos", className: "financeiro-bc__group-head--overdue", rows: visibleTitles.filter(isOverdue) },
+        { key: "hoje", label: "Vencem hoje", className: "financeiro-bc__group-head--today", rows: visibleTitles.filter(dueToday) },
+        { key: "sem7", label: "Próximos dias", className: "", rows: visibleTitles.filter(upcoming) },
+      ];
 
   const titlesBody =
     model.receivables.loading || model.payables.loading ? (
@@ -346,7 +362,20 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
                   {group.label}
                   <small>{plural(group.rows.length, "título", "títulos")}</small>
                 </button>
-                <TitlesTable rows={groupRows} receivable={null} openKey={openTitleId} onToggle={(id) => setOpenTitleId((current) => (current === id ? null : id))} renderDetail={(title) => <TitleDetail title={title} canPay={model.access.pay} onPay={() => model.onPay(title)} />} />
+                <TitlesTable rows={groupRows} receivable={null} openKey={openTitleId} onToggle={(id) => setOpenTitleId((current) => (current === id ? null : id))} renderDetail={(title) => (
+                        <div>
+                          <TitleDetail
+                            title={title}
+                            canPay={model.access.pay}
+                            canUpdate={model.access.updateTitle}
+                            canDelete={model.access.deleteTitle}
+                            onPay={() => model.onPay(title)}
+                            onUpdate={() => model.onUpdateTitle(title)}
+                            onDelete={() => model.onDeleteTitle(title)}
+                          />
+                          {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
+                        </div>
+                      )} />
               </div>
             );
             })}
@@ -515,6 +544,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           </div>
         </AnalyticCard>
       </div>
+      <AnalyticCard title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
+        <PaymentMethodSettlementBlocks
+          settled={model.summary.settledByPaymentMethod}
+          activeMethod={state.target?.startsWith("meio:") ? state.target.slice(5) : null}
+          onPick={(method) => go({ tab: "ext", target: state.target === `meio:${method}` ? null : `meio:${method}` })}
+        />
+      </AnalyticCard>
       <div className="financeiro-bc__panel" aria-label="Conferência individual">
         <FinanceToolbar
           label="Passos da conferência"

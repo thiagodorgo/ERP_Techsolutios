@@ -88,8 +88,9 @@ class DriftExpenseLocalStore implements ExpenseLocalStore {
           // não monta a URL do upload depois de o app reiniciar.
           await _db.customInsert(
             'INSERT INTO expense_items '
-            '(local_id,tenant_id,report_local_id,category_id,amount,date,city,vendor_name,server_id) '
-            'VALUES (?,?,?,?,?,?,?,?,?)',
+            '(local_id,tenant_id,report_local_id,category_id,amount,date,city,vendor_name,server_id,'
+            'vehicle_id,fuel_liters,odometer_km,damage_description) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
             variables: <Variable>[
               Variable<String>(item.localId),
               Variable<String>(item.tenantId),
@@ -100,6 +101,10 @@ class DriftExpenseLocalStore implements ExpenseLocalStore {
               Variable<String>(item.city),
               Variable<String>(item.vendorName),
               Variable<String>(item.serverId),
+              Variable<String>(item.vehicleId),
+              Variable<String>(item.fuelLiters),
+              Variable<String>(item.odometerKm),
+              Variable<String>(item.damageDescription),
             ],
           );
 
@@ -185,6 +190,10 @@ class DriftExpenseLocalStore implements ExpenseLocalStore {
       city: row.readNullable<String>('city'),
       vendorName: row.readNullable<String>('vendor_name'),
       serverId: row.readNullable<String>('server_id'),
+      vehicleId: row.readNullable<String>('vehicle_id'),
+      fuelLiters: row.readNullable<String>('fuel_liters'),
+      odometerKm: row.readNullable<String>('odometer_km'),
+      damageDescription: row.readNullable<String>('damage_description'),
       receipts: receipts,
     );
   }

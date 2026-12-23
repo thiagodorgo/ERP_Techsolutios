@@ -1,5 +1,5 @@
 import { readFrontendEnv } from "../../config/env";
-import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, UserRole } from "./types";
+import type { AuthSession, AuthTenant, AuthTokenUpdate, AuthUser, LoginCredentials, SecondFactorChallenge, SecondFactorEnrollment, UserRole } from "./types";
 
 type LoginApiResponse = {
   readonly data: {
@@ -76,14 +76,18 @@ export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthS
     // 400 TENANT_ID_REQUIRED, 429 RATE_LIMITED); o corpo de erro carrega o código que distingue
     // os dois 400. Falha na leitura do corpo → mapeamento só por status.
     let errorCode: string | undefined;
+    let errorBody: SecondFactorErrorBody | undefined;
 
     try {
-      errorCode = ((await response.json()) as { error?: { code?: string } }).error?.code;
+      errorBody = ((await response.json()) as { error?: SecondFactorErrorBody }).error;
+      errorCode = errorBody?.code;
     } catch {
       errorCode = undefined;
     }
 
-    throw new Error(readLoginErrorMessage(response.status, errorCode));
+    const challenge = readSecondFactorChallenge(errorBody);
+    if (response.status === 401 && challenge) throw new SecondFactorChallengeError(challenge);
+    throw new Error(readLoginErrorMessage(response.status, errorCode, errorBody?.reason));
   }
 
   const payload = (await response.json()) as LoginApiResponse;
@@ -93,6 +97,86 @@ export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthS
   }
 
   return mapLoginResponse(payload);
+}
+
+type SecondFactorErrorBody = {
+  readonly code?: string;
+  readonly reason?: string;
+  readonly challenge_token?: string;
+  readonly challenge_expires_in?: number;
+  readonly methods?: readonly ("totp" | "recovery_code")[];
+};
+
+export class SecondFactorChallengeError extends Error {
+  constructor(readonly challenge: SecondFactorChallenge) {
+    super(challenge.purpose === "verify" ? "Confirme o segundo fator para continuar." : "Proteja sua conta para continuar.");
+    this.name = "SecondFactorChallengeError";
+  }
+}
+
+export class SecondFactorVerificationError extends Error {
+  constructor(readonly failure: "invalid_code" | "expired" | "locked" | "rate_limited" | "unavailable") {
+    super(secondFactorMessage(failure));
+    this.name = "SecondFactorVerificationError";
+  }
+}
+
+export function readSecondFactorChallenge(error?: SecondFactorErrorBody): SecondFactorChallenge | null {
+  if ((error?.code !== "MFA_REQUIRED" && error?.code !== "MFA_ENROLLMENT_REQUIRED") ||
+      !error.challenge_token || typeof error.challenge_expires_in !== "number") return null;
+  return {
+    challengeToken: error.challenge_token,
+    purpose: error.code === "MFA_REQUIRED" ? "verify" : "enroll",
+    expiresIn: error.challenge_expires_in,
+    methods: error.methods ?? [],
+  };
+}
+
+function secondFactorMessage(failure: SecondFactorVerificationError["failure"]): string {
+  if (failure === "invalid_code") return "O código informado não confere.";
+  if (failure === "expired") return "O tempo para confirmar acabou. Entre de novo.";
+  if (failure === "locked") return "Muitas tentativas. Tente de novo em 15 minutos.";
+  if (failure === "rate_limited") return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+  return "Não foi possível confirmar agora. Tente de novo.";
+}
+
+async function secondFactorRequest(path: string, body: Record<string, string>): Promise<Response> {
+  return fetch(`${apiBaseUrl()}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function readSecondFactorFailure(response: Response): Promise<never> {
+  const body = await response.json().catch(() => null) as { error?: SecondFactorErrorBody } | null;
+  const code = body?.error?.code;
+  const reason = body?.error?.reason;
+  if (response.status === 423) throw new SecondFactorVerificationError("locked");
+  if (response.status === 429) throw new SecondFactorVerificationError("rate_limited");
+  if (code === "invalid_or_expired_challenge") throw new SecondFactorVerificationError("expired");
+  if (code === "invalid_mfa_code" || reason === "invalid_mfa_code") throw new SecondFactorVerificationError("invalid_code");
+  throw new SecondFactorVerificationError("unavailable");
+}
+
+export async function verifySecondFactorWithJwt(challengeToken: string, code: string): Promise<AuthSession> {
+  const response = await secondFactorRequest("/auth/mfa/verify", { challengeToken, code });
+  if (!response.ok) return readSecondFactorFailure(response);
+  return mapLoginResponse((await response.json()) as LoginApiResponse);
+}
+
+export async function startForcedEnrollment(challengeToken: string): Promise<SecondFactorEnrollment> {
+  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", { challengeToken });
+  if (!response.ok) return readSecondFactorFailure(response);
+  const body = await response.json() as { data: { secret: string; otpauth_uri: string } };
+  return { secret: body.data.secret, otpauthUri: body.data.otpauth_uri };
+}
+
+export async function confirmForcedEnrollment(challengeToken: string, code: string): Promise<{ session: AuthSession; recoveryCodes: string[] }> {
+  const response = await secondFactorRequest("/auth/mfa/challenge/confirm", { challengeToken, code });
+  if (!response.ok) return readSecondFactorFailure(response);
+  const body = await response.json() as LoginApiResponse & { data: { recovery_codes?: string[] } };
+  return { session: mapLoginResponse(body), recoveryCodes: body.data.recovery_codes ?? [] };
 }
 
 export async function refreshWithJwt(refreshToken: string): Promise<AuthTokenUpdate> {
@@ -263,6 +347,76 @@ export async function changePasswordWithJwt(
   }
 }
 
+// B-USUARIO-CONVITE-EMAIL (F4) — as páginas públicas do link do e-mail (`/accept-invitation` e `/reset-password`).
+// Sem sessão: a posse do token, que já carrega a organização, é a credencial. A mensagem do servidor nunca vai à tela; o
+// texto vem deste mapa fixo, por status e motivo (CA-11, CA-12, CA-13).
+
+export type AccountLinkKind = "invitation" | "recovery";
+
+export type AccountLinkFailure = "invalid_link" | "invalid_password" | "unavailable";
+
+/** Regra do servidor (`consumePassword`): de 8 a 256 caracteres e diferente do e-mail da conta. */
+export const ACCOUNT_LINK_PASSWORD_MAX_LENGTH = 256;
+
+export const ACCOUNT_LINK_MESSAGES = {
+  invalid_link: {
+    invitation: "Link inválido ou vencido. Peça um novo convite ao administrador.",
+    recovery: "Link inválido ou vencido. Peça uma nova recuperação ao administrador.",
+  },
+  invalid_password: "A senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail.",
+  missing_fields: "Preencha os dois campos.",
+  unavailable: "Não foi possível concluir agora. Tente de novo.",
+} as const;
+
+export class AccountLinkError extends Error {
+  constructor(readonly failure: AccountLinkFailure) {
+    super(failure);
+    this.name = "AccountLinkError";
+  }
+}
+
+/** 400 com o motivo do token ou da senha; todo o resto (429, 5xx, rede, prazo, corpo ilegível) é o texto genérico. */
+export function classifyAccountLinkFailure(status: number, body?: PasswordChangeErrorBody): AccountLinkFailure {
+  if (status === 400 && body?.reason === "invalid_or_expired_token") return "invalid_link";
+  if (status === 400 && body?.reason === "invalid_password") return "invalid_password";
+  return "unavailable";
+}
+
+/**
+ * UMA requisição por tentativa, anônima (sem `Authorization` nem organização), com prazo. O token e a senha vão só no
+ * corpo; nada é guardado no navegador.
+ */
+export async function postAccountLink(
+  path: string,
+  token: string,
+  password: string,
+  options: { readonly timeoutMs?: number } = {},
+): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? PASSWORD_CHANGE_TIMEOUT_MS);
+
+  try {
+    let response: Response;
+
+    try {
+      response = await fetch(`${apiBaseUrl()}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new AccountLinkError("unavailable");
+    }
+
+    if (response.ok) return;
+
+    throw new AccountLinkError(classifyAccountLinkFailure(response.status, await readPasswordChangeErrorBody(response)));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readPasswordChangeErrorBody(response: Response): Promise<PasswordChangeErrorBody> {
   try {
     const parsed: unknown = await response.json();
@@ -349,9 +503,16 @@ function mapTokenUpdate(payload: LoginApiResponse | RefreshApiResponse): AuthTok
   };
 }
 
-export function readLoginErrorMessage(status: number, errorCode?: string): string {
+export const LOGIN_ORG_SUSPENDED_MESSAGE = "O acesso da sua organização está suspenso. Fale com o administrador da sua organização.";
+
+export function readLoginErrorMessage(status: number, errorCode?: string, errorReason?: string): string {
+  if (status === 403 && errorReason === "user_inactive") return PASSWORD_CHANGE_MESSAGES.user_inactive;
+  if (status === 403 && errorReason === "tenant_suspended") return LOGIN_ORG_SUSPENDED_MESSAGE;
+
   // B-O6R-01 — códigos do login sem organização (§6.2): a UI fala "organização", nunca termo
-  // técnico (§3 do CLAUDE.md).
+  // técnico (§3 do CLAUDE.md). B-AUTH-LOGIN-PLATAFORMA (§4 do plano) estende a regra aos dois
+  // mapeamentos antigos que ainda diziam "tenant" na tela: o 400 genérico e o 401 — este mantém a
+  // substring "e-mail ou senha inválidos", contratada pelo E2E critical-flows.spec.ts:102.
   if (status === 400 && errorCode === "TENANT_ID_REQUIRED") {
     return "Este e-mail existe em mais de uma organização. Selecione a organização para entrar.";
   }
@@ -365,11 +526,11 @@ export function readLoginErrorMessage(status: number, errorCode?: string): strin
   }
 
   if (status === 400) {
-    return "Revise tenant, e-mail e senha.";
+    return "Revise organização, e-mail e senha.";
   }
 
   if (status === 401) {
-    return "Tenant, e-mail ou senha inválidos.";
+    return "Organização, e-mail ou senha inválidos.";
   }
 
   if (status === 423) {
@@ -514,6 +675,64 @@ const rolePermissions: Record<string, string[]> = {
     "logistics:dispatch",
   ],
 };
+
+// B-USERS-ACESSO-POR-MODULO (V4) — extrai os módulos concedidos dos backendRoles do login.
+// Cada papel `module_<m>_view` ou `module_<m>_edit` vira uma entrada {module, level}.
+// A sessão guarda a lista e a sidebar a consome (via buildSidebarNav grantedModules).
+export type ModuleAccess = { readonly module: string; readonly level: "view" | "edit" };
+
+const VALID_MODULE_KEYS = new Set([
+  "painel",
+  "os",
+  "despacho",
+  "orcamentos",
+  "vistorias",
+  "frota",
+  "cadastros",
+  "estoque",
+  "financeiro",
+  "remuneracoes",
+  "patios",
+  "telemetria",
+]);
+
+function parseModuleAccessRole(role: string): ModuleAccess | null {
+  const PREFIX = "module_";
+  if (!role.startsWith(PREFIX)) return null;
+
+  const rest = role.slice(PREFIX.length);
+  let module: string;
+  let level: ModuleAccess["level"];
+  if (rest.endsWith("_view")) {
+    module = rest.slice(0, -5);
+    level = "view";
+  } else if (rest.endsWith("_edit")) {
+    module = rest.slice(0, -5);
+    level = "edit";
+  } else {
+    return null;
+  }
+
+  return VALID_MODULE_KEYS.has(module) ? { module, level } : null;
+}
+
+export function extractModuleAccess(backendRoles: readonly string[]): ModuleAccess[] {
+  const result: ModuleAccess[] = [];
+  for (const role of backendRoles) {
+    const access = parseModuleAccessRole(role);
+    if (access) result.push(access);
+  }
+  return result;
+}
+
+export function grantedModuleKeys(backendRoles: readonly string[]): string[] {
+  const modules = new Set<string>();
+  for (const role of backendRoles) {
+    const access = parseModuleAccessRole(role);
+    if (access) modules.add(access.module);
+  }
+  return [...modules];
+}
 
 const frontendPermissionAliases: Record<string, string[]> = {
   "tenant.manage": ["tenant:manage"],

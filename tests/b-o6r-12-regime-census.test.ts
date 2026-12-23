@@ -65,6 +65,27 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
+    texto: "this.client.jurisdictionProfile.findMany({",
+    motivo: "filtro servidor de processos sem foto obrigatória lê required_photo_sets por tenant antes da paginação",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R2",
+    texto: "const profiles = await this.client.jurisdictionProfile.findMany({",
+    motivo: "conferência de vistorias (M02-09): required_photo_sets em LOTE, uma consulta por tabela; filtrada por tenant_id + id do perfil dos processos da própria organização",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound.checklist-link.service.ts",
+    regra: "R2",
+    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
+    motivo: "B-LEG-M10-04b: readRequiredPhotoSets sob withTenantRls lê required_photo_sets do perfil vivo para a vistoria de entrada",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/owner-portal/owner-portal.service.ts",
     regra: "R4",
     texto: "getPortalProfile(",
@@ -86,6 +107,20 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/reports/report.repository.ts",
+    regra: "R2",
+    texto: 'tx.jurisdictionProfile.findMany({ where: { tenant_id: tenantId, ...(scope.organizationWide ? {} : { id: { in: [...scope.authorityIds] } }) }, select: { id: true, name: true }, orderBy: { name: "asc" } }),',
+    motivo: "lista delegacias disponíveis no filtro, limitada ao tenant e ao escopo persistido do ator",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/reports/report.process.repository.ts",
+    regra: "R1",
+    texto: "LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id",
+    motivo: "relatório de movimentação/remoções lê o nome da delegacia (profileName) para a linha do relatório, sempre pelo tenant do processo",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/subscription-billing/charges/charge-request.service.ts",
     regra: "R3",
     texto:
@@ -93,10 +128,38 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "falso positivo (E1.6): assinatura de tipo do cliente da cobrança, sem relação com o perfil normativo",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/impound/impound-prisma.repository.ts",
+    regra: "R1",
+    texto: "FROM jurisdiction_profiles jp",
+    motivo: "B-LEG-M12-12C: prévia/aplicabilidade da entrada lê escopo e catálogo da diária do perfil vivo (o processo ainda não existe; mesmas entradas do loadAccrualContext)",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/impound/impound.repository.ts",
+    regra: "R3",
+    texto: 'profile: { readonly scope?: EntryPricingContext["profileScope"]; readonly dailyServiceCatalogId?: string },',
+    motivo: "porta em memória do mesmo leitor (anotação de tipo)",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/suppliers/supplier-access-scope.repository.ts",
+    regra: "R2",
+    texto: "profiles.length ? this.tx.jurisdictionProfile.count({ where: { tenant_id: tenantId, id: { in: profiles } } }) : 0,",
+    motivo: "B-LEG-M09-03a: listagem de prestadores confere existência dos perfis normativos informados no escopo",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/legacy-import/importers/m01-projection.import.ts",
+    regra: "R2",
+    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
+    motivo: "B-LEG-M14-14: o projetor M01 lê o perfil da própria organização (tenant_id + id) para copiar o retrato regime_* no create do processo, como createProcess",
+    pendencia: null,
+  },
 ];
 
-// O fuso do pátio é insumo vivo DECLARADO (A10, pendência com dono); o ponteiro é a exceção do A1.
-export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.timezone"] as const;
+// O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
+export const INSUMOS_VIVOS_DIARIA = ["jp.daily_service_catalog_id", "y.branch_id", "y.timezone"] as const;
 
 function listarTs(dir: string): string[] {
   const out: string[] = [];

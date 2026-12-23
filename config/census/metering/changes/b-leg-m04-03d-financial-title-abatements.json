@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m04-03d-financial-title-abatements",
+  "reason": "B-LEG-M04-03d cria a trilha tenant-scoped de abatimentos financeiros.",
+  "decisionRef": "B-LEG-M04-03d",
+  "operations": [
+    { "kind": "include", "table": "financial_title_abatements" }
+  ]
+}

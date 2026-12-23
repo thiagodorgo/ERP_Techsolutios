@@ -1,0 +1,248 @@
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
+import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
+import type { NavigationItem } from "./navigation.types.js";
+
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-18.m01-01";
+
+export type ScreenAccessEntry = {
+  readonly id: string;
+  readonly path: string;
+  readonly permission: `screen:${string}`;
+  readonly actionPermissions: readonly string[];
+  // Errata-1 (crit-telas-app-qc3-1250, linha 51): toda tela nomeia a fonte do "módulo ativo"
+  // usado na derivação do padrão. Vem de `item.requiredModules` de `navigation.registry.ts`.
+  readonly modules: readonly string[];
+  // Chave(s) que abrem esta tela: por padrão a própria `screen:${id}`; as entradas com
+  // `requiredScreenPermissions` explícito usam a chave declarada no registro (ex.: billing_catalog).
+  readonly gatePermissions: readonly string[];
+  readonly relatedEndpoints: readonly string[];
+};
+
+const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => ({
+  id: item.id,
+  path: item.path,
+  permission: `screen:${item.id}` as const,
+  actionPermissions: [...(item.actionPermissions ?? item.requiredPermissions)],
+  modules: [...(item.requiredModules ?? [])],
+  gatePermissions: item.requiredScreenPermissions?.length
+    ? [...item.requiredScreenPermissions]
+    : [`screen:${item.id}` as const],
+  relatedEndpoints: [...(item.relatedEndpoints ?? [])],
+}));
+
+// Rotas reais que não são itens de menu (detalhes, criação e consoles deep-linkáveis).
+// O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
+const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
+  screen("platform.overview", "/platform/overview", ["platform:health:read"]),
+  screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
+  screen("platform.tenants", "/platform/tenants", ["platform:tenants:read"], [
+    "GET /api/v1/platform/tenants",
+    "POST /api/v1/platform/tenants",
+    "PATCH /api/v1/platform/tenants/:tenantId/status",
+  ]),
+  screen("platform.cloudBilling", "/platform/cloud-billing", ["platform:cloud-cost-allocation:read"], [
+    "GET /api/v1/platform/cloud-usage/summary",
+    "GET /api/v1/platform/cloud-costs/summary",
+    "GET /api/v1/platform/cloud-cost-allocations/summary",
+  ]),
+  screen("platform.audit", "/platform/audit", ["platform:audit:read"]),
+  screen("platform.plansModules", "/platform/plans-modules", ["platform:billing:read"]),
+  screen("platform.health", "/platform/health", ["platform:health:read"]),
+  screen("platform.apis", "/platform/apis", ["platform:health:read"]),
+  screen("platform.settings", "/platform/settings", ["platform:health:read"]),
+  screen("platform.tenantDetail", "/platform/tenants/:tenantId", ["platform:tenants:read"]),
+  screen("platform.tenantModules", "/platform/tenants/:tenantId/modules", ["platform:modules:manage"]),
+  screen("platform.billingOperations", "/platform/billing", ["platform:billing:read"]),
+  screen("operations.approvalDetail", "/approvals/:approvalId", ["work_orders:read"], [
+    "GET /api/v1/approvals/:approvalId",
+    "POST /api/v1/approvals/:approvalId/approve",
+    "POST /api/v1/approvals/:approvalId/reject",
+  ], ["approvals"]),
+  screen("patios.yardDetail", "/patios/patios/:yardId", ["yard:read"], [
+    "GET /api/v1/yards/:yardId",
+    "PATCH /api/v1/yards/:yardId",
+    "GET /api/v1/yards/:yardId/occupancy",
+  ], ["patios"]),
+  screen("patios.processDetail", "/patios/processos/:processId", ["impound:read", "presentation:read"], [
+    "GET /api/v1/impound-processes/:processId",
+    "GET /api/v1/impound-processes/:processId/events",
+    "GET /api/v1/impound-processes/:processId/verify",
+    "GET /api/v1/impound-presentations",
+  ], ["patios"]),
+  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read", "professional_statements:update"], [
+    "GET /api/v1/professional-statements/:groupId",
+    "PATCH /api/v1/professional-statements/:groupId",
+    "DELETE /api/v1/professional-statements/:groupId",
+  ], ["finance"]),
+  screen("inventory.itemDetail", "/inventory/:id", ["inventory_items:read"], [
+    "GET /api/v1/inventory-items/:itemId",
+    "PATCH /api/v1/inventory-items/:itemId",
+  ], ["inventory"]),
+  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"], [], ["audit"]),
+  screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"], [], ["field_operations"]),
+  screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"], [], ["field_operations"]),
+  screen("tenant.checklistEditor", "/administrator/checklists/:checklistId", ["tenant_checklists:read"], [], ["tenant_checklist"]),
+  screen("operations.workOrderCreate", "/work-orders/new", ["work_orders:create"], [
+    "POST /api/v1/work-orders",
+  ], ["work_orders"]),
+  screen("operations.workOrderDetail", "/work-orders/:workOrderId", ["work_orders:read"], [
+    "GET /api/v1/work-orders/:workOrderId",
+    "PATCH /api/v1/work-orders/:workOrderId",
+    "PATCH /api/v1/work-orders/:workOrderId/status",
+    "POST /api/v1/work-orders/:workOrderId/assign",
+  ], ["work_orders"]),
+  screen("tenant.legacyArchiveAccessLog", "/legacy-archive/access-log", ["legacy_archive:read_access_log"], [
+    "GET /api/v1/legacy-archive/records",
+  ]),
+  screen("tenant.legacyArchiveMedia", "/legacy-archive/media", ["legacy_archive:read_media"], [
+    "GET /api/v1/legacy-archive/records",
+  ]),
+];
+
+export const SCREEN_ACCESS_CATALOG: readonly ScreenAccessEntry[] = [
+  ...NAVIGATION_SCREENS,
+  ...ROUTE_ONLY_SCREENS,
+];
+
+export const SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG.map((screen) => screen.permission);
+export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
+  .filter((screen) => !screen.id.startsWith("platform."))
+  .map((screen) => screen.permission);
+
+// M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — padrão derivado de tela para papéis modernos, que hoje
+// não recebem `screen:*` por SQL. A derivação é a interseção módulo ativo + ação da tela, conforme
+// CA-01 e a Errata-1 (crit-telas-app-qc3-1250, linha 51): tela só-de-módulo (`actionPermissions`
+// vazio) deriva pelo módulo sozinho; caso contrário exige módulo ativo E ao menos uma ação presente
+// no conjunto efetivo. Grants individuais vigentes são aplicados DEPOIS (o chamador descarta a chave
+// derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
+// só o padrão é derivado — ação e módulo não são concedidos por este caminho.
+// EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+export function deriveScreenPermissions(
+  permissions: readonly string[],
+  activeModules: readonly string[] | undefined | null,
+): readonly string[] {
+  const permissionSet = new Set<string>(permissions);
+  const moduleSet = new Set<string>(normalizeModuleKeys(activeModules));
+  const derived = new Set<string>();
+
+  for (const entry of SCREEN_ACCESS_CATALOG) {
+    if (entry.id.startsWith("platform.")) continue;
+    if (entry.modules.length === 0) continue;
+    if (!entry.modules.every((moduleKey) => moduleSet.has(moduleKey))) continue;
+
+    const actionGranted = entry.actionPermissions.length === 0
+      || entry.actionPermissions.some((permission) => permissionSet.has(permission));
+    if (!actionGranted) continue;
+
+    for (const gateKey of entry.gatePermissions) {
+      if (!NOMINAL_ONLY_SCREEN_KEYS.has(gateKey)) derived.add(gateKey);
+    }
+  }
+
+  return [...derived];
+}
+
+// B-GRV-TELA-OPERACAO-PATIO (F1) — operações ligadas a uma tela sem passar por `relatedEndpoints` (que é de menu e tem de
+// casar com o módulo). São as rotas de nome literal que só estavam ligadas porque o padrão `:processId` as engolia.
+// `entry-options` e `entry-charge-suggestion` nascem na F0 do acesso à entrada e já entram ligadas.
+export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
+  "patios.processes": [
+    "GET /api/v1/impound-processes/branch-options",
+    "GET /api/v1/impound-processes/entry-charge-preview",
+    "GET /api/v1/impound-processes/entry-options",
+    "GET /api/v1/impound-processes/entry-charge-suggestion",
+  ],
+  "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel"],
+  "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
+  "patios.yardDetail": ["GET /api/v1/price-tables/yard-sheets"],
+  "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
+  "finance.receivables": ["GET /api/v1/financial-titles/next-document"],
+  "finance.payables": ["GET /api/v1/financial-titles/next-document"],
+  "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
+};
+
+// `routeTemplate: true` = o caminho é o molde da rota (`/x/:id`), como a trava recebe do Express: parâmetro do catálogo só
+// casa com parâmetro da rota, e nome literal só com nome literal. Sem a opção, o caminho é REAL (`/x/123`) e vale o
+// casamento de sempre, em que o parâmetro aceita qualquer trecho.
+export function screensForOperation(
+  method: string,
+  fullPath: string,
+  options: { readonly routeTemplate?: boolean } = {},
+): readonly ScreenAccessEntry[] {
+  const operation = `${method.trim().toUpperCase()} ${normalizePath(fullPath)}`;
+  if (!options.routeTemplate) {
+    return SCREEN_ACCESS_CATALOG.filter((screen) =>
+      screen.relatedEndpoints.some((endpoint) => operationMatches(endpoint, operation, matchesRealPath)),
+    );
+  }
+  let screens = screensByRouteTemplate.get(operation);
+  if (!screens) {
+    screens = SCREEN_ACCESS_CATALOG.filter((screen) =>
+      [...screen.relatedEndpoints, ...(SCREEN_EMBEDDED_OPERATIONS[screen.id] ?? [])].some((endpoint) =>
+        operationMatches(endpoint, operation, matchesRouteTemplate),
+      ),
+    );
+    screensByRouteTemplate.set(operation, screens);
+  }
+  return screens;
+}
+
+// Os moldes de rota são os do código, em número fixo: a conta de cada um é feita uma vez por processo.
+const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
+
+export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
+  const patternSegments = normalizePath(screen.path).split("/").filter(Boolean);
+  const pathSegments = normalizePath(path).split("/").filter(Boolean);
+  return patternSegments.length === pathSegments.length && patternSegments.every(
+    (segment, index) => segment.startsWith(":") || segment === pathSegments[index],
+  );
+}
+
+function flattenNavigation(items: readonly NavigationItem[]): NavigationItem[] {
+  return items.flatMap((item) => [item, ...flattenNavigation(item.children ?? [])]);
+}
+
+function screen(
+  id: string,
+  path: string,
+  actionPermissions: readonly string[],
+  relatedEndpoints: readonly string[] = [],
+  modules: readonly string[] = [],
+): ScreenAccessEntry {
+  return {
+    id,
+    path,
+    permission: `screen:${id}`,
+    actionPermissions,
+    modules,
+    gatePermissions: [`screen:${id}`],
+    relatedEndpoints,
+  };
+}
+
+type PathMatcher = (patternSegments: readonly string[], operationSegments: readonly string[]) => boolean;
+
+const isParam = (segment: string | undefined): boolean => segment?.startsWith(":") ?? false;
+
+const matchesRealPath: PathMatcher = (patternSegments, operationSegments) =>
+  patternSegments.every((segment, index) => isParam(segment) || segment === operationSegments[index]);
+
+const matchesRouteTemplate: PathMatcher = (patternSegments, operationSegments) =>
+  patternSegments.every((segment, index) =>
+    isParam(segment) ? isParam(operationSegments[index]) : segment === operationSegments[index]);
+
+function operationMatches(pattern: string, operation: string, matches: PathMatcher): boolean {
+  const [patternMethod, patternPath = ""] = pattern.split(" ", 2);
+  const [operationMethod, operationPath = ""] = operation.split(" ", 2);
+  if (patternMethod !== operationMethod) return false;
+  const patternSegments = normalizePath(patternPath).split("/").filter(Boolean);
+  const operationSegments = normalizePath(operationPath).split("/").filter(Boolean);
+  return patternSegments.length === operationSegments.length && matches(patternSegments, operationSegments);
+}
+
+function normalizePath(path: string): string {
+  const normalized = path.toLowerCase().replace(/\?.*$/, "").replace(/\/+$/, "");
+  return normalized || "/";
+}

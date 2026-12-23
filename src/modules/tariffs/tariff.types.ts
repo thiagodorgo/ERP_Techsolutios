@@ -7,6 +7,9 @@ export type TariffActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export const TARIFF_BILLING_MODES = ["DAILY", "UNIT", "DISTANCE", "HOURLY", "AMOUNT"] as const;
+export type TariffBillingMode = (typeof TARIFF_BILLING_MODES)[number];
+
 // Ω2-a.2 — Tarifa (item de preço de uma Tabela de Valores, RN-CAD-009). Diferente do PriceTable,
 // NÃO há máquina de estado: `status` é campo livre curto (default "active"), sem transições.
 export type Tariff = {
@@ -20,6 +23,7 @@ export type Tariff = {
   readonly currency: string;
   readonly origin: string;
   readonly rule?: string;
+  readonly billingMode?: TariffBillingMode;
   readonly validFrom?: Date;
   readonly validTo?: Date;
   readonly status: string;
@@ -61,6 +65,7 @@ export type UpdateTariffInput = Partial<
     | "currency"
     | "origin"
     | "rule"
+    | "billingMode"
     | "validFrom"
     | "validTo"
     | "status"

@@ -397,6 +397,12 @@ const instByCls = {}; for (const i of inst) instByCls[i.cls.replace(/\(.*$/, "")
 const diag = program.getSyntacticDiagnostics().length;
 console.log(`# L0: tabelas ENABLE=${ENABLE.size} FORCE=${FORCE.size} · acessores Prisma em FORCE=${accessorToTable.size} · OPS(derivados)=${OPS.size} · arquivos no programa=${rootNames.length} (virtuais=${virtual.size}) · erros sintaticos=${diag}`);
 console.log(`# L0 FORCE: ${JSON.stringify([...FORCE].sort())}`);
+console.log(`# L0 CENSO: ${JSON.stringify({
+  enable: [...ENABLE].sort(),
+  force: [...FORCE].sort(),
+  accessors: [...accessorToTable.entries()].map(([accessor, table]) => ({ accessor, table })).sort((a, b) => a.table.localeCompare(b.table)),
+  operations: [...OPS].sort(),
+})}`);
 console.log(`# L1: call-sites sobre tabelas FORCE (+ RAW) = ${rows.length} · por como: ${JSON.stringify(rows.reduce((a, r) => ((a[r.how] = (a[r.how] ?? 0) + 1), a), {}))}`);
 console.log(`# L1 por classificação: ${JSON.stringify(byCls)}`);
 console.log(`# L2: classes com executor injetado = ${injected.size}; instanciações achadas = ${inst.length}; rodadas L2 = ${rodada}`);

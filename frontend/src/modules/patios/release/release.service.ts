@@ -1,21 +1,28 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
+  adaptCarrierCheck,
   adaptReleaseCheckResponse,
   adaptReleaseData,
+  adaptReleaseTerm,
   adaptReleaseView,
   adaptSettleResult,
   releaseActionErrorMessage,
 } from "./release.adapter";
 import type {
   ApproveInput,
+  CarrierCheckDto,
   ForRepairInput,
+  RecipientContactKey,
   RecipientInput,
   ReleaseApiContext,
   ReleaseCheckDto,
   ReleaseDto,
+  ReleaseTerm,
   ReleaseView,
+  RevertInput,
   SettleResult,
+  TransportInput,
 } from "./release.types";
 
 // Ω5P PR-11 — cliente da Liberação I5. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO (`apiRequest`:
@@ -30,8 +37,21 @@ export class ReleaseActionError extends Error {
     readonly status: number,
     readonly reason: string | null,
   ) {
-    super(releaseActionErrorMessage(reason, status));
+    super(releaseErrorMessage(reason, status));
     this.name = "ReleaseActionError";
+  }
+}
+
+// B-LEG-M01-05 (05c, D6) — as duas recusas da idempotência da revogação (o id ausente ou inválido, e o mesmo id com
+// outros dados), em frase de negócio. As demais seguem `releaseActionErrorMessage`.
+function releaseErrorMessage(reason: string | null, status: number): string {
+  switch (reason) {
+    case "invalid_client_action_id":
+      return "Não foi possível identificar este envio. Recarregue o dossiê e tente de novo.";
+    case "revert_client_action_payload_mismatch":
+      return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    default:
+      return releaseActionErrorMessage(reason, status);
   }
 }
 
@@ -58,6 +78,22 @@ export async function getRelease(context: ReleaseApiContext, processId: string):
   }
 }
 
+// B-LEG-IMPRESSOS-F2b — GET do termo de liberação (F2a): impound:read na rota, release:process e a alçada do pátio
+// no servidor. Lança o erro tipado (403 → acesso não permitido; 404/5xx → erro com "tentar de novo"); resposta sem o
+// contrato → erro, nunca termo fabricado. D-007: modo mock → null (a tela mostra que o termo não está disponível).
+export async function getReleaseTerm(context: ReleaseApiContext, processId: string): Promise<ReleaseTerm | null> {
+  if (isMockMode()) return null;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/release/term`, context);
+    const term = adaptReleaseTerm(response);
+    if (!term) throw new ReleaseActionError(502, "term_contract_invalid");
+    return term;
+  } catch (error) {
+    if (error instanceof ReleaseActionError) throw error;
+    rethrow(error);
+  }
+}
+
 // POST /release/start (impound:transition) — salto A: abre a liberação + freeze T_stop. 409 já-em-curso / freeze
 // retroativo → PT-BR.
 export async function startRelease(context: ReleaseApiContext, processId: string): Promise<ReleaseView | null> {
@@ -73,6 +109,32 @@ export async function startRelease(context: ReleaseApiContext, processId: string
 export async function setRecipient(context: ReleaseApiContext, processId: string, input: RecipientInput): Promise<ReleaseDto | null> {
   try {
     const response = await apiRequest<unknown>(releasePath(processId, "/recipient"), { ...context, method: "POST", body: toRecipientBody(input) });
+    return adaptReleaseData(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// GET /release/carrier-check (release:process) — situação do reboque pela placa, sem gravar nada. Resposta fora do contrato
+// é erro: a tela nunca pode ler "autorizado" de uma resposta que não entendeu.
+export async function checkCarrier(context: ReleaseApiContext, processId: string, plate: string): Promise<CarrierCheckDto> {
+  try {
+    const response = await apiRequest<unknown>(releasePath(processId, `/carrier-check?plate=${encodeURIComponent(plate)}`), context);
+    const check = adaptCarrierCheck(response);
+    if (!check) throw new ReleaseActionError(502, "carrier_check_contract_invalid");
+    return check;
+  } catch (error) {
+    if (error instanceof ReleaseActionError) throw error;
+    rethrow(error);
+  }
+}
+
+// POST /release/transport (release:process) — como o veículo sai (conveniado, ou terceiro com a placa do reboque).
+export async function setTransport(context: ReleaseApiContext, processId: string, input: TransportInput): Promise<ReleaseDto | null> {
+  try {
+    const body: Record<string, unknown> = { transport_mode: input.transportMode };
+    if (input.transportMode === "THIRD_PARTY" && input.carrierPlate) body.carrier_plate = input.carrierPlate;
+    const response = await apiRequest<unknown>(releasePath(processId, "/transport"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
   } catch (error) {
     rethrow(error);
@@ -104,6 +166,19 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
     if (input.authorityNote?.trim()) body.authority_note = input.authorityNote.trim();
     const response = await apiRequest<unknown>(releasePath(processId, "/approve"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST /release/revert (release:revert + impound:transition) — B-LEG-M09-05: REVOGA o ato da autoridade (append-only;
+// título, nota e cobrança nunca são revertidos). Quem aprovou não revoga (409 release_authority_self_revert) e documento
+// fiscal vivo barra a revogação (422 fiscal_rito_required): a UI não reimplementa nada disso, só traduz a recusa. Em
+// sucesso a liberação sai dos status ativos e o processo volta à custódia ativa — o painel relê, não adapta a resposta.
+export async function revertRelease(context: ReleaseApiContext, processId: string, input: RevertInput): Promise<void> {
+  try {
+    const body = { reason: input.reason.trim(), reference: input.reference.trim(), client_action_id: input.clientActionId };
+    await apiRequest<unknown>(releasePath(processId, "/revert"), { ...context, method: "POST", body });
   } catch (error) {
     rethrow(error);
   }
@@ -158,11 +233,30 @@ export async function settleCharges(context: ReleaseApiContext, processId: strin
   }
 }
 
+const CONTACT_BODY_KEYS: Record<RecipientContactKey, string> = {
+  recipientPhone: "recipient_phone",
+  recipientPostalCode: "recipient_postal_code",
+  recipientStreet: "recipient_street",
+  recipientNumber: "recipient_number",
+  recipientComplement: "recipient_complement",
+  recipientNeighborhood: "recipient_neighborhood",
+  recipientCity: "recipient_city",
+  recipientState: "recipient_state",
+  releaseDateInformed: "release_date_informed",
+};
+
 // Corpo em snake_case (contrato REST do backend — release.service.ts). Só campos preenchidos.
 function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (input.recipientName?.trim()) body.recipient_name = input.recipientName.trim();
   if (input.recipientDocument?.trim()) body.recipient_document = input.recipientDocument.trim();
   if (input.recipientRelationship) body.recipient_relationship = input.recipientRelationship;
+  if (input.recipientPartyId) body.recipient_party_id = input.recipientPartyId;
+  if (input.invoiceRecipient) body.invoice_recipient = input.invoiceRecipient;
+  if (input.recipientAuthorization?.trim()) body.recipient_authorization = input.recipientAuthorization.trim();
+  for (const key of Object.keys(CONTACT_BODY_KEYS) as RecipientContactKey[]) {
+    const value = input[key]?.trim();
+    if (value) body[CONTACT_BODY_KEYS[key]] = value;
+  }
   return body;
 }

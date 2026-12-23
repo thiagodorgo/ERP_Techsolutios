@@ -103,3 +103,32 @@ test("equipes page esconde 'Nova equipe' sem permissao de criacao", async () => 
   assert.match(html, /Nenhuma equipe cadastrada/);
   assert.doesNotMatch(html, /Nova equipe/);
 });
+
+test("detalhe expandido da equipe mostra líder e membros", async () => {
+  const { TeamRowDetail } = await import("../src/modules/registry/teams/pages/EquipesPage");
+  const html = renderToString(
+    <TeamRowDetail
+      team={{
+        id: "t1",
+        name: "Administrativo",
+        type: "administrative",
+        leaderUserId: "u1",
+        status: "active",
+        notes: null,
+        isActive: true,
+        memberCount: 2,
+        members: [
+          { id: "m1", userId: "u1", userName: "Líder", roleInTeam: "Liderança" },
+          { id: "m2", userId: "u2", userName: "Integrante", roleInTeam: null },
+        ],
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      }}
+      leaderName="Líder"
+    />,
+  );
+
+  assert.match(html, /Líder/);
+  assert.match(html, /Integrante/);
+  assert.match(html, /Liderança/);
+});

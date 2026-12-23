@@ -21,9 +21,32 @@ export class PrismaBranchRepository implements BranchRepository {
       const branch = await this.client.branch.create({
         data: {
           tenant_id: input.tenantId,
+          parent_branch_id: input.parentBranchId,
+          yard_id: input.yardId,
           name: input.name,
           code: input.code,
+          kind: input.kind,
           status: input.status,
+          cnpj: input.cnpj ?? null,
+          trade_name: input.tradeName ?? null,
+          state_registration: input.stateRegistration ?? null,
+          phone: input.phone ?? null,
+          company_email: input.companyEmail ?? null,
+          postal_code: input.postalCode ?? null,
+          street: input.street ?? null,
+          number: input.number ?? null,
+          complement: input.complement ?? null,
+          district: input.district ?? null,
+          city: input.city ?? null,
+          letterhead_geometry: input.letterheadGeometry ?? "letterhead_70x70_120x70",
+          city_ibge: input.cityIbge ?? null,
+          state: input.state ?? null,
+          contact_name: input.contactName ?? null,
+          contact_email: input.contactEmail ?? null,
+          contact_phone: input.contactPhone ?? null,
+          accountant_name: input.accountantName ?? null,
+          accountant_email: input.accountantEmail ?? null,
+          accountant_phone: input.accountantPhone ?? null,
         },
       });
       return mapBranchRecord(branch);
@@ -56,7 +79,32 @@ export class PrismaBranchRepository implements BranchRepository {
         data: compactRecord({
           name: input.name,
           code: input.code,
+          kind: input.kind,
+          parent_branch_id: input.parentBranchId,
+          yard_id: input.yardId,
           status: input.status,
+          cnpj: input.cnpj,
+          trade_name: input.tradeName,
+          state_registration: input.stateRegistration,
+          phone: input.phone,
+          company_email: input.companyEmail,
+          postal_code: input.postalCode,
+          street: input.street,
+          number: input.number,
+          complement: input.complement,
+          district: input.district,
+          city: input.city,
+          letterhead_geometry: input.letterheadGeometry,
+          city_ibge: input.cityIbge,
+          state: input.state,
+          contact_name: input.contactName,
+          contact_email: input.contactEmail,
+          contact_phone: input.contactPhone,
+          accountant_name: input.accountantName,
+          accountant_email: input.accountantEmail,
+          accountant_phone: input.accountantPhone,
+          // INTERNO (rotas de logo): o PATCH público não envia logoAttachmentId (o service não o lê do body).
+          logo_attachment_id: input.logoAttachmentId,
         }),
       });
       return updated[0] ? mapBranchRecord(updated[0]) : undefined;
@@ -66,6 +114,14 @@ export class PrismaBranchRepository implements BranchRepository {
       }
       throw error;
     }
+  }
+
+  async findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    const yard = await this.client.yard.findFirst({
+      where: { tenant_id: tenantId, id: yardId },
+      select: { branch_id: true },
+    });
+    return yard ? yard.branch_id ?? "" : undefined;
   }
 }
 
@@ -87,6 +143,10 @@ export class RlsPrismaBranchRepository implements BranchRepository {
   update(input: UpdateBranchInput): Promise<Branch | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaBranchRepository(tx).update(input));
   }
+
+  findYardBranchId(tenantId: string, yardId: string): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaBranchRepository(tx).findYardBranchId(tenantId, yardId));
+  }
 }
 
 export async function createPrismaBranchRepository(): Promise<RlsPrismaBranchRepository> {
@@ -98,32 +158,97 @@ function buildWhere(input: ListBranchInput): Prisma.BranchWhereInput {
   return {
     tenant_id: input.tenantId,
     ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.parentBranchId !== undefined ? { parent_branch_id: input.parentBranchId } : {}),
+    ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.search
       ? {
           OR: [
             { name: { contains: input.search, mode: "insensitive" } },
             { code: { contains: input.search, mode: "insensitive" } },
+            // B-LEG-M12-11b — busca por CNPJ compara SÓ dígitos (aceita busca mascarada), mínimo de 2
+            // dígitos para não casar tudo; o cnpj é gravado sem máscara.
+            ...(searchDigits(input.search).length >= 2 ? [{ cnpj: { contains: searchDigits(input.search) } }] : []),
           ],
         }
       : {}),
   };
 }
 
+function searchDigits(search: string): string {
+  return search.replace(/\D/g, "");
+}
+
+function isLetterheadGeometry(value: string): value is NonNullable<Branch["letterheadGeometry"]> {
+  return value === "letterhead_70x70_120x70" || value === "letterhead_270x99";
+}
+
 function mapBranchRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
+  readonly parent_branch_id: string | null;
+  readonly yard_id: string | null;
   readonly name: string;
   readonly code: string;
+  readonly kind: string;
   readonly status: string;
+  readonly cnpj: string | null;
+  readonly trade_name: string | null;
+  readonly state_registration: string | null;
+  readonly phone: string | null;
+  readonly company_email: string | null;
+  readonly postal_code: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly letterhead_geometry: string | null;
+  readonly city_ibge: string | null;
+  readonly state: string | null;
+  readonly contact_name: string | null;
+  readonly contact_email: string | null;
+  readonly contact_phone: string | null;
+  readonly accountant_name: string | null;
+  readonly accountant_email: string | null;
+  readonly accountant_phone: string | null;
+  readonly logo_attachment_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }): Branch {
+  if (record.letterhead_geometry !== null && !isLetterheadGeometry(record.letterhead_geometry)) {
+    throw new BranchError(500, "BRANCH_INVALID", "invalid_letterhead_geometry", "Stored letterhead geometry is invalid.");
+  }
   return {
     id: record.id,
     tenantId: record.tenant_id,
+    parentBranchId: record.parent_branch_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     name: record.name,
     code: record.code,
+    kind: record.kind as Branch["kind"],
     status: record.status,
+    cnpj: record.cnpj,
+    tradeName: record.trade_name,
+    stateRegistration: record.state_registration,
+    phone: record.phone,
+    companyEmail: record.company_email,
+    postalCode: record.postal_code,
+    street: record.street,
+    number: record.number,
+    complement: record.complement,
+    district: record.district,
+    city: record.city,
+    letterheadGeometry: record.letterhead_geometry,
+    cityIbge: record.city_ibge,
+    state: record.state,
+    contactName: record.contact_name,
+    contactEmail: record.contact_email,
+    contactPhone: record.contact_phone,
+    accountantName: record.accountant_name,
+    accountantEmail: record.accountant_email,
+    accountantPhone: record.accountant_phone,
+    logoAttachmentId: record.logo_attachment_id,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };

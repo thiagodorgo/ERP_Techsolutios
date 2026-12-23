@@ -115,8 +115,119 @@ export {
   type AuthorityReleaseApprovalServiceResolver,
 } from "./authority-release-approval.controller.js";
 export { parseDecideRequest, parseProcessIdParam, type DecideRequestBody } from "./authority-release-approval.validators.js";
+// B-LEG-M02-07A — documentos de custódia no portal, sem papéis ERP fabricados; escopo por proveniência.
+export {
+  AuthorityCustodyDocumentService,
+  type AuthorityCustodyDocumentDeps,
+  type AuthorityDocumentResult,
+} from "./authority-custody-document.service.js";
+export {
+  InMemoryAuthorityCustodyDocumentScopeRepository,
+  PrismaAuthorityCustodyDocumentScopeRepository,
+} from "./authority-custody-document.repository.js";
+export type { AuthorityCustodyDocumentScopeRepository } from "./authority-custody-document.types.js";
+export {
+  AuthorityCustodyDocumentController,
+  type AuthorityCustodyDocumentServiceResolver,
+} from "./authority-custody-document.controller.js";
+export {
+  createDefaultAuthorityCustodyDocumentService,
+  resetAuthorityCustodyDocumentRuntimeForTests,
+} from "./authority-custody-document.runtime.js";
 export {
   getMemoryAuthorityRemovalRepository,
   resetMemoryAuthorityRemovalRepositoryForTests,
 } from "./authority-removal.repository.js";
 export { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
+export { AuthorityRepairPhotoService, type AuthorityRepairPhotoDeps, type AuthorityRepairPhotoResult } from "./authority-repair-photo.service.js";
+export { createDefaultAuthorityRepairPhotoService, resetAuthorityRepairPhotoRuntimeForTests } from "./authority-repair-photo.runtime.js";
+export { AuthorityRepairPhotoController, type AuthorityRepairPhotoServiceResolver } from "./authority-repair-photo.controller.js";
+// B-LEG-M09-02 — unidades da autoridade (CRUD + desativação lógica + resolução recursiva do escopo) e as
+// filas só-leitura do portal (5 filas + dashboard + metadados /queues), escopadas pela unidade da credencial.
+export {
+  AuthorityUnitService,
+  createDefaultAuthorityUnitService,
+  createMemoryAuthorityUnitService,
+  resetAuthorityUnitRuntimeForTests,
+} from "./authority-unit.service.js";
+export { createAuthorityUnitRouter, AUTHORITY_UNIT_PERMISSIONS } from "./authority-unit.routes.js";
+export { AuthorityUnitController, type AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
+export {
+  InMemoryAuthorityUnitRepository,
+  PrismaAuthorityUnitRepository,
+  createPrismaAuthorityUnitRepository,
+  getMemoryAuthorityUnitRepository,
+  type AuthorityUnitListFilter,
+  type AuthorityUnitRepository,
+  type CreateAuthorityUnitInput,
+  type UpdateAuthorityUnitPatch,
+} from "./authority-unit.repository.js";
+export {
+  AUTHORITY_UNIT_KINDS,
+  AUTHORITY_UNIT_MAX_DEPTH,
+  AuthorityUnitError,
+  type AuthorityUnit,
+  type AuthorityUnitActorContext,
+  type AuthorityUnitKind,
+} from "./authority-unit.types.js";
+export { toAuthorityUnitDto, toAuthorityUnitListDto, type AuthorityUnitDto } from "./authority-unit.dto.js";
+export {
+  AuthorityPortalQueueService,
+  PORTAL_QUEUE_IDS,
+  PORTAL_QUEUE_METADATA,
+  PORTAL_QUEUE_STATUSES,
+  createDefaultAuthorityPortalQueueService,
+  getMemoryAuthorityPortalQueueRepositoryForTests,
+  isPortalQueueId,
+  resetAuthorityPortalQueueRuntimeForTests,
+  type AuthorityPortalQueueDeps,
+  type PortalDashboardEntry,
+  type PortalQueueId,
+  type PortalQueuePagination,
+  type PortalQueueRequestContext,
+  type PortalQueueResult,
+} from "./authority-portal-queue.service.js";
+export {
+  InMemoryAuthorityPortalQueueRepository,
+  PrismaAuthorityPortalQueueRepository,
+  createPrismaAuthorityPortalQueueRepository,
+  type AuthorityPortalQueueCredentialReader,
+  type AuthorityPortalQueueRepository,
+  type PortalQueueListInput,
+  type PortalQueuePage,
+  type PortalQueuePresentationRow,
+  type PortalQueueProcessRow,
+} from "./authority-portal-queue.repository.js";
+export { AuthorityPortalQueueController, type AuthorityPortalQueueServiceResolver } from "./authority-portal.controller.js";
+// B-APP-AUTORIDADE-a — BFF MÓVEL da AUTORIDADE (PWA): login ÚNICO com PoW manual, sessão JWE PERSISTENTE
+// (x-authority-session, jti revogável), capacidades EXATAS e negação estrutural de approve/reject/release.
+export {
+  AuthorityMobileAuthService,
+  type AuthorityMobileAuthDeps,
+  type AuthorityMobileBootstrapResult,
+  type AuthorityMobileBootstrapValue,
+  type AuthorityMobileChallengeResult,
+  type AuthorityMobileLoginResponse,
+  type AuthorityMobileLoginResult,
+  type AuthorityMobileLogoutResult,
+} from "./authority-mobile-auth.js";
+export {
+  createAuthorityMobileRouter,
+  AUTHORITY_MOBILE_CAPABILITIES,
+  AUTHORITY_MOBILE_FORBIDDEN_ACTIONS,
+} from "./authority-mobile.routes.js";
+export {
+  AUTHORITY_MOBILE_AUDIENCE,
+  AUTHORITY_MOBILE_SESSION_TTL_SECONDS,
+  signAuthorityMobileSession,
+  verifyAuthorityMobileSession,
+  isSessionLive,
+  type AuthorityMobileSessionClaims,
+  type VerifiedAuthorityMobileSession,
+} from "./authority-mobile.session.js";
+export {
+  InMemoryAuthorityMobileSessionRepository,
+  PrismaAuthorityMobileSessionRepository,
+  type AuthorityMobileSession,
+  type AuthorityMobileSessionRepository,
+} from "./authority-mobile-session.repository.js";

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import 'router.dart';
 import '../core/auth/auth_notifier.dart';
 import '../core/bootstrap/bootstrap_repository.dart';
 import '../core/network/connectivity_bridge.dart';
+import '../core/location/location_gate.dart';
 import '../core/sync/auto_sync_coordinator.dart';
 import '../core/telemetry/telemetry_capture_service.dart';
 import '../core/telemetry/telemetry_providers.dart';
@@ -58,12 +61,23 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
   }
 
   void _onResumed() {
+    unawaited(_resumeAfterGateCheck());
+  }
+
+  Future<void> _resumeAfterGateCheck() async {
+    await ref.read(locationGateProvider.notifier).recheck();
     final tenantId = _activeTenantId();
-    if (!_isAuthenticated() || tenantId == null) return;
+    if (!_isAuthenticated() ||
+        tenantId == null ||
+        !ref.read(locationGateProvider).isOpen) {
+      return;
+    }
     final capture = ref.read(telemetryCaptureServiceProvider);
     capture.start(_activeTenantId);
     // APP_CONNECT (foreground) — de-dup por estado no serviço.
-    capture.recordAppConnect(tenantId: tenantId).catchError((_) => null);
+    unawaited(
+      capture.recordAppConnect(tenantId: tenantId).catchError((_) => null),
+    );
   }
 
   void _onBackgrounded({required bool emitDisconnect}) {
@@ -103,19 +117,27 @@ class _ErpMobileAppState extends ConsumerState<ErpMobileApp>
     // app a cada mudanca de estado do sync. O coordinator ja ignora sessao nula.
     ref.watch(autoSyncCoordinatorProvider.notifier);
     final router = ref.watch(appRouterProvider);
-    final appThemeAsync = ref.watch(themeModeProvider);
-    final appTheme = appThemeAsync.asData?.value ?? AppThemeMode.system;
-
-    final isHighContrast = appTheme == AppThemeMode.highContrast;
+    // B-APP-TEMAS: o tema pessoal de quem está logado (Claro enquanto lê,
+    // nunca o de outra pessoa). Não consulta o tema do sistema.
+    final themeState =
+        ref.watch(themeModeProvider).asData?.value ??
+        const ThemePreferenceState(
+          AppThemeMode.light,
+          ThemePersistenceStatus.idle,
+        );
+    final theme = switch (themeState.mode) {
+      AppThemeMode.light => ErpMobileTheme.light(),
+      AppThemeMode.dark => ErpMobileTheme.dark(),
+      AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
+    };
 
     return MaterialApp.router(
       title: 'ERP Techsolutions',
-      // highContrast replaces the light theme slot; ThemeMode.light selects it.
-      theme: isHighContrast
-          ? ErpMobileTheme.highContrast()
-          : ErpMobileTheme.light(),
-      darkTheme: ErpMobileTheme.dark(),
-      themeMode: appTheme.flutterMode,
+      theme: theme,
+      themeMode: ThemeMode.light,
+      // A troca não anima: nenhuma cor intermediária fora da tabela, e o alto
+      // contraste não tem animação decorativa.
+      themeAnimationDuration: Duration.zero,
       routerConfig: router,
     );
   }

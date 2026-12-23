@@ -3,14 +3,34 @@ import {
   InMemorySupplierRepository,
   type SupplierRepository,
 } from "./supplier.repository.js";
+import type { Prisma } from "@prisma/client";
+
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import {
+  accessScopeRequiredError,
+  accessScopeTargetNotFoundError,
+  buildSupplierVisibilityWhere,
+  isManageableSupplierScope,
+  supplierForbiddenError,
+  supplierNotFoundError,
+  type SupplierAccessScopeItem,
+  type SupplierAccessScopeRecord,
+  type SupplierActorAccess,
+} from "./supplier-access-scope.js";
+import {
+  reconcileSupplierAccessScopes,
+  type SupplierAccessUnit,
+  type SupplierCommonUpdate,
+  type SupplierUnitActor,
+  type SupplierWriteProbes,
+} from "./supplier-access-scope.repository.js";
 import type {
+  CreateSupplierInput,
   Supplier,
   SupplierActorContext,
   ListSupplierInput,
   ListSupplierResult,
-  UpdateSupplierInput,
 } from "./supplier.types.js";
-import { SupplierError } from "./supplier.types.js";
 import {
   parseLimit,
   parseName,
@@ -24,14 +44,26 @@ import {
   parseOptionalSearch,
   parseOptionalStatus,
   parseRequiredUuid,
+  parseWorkshopFlag,
+  parseWorkshopSpecialties,
+  readAccessScopesField,
   readOptionalBoolean,
 } from "./supplier.validators.js";
+import { SupplierError } from "./supplier.types.js";
+
+// B-FROTA-COMPRAS fatia (a) — marcar/desmarcar oficina e editar especialidades exige a chave NOVA
+// `suppliers:workshop`, que nasce BLOQUEADA (nenhum papel a recebe; concessão explícita por pessoa).
+export const SUPPLIER_WORKSHOP_PERMISSION = "suppliers:workshop";
 
 type RawRecord = Record<string, unknown>;
 
 export class SupplierService {
-  constructor(private readonly repository: SupplierRepository) {}
+  constructor(
+    private readonly repository: SupplierRepository,
+    private readonly probes: SupplierWriteProbes = {},
+  ) {}
 
+  // B-LEG-M09-03a-v — lista e total com o MESMO where de visibilidade (AND com os filtros).
   async list(actor: SupplierActorContext, query: RawRecord): Promise<ListSupplierResult> {
     const input: ListSupplierInput = {
       tenantId: actor.tenantId,
@@ -40,12 +72,25 @@ export class SupplierService {
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
-    return this.repository.list(input);
+    return this.repository.withAccessUnit(actor, async (unit) => {
+      const access = await unit.resolveAccess();
+      const where: Prisma.SupplierWhereInput = {
+        AND: [buildSupplierVisibilityWhere(actor, access), buildListFilters(input)],
+      };
+      const total = await unit.count(where);
+      const items = await unit.findMany(where, { take: input.limit, skip: input.offset });
+      return { items, total, limit: input.limit, offset: input.offset };
+    });
   }
 
   async create(actor: SupplierActorContext, body: RawRecord): Promise<Supplier> {
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
-    return this.repository.create({
+    const { desired } = readAccessScopesField(body);
+    const workshop = readWorkshopFields(actor, body);
+    const isWorkshop = workshop.isWorkshop ?? false;
+    const workshopSpecialties = workshop.specialties ?? [];
+    assertWorkshopConsistency(isWorkshop, workshopSpecialties);
+    const input: CreateSupplierInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
       document: parseOptionalDocument(body.document),
@@ -53,26 +98,35 @@ export class SupplierService {
       phone: parseOptionalPhone(body.phone),
       address: parseOptionalAddress(body.address),
       category: parseOptionalCategory(body.category),
+      isWorkshop,
+      workshopSpecialties,
       notes: parseOptionalNotes(body.notes),
       status: parseOptionalStatus(body.status) ?? "active",
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    return this.repository.withAccessUnit(actor, (unit) => createSupplierInUnit(unit, actor, input, desired, this.probes));
   }
 
   async get(actor: SupplierActorContext, supplierId: string): Promise<Supplier> {
-    const supplier = await this.repository.findById(actor.tenantId, parseRequiredUuid(supplierId, "supplierId"));
-    if (!supplier) {
-      throw new SupplierError(404, "SUPPLIER_NOT_FOUND", "not_found", "Supplier was not found.");
-    }
-    return supplier;
+    const id = parseRequiredUuid(supplierId, "supplierId");
+    return this.repository.withAccessUnit(actor, async (unit) => {
+      const access = await unit.resolveAccess();
+      const supplier = await findVisibleSupplierById(unit, actor, id, access);
+      if (!supplier) throw supplierNotFoundError();
+      const scope = await unit.resolveWriteScope();
+      return { ...supplier, accessScopes: projectAccessScopes(access, scope, await unit.listLinks(id)) };
+    });
   }
 
+  // B-LEG-M09-03a-v — PATCH com OU sem accessScopes: trava do Supplier, visibilidade pelo builder
+  // único DEPOIS da trava e ANTES de qualquer escrita (G1), alçada do array só por concessão explícita.
   async update(actor: SupplierActorContext, supplierId: string, body: RawRecord): Promise<Supplier> {
-    const input: UpdateSupplierInput = {
-      tenantId: actor.tenantId,
-      supplierId: parseRequiredUuid(supplierId, "supplierId"),
+    const id = parseRequiredUuid(supplierId, "supplierId");
+    const { hasAccessScopes, desired } = readAccessScopesField(body);
+    const workshop = readWorkshopFields(actor, body);
+    const common: SupplierCommonUpdate = compact({
       name: body.name === undefined ? undefined : parseName(body.name),
       document: parseOptionalDocument(body.document),
       email: parseOptionalEmail(body.email),
@@ -82,21 +136,173 @@ export class SupplierService {
       notes: parseOptionalNotes(body.notes),
       status: parseOptionalStatus(body.status),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
-      updatedBy: actor.userId,
-    };
-    const updated = await this.repository.update(input);
-    if (!updated) {
-      throw new SupplierError(404, "SUPPLIER_NOT_FOUND", "not_found", "Supplier was not found.");
-    }
-    return updated;
+    });
+    return this.repository.withAccessUnit(actor, async (unit) => {
+      await this.probes.beforeLock?.(id);
+      const locked = await unit.lockSupplier(id);
+      if (!locked) throw supplierNotFoundError();
+      const access = await unit.resolveAccess();
+      const visibleCurrent =
+        (await unit.findFirst({ AND: [{ tenant_id: actor.tenantId, id }, buildSupplierVisibilityWhere(actor, access)] })) ?? null;
+      const canWriteSupplier = visibleCurrent !== null;
+      if (!canWriteSupplier) throw supplierNotFoundError();
+      const isLinkedDriver = access.isLinkedDriver;
+      if (isLinkedDriver && hasAccessScopes) throw supplierForbiddenError();
+      const scope = await unit.resolveWriteScope();
+      if (hasAccessScopes) await assertDesiredScopes(unit, scope, desired);
+      const workshopChange = resolveWorkshopUpdate(visibleCurrent, workshop);
+      Object.assign(common, workshopChange);
+      let current: Supplier = visibleCurrent;
+      if (Object.keys(common).length > 0) {
+        current = await unit.updateSupplier(id, common, actor.userId);
+        await this.probes.afterSupplierWrite?.();
+      }
+      const existing = await unit.listLinks(id);
+      if (!hasAccessScopes) return { ...current, accessScopes: projectAccessScopes(access, scope, existing) };
+      const result = await reconcileSupplierAccessScopes(unit, actor, id, scope, desired, existing, this.probes);
+      if (result.activated + result.deactivated > 0) {
+        await unit.recordScopeAudit(id, actor.userId, { activated: result.activated, deactivated: result.deactivated });
+      }
+      return { ...current, accessScopes: projectAccessScopes(access, scope, await unit.listLinks(id)) };
+    });
   }
+}
+
+// ── Regras compartilhadas com os consumidores (abastecimento e ponte financeira) ─────────────────
+// Sempre dentro de uma unidade (a mesma transação do chamador); nunca consulta só por tenant.
+
+export async function findVisibleSupplierById(
+  unit: SupplierAccessUnit,
+  actor: SupplierUnitActor,
+  supplierId: string,
+  access?: SupplierActorAccess,
+): Promise<Supplier | undefined> {
+  const resolved = access ?? (await unit.resolveAccess());
+  return unit.findFirst({ AND: [{ tenant_id: actor.tenantId, id: supplierId }, buildSupplierVisibilityWhere(actor, resolved)] });
+}
+
+export async function findVisibleSuppliersByDocument(
+  unit: SupplierAccessUnit,
+  actor: SupplierUnitActor,
+  document: string,
+): Promise<Supplier[]> {
+  const access = await unit.resolveAccess();
+  return unit.findMany({ AND: [{ tenant_id: actor.tenantId, document }, buildSupplierVisibilityWhere(actor, access)] });
+}
+
+// Regra ÚNICA de criação (rota /suppliers e cadastro rápido do financeiro, no tx do chamador).
+export async function createSupplierInUnit(
+  unit: SupplierAccessUnit,
+  actor: SupplierUnitActor,
+  input: CreateSupplierInput,
+  desired: readonly SupplierAccessScopeItem[],
+  probes: SupplierWriteProbes = {},
+): Promise<Supplier> {
+  const access = await unit.resolveAccess();
+  // Q-VOLTA-03 = A: motorista (com ou sem prestador) nunca cria Supplier, com ou sem array.
+  if (access.isLinkedDriver) throw supplierForbiddenError();
+  const isLinkedDriver = access.isLinkedDriver;
+  const explicitScope = await unit.resolveWriteScope();
+  // ESCRITA-B-01 = A: interno restrito precisa de ≥1 vínculo gerenciável (omitido/[] → 422, nada criado).
+  if (!isLinkedDriver && !explicitScope.organizationWide && desired.length === 0) throw accessScopeRequiredError();
+  await assertDesiredScopes(unit, explicitScope, desired);
+  const created = await unit.createSupplier(input);
+  await probes.afterSupplierWrite?.();
+  if (desired.length > 0) {
+    const result = await reconcileSupplierAccessScopes(unit, actor, created.id, explicitScope, desired, [], probes);
+    await unit.recordScopeAudit(created.id, actor.userId, { activated: result.activated, deactivated: 0 });
+  }
+  return { ...created, accessScopes: projectAccessScopes(access, explicitScope, await unit.listLinks(created.id)) };
+}
+
+// Validação integral ANTES de mutar: alçada (403, sem revelar existência) e depois existência no tenant (404).
+async function assertDesiredScopes(
+  unit: SupplierAccessUnit,
+  scope: EffectiveUserAccessScope,
+  desired: readonly SupplierAccessScopeItem[],
+): Promise<void> {
+  if (!desired.every(item => isManageableSupplierScope(scope, item))) throw supplierForbiddenError();
+  if (desired.length > 0 && !(await unit.targetsExist(desired))) throw accessScopeTargetNotFoundError();
+}
+
+// DTO por alcance: só vínculos ATIVOS; restrito vê só os gerenciáveis; motorista recebe [].
+function projectAccessScopes(
+  access: SupplierActorAccess,
+  scope: EffectiveUserAccessScope,
+  links: readonly SupplierAccessScopeRecord[],
+): SupplierAccessScopeItem[] {
+  if (access.isLinkedDriver) return [];
+  const activeScopes = links.filter((link) => link.isActive).map((link) => ({ type: link.type, resourceId: link.resourceId }));
+  return activeScopes.filter(item => isManageableSupplierScope(scope, item));
+}
+
+// ── Oficina (B-FROTA-COMPRAS fatia (a)) ─────────────────────────────────────────────────────────
+
+type WorkshopFields = { readonly isWorkshop?: boolean; readonly specialties?: string[] };
+
+// Campo presente (em camelCase ou snake_case) = intenção de mexer na oficina → exige a chave nova (403
+// antes de qualquer leitura ou escrita). Ausente = omissão.
+function readWorkshopFields(actor: SupplierActorContext, body: RawRecord): WorkshopFields {
+  const flagKey = Object.hasOwn(body, "isWorkshop") ? "isWorkshop" : Object.hasOwn(body, "is_workshop") ? "is_workshop" : null;
+  const specialtiesKey = Object.hasOwn(body, "workshopSpecialties")
+    ? "workshopSpecialties"
+    : Object.hasOwn(body, "workshop_specialties")
+      ? "workshop_specialties"
+      : null;
+  if (flagKey === null && specialtiesKey === null) return {};
+  if (!(actor.permissions as readonly string[]).includes(SUPPLIER_WORKSHOP_PERMISSION)) {
+    throw new SupplierError(403, "SUPPLIER_FORBIDDEN", "workshop_permission_required", "Permission to manage workshops is required.");
+  }
+  return {
+    ...(flagKey !== null ? { isWorkshop: parseWorkshopFlag(body[flagKey]) } : {}),
+    ...(specialtiesKey !== null ? { specialties: parseWorkshopSpecialties(body[specialtiesKey]) } : {}),
+  };
+}
+
+// Especialidade só existe em oficina (estado FINAL). Desmarcar a oficina sem lista limpa as especialidades.
+function resolveWorkshopUpdate(current: Supplier, change: WorkshopFields): Partial<SupplierCommonUpdate> {
+  if (change.isWorkshop === undefined && change.specialties === undefined) return {};
+  const isWorkshop = change.isWorkshop ?? current.isWorkshop;
+  const specialties = change.specialties ?? (isWorkshop ? [...current.workshopSpecialties] : []);
+  assertWorkshopConsistency(isWorkshop, specialties);
+  return { isWorkshop, workshopSpecialties: specialties };
+}
+
+function assertWorkshopConsistency(isWorkshop: boolean, specialties: readonly string[]): void {
+  if (!isWorkshop && specialties.length > 0) {
+    throw new SupplierError(
+      422,
+      "SUPPLIER_INVALID",
+      "workshop_specialties_require_workshop",
+      "Workshop specialties require the supplier to be marked as a workshop.",
+    );
+  }
+}
+
+function buildListFilters(input: ListSupplierInput): Prisma.SupplierWhereInput {
+  return {
+    ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
+    ...(input.search
+      ? {
+          OR: [
+            { name: { contains: input.search, mode: "insensitive" } },
+            { document: { contains: input.search, mode: "insensitive" } },
+            { category: { contains: input.search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+}
+
+function compact<T extends Record<string, unknown>>(input: T): Partial<T> {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
 
 const memoryRepository = new InMemorySupplierRepository();
 let defaultServicePromise: Promise<SupplierService> | undefined;
 
-export function createMemorySupplierService(): SupplierService {
-  return new SupplierService(memoryRepository);
+export function createMemorySupplierService(probes: SupplierWriteProbes = {}): SupplierService {
+  return new SupplierService(memoryRepository, probes);
 }
 
 export function getMemorySupplierRepositoryForTests(): InMemorySupplierRepository {

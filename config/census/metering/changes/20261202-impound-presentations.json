@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M01-09-impound-presentations",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M01-09.",
+  "decisionRef": "prisma/migrations/20261202010000_add_impound_presentations/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "impound_presentations"
+    }
+  ]
+}

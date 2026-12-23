@@ -130,6 +130,14 @@ async function catalog(db: any): Promise<Catalogo> {
 
 // O resto do catálogo público (tudo que NÃO é da tabela nova): relações, restrições, políticas e gatilhos. A volta tem de
 // deixá-lo igual ao de antes da subida.
+// B-FROTA-COMPRAS fatias (b)/(c1) — cotações e pedidos (migrações posteriores) referenciam a pendência por FK
+// composta. A base é descartável e exclusiva do drill: os dependentes saem nominalmente, antes do down, nunca por CASCADE.
+async function removerDependentesPosteriores(db: any): Promise<void> {
+  await db.$executeRawUnsafe(
+    'DROP TABLE IF EXISTS "purchase_order_receipt_items", "purchase_order_receipts", "purchase_order_items", "purchase_orders", "purchase_quote_items", "purchase_quotes"',
+  );
+}
+
 async function restoDoCatalogo(db: any): Promise<string> {
   const [{ assinatura }] = (await db.$queryRawUnsafe(
     `SELECT md5(string_agg(x, '|' ORDER BY x)) AS assinatura FROM (
@@ -346,6 +354,7 @@ if (!connectionString) {
     assert.ok(db, "depende do deploy");
     const down = downStatements();
     assert.deepEqual(down, ['DROP TABLE IF EXISTS "operational_approvals"'], "o runbook down tem 1 sentença (a tabela)");
+    await removerDependentesPosteriores(db);
     const comTabela = await restoDoCatalogo(db);
     await db.$transaction(down.map((statement: string) => db.$executeRawUnsafe(statement)));
     assert.deepEqual(await catalog(db), VAZIO);
@@ -358,6 +367,7 @@ if (!connectionString) {
 
   test("[prefixo] todo prefixo quebrado do corpo é atômico (nada fica pela metade)", async () => {
     assert.ok(db, "depende do deploy");
+    await removerDependentesPosteriores(db);
     await db.$transaction(downStatements().map((statement: string) => db.$executeRawUnsafe(statement)));
     const statements = bodyStatements();
     assert.equal(statements.length, 13, "o corpo tem 13 sentenças (tabela, 4 índices, 4 chaves, ENABLE, FORCE, DROP POLICY, CREATE POLICY)");

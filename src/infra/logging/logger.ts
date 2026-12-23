@@ -83,7 +83,50 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
   return sanitizeChildLoggers(root);
 }
 
-export type CreateHttpLoggerOptions = Omit<HttpLoggerOptions, "logger" | "level">;
+export type CreateHttpLoggerOptions = Omit<HttpLoggerOptions, "logger" | "level"> & {
+  /** Redação adicional do caminho, aplicada depois da remoção obrigatória de query/fragmento. */
+  readonly requestPathRedactor?: (path: string) => string;
+};
+
+type HttpRequestLike = {
+  readonly method?: string;
+  readonly originalUrl?: string;
+  readonly url?: string;
+};
+
+type HttpResponseLike = {
+  readonly statusCode?: number;
+};
+
+export function requestPathWithoutQueryOrFragment(request: {
+  readonly originalUrl?: string;
+  readonly url?: string;
+}): string {
+  const url = request.originalUrl ?? request.url ?? "";
+  const queryAt = url.indexOf("?");
+  const fragmentAt = url.indexOf("#");
+  const firstDelimiter = [queryAt, fragmentAt]
+    .filter((index) => index >= 0)
+    .reduce((first, index) => Math.min(first, index), url.length);
+  if (firstDelimiter === url.length) return url;
+  return url.slice(0, firstDelimiter);
+}
+
+function serializeHttpRequest(
+  request: HttpRequestLike,
+  requestPathRedactor?: (path: string) => string,
+): { method?: string; path: string } {
+  const sanitizedPath = requestPathWithoutQueryOrFragment(request);
+  return { method: request.method, path: requestPathRedactor ? requestPathRedactor(sanitizedPath) : sanitizedPath };
+}
+
+function serializeHttpResponse(response: HttpResponseLike): { statusCode?: number } {
+  return { statusCode: response.statusCode };
+}
+
+function serializeHttpError(error: unknown): unknown {
+  return sanitizeForLog(error);
+}
 
 /**
  * O `pino-http` com o logger da fábrica. O `logger` vem DEPOIS do spread: as opções não o trocam. O 2º argumento só
@@ -93,5 +136,16 @@ export function createHttpLogger(
   options: CreateHttpLoggerOptions = {},
   loggerOptions: CreateLoggerOptions = {},
 ): HttpLogger {
-  return pinoHttp({ ...options, logger: createLogger(loggerOptions) });
+  const { requestPathRedactor, ...httpOptions } = options;
+  return pinoHttp({
+    ...httpOptions,
+    logger: createLogger(loggerOptions),
+    wrapSerializers: false,
+    serializers: {
+      ...httpOptions.serializers,
+      req: (request: HttpRequestLike) => serializeHttpRequest(request, requestPathRedactor),
+      res: serializeHttpResponse,
+      err: serializeHttpError,
+    },
+  });
 }

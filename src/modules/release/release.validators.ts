@@ -1,4 +1,5 @@
-import { RECIPIENT_RELATIONSHIPS, ReleaseError, type RecipientRelationship } from "./release.types.js";
+import { parsePlate } from "../provider-vehicles/provider-vehicle.validators.js";
+import { INVOICE_RECIPIENT_ROLES, RECIPIENT_RELATIONSHIPS, TRANSPORT_MODES, ReleaseError, type InvoiceRecipientRole, type RecipientContactFields, type RecipientRelationship, type TransportMode } from "./release.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -49,6 +50,155 @@ export function parseRecipientRelationship(value: unknown): RecipientRelationshi
     );
   }
   return normalized as RecipientRelationship;
+}
+
+// B-LEG-M08-03 — quem recebe a nota: proprietário, procurador ou condutor (o M07 consome). App-validado.
+export function parseInvoiceRecipientRole(value: unknown): InvoiceRecipientRole | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(INVOICE_RECIPIENT_ROLES as readonly string[]).includes(normalized)) {
+    throw new ReleaseError(
+      400,
+      "RELEASE_INVALID",
+      "invalid_invoice_recipient",
+      `invoiceRecipient must be one of: ${INVOICE_RECIPIENT_ROLES.join(", ")}.`,
+    );
+  }
+  return normalized as InvoiceRecipientRole;
+}
+
+// B-LEG-M01-06a — modo de transporte (molde: parseRecipientRelationship; app-validado, CHECK no banco).
+export function parseTransportMode(value: unknown): TransportMode | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(TRANSPORT_MODES as readonly string[]).includes(normalized)) {
+    throw new ReleaseError(
+      400,
+      "RELEASE_INVALID",
+      "invalid_transport_mode",
+      `transportMode must be one of: ${TRANSPORT_MODES.join(", ")}.`,
+    );
+  }
+  return normalized as TransportMode;
+}
+
+// B-LEG-M01-06a — placa do transportador terceiro. REUSA o parsePlate de provider-vehicles (semântica única,
+// decisoes-dono:105–111) e traduz o erro para o vocabulário do domínio release: 400 invalid_carrier_plate.
+// A normalização (caixa alta, sem hífen) é a do parsePlate — placa digitada em minúscula acha a mesma autorização.
+export function parseCarrierPlate(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  try {
+    return parsePlate(value);
+  } catch {
+    throw new ReleaseError(
+      400,
+      "RELEASE_INVALID",
+      "invalid_carrier_plate",
+      "carrier_plate must be 7 alphanumeric characters (Brazilian plate format).",
+    );
+  }
+}
+
+// B-LEG-M01-06a (§1 item 3) — declaração de transporte do corpo: por terceiro exige a placa (o CHECK do banco repete).
+export function parseTransport(body: Record<string, unknown>): { transportMode?: TransportMode; carrierPlate?: string } {
+  const transportMode = parseTransportMode(body.transport_mode ?? body.transportMode);
+  const carrierPlate = parseCarrierPlate(body.carrier_plate ?? body.carrierPlate);
+  if (transportMode === "THIRD_PARTY" && !carrierPlate) {
+    throw new ReleaseError(422, "RELEASE_INVALID", "carrier_plate_missing", "A third-party transport requires the carrier plate.");
+  }
+  return { transportMode, carrierPlate };
+}
+
+// Tamanhos das colunas recipient_* do schema.prisma.
+export const RECIPIENT_CONTACT_MAX: Record<keyof RecipientContactFields, number> = {
+  recipientPhone: 20,
+  recipientPostalCode: 9,
+  recipientStreet: 120,
+  recipientNumber: 20,
+  recipientComplement: 60,
+  recipientNeighborhood: 80,
+  recipientCity: 80,
+  recipientState: 2,
+};
+
+// Dígitos, espaço, hífen, parênteses e + inicial; 8 a 11 dígitos, ou +55 seguido deles.
+export function isRecipientPhone(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > RECIPIENT_CONTACT_MAX.recipientPhone || !/^\+?[\d\s()-]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g, "");
+  if (value.startsWith("+") && !digits.startsWith("55")) return false;
+  const national = value.startsWith("+") ? digits.slice(2) : digits;
+  return national.length >= 8 && national.length <= 11;
+}
+
+// B-LEG-M01-06a — telefone do retirador (PII — §2.8: só na tabela de domínio). T-09: fora do formato → 422
+// recipient_phone_invalid (fail-closed para não-string).
+export function parseRecipientPhone(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : value;
+  if (!isRecipientPhone(normalized)) {
+    throw new ReleaseError(
+      422,
+      "RELEASE_INVALID",
+      "recipient_phone_invalid",
+      "recipient_phone must have 8 to 11 digits (mask and +55 accepted).",
+    );
+  }
+  return normalized;
+}
+
+// B-LEG-M01-06a — contato de quem retira vindo do corpo (o pré-preenchimento pela pessoa é do service).
+export function parseRecipientContacts(body: Record<string, unknown>): RecipientContactFields {
+  const text = (snake: string, camel: keyof RecipientContactFields) => optionalString(body[snake] ?? body[camel], RECIPIENT_CONTACT_MAX[camel]);
+  return {
+    recipientPhone: parseRecipientPhone(body.recipient_phone ?? body.recipientPhone),
+    recipientPostalCode: text("recipient_postal_code", "recipientPostalCode"),
+    recipientStreet: text("recipient_street", "recipientStreet"),
+    recipientNumber: text("recipient_number", "recipientNumber"),
+    recipientComplement: text("recipient_complement", "recipientComplement"),
+    recipientNeighborhood: text("recipient_neighborhood", "recipientNeighborhood"),
+    recipientCity: text("recipient_city", "recipientCity"),
+    recipientState: text("recipient_state", "recipientState"),
+  };
+}
+
+// B-LEG-M01-06a — data INFORMADA da liberação (P-06-2=A, OPÇÃO A: passada/hoje passam; futura recusa com
+// 422 release_date_informed_future). Formato yyyy-mm-dd fechado; malformada → 422
+// release_date_informed_invalid. "hoje" é a DATA no fuso do pátio (Intl en-CA); released_at continua o
+// instante real do servidor (o campo é declarativo).
+export function parseReleaseDateInformed(value: unknown, now: Date, timezone: string): Date | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
+  if (!match) {
+    throw new ReleaseError(
+      422,
+      "RELEASE_INVALID",
+      "release_date_informed_invalid",
+      "release_date_informed must be a valid date in yyyy-mm-dd format.",
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) {
+    throw new ReleaseError(
+      422,
+      "RELEASE_INVALID",
+      "release_date_informed_invalid",
+      "release_date_informed must be a valid date in yyyy-mm-dd format.",
+    );
+  }
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  if (normalized > today) {
+    throw new ReleaseError(
+      422,
+      "RELEASE_INVALID",
+      "release_date_informed_future",
+      "release_date_informed cannot be a future date.",
+    );
+  }
+  return parsed;
 }
 
 // Referência do ato da autoridade (nº decisão/ofício — white-label, texto livre curto; sem PII do proprietário).

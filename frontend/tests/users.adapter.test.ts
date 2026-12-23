@@ -71,7 +71,7 @@ test("users adapter normaliza envelope de lista, papéis e descarta linhas sem i
 });
 
 test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapter) e opções canônicas", async () => {
-  const { formatUserRoles, roleLabel, USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
+  const { formatUserRoles, roleLabel, userRoleLabel, USER_ROLE_OPTIONS } = await import("../src/modules/users/users.adapter");
 
   assert.equal(roleLabel("tenant_admin"), "Administrador");
   assert.equal(roleLabel("manager"), "Gestor Operacional");
@@ -85,6 +85,11 @@ test("users adapter: papéis → rótulos PT-BR (mapa reutilizado do auth.adapte
   assert.equal(roleLabel("operator"), "Operador Logístico");
   // Papel sem mapeamento não é inventado nem sumido — cai na própria chave.
   assert.equal(roleLabel("papel_desconhecido"), "papel_desconhecido");
+  // VOLTA visual V1 (§3): a TELA de Usuários usa userRoleLabel, que troca a chave por rótulo humano e neutro.
+  assert.equal(userRoleLabel("papel_desconhecido"), "Perfil sem definição");
+  assert.equal(userRoleLabel("perfil_sem_definicao"), "Perfil sem definição");
+  assert.equal(userRoleLabel("manager"), "Gestor Operacional");
+  assert.equal(userRoleLabel("legacy_unit_manager"), "Gestor de unidade");
 
   assert.equal(formatUserRoles(["tenant_admin", "manager"]), "Administrador · Gestor Operacional");
   assert.equal(formatUserRoles([]), "—");
@@ -301,6 +306,19 @@ test("users adapter: filtro por situação lógica e busca (nome/e-mail/papel)",
   assert.deepEqual(filterUsers(items, { search: "financeiro", isActive: "all" }).map((u) => u.id), ["2"]);
 });
 
+test("TB-15 frase fixa do perfil nao atribuivel", async () => {
+  const { interpretUserSubmitError } = await import("../src/modules/users/users.adapter");
+
+  const feedback = interpretUserSubmitError(
+    { status: 403, error: { reason: "role_not_assignable" } },
+    "update",
+  );
+
+  assert.equal(feedback.reason, "role_not_assignable");
+  assert.equal(feedback.field, "roles");
+  assert.equal(feedback.message, "Você não pode dar este perfil. Peça ao administrador da organização.");
+  assert.ok(!feedback.message.includes("Role is not assignable"), "não ecoa a mensagem crua do servidor");
+});
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // B-USERS-CONCESSAO-PAINEL (F5b) — a tela REAL de Usuários (providers e hooks reais, `fetch` dublê) com o controle
 // "Visão da organização" da opção A aprovada (`telas-3opcoes/users-concede-3opcoes.reference.html`): F-GESTOR-VE-CONTROLE,
@@ -423,6 +441,8 @@ async function mountUsersPage(permissions: readonly string[], people: ApiUser[],
 }
 
 const byLabel = (host: MiniDomElement, label: string) => elements(host, (el) => el.getAttribute("aria-label") === label)[0];
+/** A linha da lista: clicar abre o detalhe, onde estão as ações da pessoa. */
+const rowOf = (host: MiniDomElement, name: string) => elements(host, (el) => (el.getAttribute("aria-label") ?? "").startsWith(`${name} · `))[0];
 const theSwitch = (host: MiniDomElement) => elements(host, (el) => el.getAttribute("role") === "switch")[0];
 const dialogOf = (host: MiniDomElement) => elements(host, (el) => el.getAttribute("role") === "dialog")[0];
 const squash = (el: MiniDomElement | undefined) => (el ? text(el).replace(/\s+/g, " ") : "");
@@ -432,9 +452,8 @@ const GESTOR = ["users.read", "users:grant_organization_view"];
 test("F-GESTOR-VE-CONTROLE — users.read + a chave de conceder, sem users.manage: o controle aparece, o formulário não", async () => {
   const page = await mountUsersPage(GESTOR, [apiUser("u-lucas", "Lucas Ferreira", ["field_technician"])]);
   try {
-    assert.equal(byLabel(page.host, "Editar Lucas Ferreira"), undefined, "sem users.manage não há Editar");
-    assert.equal(byLabel(page.host, "Desativar Lucas Ferreira"), undefined, "sem users.manage não há Desativar");
-    assert.doesNotMatch(squash(page.host), /Novo usuário/, "sem users.manage não há Novo usuário");
+    await page.press(rowOf(page.host, "Lucas Ferreira"), "linha");
+    assert.doesNotMatch(squash(page.host), /Editar usuário|Desativar acesso|Novo usuário/, "sem users.manage não há criar, editar nem desativar");
     await page.press(byLabel(page.host, "Visão da organização de Lucas Ferreira"), "botão da visão");
     const modal = dialogOf(page.host);
     assert.ok(modal, "a janela da visão abriu");
@@ -447,7 +466,7 @@ test("F-GESTOR-VE-CONTROLE — users.read + a chave de conceder, sem users.manag
     const description = elements(modal, (el) => el.getAttribute("id") === describedBy)[0];
     assert.equal(
       squash(description).trim(),
-      "Mostra da organização inteira o que o perfil da pessoa já mostra só das ordens de serviço dela. Não dá permissão nova e não muda o que ela pode alterar.",
+      "Mostra da organização inteira, de todos os pátios, o que o perfil da pessoa já mostra só das ordens de serviço dela. Não dá permissão nova e não muda o que ela pode alterar.",
     );
     // A descrição não promete módulo nenhum (o papel não tem chave): a lista exata vem do efeito por perfil.
     assert.doesNotMatch(squash(description), /despachos|aprovações|vistorias|painel/);
@@ -467,9 +486,11 @@ test("F-SEM-CHAVE — só users.read: nem o controle da visão nem o formulário
   const page = await mountUsersPage(["users.read"], [apiUser("u-lucas", "Lucas Ferreira", ["field_technician", "organization_view"])]);
   try {
     assert.match(squash(page.host), /Lucas Ferreira/, "a linha carregou");
+    await page.press(rowOf(page.host, "Lucas Ferreira"), "linha");
     assert.equal(byLabel(page.host, "Visão da organização de Lucas Ferreira"), undefined, "sem a chave não há botão da visão");
     assert.equal(theSwitch(page.host), undefined, "sem a chave não há interruptor");
-    assert.equal(byLabel(page.host, "Editar Lucas Ferreira"), undefined, "sem users.manage não há Editar");
+    assert.doesNotMatch(squash(page.host), /Editar usuário|Desativar acesso/, "sem users.manage não há editar nem desativar");
+    assert.match(squash(page.host), /Ligada, só leitura/, "o detalhe diz que a visão está ligada");
     // Quem só lê vê o estado (o selo), sem poder mudar.
     assert.equal(badges(page.host).length, 1, "o selo continua visível");
   } finally {
@@ -487,6 +508,7 @@ test("F-LIGA-DESLIGA — ligar chama PUT, desligar chama DELETE (sem corpo); 'Sa
   });
   const act = await pageAct();
   try {
+    await page.press(rowOf(page.host, "Lucas Ferreira"), "linha");
     await page.press(byLabel(page.host, "Visão da organização de Lucas Ferreira"), "botão da visão");
     // Enquanto o PUT não volta: desabilitado, aria-busy e "Salvando…".
     gate.hold = true;
@@ -530,7 +552,7 @@ test("F-LIGA-DESLIGA (erros) — 422, 404, 403 e 503 viram frase PT-BR sem códi
   const cases: Array<[number, string, string, boolean]> = [
     [422, "user_role_required", "A pessoa ficaria sem nenhum perfil.", false],
     [404, "user_not_found", "Usuário não encontrado.", false],
-    [403, "permission_required", "Seu perfil não pode dar nem tirar a visão da organização.", false],
+    [403, "permission_required", "Você não pode dar nem tirar a visão da organização desta pessoa.", false],
     [503, "role_not_provisioned", "Não foi possível salvar agora.", true],
   ];
   for (const [status, reason, message, retryable] of cases) {
@@ -538,6 +560,7 @@ test("F-LIGA-DESLIGA (erros) — 422, 404, 403 e 503 viram frase PT-BR sem códi
       jsonResponse(status, { error: { code: "X", reason, message: "técnico" } }),
     );
     try {
+      await page.press(rowOf(page.host, "Sofia Visão"), "linha");
       await page.press(byLabel(page.host, "Visão da organização de Sofia Visão"), "botão da visão");
       await page.press(theSwitch(page.host), `interruptor (${status})`);
       const alert = elements(dialogOf(page.host), (el) => el.getAttribute("role") === "alert")[0];
@@ -607,6 +630,7 @@ test("F-TEXTOS — o efeito por perfil (Emenda 1: o técnico vê OS, vistorias e
   const { mockSession } = await import("../src/mocks/auth/context");
   const mine = await mountUsersPage(GESTOR, [apiUser(mockSession.user.id, "Eu Mesmo", ["manager"])]);
   try {
+    await mine.press(rowOf(mine.host, "Eu Mesmo"), "linha");
     await mine.press(byLabel(mine.host, "Visão da organização de Eu Mesmo"), "botão da visão (si)");
     assert.match(squash(dialogOf(mine.host)), /Vale a partir do próximo clique; você não precisa entrar de novo\./);
     assert.match(squash(dialogOf(mine.host)), /Para este perfil nada muda: ele já vê a organização\./);

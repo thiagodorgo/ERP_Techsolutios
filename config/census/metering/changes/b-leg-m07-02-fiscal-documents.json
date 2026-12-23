@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-02-fiscal-documents",
+  "reason": "B-LEG-M07-02a cria a tabela fiscal_documents (reserva de NFS-e por encargo), tenant-scoped com FORCE RLS.",
+  "decisionRef": "prisma/migrations/20261205173000_fiscal_documents_nfse/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_documents" }
+  ]
+}

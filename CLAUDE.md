@@ -66,6 +66,16 @@ validação**. Conflitos já resolvidos (não reabrir):
 - **Backend C (memória antiga) × Node.js + TypeScript (repo):** vale **Node.js + TypeScript**.
 - **Rótulo de UI × nome técnico:** são **camadas**, não conflito (Parte B §3).
 
+**Decisão do dono é LIMITE do plano (decisão do dono, 2026-11-21, `D-DONO-2111-DECISAO-E-LIMITE`).** Nas palavras do dono:
+*"O que é que está acontecendo que eu falo uma coisa e você decide por outro caminho? Como aconteceu aí no CA18."*
+
+- Nenhum plano, emenda ou recomendação corta, adia ou relaxa uma decisão do dono para caber em data.
+- Se a regra do dono custa caro, pergunta-se ANTES, com o custo; até a resposta, vale a regra dele.
+- Recomendação nunca vira padrão sobre decisão do dono: "sem resposta, vale a recomendação" não alcança uma decisão dele.
+- Pergunta aberta fica parada, e o código que depende dela espera a resposta.
+- Por quê: a Emenda 1.8 do `B-APP-ORG` tirou a comissão do critério do item 70 e adiou a trava do e-mail único no grupo,
+  duas regras do dono, com "sem resposta, vale a recomendação"; a crítica pegou as duas como graves (CA18-01 e CA18-02).
+
 ## A3. Estrutura obrigatória (não remover, não esconder)
 
 Preserve na raiz: os cinco arquivos-base, `AGENTS.md`, `docs/`, `agent-orchestration/`, `Kpis/`.
@@ -197,14 +207,16 @@ inicial e blocos exclusivos, e vem da **sessão/claims** — nunca de seletor de
 
 ## 4. Web (React em `frontend/`)
 
-Siga o roteamento, a camada de dados e o design system atuais do `frontend/`. Shell: sidebar
-236px (navy) + topbar 60px; colapsa para 74px (labels somem, ícones centralizados, badges
-permanecem). Ícones: **lucide-react**. **37 telas web** em 5 papéis — índice completo em
+Siga o roteamento, a camada de dados e o design system atuais do `frontend/`. Shell: sidebar de 236 px,
+sem barra de cima; a busca e o sino ficam na sidebar. A sidebar recolhe para 74 px (os rótulos somem, os
+ícones centralizam, os contadores permanecem). A pele é a do modelo aprovado em 27/11/2026
+(`D-DONO-2711-SIDEBAR-MODELO-VIDEO`): painel de vidro grafite, solto da borda, com os tokens `--ps-*` do
+`DESIGN_SYSTEM.md`. Ícones: **lucide-react**. **37 telas web** em 5 papéis — índice completo em
 `Catálogo de Telas e Endpoints.dc.html` (Parte 1); ordem em `BUILD_ORDER.md`.
 
-**Telas bespoke (referência de qualidade):** Cloud Billing · Visão Geral da Plataforma ·
-Dashboard Operacional · OS Lista · OS Detalhe · Despachos · Estoque · Organizações · Detalhe da
-Organização · Console Dispatcher · Cobranças.
+**Telas bespoke (referência de qualidade):** Cloud Billing (rótulo na tela: Custo da nuvem, decisão do dono de 27/11) ·
+Visão Geral da Plataforma · Dashboard Operacional · OS Lista · OS Detalhe · Despachos · Estoque · Organizações ·
+Detalhe da Organização · Console Dispatcher · Cobranças.
 
 **Tela nova segue o padrão que JÁ EXISTE no sistema: nada de tela do zero** (decisão do dono, 2026-10-11,
 `D-TELAS-SEGUEM-O-PADRAO`). Nas palavras do dono: *"a construção de novas telas tem que acompanhar o padrao do sistema, importante usar as skills de frontend e deixar clarificado que o padrao que ja ha no sistema deve ser seguido, nada de fazer novas telas do inicio. documente e espalhe esse requesito"*.
@@ -276,6 +288,26 @@ Organização · Console Dispatcher · Cobranças.
    - **Quem monta a maquete é o Claude, nunca o Gemini** (decisão do dono, 2026-10-13, `D-DESIGN-SO-CLAUDE`): *"nao use
      o gemini free para essas coisas, eu so confio no claude desing"*. Vale para maquete, opção visual e todo trabalho de
      tela.
+   - **Telas novas: um LOTE por módulo, e sai UMA tela** (decisão do dono, 2026-11-20, `D-DONO-2011-UMA-TELA-POR-LOTE`; atualiza, só para as telas novas, as regras de 3 opções acima). Nas palavras do dono: *"as telas que faltam você vai passar um lote para mim, por exemplo, lote do estoque, aí eu beleza, aí a gente vai tela por tela definindo quais itens e o que mostrar nessas telas, para você só ter que fazer uma tela ao invés de três"*; e, ao confirmar: *"[as] que tem as três aparências aprovadas, vamos manter. Isso vai servir só para as novas. Vale também para o app. Claro, tem que deixar na ordem. A ordem dos lotes tanto faz."*
+     - **O lote:** para as telas que ainda NÃO têm as 3 aparências aprovadas (web e app), o orquestrador apresenta ao dono um lote por módulo, num artefato. Para cada tela, o lote mostra como ela está hoje, o desenho aprovado e a recomendação de itens: o que mostrar, indicadores, filtros e o que abre ao clicar. O dono responde tela a tela pelo seletor do artefato.
+     - **A tela sai UMA**, como o dono definiu, no padrão do sistema (itens 1 a 6 deste §4). Não há maquete de 3 opções nem as 3 aparências para essas telas.
+     - **As que já têm as 3 aparências aprovadas ficam como estão**, com o seletor de aparência por usuário funcionando.
+     - **Leitura do orquestrador, declarada (§A6):** "tem que deixar na ordem" quer dizer que a tela fica arrumada, no padrão do sistema. A ordem dos lotes é do orquestrador. Quem monta o lote e a tela é o Claude (`D-DESIGN-SO-CLAUDE`).
+8. **Pop-up (modal) em paisagem, tudo à vista** (decisão do dono, 2026-12-11, `D-POPUP-PAISAGEM`). Nas palavras do
+   dono, sobre um painel de registro que abria como uma tira vertical: *"O pop-up ... ele está como uma tira na vertical. Eu gostaria que ele ficasse na mesma proporção da tela, em paisagem, com os campos. ... não ia precisar ficar rolando no mouse para chegar no botão de registrar ... Eu quero que ele fique todo, o pop-up que aparecer, fique todo na frente da janela. ... A partir de agora, de quando nós passar novamente, ajeita o que a gente já fez. Mas por enquanto vamos só para frente. ... Tem como a gente padronizar isso daqui para frente e deixar registrado?"*
+   - **Forma:** pop-up (modal) de formulário é centralizado e em PAISAGEM, mais largo que alto, na proporção da tela;
+     nunca tira vertical nem gaveta lateral estreita.
+   - **Campos em colunas:** os campos se distribuem em 2 a 3 colunas, e o pop-up inteiro, com o botão de ação, fica
+     visível de uma vez, sem rolar a página nem o pop-up.
+   - **Ações sempre à vista:** os botões de ação (Cancelar, Registrar/Salvar) ficam no rodapé do pop-up, sempre visíveis.
+   - **Leitura do orquestrador, declarada (§A6):** "caber" se confere em 1366×768 e em 1440×900; o pop-up ocupa no
+     máximo ~90% da altura e ~90% da largura da janela. Se, mesmo em colunas, o conteúdo não couber, rola só o miolo,
+     com cabeçalho e rodapé fixos: exceção declarada no plano do bloco, nunca padrão.
+   - **Alcance:** toda tela e maquete web NOVA a partir de agora. Tela que já existe se ajusta quando for refeita ou
+     tocada de novo ("quando nós passar novamente"); não se abre bloco só para isso agora. A maquete de Pessoas, ainda
+     não implementada, já sai no padrão novo.
+   - **Leitura do orquestrador, declarada (§A6):** o mobile (Flutter) não entra, porque tela de celular é retrato e vale
+     o padrão do app. O dono pode estender.
 
 ## 5. Mobile (Flutter em `mobile/flutter_app/`)
 
@@ -394,6 +426,9 @@ UM só desde `D-KPI-DUPLA-REVOGADA`).
 **Migração nova** (`D-MIGRACAO-COM-TRANSACAO-EXPLICITA`): com mais de uma sentença leva `BEGIN;`/`COMMIT;` no próprio
 `migration.sql` e drill por prefixo; DDL não transacional (`CONCURRENTLY`) fica sozinha no arquivo e declara
 `-- NAO-ATOMICA: <motivo>`; o guard é `node scripts/migration-transaction-guard.mjs`, que roda no `npm test`.
+**Migração nova nasce de `node scripts/nova-migracao.mjs <slug>`** (B-MF-1): o alocador escolhe um carimbo que nunca
+colide com a base nem com os PRs abertos; carimbo repetido é barrado antes do merge pelo guard de migração
+(`node scripts/main-fluida/carimbos.mjs --base origin/main`, passo do job `backend` no CI).
 
 ## C5. Limpeza pós-validação e **pós-merge** (permanente)
 
@@ -552,6 +587,9 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    mesma classe de defeito e **as quatro nasceram em correções, nenhuma no código original** — quem conserta
    acabou de convencer a si mesmo de qual é o problema e escreve o conserto com a mesma confiança que produziu
    o erro. Releitura não pega; só execução por um agente que não escreveu a correção pega.
+   **Atualização (2026-12-13, `D-QUEM-ACHA-CONSERTA`, item 19):** quem acha **PODE** consertar na hora, sob as 4
+   condições do **item 19** (teste que fica vermelho sem o conserto, conferência de **outra casa**, escopo só nos
+   arquivos do achado, mutação extra no grave). Fora dessas condições, este 4-bis segue inteiro.
 
 5. **Paradas imediatas irredutíveis (lista encolhida):** { migration destrutiva; exposição de segredo; ação
    irreversível em produção sem junta unânime prévia }. (A antiga parada por "integração externa" saiu — vira
@@ -566,8 +604,101 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
 
    | Nível | Claude Code | Codex | Papéis |
    |---|---|---|---|
-   | **Topo** | Fable | GPT-6 Astra | o plano inicial do bloco; em TODA reprovação de junta, a auditoria e o plano de resolução (§C7.4) |
-   | **Menor**, sempre DECLARADO no artefato | Opus | GPT-5.6 Sol (§C7.6-bis) | dev, crítico, inspetor, cadeiras da junta, fábrica e porteiro |
+   | **Topo** | **Qwen 4 Max** pelo braço externo, desde 2026-11-28 (`D-DONO-2811-TOPO-QWEN4`); **o Fable fica guardado** — era o que valia até 2026-11-27 | GPT-6 Astra | o plano inicial do bloco; em TODA reprovação de junta, a auditoria e o plano de resolução (§C7.4) |
+   | **Menor**, sempre DECLARADO no artefato | Opus | **GPT-6 Sol** desde 2026-12-04 (`D-DONO-0412-CODEX-GPT6-SOL`, item 13); era GPT-5.6 Sol até então (§C7.6-bis) | dev, crítico, inspetor, cadeiras da junta, fábrica e porteiro |
+
+   **O TOPO RODA NO QWEN 4 MAX DESDE 2026-11-28 (decisão do dono, `D-DONO-2811-TOPO-QWEN4`).** Nas palavras do
+   dono: *"economizar fable, trocar  por qwen4"*. O papel de topo deste item sai do **Fable** e vai para o
+   **Qwen 4 Max** (braço `Q4`), pelo **braço externo**; cobre o plano de bloco novo, a emenda com decisão de
+   desenho e a auditoria do topo depois de junta (item 10(5)). **O Fable fica guardado**, e nada do que valia
+   antes foi apagado: a linha da tabela acima conserva o Fable com a data em que valia, e a escada do item 6-bis
+   e o frontmatter `model: fable` do `planejador-mestre` continuam escritos como estavam. **Leituras do
+   orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **o cruzamento continua** — o plano
+   do Q4 é criticado por outra casa (Claude Opus ou Codex), nunca pelo Qwen 3.8 nem pelo 4 Max; (2) **tela
+   continua só no Claude**, em Opus (`D-DESIGN-SO-CLAUDE`); (3) **se o Qwen 4 faltar, o topo cai para o Opus,
+   declarado**; (4) **o subagente `planejador-mestre` não é invocado**, porque o frontmatter dele fixa o Fable —
+   o corpo dele serve de base ao mandato do Q4.
+
+   **PREVALÊNCIA DESTA DECISÃO SOBRE O TEXTO ANTIGO (2026-11-28):** enquanto a `D-DONO-2811-TOPO-QWEN4`
+   valer, **onde o item 6 e o item 6-bis mandam o topo, o `planejador-mestre`, o replanejamento do protocolo
+   de dificuldade (§C7.4) ou a validação do código corrigido rodarem no Fable, vale o Qwen 4 Max** pelo braço
+   externo, com as 4 leituras declaradas acima. Isto alcança **toda ordem destes dois itens que nomeia o Fable
+   como modelo do topo**: o cabeçalho do item 6, que data o planejador em Fable de 2026-08-11
+   (`D-PLANEJADOR-MODELO-FABLE`); o parágrafo "O `planejador-mestre` roda em **Fable por padrão** … o
+   **Fable é OBRIGATÓRIO**, não preferência"; o 1º degrau da escada do 6-bis, "Fable disponível → roda em
+   **Fable**"; a "volta ao **Fable** quando o limite renovar"; o frontmatter `model: fable` do
+   `planejador-mestre` (o arquivo continua dizendo `fable`, porque trocar o `model:` tornaria a degradação
+   permanente e invisível — o fallback é do invocador, e a leitura (4) já diz que o subagente não é
+   invocado); e a linha "Modelo de topo (§C7.6) | **Fable**" do espelho Codex, cuja coluna Claude Code
+   passa a ler **Qwen 4 Max** (a coluna Codex não muda).
+   A escada do 6-bis passa a ler **Qwen 4 Max → (faltou) Opus, único substituto autorizado, e DECLARA →
+   PARA**, que é a leitura (3). **Nenhum texto antigo foi apagado:** todos continuam escritos e voltam a
+   valer inteiros, sem outra mudança, se o dono desfizer esta decisão. Onde o Fable aparece como **fato
+   passado**, e não como ordem, nada muda: os gates que eram Fable até 2026-10-10 (`D-INSPETOR-TERRENO-JUNTA`,
+   `D-PORTEIRO-POS-MERGE`), a rodada do `B-GOV-ELENCO` que bateu no limite do Fable e do Opus na mesma
+   sessão, e o conteúdo obrigatório da nota de substituição ("por que o Fable faltou").
+
+   **O TOPO SÓ EM PROBLEMA PONTUAL DE ALTA GRAVIDADE, O ESFORÇO PADRÃO MÉDIO E O QWEN COMO CASA PAR DO CLAUDE E DO
+   CODEX (decisões do dono, 2026-11-28 à tarde — `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` e
+   `D-DONO-2811-QWEN-MESMO-NIVEL`).** Nas palavras do dono, em três mensagens:
+   *"o Qwen fica no mesmo nivel do claude e codex"* (recebida antes das **15:01:39**);
+   *"E ajuste o uso o esforço dos modelos, inclusive o seu, o framework, os modelos de topo, é só para problemas pontuais de alta gravidade."* (recebida entre **15:06:52** e **15:12:46**);
+   e *"onde eu disse framework, entenda Fable."* (recebida entre **15:12:46** e **15:13:24**).
+   As horas são as medidas no registro do orquestrador; as falas são literais, com os erros de digitação, e cada uma fica inteira, byte a byte, dentro das suas aspas.
+
+   **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **os modelos de TOPO — o
+   Fable, o Qwen 4 Max e o GPT-6 Astra — só entram em problema pontual de ALTA GRAVIDADE:** perda de dado,
+   vazamento entre organizações, permissão quebrada, dinheiro errado, ou a decisão de desenho que trava um conserto
+   desses. **Plano e emenda de rotina vão ao NÍVEL MENOR**, com crítica de outra casa; (2) **o esforço padrão de todo
+   braço é o MÉDIO**, que é o piso do lançador, e **o alto só entra em problema grave, declarado** no lançamento e no
+   registro — nunca por hábito; (3) **os subagentes rodam em esforço médio e em menor número** (no Claude Code, os
+   subagentes e os fluxos; no Codex, os subagentes que o braço invoca), e fluxo com várias lentes só quando o risco
+   pede; (4) **o Qwen é uma casa inteira, par do Claude e do Codex** — no cruzamento "um faz, o outro verifica"
+   (item 11) ele verifica os dois e é verificado por eles, em todo papel que ocupam (plano, crítica, dev,
+   pré-revisão, conferência, cadeira, inspetor e porteiro); no nível, **o Qwen 4 Max é o topo** e **o Qwen 3.8 Max é
+   o nível menor**, como o Opus e o Sol.
+
+   **PREVALÊNCIA DESTAS DUAS DECISÕES SOBRE O TEXTO ANTIGO (2026-11-28):** enquanto elas valerem, **onde o
+   cabeçalho deste item manda o TOPO rodar "só no plano e em toda reprovação de junta"
+   (`D-TOPO-NO-PLANO-E-EM-TODA-REPROVACAO`), vale o topo SÓ em problema pontual de alta gravidade**; e **onde a
+   `D-DONO-2811-TOPO-QWEN4` (a decisão das 08:07 de 28/11) e o parágrafo de prevalência acima mandam o Qwen 4 Max
+   cobrir "o plano de bloco novo, a emenda com decisão de desenho e a auditoria do topo depois de junta", vale que
+   ele É o modelo do topo, mas só entra nesses papéis quando o problema é pontual e de alta gravidade.** O que muda
+   é **QUANDO** o topo entra, nunca **QUEM** é: o topo continua no Qwen 4 Max, e a escada do item 6-bis continua
+   valendo. Continuam valendo também, sem mudança: o cruzamento do item 11, o design só no Claude, o Gemini nunca
+   revisor único, e a regra de 22/11 (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`, as cadeiras da junta no Claude) —
+   **leitura do orquestrador, declarada:** a frase "o Qwen fica no mesmo nível" não muda a regra das cadeiras, que é
+   do dono e continua até ele dizer outra coisa. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos
+   e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+
+   **A ESCADA DE MODELOS E DE ESFORÇO (decisão do dono, 2026-11-28, recebida depois das 16:21:12 —
+   `D-DONO-2811-ESCADA-MODELOS-ESFORCO`).** Nas palavras do dono (fala literal, com os erros de digitação): *"Você só vai usar o Qwen4 max em demanda pontuais e de extrema gravidade semelhante e na mesma categoria do fable, o uso normal eh o 3.8 medium, com um pouco mais de demanda usa o 3.8 max, ainda mais demanda aciona o 4 medium e depois o 4 max. documente isso, o codex e o claude vao fucionar assim tambem"*. A hora é a medida no registro do orquestrador. **Leitura do orquestrador, declarada como tal (§A6), que o dono pode desfazer — não faz parte da fala literal do dono:** **sobe-se um degrau SÓ quando o de baixo não basta, e a subida se DECLARA** no lançamento e no registro; quem roda num degrau **não sobe sozinho** — se a tarefa pedir mais, grava e para.
+
+   | Degrau | Qwen | Codex | Claude |
+   |---|---|---|---|
+   | **1. uso normal** | Qwen 3.8, esforço médio | Sol, esforço médio | Opus, esforço médio |
+   | **2. um pouco mais de demanda** | Qwen 3.8, esforço máximo | Sol, esforço máximo | Opus, esforço máximo |
+   | **3. ainda mais demanda** | Qwen 4, esforço médio | Astra, esforço médio | Fable, esforço médio |
+   | **4. extrema gravidade, pontual** | Qwen 4, esforço máximo | Astra, esforço máximo | Fable, esforço máximo |
+
+   **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:** (1) **"max" é o ESFORÇO**, não
+   o modelo — os dois Qwen se chamam Max, e a fala alterna modelo e esforço (medium e max em cada um dos dois); é o
+   maior nível que o modelo e o lançador aceitam. **Hoje o lançador aceita até `high`**, e o Qwen 3.8 documenta
+   `xhigh` como o máximo dele: **aceitar o `xhigh` é um ajuste técnico do lançador, a fazer**; (2) **as colunas do
+   Codex e do Claude são o mapeamento que o dono mandou** (*"o codex e o claude vao fucionar assim tambem"*), com o
+   **Astra** no lugar do Qwen 4 e o **Fable** no topo do Claude; (3) **os degraus 3 e 4 são os "modelos de topo"**
+   da decisão das 15:10 (`D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`), e o **degrau 4 é a "extrema gravidade"**
+   dela — perda de dado, vazamento entre organizações, permissão quebrada, dinheiro errado.
+
+   **ESTA DECISÃO REFINA A `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` E RESOLVE O CARTÃO `qwen-modelo`.** Ela **não revoga nada** da
+   `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`: dá a **ordem de subida** que ela não detalhava, com o **nível
+   menor em esforço médio como degrau 1** e o **topo nos degraus 3 e 4**. E **resolve o cartão `qwen-modelo`** — o
+   **"qwen4" clicado às 15:15:42 de 28/11 NÃO é o padrão**: o padrão é o degrau 1, e o Qwen 4 entra **só pelos
+   degraus 3 e 4, na ordem**, o que confirma com a ordem escrita a `D-DONO-2711-QWEN-38-PADRAO` (*"o 4 max so para
+   tarefas extremas, usar o 3.8 max no geral"*). **A escada de FALLBACK do item 6-bis é outra coisa e continua
+   inteira** — esta é a escada de **subida por demanda**. O que já estava rodando termina como foi lançado,
+   declarado. **Nenhum texto antigo foi apagado** (§A2): se o dono desfizer esta decisão, o parágrafo acima volta a
+   valer inteiro, sem outra mudança.
 
    **Gemini, pelo Antigravity** (declaração do dono, 2026-10-13, `D-GEMINI-PRO-NIVEL-CODEX`; e decisão do dono,
    2026-10-14, `D-GEMINI-SEGUNDO-REVISOR`): o **Gemini Pro** equivale ao nível menor e entra pela assinatura ou, desde 2026-10-17, pela **API paga com
@@ -654,7 +785,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    | Papel de contrato | Claude Code | Codex |
    |---|---|---|
    | Modelo de topo (§C7.6) | **Fable** | **GPT-6 Astra** — *equivalência declarada pelo dono* |
-   | Nível menor (§C7.6) e degrau único de fallback do topo | **Opus** | **GPT-5.6 Sol** — *derivado da ordem do roster, não declarado nominalmente* |
+   | Nível menor (§C7.6) e degrau único de fallback do topo | **Opus** | **GPT-6 Sol** desde 2026-12-04 — *declarado pelo dono* (`D-DONO-0412-CODEX-GPT6-SOL`, item 13); até então **GPT-5.6 Sol** — *derivado da ordem do roster, não declarado nominalmente* |
    | Abaixo disso | **PARA** | **PARA** |
 
    A linha do Astra é **fato dito pelo dono**; a do Sol é **derivada** de ele ser o degrau imediatamente
@@ -928,6 +1059,230 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **O que continua:** o item 10 inteiro. Este item não reabre re-junta nem refaz cadeira; a M7 da análise não entra. **Leitura do redator (`gov-3110-opus`), declarada (§A6):** Descumprir este item não é, por si, defeito grave: vai para a triagem do item 10(3).
    - **Risco assumido, declarado:** fazer todo o cruzamento custa tempo. A auditoria estimou, sem medir, de 57 a 102 minutos a mais por bloco de infra, sem contar tokens.
 
+12. **JUNTA DE 3 CADEIRAS, UMA VOTAÇÃO, SEM PORTEIRO (decisão do dono, 2026-11-28 — `D-DONO-2811-JUNTA-TRES-CADEIRAS-SEM-PORTEIRO`).** Nas palavras do dono:
+   *"Claude, vamos simplificar a arquitetura dessas juntas. É o seguinte, junta é com três cadeiras somente, independente se é dinheiro ou não. Por exemplo, as cadeiras estão voltando duas cadeiras aprovaram, a terceira achou problemas, a correção vai em cima dos achados da terceira cadeira, corrigiu, testou, segue o fluxo. Não volta mais para o começo, tá entendendo? E por nós estar usando CI/CD, aqui vamos excluir o porteiro. Não é necessário o porteiro. Fez os testes ali na junta, megeou, segue o fluxo. Consegue me entender? Sim ou não? Me faça uma proposta sem mexer nos arquivos ainda."*
+   E, nas respostas dele à proposta do orquestrador: *"O inspetor, que confere o terreno antes da junta: vira um checklist meu, por comando. As conferências antes da junta tira-las. A crítica do plano, manter só nos blocos de dinheiro e de permissão"*; e depois, *"pode fazer"*.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir da **§C2 item 8** (o porteiro pós-merge), da **§C2 item 2** (`D-EMENDA-ANTES-DO-CODIGO`, no passo da revisão do plano para emendas), dos **itens 1 e 1-bis** desta §C7 (o quórum e o `inspetor-de-terreno-da-junta`), do **1-ter(b)** (o quórum por risco), do **item 4** (os ciclos e a auditoria da máquina), do **P4** (o mandato ≤3 itens, no teto de itens por cadeira e na divisão de uma cadeira em duas — inclusive a linha "Máximo 3 itens" do mandato-modelo), dos **itens 8, 9, 10 e 11** — nestes, **tanto no que tratam de conferência antes da junta quanto nas partes pós-junta que contradizem este item: o item 9(3) ("A cadeira vermelha é refeita") e as ordens de refazer que o seguem, o passo 6 do item 10(3) ("Merge, depois porteiro") e o item 10(4) ("Quando se refaz uma cadeira")** — e do **§10** (a DoD, no passo da limpeza depois do porteiro), **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer esta decisão. A proposta abaixo é o **texto do orquestrador** aprovado pelo dono — **leitura do orquestrador, declarada (§A6)**.
+
+   **Como se lê cada prevalência, item por item (2026-11-28; a mesma leitura do registro em `agent-orchestration/controle/decisoes.md`):**
+   - **Sobre a §C2 item 2:** a emenda continua entrando **como emenda escrita do plano antes do código**, com o critério de aceite e os caminhos afetados; o que muda é o passo da revisão — fora dos blocos de **dinheiro e de permissão**, a emenda **não passa mais por crítica de plano** (nem `critico-adversarial`, nem revisor independente), pelo (6) abaixo. Nos blocos de dinheiro e de permissão, a crítica do plano **continua**.
+   - **Sobre o P4:** onde o P4 manda a cadeira com mais de 3 itens virar **duas cadeiras**, e a linha do mandato-modelo crava "Máximo 3 itens", vale o (2) abaixo — **a junta continua com 3 cadeiras e cada cadeira leva mais itens**, com a evidência gravada aos poucos (P1). O resto do P4 (medir ≠ julgar, logs longos só no arquivo de evidência) e P1 a P8 **continuam valendo inteiros** ((8) abaixo).
+   - **Sobre as partes pós-junta dos itens 9 e 10:** não há ciclo seguinte por reprovação de cadeira — o fluxo é **uma votação, um conserto, uma verificação, merge** ((3) abaixo). O item 9 continua valendo **dentro** desse fluxo único: as ordens de refazer dele (o item 9(3)) e os dois casos do item 10(4) são lidos como **volta ao dev**, não como re-junta, e **as cadeiras verdes nunca são refeitas**. O passo 6 do item 10(3) ("Merge, depois porteiro") cede ao **checklist do orquestrador pós-merge** ((7) abaixo).
+
+   - **(1) Quando há junta.** Continua como hoje: a **trava automática, fail-closed** (item 10(2)) manda para junta o bloco que mexe com **dinheiro, vazamento entre organizações, permissão, perda de dado ou porta externa**. **O resto tem 1 revisor mais o CI** (os níveis "revisão reforçada" e "revisão simples" do item 10(1)).
+   - **(2) A junta tem SEMPRE 3 cadeiras**, cada uma com uma competência. **Acaba a divisão em 4 ou 5 cadeiras.** Se o bloco tem muito a medir, **cada cadeira leva mais itens**, e a evidência continua sendo gravada aos poucos (**P1**). Vale **independente de ser dinheiro ou não** — é a letra da fala do dono.
+   - **(3) UMA VOTAÇÃO SÓ.**
+     - **as 3 verdes: merge**;
+     - **alguma vermelha:** um **dev que não achou** conserta **SÓ os achados das cadeiras vermelhas**, com **teste que fica vermelho sem o conserto**. Um **verificador de outro modelo** roda os comandos de cada achado, confere o **CI inteiro** e confere que o conserto **ficou dentro dos achados**. Se o conserto passou disso, **volta ao dev para encolher, e a junta não volta**. Com isso verde, vem o merge;
+     - **as cadeiras verdes não são refeitas, e a junta não volta ao começo.** O item 9 continua valendo **dentro** deste fluxo único, lido por este item.
+   - **(4) O `inspetor-de-terreno-da-junta` vira um CHECKLIST DO ORQUESTRADOR, por comando, antes da junta.** **Não há mais agente inspetor.** O checklist confere: o **CI do objeto concluído** (ausência de CI bloqueia o start); **um worktree e um banco descartável por cadeira que mede**; **nenhuma afirmação de ata anterior herdada como fato**; e a **inelegibilidade por nome**. **Nenhum critério do item 1-bis foi descartado** — o que muda é quem mede e como.
+
+   - **(5) Saem as conferências antes da junta.** A própria junta **é** a conferência. **A pré-revisão de roteiro fixo antes da junta também sai** (item 11(5), passo 1 do item 10(3)) — **leitura do orquestrador, declarada (§A6)**, porque ela é uma conferência antes da junta.
+   - **(6) A crítica do plano fica SÓ nos blocos de dinheiro e de permissão.** Nos demais não há `critico-adversarial` sobre o plano. Isto encolhe o 1-ter(b), que mandava atacar o plano apenas nos blocos de invariante.
+   - **(7) O porteiro sai.** No lugar dele, um **checklist do orquestrador, por comando, logo depois do merge**: a **árvore do merge igual à do objeto testado**, o **CI da `main`**, a **limpeza** (§C5) e o **registro**. **O corpo do agente `porteiro-pos-merge` fica onde está** (`.claude/agents/` e o espelho `.agents/agents/`): ele só **deixa de ser chamado**. A etapa 8 da §C2 passa a ser este checklist.
+   - **(8) O que continua inteiro:** quem acha não conserta (§C7.4-bis); o verificador de outro modelo (item 11); **P1 a P8**; as paradas imediatas irredutíveis (§C7.5); e a **trava automática do nível** (item 10(2)).
+   - **Risco assumido, declarado:** sem o porteiro, **quem entrega o merge confere o próprio merge**, por checklist e por comando; e sem as conferências antes da junta, **o primeiro olhar independente sobre o objeto é a cadeira**. A mitigação que sobra é o **CI inteiro**, o **checklist do terreno**, o **verificador de outro modelo** e o **checklist pós-merge**.
+
+13. **ORQUESTRAÇÃO DE 03 A 05/12: NORMAL NA 1ª PASSADA, TOPO SÓ NA VOLTA, JUNTA DE 2 JULGADORES, TRIAGEM RÍGIDA (decisões do dono, 2026-12-03 a 2026-12-05).** Nas palavras do dono (literais, com os erros de digitação e de ditado por voz):
+   *"Vamos aumentar o nível de todos os codecs tanto as contas quanto o plus, para 6.0 Sol."* (04/12 ~22:29, `D-DONO-0412-CODEX-GPT6-SOL`);
+   *"Em vez do fable, vamos usar o Opus 5.5 Ultracode. E em vez do Astra 6.2 no codex, vamos usar o 6.0 sol. nao eh mais topo"* (~22:45, `D-DONO-0412-JUNTA-DOIS-JULGADORES-OPUS-SOL`, que fecha a série aberta às 22:36 com *"a junta agora vai ser substituída por um único modelo de topo"* e ajustada às 22:40 com *"Vamos fazer com 2. E pode ser da mesma casa que fez codificou o programa"*);
+   *"A primeira vez entra tudo com o modelo normal. Se voltar, aí já volta com o modelo de topo na mesma arquitetura que a gente tinha feito."* (~22:53, `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA`, sobre a `D-DONO-0412-DEV-NO-TOPO` das 22:50);
+   *"o Alibaba tem os modelos de topo e os modelos normais. Não é um DeepSeek só não, tem os modelos de DeepSeek. E o Queen também."* (~23:00, `D-DONO-0412-ALI-TOPO-NORMAL`);
+   *"Pode colocar o Alibaba para fazer o estudo da falha. Só tem o Opus e o GPT-Sol. O Alibaba também entra com os modelos correspondentes."* (~23:58, `D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA`);
+   e *"E se faltar limite de uma casa, só pode ser repetida. Com memórias diferentes. Com contextos diferentes para cada agente."* (05/12 ~00:00, `D-DONO-0512-MESMA-CASA-SEM-LIMITE`).
+   O registro completo, com as versões superadas e as leituras declaradas, está em `agent-orchestration/controle/decisoes.md` (registro de 05/12, `B-REG-0412`). As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+   - **§C7.6, a tabela** — linha **Topo** ("o plano inicial do bloco; em TODA reprovação de junta, a auditoria e o plano de resolução"): o **plano inicial passa ao nível NORMAL**; o topo entra **só na VOLTA**, no **plano e no dev do conserto**; a auditoria da reprovação vira o **estudo da falha por 2 normais** ((c) abaixo). Linha **Menor**: no Codex, **GPT-6 Sol** no lugar de "GPT-5.6 Sol". Alcança também o cabeçalho do item 6 e o parágrafo "O `planejador-mestre` roda em **Fable por padrão**", no que mandam o plano inicial ao topo.
+   - **§C7.6, a coluna Claude Code da linha Topo** (o Qwen 4 Max pela `D-DONO-2811-TOPO-QWEN4`) e o parágrafo de prevalência que a acompanha: **o topo de cada casa é o da tabela (a)** — Fable no Claude, GPT-6 Astra no Codex, Qwen 4 Max e DeepSeek V4 Pro 0813 no Alibaba. **Leitura do orquestrador, declarada (§A6):** vem do mapa de 04/12 respondido no seletor ("Fable no Claude, GPT-6 Astra no Codex") e do "Confirmo" da `D-DONO-0412-ALI-TOPO-NORMAL`, e é coerente com a `D-DONO-2811-QWEN-MESMO-NIVEL` (o Qwen é casa inteira, com o seu próprio topo).
+   - **§C7.6, a `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`:** continua — **leitura do orquestrador, declarada (§A6):** pela triagem rígida ((e) abaixo), VOLTA só existe com achado GRAVE, então o topo na VOLTA continua sendo topo só em problema grave. A escada de subida por esforço (`D-DONO-2811-ESCADA-MODELOS-ESFORCO`) não muda.
+   - **§C7.6-bis, o mapa do espelho Codex** (a linha "Nível menor … **GPT-5.6 Sol** — *derivado da ordem do roster*"): passa a ser **GPT-6 Sol**, agora **declarado pelo dono**. A escada continua: esgotado o topo, cai para o normal da mesma casa, **declarado**; esgotado o normal, **PARA**. `Terra`, `Luna` e `GPT-5.5` seguem fora.
+   - **§C7.4, "EM TODA reprovação de junta, o modelo de TOPO audita e replaneja"**, e o **item 10(5)** (a auditoria do topo): o estudo de toda VOLTA é dos **2 normais**; o topo faz o **plano e o dev do conserto**.
+   - **Item 10(1)** ("inspetor + 3 cadeiras, unanimidade"), **item 12(2)** (a junta tem sempre 3 cadeiras) e a regra das cadeiras no Claude (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`): a junta completa passa a ter **2 julgadores** ((b) abaixo). O resto do item 12 continua: uma votação, um conserto só dos achados de quem votou VOLTA, verificador de outro modelo, e os checklists do orquestrador no lugar do inspetor e do porteiro.
+   - **Item 10(3) passo 3 e item 12(3)** (a triagem): vale a **triagem rígida** ((e) abaixo).
+   - **§4 item 7, "A escolha"**, e o "o dono define tela a tela" dos lotes: para os **lotes de tela**, quem aprova é o **Claude**, com "fez, mostra" ((g) abaixo).
+
+   - **(a) Os modelos.**
+
+     | Casa | Normal | Topo |
+     |---|---|---|
+     | Claude | Opus 5.5 | Fable |
+     | Codex | GPT-6 Sol | GPT-6 Astra |
+     | Alibaba | Qwen 3.8 Max · DeepSeek V4 Pro | Qwen 4 Max · DeepSeek V4 Pro 0813 |
+
+   - **(b) Junta completa = 2 julgadores NORMAIS**, com identidades novas: **Claude Opus 5.5 em ultracode** e **Codex GPT-6 Sol**. A mesma casa do dev é permitida. Cada um recebe a **lista COMPLETA de itens** (inclusive as regras do desenho, uma a uma) e julga **sem ver o voto do outro**. O PR **volta** se UM dos dois achar GRAVE dentro do bloco, com o comando que o reproduz; **aprova só se os dois aprovarem**. **Leitura do orquestrador, declarada (§A6):** o lado Claude roda como um fluxo de vários agentes Opus, com achadores por dimensão e verificação adversarial de cada achado antes do voto. A **trava automática** que decide quem vai à junta (item 10(2)) não muda; as revisões reforçada e simples seguem com um revisor. As juntas em voo em 04/12 22:36 (#741 e #742) terminaram no formato antigo.
+   - **(c) A 1ª passada e a VOLTA.** Todo bloco novo passa a **1ª vez inteira no normal**: plano, crítica, dev, integração, verificação e julgamento. **Se o PR VOLTAR:**
+
+     | Etapa na VOLTA | Nível | Claude | Codex | Alibaba |
+     |---|---|---|---|---|
+     | Estudo da falha (2 agentes, independentes, de casas diferentes) | normal | Opus 5.5 em ultracode | GPT-6 Sol | Qwen 3.8 Max ou DeepSeek V4 Pro |
+     | Plano do conserto | TOPO | Fable | GPT-6 Astra | Qwen 4 Max ou DeepSeek V4 Pro 0813 |
+     | Dev do conserto | TOPO | Fable | GPT-6 Astra | Qwen 4 Max ou DeepSeek V4 Pro 0813 |
+     | Conferência / julgamento (outra casa) | normal | Opus 5.5 | GPT-6 Sol | Qwen 3.8 Max ou DeepSeek V4 Pro |
+
+     Sem cota de topo em nenhuma casa, o plano e o dev do conserto caem para o normal, **declarado no diário**. A cada nova VOLTA do mesmo PR, o topo continua no plano e no dev do conserto. **Sem segunda casa com limite** (`D-DONO-0512-MESMA-CASA-SEM-LIMITE`), os 2 do estudo, e o verificador, podem ser da mesma casa: cada um com identidade, mandato, diário e worktree próprios; nenhum lê a saída, o diário ou a conversa do outro antes de entregar a sua; o diário declara qual limite faltou. Quem estuda não conserta (§C7.4-bis).
+   - **(d) A escolha da casa:** as IAs externas primeiro (§C7.6, `D-IAS-EXTERNAS-PRIMEIRO`), conforme vaga e limite; **quem fez não verifica** (item 11).
+   - **(e) Triagem rígida** (`D-DONO-0412-TRIAGEM-RIGIDA`). **Só achado GRAVE volta o PR** — erra dinheiro, quebra permissão, vaza dado entre organizações ou perde dado —, sempre com o comando que o reproduz. **Médio e simples:** conserta na mesma leva, e o verificador confere pelo comando de cada achado, pelo teste que fica vermelho sem o conserto e pelo CI, sem nova rodada inteira. **Todo o resto** vira **pendência com bloco dono**, e o PR entra. Vereditos: `APROVA`, `APROVA-COM-PENDENCIAS` ou `VOLTA`; VOLTA sem achado grave o orquestrador converte em `APROVA-COM-PENDENCIAS`.
+   - **(f) Teste instável morre no mesmo dia** (`D-DONO-0312-TESTE-INSTAVEL-MORRE`). Teste que falha sem diff é registrado com a prova e entra no bloco de arnês aberto **no mesmo dia**; rerun destrava o PR mas **não fecha** o assunto. Conserto proibido: `sleep`, timeout maior, retry, skip ou asserção removida. **Exceção nominal, só no HC1b (PR #747):** a `D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA` sobe, por emenda, os tempos-limite da parede do arnês em 3 pontos (teardown, montagem e o `timeout` do teste); o teto de 300 ms do veredito não muda, e a exceção não se estende a outro teste.
+   - **(g) Lotes de tela aprovados pelo Claude, com "fez, mostra"** (`D-DONO-0312-CLAUDE-APROVA-LOTES-DE-TELA`). O Claude aprova cada lote de tela num artefato, com a decisão e o porquê item a item, e manda o link ao dono sem perguntar; o dono revisa na fase de correção. O shell das telas é o de produção (PR #663). Design continua **só no Claude** (`D-DESIGN-SO-CLAUDE`); decisão de negócio nova, dinheiro, permissão e serviço externo pago continuam com o dono e a junta.
+   - **O que continua inteiro:** as paradas irredutíveis (§C7.5); quem acha não conserta (§C7.4-bis); **P1 a P8**; "um faz, o outro verifica" (item 11); a trava automática do nível (item 10(2)); e o **KPI congelado** (item 8(5)).
+
+14. **PLANO E CRÍTICA DO PLANO NO TOPO JÁ NA 1ª PASSADA; DEV E VERIFICAÇÃO NO NORMAL (decisão do dono, 2026-12-05 ~23:28 SP — `D-DONO-0512-TOPO-NO-PLANO-E-NA-CRITICA`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Vamos mudar agora, já documente tudo, já faça PR disso com mais alta prioridade. Agora, o plano do bloco, na primeira passada quem faz é o modelo de topo. A crítica do plano é o modelo de topo também. Aí vem o dev normal, a conferência de verificação normal. Beleza?"*
+
+   **Por quê, medido em 05/12** (contagem do orquestrador em `painel/conclusoes.txt`, fora do repositório, dia de São Paulo): com a 1ª passada inteira no normal, das 27 voltas do dia 22 foram na crítica ou na revisão de emenda do plano, e o topo precisou entrar 24 vezes, quase sempre para refazer plano; as voltas depois do código caíram para 0,08 por tarefa de dev (eram 0,54 em 03/12 e 0,21 em 04/12), mas a vazão caiu para 18 PRs e +149 h do plano no dia (21 PRs e +467 h em 03/12; 29 PRs e +295 h em 04/12).
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir do **item 13(c)** ("Todo bloco novo passa a 1ª vez inteira no normal: plano, crítica, dev, integração, verificação e julgamento"), **vale este item**, só no plano e na crítica do plano. **Nenhum texto antigo foi apagado** (§A2): o item 13 continua escrito e volta a valer inteiro se o dono desfizer esta decisão.
+
+   | Etapa | 1ª passada | Na VOLTA (item 13(c), sem mudança) |
+   |---|---|---|
+   | Plano do bloco | **TOPO** | TOPO (plano do conserto) |
+   | Crítica do plano | **TOPO**, de outra casa que a do plano | — |
+   | Dev | normal | TOPO (dev do conserto) |
+   | Integração e conferência / verificação | normal, de outra casa que a do dev | normal |
+   | Estudo da falha | — | 2 normais de casas diferentes |
+   | Junta completa | 2 julgadores normais (item 13(b)) | idem |
+
+   Os modelos de cada nível são os da tabela do item 13(a): topo = Fable 5.2 (Claude; escolha do dono em 2026-12-05 ~23:50 SP, a versão mais recente disponível), GPT-6 Astra (Codex), Qwen 4 Max ou DeepSeek V4 Pro 0813 (Alibaba); normal = Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro.
+
+   **O plano do topo instrui o dev até o fim (complemento do dono, 2026-12-05 ~23:45 SP).** Nas palavras do dono (literais, ditadas por voz): *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. Tá entendendo? Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída. Tá me entendendo?"* Todo plano escrito pelo topo traz, além do desenho:
+   - **(a) A lista de testes necessários**, cada um com o nome do arquivo, o caso, o que afirma e o comando que o roda, inclusive o que tem de ficar vermelho sem o código novo (o vermelho-controle) e as mutações, escritas de forma literal.
+   - **(b) O checklist de aprovação da tarefa do dev**: os itens que o dev confere e marca, um a um e com o comando e a saída, antes de dizer que terminou. Exemplos: cada critério de aceite, os testes da lista verdes, a suíte e o CI inteiros verdes, o escopo PERMITIDO e PROIBIDO respeitado, a cópia da tela e a limpeza. **A tarefa do dev só conta como concluída com o checklist inteiro marcado.** Item não marcado = entrega PARCIAL, com o motivo.
+   - **(c) Instruções para o dev**, claras o bastante para o código sair "redondinho" de primeira: onde mexer, o que não mexer, a ordem dos passos e o que certificar em cada um.
+
+   **Leitura do orquestrador, declarada (§A6):** a crítica do plano (topo, outra casa) confere também a lista de testes e o checklist, e a conferência e a verificação (normal) usam o mesmo checklist como roteiro. Plano sem a lista ou sem o checklist volta na crítica.
+
+   **Leituras do orquestrador, declaradas (§A6), que o dono desfaz numa linha:**
+   - **"Crítica do plano" inclui a revisão de emenda de plano** feita antes do código: é crítica de plano com outro nome. Fica no topo.
+   - **A crítica é de outra casa que a do plano** (item 11, "um faz, o outro verifica"): plano no Fable → crítica no Astra ou no topo da Alibaba, e o inverso. Sem limite de topo em outra casa, vale a `D-DONO-0512-MESMA-CASA-SEM-LIMITE` (mesma casa, identidade, mandato, diário e worktree próprios, declarado).
+   - **Sem cota de topo**, o plano e a crítica caem para o normal da mesma casa, **declarado no diário** (escada do §C7.6-bis); esgotado o normal, **PARA**.
+   - **Vigência:** vale para todo plano e toda crítica de plano lançados a partir de 05/12 ~23:28 SP. Planos já escritos e já criticados não são refeitos por causa deste item; emenda nova de plano em voo segue este item.
+   - **O que não muda:** a VOLTA do item 13(c) (estudo por 2 normais; plano e dev do conserto no topo; conferência no normal), a junta de 2 julgadores normais (13(b)), a triagem rígida (13(e)), a trava automática do nível (item 10(2)), quem acha não conserta (§C7.4-bis), P1 a P8, as paradas irredutíveis (§C7.5) e o KPI congelado (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
+
+15. **TOPO SÓ COM RISCO, ESTEIRA COM PRÉ-VOO (M1 A M8) E ESPERA DO CI (decisões do dono, 2026-12-06 — `D-DONO-0612-TOPO-SO-COM-RISCO`, `D-DONO-0612-ESTEIRA-PREVOO` e `D-DONO-0612-ESPERA-CI`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Modelos de topo só se mexer com dinheiro, com permissão, com coisas além do normal. Normalmente vamos usar os modelos normais."* (~15h SP, aprovado com *"Q1 A e Q2 A"*);
+   *"Sim, aprovo. Eu quero que você pause o que está fazendo e coloque isso em prática agora. Faça todas as modificações e retome o desenvolvimento."* (19:53 SP, as quatro perguntas Q-ORQ-1 a Q-ORQ-4 da proposta de orquestração de 06/12);
+   e, perguntado se o dev passa a só encerrar depois de ler o CI, *"aplicar a correção do mandato"* (~22:05 SP).
+   O registro completo, com as leituras declaradas, está em `agent-orchestration/controle/decisoes.md` (registro de 06/12, `B-REG-0612`). As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros, sem outra mudança, se o dono desfizer estas decisões.
+   - **Item 14** (plano e crítica do plano no topo em todo bloco, já na 1ª passada): o topo entra **só com o gatilho** ((a) abaixo). A lista de testes, o checklist de aprovação do dev e as instruções ao dev continuam obrigatórios em **todo** plano, de topo ou normal.
+   - **Item 13(c)**, a tabela da VOLTA (plano e dev do conserto no topo): o plano do conserto vai ao topo só se o defeito grave cair no gatilho; o dev do conserto fica no normal ((a) abaixo).
+   - **§C2 item 2** (`D-EMENDA-ANTES-DO-CODIGO`, a emenda passa pela revisão do plano) e a leitura do item 14 de que a revisão de emenda é crítica de plano: a **emenda mecânica** da M2 não tem ciclo de crítica ((b) abaixo).
+   - **§C2 item 7** e **item 8(3)** ("Registro em um PR semanal (ou no próprio PR do bloco)"): o registro vai num **PR de registro diário**, e o PR de bloco não toca o registro (M3).
+   - **Item 9(0) a 9(2)** (o voto `**` nunca carrega; voto carregado só com interseção vazia): quando um PR já julgado recebe a `main`, a **prova de integração VERDE com CI verde** no head novo mantém os votos, inclusive o `**` (M4).
+
+   - **(a) Topo só com risco** (`D-DONO-0612-TOPO-SO-COM-RISCO`).
+     - **Padrão:** modelo **normal** em todo papel — os da tabela do item 13(a).
+     - **Gatilho do topo (Q1 = A):** a fatia mexe com (1) **dinheiro**; (2) **permissão**, autenticação ou isolamento entre organizações; ou (3) "além do normal": **perda de dado no banco**, **integração ou porta externa nova**, ou **decisão de desenho nova**.
+     - **Com o gatilho (Q2 = A):** o topo faz **só o plano e a crítica do plano** (a crítica de outra casa, item 14). Dev, integração, verificação e junta ficam no normal.
+     - **Quem decide o gatilho:** o orquestrador, com 1 linha de motivo no mandato e no diário. **Trava por caminho, fail-closed:** o PERMITIDO do plano em `prisma/**`, autenticação, RBAC/permissões ou nos módulos financeiros (financeiro, cobrança, faturamento, caixa) sobe a fatia sozinha. **Na dúvida, sobe.** Esta trava decide o **nível do modelo**; a trava do item 10(2), que decide o **nível da revisão**, não muda.
+     - **Leitura do orquestrador, declarada (§A6), sobre a VOLTA:** o estudo da falha continua com 2 normais de casas diferentes; o **plano do conserto** vai ao topo só se o defeito grave cair no gatilho; o **dev do conserto** fica no normal (a Q2 = A aplicada também ao conserto). Como a triagem rígida (13(e)) só devolve PR por defeito grave, na prática quase todo plano de conserto continua no topo.
+     - **Por quê, medido pelo orquestrador** (fora do repositório): em 06/12 saíram 7 PRs até as 15h, cerca da metade dos outros dias.
+   - **(b) A esteira com pré-voo** (`D-DONO-0612-ESTEIRA-PREVOO`; em produção desde 2026-12-06 ~20:10 SP). As ferramentas citadas vivem fora do repositório, com o orquestrador.
+     - **M1 — pré-voo do plano.** Nenhum dev é lançado sem o pré-voo do plano **VERDE** contra a `origin/main` daquele momento (§A7). O mandato do dev cita a linha do pré-voo (hora e veredito). Falta que cabe na lista da M2 vira emenda mecânica; a que não cabe, emenda normal. O dev continua obrigado a parar na divergência que o pré-voo não pegar.
+     - **M2 — emenda mecânica, sem ciclo de crítica.** A lista é **fechada**: (i) aplica regra já escrita no contrato ou guarda do repositório; (ii) corrige número, caminho, nome de job ou de arquivo; (iii) acrescenta ao PERMITIDO um arquivo que uma guarda do repositório exige. O orquestrador transcreve, guarda cópia de antes, declara em qual item cai, e a verificação pós-código confere. Regra de negócio, contrato, permissão ou dinheiro vão ao ciclo normal. **Na dúvida, ciclo normal.**
+     - **M3 — registro fora do PR de produto.** O PR de bloco **não toca** `agent-orchestration/controle/**`, `agent-orchestration/docs/status-geral.md` nem `docs/revisoes/**`. Fica no PR o censo gerado que o bloco muda (regenerado pelo gerador) e o `API_CONTRACTS.md` quando o bloco muda contrato. O registro do dia (decisões, pendências, status) vai em **1 PR de registro diário**, aberto antes da parada, com revisão simples.
+     - **M4 — prova de integração.** Quando um PR já julgado recebe a `main`, roda-se a ferramenta de prova de integração (o PR e o head julgado). **VERDE + CI verde no head novo:** os votos da junta valem para o head novo, inclusive voto `**` (Q-ORQ-2). **VERMELHO:** conferente de outra casa e revalidação, como antes. A ferramenta só vale depois de passar nos casos-controle registrados no cabeçalho dela.
+     - **M5 — radar de merge e CI,** a cada 15 min. PRONTO = CI verde e mergeável: o orquestrador confere votos e ata e faz o merge na hora. CI velho: o radar fecha e reabre o PR (refaz a junção) uma vez por head. O radar não faz merge nem escreve em ramo.
+     - **M6 — proporção e prateleira.** Pelo menos metade das vagas vivas em dev; prateleira de 6 planos com pré-voo VERDE; plano e crítica de topo nas vagas de topo e à noite; revisões e conferências nas vagas restantes, com prioridade para o mais perto do merge.
+     - **M7 — mapa de capacidade.** Vagas, crédito e substituto por casa e por papel. Na queda de uma casa, relança do mesmo mandato no substituto (retomada P3) em até 15 min; atualizado a cada queda ou renovação.
+     - **M8 — perguntas ao dono em lote,** às 10:00, 14:00, 18:00 e 21:00 SP, ou quando o dono pedir. Cada pergunta leva a recomendação, o bloco que ela segura e o que segue sem ela. O bloco preso cede a vaga a outro da prateleira na hora. Pergunta aberta continua parada; nenhuma recomendação vira padrão sem resposta.
+     - **Placar, a julgar 2 dias depois:**
+
+       | Critério | Meta |
+       |---|---|
+       | Horas do plano por dia | ≥ 250 |
+       | Merges por dia | ≥ 20 |
+       | Devs parados por plano velho | ≤ 1 |
+       | Dev entre as conclusões | ≥ 40% |
+       | Tarefas de agente por merge | ~3 |
+       | Voltas pós-código por dev | ≤ 0,15 (se estourar, desfaz M2 e M4 e fica com as ferramentas) |
+
+     - **Leitura do orquestrador, declarada (§A6):** "pause" foi lido como parar os lançamentos novos enquanto se implantava; os agentes vivos seguiram, para não perder trabalho em voo.
+   - **(c) Espera do CI** (`D-DONO-0612-ESPERA-CI`). Quem empurra commit só grava a conclusão depois que **todos os jobs do CI do último push concluírem** e o **TAP de cada um for lido**. PARCIAL só por limite, PAUSA, divergência do plano ou pergunta do dono; **nunca** por "CI em andamento". Vale para todo mandato que empurra commit (dev, conserto, integração, registro), inclusive o escrito à mão. Soma-se ao item 11(3) e 11(5). **Por quê, medido pelo orquestrador:** 6 de 14 conclusões PARCIAL entre 20:00 e 22:00 de 06/12, quase todas "CI pendente".
+   - **O que continua inteiro:** a junta completa de 2 julgadores normais (13(b)); a triagem rígida (13(e)); o teste instável que morre no mesmo dia (13(f)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); a trava automática do nível de revisão (item 10(2)); e o **KPI congelado** (item 8(5)). Gemini segue só como segundo revisor, e design segue só no Claude.
+
+16. **PLANO E CRÍTICA SEMPRE NO TOPO, E O KIMI VERIFICA O PLANO ANTES E DEPOIS DA CRÍTICA (decisões do dono, 2026-12-08 — `D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`, `D-DONO-0812-KIMI-VERIFICA-PLANO` e `D-DONO-0812-FLUXO-DO-PLANO`).** Nas palavras do dono (literais, ditadas por voz):
+   *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"* (~02:20 SP, valendo da retomada de 08/12);
+   *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."* (~15:10 SP);
+   *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"* (~16:25 SP, depois da tarefa-teste);
+   *"o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi"* (~16:30 SP);
+   e, sobre isso, *"Quero que já entre em produção essa jogada aí."* (~16:40 SP).
+   O registro completo está em `agent-orchestration/controle/decisoes.md`. As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros se o dono desfizer estas decisões.
+   - **Item 15(a)** (topo só com risco), na parte de plano e crítica: **todo** plano de bloco e **toda** crítica de plano rodam no topo, com ou sem gatilho. Dev, integração, verificação e junta continuam no normal, como no 15(a).
+   - **Item 14**, na ordem dos passos do plano: entre o plano e o dev entram as duas passadas do verificador de plano ((b) abaixo).
+
+   - **(a) Plano e crítica no topo** (`D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO`). Plano e crítica rodam em modelos de topo de **casas diferentes** entre si. O plano traz o `## Checklist do dev` (C1 a C9) e uma seção `## Recomendações ao dev`. **Leitura do orquestrador, declarada (§A6):** essa seção traz funções, tipos e arquivos a reusar (com `arquivo:linha`), as funções novas com assinatura sugerida, a tela-modelo quando houver tela, as armadilhas conhecidas (censos, catracas, guardas) e a ordem dos passos. A crítica confere também essa seção.
+   - **(b) O fluxo do plano** (`D-DONO-0812-FLUXO-DO-PLANO`). A ordem é fixa:
+     1. o **planejador de topo** escreve o plano;
+     2. o **verificador de plano** avalia (1ª passada);
+     3. o **mesmo planejador** refaz o plano, aceitando ou recusando, com uma linha de motivo, cada achado e cada sugestão;
+     4. o **crítico de topo**, de outra casa, ataca o plano refeito;
+     5. o **verificador de plano** avalia de novo a versão final (2ª passada), conferindo também se a crítica entrou;
+     6. o **dev**.
+
+     Se a crítica devolver o plano, o planejador refaz e o fluxo volta ao passo 4. A **emenda mecânica** do item 15(b) M2 continua sem ciclo de crítica. **Leitura do orquestrador, declarada (§A6):** a revisão independente dela passa a ser uma passada do verificador.
+   - **(c) Quem verifica** (`D-DONO-0812-KIMI-VERIFICA-PLANO`). O verificador de plano é o **Kimi K3.1**, pelo Amazon Bedrock (braço BK). Só entra braço aprovado numa tarefa-teste com gabarito. Em 08/12, na tarefa-teste #497, o Kimi achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi **aprovado**. O Devstral 2 achou 0 de 8, com afirmações falsas, e foi **reprovado**.
+     - O verificador **só lê**: não edita o repositório, não faz commit nem push.
+     - O parecer tem duas partes. **Achados:** cada um com ID, gravidade, o comando executado e a saída real. **Sugestões ao planejador:** dicas e melhorias, como reuso com `arquivo:linha`, teste melhor, ordem melhor e armadilha prevista. Sugestão não segura o bloco.
+     - Todo achado só vale **depois que o orquestrador reexecuta o comando** e compara a saída. Achado que não se reproduz é descartado e anotado como afirmação falsa no histórico do braço.
+     - Achado **GRAVE conferido** devolve o plano ao planejador. MÉDIA e BAIXA viram ajuste ou pendência com dono (triagem rígida, 13(e)).
+     - O verificador **não substitui** a crítica de topo nem o verificador cruzado do dev (item 11).
+     - Verificador que trava, cai ou não grava o parecer em 40 minutos: o fluxo segue sem ele, e a queda vai para o registro (P6).
+   - **O que continua inteiro:** o item 15(b) e (c) (esteira com pré-voo e espera do CI); a junta de 2 julgadores e a triagem rígida (13(b) e 13(e)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
+17. **CONSERTA O PONTO E SEGUE: ACHADO BÁSICO NÃO REFAZ O FLUXO (decisão do dono, 2026-12-11 ~14:15 SP — `D-CONSERTA-O-PONTO-E-SEGUE`, também citada como `D-DONO-1112-CONSERTA-O-PONTO-E-SEGUE`).** Nas palavras do dono (literais, ditadas por voz):
+   *"fizemos um teste no PR, deu tudo certo, aí deu vermelho uma documentação e tal, uma documentação está errada, não volta para fazer tudo de novo não, ajeita só aquele ponto e corrige e segue, não faz de novo. Agora, se for alguma coisa grave, dinheiro, permissão, acesso, alguma coisa assim, aí faz o fluxo correto. Sendo coisa básica, erro de prompt, erro de mandato, alguma coisa assim, se foi corrigido, passa por cima e pula, vai para o próximo."*;
+   depois, *"Corrige e segue. Bronca básica."*;
+   e, sobre as três travas que o orquestrador propôs ((2) a (4) abaixo), *"pode implementar isso e força total, eu confio em você"*.
+   O registro está em `agent-orchestration/controle/decisoes.md` (`D-CONSERTA-O-PONTO-E-SEGUE`). As horas são de São Paulo.
+
+   **PREVALÊNCIA DESTE ITEM.** Onde este item divergir dos trechos abaixo, **vale este item**. **Nenhum texto antigo foi apagado** (§A2): todos continuam escritos e voltam a valer inteiros se o dono desfizer esta decisão.
+   - **Item 13(c) e item 15(a)** (a VOLTA: estudo da falha por 2 agentes, plano do conserto no topo): achado **básico** ((1) abaixo) não abre VOLTA, não tem estudo da falha nem plano de conserto no topo.
+   - **Item 9(2) e 9(3), item 10(4) e item 12(3)** (revalidar ou refazer cadeira, conferir o conserto inteiro): no achado básico, ninguém refaz cadeira nem a revisão inteira; o verificador confere **só o delta** ((3) abaixo) e re-roda **só o comando** do item afetado ((4) abaixo).
+   - **Item 13(e)** (triagem rígida) continua inteiro: este item diz **como** o achado médio e simples, e o vermelho básico do CI, se consertam, e acrescenta a trava por caminho.
+
+   - **(1) O que é básico.** Achado que **não** erra dinheiro, **não** quebra permissão nem acesso, **não** vaza dado entre organizações e **não** perde dado: documentação ou registro errado, texto, contagem citada num documento, caminho ou nome errado, erro de prompt ou de mandato do agente. Tudo o que é grave segue o **fluxo completo do item 10**, com o que os itens 12 a 16 mudaram nele. **Leitura do redator (`gov-ponto-opus`), declarada (§A6):** "acesso", na fala do dono, é lido como autenticação, sessão, RBAC, RLS e isolamento entre organizações.
+   - **(2) Trava 1 — a gravidade se decide pelo CAMINHO do arquivo, não pelo rótulo.** Se o diff do conserto toca `prisma/**`, `migrations/**`, autenticação, permissão, RBAC, RLS, tenant (isolamento entre organizações), financeiro ou cobrança, ou os censos e fixtures de rota e de permissão (ex.: `tests/fixtures/o6r07c-classificacao-vias.json`, `tests/fixtures/san3-18-route-modules.json`, `tests/fixtures/wo-leitura-classificacao.json`), o conserto vai para o **fluxo completo do item 10**, mesmo que o achado tenha sido chamado de "doc". É a trava automática do item 10(2), aplicada ao diff do conserto: `git diff --name-only <head julgado>..<head do conserto>` contra essa lista. A lista é piso, não teto: arquivo que trata desses assuntos com outro nome também sobe. **Na dúvida, sobe.**
+   - **(3) Trava 2 — o conserto é só do ponto.** O diff do conserto (do head julgado ao head novo) só toca os arquivos do achado. Um **verificador de OUTRA casa** (item 11) confere **só esse delta**, com o comando do achado, e o **CI inteiro** tem de estar **verde no head final**, com todos os jobs concluídos e o TAP lido (item 15(c)). As medições e os votos sobre o que o delta não tocou continuam valendo para o head novo. **Se o diff sair do ponto, o conserto sobe para o fluxo completo.** Quem achou não conserta (§C7.4-bis).
+   - **(4) Trava 3 — item que ficou sem medição por erro de mandato ou de prompt.** Corrigido o mandato, **re-roda-se só o comando daquele item**, no head final, e não a revisão inteira; quem re-roda segue a evidência registrada (P3). Item não consertado vira **pendência com bloco dono**, e a **varredura de segurança final** (item 10(6)) continua cobrindo tudo. **Leitura do redator (`gov-ponto-opus`), declarada (§A6):** item sem medição que seja de dinheiro, permissão, acesso, isolamento ou perda de dado **não vira pendência**: é medido antes do merge, porque defeito grave nunca passa (item 10(4)).
+   - **(5) Registro.** O artefato do verificador e o diário do orquestrador trazem, em poucas linhas: o achado e a classe (básico), o `git diff --name-only` do delta, o comando re-rodado com a saída e a rodada do CI no head final.
+   - **Por quê:** segundo o orquestrador (medido fora do repositório), em 11/12 os PRs #820 e #825 ficaram parados por achado pequeno, depois de o teste ter passado. E a auditoria de 2026-08-28 (`agent-orchestration/omega/auditoria-juntas-2026-08-28.md`) mediu o bloqueante final como processo ou medição em **11 de 16** casos.
+   - **Risco assumido, declarado:** classificar como básico um achado que é grave. A mitigação é a **trava por caminho** (2), o **verificador do delta de outra casa** (3), o **CI inteiro verde** no head final e a **varredura de segurança final** (item 10(6)).
+   - **O que continua inteiro:** a triagem rígida (13(e)); a trava automática do nível de revisão (item 10(2)); "um faz, o outro verifica" (item 11); quem acha não conserta (§C7.4-bis); a espera do CI (15(c)); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
+18. **FORÇA TOTAL COM GUARDA DA MÁQUINA (decisão do dono, 2026-12-11 ~14:10 SP — `D-FORCA-TOTAL-COM-GUARDA`).** Nas palavras do dono (literais, ditadas por voz, com o corte que o orquestrador registrou):
+   *"Quando eu digo força total, usar todo a força de trabalho apressar o serviço, isso não tira de você a obrigação de ver a memória e o computador se aguenta a demanda que você está jogando para ele, para não correr o risco do computador travar e a gente perder o trabalho que estamos fazendo. [...] Isso é um guard-rail seu. Você que é o dono dessa premissa."*;
+   e, sobre ela, *"Documente isso e difunda, noticie para todo mundo."*.
+   O registro está em `agent-orchestration/controle/decisoes.md` (`D-FORCA-TOTAL-COM-GUARDA`). As horas são de São Paulo.
+
+   **Este item REFORÇA o P8(c) do item 7 (orçamento da máquina); não o revoga.** O piso de 4 GB de commit livre, os sinais de saúde e a reação a sinal ruim do P8(c) continuam inteiros; o que este item acrescenta vale também sob "força total".
+   - **(1) A guarda é do orquestrador.** Ordem de "força total" acelera o trabalho; não dispensa medir a máquina. O dono da premissa é o orquestrador, não o agente lançado.
+   - **(2) Medir antes de cada lançamento:** memória de commit livre, RAM, a VM do Docker, os containers vivos e o disco livre.
+   - **(3) Só lança com os sinais de saúde em ordem:** memória de commit livre **≥ 4 GB** (o piso do P8(c)); VM do Docker **≤ 8 GB**; e disco livre **≥ 10 GB** (o patamar da limpeza profunda da §C5). Não há teto fixo de agentes nem de trabalhos Docker (P8(c), `D-AGENTES-ATE-O-LIMITE-1011`): o limite é a saúde da máquina. **Se a medição apertar, o orquestrador para de lançar e avisa o dono.**
+   - **(4) O alerta de memória fica sempre vivo.** Alerta morto ou órfão (P8(b)) = **não lança** até religá-lo na sessão corrente.
+   - **(5) Containers só enquanto medem.** Todo agente que sobe container **derruba os seus containers assim que termina a medição**. Isso vai no mandato do agente.
+   - **Leitura do orquestrador, declarada (§A6):** os limiares de (3) são a aplicação que o orquestrador deu à fala do dono; o dono não os disse. Eles usam só os sinais de saúde, como o P8(c) manda, e não trazem de volta teto fixo de agentes nem de trabalhos Docker.
+   - **Por quê:** em 20/10 a máquina ficou sem memória virtual com 6 agentes em paralelo e o VS Code travou (o caso do P8). Força total sem guarda repete esse risco, e máquina travada perde o trabalho em voo.
+   - **Risco assumido, declarado:** a guarda pode deixar vaga ociosa enquanto a máquina não tem folga. É o preço de não travar; o orquestrador relata a espera em vez de furar o limite.
+   - **O que continua inteiro:** P1 a P8; a limpeza da §C5; as paradas irredutíveis (§C7.5).
+
+19. **QUEM ACHA PODE CONSERTAR NA HORA E SEGUIR O FLUXO (decisão do dono, 2026-12-13 ~04:50 SP — `D-QUEM-ACHA-CONSERTA`).** Nas palavras do dono, primeiro sobre o conceito: *"Vamos fazer assim, não tem como, quando deve achar algum defeito, ele mesmo corrigir, perguntar a um ou outro agente como é que faz uma função, qual é a recomendação e tal. É possível ou não é? Só a resposta, não mexe nada."*; depois, confirmando o ganho: *"Tipo assim, no fluxo de uma fatia, a gente, em vez de passar uma hora que achou um defeito, volta para corrigir, não sei o que, o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, quando o orquestrador descreveu o ganho: *"o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, ao aprovar a regra, *"Tá, salve isso na memória"*. Às 13:50 do mesmo dia o dono aprovou o esquema do dia que a incluía. As horas são de São Paulo.
+   **Onde este item divergir do item 4-bis (`D-JUNTA-SEPARACAO-DE-PAPEIS`, "quem acha NÃO conserta"), vale este item** — só dentro das 4 condições abaixo; fora delas, o 4-bis segue inteiro.
+   Quem acha um defeito — **revisor, crítico, julgador ou verificador** — **pode consertá-lo na hora e seguir o fluxo**, com 4 condições:
+   - **(1)** entrega um **teste que fica vermelho sem o conserto e verde com ele**;
+   - **(2)** um agente de **OUTRA casa** confere **só o conserto**, rodando esse teste e o CI; **ninguém aprova o próprio conserto**;
+   - **(3)** o conserto mexe **só nos arquivos do achado**; o que for maior **volta pelo caminho normal** (4-bis);
+   - **(4)** em **defeito grave** (dinheiro, permissão, vazamento entre organizações, perda de dado), o conferente roda **também as mutações** do achado.
+   **Medição de 48 h:** quantos consertos, o tempo de cada um e quantos criaram defeito novo; **se surgir defeito novo nos temas graves, esses temas voltam ao fluxo antigo** (4-bis).
+   **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou o 4-bis (17/08: os defeitos nasciam nas correções) fica coberto pela **conferência de outra casa** — releitura não pega; execução por quem não escreveu o conserto pega (item 11, "um faz, o outro verifica").
+   **Risco assumido, declarado:** quem acha conhece o defeito e pode escrever o conserto com a mesma confiança que produziu o erro (a patologia do 4-bis). A mitigação é o teste vermelho-sem-conserto, a conferência de outra casa, o escopo travado nos arquivos do achado, a mutação extra no grave e a medição de 48 h, que devolve o tema ao fluxo antigo se reaparecer defeito novo.
+   **O que continua inteiro:** o item 4-bis fora das 4 condições; "um faz, o outro verifica" (item 11); a trava automática do nível e a triagem (item 10); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
+
 ## 8. GitHub Flow & governança de commits
 
 O repositório oficial vive no **GitHub**. **GitHub Flow**, um **bloco por PR**:
@@ -990,7 +1345,10 @@ ao PR corrente**.
 - [ ] **Padrão do sistema (§4, `D-TELAS-SEGUEM-O-PADRAO`):** a tela nasce da tela-modelo existente citada no plano, com as
       skills `ts-frontend-full` e `ui-ux-pro-max`; nada de layout ou componente novo onde o sistema já tem o equivalente.
 - [ ] **3 opções aprovadas (§4 item 7, `D-TELAS-TRES-OPCOES`):** a tela sai com as 3 opções aprovadas pelo dono, como aparências que cada usuário escolhe (`D-APARENCIA-POR-USUARIO`, `D-TELAS-SAEM-COM-TRES`),
-      registrada em `screen-refs/`.
+      registrada em `screen-refs/`. **Tela nova (sem as 3 aprovadas):** sai UMA, como o dono definiu no lote (`D-DONO-2011-UMA-TELA-POR-LOTE`).
+- [ ] **Pop-up em paisagem (§4 item 8, `D-POPUP-PAISAGEM`):** todo pop-up (modal) de formulário novo ou tocado é centralizado,
+      em paisagem, com os campos em 2 a 3 colunas e o rodapé de ações à vista, inteiro sem rolar em 1366×768 e 1440×900
+      (até ~90% da janela; rolar só o miolo é exceção declarada no plano). Mobile fora.
 - [ ] **Fidelidade visual (§11):** a tela bate com a referência renderizada em `screen-refs/` (quando existir) — sem simplificar, sem inventar abas, sem andaime de dev na UI.
 
 ## 11. Fidelidade visual — referências renderizadas (`screen-refs/`)
@@ -1015,8 +1373,8 @@ Regras de fidelidade (aprendidas de uma entrega que divergiu do modelo):
    cor certa: azul plataforma · verde sucesso · âmbar atenção · vermelho crítico · roxo receita).
 6. **Composição completa** — se a referência tem gráficos, painel "O que mudou?" (IA) e tabela de
    recursos, **todos** entram. Não reduza a tela a "KPIs + tabela".
-7. **Sidebar** — grupos e ordem exatos (PRINCIPAL / PLATAFORMA…), item ativo azul sólido, ícone e
-   texto brancos; colapso 236→74px preserva ícones e badges.
+7. **Sidebar** — grupos e ordem conforme a referência aprovada; item ativo em faixa amarela cheia, com texto escuro;
+   o recolhimento de 236 para 74 px preserva ícones e contadores.
 
 Referências disponíveis (índice completo em **`screen-refs/README.md`**):
 - **`screen-refs/web/`** — **35 PNGs** (todas as telas do ERP Web, agrupadas por papel: Plataforma,
@@ -1026,6 +1384,8 @@ Referências disponíveis (índice completo em **`screen-refs/README.md`**):
   (`docs/juntas/J-TELAS-PADRONIZADAS.md`), não os PNGs — ver o índice `docs/claude-code-handoff/screen-refs/README.md`.
   **Exceção (decisão do dono, 2026-10-12, `D-PADRAO-BLOCOS-CLICAVEIS`):** o Financeiro tem como referência
   `financeiro-ab.reference.html`, não o `financeiro.png`.
+  **Exceção (decisão do dono, 2026-11-27, `D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO`):** o login web tem como
+  referência `login-patiosul.reference.html`, nas 3 cores aprovadas, não o `login.png`.
 - **`screen-refs/mobile/`** — **39 PNGs** (todas as telas do ERP Mobile: sessão/nav, fluxo Guincho,
   fluxo Prestador, Despesas/RDV/Comissões). Aparelho 390×812 inteiro.
 - **`screen-refs/Cloud Billing.reference.html`** — padrão-ouro em **HTML estático isolado**

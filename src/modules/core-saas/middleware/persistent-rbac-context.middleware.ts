@@ -2,7 +2,9 @@ import type { PrismaClient } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 
 import { env } from "../../../config/env.js";
+import type { Permission } from "../permissions/catalog.js";
 import type { PersistentAuthorizationResult } from "../services/persistent-authorization.service.js";
+import type { AuthenticatedActor as CoreAuthenticatedActor } from "../types/core-saas.types.js";
 
 export type PersistentAuthorizationResolver = (input: {
   readonly tenantId: string;
@@ -15,6 +17,17 @@ type PersistentRbacContextMiddlewareOptions = {
 };
 
 let defaultResolverPromise: Promise<PersistentAuthorizationResolver | null> | undefined;
+
+// B-LEG-M04-02a (§3.1) — o contexto do ator carrega também as negações individuais VIGENTES. O campo é
+// OPCIONAL e só a regra por lado do Financeiro o lê (`readDeniedPermissions` abaixo); os demais consumidores
+// continuam recebendo o mesmo `CoreAuthenticatedActor` de sempre.
+type TenantContextWithDeniedPermissions = CoreAuthenticatedActor & {
+  readonly deniedPermissions?: readonly Permission[];
+};
+
+export function readDeniedPermissions(context: CoreAuthenticatedActor | undefined): readonly Permission[] {
+  return (context as TenantContextWithDeniedPermissions | undefined)?.deniedPermissions ?? [];
+}
 
 export function createPersistentRbacContextMiddleware(
   options: PersistentRbacContextMiddlewareOptions = {},
@@ -53,16 +66,30 @@ export function createPersistentRbacContextMiddleware(
         userId: request.actor.userId,
       });
 
-      request.tenantContext = {
+      const context: TenantContextWithDeniedPermissions = {
         tenantId: request.actor.tenantId,
         userId: request.actor.userId,
         roles: [...authorization.roles],
         permissions: [...authorization.permissions],
         explicitPermissions: false,
+        // Resolvedores injetados por chamadores anteriores a este campo podem não devolvê-lo: ausente = vazio.
+        deniedPermissions: [...(authorization.deniedPermissions ?? [])],
       };
+      request.tenantContext = context;
 
       next();
-    } catch {
+    } catch (error) {
+      // CA-05 (B-GRV-TESTES-1026 F3): registrar ANTES de responder; a resposta não muda (byte a byte).
+      // Contexto limitado a { err, method, path } — path sem query; nada de tenant/user/e-mail/token
+      // (a fábrica do logger saneia `err`).
+      request.log?.error(
+        {
+          err: error,
+          method: request.method,
+          path: (request.originalUrl ?? request.url).split("?")[0],
+        },
+        "authorization context resolution failed",
+      );
       response.status(500).json({
         error: {
           code: "AUTHORIZATION_CONTEXT_ERROR",
@@ -113,7 +140,7 @@ export function createPersistentAuthorizationResolver(
     | undefined;
 
   return async (input) => {
-    const [{ withTenantRls }, { RoleRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
+    const [{ withTenantRls }, { RoleRepository, UserPermissionGrantRepository, UserRoleRepository }, { PersistentAuthorizationService }] =
       await (dependencies ??= Promise.all([
         import("../../../database/rls.js"),
         import("../repositories/index.js"),
@@ -141,6 +168,7 @@ export function createPersistentAuthorizationResolver(
               : null;
           },
         },
+        new UserPermissionGrantRepository(tx),
       );
 
       return service.resolveForActor(input);

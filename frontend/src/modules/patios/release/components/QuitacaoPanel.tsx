@@ -1,7 +1,9 @@
-import { BadgeCheck, Coins } from "lucide-react";
+import { BadgeCheck, Coins, ReceiptText } from "lucide-react";
 import type { CSSProperties } from "react";
+import { Link } from "react-router-dom";
 
 import { Alert, Badge, Button, Card, EmptyState } from "../../../../components/ui";
+import { titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import type { SettleResult } from "../release.types";
@@ -17,6 +19,7 @@ export function QuitacaoPanel({
   statement,
   settleResult,
   canSettle,
+  canViewReceipt = false,
   busy,
   error,
   onSettle,
@@ -24,12 +27,17 @@ export function QuitacaoPanel({
   readonly statement: ChargeStatementView | null;
   readonly settleResult: SettleResult | null;
   readonly canSettle: boolean;
+  /** B-LEG-M04-10 — a sessão pode abrir o destino (`/finance`, aba A receber). Sem isso, nenhuma ação de abrir o recebimento. */
+  readonly canViewReceipt?: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onSettle: () => void;
 }) {
   const currency = statement?.currency ?? "BRL";
   const underReconciliation = Boolean(statement && (statement.reconciliationPending || statement.overAccruedDailies > 0));
+  // B-LEG-M04-10 — o recebimento que a quitação criou, aberto no Financeiro já reduzido a ele. Só existe com o id do
+  // recebimento (a conciliação não cria) E com a leitura do destino; o predicado é o mesmo da rota e da aba.
+  const receiptHref = settleResult && canViewReceipt ? titleFocusHref(settleResult.titleId) : null;
 
   return (
     <Card title="Quitação">
@@ -49,7 +57,7 @@ export function QuitacaoPanel({
           </div>
           <p style={legendStyle}>
             A quitação registra o pagamento presencial (dinheiro/transferência fora do sistema) e reconcilia as
-            diárias acumuladas além do congelamento por estorno. Não há cobrança online.
+            diárias acumuladas além do congelamento por estorno. A cobrança on-line, quando existir, aparece no cartão abaixo.
           </p>
         </>
       ) : (
@@ -74,6 +82,13 @@ export function QuitacaoPanel({
             <p style={legendStyle}>
               {`${settleResult.estornoCount} ${settleResult.estornoCount === 1 ? "estorno de reconciliação lançado" : "estornos de reconciliação lançados"} (diárias acumuladas além do congelamento).`}
             </p>
+          ) : null}
+          {receiptHref ? (
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
+              <Link to={receiptHref} className="ui-button ui-button--secondary ui-button--sm" style={{ textDecoration: "none" }} aria-label="Ver o recebimento desta quitação no Financeiro">
+                <ReceiptText size={14} aria-hidden /> Ver recebimento
+              </Link>
+            </div>
           ) : null}
         </div>
       ) : null}

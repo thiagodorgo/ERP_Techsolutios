@@ -4,6 +4,7 @@ import type {
   ChangeFinancialTitleStatusInput,
   CreateFinancialTitleInput,
   FinancialTitle,
+  FinancialTitleListAggregate,
   DeleteFinancialTitleResult,
   GuardedTitlePaymentInput,
   ListFinancialTitleInput,
@@ -12,7 +13,7 @@ import type {
   UpdateFinancialTitleResult,
 } from "./financial-title.types.js";
 import { FinancialTitleError } from "./financial-title.types.js";
-import { isTitleOverdue, roundMoney } from "./financial-title.validators.js";
+import { civilDueDate, isTitleOverdue, normalizeSearchText, roundMoney } from "./financial-title.validators.js";
 
 export interface FinancialTitleRepository {
   create(input: CreateFinancialTitleInput): Promise<FinancialTitle>;
@@ -47,7 +48,31 @@ export interface FinancialTitleRepository {
   // (`status IN ('paid','partially_paid') AND paid_amount - X >= 0`). undefined = título não
   // restaurável (deletado/estado legado) — o chamador aborta a unidade inteira (fail-closed).
   restorePaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined>;
+  // B-LEG-M04-02b (§3.4/§3.5/E1-3) — os títulos de um lançamento (INCLUSIVE os excluídos logicamente,
+  // em ordem de parcela; sustenta o replay), o título MAIS ANTIGO com a chave legada client_action_id
+  // (janela E1-3: criados antes do merge) e o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre
+  // os títulos não excluídos da organização e da direção (next-document; sem nenhum -> undefined).
+  listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]>;
+  findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined>;
+  findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined>;
   reset?(): void;
+}
+
+// B-LEG-M04-03a (R8) — contagem e somas do RECORTE INTEIRO da lista, pelo MESMO predicado do `list` e
+// antes de limit/offset. Vive FORA de `FinancialTitleRepository` de propósito (mesmo desenho do
+// `FinancialEntryAggregateReader` do Ω4-4): é leitura de relatório, e o embrulho de journal da unidade
+// de trabalho (financial-uow) enumera os membros do contrato — a unidade nunca lista. Implementado pelo
+// InMemory e pelo Prisma (com e sem RLS); o serviço FALHA FECHADO se a vista for pedida sem ele.
+export interface FinancialTitleListAggregator {
+  aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate>;
+}
+
+export function isFinancialTitleListAggregator(repository: unknown): repository is FinancialTitleListAggregator {
+  return (
+    typeof repository === "object" &&
+    repository !== null &&
+    typeof (repository as { readonly aggregate?: unknown }).aggregate === "function"
+  );
 }
 
 // M2 (Ω4-6) — LAR ÚNICO do conjunto de status que BLOQUEIA escrita: {closing, closed}. Os dois
@@ -95,6 +120,24 @@ export function invalidAccountReferenceError(): FinancialTitleError {
   );
 }
 
+export function invalidCostCenterReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_cost_center_reference",
+    "The referenced cost center does not exist for this tenant or is inactive.",
+  );
+}
+
+export function invalidFinancialCategoryReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_financial_category_reference",
+    "The referenced financial category does not exist for this tenant or is inactive.",
+  );
+}
+
 export function periodClosedError(competencia: string): FinancialTitleError {
   return new FinancialTitleError(
     422,
@@ -132,6 +175,15 @@ export function amountBelowPaidError(): FinancialTitleError {
     "FINANCIAL_TITLE_UNPROCESSABLE",
     "amount_below_paid",
     "The title amount cannot be lower than the amount already paid.",
+  );
+}
+
+export function titleHasActiveAbatementError(): FinancialTitleError {
+  return new FinancialTitleError(
+    422,
+    "FINANCIAL_TITLE_UNPROCESSABLE",
+    "title_has_active_abatement",
+    "The title amount cannot change while an abatement is active.",
   );
 }
 
@@ -180,7 +232,29 @@ export function sourceAlreadyLaunchedError(): FinancialTitleError {
   );
 }
 
-export class InMemoryFinancialTitleRepository implements FinancialTitleRepository {
+// B-LEG-M04-02b (§3.4/§3.6) — referência de ORIGEM inválida: categoria inexistente, não visível à
+// organização, inativa ou de kind diferente de ORIGEM. Rede da FK simples + validação do serviço.
+export function invalidOriginCategoryReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_origin_category_reference",
+    "The referenced origin category does not exist, is not visible to this organization, is inactive, or is not an origin category.",
+  );
+}
+
+// B-LEG-M04-02b (§3.6) — referência de FORMA DE PAGAMENTO prevista inválida: DocumentType inexistente
+// na organização ou inativo. Rede da FK composta (tenant_id, document_type_id) + validação do serviço.
+export function invalidDocumentTypeReferenceError(): FinancialTitleError {
+  return new FinancialTitleError(
+    400,
+    "FINANCIAL_TITLE_INVALID",
+    "invalid_document_type_reference",
+    "The referenced document type does not exist for this organization or is inactive.",
+  );
+}
+
+export class InMemoryFinancialTitleRepository implements FinancialTitleRepository, FinancialTitleListAggregator {
   private readonly titles = new Map<string, FinancialTitle>();
 
   async create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
@@ -216,6 +290,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       // (Ω4-3, createForWorkOrder); service_quote_id ainda NÃO tem caminho de escrita (sempre undefined).
       // source_type/source_id vêm do lançamento por origem (Ω4C PR-02, createForSource).
       paidAmount: 0,
+      abatementAmount: 0,
       workOrderId: input.workOrderId,
       serviceQuoteId: undefined,
       sourceType: input.sourceType,
@@ -256,6 +331,41 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     );
   }
 
+  // B-LEG-M04-02b — títulos do lançamento em ordem de parcela (inclui excluídos: o replay mostra
+  // active=false). Desempate por id, como o sorted() da casa.
+  async listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    return [...this.titles.values()]
+      .filter((title) => title.tenantId === tenantId && title.launchId === launchId)
+      .sort((left, right) => (left.installmentNumber ?? 0) - (right.installmentNumber ?? 0) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  }
+
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
+  // (criado antes do merge; N-1 podia ter duplicado — devolve o primeiro do ator, determinístico).
+  async findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return [...this.titles.values()]
+      .filter((title) => title.tenantId === tenantId && title.createdBy === actorUserId && title.clientActionId === clientActionId)
+      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))[0];
+  }
+
+  // §3.4 — next-document: o maior document PURAMENTE NUMÉRICO entre os títulos não excluídos da
+  // organização e da direção (espelho do WHERE regex do Prisma).
+  async findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    const numericPattern = /^[0-9]{1,9}$/;
+    let max: bigint | undefined;
+    let maxDocument: string | undefined;
+    for (const title of this.titles.values()) {
+      if (title.tenantId !== tenantId || title.direction !== direction || title.deletedAt != null) continue;
+      const document = title.document;
+      if (document === undefined || !numericPattern.test(document)) continue;
+      const value = BigInt(document);
+      if (max === undefined || value > max) {
+        max = value;
+        maxDocument = document;
+      }
+    }
+    return maxDocument;
+  }
+
   // Ω4-6 — leitura ESTREITA por competência (títulos ATIVOS do tenant nessa competência) que alimenta o
   // snapshot de fechamento. tenant_id filtrado EXPLICITAMENTE (g/ataque), não só por confiança em camada acima.
   async findByCompetencia(tenantId: string, competencia: string): Promise<FinancialTitle[]> {
@@ -264,23 +374,91 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     );
   }
 
+  // B-LEG-M04-03a (R8) — o PREDICADO ÚNICO da lista: linhas, contagem e somas saem daqui, com e sem
+  // vista. Mudar um filtro aqui muda os dois (é o que impede o total de divergir das linhas).
+  private matches(title: FinancialTitle, input: ListFinancialTitleInput, now: Date): boolean {
+    if (title.tenantId !== input.tenantId) return false;
+    if (!input.includeDeleted && title.deletedAt != null) return false;
+    // B-LEG-M04-03a (§5.1) — a vista traz as situações de aberto (o serviço as resolve; nunca o corpo).
+    if (input.statuses !== undefined && !input.statuses.includes(title.status)) return false;
+    if (input.direction !== undefined && title.direction !== input.direction) return false;
+    // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: vale nas linhas E no total.
+    if (input.directions !== undefined && !input.directions.includes(title.direction)) return false;
+    if (input.status !== undefined && title.status !== input.status) return false;
+    if (input.partyType !== undefined && title.partyType !== input.partyType) return false;
+    if (input.costCenterId !== undefined && title.costCenterId !== input.costCenterId) return false;
+    // B-LEG-M12-08b-a (§3) — o espelho do cost_center_id IS NULL do SQL.
+    if (input.withoutCostCenter === true && title.costCenterId !== undefined) return false;
+    if (input.financialCategoryId !== undefined && title.financialCategoryId !== input.financialCategoryId) return false;
+    if (input.accountId !== undefined && title.accountId !== input.accountId) return false;
+    // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+    if (input.launchId !== undefined && title.launchId !== input.launchId) return false;
+    if (input.originCategoryId !== undefined && title.originCategoryId !== input.originCategoryId) return false;
+    if (input.documentTypeId !== undefined && title.documentTypeId !== input.documentTypeId) return false;
+    // B-LEG-M04-03a (§5.1) — pessoa e busca livre NORMALIZADAS (sem acento, sem maiúsculas): o mesmo
+    // efeito do translate(...) do SQL. `search` procura no nome OU no documento.
+    if (input.partyId !== undefined && title.partyId !== input.partyId) return false;
+    if (input.partyName !== undefined && !normalizeSearchText(title.partyName).includes(normalizeSearchText(input.partyName))) return false;
+    if (input.search !== undefined) {
+      const needle = normalizeSearchText(input.search);
+      const haystack = `${normalizeSearchText(title.partyName)} ${normalizeSearchText(title.document ?? "")}`;
+      if (!haystack.includes(needle)) return false;
+    }
+    if (input.overdue !== undefined && isTitleOverdue(title.status, title.dueDate, now) !== input.overdue) return false;
+    if (input.dueFrom !== undefined && title.dueDate.getTime() < input.dueFrom.getTime()) return false;
+    if (input.dueTo !== undefined && title.dueDate.getTime() > input.dueTo.getTime()) return false;
+    // B-LEG-M04-03a (R9) — o período da vista é a DATA CIVIL do vencimento, inclusivo nos dois limites.
+    if (input.dueCivilFrom !== undefined && civilDueDate(title.dueDate) < input.dueCivilFrom) return false;
+    if (input.dueCivilTo !== undefined && civilDueDate(title.dueDate) > input.dueCivilTo) return false;
+    return true;
+  }
+
+  // B-LEG-M04-03a (§5.1, R9) — a vista de aberto ordena pela DATA CIVIL do vencimento, crescente
+  // (desempate por id decrescente): a mesma expressão do ORDER BY do SQL, para as duas implementações
+  // devolverem a mesma ordem. Sem vista, a ordem de sempre (criação decrescente).
+  private sortedFor(input: ListFinancialTitleInput): FinancialTitle[] {
+    const rows = this.sorted();
+    if (input.view === undefined) return rows;
+    return rows.sort((left, right) => {
+      const leftCivil = civilDueDate(left.dueDate);
+      const rightCivil = civilDueDate(right.dueDate);
+      if (leftCivil !== rightCivil) return leftCivil < rightCivil ? -1 : 1;
+      return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+    });
+  }
+
   async list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
     const now = new Date();
-    const filtered = this.sorted()
-      .filter((title) => title.tenantId === input.tenantId)
-      .filter((title) => (input.includeDeleted ? true : title.deletedAt == null))
-      .filter((title) => input.direction === undefined || title.direction === input.direction)
-      .filter((title) => input.status === undefined || title.status === input.status)
-      .filter((title) => input.partyType === undefined || title.partyType === input.partyType)
-      .filter((title) => input.overdue === undefined || isTitleOverdue(title.status, title.dueDate, now) === input.overdue)
-      .filter((title) => input.dueFrom === undefined || title.dueDate.getTime() >= input.dueFrom.getTime())
-      .filter((title) => input.dueTo === undefined || title.dueDate.getTime() <= input.dueTo.getTime());
+    const filtered = this.sortedFor(input).filter((title) => this.matches(title, input, now));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
+    };
+  }
+
+  // B-LEG-M04-03a (R8) — totais do recorte inteiro, em centavos (R1), pelo MESMO `matches` do list.
+  async aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    const now = new Date();
+    let count = 0;
+    let amountCents = 0;
+    let paidCents = 0;
+    let abatementCents = 0;
+    for (const title of this.titles.values()) {
+      if (!this.matches(title, input, now)) continue;
+      count += 1;
+      amountCents += Math.round(title.amount * 100);
+      paidCents += Math.round(title.paidAmount * 100);
+      abatementCents += Math.round(title.abatementAmount * 100);
+    }
+    return {
+      count,
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
     };
   }
 
@@ -293,6 +471,9 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const current = await this.findById(input.tenantId, input.financialTitleId);
     // PATCH em título deletado → trata como inexistente (→404), simétrico ao re-delete (lição M1 do Ω4-1).
     if (!current || current.deletedAt != null) return { outcome: "not_found" };
+    if (input.amount !== undefined && current.abatementAmount > 0) {
+      return { outcome: "title_has_active_abatement" };
+    }
     if (input.amount !== undefined && current.paidAmount > input.amount) {
       return { outcome: "amount_below_paid" };
     }
@@ -300,13 +481,19 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const updated: FinancialTitle = {
       ...current,
       ...definedFields({
+        partyId: input.partyId,
         partyName: input.partyName,
         document: input.document,
         category: input.category,
         description: input.description,
+        costCenterId: input.costCenterId,
+        financialCategoryId: input.financialCategoryId,
         amount: input.amount,
         dueDate: input.dueDate,
         accountId: input.accountId,
+        // B-LEG-M04-02b (§3.6) — origem e forma editáveis (ausente = não muda).
+        originCategoryId: input.originCategoryId,
+        documentTypeId: input.documentTypeId,
         updatedBy: input.updatedBy,
       }),
       ...(input.amount !== undefined && current.paidAmount > 0
@@ -347,12 +534,15 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (!current || current.tenantId !== input.tenantId || current.deletedAt != null) return undefined;
     if (current.status === "paid" || current.status === "cancelled") return undefined;
     const newPaid = roundMoney(current.paidAmount + input.amount);
-    if (newPaid > current.amount) return undefined;
+    const newAbatement = roundMoney(current.abatementAmount + (input.abatementAmount ?? 0));
+    if (newPaid + newAbatement > current.amount) return undefined;
+    if ((input.abatementAmount ?? 0) > 0 && newPaid + newAbatement !== current.amount) return undefined;
 
     const updated: FinancialTitle = {
       ...current,
       paidAmount: newPaid,
-      status: newPaid >= current.amount ? "paid" : "partially_paid",
+      abatementAmount: newAbatement,
+      status: newPaid + newAbatement >= current.amount ? "paid" : "partially_paid",
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),
     };
@@ -368,12 +558,16 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (!current || current.tenantId !== input.tenantId || current.deletedAt != null) return undefined;
     if (current.status !== "paid" && current.status !== "partially_paid") return undefined;
     const newPaid = roundMoney(current.paidAmount - input.amount);
-    if (newPaid < 0) return undefined;
+    const abatementAmount = input.abatementAmount ?? 0;
+    if (abatementAmount === 0 && current.abatementAmount !== 0) return undefined;
+    const newAbatement = roundMoney(current.abatementAmount - abatementAmount);
+    if (newPaid < 0 || newAbatement < 0) return undefined;
 
     const updated: FinancialTitle = {
       ...current,
       paidAmount: newPaid,
-      status: newPaid <= 0 ? "open" : "partially_paid",
+      abatementAmount: newAbatement,
+      status: newPaid + newAbatement <= 0 ? "open" : "partially_paid",
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),
     };

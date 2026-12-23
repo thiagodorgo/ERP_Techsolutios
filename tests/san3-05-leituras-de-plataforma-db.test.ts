@@ -67,7 +67,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`GET ${P}/overview`, S("FORCE-POR-TENANT", ["users"], "S4 — controle do T11d (listUsersForTenant sob withTenantRls)")],
   [`GET ${P}/tenants/:tenantId/detail`, S("FORCE-POR-TENANT", ["users", "tenant_subscriptions", "tenant_subscription_addons"], "usuários e assinatura sob withTenantRls")],
   [`GET ${P}/cloud-cost-allocations/runs/:runId/tenant-allocations`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations"], "S4 — controle do T11d (B-O6R-06)")],
-  [`POST ${P}/cloud-cost-allocations/runs`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations", "cloud_usage_events", "audit_logs", "users", "checklist_attachments", "work_order_attachments", "attachments", "damage_attachments"], "forEachTenantRls (B-O6R-06; bases derivadas B-SAN3-03)")],
+  // B-EVIDENCIA-INDICE (F1): `mobile_evidences` entra na base derivada de storage do rateio (5ª posição de
+  // STORAGE_INVENTORY_MODELS), então a varredura por organização passa a ler também essa tabela FORCE.
+  [`POST ${P}/cloud-cost-allocations/runs`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations", "cloud_usage_events", "audit_logs", "users", "checklist_attachments", "work_order_attachments", "attachments", "damage_attachments", "mobile_evidences"], "forEachTenantRls (B-O6R-06; bases derivadas B-SAN3-03)")],
   [`GET ${P}/cloud-cost-allocations/summary`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations"], "listTenantAllocations por organização (B-O6R-06)")],
   [`GET ${P}/cloud-cost-allocations/runs`, S("SEM-FORCE", ["cloud_cost_allocation_runs"], "excluída")],
   [`GET ${P}/cloud-cost-allocations/runs/:runId`, S("SEM-FORCE", ["cloud_cost_allocation_runs"], "excluída")],
@@ -128,6 +130,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`DELETE ${P}/billing/economic-groups/:groupId`, S("FORCE-POR-TENANT", ["economic_group_members"], "a exclusão confere membro vigente ou agendado sob forEachTenantRls (B-ASS-09)")],
   [`PUT ${P}/billing/economic-groups/:groupId/members`, S("FORCE-POR-TENANT", ["economic_group_members", "audit_logs"], "a troca de vínculos e a trilha da organização na mesma transação, por forEachTenantRls (B-ASS-09)")],
   [`GET ${P}/billing/economic-groups/:groupId/history`, S("FORCE-POR-TENANT", ["economic_group_members"], "todas as linhas do grupo sob forEachTenantRls (B-ASS-09)")],
+  [`GET ${P}/billing/economic-groups/:groupId/managers`, S("FORCE-POR-TENANT", ["economic_group_managers", "auth_identity_links", "users", "economic_group_members"], "lista a marca e as contas da identidade em cada organização vigente do grupo sob contexto próprio (B-GRUPO-GESTOR, Emenda 3)")],
+  [`POST ${P}/billing/economic-groups/:groupId/managers`, S("FORCE-POR-TENANT", ["economic_group_managers", "auth_identity_links", "users", "economic_group_members"], "valida grupo, identidade e conta ativa antes de gravar a marca na organização platform (B-GRUPO-GESTOR, Emenda 3)")],
+  [`DELETE ${P}/billing/economic-groups/:groupId/managers/:managerId`, S("FORCE-POR-TENANT", ["economic_group_managers", "auth_identity_links", "users", "economic_group_members"], "resolve a marca pela organização platform e encerra a concessão sob o mesmo contexto (B-GRUPO-GESTOR, Emenda 3)")],
   // B-ASS-05: o cofre e a configuração dos provedores tocam só as 3 tabelas GLOBAIS da M4 (sem tenant_id, sem RLS).
   [`GET ${P}/billing/providers`, S("SEM-FORCE", ["billing_provider_configs", "billing_provider_credentials"], "configuração e resumo das credenciais: tabelas globais da plataforma (M4)")],
   [`GET ${P}/billing/providers/:provider`, S("SEM-FORCE", ["billing_provider_configs", "billing_provider_credentials"], "configuração e resumo das credenciais: tabelas globais da plataforma (M4)")],
@@ -138,13 +143,19 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/providers/:provider/enable`, S("SEM-FORCE", ["billing_provider_configs", "billing_provider_credentials", "platform_audit_logs"], "enable sob trava da configuração global e trilha de plataforma")],
   [`POST ${P}/billing/providers/:provider/disable`, S("SEM-FORCE", ["billing_provider_configs", "platform_audit_logs"], "disable idempotente da configuração global e trilha de plataforma")],
   [`POST ${P}/billing/vault/rotate`, S("SEM-FORCE", ["billing_provider_credentials", "platform_audit_logs"], "rotação da chave do cofre global (M4)")],
+  // B-LEG-M05-11 F2: fila e tarifas são globais; o POST de tarifa também grava a trilha global.
+  [`GET ${P}/billing/reconciliations`, S("SEM-FORCE", ["billing_provider_reconciliations"], "fila global de diferenças de tarifa (CA-957-01)")],
+  [`GET ${P}/billing/reconciliations/:id`, S("SEM-FORCE", ["billing_provider_reconciliations"], "detalhe da fila global de diferenças de tarifa (CA-957-01)")],
+  [`POST ${P}/billing/reconciliations/:id/decision`, S("SEM-FORCE", ["billing_provider_reconciliations", "billing_provider_reconciliation_decisions"], "decisão imutável da fila global, sem efeito monetário automático (CA-957-01)")],
+  [`GET ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs"], "tarifas e configuração globais do provedor (B-LEG-M05-11 F2)")],
+  [`POST ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs", "platform_audit_logs"], "nova tarifa global e trilha da plataforma (B-LEG-M05-11 F2)")],
   [`GET ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`POST ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`GET ${P}/tenants/:tenantId`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`PATCH ${P}/tenants/:tenantId`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`PATCH ${P}/tenants/:tenantId/status`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
-  [`GET ${P}/tenants/:tenantId/modules`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
-  [`PATCH ${P}/tenants/:tenantId/modules`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
+  [`GET ${P}/tenants/:tenantId/modules`, S("FORCE-POR-TENANT", ["tenant_subscriptions"], "a assinatura em vigor lida sob withTenantRls decide blocked_by_plan (B-PLANOS-MODULOS)")],
+  [`PATCH ${P}/tenants/:tenantId/modules`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "audit_logs"], "assinatura lida e trilha da organização gravada sob o GUC dela, 1ª instrução da transação (B-PLANOS-MODULOS)")],
   [`POST ${P}/tenants/:tenantId/admin-user`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   // B-ASS-08b — a rota de INFRA do webhook dos provedores (fora de /api/v1, sem módulo, sem ator): também entra na lista
   // fechada, lida do router em runtime pelo prefixo `WEBHOOK` (T11g). Grava só a tabela GLOBAL de eventos; a organização sai
@@ -173,6 +184,9 @@ const JOBS: ReadonlyMap<string, EtiquetaJob> = new Map([
   ["impound.reconcile-removals", "FORA-DA-SUPERFICIE"],
   ["charging.accrue-daily", "FORA-DA-SUPERFICIE"],
   ["impound.notify-due", "FORA-DA-SUPERFICIE"],
+  ["auction.lot-dispatch.prepare", "FORA-DA-SUPERFICIE"],
+  ["auction.lot-dispatch.send", "FORA-DA-SUPERFICIE"],
+  ["commissions.reconcile", "FORA-DA-SUPERFICIE"],
 ]);
 
 type Cenario = {
@@ -227,6 +241,7 @@ if (!connectionString) {
       grupoT: "",
     };
     let server: Server | undefined;
+    let managerIdentityId: string | undefined;
 
     try {
       const postura = await efemera.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
@@ -344,6 +359,11 @@ if (!connectionString) {
       const atorPlataforma = await admin.user.create({
         data: { tenant_id: cenario.tenantA, name: "Ator de plataforma", email: `plataforma-${suffix}@san3-05.test` },
       });
+      managerIdentityId = randomUUID();
+      await admin.authIdentity.create({ data: { id: managerIdentityId } });
+      await admin.authIdentityLink.create({
+        data: { identity_id: managerIdentityId, tenant_id: cenario.tenantA, user_id: atorPlataforma.id, attached_via: "backfill" },
+      });
       const token = await signAccessToken({
         user_id: atorPlataforma.id,
         tenant_id: cenario.tenantA,
@@ -438,6 +458,21 @@ if (!connectionString) {
         assert.equal(tenantDetail.status, 200, JSON.stringify(tenantDetail.body));
         registrarRota(`GET ${P}/tenants/:tenantId/detail`, tenantDetail.body.data);
 
+        // B-PLANOS-MODULOS — as 2 rotas de módulos leem a assinatura (FORCE) sob o GUC da organização: A (com assinatura em
+        // vigor) sai blocked_by_plan e a porta recusa 409; B (sem assinatura) grava e deixa a trilha em audit_logs (FORCE).
+        // Sem o contexto, o efêmero leria "sem assinatura" em A (porta aberta) e não gravaria a trilha de B. B volta ao seed.
+        const modulosA = await http("GET", `${P}/tenants/${cenario.tenantA}/modules`);
+        assert.equal(modulosA.status, 200, JSON.stringify(modulosA.body));
+        registrarRota(`GET ${P}/tenants/:tenantId/modules`, modulosA.body.data);
+        const recusaA = await http("PATCH", `${P}/tenants/${cenario.tenantA}/modules`, { enabledModules: ["work_orders"] });
+        const gravaB = await http("PATCH", `${P}/tenants/${cenario.tenantB}/modules`, { enabledModules: ["work_orders"] });
+        assert.equal(gravaB.status, 200, JSON.stringify(gravaB.body));
+        const trilhaB = await admin.auditLog.count({ where: { tenant_id: cenario.tenantB, action: "tenant.modules_changed" } });
+        registrarRota(`PATCH ${P}/tenants/:tenantId/modules`, { recusaA: { status: recusaA.status, reason: (recusaA.body.error as { reason?: string } | undefined)?.reason ?? null }, gravaB: gravaB.body.data, trilhaB });
+        await admin.tenant.update({ where: { id: cenario.tenantB }, data: { modules: [] } });
+        await admin.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'tenant.modules_changed'`, cenario.tenantB);
+        await admin.platformAuditLog.deleteMany({ where: { tenant_id: cenario.tenantB, action: "organization.modules_changed" } });
+
         // B-ASS-09 — as 7 rotas FORCE da visão e dos grupos. O estado de B e o nome do grupo T voltam ao do seed antes de
         // cada papel; os corpos se recortam às 2 organizações e aos 2 grupos do seed (a base é compartilhada na CI).
         await admin.economicGroupMember.deleteMany({ where: { tenant_id: cenario.tenantB } });
@@ -455,6 +490,57 @@ if (!connectionString) {
         const historico = await http("GET", `${P}/billing/economic-groups/${cenario.grupoS}/history`);
         assert.equal(historico.status, 200, JSON.stringify(historico.body));
         registrarRota(`GET ${P}/billing/economic-groups/:groupId/history`, recortarMembros(historico.body.data, cenario));
+
+        // B-GRUPO-GESTOR — as 3 rotas novas também atravessam o diferencial super × NOBYPASSRLS.
+        // IDs e relógio são próprios de cada volta; a projeção compara a conta de negócio que precisa ser igual.
+        const platformMarker = `SAN3-05 Platform ${papel} ${suffix}`;
+        const platformTenant = await admin.tenant.upsert({
+          where: { slug: "platform" },
+          create: { name: platformMarker, slug: "platform" },
+          update: {},
+          select: { id: true, name: true },
+        });
+        const platformPropria = platformTenant.name === platformMarker;
+        const gestorCriado = await http("POST", `${P}/billing/economic-groups/${cenario.grupoS}/managers`, {
+          organizationId: cenario.tenantA,
+          userId: atorPlataforma.id,
+        });
+        assert.equal(gestorCriado.status, 201, JSON.stringify(gestorCriado.body));
+        const gestorData = gestorCriado.body.data as {
+          managerId: string;
+          accounts: Array<{ organizationName: string; userName: string }>;
+        };
+        const projetarGestores = (rows: Array<{ accounts: Array<{ organizationName: string; userName: string }> }>) =>
+          rows.map((row) => row.accounts.map(({ organizationName, userName }) => ({ organizationName, userName })));
+        registrarRota(`POST ${P}/billing/economic-groups/:groupId/managers`, projetarGestores([gestorData]));
+
+        const gestores = await http("GET", `${P}/billing/economic-groups/${cenario.grupoS}/managers`);
+        assert.equal(gestores.status, 200, JSON.stringify(gestores.body));
+        registrarRota(
+          `GET ${P}/billing/economic-groups/:groupId/managers`,
+          projetarGestores(gestores.body.data as Array<{ accounts: Array<{ organizationName: string; userName: string }> }>),
+        );
+
+        const gestorRemovido = await fetch(
+          `${baseUrl}${P}/billing/economic-groups/${cenario.grupoS}/managers/${gestorData.managerId}`,
+          { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
+        );
+        assert.equal(gestorRemovido.status, 204);
+        registrarRota(`DELETE ${P}/billing/economic-groups/:groupId/managers/:managerId`, { status: gestorRemovido.status });
+        await admin.platformAuditLog.deleteMany({
+          where: { entity: "economic_group_manager", entity_id: gestorData.managerId },
+        });
+        await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE id = $1::uuid`, gestorData.managerId);
+        await admin.auditLog.deleteMany({
+          where: {
+            tenant_id: cenario.tenantA,
+            entity: "economic_group",
+            entity_id: cenario.grupoS,
+            action: { in: ["economic_group.manager_granted", "economic_group.manager_revoked"] },
+          },
+        });
+        if (platformPropria) await admin.tenant.delete({ where: { id: platformTenant.id } });
+
         const membros = await http("PUT", `${P}/billing/economic-groups/${cenario.grupoT}/members`, { tenantIds: [cenario.tenantB] });
         assert.equal(membros.status, 200, JSON.stringify(membros.body));
         registrarRota(`PUT ${P}/billing/economic-groups/:groupId/members`, recortarGrupo(membros.body.data, cenario));
@@ -1264,7 +1350,7 @@ if (!connectionString) {
         for (const chave of forceEnumeradas) assert.deepEqual(canonico(efe.rotas[chave]), canonico(sup.rotas[chave]), chave);
       });
 
-      await t.test("T11f · job.registry fecha 8 jobs FORCE com efeito próprio e etiqueta os outros 9 como B-ARNES-2", () => {
+      await t.test("T11f · job.registry fecha 8 jobs FORCE com efeito próprio e etiqueta os outros 12 como B-ARNES-2", () => {
         const forceEnumerados = [...JOBS]
           .filter(([, etiqueta]) => etiqueta === "FORCE-PLATAFORMA")
           .map(([chave]) => chave)
@@ -1272,7 +1358,7 @@ if (!connectionString) {
         const foraDaSuperficie = [...JOBS].filter(([, etiqueta]) => etiqueta === "FORA-DA-SUPERFICIE");
         // 4 → 8 no B-ASS-08b: os 4 jobs do canal de cobrança (billing.*), cada um com cenário executado nos dois papéis.
         assert.equal(forceEnumerados.length, 8);
-        assert.equal(foraDaSuperficie.length, 9, "os demais jobs pertencem à pendência B-ARNES-2");
+        assert.equal(foraDaSuperficie.length, 12, "os demais jobs pertencem à pendência B-ARNES-2");
         assert.deepEqual(Object.keys(sup.jobs).sort(), forceEnumerados, "jobs FORCE enumerados != diferenciais executados sob super");
         assert.deepEqual(Object.keys(efe.jobs).sort(), forceEnumerados, "jobs FORCE enumerados != diferenciais executados sob efêmero");
         for (const chave of forceEnumerados) assert.deepEqual(canonico(efe.jobs[chave]), canonico(sup.jobs[chave]), chave);
@@ -1389,7 +1475,19 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
       // B-USERS-SEG-DESATIVADO (E1.6) — o ator de plataforma criado para o portão sai antes da organização.
+      if (managerIdentityId) {
+        const managerIds = (await admin.economicGroupManager.findMany({
+          where: { identity_id: managerIdentityId },
+          select: { id: true },
+        })).map(({ id }) => id);
+        if (managerIds.length > 0) {
+          await admin.platformAuditLog.deleteMany({ where: { entity: "economic_group_manager", entity_id: { in: managerIds } } });
+        }
+        await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE identity_id = $1::uuid`, managerIdentityId);
+        await admin.authIdentityLink.deleteMany({ where: { identity_id: managerIdentityId } });
+      }
       await admin.user.deleteMany({ where: { tenant_id: cenario.tenantA, email: `plataforma-${suffix}@san3-05.test` } });
+      if (managerIdentityId) await admin.authIdentity.deleteMany({ where: { id: managerIdentityId } });
       await limpar(admin, cenario);
       await efemera.drop();
       await admin.$disconnect();
@@ -1736,7 +1834,6 @@ async function limpar(admin: PrismaClient, cenario: Cenario): Promise<void> {
   await admin.cloudUsageDailyAggregate.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.cloudUsageEvent.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.tenantSubscriptionAddon.deleteMany({ where: { tenant_id: { in: tenantIds } } });
-  await admin.tenantSubscription.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.tenantUsageDaily.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   // B-ASS-08b — se o cenário do canal falhar no meio, as linhas dele (FK Restrict para tenants) não podem travar a limpeza.
   await admin.billingOutbox.deleteMany({ where: { tenant_id: { in: tenantIds } } });
@@ -1745,6 +1842,7 @@ async function limpar(admin: PrismaClient, cenario: Cenario): Promise<void> {
   await admin.subscriptionCredit.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.subscriptionStatementPayment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.subscriptionStatement.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+  await admin.tenantSubscription.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   // B-ASS-09 — os vínculos (FK RESTRICT para tenants), a trilha deles e os 2 grupos do seed.
   await admin.economicGroupMember.deleteMany({ where: { tenant_id: { in: tenantIds } } });
   await admin.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = ANY($1::uuid[]) AND action LIKE 'economic_group.%'`, tenantIds);

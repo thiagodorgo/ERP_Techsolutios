@@ -1,5 +1,7 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 
+import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -7,21 +9,31 @@ import type {
   CreateFinancialTitleInput,
   DeleteFinancialTitleResult,
   FinancialTitle,
+  FinancialTitleListAggregate,
   GuardedTitlePaymentInput,
   ListFinancialTitleInput,
   ListFinancialTitleResult,
   UpdateFinancialTitleInput,
   UpdateFinancialTitleResult,
 } from "./financial-title.types.js";
+import {
+  SEARCH_ACCENTED_CHARACTERS,
+  SEARCH_PLAIN_CHARACTERS,
+  escapeLikeNeedle,
+  normalizeSearchText,
+} from "./financial-title.validators.js";
 import { FinancialTitleError } from "./financial-title.types.js";
 import {
   PERIOD_WRITE_BLOCKING_STATUSES,
   invalidAccountReferenceError,
+  invalidDocumentTypeReferenceError,
+  invalidOriginCategoryReferenceError,
   invalidParentTitleReferenceError,
   periodClosedError,
   sourceAlreadyLaunchedError,
   workOrderAlreadyInvoicedError,
   type FinancialPeriodCloseRepository,
+  type FinancialTitleListAggregator,
   type FinancialTitleRepository,
 } from "./financial-title.repository.js";
 
@@ -29,7 +41,7 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 const NON_FINAL_EXCLUDED = ["paid", "cancelled"];
 
-export class PrismaFinancialTitleRepository implements FinancialTitleRepository {
+export class PrismaFinancialTitleRepository implements FinancialTitleRepository, FinancialTitleListAggregator {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
@@ -43,6 +55,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
           party_name: input.partyName,
           document: input.document ?? null,
           category: input.category ?? null,
+          cost_center_id: input.costCenterId ?? null,
+          financial_category_id: input.financialCategoryId ?? null,
           description: input.description ?? null,
           amount: input.amount,
           currency: input.currency,
@@ -64,6 +78,13 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
           // à mesma organização, OS e direção (migration 20260878000000).
           parent_title_id: input.parentTitleId ?? null,
           client_action_id: input.clientActionId ?? null,
+          // B-LEG-M04-02b — vínculo de parcela (só os lançamentos em parcelas/create com chave populam;
+          // os três nascem e morrem juntos pelo CHECK) + origem (categoria ORIGEM) + forma prevista.
+          launch_id: input.launchId ?? null,
+          installment_number: input.installmentNumber ?? null,
+          installment_total: input.installmentTotal ?? null,
+          origin_category_id: input.originCategoryId ?? null,
+          document_type_id: input.documentTypeId ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -75,12 +96,67 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
   }
 
   async list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
+    // B-LEG-M04-03a (§5.1) — COM vista, a lista é SQL cru: a ordem é o vencimento CIVIL (R9) e o total
+    // sai do MESMO predicado, contado antes do LIMIT. SEM vista, o caminho de hoje fica intocado.
+    if (input.view !== undefined) {
+      return this.listView(input);
+    }
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
       this.client.financialTitle.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.financialTitle.count({ where }),
     ]);
     return { items: items.map(mapRecord), total, limit: input.limit, offset: input.offset };
+  }
+
+  // B-LEG-M04-03a (§5.1, R8, R9) — a página da vista e o total do recorte, numa consulta só
+  // (COUNT(*) OVER () roda depois do WHERE e antes do LIMIT, então a paginação não muda o total).
+  private async listView(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
+    const filters = [Prisma.sql`tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
+    const rows = await this.client.$queryRaw<Array<TitleRecord & { row_total: number }>>`
+      SELECT financial_titles.*, COUNT(*) OVER ()::int AS row_total
+        FROM financial_titles
+       WHERE ${Prisma.join(filters, " AND ")}
+       ORDER BY ${DUE_CIVIL_DATE} ASC, id DESC
+       LIMIT ${input.limit} OFFSET ${input.offset}
+    `;
+    return {
+      items: rows.map((row) => mapRecord(row)),
+      total: rows[0]?.row_total ?? 0,
+      limit: input.limit,
+      offset: input.offset,
+    };
+  }
+
+  // B-LEG-M04-03a (R8) — contagem e somas do RECORTE INTEIRO, no SQL e em centavos (R1), pelo MESMO
+  // predicado da página (buildViewFilters) e ANTES de qualquer LIMIT. A linha de organização é própria
+  // (qualificada) para isolar a organização da soma — M6.
+  async aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    const filters = [Prisma.sql`financial_titles.tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
+    const rows = await this.client.$queryRaw<Array<{ row_count: number; amount_cents: string; paid_cents: string; abatement_cents: string }>>`
+      SELECT COUNT(*)::int AS row_count,
+             COALESCE(SUM(scope.amount_cents), 0)::bigint::text AS amount_cents,
+             COALESCE(SUM(scope.paid_cents), 0)::bigint::text AS paid_cents,
+             COALESCE(SUM(scope.abatement_cents), 0)::bigint::text AS abatement_cents
+        FROM (
+          SELECT (amount * 100)::bigint AS amount_cents,
+                 (paid_amount * 100)::bigint AS paid_cents,
+                 (abatement_amount * 100)::bigint AS abatement_cents
+            FROM financial_titles
+           WHERE ${Prisma.join(filters, " AND ")}
+        ) AS scope
+    `;
+    const row = rows[0];
+    const amountCents = Number(row?.amount_cents ?? "0");
+    const paidCents = Number(row?.paid_cents ?? "0");
+    const abatementCents = Number(row?.abatement_cents ?? "0");
+    return {
+      count: Number(row?.row_count ?? 0),
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
+    };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
@@ -110,6 +186,41 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-LEG-M04-02b (§3.4) — os títulos do lançamento em ordem de parcela, INCLUSIVE os excluídos
+  // logicamente (o replay os devolve com active=false). Sem filtro deleted_at de propósito.
+  async listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    const records = await this.client.financialTitle.findMany({
+      where: { tenant_id: tenantId, launch_id: launchId },
+      orderBy: [{ installment_number: "asc" }, { id: "asc" }],
+    });
+    return records.map(mapRecord);
+  }
+
+  // E1-3 — janela da chave legada: o título MAIS ANTIGO DAQUELE ator com a mesma client_action_id
+  // (criado antes do merge, quando a chave não tinha índice único). Determinístico por ator: created_at, id.
+  async findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    const record = await this.client.financialTitle.findFirst({
+      where: { tenant_id: tenantId, created_by: actorUserId, client_action_id: clientActionId },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return record ? mapRecord(record) : undefined;
+  }
+
+  // §3.4 — next-document: o maior `document` PURAMENTE NUMÉRICO (^[0-9]{1,9}$) entre os títulos NÃO
+  // excluídos da organização e da direção. Comparação NUMÉRICA (document é texto); sem nenhum -> undefined.
+  async findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ document: string | null }>>`
+      SELECT document FROM financial_titles
+       WHERE tenant_id = ${tenantId}::uuid
+         AND direction = ${direction}
+         AND deleted_at IS NULL
+         AND document ~ '^[0-9]{1,9}$'
+       ORDER BY document::bigint DESC
+       LIMIT 1
+    `;
+    return rows[0]?.document ?? undefined;
+  }
+
   async update(input: UpdateFinancialTitleInput): Promise<UpdateFinancialTitleResult> {
     try {
       // DIN-004 — um UNICO UPDATE composto. O predicado monetario e o CASE de status leem a
@@ -117,9 +228,12 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
       // por row lock (EvalPlanQual). Nenhum campo lateral pode escapar se o CAS falhar.
       const updatedCount = await this.client.$executeRaw`
         UPDATE financial_titles
-           SET party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
+           SET party_id = CASE WHEN ${input.partyId !== undefined} THEN ${input.partyId ?? null}::uuid ELSE party_id END,
+               party_name = CASE WHEN ${input.partyName !== undefined} THEN ${input.partyName ?? null} ELSE party_name END,
                document = CASE WHEN ${input.document !== undefined} THEN ${input.document ?? null} ELSE document END,
                category = CASE WHEN ${input.category !== undefined} THEN ${input.category ?? null} ELSE category END,
+               cost_center_id = CASE WHEN ${input.costCenterId !== undefined} THEN ${input.costCenterId ?? null}::uuid ELSE cost_center_id END,
+               financial_category_id = CASE WHEN ${input.financialCategoryId !== undefined} THEN ${input.financialCategoryId ?? null}::uuid ELSE financial_category_id END,
                description = CASE WHEN ${input.description !== undefined} THEN ${input.description ?? null} ELSE description END,
                amount = CASE WHEN ${input.amount !== undefined} THEN ${input.amount ?? null}::numeric(12,2) ELSE amount END,
                status = CASE
@@ -129,12 +243,15 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
                END,
                due_date = CASE WHEN ${input.dueDate !== undefined} THEN ${input.dueDate ?? null}::timestamptz ELSE due_date END,
                account_id = CASE WHEN ${input.accountId !== undefined} THEN ${input.accountId ?? null}::uuid ELSE account_id END,
+               origin_category_id = CASE WHEN ${input.originCategoryId !== undefined} THEN ${input.originCategoryId ?? null}::uuid ELSE origin_category_id END,
+               document_type_id = CASE WHEN ${input.documentTypeId !== undefined} THEN ${input.documentTypeId ?? null}::uuid ELSE document_type_id END,
                updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
                updated_at = now()
          WHERE tenant_id = ${input.tenantId}::uuid
            AND id = ${input.financialTitleId}::uuid
            AND deleted_at IS NULL
            AND (${input.amount === undefined} OR paid_amount <= ${input.amount ?? null}::numeric(12,2))
+           AND (${input.amount === undefined} OR abatement_amount <= 0)
       `;
       if (updatedCount > 0) {
         const title = await this.findById(input.tenantId, input.financialTitleId);
@@ -144,6 +261,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
 
       const current = await this.findByIdForUpdate(input.tenantId, input.financialTitleId);
       if (!current || current.deletedAt != null) return { outcome: "not_found" };
+      if (input.amount !== undefined && current.abatementAmount > 0) return { outcome: "title_has_active_abatement" };
       if (input.amount !== undefined && current.paidAmount > input.amount) return { outcome: "amount_below_paid" };
       throw new Error("financial title PATCH CAS matched zero rows without a classified cause");
     } catch (error) {
@@ -207,17 +325,20 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
   // do status deriva do mesmo paid_amount pré-update do predicado. updated_at manual (SQL cru não
   // passa pelo @updatedAt do Prisma).
   async applyPaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined> {
+    const abatementAmount = input.abatementAmount ?? 0;
     const updatedCount = await this.client.$executeRaw`
       UPDATE financial_titles
          SET paid_amount = paid_amount + (${input.amount})::numeric(12,2),
-             status = CASE WHEN paid_amount + (${input.amount})::numeric(12,2) >= amount THEN 'paid' ELSE 'partially_paid' END,
+             abatement_amount = abatement_amount + (${abatementAmount})::numeric(12,2),
+             status = CASE WHEN paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) >= amount THEN 'paid' ELSE 'partially_paid' END,
              updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
              updated_at = now()
        WHERE tenant_id = ${input.tenantId}::uuid
          AND id = ${input.financialTitleId}::uuid
          AND deleted_at IS NULL
          AND status NOT IN ('paid', 'cancelled')
-         AND paid_amount + (${input.amount})::numeric(12,2) <= amount
+         AND paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) <= amount
+         AND (${abatementAmount === 0} OR paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) = amount)
     `;
     if (updatedCount === 0) return undefined;
     return this.findById(input.tenantId, input.financialTitleId);
@@ -230,10 +351,12 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
   // espelha o CHECK do banco (backstop da migração 20260869000000). 0 linhas → undefined → o chamador
   // aborta a unidade inteira (a contrapartida NUNCA commita sem o título restaurado).
   async restorePaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined> {
+    const abatementAmount = input.abatementAmount ?? 0;
     const updatedCount = await this.client.$executeRaw`
       UPDATE financial_titles
          SET paid_amount = paid_amount - (${input.amount})::numeric(12,2),
-             status = CASE WHEN paid_amount - (${input.amount})::numeric(12,2) <= 0 THEN 'open' ELSE 'partially_paid' END,
+             abatement_amount = abatement_amount - (${abatementAmount})::numeric(12,2),
+             status = CASE WHEN paid_amount + abatement_amount - (${input.amount + abatementAmount})::numeric(12,2) <= 0 THEN 'open' ELSE 'partially_paid' END,
              updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
              updated_at = now()
        WHERE tenant_id = ${input.tenantId}::uuid
@@ -241,6 +364,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository 
          AND deleted_at IS NULL
          AND status IN ('paid', 'partially_paid')
          AND paid_amount - (${input.amount})::numeric(12,2) >= 0
+         AND abatement_amount - (${abatementAmount})::numeric(12,2) >= 0
+         AND (${abatementAmount > 0} OR abatement_amount = 0)
     `;
     if (updatedCount === 0) return undefined;
     return this.findById(input.tenantId, input.financialTitleId);
@@ -280,7 +405,7 @@ export async function assertPeriodOpenSharedInTx(
   }
 }
 
-export class RlsPrismaFinancialTitleRepository implements FinancialTitleRepository {
+export class RlsPrismaFinancialTitleRepository implements FinancialTitleRepository, FinancialTitleListAggregator {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
@@ -293,6 +418,10 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialTitleRepository(tx).list(input));
   }
+  // B-LEG-M04-03a (R8) — os totais do recorte, dentro do MESMO contexto de organização da página.
+  aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialTitleRepository(tx).aggregate(input));
+  }
   findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findById(tenantId, financialTitleId));
   }
@@ -301,6 +430,16 @@ export class RlsPrismaFinancialTitleRepository implements FinancialTitleReposito
   }
   findActiveBySource(tenantId: string, sourceType: string, sourceId: string, direction: string): Promise<FinancialTitle | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findActiveBySource(tenantId, sourceType, sourceId, direction));
+  }
+  // B-LEG-M04-02b — delegações RLS das leituras novas (mesmo idioma das demais).
+  listByLaunch(tenantId: string, launchId: string): Promise<FinancialTitle[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).listByLaunch(tenantId, launchId));
+  }
+  findFirstByClientActionId(tenantId: string, actorUserId: string, clientActionId: string): Promise<FinancialTitle | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findFirstByClientActionId(tenantId, actorUserId, clientActionId));
+  }
+  findMaxNumericDocument(tenantId: string, direction: string): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialTitleRepository(tx).findMaxNumericDocument(tenantId, direction));
   }
   update(input: UpdateFinancialTitleInput): Promise<UpdateFinancialTitleResult> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
@@ -367,17 +506,104 @@ export async function createPrismaFinancialPeriodCloseRepository(): Promise<RlsP
   return new RlsPrismaFinancialPeriodCloseRepository(prisma);
 }
 
+// B-LEG-M04-03a (§5.1) — o registro cru da tabela, como o $queryRaw devolve (a forma que mapRecord lê).
+type TitleRecord = Parameters<typeof mapRecord>[0];
+
+// B-LEG-M04-03a (R9) — ESPELHO SQL de civilDueDate (financial-title.validators.ts), a função ÚNICA do
+// vencimento civil: meia-noite UTC exata -> data UTC (é assim que o legado ancora vencimento "so data");
+// senão, data no fuso do negócio. Paridade TS x SQL conferida por teste (T3); alvo da mutação M1.
+const DUE_CIVIL_DATE = Prisma.sql`(CASE WHEN (due_date AT TIME ZONE 'UTC')::time = '00:00:00' THEN to_char(due_date AT TIME ZONE 'UTC', 'YYYY-MM-DD') ELSE to_char(due_date AT TIME ZONE ${BUSINESS_TIMEZONE}, 'YYYY-MM-DD') END)`;
+
+// B-LEG-M04-03a (§5.1) — busca NORMALIZADA (sem acento, sem maiúsculas). O banco não tem a extensão
+// `unaccent` e a fatia não cria migração, então a normalização é um `translate` com o MESMO mapa de
+// acentos dos dois lados (as constantes vêm dos validadores — uma verdade só).
+function normalizedColumn(column: "party_name" | "document"): Prisma.Sql {
+  return Prisma.sql`translate(lower(btrim(coalesce(${Prisma.raw(column)}, ''))), ${SEARCH_ACCENTED_CHARACTERS}, ${SEARCH_PLAIN_CHARACTERS})`;
+}
+
+function likePattern(needle: string): string {
+  return `%${escapeLikeNeedle(normalizeSearchText(needle))}%`;
+}
+
+// B-LEG-M04-03a (R8) — os filtros da vista, SEM a linha da organização (cada consulta acrescenta a sua:
+// a da página e a da soma). Um predicado só, usado pelas duas consultas, é o que garante que o total é o
+// do recorte inteiro — cada filtro removido aqui some das linhas E do total (M3).
+function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
+  const filters: Prisma.Sql[] = [];
+  if (!input.includeDeleted) filters.push(Prisma.sql`deleted_at IS NULL`);
+  // A vista traz as situações de aberto (o serviço as resolve; nunca o corpo).
+  if (input.statuses !== undefined) filters.push(Prisma.sql`status = ANY(${[...input.statuses]}::text[])`);
+  if (input.direction !== undefined) filters.push(Prisma.sql`direction = ${input.direction}`);
+  // B-LEG-M04-02a (§3.1) — o recorte de lados permitidos vale nas linhas E no total (M9).
+  if (input.directions !== undefined) filters.push(Prisma.sql`direction = ANY(${[...input.directions]}::text[])`);
+  if (input.status !== undefined) filters.push(Prisma.sql`status = ${input.status}`);
+  if (input.partyType !== undefined) filters.push(Prisma.sql`party_type = ${input.partyType}`);
+  if (input.partyId !== undefined) filters.push(Prisma.sql`party_id = ${input.partyId}::uuid`);
+  if (input.costCenterId !== undefined) filters.push(Prisma.sql`cost_center_id = ${input.costCenterId}::uuid`);
+  // B-LEG-M12-08b-a (§3, t2-14) — "sem centro de custo" é IS NULL, nunca igualdade com texto ou UUID.
+  if (input.withoutCostCenter === true) filters.push(Prisma.sql`cost_center_id IS NULL`);
+  if (input.financialCategoryId !== undefined) filters.push(Prisma.sql`financial_category_id = ${input.financialCategoryId}::uuid`);
+  if (input.originCategoryId !== undefined) filters.push(Prisma.sql`origin_category_id = ${input.originCategoryId}::uuid`);
+  if (input.documentTypeId !== undefined) filters.push(Prisma.sql`document_type_id = ${input.documentTypeId}::uuid`);
+  if (input.accountId !== undefined) filters.push(Prisma.sql`account_id = ${input.accountId}::uuid`);
+  if (input.launchId !== undefined) filters.push(Prisma.sql`launch_id = ${input.launchId}::uuid`);
+  if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
+  // `search` procura no nome OU no documento (o mesmo efeito do predicado em memória).
+  if (input.search !== undefined) {
+    filters.push(
+      Prisma.sql`(${normalizedColumn("party_name")} LIKE ${likePattern(input.search)} OR ${normalizedColumn("document")} LIKE ${likePattern(input.search)})`,
+    );
+  }
+  // B-LEG-M04-03a (R9) — o período da vista é a DATA CIVIL do vencimento, inclusivo nos dois limites.
+  if (input.dueCivilFrom !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} >= ${input.dueCivilFrom}`);
+  if (input.dueCivilTo !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} <= ${input.dueCivilTo}`);
+  if (input.dueFrom !== undefined) filters.push(Prisma.sql`due_date >= ${input.dueFrom}`);
+  if (input.dueTo !== undefined) filters.push(Prisma.sql`due_date <= ${input.dueTo}`);
+  if (input.overdue !== undefined) {
+    const today = deriveBusinessDate(new Date());
+    if (input.overdue === true) {
+      filters.push(Prisma.sql`${DUE_CIVIL_DATE} < ${today}`, Prisma.sql`status <> ALL(${[...NON_FINAL_EXCLUDED]}::text[])`);
+    } else {
+      filters.push(Prisma.sql`(${DUE_CIVIL_DATE} >= ${today} OR status = ANY(${[...NON_FINAL_EXCLUDED]}::text[]))`);
+    }
+  }
+  if (filters.length === 0) filters.push(Prisma.sql`TRUE`);
+  return filters;
+}
+
 function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereInput {
   const now = new Date();
   const and: Prisma.FinancialTitleWhereInput[] = [];
   if (input.direction !== undefined) and.push({ direction: input.direction });
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos, aplicado no WHERE (itens E total).
+  if (input.directions !== undefined) and.push({ direction: { in: [...input.directions] } });
   if (input.status !== undefined) and.push({ status: input.status });
   if (input.partyType !== undefined) and.push({ party_type: input.partyType });
+  if (input.costCenterId !== undefined) and.push({ cost_center_id: input.costCenterId });
+  if (input.withoutCostCenter === true) and.push({ cost_center_id: null });
+  if (input.financialCategoryId !== undefined) and.push({ financial_category_id: input.financialCategoryId });
+  // B-LEG-M04-01 — filtro por caixa/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  if (input.accountId !== undefined) and.push({ account_id: input.accountId });
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  if (input.launchId !== undefined) and.push({ launch_id: input.launchId });
+  if (input.originCategoryId !== undefined) and.push({ origin_category_id: input.originCategoryId });
+  if (input.documentTypeId !== undefined) and.push({ document_type_id: input.documentTypeId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
-  // overdue DERIVADO: vencido (due_date < agora) E status não-final. Espelha isTitleOverdue (InMemory).
-  if (input.overdue === true) and.push({ due_date: { lt: now }, status: { notIn: NON_FINAL_EXCLUDED } });
-  if (input.overdue === false) and.push({ OR: [{ due_date: { gte: now } }, { status: { in: NON_FINAL_EXCLUDED } }] });
+  // B-LEG-M04-03a (R9) — overdue DERIVADO pela data CIVIL do vencimento: vencido = civil(due_date) antes
+  // de hoje no fuso do negócio, com status não-final. Espelha isTitleOverdue (InMemory). Em filtro de
+  // instante: `due < Y` (meia-noite BR de hoje) E `due <> X` (meia-noite UTC de hoje) — X é o único
+  // instante dentro de `due < Y` cuja data civil é hoje (ramo da meia-noite UTC, R9).
+  if (input.overdue !== undefined) {
+    const today = deriveBusinessDate(now);
+    const utcMidnight = new Date(`${today}T00:00:00.000Z`);
+    const businessMidnight = parseBusinessDate(today);
+    if (input.overdue === true) {
+      and.push({ due_date: { lt: businessMidnight, not: utcMidnight }, status: { notIn: NON_FINAL_EXCLUDED } });
+    } else {
+      and.push({ OR: [{ due_date: { gte: businessMidnight } }, { due_date: utcMidnight }, { status: { in: NON_FINAL_EXCLUDED } }] });
+    }
+  }
 
   return {
     tenant_id: input.tenantId,
@@ -395,12 +621,15 @@ function mapRecord(record: {
   readonly party_name: string;
   readonly document: string | null;
   readonly category: string | null;
+  readonly cost_center_id: string | null;
+  readonly financial_category_id: string | null;
   readonly description: string | null;
   readonly amount: Prisma.Decimal;
   readonly currency: string;
   readonly issue_date: Date;
   readonly due_date: Date;
   readonly paid_amount: Prisma.Decimal;
+  readonly abatement_amount: Prisma.Decimal;
   readonly status: string;
   readonly competencia: string;
   readonly account_id: string | null;
@@ -410,6 +639,12 @@ function mapRecord(record: {
   readonly source_id: string | null;
   readonly parent_title_id: string | null;
   readonly client_action_id: string | null;
+  // B-LEG-M04-02b — vínculo de parcela + origem + forma.
+  readonly launch_id: string | null;
+  readonly installment_number: number | null;
+  readonly installment_total: number | null;
+  readonly origin_category_id: string | null;
+  readonly document_type_id: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -425,12 +660,15 @@ function mapRecord(record: {
     partyName: record.party_name,
     document: record.document ?? undefined,
     category: record.category ?? undefined,
+    costCenterId: record.cost_center_id ?? undefined,
+    financialCategoryId: record.financial_category_id ?? undefined,
     description: record.description ?? undefined,
     amount: Number(record.amount),
     currency: record.currency,
     issueDate: record.issue_date,
     dueDate: record.due_date,
     paidAmount: Number(record.paid_amount),
+    abatementAmount: Number(record.abatement_amount),
     status: record.status,
     competencia: record.competencia,
     accountId: record.account_id ?? undefined,
@@ -440,6 +678,11 @@ function mapRecord(record: {
     sourceId: record.source_id ?? undefined,
     parentTitleId: record.parent_title_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,
+    launchId: record.launch_id ?? undefined,
+    installmentNumber: record.installment_number ?? undefined,
+    installmentTotal: record.installment_total ?? undefined,
+    originCategoryId: record.origin_category_id ?? undefined,
+    documentTypeId: record.document_type_id ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -468,6 +711,13 @@ function translatePersistenceError(error: unknown): unknown {
     // `work_order` (as colunas da FK nova contêm work_order_id).
     if (target.includes("parent")) {
       return invalidParentTitleReferenceError();
+    }
+    // B-LEG-M04-02b — FKs novas: origem (categoria), forma (DocumentType) e lançamento.
+    if (target.includes("origin_category")) {
+      return invalidOriginCategoryReferenceError();
+    }
+    if (target.includes("document_type")) {
+      return invalidDocumentTypeReferenceError();
     }
     if (target.includes("work_order")) {
       return new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_work_order_reference", "The referenced work order does not exist for this tenant.");

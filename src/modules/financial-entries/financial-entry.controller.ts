@@ -1,9 +1,10 @@
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toFinancialAccountBalanceDto, toFinancialEntryDto, toFinancialEntryListDto } from "./financial-entry.dto.js";
+import { toFinancialAccountBalanceDto, toFinancialEntryDto, toFinancialEntryListDto, toFinancialStatementDto } from "./financial-entry.dto.js";
 import { FinancialEntryError, type FinancialEntry } from "./financial-entry.types.js";
 import type { FinancialEntryService } from "./financial-entry.service.js";
 
@@ -48,7 +49,8 @@ export class FinancialEntryController {
   }
 
   async reverse(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, context] = await this.resolveServiceWithActor(request);
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const item = await service.reverse(actor, readRouteParam(request.params.financialEntryId));
     await this.audit(request, "financial_entry.reversed", item);
     return { status: 201, data: toFinancialEntryDto(item) };
@@ -75,7 +77,8 @@ export class FinancialEntryController {
   }
 
   async payTitle(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, context] = await this.resolveServiceWithActor(request);
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const body = (request.body ?? {}) as Record<string, unknown>;
     let item: FinancialEntry;
     try {
@@ -99,6 +102,14 @@ export class FinancialEntryController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.balance(actor, readRouteParam(request.params.financialAccountId));
     return { data: toFinancialAccountBalanceDto(result) };
+  }
+
+  // B-LEG-M04-04 F1 — extrato com saldo corrente por linha e totais do recorte (leitura, sem auditoria de
+  // escrita). A query string inteira vai ao serviço; o DTO molda o wire camelCase.
+  async statement(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.statement(actor, readRouteParam(request.params.financialAccountId), request.query as Record<string, unknown>);
+    return { data: toFinancialStatementDto(result) };
   }
 
   // §2.8 — metadados SEM tenant_id nem valores sensíveis (nada de amount/description). Só a "forma" do

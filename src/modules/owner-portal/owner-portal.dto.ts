@@ -19,7 +19,11 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   AUCTION_CLOSED: "Leilão encerrado",
   DIRECT_RECYCLING: "Encaminhado à reciclagem",
   JUDICIAL_HOLD: "Sob bloqueio judicial",
+  TRANSFERRED_OUT: "Transferido",
+  // B-LEG-M01-01b — saída por ordem judicial (rótulo white-label, sem termo técnico).
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  CANCELLED: "Anulado",
 };
 
 // DD/MM/AAAA (pt-BR, UTC) — sem Intl (determinismo/leveza, mesmo espírito de formatMoneyLabel). Ω5P PR-17b:
@@ -55,7 +59,8 @@ export type OwnerPortalProcessDto = {
 export function toOwnerPortalProcessDto(
   process: ImpoundProcess,
   yard: { name: string; address: string } | undefined,
-  due: { totalDueCents: number; currency: string },
+  // Interno: veículo do sistema antigo em conferência. Só muda o rótulo; nenhum campo novo sai no contrato público.
+  due: { totalDueCents: number; currency: string; underReview?: true },
 ): OwnerPortalProcessDto {
   return {
     status: process.status,
@@ -63,7 +68,7 @@ export function toOwnerPortalProcessDto(
     yardPublicName: yard?.name ?? null,
     yardPublicAddress: yard?.address ?? null,
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
-    totalDueLabel: formatMoneyLabel(due.totalDueCents, due.currency),
+    totalDueLabel: due.underReview ? "Em conferência" : formatMoneyLabel(due.totalDueCents, due.currency),
   };
 }
 
@@ -173,6 +178,7 @@ export function toOwnerDossierDto(input: {
     items: ReadonlyArray<{ kind: "REMOVAL" | "DAILY" | "ADDITIONAL"; subtotalCents: number; count: number }>;
     capReached: boolean;
     totalDueCents: number;
+    underReview?: true;
   };
   plan: { ownerNotifDays: number; noticeEdictDay: number; auctionEligibleDay: number; requirements: ReadonlyArray<{ label: string; required: boolean }> } | undefined;
   photos: readonly OwnerDossierPhotoItem[];
@@ -181,7 +187,7 @@ export function toOwnerDossierDto(input: {
   const { process, yard, charges, plan, photos, now } = input;
   const items: OwnerDossierChargeItem[] = charges.items.map((item) => ({
     kindLabel: CHARGE_KIND_LABELS[item.kind],
-    subtotalLabel: formatMoneyLabel(item.subtotalCents, charges.currency),
+    subtotalLabel: charges.underReview ? "Em conferência" : formatMoneyLabel(item.subtotalCents, charges.currency),
     ...(item.kind === "DAILY" ? { dailyCount: item.count } : {}),
     ...(item.kind === "DAILY" && charges.capReached ? { capReachedLabel: "Teto de diárias atingido" } : {}),
   }));
@@ -199,7 +205,7 @@ export function toOwnerDossierDto(input: {
     },
     charges: {
       items,
-      totalDueLabel: formatMoneyLabel(charges.totalDueCents, charges.currency),
+      totalDueLabel: charges.underReview ? "Em conferência" : formatMoneyLabel(charges.totalDueCents, charges.currency),
     },
     deadlines: plan ? buildOwnerDossierDeadlines(process.enteredAt, plan, now) : [],
     requirements: (plan?.requirements ?? []).map((requirement) => ({ label: requirement.label, required: requirement.required })),

@@ -27,18 +27,20 @@ export type ScopedPriceTableResolver = (input: {
   readonly tenantId: string;
   readonly scope: string | null;
   readonly vehicleCategory: string | null;
+  readonly branchId: string | null;
   readonly date: Date;
 }) => Promise<ReadonlySet<string>>;
 
 export async function resolvePublishedPriceTableIdsScoped(
   repo: Pick<PriceTableRepository, "findPublishedInBucket">,
-  input: { readonly tenantId: string; readonly scope: string | null; readonly vehicleCategory: string | null; readonly date: Date },
+  input: { readonly tenantId: string; readonly scope: string | null; readonly vehicleCategory: string | null; readonly branchId?: string | null; readonly date: Date },
 ): Promise<Set<string>> {
   // "Cobre a data D" = janela [valid_from, valid_to] sobrepõe [D, D]. Filtro no servidor, sem teto de página.
   const tables = await repo.findPublishedInBucket({
     tenantId: input.tenantId,
     scope: input.scope,
     vehicleCategory: input.vehicleCategory,
+    branchId: input.branchId ?? null,
     from: input.date,
     to: input.date,
   });
@@ -59,6 +61,7 @@ export type OverlapTable = {
   readonly id: string;
   readonly scope: string | null;
   readonly vehicleCategory: string | null;
+  readonly branchId: string | null;
   readonly validFrom: Date | null;
   readonly validTo: Date | null;
   readonly serviceKeys: ReadonlySet<string>; // chaves "service|customer" (F8).
@@ -75,7 +78,7 @@ export function detectTariffOverlap(candidate: OverlapTable, others: readonly Ov
 }
 
 function sameBucket(a: OverlapTable, b: OverlapTable): boolean {
-  return bucketKey(a.scope) === bucketKey(b.scope) && bucketKey(a.vehicleCategory) === bucketKey(b.vehicleCategory);
+  return bucketKey(a.branchId) === bucketKey(b.branchId) && bucketKey(a.scope) === bucketKey(b.scope) && bucketKey(a.vehicleCategory) === bucketKey(b.vehicleCategory);
 }
 
 function bucketKey(value: string | null): string {
@@ -110,6 +113,7 @@ export type TariffOverlapChecker = (input: {
   readonly priceTableId: string;
   readonly scope: string | null;
   readonly vehicleCategory: string | null;
+  readonly branchId: string | null;
   readonly validFrom: Date | null;
   readonly validTo: Date | null;
 }) => Promise<boolean>;
@@ -123,6 +127,7 @@ export function buildTariffOverlapChecker(
       id: input.priceTableId,
       scope: input.scope,
       vehicleCategory: input.vehicleCategory,
+      branchId: input.branchId,
       validFrom: input.validFrom,
       validTo: input.validTo,
       serviceKeys: await serviceKeysOf(tariffRepo, input.tenantId, input.priceTableId),
@@ -154,6 +159,7 @@ export function buildTariffMutationOverlapChecker(
       id: table.id,
       scope: table.scope ?? null,
       vehicleCategory: table.vehicleCategory ?? null,
+      branchId: table.branchId ?? null,
       validFrom: table.validFrom ?? null,
       validTo: table.validTo ?? null,
       serviceKeys: new Set([...existing, serviceCustomerKey(input.incomingServiceCatalogId, input.incomingCustomerId)]),
@@ -174,6 +180,7 @@ async function bucketPeers(
     tenantId,
     scope: candidate.scope,
     vehicleCategory: candidate.vehicleCategory,
+    branchId: candidate.branchId,
     from: candidate.validFrom,
     to: candidate.validTo,
   });
@@ -184,6 +191,7 @@ async function bucketPeers(
         id: table.id,
         scope: table.scope ?? null,
         vehicleCategory: table.vehicleCategory ?? null,
+        branchId: table.branchId ?? null,
         validFrom: table.validFrom ?? null,
         validTo: table.validTo ?? null,
         serviceKeys: await serviceKeysOf(tariffRepo, tenantId, table.id),

@@ -1,30 +1,131 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
+  adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptCustodyHistoryResponse,
+  adaptEntryChargePreviewResponse,
   adaptEventsResponse,
+  adaptExitAggregatesResponse,
+  adaptProcessExitActResponse,
+  adaptInspectionCorrectionResponse,
+  adaptInspectionDraftResponse,
   adaptInspectionResponse,
+  adaptInspectionVersionsResponse,
+  adaptInspectionPhotoHistoryResponse,
+  adaptInspectionPhotoResponse,
+  adaptProcessCreateResponse,
   adaptProcessDetailResponse,
   adaptProcessesResponse,
+  adaptRepairPresentationPage,
   adaptVerifyResponse,
+  adaptVehicleLookupPage,
+  adaptVehicleLookupQuota,
+  adaptVehicleLookupResult,
 } from "./processes.adapter";
 import type {
   ChecklistRunSummaryItem,
+  HoldProcessInput,
+  ReenterProcessInput,
+  ReleaseProcessHoldInput,
+  VoidProcessInput,
   CustodyEventItem,
   CustodyHistoryItem,
+  EntryChargePreview,
+  EntryChargePreviewParams,
+  ExitAggregates,
+  ExitQueue,
+  JudicialExitInput,
+  OtherDestinationExitInput,
+  ProcessExitAct,
+  InspectionCorrectionField,
+  InspectionCorrectionInput,
+  InspectionCorrectionResult,
+  InspectionVersionsData,
+  InspectionDraftResult,
   InspectionView,
+  InspectionPhotoHistoryItem,
+  InspectionPhotoItem,
+  InspectionPhotoStage,
+  ProcessBranchOptions,
   ProcessCreatePayload,
+  ProcessCreateResult,
   ProcessDetail,
+  ProcessPartyDto,
+  ProcessPartyInsight,
+  PartyRegistrySearchResult,
+  PersonGap,
+  ProcessFiltersPreference,
+  RegisterProcessPartyBody,
+  ProcessUpdatePayload,
   ProcessesApiContext,
   ProcessesData,
   ProcessesFilters,
   VerifyResult,
+  VehicleLookupItem,
+  VehicleLookupQuota,
 } from "./processes.types";
+import type { IssuingLetterhead } from "../../registry/branches/branches.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 const PROCESS_PAGE_LIMIT = 100;
 const PROCESS_MAX_PAGES = 50;
+
+function dataArray<T>(response: unknown): T[] {
+  if (typeof response !== "object" || response === null || !("data" in response)) return [];
+  return Array.isArray(response.data) ? response.data as T[] : [];
+}
+
+export async function listProcessParties(context: ProcessesApiContext, processId: string): Promise<ProcessPartyDto[]> {
+  if (isMockMode()) return [];
+  return dataArray<ProcessPartyDto>(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties`, context));
+}
+
+export async function listProcessPartyInsights(context: ProcessesApiContext, processId: string): Promise<ProcessPartyInsight[]> {
+  if (isMockMode()) return [];
+  return dataArray<ProcessPartyInsight>(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/insights`, context));
+}
+
+export async function registerProcessParty(context: ProcessesApiContext, processId: string, body: RegisterProcessPartyBody): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties`, { ...context, method: "POST", body });
+}
+
+export async function endProcessPartyRole(context: ProcessesApiContext, processId: string, roleId: string): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/${encodeURIComponent(roleId)}/end`, { ...context, method: "POST" });
+}
+
+export async function correctProcessPartyAddress(context: ProcessesApiContext, partyId: string, address: { street: string; number: string; complement: string; neighborhood: string; city: string; state: string; postalCode: string; ibgeCode: string }): Promise<void> {
+  await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}/address`, {
+    ...context, method: "PATCH", body: { street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state, postal_code: address.postalCode, ibge_code: address.ibgeCode, source: "operator" },
+  });
+}
+
+export async function searchPartyRegistry(context: ProcessesApiContext, search: string): Promise<PartyRegistrySearchResult> {
+  const response = await apiRequest<{ data?: PartyRegistrySearchResult }>("/parties/registry/search", {
+    ...context,
+    method: "POST",
+    body: { search: search.trim(), page: 1, page_size: 25 },
+  });
+  return response.data ?? { rows: [], total: 0, page: 1, pageSize: 25 };
+}
+
+export async function getProcessFiltersPreference(context: ProcessesApiContext): Promise<ProcessFiltersPreference> {
+  if (isMockMode()) return {};
+  const response = await apiRequest<{ data?: ProcessFiltersPreference }>("/parties/process-filters/preferences", context);
+  return response.data ?? {};
+}
+
+export async function saveProcessFiltersPreference(context: ProcessesApiContext, personGap: PersonGap | null): Promise<void> {
+  await apiRequest<unknown>("/parties/process-filters/preferences", { ...context, method: "PUT", body: { person_gap: personGap } });
+}
+
+export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
+  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/inspection\/photos\/[^/?#]+\/download$/.test(downloadPath)) {
+    throw new Error("Foto de vistoria indisponível.");
+  }
+  const result = await apiBlobRequest(downloadPath.slice("/api/v1".length), { ...context, signal });
+  return result.blob;
+}
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
 export async function listProcessesFromApi(context: ProcessesApiContext, params: Partial<ProcessesFilters> = {}): Promise<ProcessesData> {
@@ -35,14 +136,36 @@ export async function listProcessesFromApi(context: ProcessesApiContext, params:
   try {
     const response = await apiRequest<unknown>(`/impound-processes${buildQuery(params)}`, context);
     return adaptProcessesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os processos de custódia.",
+      ...(error instanceof ApiError ? { fallbackStatus: error.status } : {}),
     };
   }
+}
+
+// B-LEG-M01-04 (04b, E-M.3) — contagem de UMA consulta: a mesma lista com `limit=1`, lida pelo `pagination.total` do
+// servidor. Nenhuma soma nem combinação de consultas na tela. Mock, erro ou negado → null (a tela mostra "—", nunca 0).
+export async function countProcesses(context: ProcessesApiContext, params: Partial<ProcessesFilters>): Promise<number | null> {
+  if (isMockMode()) return null;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes${buildQuery({ ...params, limit: 1, offset: 0, sortBy: undefined })}`, context);
+    return serverTotal(response);
+  } catch {
+    return null;
+  }
+}
+
+// Só o total que o servidor DEVOLVEU (`pagination.total`, na raiz ou em `data`); sem ele, null (nunca o tamanho da página).
+function serverTotal(response: unknown): number | null {
+  const root = typeof response === "object" && response !== null ? (response as Record<string, unknown>) : {};
+  const data = typeof root.data === "object" && root.data !== null && !Array.isArray(root.data) ? (root.data as Record<string, unknown>) : {};
+  const pagination = (root.pagination ?? data.pagination) as Record<string, unknown> | undefined;
+  const total = typeof pagination === "object" && pagination !== null ? pagination.total : undefined;
+  return typeof total === "number" && Number.isFinite(total) && total >= 0 ? total : null;
 }
 
 // Processos de um pátio — usado no JOIN client-side do mapa (placa/status por currentProcessId). Mock → vazio.
@@ -74,8 +197,47 @@ export async function getProcess(context: ProcessesApiContext, processId: string
   return adaptProcessDetailResponse(response);
 }
 
-export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessDetail | null> {
-  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: toCreateBody(payload) });
+export async function getIssuingLetterhead(context: ProcessesApiContext, processId: string): Promise<IssuingLetterhead> {
+  const response = await apiRequest<{ readonly data: IssuingLetterhead }>(
+    `/impound-processes/${encodeURIComponent(processId)}/issuing-letterhead`,
+    context,
+  );
+  return response.data;
+}
+
+// B-LEG-M12-12b — a criação devolve o processo e os avisos da entrada (ex.: sem tarifa vigente).
+export async function createProcess(context: ProcessesApiContext, payload: ProcessCreatePayload): Promise<ProcessCreateResult> {
+  const response = await apiRequest<unknown>("/impound-processes", { ...context, method: "POST", body: buildProcessCreateBody(payload) });
+  return adaptProcessCreateResponse(response);
+}
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada (o servidor resolve a tarifa; a tela só mostra e devolve o
+// que mostrou). Mock → sem itens e sem diária (D-007: nada de valor inventado). Erro sobe para a tela decidir o estado.
+export async function listEntryChargePreview(context: ProcessesApiContext, params: EntryChargePreviewParams): Promise<EntryChargePreview> {
+  if (isMockMode()) return { currency: "BRL", items: [], daily: null, warnings: [] };
+  const query = new URLSearchParams({ profile_id: params.profileId, yard_id: params.yardId });
+  if (params.branchId) query.set("branch_id", params.branchId);
+  if (params.vehicleTypeId) query.set("vehicle_type_id", params.vehicleTypeId);
+  if (params.enteredAt) query.set("entered_at", params.enteredAt);
+  const response = await apiRequest<unknown>(`/impound-processes/entry-charge-preview?${query.toString()}`, context);
+  return adaptEntryChargePreviewResponse(response);
+}
+
+// B-LEG-M12-12b — setores e UOPs do recorte do usuário (modal de entrada e filtro da lista). Com pátio, vêm também
+// as UOPs dele. Mock → listas vazias (D-007); erro sobe para a tela decidir o estado.
+export async function listProcessBranchOptions(context: ProcessesApiContext, yardId?: string): Promise<ProcessBranchOptions> {
+  if (isMockMode()) return { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null };
+  const query = yardId ? `?${new URLSearchParams({ yard_id: yardId }).toString()}` : "";
+  const response = await apiRequest<unknown>(`/impound-processes/branch-options${query}`, context);
+  return adaptBranchOptionsResponse(response);
+}
+
+export async function updateProcess(context: ProcessesApiContext, processId: string, patch: ProcessUpdatePayload): Promise<ProcessDetail | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}`, {
+    ...context,
+    method: "PATCH",
+    body: toProcessBody(patch),
+  });
   return adaptProcessDetailResponse(response);
 }
 
@@ -105,6 +267,106 @@ export async function getInspection(context: ProcessesApiContext, processId: str
   }
 }
 
+// B-FECHA-RECEPCAO-TELA (F1b) — rascunho e conclusão da vistoria de recepção (`impound:inspect`; o servidor confere de
+// novo). O corpo leva só os campos que mudaram e a revisão que a tela leu. Erros sobem como ApiError.
+export async function saveInspection(
+  context: ProcessesApiContext,
+  processId: string,
+  changes: Readonly<Record<string, string>>,
+  expectedDraftRevision?: string,
+): Promise<InspectionDraftResult> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection`, {
+    ...context,
+    method: "PUT",
+    body: { ...changes, ...(expectedDraftRevision ? { expected_draft_revision: expectedDraftRevision } : {}) },
+  });
+  return requireInspectionDraft(response);
+}
+
+export async function completeInspection(context: ProcessesApiContext, processId: string): Promise<InspectionDraftResult> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/complete`, { ...context, method: "POST" });
+  return requireInspectionDraft(response);
+}
+
+function requireInspectionDraft(response: unknown): InspectionDraftResult {
+  const result = adaptInspectionDraftResponse(response);
+  if (!result) throw new Error("Resposta da vistoria sem dados.");
+  return result;
+}
+
+export async function uploadInspectionPhoto(
+  context: ProcessesApiContext,
+  processId: string,
+  stage: InspectionPhotoStage,
+  position: string,
+  file: File,
+  presentationId?: string,
+  // B-FECHA-RECEPCAO-TELA — chave de reenvio: a mesma foto mandada de novo depois de uma resposta perdida não entra duas vezes.
+  clientActionId?: string,
+): Promise<InspectionPhotoItem | null> {
+  const body = new FormData();
+  body.append("stage", stage);
+  body.append("position", position);
+  if (presentationId) body.append("presentation_id", presentationId);
+  if (clientActionId) body.append("client_action_id", clientActionId);
+  body.append("file", file);
+  const response = await apiFormDataRequest<unknown>(`/impound-processes/${processId}/inspection/photos`, {
+    ...context,
+    method: "POST",
+    body,
+  });
+  return adaptInspectionPhotoResponse(response);
+}
+
+// B-LEG-M02-08 (#722, na main): foto de Reparos só entra numa obrigação de reapresentação ABERTA. A leitura
+// disponível é a lista do tenant (sem filtro por processo), paginada no mesmo padrão de listProcessesByYard.
+// "Aberta" espelha o serviço: nem presentedAt nem voidedAt — o prazo vencido (OVERDUE) continua aberto.
+export async function findOpenRepairPresentationId(context: ProcessesApiContext, processId: string): Promise<string | null> {
+  if (isMockMode() || !processId) return null;
+  let seen = 0;
+  for (let pageIndex = 0; pageIndex < PROCESS_MAX_PAGES; pageIndex += 1) {
+    const query = new URLSearchParams({
+      page: String(pageIndex + 1),
+      page_size: String(PROCESS_PAGE_LIMIT),
+    });
+    const response = await apiRequest<unknown>(`/impound-presentations?${query.toString()}`, context);
+    const page = adaptRepairPresentationPage(response);
+    const match = page.items.find((item) => item.processId === processId && item.open);
+    if (match) return match.id;
+    seen += page.items.length;
+    if (page.items.length < PROCESS_PAGE_LIMIT || seen >= page.total) break;
+  }
+  return null;
+}
+
+export async function invalidateInspectionPhoto(
+  context: ProcessesApiContext,
+  processId: string,
+  photoId: string,
+  reason: string,
+): Promise<InspectionPhotoHistoryItem | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/photos/${photoId}/invalidate`, {
+    ...context,
+    method: "POST",
+    body: { reason },
+  });
+  return adaptInspectionPhotoHistoryResponse([readDataEnvelope(response)])[0] ?? null;
+}
+
+export async function listInspectionPhotoHistory(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<InspectionPhotoHistoryItem[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/photos/history`, context);
+  return adaptInspectionPhotoHistoryResponse(response);
+}
+
+function readDataEnvelope(response: unknown): unknown {
+  if (!response || typeof response !== "object" || Array.isArray(response)) return response;
+  return "data" in response ? (response as { data?: unknown }).data : response;
+}
+
 // Ω-VID PR-08 — Checklist do Guincho vinculado ao processo (aba do dossiê). GET /impound-processes/:id/checklist-runs
 // sob guarda DUPLA no backend (impound:read + checklist_runs:read); o endpoint devolve o resumo ESTREITO {items}.
 // Mock → []; erros (403 denied / outros) sobem para o hook decidir o estado. Consome o AUTO-link criado no PR-05.
@@ -112,6 +374,55 @@ export async function listProcessChecklistRuns(context: ProcessesApiContext, pro
   if (isMockMode()) return [];
   const response = await apiRequest<unknown>(`/impound-processes/${processId}/checklist-runs`, context);
   return adaptChecklistRunsResponse(response);
+}
+
+// B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (contrato §3.6.4, `impound:read`). Mock → sem versão (D-007,
+// nada fabricado); 404 `inspection_not_found` (processo sem vistoria) → lista vazia honesta; o resto sobe para o hook.
+export async function listInspectionVersions(context: ProcessesApiContext, processId: string): Promise<InspectionVersionsData> {
+  if (isMockMode()) return { currentVersion: 1, items: [] };
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/versions`, context);
+    return adaptInspectionVersionsResponse(response);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { currentVersion: 1, items: [] };
+    throw error;
+  }
+}
+
+// O corpo do POST em snake_case, só com os campos que mudaram (ausente mantém; `null` limpa) — o servidor recusa corpo
+// sem campo do laudo (`inspection_correction_empty`) e nunca recebe placa, lacre, organização ou autor daqui.
+const CORRECTION_BODY_KEYS: Readonly<Record<InspectionCorrectionField, string>> = {
+  agentName: "agent_name",
+  odometerKm: "odometer_km",
+  tiresState: "tires_state",
+  bodyworkState: "bodywork_state",
+  paintState: "paint_state",
+  internalObjects: "internal_objects",
+  missingEquipment: "missing_equipment",
+  observations: "observations",
+};
+
+export function buildInspectionCorrectionBody(input: InspectionCorrectionInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { reason: input.reason.trim(), expected_version: input.expectedVersion };
+  for (const [field, key] of Object.entries(CORRECTION_BODY_KEYS) as [InspectionCorrectionField, string][]) {
+    if (!(field in input.changes)) continue;
+    const value = input.changes[field];
+    body[key] = value === null || value === undefined || value.trim() === "" ? null : value.trim();
+  }
+  return body;
+}
+
+// B-LEG-M02-10 fatia 10d — correção da vistoria concluída (`impound:inspect`, gestão e admins; o backend confere de novo).
+// Erros sobem como ApiError (o `reason` estável decide a mensagem na tela: 409 `inspection_version_stale` preserva o
+// formulário). No mock não há vistoria para corrigir: recusa honesta, nada inventado.
+export async function correctInspection(context: ProcessesApiContext, processId: string, input: InspectionCorrectionInput): Promise<InspectionCorrectionResult> {
+  if (isMockMode()) throw new ApiError(404, "Recurso não encontrado.", "IMPOUND_NOT_FOUND", "inspection_not_found");
+  const response = await apiRequest<unknown>(`/impound-processes/${processId}/inspection/versions`, {
+    ...context,
+    method: "POST",
+    body: buildInspectionCorrectionBody(input),
+  });
+  return adaptInspectionCorrectionResponse(response);
 }
 
 // Ω-VID PR-09 — Histórico de Custódias: os outros processos do MESMO veículo (identidade). GET /impound-processes/
@@ -143,13 +454,33 @@ export async function moveSpot(context: ProcessesApiContext, processId: string, 
   return adaptProcessDetailResponse(response);
 }
 
-// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos.
-function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
+// Corpo em snake_case (contrato REST do backend — impound.service.ts create). Só campos preenchidos. Exportada para o
+// teste de contrato da tela (B-LEG-M12-12b).
+export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   const body: Record<string, unknown> = {
     profile_id: payload.profileId,
     origin_authority: payload.originAuthority.trim(),
   };
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — com a chave, o reenvio devolve o mesmo processo; e a tela pede o aviso de placa aberta.
+  if (payload.actionId) Object.assign(body, { client_action_id: payload.actionId, warn_open_process: true });
+  if (payload.confirmOpenProcess) body.confirm_open_process = true;
   if (payload.yardId) body.yard_id = payload.yardId;
+  if (payload.branchId) body.branch_id = payload.branchId;
+  if (payload.uopId) body.uop_id = payload.uopId;
+  const removal = {
+    sealNumber: "seal_number",
+    engineNumber: "engine_number",
+    removalCalledTime: "removal_called_time",
+    removalArrivalTime: "removal_arrival_time",
+    removalOriginCity: "removal_origin_city",
+    removalDestinationCity: "removal_destination_city",
+  } as const;
+  for (const [key, alias] of Object.entries(removal) as Array<[keyof typeof removal, string]>) {
+    const value = payload[key]?.trim();
+    if (value) body[alias] = value;
+  }
+  const distance = payload.removalDistanceKm?.trim().replace(",", ".");
+  if (distance) body.removal_distance_km = distance;
   if (payload.vehicleUnidentified) {
     body.vehicle_unidentified = true;
     if (payload.unidentifiedReason?.trim()) body.unidentified_reason = payload.unidentifiedReason.trim();
@@ -162,19 +493,335 @@ function toCreateBody(payload: ProcessCreatePayload): Record<string, unknown> {
   if (payload.vehicleModel?.trim()) body.vehicle_model = payload.vehicleModel.trim();
   if (payload.vehicleColor?.trim()) body.vehicle_color = payload.vehicleColor.trim();
   if (typeof payload.vehicleYear === "number" && Number.isFinite(payload.vehicleYear)) body.vehicle_year = payload.vehicleYear;
+  if (payload.vehicleTypeId) body.vehicle_type_id = payload.vehicleTypeId;
+  if (payload.removalDocumentNumber?.trim()) body.removal_document_number = payload.removalDocumentNumber.trim();
+  if (payload.driverName?.trim()) body.driver_name = payload.driverName.trim();
+  if (payload.ownerName?.trim()) body.owner_name = payload.ownerName.trim();
+  if (payload.ownerAddress) {
+    const aliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(aliases) as Array<[keyof typeof aliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
+    }
+  }
   if (payload.originAgentName?.trim()) body.origin_agent_name = payload.originAgentName.trim();
   if (payload.authorityCaseNumber?.trim()) body.authority_case_number = payload.authorityCaseNumber.trim();
   if (payload.incidentReportNumber?.trim()) body.incident_report_number = payload.incidentReportNumber.trim();
   if (payload.legalBasis?.trim()) body.legal_basis = payload.legalBasis.trim();
+  // B-LEG-M12-12C — data de entrada informada, motivo (outro dia) e os itens confirmados, com a tarifa e o valor da prévia.
+  if (payload.enteredAt?.trim()) body.entered_at = payload.enteredAt.trim();
+  if (payload.entryDateReason?.trim()) body.entry_date_reason = payload.entryDateReason.trim();
+  if (payload.chargeItems && payload.chargeItems.length > 0) {
+    body.charge_items = payload.chargeItems.map((item) => ({
+      source: item.source,
+      kind: item.kind,
+      tariff_id: item.tariffId,
+      service_catalog_id: item.serviceCatalogId,
+      quantity: item.quantity,
+      unit_amount: item.unitAmount,
+      currency: item.currency,
+    }));
+  }
   return body;
 }
 
-function buildQuery(params: Partial<ProcessesFilters>): string {
+export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unknown> {
+  const aliases: ReadonlyArray<readonly [keyof ProcessUpdatePayload, string]> = [
+    ["vehiclePlate", "vehicle_plate"], ["vehicleChassis", "vehicle_chassis"],
+    ["vehicleRenavam", "vehicle_renavam"], ["vehicleBrand", "vehicle_brand"],
+    ["vehicleModel", "vehicle_model"], ["vehicleColor", "vehicle_color"],
+    ["vehicleYear", "vehicle_year"], ["vehicleTypeId", "vehicle_type_id"],
+    ["removalDocumentNumber", "removal_document_number"], ["driverName", "driver_name"],
+    ["ownerName", "owner_name"], ["enteredAt", "entered_at"], ["entryDateReason", "entry_date_reason"],
+    ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
+    ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
+    ["financialInstitutionId", "financial_institution_id"],
+  ];
+  const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
+  if (payload.ownerAddress) {
+    const addressAliases = { postalCode: "owner_postal_code", street: "owner_street", number: "owner_number", complement: "owner_complement", neighborhood: "owner_neighborhood", city: "owner_city", state: "owner_state", ibge: "owner_ibge" } as const;
+    for (const [key, alias] of Object.entries(addressAliases) as Array<[keyof typeof addressAliases, string]>) {
+      const value = payload.ownerAddress[key];
+      if (value === undefined) continue;
+      body[alias] = typeof value === "string" && value.trim() ? value.trim() : value;
+    }
+  }
+  return body;
+}
+
+// Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).
+export function buildQuery(params: Partial<ProcessesFilters>): string {
   const query = new URLSearchParams();
+  if (params.personGap) query.set("person_gap", params.personGap);
   if (params.status && params.status !== "all") query.set("status", params.status);
+  if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
+  if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
+  if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
+  if (params.financed !== undefined) query.set("financed", String(params.financed));
   const plate = params.plate?.trim();
   if (plate) query.set("plate", plate);
+  const search = params.search?.trim();
+  if (search) query.set("search", search);
+  const authority = params.authority?.trim();
+  if (authority) query.set("authority", authority);
+  if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
+  if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  // B-LEG-M01-04 (04b) — campo de data do período (entrada/saída) e filtro de restrição ativa (um tipo ou ANY).
+  if (params.periodField) query.set("period_field", params.periodField);
+  if (params.restrictionType) query.set("restriction_type", params.restrictionType);
+  if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
+  // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (o servidor recusa sem fila R/O).
+  if (params.exitKind) query.set("kind", params.exitKind);
+  if (params.destinationType) query.set("destination_type", params.destinationType);
+  if (typeof params.yardDaysMin === "number" && Number.isFinite(params.yardDaysMin)) query.set("yard_days_min", String(params.yardDaysMin));
+  if (typeof params.yardDaysMax === "number" && Number.isFinite(params.yardDaysMax)) query.set("yard_days_max", String(params.yardDaysMax));
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
+  if (params.sortBy) {
+    query.set("sort_by", params.sortBy);
+    query.set("sort_dir", params.sortDir === "desc" ? "desc" : "asc");
+  }
   return query.size ? `?${query.toString()}` : "";
+}
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo (rotas da 13a1, `parties:external_lookup`). Leitura do saldo do
+// ator, do histórico do processo e a consulta paga. Mock → nada inventado (D-007): saldo nulo e histórico vazio; o
+// POST nunca é dublado. Erros sobem como `ApiError` (status + reason) para o painel dizer o que aconteceu.
+const VEHICLE_LOOKUP_PAGE_LIMIT = 100;
+
+export async function getExternalLookupQuota(context: ProcessesApiContext): Promise<VehicleLookupQuota | null> {
+  if (isMockMode()) return null;
+  return adaptVehicleLookupQuota(await apiRequest<unknown>("/parties/external-lookups/me", context));
+}
+
+export async function listVehicleLookups(context: ProcessesApiContext, processId: string): Promise<VehicleLookupItem[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context);
+  return adaptVehicleLookupPage(response).items;
+}
+
+export async function runVehicleLookup(context: ProcessesApiContext, processId: string, clientActionId: string): Promise<VehicleLookupItem | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookup`, {
+    ...context,
+    method: "POST",
+    body: { client_action_id: clientActionId },
+  });
+  return adaptVehicleLookupResult(response);
+}
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída e registro do ato de saída ───────────────
+
+/** Erro do registro de saída: guarda o status e o `reason` do servidor; a tela traduz, nunca mostra o corpo cru. */
+export class ProcessExitError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string | null,
+  ) {
+    super(processExitErrorMessage(reason, status));
+    this.name = "ProcessExitError";
+  }
+}
+
+const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
+  no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
+  exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.",
+  debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
+};
+
+export function processExitErrorMessage(reason: string | null, status: number): string {
+  if (reason && EXIT_ERROR_MESSAGES[reason]) return EXIT_ERROR_MESSAGES[reason]!;
+  if (status === 403) return "O seu perfil não permite registrar esta saída.";
+  if (status === 409) return "A situação do processo mudou e a saída não pode ser registrada agora. Recarregue a ficha.";
+  if (status === 400 || status === 422) return "Confira os dados da saída: algum campo não foi aceito.";
+  return "Não foi possível registrar a saída.";
+}
+
+function exitError(error: unknown): ProcessExitError {
+  if (error instanceof ProcessExitError) return error;
+  if (error instanceof ApiError) return new ProcessExitError(error.status, error.reason ?? null);
+  return new ProcessExitError(0, "network");
+}
+
+/**
+ * GET /impound-processes/exit-aggregates?queue=… — os números das análises (B) e da fila (C), contados no servidor com o
+ * mesmo recorte de pátio e organização da lista. Mock → null (a tela mostra "sem dado do servidor", nunca inventa);
+ * erro → ProcessExitError com o status (403 vira "acesso não permitido").
+ */
+export async function getExitAggregates(
+  context: ProcessesApiContext,
+  queue: ExitQueue,
+  params: { readonly yardId?: string; readonly periodStart?: string; readonly periodEnd?: string } = {},
+): Promise<ExitAggregates | null> {
+  if (isMockMode()) return null;
+  const query = new URLSearchParams({ queue });
+  if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
+  if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/exit-aggregates?${query.toString()}`, context);
+    const aggregates = adaptExitAggregatesResponse(response);
+    if (!aggregates) throw new ProcessExitError(502, "aggregates_contract_invalid");
+    return aggregates;
+  } catch (error) {
+    throw exitError(error);
+  }
+}
+
+/** POST /impound-processes/:id/exits (impound:transition). Uma transação no servidor; erro = nada muda. */
+export async function registerOtherDestinationExit(
+  context: ProcessesApiContext,
+  processId: string,
+  input: OtherDestinationExitInput,
+): Promise<ProcessExitAct> {
+  if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
+  const body: Record<string, unknown> = {
+    destination_type: input.destinationType,
+    exit_at: input.exitAt,
+    reason: input.reason,
+  };
+  if (input.destinationRef?.trim()) body.destination_ref = input.destinationRef.trim();
+  if (input.destinationYardId) body.destination_yard_id = input.destinationYardId;
+  if (input.destinationSpotId) body.destination_spot_id = input.destinationSpotId;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
+    const act = adaptProcessExitActResponse(response);
+    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
+    return act;
+  } catch (error) {
+    throw exitError(error);
+  }
+}
+
+/** POST /impound-processes/:id/judicial-exit (impound:transition + release:process). O débito fica em aberto. */
+export async function registerJudicialExit(context: ProcessesApiContext, processId: string, input: JudicialExitInput): Promise<ProcessExitAct> {
+  if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
+  const body = {
+    court_case_number: input.courtCaseNumber.trim(),
+    court_name: input.courtName.trim(),
+    officer_name: input.officerName.trim(),
+    officer_functional_id: input.officerFunctionalId.trim(),
+    order_reference: input.orderReference.trim(),
+    exit_at: input.exitAt,
+  };
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/judicial-exit`, { ...context, method: "POST", body });
+    const act = adaptProcessExitActResponse(response);
+    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
+    return act;
+  } catch (error) {
+    throw exitError(error);
+  }
+}
+
+// ─────────────── B-LEG-M01-05 (fatia 05c) — atos do processo: bloquear, levantar, anular e reentrar ───────────────
+// As 4 rotas já existem no servidor (05a/05b), que é a autoridade: permissão própria, recorte de pátio e organização
+// (404 uniforme), estado e efeitos. A tela só molda, esconde e traduz a recusa (D7), nunca mostra o código interno.
+
+/** D7 — recusa do servidor em frase de negócio. */
+export function impoundActionErrorMessage(reason: string | null, status: number): string {
+  switch (reason) {
+    case "void_effect_exists":
+      return "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
+    case "void_blocked_by_renajud":
+      return "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.";
+    case "hold_already_active":
+      return "O processo já está bloqueado.";
+    case "hold_not_active":
+      return "Este processo está sem bloqueio ativo para levantar.";
+    case "impound_exit_held":
+      return "A saída está bloqueada por ordem ativa.";
+    case "reentry_origin_already_reentered":
+      return "Este processo já tem reentrada registrada.";
+    case "reentry_origin_not_exited":
+    case "reentry_origin_exit_missing":
+      return "A reentrada exige um processo com saída registrada.";
+    case "void_client_action_payload_mismatch":
+    case "reentry_client_action_payload_mismatch":
+      return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    default:
+      if (status === 403) return "Você não tem permissão para este ato.";
+      if (status === 404) return "Processo não encontrado.";
+      return "Não foi possível concluir o ato.";
+  }
+}
+
+/** Erro tipado dos atos do processo: guarda o status e o `reason` do servidor; a mensagem já vem traduzida. */
+export class ImpoundActionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string | null,
+  ) {
+    super(impoundActionErrorMessage(reason, status));
+    this.name = "ImpoundActionError";
+  }
+}
+
+function impoundActionError(error: unknown): ImpoundActionError {
+  if (error instanceof ImpoundActionError) return error;
+  if (error instanceof ApiError) return new ImpoundActionError(error.status, error.reason ?? null);
+  return new ImpoundActionError(0, "network");
+}
+
+/** Id da ação para a idempotência do servidor: só UUID (o servidor recusa outro formato), sem recurso alternativo. */
+export function newImpoundActionId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+function actPath(processId: string, suffix: string): string {
+  return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+}
+
+/** POST /impound-processes/:id/hold (impound:hold). */
+export async function holdProcess(context: ProcessesApiContext, processId: string, input: HoldProcessInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const holdBody = { foundation: input.foundation.trim() };
+  try {
+    await apiRequest<unknown>(actPath(processId, "hold"), { ...context, method: "POST", body: holdBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/hold/release (impound:hold). */
+export async function releaseProcessHold(context: ProcessesApiContext, processId: string, input: ReleaseProcessHoldInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const holdReleaseBody = { reason: input.reason.trim(), document_reference: input.documentReference.trim() };
+  try {
+    await apiRequest<unknown>(actPath(processId, "hold/release"), { ...context, method: "POST", body: holdReleaseBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/void (impound:void), idempotente por `client_action_id`. */
+export async function voidProcess(context: ProcessesApiContext, processId: string, input: VoidProcessInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const voidBody = { reason: input.reason.trim(), client_action_id: input.clientActionId };
+  try {
+    await apiRequest<unknown>(actPath(processId, "void"), { ...context, method: "POST", body: voidBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/reentry (impound:create + impound:transition). Devolve o processo novo, ligado a este. */
+export async function reenterProcess(context: ProcessesApiContext, processId: string, input: ReenterProcessInput): Promise<{ readonly newProcessId: string }> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const reentryBody = { reason: input.reason, client_action_id: input.clientActionId };
+  let response: unknown;
+  try {
+    response = await apiRequest<unknown>(actPath(processId, "reentry"), { ...context, method: "POST", body: reentryBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+  const envelope = response && typeof response === "object" ? (response as Record<string, unknown>) : null;
+  const data = envelope?.data && typeof envelope.data === "object" ? (envelope.data as Record<string, unknown>) : envelope;
+  const reentry = data?.reentry && typeof data.reentry === "object" ? (data.reentry as Record<string, unknown>) : null;
+  const newProcessId = typeof reentry?.newProcessId === "string" ? reentry.newProcessId : null;
+  if (!newProcessId) throw new ImpoundActionError(502, "reentry_contract_invalid");
+  return { newProcessId };
 }

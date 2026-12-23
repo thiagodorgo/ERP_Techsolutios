@@ -25,12 +25,17 @@ import { createSubscriptionBillingWebhookRouterForApp } from "./modules/subscrip
 import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
+import { createPartyRouter, createProcessDocumentRouter, createProcessPartyRouter } from "./modules/parties/index.js";
+import { createPartyAddressRouter } from "./modules/parties/party-address.routes.js";
+import { withPersonalReadLog } from "./modules/parties/party-personal-read-log.js";
+import { createDefaultPartyService } from "./modules/parties/party.service.js";
 import { createDashboardRouter } from "./modules/dashboard/index.js";
 import { createExpenseManagementRouter } from "./modules/expense-management/index.js";
 import { createFieldDispatchRouter } from "./modules/field-dispatch/index.js";
 import { createTechnicianPerformanceRouter } from "./modules/technician-performance/index.js";
 import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries/index.js";
 import { createFieldLocationRouter } from "./modules/field-location/index.js";
+import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
 import { createFuelLogRouter } from "./modules/fuel-logs/index.js";
 import { createMaintenanceOrderRouter } from "./modules/maintenance-orders/index.js";
@@ -49,36 +54,64 @@ import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
-import { createAuthorityCredentialRouter } from "./modules/authority/index.js";
+import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
+import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
 import { createReleaseRouter } from "./modules/release/index.js";
 import { createImpoundPaymentRouter } from "./modules/impound-payments/index.js";
 import { createAuctionRouter } from "./modules/auction/index.js";
 import { createPatiosDashboardRouter } from "./modules/patios-dashboard/index.js";
 import { createVehicleIdentityRouter } from "./modules/vehicle-identities/index.js";
+import { createPurchaseQuoteRouter } from "./modules/purchase-quotes/index.js";
+import { createPurchaseOrderRouter } from "./modules/purchase-orders/index.js";
 import { createServiceQuoteRouter } from "./modules/service-quotes/index.js";
 import { createServiceQuoteItemRouter } from "./modules/service-quote-items/index.js";
 import { createWorkOrderFinancialRouter } from "./modules/work-order-financials/index.js";
 import { createWorkOrderCommentRouter } from "./modules/work-order-comments/index.js";
 import { createWorkOrderAuditLogRouter } from "./modules/work-order-audit-logs/index.js";
 import { createBranchRouter } from "./modules/branches/index.js";
+import { createProviderVehicleRouter } from "./modules/provider-vehicles/index.js";
+import { createTowDriverRouter } from "./modules/tow-drivers/index.js";
+import { createDefaultTowDriverService } from "./modules/tow-drivers/tow-driver.service.js";
 import { createSupplierRouter } from "./modules/suppliers/index.js";
 import { createFinancialAccountRouter } from "./modules/financial-accounts/index.js";
 import { createFinancialTitleRouter } from "./modules/financial-titles/index.js";
-import { createFinancialEntryRouter } from "./modules/financial-entries/index.js";
+import { createFinancialEntryRouter, createFinancialSettlementRouter } from "./modules/financial-entries/index.js";
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
+import { createGroupPanelRouter } from "./modules/group-panel/index.js";
+import { createFiscalRouter } from "./modules/fiscal/index.js";
 import { createTagRouter } from "./modules/tags/index.js";
+import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
+import { createCepRouter } from "./modules/registry/geo/index.js";
 import { createPoiRouter } from "./modules/pois/index.js";
 import { createOperatorProfileRouter } from "./modules/operator-profiles/index.js";
+import { createVehicleTypeRouter } from "./modules/vehicle-types/index.js";
+import { createDocumentTypeRouter } from "./modules/document-types/index.js";
+import { createHolidayRouter } from "./modules/holidays/index.js";
+import { createFinancialClassificationRouter } from "./modules/registry/financial-classifications/index.js";
 import { createProfessionalStatementRouter } from "./modules/professional-statements/index.js";
 import { createTelemetryRouter } from "./modules/telemetry/index.js";
 import { createAttachmentsRouter } from "./modules/attachments/index.js";
 import { createTenantSettingsRouter } from "./modules/tenant-settings/index.js";
 import { createTeamRouter } from "./modules/teams/index.js";
+import { createFinancialInstitutionRouter } from "./modules/financial-institutions/index.js";
 import { createVehicleRouter } from "./modules/vehicles/index.js";
 import { createWorkOrderRouter } from "./modules/work-orders/index.js";
+import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
+import { createFaqRouter } from "./modules/support/faq/index.js";
+import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
+import { createReportRouter } from "./modules/reports/index.js";
+import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
+import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
+import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
+import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
+import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
+import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
+import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
 
 // B-O6R-01 — opções de composição do app. `getIdentityLinkService` existe para a suíte sob ROLE
@@ -87,6 +120,12 @@ import { healthRouter } from "./routes/health.routes.js";
 // centrais existe de verdade.
 export type CreateAppOptions = {
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
+  readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
+  readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
+  readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
+  readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -145,7 +184,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // O que essas rotas mudaram neste bloco (claim identity_id, gravações do primeiro login
   // pós-migração) mudou nelas, em auth.routes.ts. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1/auth", createIdentityLinkRouter(options.getIdentityLinkService));
-  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service) }));
+  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service), getAuthorityMobileAuthService: options.getAuthorityMobileAuthService }));
   // B-SAN3-18 (item 16) — o gate de módulo: recusa (403) toda chamada com JWT a uma área que a organização do ator não
   // contratou, e toda rota sem classe. Montado UMA vez, depois de /auth e antes da primeira montagem de organização.
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
@@ -155,7 +194,18 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // /api/v1/platform/* com o motivo genérico "legacy_headers_disabled" antes do guard de
   // plataforma emitir "platform_legacy_headers_disabled". Plataforma primeiro preserva o motivo.
   app.use("/api/v1/platform", attachAuthenticatedActor(), createPlatformRouter(service));
-  app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service));
+  app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service, async (tenantId, userId) => {
+    const tdService = await createDefaultTowDriverService();
+    return tdService.getMeInfo(tenantId, userId);
+  }, async (tenantId, userId) => {
+    const [{ prisma }, { resolveActorAccessScope }, { RlsUserAccessScopeRepository }] = await Promise.all([
+      import("./database/prisma.js"),
+      import("./modules/core-saas/access-scope/user-access-scope.js"),
+      import("./modules/core-saas/repositories/user-access-scope.repository.js"),
+    ]);
+    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
+    return { organizationWide: scope.organizationWide };
+  }));
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.
   app.use("/api/v1", attachAuthenticatedActor(), createSessionAdminRouter());
@@ -165,9 +215,28 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createChecklistRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName));
+  // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
+  // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
+  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter(withPersonalReadLog(createDefaultPartyService)));
+  // B-LEG-M08-03 — pessoas do processo (papéis com retrato imutável) no dossiê de custódia.
+  app.use("/api/v1", attachAuthenticatedActor(), createProcessPartyRouter());
+  // B-LEG-M08-06 — documentos de saída do veículo (Autorização de Transporte, Termo do Condutor, Termo
+  // da Oficina) gerados das pessoas do processo, com guarda por estado no servidor e registro
+  // append-only de cada impressão. Router NOVO sob /api/v1.
+  // Emitir exige release:process (existente); listar as impressões exige só impound:read. Montado junto
+  // do router de pessoas do processo: o segmento exit-documents não colide com parties/release/charges.
+  app.use("/api/v1", attachAuthenticatedActor(), createProcessDocumentRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPartyAddressRouter());
   // B-ASS-04 · F9 — a organização vê a própria assinatura (núcleo, sem módulo; sem nenhum valor em dinheiro).
   app.use("/api/v1", attachAuthenticatedActor(), createSubscriptionBillingTenantRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createVehicleRouter());
@@ -199,7 +268,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // route_not_found). GET .../charges (ledger) + .../charges/statement (memória de cálculo) sob charging:read;
   // POST .../charges (REMOVAL/ADDITIONAL/ADJUSTMENT manual) sob charging:create. A DIÁRIA é acumulada pelo job
   // (SISTEMA). Montado APÓS o impound router (paths .../charges não colidem com os do impound).
-  app.use("/api/v1", attachAuthenticatedActor(), createChargeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createChargeRouter(undefined, resolveUserName));
   // Ω5P PR-10a — Liberação do veículo (I5). Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found).
   // GET .../release (impound:read) · POST .../release/start|consume (impound:transition, os saltos da FSM) ·
   // .../release/recipient|checks (release:process) · .../release/approve (release:approve). QUITAÇÃO fica no
@@ -228,6 +297,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // admins; SoD: NÃO manager/operator). A credencial é PRÓPRIA (≠ User do ERP); a AUTENTICAÇÃO da autoridade é o
   // BFF isolado (portal-app, /portal/v1/authority), NUNCA aqui. Paths /authority-credentials não colidem.
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityCredentialRouter());
+  // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
+  // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
+  app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createLetterCadastrosRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createServiceQuoteRouter());
   // Ω3F-4a — Itens do Orçamento (/service-quotes/:id/items) em router próprio: o path não colide
   // com nenhuma rota do service-quotes router (que segue intocado neste bloco).
@@ -243,11 +316,17 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderAuditLogRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createSupplierRouter());
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra (chaves bloqueadas; 403 a quem não as tem).
+  app.use("/api/v1", attachAuthenticatedActor(), createPurchaseQuoteRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPurchaseOrderRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createProviderVehicleRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createTowDriverRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialAccountRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialTitleRouter());
   // Ω4-4 — Caixa/Extrato + liquidação. Rotas próprias /financial-titles/:id/pay e
   // /financial-accounts/:id/balance não colidem com os routers de título/conta (3 segmentos). Vem DEPOIS.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialEntryRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementRouter());
   // Ω4-6 — Fechamento de período (/financial-periods/*). Rotas próprias (não colidem com título/lançamento);
   // trava retroativa: fechar/reabrir a competência + snapshot congelado. Vem DEPOIS do financeiro.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialPeriodCloseRouter());
@@ -258,8 +337,19 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Ω4-8 — Agregado financeiro (dashboard). GET /financial-summary: somas/contagens de título/lançamento/conta/
   // cheque computadas NO BACKEND (o front nunca soma; resolve P-Ω4-2B-KPI-AGREGADO). Read-only, vem DEPOIS.
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialSummaryRouter());
+  // B-GRUPO-GESTOR (1a) — Painel do grupo, só leitura. GET /group-panel/scope e /group-panel/summary: a porta é a marca de
+  // gestor do grupo (passo 0, no serviço); cada pátio é lido no contexto dele, com a permissão do usuário local dali.
+  // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
+  app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
+  app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPoiRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createVehicleTypeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createDocumentTypeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createHolidayRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialClassificationRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createOperatorProfileRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createProfessionalStatementRouter());
   // Ω4C PR-12 — console de Telemetria (Quilometragem/Rastreamento/Recusas/Acessos/Dispositivos). Router NOVO
@@ -269,6 +359,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));
   app.use("/api/v1", attachAuthenticatedActor(), createTenantSettingsRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFaqRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createReferenceDocumentRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFinancialInstitutionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldDispatchRouter(service));
   // J-MAPAS-7 — Índice de conclusão de OS por técnico. GET /operations/technician-performance: agregado
   // READ-ONLY (concluídas÷atribuídas por operador) sobre work_orders, computado NO BACKEND, tenant-scoped

@@ -1,6 +1,13 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import type { AttachmentActorContext } from "./attachment.types.js";
+import {
+  AttachmentError,
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
+  OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
+  OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
+  type AttachmentActorContext,
+} from "./attachment.types.js";
 
 // coreService só é exigido pela ASSINATURA dos factories das entidades; `.get()` (posse) não o usa.
 // Resolvido pelo runtime (memory/prisma) e cacheado uma vez.
@@ -26,8 +33,16 @@ export type AttachmentEntityDescriptor = {
   readonly permRead: Permission;
   readonly permCreate: Permission;
   readonly permUpdate: Permission;
+  // Permissões ADICIONAIS de leitura exigidas em CONJUNÇÃO com permRead (listar/baixar), não em OR.
+  // Ausente/vazio = guarda única de hoje. Decisão 03/12 (D-MIG): custody_document usa esta lista para
+  // exigir impound:read E legacy_archive:read_people.
+  readonly additionalReadPermissions?: readonly Permission[];
   // Retorna a entidade se visível ao tenant do ator; undefined se ausente/cross-tenant (→ 404 posse).
   get(actor: AttachmentActorContext, entityId: string): Promise<ResolvedAttachmentEntity | undefined>;
+  // Opcional: recusa ESCRITA (anexar/substituir/excluir) numa entidade FECHADA. Ex.: ofício anulado continua
+  // baixável (download usa `get`), mas não aceita anexar nem apagar arquivo — a UI já escondia; o backend é a
+  // autoridade final (§B2.4).
+  assertWritable?(actor: AttachmentActorContext, entityId: string): Promise<void>;
 };
 
 export interface AttachmentEntityResolver {
@@ -135,6 +150,96 @@ function buildDefaultResolver(): AttachmentEntityResolver {
         const service = await createDefaultMaintenanceOrderService();
         return service.get(actor, entityId);
       }),
+  });
+
+  // B-LEG-M12-11b — LOGO DA FILIAL (entity_type 'branch'). Mapeamento fora do padrão `<ent>:create` para
+  // upload: enviar/trocar/remover o logo é ATUALIZAÇÃO da filial (`branches:update`), não criação de uma
+  // filial nova; leitura/download do binário fica em `branches:read`. A posse é a filial na organização do
+  // ator (BranchService.get é tenant-scoped; cross-tenant → 404). As rotas dedicadas
+  // POST/GET/DELETE `/branches/:id/logo` consomem este descriptor via AttachmentService.
+  registry.set("branch", {
+    permRead: "branches:read",
+    permCreate: "branches:update",
+    permUpdate: "branches:update",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultBranchService } = await import("../branches/branch.service.js");
+        const service = await createDefaultBranchService();
+        return service.get(actor, entityId);
+      }),
+  });
+
+  // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
+  // ver/baixar sob impound:read; anexar e remover sob impound:notify. A posse é o ofício na organização do ator (404 fora).
+  registry.set("impound_received_document", {
+    permRead: "impound:read",
+    permCreate: "impound:notify",
+    permUpdate: "impound:notify",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultReceivedDocumentService } = await import("../impound/impound.received-document.service.js");
+        const service = await createDefaultReceivedDocumentService();
+        return service.get(actor, entityId);
+      }),
+    assertWritable: async (actor, entityId) => {
+      const { createDefaultReceivedDocumentService } = await import("../impound/impound.received-document.service.js");
+      const service = await createDefaultReceivedDocumentService();
+      const document = await service.get(actor, entityId);
+      if (document.voidedAt) {
+        throw new AttachmentError(409, "ATTACHMENT_ENTITY_VOIDED", "entity_voided", "Received document is voided; attachments cannot be added or removed.");
+      }
+    },
+  });
+
+  // B-LEG-M02-07 — documento do veículo anexado à custódia (T.R.V., CRLV, ofício, procuração, mandado).
+  // Leitura (listar/baixar) sob impound:read E legacy_archive:read_people (decisão 03/12: ler o processo
+  // NÃO basta para ler documento pessoal — procuração, mandado). Anexar sob impound:create; remover sob
+  // impound:update. A posse é o PROCESSO de custódia na organização do ator (404 fora) — get() do
+  // ImpoundService já é TENANT-SCOPED.
+  registry.set(CUSTODY_DOCUMENT_ENTITY_TYPE, {
+    permRead: "impound:read",
+    additionalReadPermissions: ["legacy_archive:read_people"],
+    permCreate: "impound:create",
+    permUpdate: "impound:update",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const { createDefaultImpoundService } = await import("../impound/impound.service.js");
+        const service = await createDefaultImpoundService();
+        return service.get(actor, entityId);
+      }),
+  });
+
+  // B-LEG-M02-02 — imagem de assinatura/carteira usada na emissão de termos. Ler exige o mesmo ato
+  // que emite o termo; escrever continua reservado à gestão de usuários.
+  // getUserForTenant mascara usuário alheio/inexistente com 404.
+  registry.set(USER_TERM_IDENTITY_ENTITY_TYPE, {
+    permRead: "release:process",
+    permCreate: "users.manage",
+    permUpdate: "users.manage",
+    get: (actor, entityId) =>
+      resolveVia(async () => {
+        const coreService = await getCoreService();
+        return coreService.getUserForTenant(entityId, actor.tenantId);
+      }),
+  });
+
+  registry.set(OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE, {
+    permRead: "impound:notify",
+    permCreate: "authority_credentials:manage",
+    permUpdate: "authority_credentials:manage",
+    get: (actor, entityId) => resolveVia(async () => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      return service.getSignatory(actor, entityId);
+    }),
+  });
+  registry.set(OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, {
+    permRead: "impound:notify",
+    permCreate: "impound:update",
+    permUpdate: "impound:update",
+    get: (actor, entityId) => resolveVia(async () => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      return service.getSeal(actor, entityId);
+    }),
   });
 
   return new RegistryAttachmentEntityResolver(registry);

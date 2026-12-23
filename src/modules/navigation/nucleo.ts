@@ -14,6 +14,7 @@ export const NUCLEO_MENU_PATHS: readonly string[] = [
   "/users",
   "/controle/usuarios/acessos",
   "/controle/usuarios/sessoes",
+  "/controle/usuarios/perfis",
 ];
 
 // Chaves do catálogo que NÃO podem ser `requiredModules` de entrada de menu: elas nomeiam o núcleo, que não se

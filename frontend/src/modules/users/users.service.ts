@@ -1,7 +1,22 @@
 import { isMockMode } from "../../config/env";
-import { apiRequest } from "../../services/api/client";
-import { adaptUserResponse, adaptUsersResponse } from "./users.adapter";
-import type { User, UserCreatePayload, UserUpdatePayload, UsersApiContext, UsersData, UsersFilters } from "./users.types";
+import { ApiError, apiData, apiRequest } from "../../services/api/client";
+import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
+import type {
+  CreatedUserResult,
+  PasswordResetResult,
+  RoleDefinition,
+  RoleDefinitionsData,
+  SecondFactorResetResult,
+  User,
+  UserAccessGrantPayload,
+  UserAccessScopeEntry,
+  UserAccessScopeLoadState,
+  UserCreatePayload,
+  UserUpdatePayload,
+  UsersApiContext,
+  UsersData,
+  UsersFilters,
+} from "./users.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
@@ -14,24 +29,64 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/users${buildQuery(params)}`, context);
     return adaptUsersResponse(response, "api");
-  } catch {
+  } catch (error) {
+    // B-LEG-M11-06 (VOLTA A2) — 401/403 não é falha transitória: o hook não pode reter a última carga.
+    const forbidden = error instanceof ApiError && (error.status === 401 || error.status === 403);
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar os usuários.",
+      fallbackReason: forbidden ? "Seu perfil não consulta os usuários desta organização." : "Não foi possível consultar os usuários.",
+      forbidden,
     };
   }
 }
 
-// POST /users (perm users.manage) → 201.
-export async function createUser(context: UsersApiContext, payload: UserCreatePayload): Promise<User | null> {
+// POST /users (perm users.manage) → 201 com a senha provisória UMA vez (`temporaryPassword`). O 409 `email_in_group`
+// (B-APP-ORG-2S) sobe como ApiError com o `reason`; a tela oferece dar acesso ao login que já existe.
+export async function createUser(context: UsersApiContext, payload: UserCreatePayload): Promise<CreatedUserResult> {
   const response = await apiRequest<unknown>("/users", {
     ...context,
     method: "POST",
     body: payload,
   });
+  return adaptCreatedUserResponse(response);
+}
+
+// B-APP-ORG-2S (S3) — POST /users/access-grants (perm users.manage, plano 1.8 §3.1): liga a ESTE pátio o login que já
+// existe em outro pátio do grupo. Corpo só `{ email, name }`: o perfil é fixo no servidor e a organização vem do ator.
+export async function grantUserAccess(context: UsersApiContext, payload: UserAccessGrantPayload): Promise<User | null> {
+  const response = await apiRequest<unknown>("/users/access-grants", {
+    ...context,
+    method: "POST",
+    body: { email: payload.email, name: payload.name },
+  });
   return adaptUserResponse(response);
+}
+
+// B-APP-ORG-2S (S3) — POST /auth/users/:userId/reset-password (perm users.manage, plano 1.8.3 §2.3). Corpo VAZIO: a
+// provisória é gerada pelo servidor e vem só nesta resposta. Resposta sem provisória → erro (falha fechada).
+export async function resetUserPassword(context: UsersApiContext, userId: string): Promise<PasswordResetResult> {
+  const response = await apiRequest<unknown>(`/auth/users/${encodeURIComponent(userId)}/reset-password`, {
+    ...context,
+    method: "POST",
+  });
+  const result = adaptPasswordResetResponse(response);
+  if (!result) throw new Error("reset_without_temporary_password");
+  return result;
+}
+
+// B-GRAVE-M11-2FA-RESET — POST /auth/users/:userId/reset-second-factor (perm users.manage). Corpo
+// VAZIO: o servidor revoga o autenticador, os códigos de recuperação não usados, os desafios abertos
+// e as sessões do alvo, e devolve só contagens. Resposta sem `user_id` → erro (falha fechada).
+export async function resetUserSecondFactor(context: UsersApiContext, userId: string): Promise<SecondFactorResetResult> {
+  const response = await apiRequest<unknown>(`/auth/users/${encodeURIComponent(userId)}/reset-second-factor`, {
+    ...context,
+    method: "POST",
+  });
+  const result = adaptSecondFactorResetResponse(response);
+  if (!result) throw new Error("second_factor_reset_without_user_id");
+  return result;
 }
 
 // PATCH /users/:id (perm users.manage) → edição de nome/papéis e ativação/desativação lógica.
@@ -53,10 +108,75 @@ export async function setOrganizationView(context: UsersApiContext, id: string, 
   return adaptUserResponse(response);
 }
 
+// B-J2-M09-07 — caminho das rotas de escopo (GET/PUT /users/:userId/access-scope, perm users.manage). O id do alvo
+// entra sempre por encodeURIComponent; a âncora literal única vive aqui para as duas funções de serviço.
+function accessScopePath(userId: string): string {
+  return `/users/${encodeURIComponent(userId)}/access-scope`;
+}
+
+// GET /users/:userId/access-scope (perm users.manage) → lê o escopo de acesso do alvo. Desembrulha o envelope
+// { data: { scopes } }; cada entrada já vem em camelCase ({ scopeType, resourceId } — toUserAccessScopeEntry).
+export async function getUserAccessScope(context: UsersApiContext, userId: string): Promise<UserAccessScopeEntry[]> {
+  const path = accessScopePath(userId);
+  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, context);
+  return payload.scopes;
+}
+
+// PUT /users/:userId/access-scope (perm users.manage) → substitui o conjunto inteiro de concessões do alvo. Corpo
+// canônico em snake_case ({ scopes: [{ scope_type, resource_id }] }); a resposta confirmada substitui o estado local.
+export async function updateUserAccessScope(context: UsersApiContext, userId: string, scopes: readonly UserAccessScopeEntry[]): Promise<UserAccessScopeEntry[]> {
+  const path = accessScopePath(userId);
+  const body = { scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })) };
+  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, { ...context, method: "PUT", body });
+  return payload.scopes;
+}
+
+// B-J2-M09-07 — traduz o erro da rota de escopo para uma mensagem ancorada no campo (sem engolir falha; o campo fica
+// em "scope" e a tela permanece aberta). 422 = validação; 403 = permissão/alcance; 404 = alvo fora do alcance.
+export function interpretAccessScopeSaveError(error: unknown): { field: "scope"; message: string } {
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 422) return { field: "scope", message: "Escopo de acesso inválido." };
+  if (status === 403) return { field: "scope", message: "Seu perfil não pode alterar o escopo deste usuário." };
+  if (status === 404) return { field: "scope", message: "Usuário não encontrado." };
+  return { field: "scope", message: "Não foi possível salvar o escopo de acesso." };
+}
+
+// B-J2-M09-07 — portão do salvar: só a leitura "loaded" autoriza o PUT (fecha a janela do A-01 — um GET pendente ou
+// falho não pode virar PUT { scopes: [] } e apagar pátio/setor/delegacia/UOP inteiros).
+export function canPersistUserAccessScope(state: UserAccessScopeLoadState): boolean {
+  return state === "loaded";
+}
+
 function buildQuery(params: Partial<UsersFilters>): string {
   const query = new URLSearchParams();
   const search = params.search?.trim();
   if (search) query.set("search", search);
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   return query.size ? `?${query.toString()}` : "";
+}
+
+// B-LEG-M11-06 — GET /roles (perm roles.manage, `src/modules/core-saas/routes/roles.routes.ts`): a definição REAL de cada
+// perfil (perfil + permissões), base da matriz "quem pode o quê" da aparência C. Rota existente; nada é inventado no
+// cliente. Mock → lista vazia; 403 → `forbidden`; erro → `fallback` (a tela diz que a matriz não carregou).
+export async function listRoleDefinitions(context: UsersApiContext): Promise<RoleDefinitionsData> {
+  if (isMockMode()) return { roles: [], source: "mock" };
+  try {
+    const response = await apiRequest<{ data: unknown }>("/roles", context);
+    return { roles: adaptRoleDefinitions(response.data), source: "api" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return { roles: [], source: "forbidden" };
+    return { roles: [], source: "fallback" };
+  }
+}
+
+function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RoleDefinition[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.role !== "string" || !Array.isArray(row.permissions)) continue;
+    out.push({ role: row.role, permissions: row.permissions.filter((p): p is string => typeof p === "string") });
+  }
+  return out;
 }

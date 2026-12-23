@@ -1,4 +1,4 @@
-import type { FinancialAccountBalance, FinancialEntry, ListFinancialEntryResult } from "./financial-entry.types.js";
+import type { FinancialAccountBalance, FinancialEntry, FinancialStatementResult, ListFinancialEntryResult } from "./financial-entry.types.js";
 
 // §2.8 — a resposta OMITE tenant_id (resolvido pelo ator), deleted_at (só expõe `active`) e o
 // client_action_id (token opaco de idempotência). amount sai como number. direction/payment_method/
@@ -15,6 +15,7 @@ export function toFinancialEntryDto(entry: FinancialEntry) {
     currency: entry.currency,
     paymentMethod: entry.paymentMethod,
     category: entry.category ?? null,
+    financialCategoryId: entry.financialCategoryId ?? null,
     occurredAt: entry.occurredAt.toISOString(),
     competencia: entry.competencia,
     description: entry.description ?? null,
@@ -43,6 +44,7 @@ export function toFinancialEntryListDto(result: ListFinancialEntryResult) {
       currency: entry.currency,
       paymentMethod: entry.paymentMethod,
       category: entry.category ?? null,
+      financialCategoryId: entry.financialCategoryId ?? null,
       occurredAt: entry.occurredAt.toISOString(),
       competencia: entry.competencia,
       // B-SAN3-12a (§4.7) — a lista passa a trazer a descrição e os metadados de conciliação: `reconciled` +
@@ -75,5 +77,31 @@ export function toFinancialAccountBalanceDto(balance: FinancialAccountBalance) {
     in: balance.in,
     out: balance.out,
     balance: balance.balance,
+  };
+}
+
+// B-LEG-M04-04 F1 — extrato com saldo corrente por linha. Wire = camelCase (paridade com o balance);
+// centavos sempre INTEIROS (nunca float). A conta expõe name/currency/isActive/openingBalance; o
+// lançamento de cada linha sai pelo MESMO DTO `toFinancialEntryDto` (omite tenant_id/client_action_id).
+export function toFinancialStatementDto(result: FinancialStatementResult) {
+  return {
+    account: {
+      id: result.account.id,
+      name: result.account.name,
+      currency: result.account.currency,
+      isActive: result.account.isActive,
+      openingBalance: result.account.openingBalance,
+    },
+    openingBalanceCents: result.openingBalanceCents,
+    items: result.items.map((item) => ({
+      entry: toFinancialEntryDto(item.entry),
+      saldoCorrenteCents: item.saldoCorrenteCents,
+    })),
+    totals: result.totals,
+    closingBalanceCents: result.closingBalanceCents,
+    accountBalanceCents: result.accountBalanceCents,
+    limit: result.limit,
+    offset: result.offset,
+    total: result.total,
   };
 }

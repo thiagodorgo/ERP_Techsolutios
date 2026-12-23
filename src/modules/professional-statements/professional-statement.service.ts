@@ -4,14 +4,17 @@ import { env } from "../../config/env.js";
 import { getMemoryOperatorProfileRepositoryForTests } from "../operator-profiles/operator-profile.service.js";
 import {
   InMemoryProfessionalStatementRepository,
+  clientActionConflictError,
   groupNotFoundError,
   operatorProfileNotFoundError,
   operatorProfileRequiredError,
   statementEntryLockedError,
+  statementRetryError,
   type ProfessionalStatementRepository,
 } from "./professional-statement.repository.js";
 import type {
   CreateProfessionalStatementForSourceInput,
+  CreateProfessionalStatementGroupInput,
   OperatorProfileLookup,
   ProfessionalStatementActorContext,
   ProfessionalStatementEntry,
@@ -85,6 +88,88 @@ function assertAllowed(value: string, allowlist: ReadonlySet<string>, reason: st
   return normalized;
 }
 
+export type PreparedProfessionalStatementSourceEntry = {
+  readonly entryType: string;
+  readonly direction: string;
+  readonly sourceType: string;
+  readonly operatorProfileId: string;
+  readonly sourceId: string;
+  readonly installments: ReturnType<typeof buildInstallmentPlan>;
+};
+
+export function prepareProfessionalStatementSourceEntry(
+  input: CreateProfessionalStatementForSourceInput,
+): PreparedProfessionalStatementSourceEntry {
+  const entryType = assertAllowed(input.entryType, ENTRY_TYPE_ALLOWLIST, "invalid_entry_type", "entry_type");
+  const direction = assertAllowed(input.direction, DIRECTION_ALLOWLIST, "invalid_direction", "direction");
+  const sourceType = assertAllowed(input.sourceType, SOURCE_TYPE_ALLOWLIST, "invalid_source_type", "source_type");
+  // AJUSTE (source_type='manual') não passa por aqui — é o POST público. Origem exige um alvo real.
+  if (sourceType === "manual") {
+    throw new ProfessionalStatementError(
+      400,
+      "PROFESSIONAL_STATEMENT_INVALID",
+      "invalid_source_type",
+      "createForSource requires a real source_type (not manual).",
+    );
+  }
+  const operatorProfileId = parseRequiredUuid(input.operatorProfileId, "operatorProfileId");
+  const sourceId = parseRequiredUuid(input.sourceId, "sourceId");
+  const totalAmount = parseAmount(input.amount);
+  const installmentTotal = parseInstallmentTotal(input.installmentTotal);
+  const firstDueDate = parseFirstDueDate(input.firstDueDate);
+  const installments = buildInstallmentPlan(totalAmount, installmentTotal, firstDueDate);
+  return {
+    entryType,
+    direction,
+    sourceType,
+    operatorProfileId,
+    sourceId,
+    installments,
+  };
+}
+
+export async function createProfessionalStatementForSourceInRepository(
+  repository: ProfessionalStatementRepository,
+  operatorProfileLookup: OperatorProfileLookup,
+  actor: ProfessionalStatementActorContext,
+  input: CreateProfessionalStatementForSourceInput,
+): Promise<ProfessionalStatementEntry[]> {
+  const prepared = prepareProfessionalStatementSourceEntry(input);
+
+  // Posse do profissional no tenant (defesa; o módulo-fonte já validou) → 404 cross-tenant.
+  const professional = await operatorProfileLookup(actor.tenantId, prepared.operatorProfileId);
+  if (!professional) {
+    throw operatorProfileNotFoundError();
+  }
+
+  // Idempotência de origem: já existe débito ATIVO desta fonte → devolve o grupo existente (não duplica).
+  const existing = await repository.findActiveBySource(actor.tenantId, prepared.sourceType, prepared.sourceId);
+  if (existing.length > 0) {
+    return existing;
+  }
+
+  return repository.createGroup({
+    tenantId: actor.tenantId,
+    operatorProfileId: prepared.operatorProfileId,
+    groupId: randomUUID(),
+    entryType: prepared.entryType,
+    direction: prepared.direction,
+    description: input.description,
+    currency: "BRL",
+    sourceType: prepared.sourceType,
+    sourceId: prepared.sourceId,
+    createdBy: actor.userId,
+    updatedBy: actor.userId,
+    installments: prepared.installments,
+  });
+}
+
+// B-GRV-EXTRATO-AJUSTE-REENVIO — resultado do ajuste: `replayed` = o pedido já estava gravado e nada novo nasceu.
+export type ProfessionalStatementAdjustmentResult = {
+  readonly group: ProfessionalStatementEntry[];
+  readonly replayed: boolean;
+};
+
 export type ProfessionalStatementLedgerResult = {
   readonly operatorProfileId: string;
   readonly professionalName: string | undefined;
@@ -147,6 +232,14 @@ export class ProfessionalStatementService {
   // D-Ω4C-EXTRATO-CREATE-SCOPE — o POST público cria SÓ adjustment (AJUSTE manual). damage/fine/remuneration
   // entram só por caminhos internos das integrações (PR-09/12/13/14/15). direction explícito (débito OU crédito).
   async createAdjustment(actor: ProfessionalStatementActorContext, body: RawRecord): Promise<ProfessionalStatementEntry[]> {
+    return (await this.createAdjustmentOrReplay(actor, body)).group;
+  }
+
+  // B-GRV-EXTRATO-AJUSTE-REENVIO — reenviar o MESMO pedido (mesma client_action_id, pessoa e dados) devolve o ajuste já
+  // gravado, sem outro desconto nem outro crédito. Reenvio e corrida usam um caminho só: o INSERT decide, pelo índice
+  // único. Se colidir, a transação já se desfez; relê-se o dono da chave e responde-se 200 ou 409. As conferências
+  // (permissão na rota, profissional na organização) valem antes, também para a repetição.
+  async createAdjustmentOrReplay(actor: ProfessionalStatementActorContext, body: RawRecord): Promise<ProfessionalStatementAdjustmentResult> {
     const operatorProfileId = parseRequiredUuid(body.operator_profile_id ?? body.operatorProfileId, "operator_profile_id");
     const professional = await this.operatorProfileLookup(actor.tenantId, operatorProfileId);
     if (!professional) {
@@ -161,7 +254,7 @@ export class ProfessionalStatementService {
     const currency = parseCurrency(body.currency);
     const installments = buildInstallmentPlan(totalAmount, installmentTotal, firstDueDate);
 
-    return this.repository.createGroup({
+    const input: CreateProfessionalStatementGroupInput = {
       tenantId: actor.tenantId,
       operatorProfileId,
       groupId: randomUUID(),
@@ -175,7 +268,17 @@ export class ProfessionalStatementService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
       installments,
-    });
+    };
+
+    try {
+      return { group: await this.repository.createGroup(input), replayed: false };
+    } catch (error) {
+      if (input.clientActionId === undefined || !isSourceAlreadyLaunched(error)) throw error;
+      const holder = await this.repository.findActiveByClientAction(actor.tenantId, input.clientActionId);
+      if (holder.length === 0) throw statementRetryError();
+      if (!isSameAdjustment(holder, input)) throw clientActionConflictError();
+      return { group: holder, replayed: true };
+    }
   }
 
   // Ω4C PR-07 (D-Ω4C-MULSEG-STATEMENT-API) — caminho INTERNO das integrações (realiza a reserva
@@ -190,47 +293,12 @@ export class ProfessionalStatementService {
     actor: ProfessionalStatementActorContext,
     input: CreateProfessionalStatementForSourceInput,
   ): Promise<ProfessionalStatementEntry[]> {
-    const entryType = assertAllowed(input.entryType, ENTRY_TYPE_ALLOWLIST, "invalid_entry_type", "entry_type");
-    const direction = assertAllowed(input.direction, DIRECTION_ALLOWLIST, "invalid_direction", "direction");
-    const sourceType = assertAllowed(input.sourceType, SOURCE_TYPE_ALLOWLIST, "invalid_source_type", "source_type");
-    // AJUSTE (source_type='manual') não passa por aqui — é o POST público. Origem exige um alvo real.
-    if (sourceType === "manual") {
-      throw new ProfessionalStatementError(400, "PROFESSIONAL_STATEMENT_INVALID", "invalid_source_type", "createForSource requires a real source_type (not manual).");
-    }
-    const operatorProfileId = parseRequiredUuid(input.operatorProfileId, "operatorProfileId");
-    const sourceId = parseRequiredUuid(input.sourceId, "sourceId");
-
-    // Posse do profissional no tenant (defesa; o módulo-fonte já validou) → 404 cross-tenant.
-    const professional = await this.operatorProfileLookup(actor.tenantId, operatorProfileId);
-    if (!professional) {
-      throw operatorProfileNotFoundError();
-    }
-
-    // Idempotência de origem: já existe débito ATIVO desta fonte → devolve o grupo existente (não duplica).
-    const existing = await this.repository.findActiveBySource(actor.tenantId, sourceType, sourceId);
-    if (existing.length > 0) {
-      return existing;
-    }
-
-    const totalAmount = parseAmount(input.amount);
-    const installmentTotal = parseInstallmentTotal(input.installmentTotal);
-    const firstDueDate = parseFirstDueDate(input.firstDueDate);
-    const installments = buildInstallmentPlan(totalAmount, installmentTotal, firstDueDate);
-
-    return this.repository.createGroup({
-      tenantId: actor.tenantId,
-      operatorProfileId,
-      groupId: randomUUID(),
-      entryType,
-      direction,
-      description: input.description,
-      currency: "BRL",
-      sourceType,
-      sourceId,
-      createdBy: actor.userId,
-      updatedBy: actor.userId,
-      installments,
-    });
+    return createProfessionalStatementForSourceInRepository(
+      this.repository,
+      this.operatorProfileLookup,
+      actor,
+      input,
+    );
   }
 
   // Ω4C PR-07 — desfazer o lançamento por ORIGEM (RN-MUL-01/RN-EXT-01). Sem débito ativo da fonte → no-op
@@ -292,6 +360,33 @@ export class ProfessionalStatementService {
     }
     return removed;
   }
+}
+
+// Colisão de índice único, na forma que o repositório devolve. No AJUSTE (sem origem) só pode ser a da chave do pedido.
+function isSourceAlreadyLaunched(error: unknown): boolean {
+  return error instanceof ProfessionalStatementError && error.reason === "source_already_launched";
+}
+
+// O pedido repetido é o MESMO? Mesma pessoa, mesmo cabeçalho e, parcela a parcela, mesmo valor (em centavos) e vencimento
+// do plano recém-calculado. Autor ausente nunca é igual. Qualquer diferença é recusa: na dúvida, não devolve nada.
+function isSameAdjustment(holder: readonly ProfessionalStatementEntry[], input: CreateProfessionalStatementGroupInput): boolean {
+  const head = holder[0]!;
+  return (
+    input.createdBy !== undefined &&
+    head.createdBy === input.createdBy &&
+    head.operatorProfileId === input.operatorProfileId &&
+    head.direction === input.direction &&
+    head.description === input.description &&
+    head.currency === input.currency &&
+    holder.length === input.installments.length &&
+    input.installments.every((installment, index) => {
+      const saved = holder[index]!;
+      return (
+        Math.round(saved.amount * 100) === Math.round(installment.amount * 100) &&
+        saved.dueDate.getTime() === installment.dueDate.getTime()
+      );
+    })
+  );
 }
 
 // EXT-05 — Saldo = Σcredit − Σdebit (DERIVADO). runningBalance acumula (credit:+ / debit:−) na ordem asc por

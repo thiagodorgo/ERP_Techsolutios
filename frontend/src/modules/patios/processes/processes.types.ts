@@ -20,7 +20,11 @@ export type ImpoundStatus =
   | "AUCTION_CLOSED"
   | "DIRECT_RECYCLING"
   | "JUDICIAL_HOLD"
-  | "CLOSED";
+  | "CLOSED"
+  | "TRANSFERRED_OUT"
+  | "RELEASED_BY_COURT"
+  // B-LEG-M01-05 (05c) — processo anulado (05a); o servidor devolve o rótulo "Anulado".
+  | "CANCELLED";
 
 export type CustodyEventType =
   | "RECEPTION"
@@ -45,16 +49,132 @@ export type SignatureStatus = "SIGNED" | "REFUSED" | "ABSENT";
 export type ProcessListItem = {
   readonly id: string;
   readonly vehiclePlate: string | null;
+  // B-LEG-M01-02 — colunas do velho. Chassi/fabricante/modelo/cor vêm do processo; "Saída" (`releasedAt`) e "Ent."
+  // (`entryCount`, passagens do veículo na organização) vêm da lista do servidor. Lacre fica no M01-04; tipo e
+  // documento de remoção pertencem ao M01-03.
+  readonly vehicleChassis: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly vehicleColor: string | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
+  readonly ownerDisplayName?: string | null;
+  readonly financialInstitutionId: string | null;
+  readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
   readonly yardId: string | null;
+  // B-LEG-M12-12b — setor/filial e UOP da entrada, com os nomes que o servidor resolve (lista e detalhe).
+  readonly branchId?: string | null;
+  readonly branchName?: string | null;
+  readonly uopId?: string | null;
+  readonly uopName?: string | null;
+  readonly sealNumber?: string | null;
+  // B-LEG-M01-04 (04b) — motivos EM TEXTO das restrições ativas (A4 da 04a). Vetor vazio = nada registrado no sistema,
+  // NUNCA "sem restrição" (T-03). A lista não traz o número do processo judicial (A9): ele fica só na ficha.
+  readonly restrictionAlerts?: readonly RestrictionAlert[];
   readonly profileId: string;
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
   readonly enteredAt: string | null;
+  // Só a lista (GET /impound-processes) traz estas duas; o detalhe não.
+  readonly releasedAt?: string | null;
+  readonly entryCount?: number | null;
   readonly frozenAt: string | null;
   readonly originAuthority: string;
   readonly custodySeqHead: number;
   readonly createdAt: string;
+  // B-LEG-M01-01 (fatia 01c) — só nas filas de saída (R/O): o resumo do ato de saída, se o termo judicial já foi
+  // emitido e a passagem de origem. Fora delas o servidor manda `exit: null`.
+  readonly exit?: ProcessExitSummary | null;
+  readonly termIssued?: boolean;
+  readonly originProcessId?: string | null;
+};
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — saídas sem retirada pelo proprietário (filas R e O) ───────────────
+
+export type ProcessExitKind = "OTHER_DESTINATION" | "JUDICIAL";
+export type ProcessExitDestinationType = "AUTHORITY" | "SAME_TENANT_YARD" | "REPAIR" | "THEFT_REPORT" | "OTHER";
+
+/**
+ * Resumo do ato de saída na linha da fila (toExitSummaryDto). Furto chega protegido: `destinationType` null, rótulo
+ * "Destino restrito", sem motivo. O número do processo judicial só desce para quem vê as ordens judiciais.
+ */
+export type ProcessExitSummary = {
+  readonly kind: ProcessExitKind;
+  readonly destinationType: ProcessExitDestinationType | null;
+  readonly destinationLabel: string;
+  readonly exitAt: string;
+  readonly reason: string | null;
+  readonly courtCaseNumber: string | null;
+};
+
+/** Uma barra de agregado do servidor (chave, rótulo e contagem, todos vindos de lá). */
+export type ExitAggregateBucket = {
+  readonly key: string;
+  readonly label: string;
+  readonly count: number;
+};
+
+export type ExitMonthlyPoint = {
+  readonly month: string;
+  readonly otherDestinations: number;
+  readonly judicial: number;
+};
+
+/** GET /impound-processes/exit-aggregates — números da fila calculados no servidor (a tela não soma). */
+export type ExitAggregates = {
+  readonly total: number;
+  readonly monthlySeries: readonly ExitMonthlyPoint[];
+  readonly byDestination: readonly ExitAggregateBucket[];
+  readonly byYardDays: readonly ExitAggregateBucket[];
+  readonly byCourt: readonly ExitAggregateBucket[];
+  readonly byYard: readonly ExitAggregateBucket[];
+  readonly trend: { readonly current: number; readonly previous: number; readonly delta: number; readonly direction: "up" | "down" | "stable" };
+  readonly periodStart: string;
+  readonly periodEnd: string;
+};
+
+export type ExitQueue = "other_destinations" | "judicial";
+
+/** O ato de saída devolvido pelo POST (toProcessExitDto). Os campos judiciais só vêm no ato judicial. */
+export type ProcessExitAct = {
+  readonly id: string;
+  readonly processId: string;
+  readonly kind: ProcessExitKind;
+  readonly destinationType: ProcessExitDestinationType | null;
+  readonly destinationLabel: string;
+  readonly destinationRef: string | null;
+  readonly destinationYardId: string | null;
+  readonly exitAt: string;
+  readonly recordedAt: string;
+  readonly reason: string | null;
+  readonly courtCaseNumber: string | null;
+  readonly courtName: string | null;
+  readonly officerName: string | null;
+  readonly orderReference: string | null;
+  /** Débito em aberto na saída, como o SERVIDOR o devolveu (texto decimal). A tela não calcula nem altera. */
+  readonly debtOpenAmount: string | null;
+  readonly termDocumentId: string | null;
+};
+
+export type OtherDestinationExitInput = {
+  readonly destinationType: ProcessExitDestinationType;
+  readonly destinationRef?: string;
+  readonly destinationYardId?: string;
+  readonly destinationSpotId?: string;
+  /** ISO 8601. */
+  readonly exitAt: string;
+  readonly reason: string;
+};
+
+export type JudicialExitInput = {
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId: string;
+  readonly orderReference: string;
+  /** ISO 8601. */
+  readonly exitAt: string;
 };
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
@@ -73,7 +193,74 @@ export type ProcessDetail = ProcessListItem & {
   readonly serviceOrderId: string | null;
   readonly custodyHashHead: string | null;
   readonly updatedAt: string;
+  // B-LEG-M12-12b — dados da remoção manual (paridade com a aba Dados do Veículo do sistema velho).
+  readonly engineNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly removalCalledTime?: string | null;
+  readonly removalArrivalTime?: string | null;
+  readonly removalDistanceKm?: string | null;
+  readonly removalOriginCity?: string | null;
+  readonly removalDestinationCity?: string | null;
+  // B-LEG-M01-03 (aceite 017 / ENDERECO-E-CEP) — proprietário, endereço e motorista do contrato REST do detalhe.
+  // Opcionais no tipo para não quebrar os fixtures existentes; o adaptador os preenche a partir do DTO do detalhe.
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress | null;
+  // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
+  readonly declaredEnteredAt?: string | null;
+  // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
+  readonly legalRestrictions?: readonly LegalRestriction[];
+  readonly operationalProfile?: OperationalProfile | null;
+  readonly regimeEntryCompositionRequired: boolean;
 };
+
+// B-LEG-M01-04 — tipos de restrição legal (espelham LEGAL_RESTRICTION_TYPES do backend, impound.types.ts).
+export type LegalRestrictionType = "RENAJUD" | "FINANCING" | "THEFT" | "BLOCK" | "JUDICIAL_CASE";
+
+// Filtro de restrição da lista: vazio = sem filtro; "ANY" = pelo menos uma restrição ativa (04b-0); ou um tipo. Sem
+// variante negativa: lista vazia não prova ausência de restrição (E7).
+export type ProcessRestrictionFilter = "" | "ANY" | LegalRestrictionType;
+
+export type RestrictionAlert = {
+  readonly type: string;
+  readonly typeLabel: string;
+  readonly reason: string;
+};
+
+// Restrição do dossiê (toLegalRestrictionDto). `caseNumber` só existe na superfície autenticada da ficha (A9/E6).
+export type LegalRestriction = {
+  readonly id: string;
+  readonly type: string;
+  readonly typeLabel: string;
+  readonly reason: string;
+  readonly origin: string;
+  readonly originLabel: string;
+  readonly validFrom: string;
+  readonly validTo: string | null;
+  readonly caseNumber: string | null;
+};
+
+// Perfil operacional (toOperationalProfileDto): valores como o servidor os devolve (texto decimal). Ausente = null,
+// que a tela mostra como "Não informado", nunca zero.
+export type OperationalProfile = {
+  readonly removalKm: string | null;
+  readonly removalPlatformType: string | null;
+  readonly declaredVehicleValue: string | null;
+  readonly updatedAt: string | null;
+};
+
+// B-LEG-M12-12b — setores e UOPs do recorte do usuário (GET /impound-processes/branch-options), com os padrões que
+// o servidor herdaria na entrada. Só id, nome e tipo.
+export type ProcessBranchOption = { readonly id: string; readonly name: string };
+export type ProcessBranchOptions = {
+  readonly sectors: readonly ProcessBranchOption[];
+  readonly uops: readonly ProcessBranchOption[];
+  readonly defaultBranchId: string | null;
+  readonly defaultUopId: string | null;
+};
+
+// Aviso que a criação devolve junto do processo (ex.: sem tarifa vigente para a filial e a categoria).
+export type ProcessCreateWarning = { readonly code: string; readonly message: string };
+export type ProcessCreateResult = { readonly process: ProcessDetail | null; readonly warnings: readonly ProcessCreateWarning[]; readonly replayed: boolean };
 
 // Evento da cadeia de custódia (I2) — hashes/seq/prev_hash são PROVA (exibíveis). payload = dado do evento.
 export type CustodyEventItem = {
@@ -99,13 +286,45 @@ export type VerifyResult = {
   readonly checkedAt: string;
 };
 
-// Vistoria de recepção (art. 14 §1º) — leitura. §2.8: fileUrl é o único link de mídia (console autenticado).
+export type InspectionPhotoStage = "ENTRY" | "EXIT" | "DOCUMENTS" | "REPAIRS";
+
+export type InspectionPhotoStageDescriptor = {
+  readonly code: InspectionPhotoStage;
+  readonly label: string;
+};
+
+export type InspectionPhotoPositionDescriptor = {
+  readonly stage: InspectionPhotoStage;
+  readonly code: string;
+  readonly label: string;
+  readonly howTo: string;
+  readonly recommended: boolean;
+  readonly compareKey: string | null;
+};
+
+// Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
+  readonly stage: InspectionPhotoStage | null;
+  readonly position: string | null;
   readonly set: string;
   readonly fileUrl: string;
   readonly status: string;
   readonly createdAt: string;
+  readonly uploadedByName: string | null;
+  readonly duplicate: boolean;
+};
+
+export type InspectionPhotoHistoryItem = InspectionPhotoItem & {
+  readonly invalidatedReason: string | null;
+  readonly invalidatedBy: string | null;
+  readonly invalidatedByName: string | null;
+  readonly invalidatedAt: string | null;
+};
+
+export type RepairPresentationPage = {
+  readonly items: readonly { readonly id: string; readonly processId: string; readonly open: boolean }[];
+  readonly total: number;
 };
 
 export type InspectionData = {
@@ -133,7 +352,17 @@ export type InspectionView = {
   readonly photos: InspectionPhotoItem[];
   readonly requiredSets: string[];
   readonly complete: boolean;
+  readonly stages: InspectionPhotoStageDescriptor[];
+  readonly positions: InspectionPhotoPositionDescriptor[];
+  // B-FECHA-RECEPCAO-TELA — valor opaco do rascunho, devolvido em `expected_draft_revision` ao salvar; ausente = não mandar.
+  readonly draftRevision?: string;
 } | null;
+
+/** A vistoria gravada por um salvamento ou pela conclusão, com a revisão nova do rascunho. */
+export type InspectionDraftResult = {
+  readonly inspection: InspectionData;
+  readonly draftRevision?: string;
+};
 
 export type ProcessesPagination = {
   readonly limit: number;
@@ -148,17 +377,49 @@ export type ProcessesData = {
   readonly pagination: ProcessesPagination;
   readonly source: ProcessesSource;
   readonly fallbackReason?: string;
+  // B-LEG-M01-04 (04b) — status HTTP da falha (401/403 → "acesso não permitido"); ausente quando não houve resposta.
+  readonly fallbackStatus?: number;
 };
 
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
 export type ProcessStatusFilter = "all" | ImpoundStatus;
 
+export type ImpoundQueueFilter = "all" | "in_yard" | "released" | ExitQueue;
+
 export type ProcessesFilters = {
+  readonly personGap?: PersonGap;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
+  // B-LEG-M12-12b — filtro por setor/filial da entrada.
+  readonly branchId?: string;
+  readonly vehicleTypeId?: string;
+  readonly financialInstitutionId?: string;
+  readonly financed?: boolean;
   readonly plate: string;
   readonly limit?: number;
+  // B-LEG-M01-02 — filtros de servidor (busca multi-campo, fila, período, autoridade, paginação).
+  readonly search?: string;
+  readonly queue?: ImpoundQueueFilter;
+  readonly authority?: string;
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
+  readonly missingRequiredEntryPhotos?: boolean;
+  // B-LEG-M01-04 (04b) — filtro de restrição ativa (restriction_type) e o campo de data do período (period_field).
+  readonly restrictionType?: ProcessRestrictionFilter;
+  readonly periodField?: "entry" | "exit";
+  // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (só valem com queue other_destinations/judicial).
+  readonly exitKind?: ProcessExitKind;
+  readonly destinationType?: ProcessExitDestinationType;
+  readonly yardDaysMin?: number;
+  readonly yardDaysMax?: number;
+  readonly offset?: number;
+  // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
+  readonly sortBy?: ProcessSortField;
+  readonly sortDir?: "asc" | "desc";
 };
+
+// Espelha IMPOUND_SORT_FIELDS (src/modules/impound/impound.types.ts).
+export type ProcessSortField = "entered_at" | "vehicle_plate" | "vehicle_brand" | "vehicle_model" | "vehicle_color" | "status" | "origin_authority" | "created_at";
 
 export type ProcessesApiContext = {
   readonly token?: string;
@@ -168,12 +429,76 @@ export type ProcessesApiContext = {
   readonly permissions?: string[];
 };
 
+// O servidor aplica a máscara antes de devolver o retrato. A UI conserva esses valores como recebidos.
+export type ProcessPartyRole = "OWNER" | "BUYER" | "DRIVER" | "ATTORNEY" | "PAYER" | "RECIPIENT" | "REPAIR_SHOP_CONTACT" | "TRANSPORTER" | "AUCTION_WINNER";
+export type ProcessPartyDto = {
+  readonly id: string;
+  readonly processId: string;
+  readonly partyId: string;
+  readonly role: ProcessPartyRole;
+  readonly roleLabel: string;
+  readonly source: string;
+  readonly effectiveAt: string;
+  readonly endedAt: string | null;
+  readonly snapshot: { readonly displayName: string; readonly document: string | null; readonly contacts?: readonly ProcessPartyContact[]; readonly procuracaoReference?: string | null };
+  readonly party: { readonly displayName?: string; readonly name?: string; readonly document?: string | null; readonly contacts?: readonly ProcessPartyContact[] };
+  readonly recordedByName: string | null;
+};
+export type ProcessPartyContact = { readonly kind?: "ADDRESS" | "PHONE" | "EMAIL"; readonly street?: string | null; readonly number?: string | null; readonly complement?: string | null; readonly neighborhood?: string | null; readonly city?: string | null; readonly state?: string | null; readonly postalCode?: string | null; readonly ibgeCode?: string | null; readonly phone?: string | null; readonly email?: string | null; readonly isCurrent?: boolean };
+export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
+export type PersonGap = "missing_owner" | "owner_missing_address";
+export type ProcessFiltersPreference = { readonly personGap?: PersonGap | "" | null };
+export type PartyRegistrySearchItem = {
+  readonly party: { readonly id: string; readonly displayName?: string; readonly document?: string | null };
+  readonly processCount: number;
+  readonly activeProcessCount: number;
+};
+export type PartyRegistrySearchResult = {
+  readonly rows: readonly PartyRegistrySearchItem[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+};
+export type RegisterProcessPartyBody = {
+  readonly role: ProcessPartyRole;
+  readonly party_id?: string;
+  readonly display_name?: string;
+  readonly document_type?: "CPF" | "CNPJ" | "FOREIGN";
+  readonly document?: string;
+  readonly procuracao_reference?: string;
+};
+
+// Endereço em partes (D-MIG-ENDERECO-EM-TODO-CADASTRO): todos os campos editáveis; CEP preenche, operador completa.
+export type ProcessOwnerAddress = {
+  readonly postalCode?: string;
+  readonly street?: string;
+  readonly number?: string;
+  readonly complement?: string;
+  readonly neighborhood?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly ibge?: string;
+};
+
 // Criação manual MÍNIMA (R3): identidade + origin_authority (req) + profile_id (req) + yard_id (opcional).
 // D-Ω5P-09: bem não identificado exige justificativa (unidentifiedReason). O processo nasce IN_REMOVAL.
 export type ProcessCreatePayload = {
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio (mora no rascunho) e a confirmação do aviso de placa já aberta.
+  readonly actionId?: string;
+  readonly confirmOpenProcess?: boolean;
   readonly profileId: string;
   readonly originAuthority: string;
   readonly yardId?: string;
+  // B-LEG-M12-12b — setor/filial e UOP da entrada; lacre, motor e dados da remoção.
+  readonly branchId?: string;
+  readonly uopId?: string;
+  readonly sealNumber?: string;
+  readonly engineNumber?: string;
+  readonly removalCalledTime?: string;
+  readonly removalArrivalTime?: string;
+  readonly removalDistanceKm?: string;
+  readonly removalOriginCity?: string;
+  readonly removalDestinationCity?: string;
   readonly vehiclePlate?: string;
   readonly vehicleChassis?: string;
   readonly vehicleRenavam?: string;
@@ -181,19 +506,118 @@ export type ProcessCreatePayload = {
   readonly vehicleModel?: string;
   readonly vehicleColor?: string;
   readonly vehicleYear?: number;
+  readonly vehicleTypeId?: string;
+  readonly removalDocumentNumber?: string;
+  readonly driverName?: string;
+  readonly ownerName?: string;
+  readonly ownerAddress?: ProcessOwnerAddress;
   readonly vehicleUnidentified?: boolean;
   readonly unidentifiedReason?: string;
   readonly originAgentName?: string;
   readonly authorityCaseNumber?: string;
   readonly incidentReportNumber?: string;
   readonly legalBasis?: string;
+  // B-LEG-M12-12C — data de entrada informada (ISO), motivo quando é de outro dia e os itens de cobrança confirmados.
+  readonly enteredAt?: string;
+  readonly entryDateReason?: string;
+  readonly chargeItems?: readonly ProcessChargeItemInput[];
+};
+
+// B-LEG-M12-12C — item de cobrança confirmado na entrada: devolve ao servidor a tarifa que a prévia mostrou (ele
+// recarrega a tarifa e grava SEMPRE o preço dela; eco diferente = prévia vencida). Só REMOVAL nasce da prévia.
+export type ProcessChargeItemInput = {
+  readonly source: "PROFILE_REMOVAL";
+  readonly kind: "REMOVAL";
+  readonly tariffId: string;
+  readonly serviceCatalogId: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+};
+
+// B-LEG-M12-12C — prévia dos itens de cobrança da entrada (GET /impound-processes/entry-charge-preview).
+export type EntryChargePreviewItem = {
+  readonly source: "PROFILE_REMOVAL";
+  readonly serviceCatalogId: string;
+  readonly serviceCatalogName: string;
+  readonly kind: "REMOVAL";
+  readonly kindLabel: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly tariffId: string;
+};
+export type EntryChargePreviewDaily = {
+  readonly serviceCatalogName: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+};
+export type EntryChargePreview = {
+  readonly currency: string;
+  readonly items: readonly EntryChargePreviewItem[];
+  readonly daily: EntryChargePreviewDaily | null;
+  readonly warnings: readonly ProcessCreateWarning[];
+};
+export type EntryChargePreviewParams = {
+  readonly profileId: string;
+  readonly yardId: string;
+  readonly branchId?: string;
+  readonly vehicleTypeId?: string;
+  readonly enteredAt?: string;
+};
+// Estado da seção na tela: "forbidden" esconde a seção (o servidor segue sendo a autoridade).
+export type EntryChargePreviewState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly preview: EntryChargePreview }
+  | { readonly status: "error" }
+  | { readonly status: "forbidden" };
+
+export type ProcessUpdatePayload = {
+  readonly vehiclePlate?: string | null;
+  readonly vehicleChassis?: string | null;
+  readonly vehicleRenavam?: string | null;
+  readonly vehicleBrand?: string | null;
+  readonly vehicleModel?: string | null;
+  readonly vehicleColor?: string | null;
+  readonly vehicleYear?: number | null;
+  readonly vehicleTypeId?: string | null;
+  readonly removalDocumentNumber?: string | null;
+  readonly driverName?: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAddress?: ProcessOwnerAddress;
+  readonly enteredAt?: string | null;
+  readonly entryDateReason?: string | null;
+  readonly originAgentName?: string | null;
+  readonly authorityCaseNumber?: string | null;
+  readonly incidentReportNumber?: string | null;
+  readonly legalBasis?: string | null;
+  readonly financialInstitutionId?: string | null;
 };
 
 export type ProcessCreateField =
   | "profileId"
   | "originAuthority"
   | "vehiclePlate"
-  | "unidentifiedReason";
+  | "unidentifiedReason"
+  // B-LEG-M12-12b — mínimo da entrada manual (RN-PP-016) e os campos da remoção.
+  | "vehicleBrand"
+  | "vehicleModel"
+  | "vehicleColor"
+  | "removalDocumentNumber"
+  | "yardId"
+  | "branchId"
+  | "uopId"
+  | "removalCalledTime"
+  | "removalArrivalTime"
+  | "removalDistanceKm"
+  // B-LEG-M12-12C — data de entrada (passo 2), motivo do lançamento de outro dia (passo 2) e itens (passo 3).
+  | "enteredAt"
+  | "entryDateReason"
+  | "chargeItems";
 
 export type ProcessCreateFieldError = {
   readonly field: ProcessCreateField;
@@ -219,6 +643,7 @@ export type ChecklistRunSummaryItem = {
   // do dossiê. null quando o backend não resolve o nome (a UI cai no rótulo genérico).
   readonly templateName: string | null;
   readonly templateVersion: number;
+  readonly role: string | null;
   readonly status: ChecklistRunStatus;
   readonly relatedEntityType: string | null;
   readonly relatedEntityId: string | null;
@@ -242,3 +667,124 @@ export type CustodyHistoryItem = {
   readonly yardName: string | null;
   readonly isCurrent: boolean;
 };
+
+// ─────────────── B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (dossiê web) ───────────────
+// Contrato `impound_intake_inspection_correction@2026-12-11.b-leg-m02-10b` (API_CONTRACTS.md §3.6.4): GET/POST
+// /impound-processes/:id/inspection/versions. Allowlist por desenho: só o laudo e os metadados da versão. O autor
+// (`authorId`), quem concluiu (`completedBy`) e os ids de anexo das fotos NÃO entram no front: são identificadores crus,
+// sem rótulo de exibição no servidor (§2.8/§3); as fotos seguem na aba Fotos.
+export type InspectionVersionState = "ORIGINAL" | "CORRECTION";
+
+/** O laudo congelado numa versão (os campos que se comparam entre versões). */
+export type InspectionLaudo = {
+  readonly inspectedAt: string;
+  readonly agentName: string | null;
+  readonly bodyworkState: string | null;
+  readonly paintState: string | null;
+  readonly tiresState: string | null;
+  readonly internalObjects: string | null;
+  readonly missingEquipment: string | null;
+  readonly odometerKm: string | null;
+  readonly observations: string | null;
+  readonly signerName: string | null;
+  readonly signatureStatus: SignatureStatus;
+  readonly signedAt: string | null;
+  readonly completedAt: string | null;
+};
+
+export type InspectionVersionItem = {
+  readonly id: string;
+  readonly version: number;
+  readonly state: InspectionVersionState;
+  readonly stateLabel: string;
+  /** O motivo só existe nas versões maiores que 1 (CHECK do banco); só vem a quem tem `impound:read`. */
+  readonly reason: string | null;
+  readonly previousVersionId: string | null;
+  readonly createdAt: string;
+  readonly laudo: InspectionLaudo;
+};
+
+/** Sem correção ainda: `currentVersion: 1` e `items: []` (a versão 1 só é gravada na primeira correção). */
+export type InspectionVersionsData = {
+  readonly currentVersion: number;
+  readonly items: readonly InspectionVersionItem[];
+};
+
+/** Campos do laudo que a gestão corrige pela web (placa, lacre e assinatura NÃO se corrigem aqui). */
+export type InspectionCorrectionField =
+  | "agentName"
+  | "odometerKm"
+  | "tiresState"
+  | "bodyworkState"
+  | "paintState"
+  | "internalObjects"
+  | "missingEquipment"
+  | "observations";
+
+export type InspectionCorrectionInput = {
+  readonly reason: string;
+  /** A versão vigente que a tela viu; divergente da do servidor = 409 `inspection_version_stale`, nada gravado. */
+  readonly expectedVersion: number;
+  /** Só os campos que mudaram; `null` limpa o campo. */
+  readonly changes: Readonly<Partial<Record<InspectionCorrectionField, string | null>>>;
+};
+
+export type InspectionCorrectionResult = {
+  readonly version: InspectionVersionItem;
+  readonly previous: InspectionVersionItem;
+};
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo pela placa (contrato da 13a1, `API_CONTRACTS.md`). Só as chaves
+// do §3.7 do plano: nunca custo, moeda, organização, reserva, `client_action_id` nem resposta bruta.
+export type VehicleLookupStatus = "FOUND" | "NOT_FOUND" | "FAILED";
+export type VehicleLookupApplication = "FILLED" | "NO_EMPTY_FIELD" | "NOT_APPLIED";
+export type VehicleLookupField = "vehicleBrand" | "vehicleModel" | "vehicleColor" | "vehicleYear" | "vehicleChassis" | "vehicleRenavam";
+
+export type VehicleLookupVehicle = {
+  readonly brand: string | null;
+  readonly model: string | null;
+  readonly color: string | null;
+  readonly year: number | null;
+  readonly chassis: string | null;
+  readonly renavam: string | null;
+};
+
+export type VehicleLookupRestriction = { readonly code: string };
+
+export type VehicleLookupItem = {
+  readonly id: string;
+  readonly occurredAt: string;
+  readonly status: VehicleLookupStatus;
+  readonly failureReason: string | null;
+  readonly vehicleApplication: VehicleLookupApplication | null;
+  readonly filledFields: readonly VehicleLookupField[];
+  /** `null` em NOT_FOUND e FAILED: desconhecido, nunca "vazio". */
+  readonly vehicle: VehicleLookupVehicle | null;
+  /** `null` = não informadas; lista vazia só existe em FOUND. */
+  readonly restrictions: readonly VehicleLookupRestriction[] | null;
+  readonly observedAt: string | null;
+  readonly performedByName: string | null;
+};
+
+export type VehicleLookupAvailability = "AVAILABLE" | "PROVIDER_UNAVAILABLE" | "NO_DAILY_LIMIT" | "LIMIT_REACHED";
+
+export type VehicleLookupQuota = {
+  readonly availability: VehicleLookupAvailability;
+  readonly dailyLimit: number | null;
+  readonly usedToday: number;
+  readonly remainingToday: number | null;
+  readonly resetsAt: string | null;
+};
+
+// ─────────────── B-LEG-M01-05 (fatia 05c) — atos do processo no dossiê ───────────────
+
+/** Bloqueio ativo (05a), derivado dos eventos do servidor: a etapa de volta e o instante do bloqueio. */
+export type ActiveHold = { readonly originStatus: ImpoundStatus; readonly since: string };
+
+/** Motivos da reentrada aceitos pelo servidor (`REENTRY_REASONS`, decisão D-DONO-1812-REENTRADA-P1-A). */
+export type ReentryReason = "ERROR_CORRECTION" | "CUSTODY_EXTENSION" | "NEW_REMOVAL";
+
+export type HoldProcessInput = { readonly foundation: string };
+export type ReleaseProcessHoldInput = { readonly reason: string; readonly documentReference: string };
+export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string };
+export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };

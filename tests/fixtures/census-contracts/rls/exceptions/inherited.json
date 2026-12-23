@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "table": "billing_statement_refs",
+      "classification": "tenant-required-without-rls",
+      "reason": "Referência técnica declarada sem RLS pela migration 20260900000000_ass08_billing_outbox; não ampliar neste bloco.",
+      "decisionRef": "prisma/migrations/20260900000000_ass08_billing_outbox/migration.sql"
+    },
+    {
+      "table": "cloud_charge_rules",
+      "classification": "tenant-nullable-global",
+      "reason": "Regra global ou específica de organização; tenant_id é opcional e não define obrigação automática.",
+      "decisionRef": "prisma/schema.prisma"
+    },
+    {
+      "table": "impound_payment_refs",
+      "classification": "tenant-required-without-rls",
+      "reason": "Referência técnica declarada sem RLS pela migration 20260891000000_impound_payment_refs; não ampliar neste bloco.",
+      "decisionRef": "prisma/migrations/20260891000000_impound_payment_refs/migration.sql"
+    },
+    {
+      "table": "platform_audit_logs",
+      "classification": "tenant-nullable-global",
+      "reason": "Auditoria de plataforma aceita contexto global; tenant_id opcional não define obrigação automática.",
+      "decisionRef": "prisma/schema.prisma"
+    }
+  ]
+}

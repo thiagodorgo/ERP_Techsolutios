@@ -6,6 +6,8 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { PriceTableController, type PriceTableServiceResolver } from "./price-table.controller.js";
 import { createDefaultPriceTableService } from "./price-table.service.js";
+import { YardPriceSheetController, type YardPriceSheetServiceResolver } from "./yard-price-sheet.controller.js";
+import { createDefaultYardPriceSheetService } from "./yard-price-sheet.service.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -21,9 +23,11 @@ export const PRICE_TABLE_PERMISSIONS = {
 
 export function createPriceTableRouter(
   resolveService: PriceTableServiceResolver = createDefaultPriceTableService,
+  resolveSheetService: YardPriceSheetServiceResolver = createDefaultYardPriceSheetService,
 ): Router {
   const router = Router();
   const controller = new PriceTableController(resolveService);
+  const sheetController = new YardPriceSheetController(resolveSheetService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -44,6 +48,49 @@ export function createPriceTableRouter(
     }),
   );
 
+  // B-LEG-M01-10 — Planilha de custos do pátio (associação pátio × tipo de veículo, itens Valor/Percentual).
+  router.get(
+    "/price-tables/yard-sheets",
+    requirePermission(PRICE_TABLE_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.listSheets(request));
+    }),
+  );
+  router.post(
+    "/price-tables/yard-sheets",
+    requirePermission(PRICE_TABLE_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.createSheet(request));
+    }),
+  );
+  router.get(
+    "/price-tables/yard-sheets/:sheetId",
+    requirePermission(PRICE_TABLE_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.getSheet(request));
+    }),
+  );
+  router.get(
+    "/price-tables/yard-sheets/:sheetId/items",
+    requirePermission(PRICE_TABLE_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.listItems(request));
+    }),
+  );
+  router.post(
+    "/price-tables/yard-sheets/:sheetId/items",
+    requirePermission(PRICE_TABLE_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.createItem(request));
+    }),
+  );
+  router.patch(
+    "/price-tables/yard-sheet-items/:itemId",
+    requirePermission(PRICE_TABLE_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await sheetController.updateItem(request));
+    }),
+  );
   router.get(
     "/price-tables/:priceTableId",
     requirePermission(PRICE_TABLE_PERMISSIONS.read),

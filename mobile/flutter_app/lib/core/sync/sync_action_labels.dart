@@ -9,6 +9,9 @@ String syncDomainLabel(String type) {
   if (type.startsWith('work_order') || type.startsWith('work-order')) {
     return 'Ordens de Serviço';
   }
+  // B-APP-ACEITE-DESPACHO: a resposta do técnico à OS que a central mandou.
+  if (type.startsWith('field_dispatch_')) return 'Ordens de Serviço';
+  if (type.startsWith('entry_charge.')) return 'Cobrança da entrada';
   if (type.startsWith('inventory_')) return 'Estoque';
   return 'Outros';
 }
@@ -41,6 +44,8 @@ const _actionLabels = <String, String>{
   'evidence.field_photo': 'Foto de campo',
   'evidence.field_signature': 'Assinatura de campo',
   'evidence.field_observation': 'Observação de campo',
+  'field_dispatch_decision': 'Resposta à OS recebida',
+  'entry_charge.composition_create': 'Itens de cobrança da entrada',
 };
 
 String syncActionLabel(String type) {

@@ -1,0 +1,1598 @@
+import { Prisma, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import {
+  LegacyImportInProgressError,
+  LegacyImportLeaseLostError,
+  LEGACY_IMPORT_LEASE_SECONDS,
+  lockAndAssertLegacyImportLease,
+} from "./legacy-import-lease.js";
+import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
+import {
+  LegacyImportError,
+  LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+  type CommitLegacyImportTableInput,
+  type CreateLegacyImportBatchInput,
+  type LegacyImportLeaseIdentity,
+  type LegacyImportRepository,
+  type LegacyM02InspectionCounters,
+  type LegacyM01ProjectionCounters,
+  type LegacyM09FoundationCounters,
+  type ProjectLegacyBranchesInput,
+  type ProjectLegacyDepartmentTeamsInput,
+  type ProjectLegacyGeographicCatalogInput,
+  type ProjectLegacyM02InspectionsInput,
+  type ProjectLegacyM01ProcessesInput,
+  type ProjectLegacyM09FoundationInput,
+  type PutLegacyRecordMapInput,
+  type ResumeLegacyImportBatchInput,
+} from "./legacy-import.types.js";
+import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
+import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
+import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
+import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
+import type { LegacyGeographyCounters } from "./importers/geographic.js";
+import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { applyLegacyM02Inspections } from "./importers/m02.import.js";
+import { applyLegacyM01Projection } from "./importers/m01-projection.import.js";
+import {
+  decideStoredOutcome,
+  lockHistoricalAttachmentByOrigin,
+  markHistoricalAttachmentStored,
+  markPieceStoredOnTx,
+  reservePendingPieceOnTx,
+  resolveHistoricalAttachmentOrigin,
+} from "../legacy-archive/historical-attachment-origin.js";
+import type { LegacyMediaPersistence } from "./media/ingest.js";
+import { LegacyMediaIngestError } from "./media/ingest-error.js";
+import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
+import type { YardPayoutProfile } from "../payouts/payout.types.js";
+import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
+import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
+
+/**
+ * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
+ * (B-LEG-M14-05 C2/C4); quem compõe passa o leitor real (`legacyM05TaxReader`, em `legacy-import-m05-tax-reader.ts`).
+ * `businessDay` captura o dia de negócio UMA vez; `readTaxRules` lê na transação do chamador, sem abrir outra.
+ */
+export type LegacyM05TaxReader = {
+  businessDay(now: Date): Date;
+  readTaxRules(tx: Prisma.TransactionClient, tenantId: string, businessDay: Date): Promise<readonly M05TaxRule[]>;
+};
+
+export const LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS = 600_000;
+
+export class PrismaLegacyImportRepository implements LegacyImportRepository {
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly m05TaxReader?: LegacyM05TaxReader,
+    private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
+  ) {}
+
+  createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
+    assertIdentity(input);
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyImportBatch.create({
+        data: {
+          tenant_id: tenantId,
+          source_snapshot: input.sourceSnapshot,
+          extractor_version: input.extractorVersion,
+          transformer_version: input.transformerVersion,
+          dictionary_version: input.dictionaryVersion,
+          scope: input.scope,
+          source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+          operator_id: input.operatorId ?? null,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      }),
+    );
+  }
+
+  createBatchAndAcquireLease(
+    tenantId: string,
+    input: CreateLegacyImportBatchInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }> {
+    assertIdentity(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const created = await tx.legacyImportBatch.create({
+        data: {
+          tenant_id: tenantId,
+          source_snapshot: input.sourceSnapshot,
+          extractor_version: input.extractorVersion,
+          transformer_version: input.transformerVersion,
+          dictionary_version: input.dictionaryVersion,
+          scope: input.scope,
+          source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+          operator_id: input.operatorId ?? null,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      const lease = await acquireLeaseOnTx(tx, tenantId, created.id);
+      // D2 — marca `running` NESTA transação de aquisição (M-01 mira esta atualização, não a do commitTable).
+      const batch = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: created.id } },
+        data: {
+          state: "running",
+          started_at: created.started_at ?? new Date(),
+          finished_at: null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      return { batch, lease };
+    });
+  }
+
+  acquireLeaseForBatch(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      const lease = await acquireLeaseOnTx(tx, tenantId, batchId);
+      // D2 — marca `running` NESTA transação de retomada (M-01 mira esta atualização, não a do commitTable).
+      await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+        data: {
+          state: "running",
+          started_at: batch.started_at ?? new Date(),
+          finished_at: null,
+        },
+      });
+      return lease;
+    });
+  }
+
+  findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } }),
+    );
+  }
+
+  resumeBatch(
+    tenantId: string,
+    batchId: string,
+    input: ResumeLegacyImportBatchInput,
+  ): Promise<LegacyImportBatch> {
+    assertIdentity(input);
+    assertCounters(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) {
+        throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      }
+      if (
+        batch.source_snapshot !== input.sourceSnapshot ||
+        batch.extractor_version !== input.extractorVersion ||
+        batch.transformer_version !== input.transformerVersion ||
+        batch.dictionary_version !== input.dictionaryVersion ||
+        batch.scope !== input.scope
+      ) {
+        throw new LegacyImportError(
+          "legacy_import_checkpoint_identity_mismatch",
+          "snapshot_or_version_or_scope_changed",
+        );
+      }
+
+      return tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+        data: {
+          checkpoint: input.checkpoint as Prisma.InputJsonValue,
+          rows_read: input.counters.rowsRead,
+          rows_written: input.counters.rowsWritten,
+          rows_held: input.counters.rowsHeld,
+          rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
+          state: input.state,
+          started_at: batch.started_at ?? new Date(),
+          finished_at: input.finishedAt ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+    });
+  }
+
+  heartbeatLegacyImportLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const affected = await tx.$executeRaw`
+        UPDATE legacy_import_tenant_leases
+        SET heartbeat_at = clock_timestamp(),
+            expires_at = clock_timestamp() + make_interval(secs => ${LEGACY_IMPORT_LEASE_SECONDS}),
+            updated_at = clock_timestamp()
+        WHERE tenant_id = ${tenantId}::uuid
+          AND import_batch_id = ${lease.batchId}::uuid
+          AND owner_token = ${lease.ownerToken}::uuid
+          AND generation = ${lease.generation}
+          AND expires_at > clock_timestamp()
+      `;
+      if (affected === 0) throw new LegacyImportLeaseLostError();
+    });
+  }
+
+  finishBatchAndReleaseLease(
+    tenantId: string,
+    batchId: string,
+    input: ResumeLegacyImportBatchInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    assertIdentity(input);
+    assertCounters(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) {
+        throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      }
+      if (
+        batch.source_snapshot !== input.sourceSnapshot ||
+        batch.extractor_version !== input.extractorVersion ||
+        batch.transformer_version !== input.transformerVersion ||
+        batch.dictionary_version !== input.dictionaryVersion ||
+        batch.scope !== input.scope
+      ) {
+        throw new LegacyImportError(
+          "legacy_import_checkpoint_identity_mismatch",
+          "snapshot_or_version_or_scope_changed",
+        );
+      }
+      const updated = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+        data: {
+          checkpoint: input.checkpoint as Prisma.InputJsonValue,
+          rows_read: input.counters.rowsRead,
+          rows_written: input.counters.rowsWritten,
+          rows_held: input.counters.rowsHeld,
+          rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
+          state: input.state,
+          started_at: batch.started_at ?? new Date(),
+          finished_at: input.finishedAt ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      await releaseLeaseOnTx(tx, tenantId, lease);
+      return updated;
+    });
+  }
+
+  failBatchAndReleaseLease(
+    tenantId: string,
+    batchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      let holds = true;
+      try {
+        await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      } catch (error) {
+        if (error instanceof LegacyImportLeaseLostError) holds = false;
+        else throw error;
+      }
+      if (holds) {
+        await tx.legacyImportBatch.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+          data: { state: "failed", finished_at: new Date(), updated_by: null },
+        });
+      }
+      await releaseLeaseOnTx(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      return batch;
+    });
+  }
+
+  putRecordMap(tenantId: string, input: PutLegacyRecordMapInput): Promise<LegacyRecordMap> {
+    assertNonBlank(input.sourceSystem, "source_system_required", true);
+    assertNonBlank(input.sourceTable, "source_table_required", true);
+    assertNonBlank(input.sourceKey, "source_key_required", false);
+    assertNonBlank(input.targetModel, "target_model_required", true);
+
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyRecordMap.upsert({
+        where: {
+          tenant_id_source_system_source_table_source_key_target_model_target_id: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: input.sourceTable,
+            source_key: input.sourceKey,
+            target_model: input.targetModel,
+            target_id: input.targetId,
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          source_system: input.sourceSystem,
+          source_table: input.sourceTable,
+          source_key: input.sourceKey,
+          source_key_normalized: normalizeLegacySourceKey(input.sourceKey),
+          target_model: input.targetModel,
+          target_id: input.targetId,
+          relation_type: input.relationType,
+          import_batch_id: input.importBatchId,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      }),
+    );
+  }
+
+  persistDictionaryEntry(
+    tenantId: string,
+    importBatchId: string,
+    input: PersistLegacyDictionaryEntry,
+  ): Promise<void> {
+    assertNonBlank(input.dictionaryVersion, "dictionary_version_required", true);
+    assertNonBlank(input.sourceCode, "dictionary_source_code_required", false);
+    assertNonBlank(input.label, "dictionary_label_required", true);
+    const normalizedSourceKey = normalizeLegacySourceKey(input.sourceCode);
+
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: importBatchId },
+        select: { dictionary_version: true },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      if (batch.dictionary_version !== input.dictionaryVersion) {
+        throw new LegacyImportError(
+          "legacy_import_checkpoint_identity_mismatch",
+          "dictionary_version_changed",
+        );
+      }
+
+      const sourceTable = `legacy_dictionary:${input.dictionary}`;
+      const historicalSourceKey = `${input.dictionaryVersion}\u001f${input.sourceCode}`;
+      const payload = {
+        dictionary: input.dictionary,
+        dictionary_version: input.dictionaryVersion,
+        source_code: input.sourceCode,
+        source_key_normalized: normalizedSourceKey,
+        label: input.label,
+        target_id: input.targetId,
+        inactive: input.inactive,
+      } satisfies Prisma.InputJsonObject;
+      const existing = await tx.historicalRecord.findUnique({
+        where: {
+          tenant_id_source_table_source_key: {
+            tenant_id: tenantId,
+            source_table: sourceTable,
+            source_key: historicalSourceKey,
+          },
+        },
+      });
+      if (existing && !isDeepStrictEqual(existing.payload, payload)) {
+        throw new LegacyImportError("invalid_legacy_import_input", "dictionary_version_is_immutable");
+      }
+      const historical =
+        existing ??
+        (await tx.historicalRecord.create({
+          data: {
+            tenant_id: tenantId,
+            source_system: "legacy",
+            source_table: sourceTable,
+            source_key: historicalSourceKey,
+            record_class: "historical",
+            period_state: "closed",
+            payload,
+            payload_schema_version: "legacy_dictionary_entry@1",
+            import_batch_id: importBatchId,
+          },
+        }));
+
+      await tx.legacyRecordMap.upsert({
+        where: {
+          tenant_id_source_system_source_table_source_key_target_model_target_id: {
+            tenant_id: tenantId,
+            source_system: "legacy",
+            source_table: input.dictionary,
+            source_key: input.sourceCode,
+            target_model: "HistoricalRecord",
+            target_id: historical.id,
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          source_system: "legacy",
+          source_table: input.dictionary,
+          source_key: input.sourceCode,
+          source_key_normalized: normalizedSourceKey,
+          target_model: "HistoricalRecord",
+          target_id: historical.id,
+          relation_type: "1:1",
+          import_batch_id: importBatchId,
+        },
+        update: {},
+      });
+    });
+  }
+
+  listRecordMapsBySource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    sourceKey: string,
+  ): Promise<readonly LegacyRecordMap[]> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: sourceSystem,
+          source_table: sourceTable,
+          source_key: sourceKey,
+        },
+        orderBy: [{ target_model: "asc" }, { target_id: "asc" }],
+      }),
+    );
+  }
+
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, severity: "blocking", state: "open" },
+    }));
+  }
+
+  commitTable(
+    tenantId: string,
+    input: CommitLegacyImportTableInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly import("@prisma/client").HistoricalRecord[] }> {
+    assertIdentity(input);
+    assertCounters(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: input.batchId },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      assertBatchIdentity(batch, input);
+
+      const records = [];
+      for (const sourceTable of new Set(input.records.map((record) => record.sourceTable))) {
+        await assertNoStaleLegacyArchiveVersion(tx, tenantId, sourceTable);
+      }
+      for (const record of input.records) {
+        const saved = await tx.historicalRecord.upsert({
+          where: {
+            tenant_id_source_table_source_key: {
+              tenant_id: tenantId,
+              source_table: record.sourceTable,
+              source_key: record.sourceKey,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            source_system: record.sourceSystem,
+            source_table: record.sourceTable,
+            source_key: record.sourceKey,
+            record_class: record.recordClass,
+            period_state: record.periodState,
+            branch_id: record.branchId ?? null,
+            business_date: record.businessDate,
+            payload: record.payload as Prisma.InputJsonObject,
+            payload_schema_version: record.payloadSchemaVersion,
+            integrity_sha256: record.integritySha256,
+            import_batch_id: input.batchId,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
+        if (saved.integrity_sha256 !== record.integritySha256) {
+          throw new LegacyImportError(
+            "legacy_import_checkpoint_identity_mismatch",
+            `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
+          );
+        }
+        records.push(saved);
+        for (const map of record.recordMaps) {
+          assertNonBlank(map.sourceTable, "source_table_required", true);
+          assertNonBlank(map.sourceKey, "source_key_required", false);
+          await tx.legacyRecordMap.upsert({
+            where: {
+              tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId,
+                source_system: record.sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: saved.id,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: map.sourceTable,
+              source_key: map.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+              target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+              target_id: saved.id,
+              relation_type: map.relationType,
+              import_batch_id: input.batchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+            update: {},
+          });
+        }
+        for (const attachment of record.attachments) {
+          // R5: UMA linha por origem (sistema, tabela, chave, coluna, papel), pela porta única; repetir não duplica.
+          const attachmentOrigin = await resolveHistoricalAttachmentOrigin(tx, tenantId, {
+            historicalRecordId: saved.id,
+            sourceSystem: record.sourceSystem,
+            sourceTable: record.sourceTable,
+            sourceKey: record.sourceKey,
+            sourceColumn: attachment.sourceColumn,
+            kind: attachment.kind,
+          });
+          await lockHistoricalAttachmentByOrigin(tx, attachmentOrigin, {
+            historicalRecordId: saved.id,
+            stage: null,
+            position: null,
+            status: attachment.status,
+            kind: attachment.kind,
+            manifestRef: null,
+            importBatchId: input.batchId,
+            actorUserId: input.actorUserId ?? null,
+            contentType: null,
+          });
+        }
+      }
+
+      for (const issue of input.issues) {
+        await tx.legacyImportIssue.upsert({
+          where: {
+            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId,
+              import_batch_id: input.batchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            import_batch_id: input.batchId,
+            source_table: issue.sourceTable,
+            source_key_ref: issue.sourceKeyRef,
+            issue_code: issue.issueCode,
+            severity: issue.severity,
+            reason: issue.reason,
+            created_by: input.actorUserId ?? null,
+            updated_by: input.actorUserId ?? null,
+          },
+          update: {},
+        });
+      }
+
+      const updated = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: input.batchId } },
+        data: {
+          checkpoint: { nextTableIndex: input.nextTableIndex, lastTable: input.table },
+          rows_read: input.counters.rowsRead,
+          rows_written: input.counters.rowsWritten,
+          rows_held: input.counters.rowsHeld,
+          rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
+          state: "running",
+          started_at: batch.started_at ?? new Date(),
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      return { batch: updated, records };
+    });
+  }
+
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]> {
+    if (branchIds.length === 0) return Promise.resolve([]);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.branch.findMany({
+        where: { tenant_id: tenantId, id: { in: [...branchIds] } },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
+    });
+  }
+
+  projectDepartmentTeams(
+    tenantId: string,
+    input: ProjectLegacyDepartmentTeamsInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      await applyLegacyDepartmentTeams({
+        departmentRows: input.departmentRows as readonly LegacyDepartmentRow[],
+        userRows: input.userRows as readonly LegacyDepartmentUserRow[],
+        resolveUserId: async (legacyUserId) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: "usuarios",
+              source_key: legacyUserId,
+              target_model: "User",
+            },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        target: {
+          ensureTeam: async (team) => {
+            const mapping = await tx.legacyRecordMap.findFirst({
+              where: {
+                tenant_id: tenantId,
+                source_system: input.sourceSystem,
+                source_table: "departamentos",
+                source_key: team.sourceKey,
+                target_model: "Team",
+              },
+              orderBy: { created_at: "asc" },
+            });
+            let target = mapping
+              ? await tx.team.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
+              : null;
+            if (target) {
+              target = await tx.team.update({
+                where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
+                data: {
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            } else {
+              target = await tx.team.findFirst({ where: { tenant_id: tenantId, name: team.name } });
+              target ??= await tx.team.create({
+                data: {
+                  tenant_id: tenantId,
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            if (!mapping) {
+              await tx.legacyRecordMap.create({
+                data: {
+                  tenant_id: tenantId,
+                  source_system: input.sourceSystem,
+                  source_table: "departamentos",
+                  source_key: team.sourceKey,
+                  source_key_normalized: normalizeLegacySourceKey(team.sourceKey),
+                  target_model: "Team",
+                  target_id: target.id,
+                  relation_type: "1:1",
+                  import_batch_id: input.importBatchId,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            }
+            return { id: target.id };
+          },
+          ensureMember: async ({ teamId, userId }) => {
+            const existing = await tx.teamMember.findFirst({
+              where: { tenant_id: tenantId, team_id: teamId, user_id: userId },
+            });
+            if (!existing) {
+              await tx.teamMember.create({
+                data: {
+                  tenant_id: tenantId,
+                  team_id: teamId,
+                  user_id: userId,
+                  created_by: input.actorUserId ?? null,
+                },
+              });
+            }
+          },
+        },
+      });
+    });
+  }
+
+  projectBranches(
+    tenantId: string,
+    input: ProjectLegacyBranchesInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const plan = planLegacyBranches(
+        input.sectorRows as readonly LegacySectorRow[],
+        input.uopRows as readonly LegacyUopRow[],
+      );
+      const resolveTarget = async (sourceTable: string, sourceKey: string, targetModel: string) => {
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: sourceTable,
+            source_key: sourceKey,
+            target_model: targetModel,
+          },
+          orderBy: { created_at: "asc" },
+        });
+        return mapping?.target_id ?? null;
+      };
+
+      for (const item of plan.branches) {
+        const parentId = await resolveTarget(item.parentSourceTable, item.parentSourceKey, "Branch");
+        if (!parentId) continue;
+        const parent = await tx.branch.findFirst({ where: { tenant_id: tenantId, id: parentId } });
+        if (!parent) continue;
+
+        let yardId: string | null = null;
+        if (item.kind === "UOP") {
+          yardId = item.yardSourceKey
+            ? await resolveTarget("patios", item.yardSourceKey, "Yard")
+            : null;
+          if (!yardId) continue;
+          const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId } });
+          if (!yard || parent.kind !== "SETOR" || yard.branch_id !== parent.parent_branch_id) continue;
+        } else if (parent.kind !== "FILIAL") {
+          continue;
+        }
+
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: item.sourceTable,
+            source_key: item.sourceKey,
+            target_model: "Branch",
+          },
+          orderBy: { created_at: "asc" },
+        });
+        let target = mapping
+          ? await tx.branch.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
+          : null;
+        const data = {
+          name: item.name,
+          code: item.code,
+          kind: item.kind,
+          status: item.status,
+          parent_branch_id: parentId,
+          yard_id: yardId,
+        };
+        if (target) {
+          target = await tx.branch.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
+            data,
+          });
+        } else {
+          target = await tx.branch.findFirst({ where: { tenant_id: tenantId, code: item.code } });
+          target ??= await tx.branch.create({ data: { tenant_id: tenantId, ...data } });
+        }
+        if (!mapping) {
+          await tx.legacyRecordMap.create({
+            data: {
+              tenant_id: tenantId,
+              source_system: input.sourceSystem,
+              source_table: item.sourceTable,
+              source_key: item.sourceKey,
+              source_key_normalized: normalizeLegacySourceKey(item.sourceKey),
+              target_model: "Branch",
+              target_id: target.id,
+              relation_type: "1:1",
+              import_batch_id: input.importBatchId,
+              created_by: input.actorUserId ?? null,
+              updated_by: input.actorUserId ?? null,
+            },
+          });
+        }
+      }
+    });
+  }
+
+  projectGeographicCatalog(
+    tenantId: string,
+    input: ProjectLegacyGeographicCatalogInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyGeographyCounters> {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: input.importBatchId },
+        select: { id: true },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      await persistLegacyGeographicProjection(tx, tenantId, input);
+      return input.projection.counters;
+    }, { timeout: this.geographicTxTimeoutMs });
+  }
+
+  // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em
+  // RepeatableRead (o snapshot fica fixo no primeiro comando; regra fiscal alterada por outra transação depois disso não
+  // entra na decisão). O dia de negócio é capturado UMA vez e serve à associação de grupo, à vigência e ao ISS/ICMS.
+  // `withTenantRls` não aceita nível de isolamento; o contexto RLS do ator é a primeira instrução, pelo helper existente.
+  // B-GRV-LEGADO-IDEMPOTENCIA (#959): com lease, o fence `lockAndAssertLegacyImportLease` vem logo depois do contexto
+  // RLS (a tabela da lease é FORCE RLS) e antes de qualquer leitura ou escrita de domínio; o FOR UPDATE fica preso até o
+  // commit. Sob RepeatableRead, um heartbeat que renove a lease entre o snapshot e o fence aborta a transação com erro
+  // de serialização (falha fechado, nada grava).
+  projectM05Archive(
+    tenantId: string,
+    input: M05ArchiveInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<M05ArchiveCounters> {
+    const taxReader = this.m05TaxReader;
+    const businessDay = taxReader?.businessDay(this.clock());
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      let fiscalProfile: Promise<M05FiscalProfile> | undefined;
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      const actor = input.actorUserId ?? null;
+      const target: M05ArchiveTarget = {
+        hasMap: async (sourceTable, sourceKey) => Boolean(await tx.legacyRecordMap.findFirst({
+          where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
+            target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } },
+          select: { id: true },
+        })),
+        resolveYardId: async (sourceKey) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios", source_key: sourceKey, target_model: "Yard" },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        findActiveYardPayoutProfile: async (yardId) => {
+          const row = await tx.yardPayoutProfile.findFirst({
+            where: { tenant_id: tenantId, yard_id: yardId, status: "ACTIVE" },
+            include: { shares: { orderBy: { entry_seq: "asc" } } },
+          });
+          if (!row) return null;
+          return {
+            id: row.id,
+            tenantId: row.tenant_id,
+            yardId: row.yard_id,
+            receiptMode: row.receipt_mode as YardPayoutProfile["receiptMode"],
+            version: row.version,
+            status: row.status as YardPayoutProfile["status"],
+            shares: row.shares.map((share) => ({
+              recipientId: share.recipient_id,
+              percentage: share.percentage.toFixed(6),
+              enteredProfileAt: share.entered_profile_at,
+              entrySeq: share.entry_seq,
+            })),
+          };
+        },
+        loadFiscalProfile: () => {
+          // Sem leitor injetado a decisão da DRAFT falha fechado (a carga aborta; nada grava), nunca decide sem o perfil.
+          if (!taxReader || !businessDay) return Promise.reject(new Error("legacy_m05_tax_reader_missing"));
+          fiscalProfile ??= taxReader.readTaxRules(tx, tenantId, businessDay).then((taxRules) => ({
+            businessDate: businessDay.toISOString().slice(0, 10),
+            taxRules,
+          }));
+          return fiscalProfile;
+        },
+        archive: async (record) => {
+          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
+          const historical = await tx.historicalRecord.upsert({
+            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
+            create: {
+              tenant_id: tenantId, source_system: record.sourceSystem, source_table: record.sourceTable,
+              source_key: record.sourceKey, record_class: record.recordClass, period_state: record.periodState,
+              branch_id: record.branchId ?? null, business_date: record.businessDate,
+              payload: record.payload as Prisma.InputJsonValue, payload_schema_version: record.payloadSchemaVersion,
+              integrity_sha256: record.integritySha256, import_batch_id: input.importBatchId,
+              created_by: actor, updated_by: actor,
+            },
+            update: {},
+          });
+          if (historical.integrity_sha256 !== record.integritySha256) {
+            throw new LegacyImportError(
+              "legacy_import_checkpoint_identity_mismatch",
+              `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
+            );
+          }
+          for (const map of record.recordMaps) {
+            await tx.legacyRecordMap.upsert({
+              where: { tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId, source_system: input.sourceSystem, source_table: map.sourceTable,
+                source_key: map.sourceKey, target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: historical.id,
+              } },
+              create: {
+                tenant_id: tenantId, source_system: input.sourceSystem, source_table: map.sourceTable,
+                source_key: map.sourceKey, source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL, target_id: historical.id,
+                relation_type: map.relationType, import_batch_id: input.importBatchId,
+                created_by: actor, updated_by: actor,
+              }, update: {},
+            });
+          }
+        },
+        hold: async (issue) => {
+          await tx.legacyImportIssue.upsert({
+            where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
+            } },
+            create: {
+              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
+              reason: issue.reason, created_by: actor, updated_by: actor,
+            }, update: {},
+          });
+        },
+      };
+      const result = await archiveLegacyM05(input, target);
+      for (const decision of result.payoutDecisions) {
+        if (decision.kind !== "draft") continue;
+        if (!actor) {
+          throw new LegacyImportError(
+            "invalid_legacy_import_input",
+            `m05_payout_draft_requires_actor:${decision.sourceKey}`,
+          );
+        }
+        // Replay não duplica: a regra pendurada nesta versão do perfil (DRAFT ou já confirmada) basta.
+        const existing = await tx.payoutRule.findFirst({
+          where: { tenant_id: tenantId, yard_id: decision.yardId, profile_id: decision.profileId, status: { in: ["DRAFT", "ACTIVE"] } },
+          select: { id: true },
+        });
+        if (existing) continue;
+        // Porta do B-LEG-M05-01 no MESMO tx: nasce DRAFT (nunca ACTIVE); a confirmação continua com o serviço de regras.
+        await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
+          tenantId,
+          yardId: decision.yardId,
+          scope: "YARD",
+          profileId: decision.profileId,
+          reason: "Importação legada: repasse do pátio aguarda confirmação.",
+          actorId: actor,
+          occurredAt: this.clock(),
+        });
+      }
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  /**
+   * B-LEG-M09-01 — fundação de remoção e prestadores sob RLS. O executor (importers/m09.import.ts)
+   * planeja e aplica; este alvo concreto grava com idempotência por origem+id legado (LegacyRecordMap)
+   * e preserva o original íntegro no acervo antes de qualquer espera. Replay não duplica: o mapa
+   * resolve o destino existente e o upsert do acervo mantém a cardinalidade por origem.
+   */
+  projectM09Foundation(
+    tenantId: string,
+    input: ProjectLegacyM09FoundationInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM09FoundationCounters> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const sourceSystem = input.sourceSystem;
+      const organizationMap = input.sourceOrganizationMap ?? {};
+      const actor = input.actorUserId ?? null;
+      const userByMotorista = new Map<string, string>();
+      for (const row of input.userRows ?? []) {
+        const usId = String(row.us_id ?? "").trim();
+        const mtId = String(row.us_motorista ?? "").trim();
+        if (usId && mtId && mtId !== "0") userByMotorista.set(mtId, usId);
+      }
+
+      const resolveMap = async (sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> => {
+        const mapping = await tx.legacyRecordMap.findFirst({
+          where: { tenant_id: tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey, target_model: targetModel },
+          orderBy: { created_at: "asc" },
+        });
+        return mapping?.target_id ?? null;
+      };
+      const putMap: M09ProjectionTarget["putMap"] = async (mapInput) => {
+        await tx.legacyRecordMap.upsert({
+          where: {
+            tenant_id_source_system_source_table_source_key_target_model_target_id: {
+              tenant_id: tenantId,
+              source_system: sourceSystem,
+              source_table: mapInput.sourceTable,
+              source_key: mapInput.sourceKey,
+              target_model: mapInput.targetModel,
+              target_id: mapInput.targetId,
+            },
+          },
+          create: {
+            tenant_id: tenantId,
+            source_system: sourceSystem,
+            source_table: mapInput.sourceTable,
+            source_key: mapInput.sourceKey,
+            source_key_normalized: normalizeLegacySourceKey(mapInput.sourceKey),
+            target_model: mapInput.targetModel,
+            target_id: mapInput.targetId,
+            relation_type: mapInput.relationType,
+            import_batch_id: input.importBatchId,
+            created_by: actor,
+            updated_by: actor,
+          },
+          update: {},
+        });
+      };
+
+      const target: M09ProjectionTarget = {
+        resolveMap,
+        putMap,
+        archive: async (record) => {
+          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
+          const historical = await tx.historicalRecord.upsert({
+            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
+            create: {
+              tenant_id: tenantId,
+              source_system: record.sourceSystem,
+              source_table: record.sourceTable,
+              source_key: record.sourceKey,
+              record_class: record.recordClass,
+              period_state: record.periodState,
+              branch_id: record.branchId ?? null,
+              business_date: record.businessDate,
+              payload: record.payload as Prisma.InputJsonValue,
+              payload_schema_version: record.payloadSchemaVersion,
+              integrity_sha256: record.integritySha256,
+              import_batch_id: input.importBatchId,
+              created_by: actor,
+              updated_by: actor,
+            },
+            update: {},
+          });
+          for (const map of record.recordMaps) {
+            await tx.legacyRecordMap.upsert({
+              where: {
+                tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                  tenant_id: tenantId,
+                  source_system: sourceSystem,
+                  source_table: map.sourceTable,
+                  source_key: map.sourceKey,
+                  target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                  target_id: historical.id,
+                },
+              },
+              create: {
+                tenant_id: tenantId,
+                source_system: sourceSystem,
+                source_table: map.sourceTable,
+                source_key: map.sourceKey,
+                source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: historical.id,
+                relation_type: map.relationType,
+                import_batch_id: input.importBatchId,
+                created_by: actor,
+                updated_by: actor,
+              },
+              update: {},
+            });
+          }
+        },
+        hold: async (issue) => {
+          await tx.legacyImportIssue.upsert({
+            where: {
+              tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+                tenant_id: tenantId,
+                import_batch_id: input.importBatchId,
+                source_table: issue.sourceTable,
+                source_key_ref: issue.sourceKeyRef,
+                issue_code: issue.issueCode,
+              },
+            },
+            create: {
+              tenant_id: tenantId,
+              import_batch_id: input.importBatchId,
+              source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef,
+              issue_code: issue.issueCode,
+              severity: issue.severity,
+              reason: issue.reason,
+              created_by: actor,
+              updated_by: actor,
+            },
+            update: {},
+          });
+        },
+        resolveSupplierId: (sourceKey) => resolveMap("auto_socorro", sourceKey, "Supplier"),
+        resolveYardId: (sourceKey) => resolveMap("patios", sourceKey, "Yard"),
+        resolveBranchId: async (code) => {
+          const branchId = organizationMap[code];
+          if (!branchId) return null;
+          const branch = await tx.branch.findFirst({ where: { tenant_id: tenantId, id: branchId }, select: { id: true } });
+          return branch?.id ?? null;
+        },
+        resolveCityName: async (sourceKey) => {
+          const id = await resolveMap("cidades", sourceKey, "GeographicCode");
+          if (!id) return null;
+          const city = await tx.geographicCode.findFirst({ where: { id }, select: { name: true } });
+          return city?.name ?? null;
+        },
+        resolveAuthorityUnit: async (sourceTable, sourceKey) => {
+          const id = await resolveMap(sourceTable, sourceKey, "AuthorityUnit");
+          if (!id) return null;
+          return tx.authorityUnit.findFirst({ where: { tenant_id: tenantId, id }, select: { id: true, name: true } });
+        },
+        ensureAuthorityUnit: async (unitInput) => {
+          const existingId = await resolveMap(unitInput.sourceTable, unitInput.sourceKey, "AuthorityUnit");
+          const data = {
+            kind: unitInput.kind,
+            name: unitInput.name,
+            parent_unit_id: unitInput.parentUnitId,
+            default_yard_id: unitInput.defaultYardId,
+            is_active: unitInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.authorityUnit.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.authorityUnit.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        ensureProviderVehicle: async (vehicleInput) => {
+          const existingId = await resolveMap("reboques", vehicleInput.sourceKey, "ProviderVehicle");
+          const data = {
+            plate: vehicleInput.plate,
+            kind: vehicleInput.kind,
+            branch_id: vehicleInput.branchId,
+            supplier_id: vehicleInput.supplierId,
+            is_active: vehicleInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.providerVehicle.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.providerVehicle.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        findProviderVehicleIdsByPlate: async (plate) => {
+          const rows = await tx.providerVehicle.findMany({ where: { tenant_id: tenantId, plate }, select: { id: true } });
+          return rows.map((row) => row.id);
+        },
+        setProviderVehicleAuthorization: async (providerVehicleId, authorizedUntil) => {
+          await tx.providerVehicle.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: providerVehicleId } },
+            data: { authorized_until: authorizedUntil, updated_by: actor },
+          });
+        },
+        listProviderVehiclesAuthorizedBy: async (sourceKey) => {
+          const maps = await tx.legacyRecordMap.findMany({
+            where: {
+              tenant_id: tenantId, source_system: sourceSystem, source_table: "veiculos_autorizados", source_key: sourceKey,
+              OR: [{ target_model: "ProviderVehicle" }, { target_model: { startsWith: AUTHORIZATION_GRANT_MODEL_PREFIX } }],
+            },
+            select: { target_id: true, target_model: true },
+          });
+          const vehicles = await tx.providerVehicle.findMany({
+            where: { tenant_id: tenantId, id: { in: [...new Set(maps.map((map) => map.target_id))] } },
+            select: { id: true, authorized_until: true },
+          });
+          return vehicles.map((vehicle) => ({
+            providerVehicleId: vehicle.id,
+            authorizedUntil: vehicle.authorized_until,
+            targetModels: maps.filter((map) => map.target_id === vehicle.id).map((map) => map.target_model),
+          }));
+        },
+        resolveMotoristaUserId: async (sourceKey) => {
+          const usId = userByMotorista.get(sourceKey);
+          if (!usId) return null;
+          return resolveMap("usuarios", usId, "User");
+        },
+        ensureTowDriver: async (driverInput) => {
+          const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
+          const data = {
+            branch_id: driverInput.branchId,
+            supplier_id: driverInput.supplierId,
+            usual_vehicle_id: driverInput.usualVehicleId,
+            user_id: driverInput.userId,
+            is_active: driverInput.isActive,
+            updated_by: actor,
+          };
+          if (existingId) {
+            const updated = await tx.towDriver.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            return { id: updated.id };
+          }
+          const created = await tx.towDriver.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          return { id: created.id };
+        },
+        ensureAuthorityCredential: async (credentialInput) => {
+          const existingId = await resolveMap("autoridades", credentialInput.sourceKey, "AuthorityCredential");
+          if (existingId) {
+            // Replay: atualiza só o cadastro; NUNCA rotaciona senha nem reabre credencial suspensa.
+            const updated = await tx.authorityCredential.update({
+              where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
+              data: {
+                agent_name: credentialInput.agentName,
+                registration_number: credentialInput.registrationNumber,
+                functional_card: credentialInput.functionalCard,
+                authority_unit_id: credentialInput.authorityUnitId,
+              },
+            });
+            return { id: updated.id };
+          }
+          const created = await tx.authorityCredential.create({
+            data: {
+              tenant_id: tenantId,
+              username: credentialInput.username,
+              authority_name: credentialInput.authorityName,
+              agent_name: credentialInput.agentName,
+              registration_number: credentialInput.registrationNumber,
+              functional_card: credentialInput.functionalCard,
+              authority_unit_id: credentialInput.authorityUnitId,
+              password_hash: credentialInput.passwordHash,
+              status: credentialInput.status,
+              created_by: actor,
+            },
+          });
+          return { id: created.id };
+        },
+        ensureRemovalCall: async ({ call, authorityUnitId, driverUserId, cityName }) => {
+          const existingId = await resolveMap("atendimento", call.sourceKey, "WorkOrder");
+          if (existingId) {
+            const eventId = await resolveMap("atendimento", call.sourceKey, "FieldDispatchEvent");
+            return { workOrderId: existingId, dispatchEventId: eventId };
+          }
+          const workOrder = await tx.workOrder.create({
+            data: {
+              tenant_id: tenantId,
+              code: call.code,
+              title: "Chamado de remoção",
+              status: call.status,
+              service_address: call.address,
+              service_city: cityName,
+              service_latitude: call.latitude,
+              service_longitude: call.longitude,
+              removal_reason: call.removalReason,
+              occurrence_type: call.occurrenceType,
+              removal_requested_at: call.requestedAt,
+              tow_km_to_delivery: call.kmToDelivery,
+              authority_unit_id: authorityUnitId,
+              created_by: actor,
+              updated_by: actor,
+            },
+          });
+          let dispatchEventId: string | null = null;
+          const position = call.driverPosition;
+          const hasPosition = [position.latitude, position.longitude, position.latitudeAtual, position.longitudeAtual, position.kmAteChegada].some((value) => value !== null);
+          // FieldDispatch exige conta de usuário (FK NOT NULL): sem conta resolvida por id, a posição
+          // permanece no acervo e o chamado segue sem despacho (§3.2 "onde o contrato já couber").
+          if (driverUserId && hasPosition) {
+            const dispatch = await tx.fieldDispatch.create({
+              data: {
+                tenant_id: tenantId,
+                work_order_id: workOrder.id,
+                operator_user_id: driverUserId,
+                status: dispatchStatusForCall(call.status),
+                metadata: {},
+                created_by: actor,
+                updated_by: actor,
+              },
+            });
+            const event = await tx.fieldDispatchEvent.create({
+              data: {
+                tenant_id: tenantId,
+                dispatch_id: dispatch.id,
+                work_order_id: workOrder.id,
+                event_type: "field_dispatch_created",
+                message: "Despacho criado na importação; posição do motorista do sistema antigo no metadata.",
+                metadata: {
+                  latitude: position.latitude,
+                  longitude: position.longitude,
+                  latitude_atual: position.latitudeAtual,
+                  longitude_atual: position.longitudeAtual,
+                  km_ate_chegada: position.kmAteChegada,
+                  source_table: "atendimento",
+                  source_key: call.sourceKey,
+                },
+                actor_user_id: driverUserId,
+              },
+            });
+            dispatchEventId = event.id;
+          }
+          return { workOrderId: workOrder.id, dispatchEventId };
+        },
+        resolveVeiculoWorkOrderId: (sourceKey) => resolveMap("veiculos", sourceKey, "WorkOrder"),
+        applyVeiculoCallFields: async (workOrderId, fields) => {
+          const data: Prisma.WorkOrderUncheckedUpdateInput = { updated_by: actor };
+          if (fields.removalReason !== null) data.removal_reason = fields.removalReason;
+          if (fields.originCity !== null) data.service_city = fields.originCity;
+          if (fields.destinationCity !== null) data.destination_city = fields.destinationCity;
+          if (fields.originState !== null) data.service_state = fields.originState;
+          if (fields.destinationState !== null) data.destination_state = fields.destinationState;
+          await tx.workOrder.update({ where: { tenant_id_id: { tenant_id: tenantId, id: workOrderId } }, data });
+        },
+      };
+
+      return applyLegacyM09Foundation({ ...input, target });
+    });
+  }
+
+  projectM02Inspections(
+    tenantId: string,
+    input: ProjectLegacyM02InspectionsInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM02InspectionCounters> {
+    if (!lease) {
+      return applyLegacyM02Inspections(this.client as PrismaClient, tenantId, input);
+    }
+    // Fachada M02: `applyLegacyM02Inspections` abre `withTenantRls` (que chama `client.$transaction`),
+    // então interceptar `$transaction` reinsere o fence da lease DENTRO da mesma transação.
+    const fencedClient = {
+      $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<unknown> =>
+        this.client.$transaction(async (tx) => {
+          await setTenantRlsContext(tx, tenantId);
+          await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+          return work(tx);
+        }),
+    };
+    return applyLegacyM02Inspections(fencedClient as unknown as PrismaClient, tenantId, input);
+  }
+
+  readTenantModules(tenantId: string): Promise<readonly string[]> {
+    return this.client.tenant
+      .findUnique({ where: { id: tenantId }, select: { modules: true } })
+      .then((tenant) => tenant?.modules ?? []);
+  }
+
+  projectM01Processes(
+    tenantId: string,
+    input: ProjectLegacyM01ProcessesInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM01ProjectionCounters> {
+    return applyLegacyM01Projection(this.client, tenantId, input, lease);
+  }
+
+  listRecordMapsByNormalizedSource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    searchKey: string,
+  ): Promise<readonly LegacyRecordMap[]> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          source_system: sourceSystem,
+          source_table: sourceTable,
+          source_key_normalized: normalizeLegacySourceKey(searchKey),
+        },
+        orderBy: [{ source_key: "asc" }, { target_model: "asc" }, { target_id: "asc" }],
+      }),
+    );
+  }
+}
+
+/** Adaptador tenant-scoped da persistência de mídia do M14 (B-LEG-M02-15b, C3.5). Mesmo padrão
+ * `withTenantRls` do repositório. Toda escrita entra pela porta única de `historical_attachments`
+ * (`historical-attachment-origin.ts`): UMA linha por origem. `storeAttachment` grava a linha `stored` do
+ * arquivo encerrado; `storePendingSignature` completa no lugar a linha pendente da 15a;
+ * `reservePendingPiece`/`markPieceStored` (R6/E7) separam a reserva confirmada do armazenamento. */
+export class PrismaLegacyMediaPersistence implements LegacyMediaPersistence {
+  constructor(private readonly client: PrismaClient) {}
+
+  storeAttachment(input: Parameters<LegacyMediaPersistence["storeAttachment"]>[0]): Promise<{ readonly id: string }> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const persisted = await persistStoredPieceOnTx(tx, input);
+      return { id: persisted.id };
+    });
+  }
+
+  storePendingSignature(
+    input: Parameters<NonNullable<LegacyMediaPersistence["storePendingSignature"]>>[0],
+  ): Promise<{ readonly id: string; readonly replayed: boolean }> {
+    return withTenantRls(this.client, input.tenantId, (tx) => persistPendingSignatureOnTx(tx, input));
+  }
+
+  reservePendingPiece(
+    input: Parameters<NonNullable<LegacyMediaPersistence["reservePendingPiece"]>>[0],
+  ): ReturnType<NonNullable<LegacyMediaPersistence["reservePendingPiece"]>> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const reserved = await reservePendingPieceOnTx(tx, { ...input, importBatchId: input.importBatchId });
+      if (reserved.outcome === "hash_divergence" || reserved.outcome === "key_divergence" || reserved.outcome === "placement_divergence") {
+        throw new LegacyMediaIngestError(reserved.outcome === "hash_divergence" ? "source_record_changed" : reserved.outcome);
+      }
+      return {
+        id: reserved.id,
+        status: reserved.status === "stored" ? ("stored" as const) : ("pending_ingestion" as const),
+        storageKey: reserved.storageKey ?? input.objectKey,
+        checksumSha256: reserved.checksumSha256 ?? input.checksumSha256,
+      };
+    });
+  }
+
+  markPieceStored(
+    input: Parameters<NonNullable<LegacyMediaPersistence["markPieceStored"]>>[0],
+  ): ReturnType<NonNullable<LegacyMediaPersistence["markPieceStored"]>> {
+    return withTenantRls(this.client, input.tenantId, (tx) => markPieceStoredOnTx(tx, input));
+  }
+}
+
+type PersistStoredPieceInput = {
+  readonly tenantId: string;
+  readonly historicalRecordId: string;
+  readonly sourceTable: string;
+  readonly sourceColumn: string;
+  readonly kind: string;
+  readonly storageProvider: "local" | "s3";
+  readonly storageKey: string;
+  readonly checksumSha256: string;
+  readonly sizeBytes: bigint;
+  readonly manifestRef: string;
+  readonly importBatchId: string;
+  readonly integrityVerifiedAt: Date;
+  readonly contentCheckApprovedAt: Date;
+  readonly actorUserId?: string | null;
+};
+
+/** Portas #6 e #7: a linha da origem é travada pela porta única; `stored` com o mesmo hash é replay. */
+async function persistStoredPieceOnTx(
+  tx: Prisma.TransactionClient,
+  input: PersistStoredPieceInput,
+): Promise<{ readonly id: string; readonly replayed: boolean }> {
+  const origin = await resolveHistoricalAttachmentOrigin(tx, input.tenantId, {
+    historicalRecordId: input.historicalRecordId,
+    sourceTable: input.sourceTable,
+    sourceColumn: input.sourceColumn,
+    kind: input.kind,
+  });
+  const locked = await lockHistoricalAttachmentByOrigin(tx, origin, {
+    historicalRecordId: input.historicalRecordId,
+    stage: null,
+    position: null,
+    status: "pending_ingestion",
+    kind: input.kind,
+    manifestRef: input.manifestRef,
+    importBatchId: input.importBatchId,
+    actorUserId: input.actorUserId ?? null,
+    contentType: null,
+  });
+  if (decideStoredOutcome(locked, input.checksumSha256) === "replayed") return { id: locked.id, replayed: true };
+  if (locked.status === "stored") throw new LegacyMediaIngestError("source_record_changed");
+  await markHistoricalAttachmentStored(tx, input.tenantId, locked.id, {
+    kind: input.kind,
+    storageProvider: input.storageProvider,
+    storageKey: input.storageKey,
+    checksumSha256: input.checksumSha256,
+    sizeBytes: input.sizeBytes,
+    contentType: null,
+    integrityVerifiedAt: input.integrityVerifiedAt,
+    contentCheckApprovedAt: input.contentCheckApprovedAt,
+    manifestRef: input.manifestRef,
+    importBatchId: input.importBatchId,
+    actorUserId: input.actorUserId ?? null,
+  });
+  return { id: locked.id, replayed: false };
+}
+
+export async function persistPendingSignatureOnTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    readonly tenantId: string;
+    readonly historicalRecordId: string;
+    readonly sourceTable: string;
+    readonly sourceColumn: string;
+    readonly kind: "photo" | "signature";
+    readonly storageProvider: "local" | "s3";
+    readonly storageKey: string;
+    readonly checksumSha256: string;
+    readonly sizeBytes: bigint;
+    readonly manifestRef: string;
+    readonly importBatchId: string;
+    readonly integrityVerifiedAt: Date;
+    readonly contentCheckApprovedAt: Date;
+    readonly actorUserId?: string | null;
+  },
+): Promise<{ readonly id: string; readonly replayed: boolean }> {
+  // Finaliza `signature` ou `photo` na MESMA linha da origem (papel `signature`), sem segunda linha da coluna.
+  return persistStoredPieceOnTx(tx, input);
+}
+
+function dispatchStatusForCall(status: string): string {
+  switch (status) {
+    case "on_route":
+      return "on_route";
+    case "on_site":
+      return "arrived";
+    case "in_progress":
+      return "in_service";
+    case "completed":
+      return "completed";
+    case "accepted":
+      return "accepted";
+    default:
+      return "assigned";
+  }
+}
+
+function assertIdentity(input: CreateLegacyImportBatchInput): void {
+  assertNonBlank(input.sourceSnapshot, "source_snapshot_required", true);
+  assertNonBlank(input.extractorVersion, "extractor_version_required", true);
+  assertNonBlank(input.transformerVersion, "transformer_version_required", true);
+  assertNonBlank(input.dictionaryVersion, "dictionary_version_required", true);
+}
+
+function assertBatchIdentity(
+  batch: LegacyImportBatch,
+  input: Pick<CreateLegacyImportBatchInput, "sourceSnapshot" | "extractorVersion" | "transformerVersion" | "scope">,
+): void {
+  if (
+    batch.source_snapshot !== input.sourceSnapshot ||
+    batch.extractor_version !== input.extractorVersion ||
+    batch.transformer_version !== input.transformerVersion ||
+    batch.scope !== input.scope
+  ) {
+    throw new LegacyImportError(
+      "legacy_import_checkpoint_identity_mismatch",
+      "snapshot_or_version_or_scope_changed",
+    );
+  }
+}
+
+function assertCounters(input: Pick<ResumeLegacyImportBatchInput, "counters">): void {
+  const counters = Object.values(input.counters);
+  if (counters.some((value) => value < 0n)) {
+    throw new LegacyImportError("invalid_legacy_import_input", "negative_counter");
+  }
+}
+
+function assertNonBlank(value: string, reason: string, trim: boolean): void {
+  if ((trim ? value.trim() : value).length === 0) {
+    throw new LegacyImportError("invalid_legacy_import_input", reason);
+  }
+}
+
+async function acquireLeaseOnTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  batchId: string,
+): Promise<LegacyImportLeaseIdentity> {
+  const ownerToken = randomUUID();
+  const rows = await tx.$queryRaw<
+    ReadonlyArray<{
+      readonly import_batch_id: string;
+      readonly owner_token: string;
+      readonly generation: bigint;
+    }>
+  >`
+    WITH now_ts AS (SELECT clock_timestamp() AS t)
+    INSERT INTO legacy_import_tenant_leases
+      (tenant_id, import_batch_id, owner_token, generation, acquired_at, heartbeat_at, expires_at, updated_at)
+    SELECT
+      ${tenantId}::uuid,
+      ${batchId}::uuid,
+      ${ownerToken}::uuid,
+      1::bigint,
+      now_ts.t,
+      now_ts.t,
+      now_ts.t + make_interval(secs => ${LEGACY_IMPORT_LEASE_SECONDS}),
+      now_ts.t
+    FROM now_ts
+    ON CONFLICT (tenant_id) DO UPDATE SET
+      import_batch_id = EXCLUDED.import_batch_id,
+      owner_token = EXCLUDED.owner_token,
+      generation = legacy_import_tenant_leases.generation + 1,
+      acquired_at = EXCLUDED.acquired_at,
+      heartbeat_at = EXCLUDED.heartbeat_at,
+      expires_at = EXCLUDED.expires_at,
+      updated_at = EXCLUDED.updated_at
+    WHERE legacy_import_tenant_leases.import_batch_id = EXCLUDED.import_batch_id
+      AND legacy_import_tenant_leases.expires_at <= clock_timestamp()
+    RETURNING import_batch_id, owner_token, generation
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new LegacyImportInProgressError();
+  }
+  return { batchId: row.import_batch_id, ownerToken: row.owner_token, generation: row.generation };
+}
+
+async function releaseLeaseOnTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lease: LegacyImportLeaseIdentity,
+): Promise<void> {
+  await tx.$executeRaw`
+    DELETE FROM legacy_import_tenant_leases
+    WHERE tenant_id = ${tenantId}::uuid
+      AND import_batch_id = ${lease.batchId}::uuid
+      AND owner_token = ${lease.ownerToken}::uuid
+      AND generation = ${lease.generation}
+  `;
+}

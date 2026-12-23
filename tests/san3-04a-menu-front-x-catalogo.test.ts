@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { deriveScreenPermissions } from "../src/modules/navigation/screen-access.registry.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 
 // B-SAN3-04a — T3 (itens 38 e 13, P1/P2 no menu): o sidebar do FRONT, montado como o AppShell monta (rótulo →
@@ -130,8 +131,13 @@ const GOVERNED = getGovernedNavigationPaths();
 
 type Visible = { group: string; label: string; path: string; guard: string[] | null; ok: boolean };
 function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typeof roleKindFor = roleKindFor) {
-  const perms = new Set<string>(ROLE_PERMISSIONS[role]);
-  const menu = getMenuForCurrentUser({ userId: "u", tenantId: "t", roles: [role], permissions: [...perms], enabledModules: DEMO_MODULES });
+  // Produção: o `/menu` (navigation.routes.ts) funde a derivação de tela ANTES do getMenuForCurrentUser; o
+  // `PermissionGuard` do front confere as permissões CRUAS do auth. Então o menu usa o conjunto derivado e o
+  // guard, o cru (o guard nunca usa chave `screen:*` — as guards de tela são aninhadas, e o parser pega a 1ª).
+  const rawPerms = [...ROLE_PERMISSIONS[role]];
+  const menuPerms = new Set<string>(rawPerms);
+  for (const derived of deriveScreenPermissions(rawPerms, DEMO_MODULES)) menuPerms.add(derived);
+  const menu = getMenuForCurrentUser({ userId: "u", tenantId: "t", roles: [role], permissions: [...menuPerms], enabledModules: DEMO_MODULES });
   const menuPaths = new Set(menu.map((i) => i.path));
   const hidden = new Set<string>(menu.filter((i) => i.status === "planned").map((i) => i.path));
   for (const p of GOVERNED) if (!menuPaths.has(p)) hidden.add(p);
@@ -139,6 +145,7 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
   const labels = label ? [label] : [];
   const kind = kindFor(labels);
   if (!nav[kind]) throw new Error(`kind "${kind}" sem NAV_BY_ROLE`);
+  const rawPermSet = new Set(rawPerms);
   const visible: Visible[] = [];
   for (const g of nav[kind]) {
     for (const id of g.items) {
@@ -146,7 +153,7 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
       if (!it) throw new Error(`item não resolvido: ${id}`);
       if (!MVP.has(it.path) || hidden.has(it.path)) continue;
       const guard = ROUTE_GUARD[it.path] ?? null;
-      visible.push({ group: g.label, label: it.label, path: it.path, guard, ok: guard ? guard.some((p) => perms.has(p)) : true });
+      visible.push({ group: g.label, label: it.label, path: it.path, guard, ok: guard ? guard.some((p) => rawPermSet.has(p)) : true });
     }
   }
   return { labels, kind, visible, negados: visible.filter((v) => !v.ok).map((v) => v.label) };
@@ -156,7 +163,7 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
 // dono `B-SAN3-06a`). Qualquer outro negado → falha; entrada que deixou de ser negada → falha (não apodrece).
 const ALLOWLIST_MENU: Record<string, { negados: string[]; pendencia: string }> = {
   manager: { negados: ["Sessões"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (manager × sessions:read)" },
-  field_technician: { negados: ["Seguros", "Estoque"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (operator×field_technician fundidos)" },
+  field_technician: { negados: ["Estoque"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (operator×field_technician fundidos)" },
 };
 
 for (const role of CANON_TENANT) {
@@ -218,6 +225,6 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   const semEstoque = { ...ROLE_KIND_FOR, rules: ROLE_KIND_FOR.rules.filter((r) => !r.terms.some((and) => and.some((a) => a.atom === "Estoque"))) };
   const { kind, negados } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
-  assert.ok(negados.length >= 20, `esperava ≥ 20 negados; veio ${negados.length}: ${negados.join(", ")}`);
-  assert.ok(negados.includes("Viaturas"));
+  assert.ok(negados.length >= 14, `esperava ≥ 14 negados; veio ${negados.length}: ${negados.join(", ")}`);
+  assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });

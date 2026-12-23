@@ -54,6 +54,14 @@ export const FEDERAL_RELEASE_REQUIREMENTS: readonly ReleaseRequirement[] = [
   { code: "AUTHORITY_RELEASE", label: "Autorização de liberação do órgão/autoridade solicitante", required: true },
 ];
 
+// B-LEG-M02-07B — requisito OPCIONAL para perfis cuja apreensão/retenção veio de ordem judicial.
+// Não integra o baseline federal: exigir em toda liberação contrariaria a decisão do dono de 03/12.
+export const JUDICIAL_RELEASE_REQUIREMENT: ReleaseRequirement = {
+  code: "JUDICIAL_RELEASE",
+  label: "Autorização judicial",
+  required: true,
+};
+
 export type ResolvedDefaults = {
   readonly ownerNotifDays: number;
   readonly noticeEdictDay: number;

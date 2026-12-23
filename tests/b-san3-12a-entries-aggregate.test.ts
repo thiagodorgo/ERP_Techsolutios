@@ -36,7 +36,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 function actor(tenantId = randomUUID()): FinancialEntryActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile"] };
+  return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile", "financial_titles:read"] };
 }
 
 function resetAll(): void {

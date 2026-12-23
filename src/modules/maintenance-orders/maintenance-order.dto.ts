@@ -1,5 +1,6 @@
 import type { ListMaintenanceOrdersResult, MaintenanceOrder } from "./maintenance-order.types.js";
 import type { MaintenanceOrderItem, MaintenanceOrderTotals } from "./maintenance-order-item.types.js";
+import type { FleetOdometerSuggestion } from "./maintenance-order.fleet-odometer.js";
 import { computeLineTotal } from "./maintenance-order-item.validators.js";
 
 const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 0, total: 0, itemCount: 0 };
@@ -36,8 +37,10 @@ export function toMaintenanceOrderDto(order: MaintenanceOrder, detail: Maintenan
     completedAt: order.completedAt ? order.completedAt.toISOString() : null,
     cost: order.cost ?? null,
     supplier: order.supplier ?? null,
+    supplierId: order.supplierId ?? null,
     odometer: order.odometer ?? null,
     nextDueAt: order.nextDueAt ? order.nextDueAt.toISOString() : null,
+    nextDueOdometer: order.nextDueOdometer ?? null,
     description: order.description,
     isActive: order.isActive,
     // Total do cabeçalho = Σ itens, DERIVADO server-side (o `cost` legado permanece; total é adicional/honesto).
@@ -66,8 +69,10 @@ export function toMaintenanceOrderListDto(
         completedAt: order.completedAt ? order.completedAt.toISOString() : null,
         cost: order.cost ?? null,
         supplier: order.supplier ?? null,
+        supplierId: order.supplierId ?? null,
         odometer: order.odometer ?? null,
         nextDueAt: order.nextDueAt ? order.nextDueAt.toISOString() : null,
+        nextDueOdometer: order.nextDueOdometer ?? null,
         description: order.description,
         isActive: order.isActive,
         itemCount: totals.itemCount,
@@ -84,14 +89,10 @@ export function toMaintenanceOrderListDto(
 }
 
 // GET /maintenance-orders/odometer-suggestion — { suggestedOdometer, source, recordedAt } | null (sem histórico).
-// recordedAt fica null: os resolvers reusados (max fuel/maintenance) devolvem só o valor — carimbo de data exigiria
-// tocar fuel-logs/telemetria (D-007 → deferido). O guard monotônico (422) permanece; a sugestão só pré-preenche.
-export type OdometerSuggestion = {
-  readonly suggestedOdometer: number;
-  readonly source: "fuel_log" | "maintenance_order";
-};
-
-export function toOdometerSuggestionDto(suggestion: OdometerSuggestion | null) {
+// source agora inclui "traccar" (a MAIOR amostra válida de telemetria vira a proveniência, quando `vehicles` E
+// `telemetry` estão ligados). recordedAt carrega o carimbo da amostra de telemetria (null p/ manual). O guard
+// monotônico (422) permanece; a sugestão só pré-preenche — nunca reescreve histórico.
+export function toOdometerSuggestionDto(suggestion: FleetOdometerSuggestion | null) {
   if (!suggestion) {
     return { data: null };
   }
@@ -99,7 +100,7 @@ export function toOdometerSuggestionDto(suggestion: OdometerSuggestion | null) {
     data: {
       suggestedOdometer: suggestion.suggestedOdometer,
       source: suggestion.source,
-      recordedAt: null,
+      recordedAt: suggestion.recordedAt ? suggestion.recordedAt.toISOString() : null,
     },
   };
 }

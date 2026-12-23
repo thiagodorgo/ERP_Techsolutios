@@ -1,3 +1,4 @@
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import { PROFILE_SCOPES, type ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 
@@ -33,6 +34,7 @@ export type PriceTable = {
   // Ω5P PR-03 — eixos NULLABLE (curinga quando ausentes; retrocompat total com o legado).
   readonly scope?: TariffScope;
   readonly vehicleCategory?: string;
+  readonly branchId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -41,6 +43,9 @@ export type PriceTable = {
 
 export type ListPriceTableInput = {
   readonly tenantId: string;
+  // B-SEG-RECORTE-PATIO (F02) — alcance de leitura do ator, aplicado DENTRO da consulta. A rota sempre informa; só o
+  // uso interno (orçamento, cobrança) omite, porque resolve preço pela organização e não devolve a lista a ninguém.
+  readonly readable?: ReadableBranchResourceScope;
   readonly isActive?: boolean;
   readonly status?: PriceTableStatus;
   readonly search?: string;
@@ -75,6 +80,7 @@ export type UpdatePriceTableInput = Partial<
     | "isActive"
     | "scope"
     | "vehicleCategory"
+    | "branchId"
     | "updatedBy"
   >
 > & {

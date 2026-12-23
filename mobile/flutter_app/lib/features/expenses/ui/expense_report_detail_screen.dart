@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/expense_repository.dart';
@@ -67,7 +68,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                   icon: Icons.add_card_outlined,
                   title: 'Sem itens',
                   message:
-                      'Adicione uma despesa para calcular totais e politica.',
+                      'Adicione uma despesa para calcular totais e política.',
                   action: FilledButton(
                     onPressed: () =>
                         context.go('/expenses/$reportId/items/new'),
@@ -104,7 +105,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                     ? () => context.go('/expenses/$reportId/submit')
                     : null,
                 icon: const Icon(Icons.send_outlined),
-                label: const Text('Resumo e submissao'),
+                label: const Text('Resumo e submissão'),
               ),
             ],
           ),
@@ -159,9 +160,9 @@ class _TotalsHeader extends StatelessWidget {
                     label: settlementLabel(totals),
                     value: formatCurrency(totals.difference),
                     highlight: totals.kind == ExpenseSettlementKind.receivable
-                        ? const Color(0xFF127A55)
+                        ? context.psCores.sucesso
                         : totals.kind == ExpenseSettlementKind.refundable
-                        ? const Color(0xFFB33333)
+                        ? context.psCores.erro
                         : null,
                   ),
                 ),
@@ -236,7 +237,7 @@ class _ExpenseItemCard extends StatelessWidget {
                   Icon(
                     Icons.payments_outlined,
                     color: hasBlocking
-                        ? const Color(0xFFB33333)
+                        ? context.psCores.erro
                         : Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(width: 8),
@@ -304,8 +305,8 @@ class _ExpenseItemCard extends StatelessWidget {
 
   String _violationLabel(String code) => switch (code) {
     'category_limit_exceeded' => 'Acima do limite',
-    'receipt_required' => 'Recibo obrigatorio',
-    _ => 'Violacao de politica',
+    'receipt_required' => 'Recibo obrigatório',
+    _ => 'Violação de política',
   };
 }
 

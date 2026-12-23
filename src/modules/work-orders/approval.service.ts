@@ -49,9 +49,10 @@ export class ApprovalService {
       tenantId: actor.tenantId,
       workOrderId: optionalText(query.work_order_id ?? query.workOrderId),
     });
-    if (!canRead) return approvals;
+    const entityVisible = approvals.filter((approval) => canReadApprovalEntity(actor, approval));
+    if (!canRead) return entityVisible;
     const visible: OperationalApproval[] = [];
-    for (const approval of approvals) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
+    for (const approval of entityVisible) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
     return visible;
   }
 
@@ -59,6 +60,7 @@ export class ApprovalService {
     const canRead = await this.readFilterFor(actor); // o escopo resolve ANTES do findById (S-W3, Emenda 2 §5.5)
     const approval = await this.repository.findById(actor.tenantId, approvalId);
     if (!approval) throw approvalNotFoundError();
+    if (!canReadApprovalEntity(actor, approval)) throw approvalNotFoundError();
     if (canRead && !(approval.workOrderId && (await canRead(approval.workOrderId)))) throw approvalNotFoundError(); // B-WO-LEITURA:aprovacao-detalhe
     return approval;
   }
@@ -114,6 +116,16 @@ export class ApprovalService {
   ): Promise<OperationalApproval> {
     const current = await this.get(actor, input.approvalId);
 
+    // B-LEG-M14-03 / B-LEG-M14-03P — exportação e promoção do arquivo exigem OUTRO administrador da
+    // organização. A rota genérica não pode transformar `work_orders:approve` de manager em poder para
+    // retirar o arquivo nem para reabri-lo como trabalho vivo (decisão 12 do M14: outro administrador aprova).
+    if (
+      (current.entityType === "legacy_archive_export" || current.entityType === "legacy_archive_promotion") &&
+      !actor.roles.includes("tenant_admin")
+    ) {
+      throw new ApprovalError(403, "FORBIDDEN", "tenant_admin_required", "Apenas outro administrador da organização pode decidir esta solicitação do arquivo.");
+    }
+
     // B-O6R-07a (Ω6R-SEC-002, §3.2) — SEGREGAÇÃO DE FUNÇÃO: quem PEDIU não decide. Vale para approve E
     // reject (rejeitar a própria pendência também encerra o controle sem segundo par de olhos).
     //
@@ -135,6 +147,21 @@ export class ApprovalService {
         "self_decision",
         "The requester cannot decide their own approval.",
       );
+    }
+
+    // B-FROTA-COMPRAS (c), EMENDA 18/12 (CA-04b, P1) — o pedido de compra gera contas a pagar: só o papel `finance` OU o
+    // administrador da organização (`tenant_admin`) decide (aprovar E rejeitar). Fica DENTRO de decide(), então cobre a
+    // rota do pedido e a genérica /approvals. Vem DEPOIS da segregação (o solicitante, mesmo finance/tenant_admin, recebe
+    // `self_decision`) e ANTES do 409: quem não pode decidir não aprende o estado da pendência.
+    if (requiresFinanceDecision(current) && !actor.roles.includes("finance") && !actor.roles.includes("tenant_admin")) {
+      throw new ApprovalError(403, "FINANCE_APPROVAL_REQUIRED", "finance_approval_required", "Apenas o financeiro ou o administrador da organização decide este pedido de compra.");
+    }
+
+    // B-FROTA-COMPRAS (b), EMENDA 18/12 (EM-1.3) — a cotação se decide por quem tem `purchase_quotes:approve` (baseline,
+    // sem o portão finance). A rota genérica /approvals exige só `work_orders:approve`; sem esta linha ela decidiria a
+    // cotação por fora da chave da cotação.
+    if (current.entityType === "purchase_quote" && !actor.permissions.includes("purchase_quotes:approve")) {
+      throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_approve_required", "Você não tem permissão para decidir esta cotação de compra.");
     }
 
     if (current.status !== "pending_approval") {
@@ -263,4 +290,24 @@ function requiredText(value: unknown, field: string): string {
 
 function optionalText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * B-FROTA-COMPRAS, EMENDA 18/12 (EM-1.2) — todo pedido de compra gera contas a pagar (o recebimento cria o título), então
+ * toda pendência `purchase_order` exige o papel `finance` ou o administrador da organização. Exceção só por emenda futura.
+ */
+export function requiresFinanceDecision(approval: Pick<OperationalApproval, "entityType">): boolean {
+  return approval.entityType === "purchase_order";
+}
+
+function canReadApprovalEntity(actor: ApprovalActorContext, approval: OperationalApproval): boolean {
+  // B-FROTA-COMPRAS (b)/(c) — a pendência de compra só aparece a quem lê o módulo dela (lista e detalhe).
+  if (approval.entityType === "purchase_order") return actor.permissions.includes("purchase_orders:read");
+  if (approval.entityType === "purchase_quote") return actor.permissions.includes("purchase_quotes:read");
+  if (approval.entityType !== "legacy_archive_promotion") return true;
+  if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) return false;
+  return (
+    actor.permissions.includes("legacy_archive:read") &&
+    actor.permissions.includes("legacy_archive:read_yard")
+  );
 }

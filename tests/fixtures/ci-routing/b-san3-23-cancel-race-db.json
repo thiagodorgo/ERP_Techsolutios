@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-san3-23-cancel-race-db.test.ts",
+  "destination": "backend",
+  "reason": "Roteamento histórico preservado: executada pela suíte completa do job backend; mudança de ambiente exige medição própria."
+}

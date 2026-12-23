@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { OccupancyMap } from "../src/modules/patios/processes/components/OccupancyMap";
+import { adaptYardAreaResponse, adaptYardSpotResponse } from "../src/modules/patios/yards/yards.adapter";
 import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
 import type { YardSpotItem } from "../src/modules/patios/yards/yards.types";
 
@@ -13,7 +14,7 @@ const OCCUPIED_PROCESS_ID = "9f0c2b1a-aaaa-bbbb-cccc-1234567890ab";
 
 const SPOTS: YardSpotItem[] = [
   { id: "spot-free", areaId: "a1", code: "A-01", covered: true, vehicleClass: "ANY", vehicleClassLabel: "Qualquer veículo", status: "FREE", statusLabel: "Livre", currentProcessId: null },
-  { id: "spot-occ", areaId: "a1", code: "A-02", covered: false, vehicleClass: "HEAVY", vehicleClassLabel: "Pesado", status: "OCCUPIED", statusLabel: "Ocupada", currentProcessId: OCCUPIED_PROCESS_ID },
+  { id: "spot-occ", areaId: "a1", code: "A-02", covered: false, vehicleClass: "TRUCK", vehicleClassLabel: "Caminhão / Pesado", status: "OCCUPIED", statusLabel: "Ocupada", currentProcessId: OCCUPIED_PROCESS_ID },
   { id: "spot-blk", areaId: "a1", code: "A-03", covered: false, vehicleClass: "ANY", vehicleClassLabel: "Qualquer veículo", status: "BLOCKED", statusLabel: "Bloqueada", currentProcessId: null },
 ];
 
@@ -101,4 +102,18 @@ test("mapa: 'Editar' vaga (config + bloqueio Livre⇄Bloqueada) aparece SÓ com 
   // Sem yard:update: nenhuma ação de editar/bloquear vaga.
   const withoutEdit = renderMap(false, false);
   assert.doesNotMatch(withoutEdit, /Editar a vaga/);
+});
+
+test("B-LEG-M12-06: adapter preserva CAR/TRUCK e os rótulos do domínio único de vaga/entrada", () => {
+  const area = adaptYardAreaResponse({
+    data: { id: "area-car", yardId: "yard-1", kind: "BLOCK", name: "Quadra A", vehicleClass: "CAR" },
+  });
+  const spot = adaptYardSpotResponse({
+    data: { id: "spot-truck", areaId: "area-car", code: "A-01", vehicleClass: "TRUCK", status: "FREE" },
+  });
+
+  assert.equal(area?.vehicleClass, "CAR");
+  assert.equal(area?.vehicleClassLabel, "Automóvel");
+  assert.equal(spot?.vehicleClass, "TRUCK");
+  assert.equal(spot?.vehicleClassLabel, "Caminhão / Pesado");
 });

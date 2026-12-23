@@ -31,9 +31,13 @@ void main() {
     () {
       // A palavra inteira, com ou sem `(`: também pega a fábrica passada como
       // valor (um cliente sem renovação entregue por parâmetro).
+      // B-APP-ORG-2 (A1; Emenda 1.8.3.6): o único cliente autenticado sem
+      // renovação é o de escuta, só GET na lista fechada de caminhos, por
+      // pátio; o G-ESCUTA o vigia (`bapporg2_escuta_test.dart`).
       expect(contarEmLib(RegExp(r'\bcreateExpenseHttpClient\b')), {
         'http_client.dart': 2,
         'auth_notifier.dart': 1,
+        'listen_http_client.dart': 1,
       });
     },
   );
@@ -48,8 +52,14 @@ void main() {
     },
   );
 
-  test('[G3] Dio( só em http_client.dart (1)', () {
-    expect(contarEmLib(RegExp(r'\bDio\(')), {'http_client.dart': 1});
+  test('[G3] Dio( só em http_client.dart (1) e authority_repository.dart (2)', () {
+    // B-APP-AUTORIDADE-a: o cliente da Autoridade é o único Dio fora do http_client.dart.
+    // Ele não carrega `Authorization` nem a renovação da sessão ERP: a sessão da
+    // Autoridade é própria (header x-authority-session) e o servidor a revoga no logout.
+    expect(contarEmLib(RegExp(r'\bDio\(')), {
+      'http_client.dart': 1,
+      'authority_repository.dart': 2,
+    });
   });
 
   test('[G4] tryRefresh, onClearSession e _refreshing = 0', () {

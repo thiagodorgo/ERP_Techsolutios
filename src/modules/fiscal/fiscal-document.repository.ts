@@ -1,0 +1,646 @@
+// B-LEG-M07-02a — repositório do documento fiscal: reserva atômica (valida ledger + grava documento + intenção
+// durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
+// e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
+import { createHash, randomUUID } from "node:crypto";
+
+import { calculateIssCents } from "./fiscal.service.js";
+import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
+import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import {
+  FISCAL_DOCUMENT_TYPE,
+  FISCAL_DOCUMENT_LIVE_STATUSES,
+  FISCAL_DOCUMENT_STATUSES,
+  FiscalDocumentError,
+  type FiscalDocument,
+  type FiscalDocumentProcessContext,
+  type FiscalDocumentProjection,
+  type FiscalDocumentRecipient,
+  type FiscalDocumentServiceSnapshot,
+  type FiscalDocumentStatus,
+} from "./fiscal-document.types.js";
+import type { FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
+
+export type ReserveFiscalDocumentInput = {
+  readonly tenantId: string;
+  readonly actorId: string;
+  readonly clientActionId: string;
+  /**
+   * Intenção explícita de emitir outra nota depois de uma cancelada. Ausente = pedido comum (falha fechada). Não entra no
+   * digest: o das notas já gravadas não muda, e repetir a mesma chave devolve a mesma nota com ou sem a intenção.
+   */
+  readonly reissue?: boolean;
+  readonly processId: string;
+  readonly chargeId: string;
+  readonly recipient: FiscalDocumentRecipient;
+  readonly classification: FiscalServiceClassification;
+  readonly taxRule: FiscalTaxRule;
+  readonly issuerSetting: TenantFiscalSetting;
+  readonly now: Date;
+};
+
+export type ReserveFiscalDocumentResult = {
+  readonly document: FiscalDocument;
+  readonly replayed: boolean;
+};
+
+export interface FiscalDocumentRepository {
+  loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
+  findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
+  claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
+  releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
+  listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
+  listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage>;
+  reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
+  findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
+  findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
+  leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
+  markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
+  reset?(): void;
+}
+
+export type FiscalDocumentTransitionEvent = {
+  readonly action: string;
+  readonly actorId: string | null;
+  readonly fromStatus: FiscalDocument["status"];
+  readonly toStatus: FiscalDocument["status"];
+  readonly reasonCode?: string | null;
+  readonly providerReference?: string | null;
+  readonly occurredAt: Date;
+};
+
+export type FiscalLedgerProcess = {
+  readonly status: string;
+  readonly yardId: string | null;
+  readonly removalDocumentNumber: string | null;
+};
+
+export type FiscalLedgerCharge = {
+  readonly id: string;
+  readonly kind: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly description: string | null;
+  readonly refDate: string | null;
+  readonly settledAt: Date | null;
+};
+
+export type FiscalLedgerYard = {
+  readonly id: string;
+  readonly cityIbgeCode: string | null;
+};
+
+export interface FiscalDocumentLedger {
+  loadProcess(tenantId: string, processId: string): Promise<FiscalLedgerProcess | undefined>;
+  loadCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalLedgerCharge | undefined>;
+  loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined>;
+}
+
+export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
+  async loadProcess(tenantId: string, processId: string): Promise<FiscalLedgerProcess | undefined> {
+    const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+    if (!process) return undefined;
+    return {
+      status: process.status,
+      yardId: process.yardId ?? null,
+      removalDocumentNumber: process.removalDocumentNumber ?? null,
+    };
+  }
+
+  async loadCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalLedgerCharge | undefined> {
+    const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
+    const charge = charges.find((item) => item.id === chargeId);
+    if (!charge) return undefined;
+    return {
+      id: charge.id,
+      kind: charge.kind,
+      totalAmount: charge.totalAmount,
+      currency: charge.currency,
+      description: charge.description ?? null,
+      refDate: charge.refDate ?? null,
+      settledAt: charge.settledAt ?? null,
+    };
+  }
+
+  async loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined> {
+    const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
+    if (!yard) return undefined;
+    return { id: yard.id, cityIbgeCode: yard.cityIbgeCode ?? null };
+  }
+}
+
+const CANONICAL_AMOUNT = /^-?\d+\.\d{2}$/;
+
+// O Prisma devolve `Decimal`, e `Decimal.toString()` DERRUBA os zeros à direita ("150" para 150.00). O ledger
+// canônico deste módulo tem SEMPRE duas casas — é o que `parseCanonicalAmountCents` exige e o que o DTO publica.
+// A coluna é `numeric(12,2)`, então `toFixed(2)` é exato e não arredonda nada.
+export function canonicalLedgerAmount(value: { toFixed(scale: number): string }): string {
+  return value.toFixed(2);
+}
+
+export function parseCanonicalAmountCents(value: string): bigint {
+  if (!CANONICAL_AMOUNT.test(value)) {
+    throw new FiscalDocumentError(422, "FISCAL_AMOUNT_INVALID", "ledger_amount_invalid", "Persisted ledger amount is not canonical money.");
+  }
+  const [whole, fraction] = value.split(".");
+  const sign = whole!.startsWith("-") ? -1n : 1n;
+  const digits = sign === -1n ? whole!.slice(1) : whole!;
+  return sign * (BigInt(digits) * 100n + BigInt(fraction!));
+}
+
+export function isoBusinessDateUtc(now: Date): string {
+  return now.toISOString().slice(0, 10);
+}
+
+// STUCK (tela de documentos fiscais, referência NFSe §n): uma nota presa é PROCESSING com ISSUED há
+// 2+ dias. O threshold vive NO SERVIDOR e não no relógio do navegador — a mutação M-06 derruba esta
+// constante e o ensaio da bateria a ataca diretamente.
+export const STUCK_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
+
+export type FiscalDocumentListQuery = {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly status?: FiscalDocumentStatus;
+  readonly yardId?: string;
+  // B-NFSE-TELA F3 — o painel da ficha pede as notas de UM processo. Diferente de status/pátio (lentes que só filtram a
+  // lista), o processo é o CONTEXTO: entra no universo, então o resumo também é só daquele processo, sob o mesmo escopo.
+  readonly processId?: string;
+  // B-NFSE-TELA F5 — nota arquivada só aparece no filtro explícito (`P-07B-D4 = A`). Ausente/false: as arquivadas ficam
+  // fora dos itens, da contagem e do resumo; true: só elas. Entra no UNIVERSO, como o processo.
+  readonly archived?: boolean;
+  // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
+  // sem grant ORGANIZATION não enxerga nada.
+  readonly scopeYardIds: readonly string[] | null;
+  readonly now: Date;
+};
+
+export type FiscalDocumentListRow = {
+  readonly id: string;
+  readonly processId: string;
+  readonly chargeId: string;
+  readonly yardId: string;
+  readonly documentType: FiscalDocument["documentType"];
+  readonly status: FiscalDocumentStatus;
+  readonly isStuck: boolean;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly recipientRole: FiscalDocument["recipientRole"];
+  readonly number: string | null;
+  readonly issuedAt: Date | null;
+};
+
+export type FiscalDocumentListSummary = {
+  readonly total: number;
+  readonly byStatus: Readonly<Record<FiscalDocumentStatus, number>>;
+  readonly stuck: number;
+  readonly totalAmount: string;
+};
+
+export type FiscalDocumentListPage = {
+  readonly items: readonly FiscalDocumentListRow[];
+  readonly summary: FiscalDocumentListSummary;
+  readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
+};
+
+export function isStuckFiscalDocument(status: FiscalDocumentStatus, issuedAt: Date | null | undefined, now: Date): boolean {
+  return status === "PROCESSING" && issuedAt != null && now.getTime() - issuedAt.getTime() >= STUCK_AFTER_MS;
+}
+
+export function emptyFiscalDocumentListSummary(): FiscalDocumentListSummary {
+  const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
+  return { total: 0, byStatus, stuck: 0, totalAmount: "0.00" };
+}
+
+// Soma centavos no domínio inteiro e devolve o total canônico com 2 casas — nenhum float participa.
+function sumCanonicalAmounts(amounts: readonly string[]): string {
+  const totalCents = amounts.reduce((sum, amount) => sum + parseCanonicalAmountCents(amount), 0n);
+  const sign = totalCents < 0n ? "-" : "";
+  const absolute = totalCents < 0n ? -totalCents : totalCents;
+  return `${sign}${(absolute / 100n).toString()}.${(absolute % 100n).toString().padStart(2, "0")}`;
+}
+
+export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalDocumentListRow {
+  return {
+    id: row.id,
+    processId: row.processId,
+    chargeId: row.chargeId,
+    yardId: row.yardId,
+    documentType: row.documentType,
+    status: row.status,
+    isStuck: isStuckFiscalDocument(row.status, row.issuedAt, now),
+    totalAmount: row.totalAmount,
+    currency: row.currency,
+    recipientRole: row.recipientRole,
+    number: row.number ?? null,
+    issuedAt: row.issuedAt ?? null,
+  };
+}
+
+// `universe` já vem filtrado por tenant + escopo. O resumo conta ESSE UNIVERSO (as "contagens do universo
+// da organização" da referência), enquanto itens e paginação aplicam ainda status/pátio. O ordenador é
+// created_at DESC, id DESC — um determinismo estável para paginação; o totalAmount do resumo soma o
+// universo inteiro, nunca a página.
+export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery): FiscalDocumentListPage {
+  const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
+  let stuck = 0;
+  const amounts: string[] = [];
+  for (const row of universe) {
+    byStatus[row.status] += 1;
+    if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
+    amounts.push(row.totalAmount);
+  }
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId));
+  const ordered = [...filtered].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
+  const totalItems = ordered.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
+  const start = (query.page - 1) * query.pageSize;
+  const items = ordered.slice(start, start + query.pageSize).map((row) => toFiscalDocumentListRow(row, query.now));
+  return {
+    items,
+    summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
+  };
+}
+
+export function computePayloadDigest(input: ReserveFiscalDocumentInput): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    documentType: FISCAL_DOCUMENT_TYPE,
+    processId: input.processId,
+    chargeId: input.chargeId,
+    recipientRole: input.recipient.role,
+    partyId: input.recipient.partyId,
+    classificationId: input.classification.id,
+    taxRuleId: input.taxRule.id,
+    issuerSettingId: input.issuerSetting.id,
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+export type LedgerEligibilityContext = {
+  readonly process: FiscalLedgerProcess;
+  readonly yardCityIbgeCode: string | null;
+  readonly charge: FiscalLedgerCharge;
+};
+
+// Validações de elegibilidade do ledger (plano §2): processo liberado, encargo liquidado e positivo, pátio do
+// processo com município de prestação. Roda DENTRO da transação de reserva (memória e Prisma) — nunca antes.
+export function assertLedgerEligibility(context: LedgerEligibilityContext): void {
+  if (context.process.status !== "RELEASED") {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "process_not_released", "Only a released impound process may issue an NFS-e.");
+  }
+  if (!context.process.yardId) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_required", "The impound process has no yard; NFS-e requires the provision municipality.");
+  }
+  if (!context.yardCityIbgeCode) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_municipality_required", "The yard has no municipal IBGE code; NFS-e requires the provision municipality.");
+  }
+  if (!context.charge.settledAt) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "charge_not_settled", "Only a settled charge may issue an NFS-e.");
+  }
+  if (parseCanonicalAmountCents(context.charge.totalAmount) <= 0n) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "non_positive_amount", "Zero or negative charges do not issue an NFS-e.");
+  }
+}
+
+export type ChargeDocumentState = Pick<FiscalDocument, "id" | "status" | "createdAt"> & { readonly archivedAt?: Date | null };
+
+// B-NFSE-TELA F5 (G-1) — o serviço pode receber uma nota nova? `documents` são TODAS as notas do serviço, lidas de uma vez
+// só dentro da transação da reserva: com uma viva, 409 `document_exists`; com a última cancelada, só passa com a intenção
+// explícita (`reissue`), senão 409 `reissue_required`. Uma leitura só, porque um cancelamento que termina entre duas leituras
+// deixaria a nota escapar das duas. "Última" é a da lista da tela: a mais nova que não foi arquivada.
+export function assertChargeAcceptsNewDocument(documents: readonly ChargeDocumentState[], reissue: boolean): void {
+  if (documents.some((row) => (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))) {
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
+  }
+  const latest = documents
+    .filter((row) => !row.archivedAt)
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];
+  if (latest?.status === "CANCELLED" && !reissue) { // FISCAL_REISSUE_INTENT
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "reissue_required", "The latest NFS-e of this charge was cancelled; issuing another one requires an explicit reissue.");
+  }
+}
+
+export function buildFiscalDocumentRecord(
+  input: ReserveFiscalDocumentInput,
+  context: LedgerEligibilityContext,
+): FiscalDocument {
+  const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
+  const businessDate = isoBusinessDateUtc(input.now);
+  const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
+  const serviceSnapshot: FiscalDocumentServiceSnapshot = {
+    serviceCode: input.classification.serviceCode,
+    description: input.classification.description,
+    amountCents: amountCents.toString(),
+    issCents: issCents.toString(),
+    ratePercent: input.taxRule.ratePercent,
+    regime: input.taxRule.regime,
+    taxCode: input.taxRule.taxCode,
+    provisionMunicipalityCode: context.yardCityIbgeCode!,
+    issuerMunicipalityCode: input.issuerSetting.issuerMunicipalityCode,
+    ...(context.process.removalDocumentNumber ? { removalDocumentNumber: context.process.removalDocumentNumber } : {}),
+    businessDate,
+    competence: businessDate.slice(0, 7),
+  };
+  return {
+    id: randomUUID(),
+    tenantId: input.tenantId,
+    processId: input.processId,
+    chargeId: input.chargeId,
+    yardId: context.process.yardId!,
+    documentType: FISCAL_DOCUMENT_TYPE,
+    status: "DRAFT",
+    totalAmount: context.charge.totalAmount,
+    currency: context.charge.currency,
+    recipientRole: input.recipient.role,
+    recipientSnapshot: input.recipient,
+    classificationId: input.classification.id,
+    taxRuleId: input.taxRule.id,
+    issuerSettingId: input.issuerSetting.id,
+    serviceSnapshot,
+    actorId: input.actorId,
+    clientActionId: input.clientActionId,
+    payloadDigest: computePayloadDigest(input),
+    dispatchState: "PENDING",
+    dispatchLeaseUntil: null,
+    externalId: null,
+    issuedAt: null,
+    failureCode: null,
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
+}
+
+export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
+  private readonly rows: FiscalDocument[] = [];
+  private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
+
+  constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
+
+  async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
+    return this.ledger.loadProcess(tenantId, processId);
+  }
+
+  async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+  }
+
+  applyActionAtomically(
+    tenantId: string,
+    documentId: string,
+    predicate: (current: FiscalDocument) => boolean,
+    update: (current: FiscalDocument) => FiscalDocument,
+    event?: FiscalDocumentTransitionEvent,
+  ): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+    if (!current || !predicate(current)) return undefined;
+    const next = update(current);
+    this.replace(current, next);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return next;
+  }
+
+  claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+      ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
+      row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);
+    if (!current) return undefined;
+    const next = { ...current, cancelDispatchState: "SENT",
+      cancelGeneration: (current.cancelGeneration ?? 0) + 1,
+      cancelLeaseUntil: new Date(now.getTime() + leaseMs) };
+    this.replace(current, next);
+    return next;
+  }
+
+  async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.archivedAt || !["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"].includes(current.status)) return undefined;
+    if (current.refreshLeaseUntil && current.refreshLeaseUntil > now) return undefined;
+    if (current.cancelDispatchState === "SENT" || current.cancelDispatchState === "UNKNOWN") return undefined;
+    if (current.dispatchState === "PENDING" || current.dispatchState === "LEASED" || current.dispatchState === "SENT") return undefined;
+    if (current.dispatchState === "UNKNOWN" && current.dispatchLeaseUntil && current.dispatchLeaseUntil > now) return undefined;
+    const claimed: FiscalDocument = {
+      ...current,
+      refreshGeneration: (current.refreshGeneration ?? 0) + 1,
+      refreshLeaseUntil: new Date(now.getTime() + leaseMs),
+      dispatchState: current.dispatchState === "UNKNOWN" ? "DONE" : current.dispatchState,
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (current.dispatchGeneration ?? 0) + 1,
+    };
+    this.replace(current, claimed);
+    return claimed;
+  }
+
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find((row) => row.tenantId === tenantId && !row.archivedAt &&
+      ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(row.status) &&
+      (!row.nextRefreshAt || row.nextRefreshAt <= now) &&
+      (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
+      !["PENDING", "LEASED", "SENT"].includes(row.dispatchState) &&
+      !["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") &&
+      (!row.dispatchLeaseUntil || row.dispatchLeaseUntil <= now));
+    return candidate ? this.claimRefresh(tenantId, candidate.id, now, leaseMs) : undefined;
+  }
+
+  async finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.refreshGeneration !== generation || current.status !== event?.fromStatus && event !== null) return undefined;
+    const dueAgain = ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(next.status);
+    const finished: FiscalDocument = { ...next, refreshLeaseUntil: null, dispatchState: next.status === "REJECTED" ? "REJECTED" : "DONE", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1,
+      nextRefreshAt: dueAgain ? new Date((event?.occurredAt ?? new Date()).getTime() + 60_000) : null };
+    this.replace(current, finished);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return finished;
+  }
+
+  async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
+    const current = await this.findById(tenantId, documentId);
+    if (current?.refreshGeneration === generation) this.replace(current, { ...current, refreshLeaseUntil: null });
+  }
+
+  async listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage> {
+    const universe = this.rows.filter((row) => {
+      if (row.tenantId !== tenantId) return false;
+      if (query.scopeYardIds !== null && !query.scopeYardIds.includes(row.yardId)) return false;
+      if (query.processId && row.processId !== query.processId) return false;
+      if (query.archived ? !row.archivedAt : row.archivedAt) return false;
+      return true;
+    });
+    return buildFiscalDocumentListPage(universe, query);
+  }
+
+  async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
+    const yards = new Map<string, string | null>();
+    for (const processId of new Set(processIds)) {
+      yards.set(processId, (await this.ledger.loadProcess(tenantId, processId))?.yardId ?? null);
+    }
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && yards.has(row.processId))
+      .map((row) => ({
+        processId: row.processId, currentYardId: yards.get(row.processId) ?? null,
+        id: row.id, chargeId: row.chargeId, documentType: row.documentType,
+        status: row.status, externalId: row.externalId ?? null, issuedAt: row.issuedAt ?? null,
+      }))
+      .sort((left, right) => left.processId.localeCompare(right.processId) ||
+        (left.issuedAt?.getTime() ?? 0) - (right.issuedAt?.getTime() ?? 0) || left.id.localeCompare(right.id));
+  }
+
+  seedDocumentForTests(document: FiscalDocument): void {
+    this.rows.push({ ...document });
+  }
+
+  async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
+    const digest = computePayloadDigest(input);
+    const existingByKey = this.rows.find(
+      (row) => row.tenantId === input.tenantId && row.actorId === input.actorId && row.clientActionId === input.clientActionId,
+    );
+    if (existingByKey) {
+      if (existingByKey.payloadDigest === digest) return { document: existingByKey, replayed: true };
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+    }
+    const process = await this.ledger.loadProcess(input.tenantId, input.processId);
+    if (!process) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+    }
+    const charge = await this.ledger.loadCharge(input.tenantId, input.processId, input.chargeId);
+    if (!charge) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "charge_not_found", "Process charge was not found.");
+    }
+    const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
+    assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
+    assertChargeAcceptsNewDocument(
+      this.rows.filter((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
+      input.reissue === true,
+    );
+    const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
+    this.rows.push(document);
+    return { document, replayed: false };
+  }
+
+  async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status),
+    );
+  }
+
+  async findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    const stamp = (row: FiscalDocument) => (row.cancelledAt ?? row.confirmedAt ?? row.issuedAt ?? row.updatedAt ?? null)?.getTime() ?? 0;
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && !(FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))
+      .sort((left, right) => stamp(right) - stamp(left) || right.id.localeCompare(left.id))[0];
+  }
+
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find(
+      (row) =>
+        row.tenantId === tenantId &&
+        row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
+        (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
+        (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
+    );
+    return candidate ? this.lease(candidate, now, leaseMs) : undefined;
+  }
+
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find(
+      (row) =>
+        row.tenantId === tenantId &&
+        (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
+        (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
+        (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
+    );
+    return candidate ? this.lease(candidate, now, leaseMs) : undefined;
+  }
+
+  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean> {
+    const row = await this.findById(tenantId, documentId);
+    if (!row || !this.canFinishDispatch(row, expectedGeneration, ["LEASED"])) return false;
+    this.replace(row, { ...row, dispatchState: "SENT", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now });
+    return true;
+  }
+
+  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "PROCESSING",
+      dispatchState: "DONE",
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
+      externalId,
+      issuedAt: at,
+      failureCode: null,
+      updatedAt: at,
+    }));
+  }
+
+  async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "REJECTED",
+      dispatchState: "REJECTED",
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
+      failureCode: code,
+      updatedAt: at,
+    }));
+  }
+
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
+    return this.mutate(tenantId, documentId, (row) => ({
+      ...row,
+      status: "UNKNOWN",
+      dispatchState: "UNKNOWN",
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
+      updatedAt: at,
+    }));
+  }
+
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT"])) return;
+    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+    this.events.length = 0;
+  }
+
+  private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {
+    const leased: FiscalDocument = { ...row, dispatchState: "LEASED", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), dispatchGeneration: (row.dispatchGeneration ?? 0) + 1, updatedAt: now };
+    this.replace(row, leased);
+    return leased;
+  }
+
+  private canFinishDispatch(row: FiscalDocument, generation: number, states: readonly FiscalDocument["dispatchState"][]): boolean {
+    return row.dispatchGeneration === generation && states.includes(row.dispatchState) &&
+      ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) && !row.refreshLeaseUntil;
+  }
+
+  private mutate(tenantId: string, documentId: string, update: (row: FiscalDocument) => FiscalDocument): FiscalDocument | undefined {
+    const row = this.rows.find((item) => item.tenantId === tenantId && item.id === documentId);
+    if (!row) return undefined;
+    const next = update(row);
+    this.replace(row, next);
+    return next;
+  }
+
+  private replace(previous: FiscalDocument, next: FiscalDocument): void {
+    const index = this.rows.indexOf(previous);
+    if (index >= 0) this.rows[index] = next;
+  }
+}

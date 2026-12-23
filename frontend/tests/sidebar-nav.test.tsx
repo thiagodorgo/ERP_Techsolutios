@@ -334,7 +334,7 @@ test("sidebar RBAC: support e inventory nunca alcancam o nucleo de ADMINISTRACAO
 // Ω5P PR-04 acrescenta o grupo PÁTIOS (Pátios/Perfis Normativos/Tabela de Valores) entre GESTÃO e TELEMETRIA,
 // para admin/gestor/dispatcher (papéis com yard:read/jurisdiction:read/price_tables:read).
 
-const IA_GROUP_LABELS = ["VISÃO GERAL", "OPERAÇÃO", "FROTA", "GESTÃO", "PÁTIOS", "TELEMETRIA", "ADMINISTRAÇÃO"];
+const IA_GROUP_LABELS = ["VISÃO GERAL", "OPERAÇÃO", "FROTA", "GESTÃO", "PÁTIOS", "RELATÓRIOS", "TELEMETRIA", "ADMINISTRAÇÃO"];
 
 test("sidebar visual: roleKindFor mapeia os rotulos para o RoleKind correto", async () => {
   const { roleKindFor } = await import("../src/layouts/appSidebarNav");
@@ -467,17 +467,35 @@ test("[06a·C2] nenhum RoleKind, a allowlist MVP nem o registro tenantNavigation
   }
 });
 
+const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: string }[] = [
+  { file: "src/modules/process-reports/process-reports.service.ts", line: 'export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;' },
+];
+
 test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", () => {
   const literal = /["'`]\/(purchase-orders|reports)(?=["'`?#/])/;
   const hits: string[] = [];
+  const allowedHits = new Map(API_LITERALS_ALLOWED.map((entry) => [`${entry.file}\n${entry.line}`, 0]));
   for (const file of sourceFiles(path.join(FRONTEND_DIR, "src"))) {
+    const relative = path.relative(FRONTEND_DIR, file).replace(/\\/g, "/");
     readFileSync(file, "utf8")
       .split(/\r?\n/)
       .forEach((line, index) => {
-        if (literal.test(line)) hits.push(`${path.relative(FRONTEND_DIR, file).replace(/\\/g, "/")}:${index + 1}`);
+        const allowed = API_LITERALS_ALLOWED.find((entry) => entry.file === relative && entry.line === line.trim());
+        if (allowed) {
+          const key = `${allowed.file}\n${allowed.line}`;
+          allowedHits.set(key, (allowedHits.get(key) ?? 0) + 1);
+          return;
+        }
+        // B-FROTA-COMPRAS c1 reintroduz o recurso somente como endpoint do servidor. A tela nova
+        // responde em /fleet/purchase-orders; chamadas apiRequest não ressuscitam o deep-link aposentado.
+        const approvedApiCall = file.endsWith("purchase-orders.service.ts") && line.includes("apiRequest");
+        if (!approvedApiCall && literal.test(line)) {
+          hits.push(`${relative}:${index + 1}`);
+        }
       });
   }
   assert.deepEqual(hits, []);
+  for (const entry of API_LITERALS_ALLOWED) assert.equal(allowedHits.get(`${entry.file}\n${entry.line}`), 1, `exceção ${entry.file} não encontrada — não apodrece`);
 });
 
 // Pré-existente, fora deste bloco: a matriz documenta a timeline do despacho como rota, mas ela não é uma rota do

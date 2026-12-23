@@ -1,12 +1,14 @@
-import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, ClipboardList, Eye, Pencil, Plus, Wrench, ShieldAlert } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, ClipboardList, Eye, Pencil, Plus, Scale, ShieldAlert, Wrench } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
+import { Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -17,34 +19,39 @@ import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { useWorkOrders } from "../../../work-orders/useWorkOrders";
 import type { WorkOrdersFilters } from "../../../work-orders/work-orders.types";
-import { DamageDetailModal } from "../components/DamageDetailModal";
+import { DamageDetailModal, DamageDiscountDecisionPanel } from "../components/DamageDetailModal";
 import { DamageFormModal } from "../components/DamageFormModal";
 import {
-  computeDamageTotals,
+  countDamagesByDiscountFilter,
+  DAMAGE_DISCOUNT_FILTERS,
+  DAMAGE_GRAVIDADE_OPTIONS,
   filterDamages,
+  filterDamagesByDiscount,
   formatDamageDate,
   formatValor,
-  getDamageDispositionLabel,
-  getDamageDispositionTone,
+  getDamageDiscountLabel,
+  getDamageDiscountTone,
   getDamageStatusLabel,
   getDamageStatusTone,
   getGravidadeLabel,
   getGravidadeTone,
   getValidDamageTransitions,
   interpretDamageSubmitError,
+  isDamageDiscountFilter,
   isDamageGravidade,
   isDamageStatus,
-  DAMAGE_GRAVIDADE_OPTIONS,
-  DAMAGE_STATUS_OPTIONS,
 } from "../damages.adapter";
 import type { DamageTransition } from "../damages.adapter";
-import { buildDamagesKpiDetails } from "../damages-kpi-detail";
 import { getDamage, updateDamage } from "../damages.service";
-import type { Damage, DamageFilters, DamageStatusFilter } from "../damages.types";
+import type { Damage, DamageDiscountFilter, DamageFilters, DamageStatus, DamageStatusFilter } from "../damages.types";
 import { useDamages } from "../useDamages";
 
-// F5 Danos — lista densa ligada ao endpoint real /api/v1/damages.
-// Janela carregada uma vez (limit); situação/gravidade/viatura/busca/ordenação/paginação são client-side.
+// B-FROTA-DANO-APROVACAO F2 — Frota · Danos refeita pela opção A da referência aprovada
+// `docs/claude-code-handoff/screen-refs/frota-danos-3opcoes.reference.html` ("Operacional fiel"), no padrão do sistema
+// (D-TELAS-SEGUEM-O-PADRAO; modelo `FinanceiroViewA`/`ChequesViewA`) e de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS):
+// cinco blocos que FILTRAM (com "Aguardando decisão"), faixa de custos, lista de uma linha com o motorista e o selo do
+// desconto, e o detalhe aberto logo abaixo da linha com as propriedades, "Cobrar do motorista"/"Não cobrar" e as ações.
+// Janela carregada uma vez (limit); filtros, busca, ordenação e paginação são client-side, como antes.
 const STABLE_FILTERS: DamageFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_VEHICLE_FILTERS: VehiclesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_WORK_ORDER_FILTERS: WorkOrdersFilters = { search: "", status: "all", priority: "all", assignedOperatorId: "", from: "", to: "" };
@@ -55,15 +62,29 @@ const STATUS_TABS: readonly { value: DamageStatusFilter; label: string }[] = [
   { value: "inactive", label: "Inativos" },
 ];
 
-const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)", flexWrap: "wrap" };
+const SITUACAO_FILTER_LABEL: Record<DamageStatus, string> = { registrado: "Registrados", em_tratativa: "Em tratativa", resolvido: "Resolvidos" };
+
 const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
 const filterFieldStyle: CSSProperties = { minWidth: 200 };
 const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-10)" };
+const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+const costStripStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "var(--space-16)",
+  alignItems: "baseline",
+  padding: "var(--space-8) var(--space-12)",
+  border: "1px solid var(--border-subtle)",
+  borderRadius: "var(--radius-6)",
+  background: "var(--surface-panel)",
+  fontSize: "var(--text-sm)",
+  color: "var(--text-secondary)",
+  fontVariantNumeric: "tabular-nums",
+};
+const costValueStyle: CSSProperties = { color: "var(--text-primary)", fontWeight: 700 };
+const bannerStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-8)", alignItems: "center" };
 const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
 const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
 const menuPanelStyle: CSSProperties = {
@@ -92,11 +113,23 @@ const menuItemStyle: CSSProperties = {
   cursor: "pointer",
 };
 
+/** Fundo do ícone do bloco a partir do token de status (sem hex: catraca de cores). */
+function tint(token: string): string {
+  return `color-mix(in srgb, ${token} 14%, transparent)`;
+}
+
+function sumOf(rows: readonly Damage[], pick: (damage: Damage) => number | null): number {
+  return rows.reduce((total, damage) => {
+    const value = pick(damage);
+    return value !== null && Number.isFinite(value) ? total + value : total;
+  }, 0);
+}
+
 export function DanosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, source, loading, error, refresh } = useDamages(STABLE_FILTERS);
+  const { items, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh } = useDamages(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -107,25 +140,34 @@ export function DanosPage() {
   const [editing, setEditing] = useState<Damage | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [openingEditId, setOpeningEditId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Damage | null>(null);
+  const [photos, setPhotos] = useState<Damage | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ readonly tone: "error" | "info"; readonly text: string } | null>(null);
 
   const canCreate = can("damages:create");
   const canUpdate = can("damages:update");
+  // B-FROTA-DANO-APROVACAO (CA-16) — a tela esconde a decisão de quem não tem a permissão; o servidor decide (403).
+  const canApproveDiscount = can("damages:approve_discount");
+  const currentUserId = session?.user.id ?? null;
 
-  // Filtros específicos de F5 (situação/gravidade/viatura) na URL, preservando os params da dense-list.
-  const statusFilter = isDamageStatus(searchParams.get("situacao")) ? (searchParams.get("situacao") as Damage["status"]) : undefined;
+  // Filtros na URL (preservando os params da dense-list): situação, desconto, gravidade e viatura.
+  const statusFilter = isDamageStatus(searchParams.get("situacao")) ? (searchParams.get("situacao") as DamageStatus) : undefined;
+  const discountParam = searchParams.get("desconto");
+  const discountFilter: DamageDiscountFilter | undefined = isDamageDiscountFilter(discountParam) ? discountParam : undefined;
   const gravidadeFilter = isDamageGravidade(searchParams.get("gravidade")) ? (searchParams.get("gravidade") as Damage["gravidade"]) : undefined;
   const vehicleFilter = searchParams.get("vehicle") ?? "";
 
-  const setExtraParam = useCallback(
-    (key: "situacao" | "gravidade" | "vehicle", value: string) => {
+  const setParams = useCallback(
+    (changes: Partial<Record<"situacao" | "desconto" | "gravidade" | "vehicle", string>>) => {
       const next = new URLSearchParams(searchParams);
-      if (value) next.set(key, value);
-      else next.delete(key);
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
       next.delete("page"); // troca de filtro volta para a primeira página
       setSearchParams(next, { replace: true });
+      setOpenKey(null);
     },
     [searchParams, setSearchParams],
   );
@@ -141,8 +183,8 @@ export function DanosPage() {
     [activeContext, session?.accessToken],
   );
 
-  // Ω4C PR-09 — carrega os Profissionais ATIVOS para o select de responsável e para resolver o NOME na coluna
-  // (§2.8: o DTO do dano NÃO traz o nome; resolvemos aqui pela lista, nunca expondo CNH).
+  // Ω4C PR-09 — Profissionais ATIVOS para o select de motorista e para o NOME na coluna (§2.8: o DTO não traz o
+  // nome; resolvemos pela lista, nunca expondo CNH).
   useEffect(() => {
     if (!activeContext) return;
     let active = true;
@@ -168,17 +210,24 @@ export function DanosPage() {
     [vehicleById],
   );
   const resolveWorkOrderCode = useCallback((id: string) => workOrderById.get(id)?.code, [workOrderById]);
+  const driverLabel = useCallback(
+    (damage: Damage) => {
+      if (damage.discountStatus === "no_driver") return "Em garagem";
+      if (!damage.responsibleOperatorProfileId) return "—";
+      return responsibleById.get(damage.responsibleOperatorProfileId) ?? "Profissional";
+    },
+    [responsibleById],
+  );
 
   function openCreate() {
     setEditing(null);
     setFormOpen(true);
   }
 
-  // Busca o DETALHE (GET /:id) antes de editar — a lista não traz statementDebit/análise interna/objeto/origem,
-  // necessários para o alerta amarelo e a trava dos campos financeiros. Em falha, abre com o item da lista.
+  // Busca o DETALHE (GET /:id) antes de editar — a lista não traz statementDebit/análise interna/objeto/origem.
   async function openEdit(damage: Damage) {
     setOpeningEditId(damage.id);
-    setActionError(null);
+    setMessage(null);
     try {
       const fresh = await getDamage(context, damage.id);
       setEditing(fresh ?? damage);
@@ -195,16 +244,15 @@ export function DanosPage() {
     setEditing(null);
   }
 
-  // Transição direta (PATCH status). 422 invalid_status_transition vira Alerta.
+  // Transição direta (PATCH status). 422 invalid_status_transition vira aviso.
   async function applyTransition(damage: Damage, transition: DamageTransition) {
     setBusyId(damage.id);
-    setActionError(null);
+    setMessage(null);
     try {
       await updateDamage(context, damage.id, { status: transition.to });
       await refresh();
     } catch (submitError) {
-      const feedback = interpretDamageSubmitError(submitError, "transition");
-      setActionError(feedback.message);
+      setMessage({ tone: "error", text: interpretDamageSubmitError(submitError, "transition").message });
     } finally {
       setBusyId(null);
     }
@@ -212,28 +260,32 @@ export function DanosPage() {
 
   async function toggleActive(damage: Damage) {
     setBusyId(damage.id);
-    setActionError(null);
+    setMessage(null);
     try {
       await updateDamage(context, damage.id, { isActive: !damage.isActive });
       await refresh();
     } catch (submitError) {
       // 409 damage_statement_locked: desativar um dano com desconto ativo no extrato → mensagem honesta do AutEM.
       const feedback = interpretDamageSubmitError(submitError, "toggle-active");
-      setActionError(
-        feedback.reason === "damage_statement_locked"
-          ? feedback.message
-          : `Não foi possível ${damage.isActive ? "desativar" : "reativar"} o dano. Tente novamente.`,
-      );
+      setMessage({
+        tone: "error",
+        text:
+          feedback.reason === "damage_statement_locked"
+            ? feedback.message
+            : `Não foi possível ${damage.isActive ? "desativar" : "reativar"} o dano. Tente novamente.`,
+      });
     } finally {
       setBusyId(null);
     }
   }
 
+  // Lista de UMA linha (sem botão): situação, gravidade, viatura, OS, motorista, data, custo estimado e o selo.
   const columns: DenseColumn<Damage>[] = [
     {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: "12%",
       sortValue: (damage) => getDamageStatusLabel(damage.status),
       render: (damage) => <Chip tone={getDamageStatusTone(damage.status)}>{getDamageStatusLabel(damage.status)}</Chip>,
     },
@@ -241,6 +293,7 @@ export function DanosPage() {
       key: "gravidade",
       header: "Gravidade",
       sortable: true,
+      width: "10%",
       sortValue: (damage) => getGravidadeLabel(damage.gravidade),
       render: (damage) => <Chip tone={getGravidadeTone(damage.gravidade)}>{getGravidadeLabel(damage.gravidade)}</Chip>,
     },
@@ -248,66 +301,32 @@ export function DanosPage() {
       key: "vehicle",
       header: "Viatura",
       sortable: true,
+      width: "10%",
       sortValue: (damage) => vehicleById.get(damage.vehicleId)?.plate ?? "",
-      render: (damage) => {
-        const vehicle = vehicleById.get(damage.vehicleId);
-        if (!vehicle) return <span style={mutedStyle}>—</span>;
-        return (
-          <div>
-            <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
-              <strong>{vehicle.plate}</strong>
-            </Link>
-            {vehicle.model ? <div style={mutedStyle}>{vehicle.model}</div> : null}
-          </div>
-        );
-      },
+      render: (damage) => <strong>{vehicleById.get(damage.vehicleId)?.plate ?? "—"}</strong>,
     },
     {
       key: "workOrder",
       header: "OS de origem",
       sortable: true,
-      sortValue: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? damage.workOrderId : ""),
-      render: (damage) => {
-        if (!damage.workOrderId) return <span style={mutedStyle}>—</span>;
-        const workOrder = workOrderById.get(damage.workOrderId);
-        return (
-          <Link to={`/work-orders/${damage.workOrderId}`} aria-label={`Abrir OS de origem ${workOrder?.code ?? damage.workOrderId}`}>
-            {workOrder?.code ?? "Abrir OS"}
-          </Link>
-        );
-      },
+      width: "13%",
+      sortValue: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? "" : ""),
+      render: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? "OS vinculada" : <span style={mutedStyle}>—</span>),
     },
     {
-      key: "responsible",
-      header: "Responsável",
+      key: "driver",
+      header: "Motorista",
       sortable: true,
-      sortValue: (damage) => (damage.responsibleOperatorProfileId ? responsibleById.get(damage.responsibleOperatorProfileId) ?? "" : ""),
-      render: (damage) => {
-        if (!damage.responsibleOperatorProfileId) return <span style={mutedStyle}>—</span>;
-        const name = responsibleById.get(damage.responsibleOperatorProfileId);
-        return (
-          <Link to="/cadastros/profissionais" aria-label={`Ver profissional ${name ?? "responsável"} em Cadastros`}>
-            {name ?? "Profissional"}
-          </Link>
-        );
-      },
-    },
-    {
-      key: "disposition",
-      header: "Disposição",
-      sortable: true,
-      sortValue: (damage) => damage.disposition,
-      // A lista só carrega a disposição do EXTRATO (statement/none). "—" = sem responsável.
-      render: (damage) => {
-        if (damage.disposition !== "statement") return <span style={mutedStyle}>—</span>;
-        return <Chip tone={getDamageDispositionTone("statement")}>{getDamageDispositionLabel("statement")}</Chip>;
-      },
+      width: "15%",
+      sortValue: (damage) => driverLabel(damage),
+      render: (damage) => <span style={damage.discountStatus === "no_driver" ? mutedStyle : undefined}>{driverLabel(damage)}</span>,
     },
     {
       key: "data",
       header: "Data",
       sortable: true,
       tabular: true,
+      width: "10%",
       sortValue: (damage) => (damage.data ? Date.parse(damage.data) : null),
       render: (damage) => formatDamageDate(damage.data),
     },
@@ -317,194 +336,189 @@ export function DanosPage() {
       sortable: true,
       align: "right",
       tabular: true,
+      width: "12%",
       sortValue: (damage) => damage.custoEstimado,
       render: (damage) => formatValor(damage.custoEstimado),
     },
     {
-      key: "custoReal",
-      header: "Custo real",
+      key: "discount",
+      header: "Desconto",
       sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (damage) => damage.custoReal,
-      render: (damage) => formatValor(damage.custoReal),
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (damage) => {
-        const vehicle = vehicleById.get(damage.vehicleId);
-        const ref = vehicle ? `${vehicle.plate} · ${formatDamageDate(damage.data)}` : formatDamageDate(damage.data);
-        return (
-          <div className="work-orders-row-actions">
-            <Button type="button" size="sm" variant="secondary" aria-label={`Ver detalhes e fotos do dano ${ref}`} onClick={() => setDetail(damage)}>
-              <Eye size={14} aria-hidden /> Detalhes
-            </Button>
-            {canUpdate ? (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={openingEditId === damage.id}
-                  aria-label={`Editar dano ${ref}`}
-                  onClick={() => void openEdit(damage)}
-                >
-                  <Pencil size={14} aria-hidden /> {openingEditId === damage.id ? "Abrindo…" : "Editar"}
-                </Button>
-                <StatusTransitionMenu damage={damage} disabled={busyId === damage.id} onPick={(transition) => void applyTransition(damage, transition)} />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={busyId === damage.id}
-                  aria-label={`${damage.isActive ? "Desativar" : "Reativar"} o registro do dano ${ref}`}
-                  onClick={() => void toggleActive(damage)}
-                >
-                  {damage.isActive ? <Archive size={14} aria-hidden /> : <ArchiveRestore size={14} aria-hidden />}
-                  {damage.isActive ? "Desativar" : "Reativar"}
-                </Button>
-              </>
-            ) : null}
-          </div>
-        );
-      },
+      width: "18%",
+      sortValue: (damage) => getDamageDiscountLabel(damage.discountStatus),
+      render: (damage) =>
+        damage.discountStatus === "legacy" ? <span style={mutedStyle}>—</span> : <Chip tone={getDamageDiscountTone(damage.discountStatus)}>{getDamageDiscountLabel(damage.discountStatus)}</Chip>,
     },
   ];
 
+  const cellTitle = useCallback(
+    (damage: Damage, key: string): string | undefined => {
+      if (key === "vehicle") return resolveVehicleName(damage.vehicleId);
+      if (key === "driver") return driverLabel(damage);
+      if (key === "discount") return getDamageDiscountLabel(damage.discountStatus);
+      if (key === "status") return damage.descricao;
+      return undefined;
+    },
+    [driverLabel, resolveVehicleName],
+  );
+
+  // Base dos BLOCOS: busca, ativos, gravidade e viatura (os blocos não somem uns aos outros ao filtrar).
+  const baseFilter = useCallback(
+    (rows: readonly Damage[], base: { search: string; isActive: DamageStatusFilter }) =>
+      filterDamages(rows, { ...base, gravidade: gravidadeFilter, vehicleId: vehicleFilter || undefined, resolveVehicleName, resolveWorkOrderCode }),
+    [gravidadeFilter, vehicleFilter, resolveVehicleName, resolveWorkOrderCode],
+  );
   const denseFilter = useCallback(
     (rows: readonly Damage[], base: { search: string; isActive: DamageStatusFilter }) =>
-      filterDamages(rows, {
-        ...base,
-        status: statusFilter,
-        gravidade: gravidadeFilter,
-        vehicleId: vehicleFilter || undefined,
-        resolveVehicleName,
-        resolveWorkOrderCode,
-      }),
-    [statusFilter, gravidadeFilter, vehicleFilter, resolveVehicleName, resolveWorkOrderCode],
+      filterDamagesByDiscount(
+        baseFilter(rows, base).filter((damage) => !statusFilter || damage.status === statusFilter),
+        discountFilter,
+      ),
+    [baseFilter, statusFilter, discountFilter],
   );
 
   const dense = useDenseList<Damage>({ items, columns, filter: denseFilter, defaultSort: { key: "data", dir: "desc" } });
+  const kpiBase = useMemo(() => baseFilter(items, { search: dense.search, isActive: dense.status }), [baseFilter, items, dense.search, dense.status]);
+  const listed = useMemo(() => denseFilter(items, { search: dense.search, isActive: dense.status }), [denseFilter, items, dense.search, dense.status]);
+  const awaiting = countDamagesByDiscountFilter(kpiBase, "aguardando");
+  const countBy = (status: DamageStatus) => kpiBase.filter((damage) => damage.status === status).length;
 
-  // Totais/agregados da janela filtrada (o mesmo conjunto que a tabela pagina) — renderiza mesmo vazio.
-  const totalsBase = useMemo(
-    () => denseFilter(items, { search: dense.search, isActive: dense.status }),
-    [denseFilter, items, dense.search, dense.status],
-  );
-  const totals = useMemo(() => computeDamageTotals(totalsBase), [totalsBase]);
-  // WS-CARDS-CHARTS-F2 — pop-ups dos indicadores, montados só de dado já carregado (D-007); source vem vivo do hook.
-  const kpiDetails = useMemo(() => buildDamagesKpiDetails(totals, source), [totals, source]);
+  const activeFilterLabel = discountFilter ? DAMAGE_DISCOUNT_FILTERS[discountFilter] : statusFilter ? SITUACAO_FILTER_LABEL[statusFilter] : null;
+  const hasExtraFilters = Boolean(statusFilter) || Boolean(discountFilter) || Boolean(gravidadeFilter) || Boolean(vehicleFilter);
+  const pick = (changes: { situacao?: DamageStatus; desconto?: DamageDiscountFilter }) => {
+    const same = (changes.situacao ?? "") === (statusFilter ?? "") && (changes.desconto ?? "") === (discountFilter ?? "");
+    // Clicar de novo no bloco ativo tira o filtro.
+    setParams(same ? { situacao: "", desconto: "" } : { situacao: changes.situacao ?? "", desconto: changes.desconto ?? "" });
+  };
 
-  const hasExtraFilters = Boolean(statusFilter) || Boolean(gravidadeFilter) || Boolean(vehicleFilter);
+  function afterDecision(text: string) {
+    setMessage({ tone: "info", text });
+    void refresh();
+  }
 
-  return (
-    <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Danos</h1>
-          <p>Danos por viatura, com situação, gravidade, OS de origem, custos e fotos anexadas.</p>
-        </div>
-        <div className="work-orders-actions">
+  const header = (
+    <PageHeader
+      kicker="FROTA"
+      title="Danos"
+      subtitle="Danos por viatura, com situação, gravidade, OS de origem, custos, fotos e a decisão de cobrar ou não do motorista."
+      actions={
+        <>
           <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por descrição, viatura ou OS de origem…" />
           {canCreate ? (
             <Button type="button" onClick={openCreate}>
               <Plus size={16} aria-hidden /> Registrar dano
             </Button>
           ) : null}
+        </>
+      }
+    />
+  );
+
+  if (forbidden) {
+    return (
+      <section className="page-stack">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os danos da frota desta organização. Fale com o administrador da sua organização." />
+      </section>
+    );
+  }
+
+  const failedWithoutData = Boolean(error) && !stale && items.length === 0;
+
+  return (
+    <section className="page-stack">
+      {header}
+
+      {message ? (
+        <div role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "pat-banner pat-banner--error" : "pat-banner pat-banner--info"} style={bannerStyle}>
+          <span>{message.text}</span>
+          <button type="button" className="pat-link" onClick={() => setMessage(null)}>
+            Fechar
+          </button>
         </div>
-      </header>
-
-      {error ? (
-        <Alert title="Não foi possível carregar os danos" tone="warning">
-          {error}
-        </Alert>
       ) : null}
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
-      ) : null}
-
-      <div style={totalsGridStyle}>
-        <ClickableKpiCard detail={kpiDetails.total}>
-          <div className="work-orders-kpi">
-            <span>
-              <ShieldAlert size={16} aria-hidden /> Total de danos
-            </span>
-            <strong style={tabularStyle}>{totals.count.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.registrados}>
-          <div className="work-orders-kpi">
-            <span>
-              <ClipboardList size={16} aria-hidden /> Registrados
-            </span>
-            <strong style={tabularStyle}>{totals.registradoCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.emTratativa}>
-          <div className="work-orders-kpi">
-            <span>
-              <Wrench size={16} aria-hidden /> Em tratativa
-            </span>
-            <strong style={tabularStyle}>{totals.emTratativaCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.resolvidos}>
-          <div className="work-orders-kpi">
-            <span>
-              <CheckCircle2 size={16} aria-hidden /> Resolvidos
-            </span>
-            <strong style={tabularStyle}>{totals.resolvidoCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
+      <div className="pat-kpi-row pat-kpi-row--5">
+        <KpiStatCard
+          icon={ShieldAlert}
+          iconColor="var(--color-core-primary)"
+          iconBg={tint("var(--color-core-primary)")}
+          value={kpiBase.length.toLocaleString("pt-BR")}
+          label="Total de danos"
+          hint="clique para ver todos"
+          pressed={!statusFilter && !discountFilter}
+          onClick={() => setParams({ situacao: "", desconto: "" })}
+          ariaLabel={`Total de danos: ${kpiBase.length} — ver todos`}
+        />
+        <KpiStatCard
+          icon={Scale}
+          iconColor="var(--color-status-warning)"
+          iconBg={tint("var(--color-status-warning)")}
+          value={awaiting.toLocaleString("pt-BR")}
+          label="Aguardando decisão"
+          hint="cobrar ou não do motorista"
+          border={awaiting > 0 ? "var(--color-status-warning)" : undefined}
+          pressed={discountFilter === "aguardando"}
+          onClick={() => pick({ desconto: "aguardando" })}
+          ariaLabel={`Aguardando decisão: ${awaiting} — filtrar a lista`}
+        />
+        <KpiStatCard
+          icon={ClipboardList}
+          iconColor="var(--color-status-audit)"
+          iconBg={tint("var(--color-status-audit)")}
+          value={countBy("registrado").toLocaleString("pt-BR")}
+          label="Registrados"
+          hint="aguardando tratativa"
+          pressed={statusFilter === "registrado" && !discountFilter}
+          onClick={() => pick({ situacao: "registrado" })}
+          ariaLabel={`Registrados: ${countBy("registrado")} — filtrar a lista`}
+        />
+        <KpiStatCard
+          icon={Wrench}
+          iconColor="var(--color-status-warning)"
+          iconBg={tint("var(--color-status-warning)")}
+          value={countBy("em_tratativa").toLocaleString("pt-BR")}
+          label="Em tratativa"
+          hint="em reparo ou negociação"
+          pressed={statusFilter === "em_tratativa" && !discountFilter}
+          onClick={() => pick({ situacao: "em_tratativa" })}
+          ariaLabel={`Em tratativa: ${countBy("em_tratativa")} — filtrar a lista`}
+        />
+        <KpiStatCard
+          icon={CheckCircle2}
+          iconColor="var(--color-status-success)"
+          iconBg={tint("var(--color-status-success)")}
+          value={countBy("resolvido").toLocaleString("pt-BR")}
+          label="Resolvidos"
+          hint="com custo real"
+          pressed={statusFilter === "resolvido" && !discountFilter}
+          onClick={() => pick({ situacao: "resolvido" })}
+          ariaLabel={`Resolvidos: ${countBy("resolvido")} — filtrar a lista`}
+        />
       </div>
 
-      <div style={chipRowStyle} role="group" aria-label="Filtrar danos por situação">
-        <Button
-          type="button"
-          size="sm"
-          variant={!statusFilter ? "primary" : "ghost"}
-          aria-pressed={!statusFilter}
-          onClick={() => setExtraParam("situacao", "")}
-        >
-          Todas
-        </Button>
-        {DAMAGE_STATUS_OPTIONS.map((option) => (
-          <Button
-            key={option.value}
-            type="button"
-            size="sm"
-            variant={statusFilter === option.value ? "primary" : "ghost"}
-            aria-pressed={statusFilter === option.value}
-            onClick={() => setExtraParam("situacao", option.value)}
-          >
-            {option.label}
-          </Button>
-        ))}
+      <div style={costStripStyle} aria-label="Custos da seleção">
+        <span>Na seleção:</span>
+        <span>
+          Custo estimado <span style={costValueStyle}>{formatValor(sumOf(listed, (damage) => damage.custoEstimado))}</span>
+        </span>
+        <span>
+          Custo real <span style={costValueStyle}>{formatValor(sumOf(listed, (damage) => damage.custoReal))}</span>
+        </span>
       </div>
 
       <div style={filterRowStyle}>
         <div style={statusRowStyle}>
           {STATUS_TABS.map((tab) => (
-            <Button
-              key={tab.value}
-              type="button"
-              size="sm"
-              variant={dense.status === tab.value ? "primary" : "ghost"}
-              aria-pressed={dense.status === tab.value}
-              onClick={() => dense.setStatus(tab.value)}
-            >
+            <Button key={tab.value} type="button" size="sm" variant={dense.status === tab.value ? "primary" : "ghost"} aria-pressed={dense.status === tab.value} onClick={() => dense.setStatus(tab.value)}>
               {tab.label}
             </Button>
           ))}
         </div>
         <div style={filterGroupStyle}>
           <div style={filterFieldStyle}>
-            <Select label="Gravidade" value={gravidadeFilter ?? ""} onChange={(event) => setExtraParam("gravidade", event.target.value)}>
+            <Select label="Gravidade" value={gravidadeFilter ?? ""} onChange={(event) => setParams({ gravidade: event.target.value })}>
               <option value="">Todas as gravidades</option>
               {DAMAGE_GRAVIDADE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -514,7 +528,7 @@ export function DanosPage() {
             </Select>
           </div>
           <div style={filterFieldStyle}>
-            <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
+            <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
               <option value="">Todas as viaturas</option>
               {vehicles.map((vehicle) => (
                 <option key={vehicle.id} value={vehicle.id}>
@@ -528,30 +542,82 @@ export function DanosPage() {
       </div>
 
       <Card
-        title="Danos da frota"
+        title="Danos"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} registro(s) · pela data do dano
             {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
           </span>
         }
       >
+        {activeFilterLabel ? (
+          <div className="pat-filtro-chip-bar">
+            <span className="pat-filtro-chip">
+              {`Filtro: ${activeFilterLabel}`}
+              <button type="button" onClick={() => setParams({ situacao: "", desconto: "" })} aria-label="Limpar o filtro da lista">
+                ✕
+              </button>
+            </span>
+          </div>
+        ) : null}
+
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
+        {failedWithoutData && !loading ? (
+          <StatePanel
+            tone="error"
+            title="Não foi possível carregar os danos"
+            detail="A consulta ao servidor falhou. Nada foi alterado. Tente de novo em instantes."
+            actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />}
+            embedded
+          />
+        ) : null}
+
+        {!loading && !failedWithoutData && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
             title="Nenhum dano encontrado"
             detail={
               dense.hasActiveFilters || hasExtraFilters
                 ? "Ajuste a busca, a situação, a gravidade ou a viatura para encontrar danos."
                 : "Registre o primeiro dano para acompanhar gravidade, custos e fotos da frota."
             }
+            embedded
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!failedWithoutData && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(damage) => damage.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(damage) => damage.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              expandedKey={openKey}
+              onRowClick={(damage) => setOpenKey((current) => (current === damage.id ? null : damage.id))}
+              cellTitle={cellTitle}
+              renderDetail={(damage) => (
+                <DamageRowDetail
+                  damage={damage}
+                  context={context}
+                  vehicleLabel={resolveVehicleName(damage.vehicleId)}
+                  workOrderCode={damage.workOrderId ? resolveWorkOrderCode(damage.workOrderId) : undefined}
+                  driverName={driverLabel(damage)}
+                  responsibleName={damage.responsibleOperatorProfileId ? responsibleById.get(damage.responsibleOperatorProfileId) ?? null : null}
+                  currentUserId={currentUserId}
+                  canApproveDiscount={canApproveDiscount}
+                  canUpdate={canUpdate}
+                  busy={busyId === damage.id}
+                  openingEdit={openingEditId === damage.id}
+                  onPhotos={() => setPhotos(damage)}
+                  onEdit={() => void openEdit(damage)}
+                  onTransition={(transition) => void applyTransition(damage, transition)}
+                  onToggleActive={() => void toggleActive(damage)}
+                  onDecided={afterDecision}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -583,21 +649,142 @@ export function DanosPage() {
         />
       ) : null}
 
-      {detail ? (
+      {photos ? (
         <DamageDetailModal
-          key={detail.id}
-          damage={detail}
-          vehicleLabel={resolveVehicleName(detail.vehicleId)}
-          workOrderCode={detail.workOrderId ? resolveWorkOrderCode(detail.workOrderId) : undefined}
-          responsibleName={detail.responsibleOperatorProfileId ? responsibleById.get(detail.responsibleOperatorProfileId) ?? null : null}
+          key={photos.id}
+          damage={photos}
+          vehicleLabel={resolveVehicleName(photos.vehicleId)}
+          workOrderCode={photos.workOrderId ? resolveWorkOrderCode(photos.workOrderId) : undefined}
+          responsibleName={photos.responsibleOperatorProfileId ? responsibleById.get(photos.responsibleOperatorProfileId) ?? null : null}
           canUpload={canCreate || canUpdate}
           canDelete={canUpdate}
           context={context}
-          onClose={() => setDetail(null)}
+          onClose={() => setPhotos(null)}
           onChanged={() => void refresh()}
         />
       ) : null}
     </section>
+  );
+}
+
+// Detalhe aberto LOGO ABAIXO da linha (D-PADRAO-BLOCOS-CLICAVEIS): propriedades, a decisão do desconto e as ações.
+// Busca o detalhe (`GET /:id`): só ele traz quem registrou (desliga a decisão para o registrante) e o LANÇADO.
+function DamageRowDetail({
+  damage,
+  context,
+  vehicleLabel,
+  workOrderCode,
+  driverName,
+  responsibleName,
+  currentUserId,
+  canApproveDiscount,
+  canUpdate,
+  busy,
+  openingEdit,
+  onPhotos,
+  onEdit,
+  onTransition,
+  onToggleActive,
+  onDecided,
+}: {
+  readonly damage: Damage;
+  readonly context: Parameters<typeof getDamage>[0];
+  readonly vehicleLabel?: string;
+  readonly workOrderCode?: string;
+  readonly driverName: string;
+  readonly responsibleName: string | null;
+  readonly currentUserId: string | null;
+  readonly canApproveDiscount: boolean;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly openingEdit: boolean;
+  readonly onPhotos: () => void;
+  readonly onEdit: () => void;
+  readonly onTransition: (transition: DamageTransition) => void;
+  readonly onToggleActive: () => void;
+  readonly onDecided: (message: string) => void;
+}) {
+  const [fresh, setFresh] = useState<Damage | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setFresh(null);
+    setLoadFailed(false);
+    getDamage(context, damage.id)
+      .then((loaded) => {
+        if (active) setFresh(loaded ?? null);
+        if (active && !loaded) setLoadFailed(true);
+      })
+      .catch(() => {
+        if (active) setLoadFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+    // Recarrega quando a lista traz uma versão nova do dano (depois de decidir ou editar).
+  }, [context, damage.id, damage.updatedAt, damage.discountStatus]);
+
+  const current = fresh ?? damage;
+  const fields: Array<[string, string]> = [
+    ["Descrição", current.descricao],
+    ["Viatura", vehicleLabel ?? "—"],
+    ["OS de origem", workOrderCode ?? (current.workOrderId ? "OS vinculada" : "—")],
+    ["Data", formatDamageDate(current.data)],
+    ["Motorista que estava", current.discountStatus === "no_driver" ? "Em garagem — sem motorista" : driverName],
+    ["Custo estimado", formatValor(current.custoEstimado)],
+    ["Custo real", formatValor(current.custoReal)],
+  ];
+  if (fresh && currentUserId && fresh.createdBy === currentUserId) fields.push(["Registrado por", "Você"]);
+
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          {fields.map(([label, value]) => (
+            <div key={label} className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">{label}</span>
+              <span className="pat-ab-detail-val">{value}</span>
+            </div>
+          ))}
+        </div>
+        <div className="pat-ab-detail-col">
+          {fresh ? (
+            <DamageDiscountDecisionPanel
+              damage={fresh}
+              responsibleName={responsibleName}
+              canApproveDiscount={canApproveDiscount}
+              currentUserId={currentUserId}
+              context={context}
+              onDecided={onDecided}
+            />
+          ) : loadFailed ? (
+            <p role="alert" style={mutedStyle}>
+              Não foi possível carregar a decisão do desconto deste dano. Feche e abra a linha de novo.
+            </p>
+          ) : (
+            <Skeleton lines={3} />
+          )}
+        </div>
+      </div>
+      <div className="pat-ab-detail-actions">
+        <Button type="button" size="sm" variant="secondary" onClick={onPhotos}>
+          <Eye size={14} aria-hidden /> Detalhes e fotos
+        </Button>
+        {canUpdate ? (
+          <>
+            <Button type="button" size="sm" variant="secondary" disabled={openingEdit} onClick={onEdit}>
+              <Pencil size={14} aria-hidden /> {openingEdit ? "Abrindo…" : "Editar"}
+            </Button>
+            <StatusTransitionMenu damage={current} disabled={busy} onPick={onTransition} />
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onToggleActive}>
+              {current.isActive ? <Archive size={14} aria-hidden /> : <ArchiveRestore size={14} aria-hidden />}
+              {current.isActive ? "Desativar" : "Reativar"}
+            </Button>
+          </>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

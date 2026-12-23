@@ -2,24 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/appearance/app_appearance.dart';
 import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/bootstrap/bootstrap_session.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_error.dart';
-import '../../core/location/location_consent_providers.dart';
-import '../../core/location/location_consent_store.dart';
 import '../../core/network/connectivity_repository.dart';
 import '../../core/permissions/mobile_gates.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
+import '../../features/checklists/ui/checklist_navigation.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/expenses/domain/expense_models.dart';
-import '../../features/location/ui/location_consent_home_card.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
-import '../theme/erp_mobile_theme.dart';
+import '../theme/ps_cores.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -42,15 +39,7 @@ class HomeScreen extends ConsumerWidget {
 
     final asyncSession = ref.watch(bootstrapNotifierProvider);
     return asyncSession.when(
-      data: (value) {
-        final notifier = ref.read(bootstrapNotifierProvider.notifier);
-        if (notifier.pendingTenantSelection) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (context.mounted) context.go('/tenant-select');
-          });
-        }
-        return _HomeContent(session: value, modoDev: modoDev);
-      },
+      data: (value) => _HomeContent(session: value, modoDev: modoDev),
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (error, _) => _BootstrapErrorView(
@@ -71,12 +60,12 @@ String _greetingFor(DateTime now) {
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-Color _accentForTone(String tone) => switch (tone) {
-  'danger' => ErpMobileTheme.danger,
-  'warning' => ErpMobileTheme.warning,
-  'success' => ErpMobileTheme.success,
-  'info' => ErpMobileTheme.info,
-  _ => ErpMobileTheme.inkFaint,
+Color _accentForTone(String tone, PsCores c) => switch (tone) {
+  'danger' => c.erro,
+  'warning' => c.atencao,
+  'success' => c.sucesso,
+  'info' => c.informacao,
+  _ => c.textoMudo,
 };
 
 String _hhmm(DateTime dt) =>
@@ -128,24 +117,10 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     final resolver = const PermissionResolver();
     final perms = session.permissions;
     final canCreatePc = resolver.has(perms, 'expense_report:create');
-    // B-MOBILE-GATE-CHAVE — o banner usa o mesmo G4 da tela Aprovações (resposta 2.1 do dono).
-    final canApprove = MobileGates.aprovacoes.permite(session);
+    final canVistoriarPatio = MobileGates.vistoriaPatio.permite(session);
     final modoDev = widget.modoDev;
     // B-SAN3-17 (P1): o aviso de localização, só para quem envia e ainda não
     // decidiu (ou precisa confirmar de novo).
-    final canSendLocation = resolver.has(perms, 'field_location:send');
-    final consentStatus = canSendLocation
-        ? (ref.watch(locationConsentStatusProvider).asData?.value ??
-              const LocationConsentStatus.withoutOwner())
-        : const LocationConsentStatus.withoutOwner();
-    final showLocationCard = canSendLocation && consentStatus.needsDecision;
-    // B-APP-APARENCIA (F1): na B e na C, o aviso sobe para logo depois do
-    // cartão do usuário; enquanto a escolha carrega, ele não aparece.
-    final locationAppearance = showLocationCard
-        ? locationConsentHomeAppearance(ref)
-        : null;
-    final locationCardOnTop =
-        locationAppearance != null && locationAppearance != AppAppearance.a;
 
     final today = DateTime.now();
     final allTenantOrders = woRepository.workOrders
@@ -160,9 +135,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         .toList();
     final toSyncCount = allTenantOrders
         .where((o) => o.syncStatus != SyncStatus.synced)
-        .length;
-    final pendingApprovalCount = allTenantOrders
-        .where((o) => o.status == WorkOrderStatus.pendingApproval)
         .length;
     final pendingReports = expenseRepository.reports
         .where((r) => r.status == ExpenseReportStatus.syncPending)
@@ -207,12 +179,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             networkStatus == NetworkStatus.unknown,
                       ),
                       const SizedBox(height: 14),
-                      if (locationCardOnTop) ...[
-                        LocationConsentHomeEntry(
-                          appearance: locationAppearance,
-                        ),
-                        const SizedBox(height: 14),
-                      ],
 
                       if (networkStatus != NetworkStatus.online &&
                           networkStatus != NetworkStatus.unknown) ...[
@@ -244,7 +210,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             child: MobileStatTile(
                               value: '${todayOrders.length}',
                               label: 'OS hoje',
-                              color: ErpMobileTheme.primary,
+                              color: context.psCores.link,
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -252,7 +218,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             child: MobileStatTile(
                               value: '$toSyncCount',
                               label: 'A sincronizar',
-                              color: ErpMobileTheme.success,
+                              color: context.psCores.sucesso,
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -260,7 +226,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             child: MobileStatTile(
                               value: '${openOrders.length}',
                               label: 'Pendentes',
-                              color: ErpMobileTheme.warning,
+                              color: context.psCores.atencao,
                             ),
                           ),
                         ],
@@ -287,6 +253,17 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                               onTap: () => context.go('/sync'),
                             ),
                           ),
+                          if (canVistoriarPatio) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: MobileActionTile(
+                                icon: Icons.fact_check_outlined,
+                                label: 'Vistoria de pátio',
+                                onTap: () =>
+                                    context.go(yardProcessesLocation()),
+                              ),
+                            ),
+                          ],
                           if (modoDev) ...[
                             const SizedBox(width: 10),
                             Expanded(
@@ -301,40 +278,28 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                       ),
                       const SizedBox(height: 18),
 
-                      if (locationAppearance == AppAppearance.a) ...[
-                        const LocationConsentHomeEntry(
-                          appearance: AppAppearance.a,
-                        ),
-                        const SizedBox(height: 18),
-                      ],
-
-                      if (canApprove) ...[
-                        _ApprovalsBanner(pendingCount: pendingApprovalCount),
-                        const SizedBox(height: 18),
-                      ],
-
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Row(
                           children: [
-                            const Text(
+                            Text(
                               'Minhas OS',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w800,
-                                color: ErpMobileTheme.ink,
+                                color: context.psCores.texto,
                               ),
                             ),
                             const Spacer(),
                             if (allTenantOrders.isNotEmpty)
                               GestureDetector(
                                 onTap: () => context.go('/work-orders'),
-                                child: const Text(
+                                child: Text(
                                   'Ver todas',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
-                                    color: ErpMobileTheme.primary,
+                                    color: context.psCores.link,
                                   ),
                                 ),
                               ),
@@ -352,6 +317,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                             customerLine: order.customerName,
                             accentColor: _accentForTone(
                               order.priority.statusTone,
+                              context.psCores,
                             ),
                             priorityLabel: order.priority.label,
                             priorityTone: pillToneFromStatus(
@@ -406,16 +372,10 @@ class _UserCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x14000000),
-            blurRadius: 16,
-            offset: Offset(0, 6),
-          ),
-        ],
+        border: Border.all(color: context.psCores.borda),
+        boxShadow: context.psCores.sombra,
       ),
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -426,14 +386,14 @@ class _UserCard extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E3A5F),
+                  color: context.psCores.cabecalho,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
                 child: Text(
                   _initials,
-                  style: const TextStyle(
-                    color: Color(0xFF9DC3E6),
+                  style: TextStyle(
+                    color: context.psCores.textoMudo,
                     fontWeight: FontWeight.w800,
                     fontSize: 16,
                   ),
@@ -446,19 +406,19 @@ class _UserCard extends StatelessWidget {
                   children: [
                     Text(
                       session.user.email.split('@').first,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
-                        color: ErpMobileTheme.ink,
+                        color: context.psCores.texto,
                       ),
                     ),
                     Text(
                       '${roleLabel(session.user.tenantRole)} · ${session.activeTenant.displayName}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: ErpMobileTheme.inkMuted,
+                        color: context.psCores.textoMudo,
                       ),
                     ),
                   ],
@@ -467,9 +427,9 @@ class _UserCard extends StatelessWidget {
               _OnlineDot(online: online),
             ],
           ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
-            child: Divider(height: 1, color: ErpMobileTheme.cardBorder),
+            child: Divider(height: 1, color: context.psCores.borda),
           ),
           Row(
             children: [
@@ -482,7 +442,7 @@ class _UserCard extends StatelessWidget {
                   label: pendingSync == 0 ? 'nada na fila' : 'a sincronizar',
                 ),
               ),
-              Container(width: 1, height: 30, color: ErpMobileTheme.cardBorder),
+              Container(width: 1, height: 30, color: context.psCores.borda),
               Expanded(
                 child: _SyncStat(
                   icon: Icons.check_circle_outline,
@@ -505,7 +465,7 @@ class _OnlineDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = online ? ErpMobileTheme.success : ErpMobileTheme.inkFaint;
+    final color = online ? context.psCores.sucesso : context.psCores.textoMudo;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -545,7 +505,7 @@ class _SyncStat extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: ErpMobileTheme.inkMuted),
+          Icon(icon, size: 18, color: context.psCores.textoMudo),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -555,17 +515,17 @@ class _SyncStat extends StatelessWidget {
                   value,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 10.5,
-                    color: ErpMobileTheme.inkFaint,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -586,102 +546,32 @@ class _EmptyOsCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          Icon(Icons.inbox_outlined, size: 34, color: ErpMobileTheme.inkFaint),
+          Icon(
+            Icons.inbox_outlined,
+            size: 34,
+            color: context.psCores.textoMudo,
+          ),
           SizedBox(height: 8),
           Text(
             'Nenhuma OS atribuída',
             style: TextStyle(
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           SizedBox(height: 4),
           Text(
             'Suas ordens de serviço aparecem aqui quando forem atribuídas.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Banner de aprovações (visível apenas para quem pode aprovar) — B-113
-// ---------------------------------------------------------------------------
-
-class _ApprovalsBanner extends StatelessWidget {
-  const _ApprovalsBanner({required this.pendingCount});
-
-  final int pendingCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasPending = pendingCount > 0;
-    final (Color bg, Color fg, Color border) = hasPending
-        ? (
-            const Color(0xFFFEF2F2),
-            ErpMobileTheme.danger,
-            const Color(0xFFFECACA),
-          )
-        : (
-            const Color(0xFFECFDF5),
-            ErpMobileTheme.success,
-            const Color(0xFFA7F3D0),
-          );
-    return InkWell(
-      onTap: () => context.go('/approvals'),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              hasPending
-                  ? Icons.assignment_late_outlined
-                  : Icons.verified_outlined,
-              color: fg,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Aprovações',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: fg,
-                    ),
-                  ),
-                  Text(
-                    hasPending
-                        ? '$pendingCount OS aguardando aprovação'
-                        : 'Nenhuma aprovação pendente',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: ErpMobileTheme.inkMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right, color: fg),
-          ],
-        ),
       ),
     );
   }
@@ -702,22 +592,18 @@ class _WoPullErrorBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFFEF2F2),
+        color: context.psCores.erroFundo,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFECACA)),
+        border: Border.all(color: context.psCores.erro),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.cloud_off_outlined,
-            color: ErpMobileTheme.danger,
-            size: 18,
-          ),
+          Icon(Icons.cloud_off_outlined, color: context.psCores.erro, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF991B1B)),
+              style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
             ),
           ),
           TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
@@ -752,7 +638,11 @@ class _BootstrapErrorView extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.cloud_off_outlined, size: 48, color: Colors.red),
+              Icon(
+                Icons.cloud_off_outlined,
+                size: 48,
+                color: context.psCores.erro,
+              ),
               const SizedBox(height: 16),
               Text(
                 'Erro ao carregar sistema',
@@ -762,7 +652,7 @@ class _BootstrapErrorView extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 _safeMessage,
-                style: const TextStyle(color: Colors.black54),
+                style: TextStyle(color: context.psCores.textoMudo),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),

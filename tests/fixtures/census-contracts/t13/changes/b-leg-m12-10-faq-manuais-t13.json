@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-10-faq-manuais-t13",
+  "reason": "Registra no ratchet T13 derivado as duas chaves do repositorio de FAQ/manuais aprovadas no B-LEG-M12-10 (PR #700), com o motivo por chave ja registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M12-10-PR-700",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/support/faq/faq-prisma.repository.ts\tnew PrismaFaqRepository(this.prismaClient)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)\t×1",
+      "reason": "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/support/faq/faq-prisma.repository.ts\tnew RlsPrismaFaqRepository(prisma)\tCRU\t×1",
+      "reason": "B-LEG-M12-10: a fábrica entrega apenas o envoltório RLS; list/get/update abrem withTenantRls e create só usa o client raiz para tenant_id NULL após a autorização de plataforma no serviço, conforme a política FORCE global-ou-organização."
+    }
+  ]
+}

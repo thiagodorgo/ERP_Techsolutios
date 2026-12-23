@@ -7256,9 +7256,12 @@ propósito: uma flag "permitir noop em produção" seria o achado com outro nome
 protocolo `zINSTREAM`, `StreamMaxLength`, respostas `OK`/`FOUND`/`ERROR`, timeouts). A decisão sobre **quarentena**
 (reter o byte infectado) é item do mesmo bloco — hoje infectado vira 422 + log, nada gravado.
 
-- **status:** ABERTA · **severidade:** ALTA · **BLOQUEIA:** go-live de upload **e staging com upload** ·
+- **status:** ABERTA — **parcial**: o item 27 do portão está PROVADO em produção (a linha do item 27 em `docs/revisoes/SAN3/PLANO_SAN3.md`; as divergências, em `D-ITEM27-DIVERGENCIAS-2711`), mas o critério de fechamento escrito nesta entrada (a nota `B-AV-REAL`, abaixo) é mais largo e ainda não foi cumprido · **severidade:** ALTA · **BLOQUEIA:** go-live de upload **e staging com upload** ·
   **escopo:** `dentro-do-bloco` (é consequência declarada e desejada do fail-closed que o 07b entrega) ·
   **dono:** bloco próprio pós-O6R (`B-AV-REAL`), a encaixar pelo dono
+- **apenso (2026-11-28, conserto do PR #654 — achados F02, F20 e H5 da revisão `rev-654-cl`, §A2):** a 1ª redação deste PR marcou esta entrada como FECHADA declarando UM só residual. **O fechamento foi DESFEITO.** O critério do item 27 do portão (as 5 partes da C6, provadas por comando) é MAIS ESTREITO que o critério de fechamento escrito aqui, e a diferença entre os dois fica REGISTRADA, não consolidada em silêncio. **Quem decide se o critério desta pendência é relaxado para o do item 27 é o dono**, por ato próprio; enquanto ele não decide, a entrada segue ABERTA, com o que está provado e o que falta nomeados abaixo.
+- **o que o item 27 do portão PROVOU (27/11, das 22:47 às 23:10 SP, com o "pode" do dono; roteiro, diário D57 a D88 e evidência fora do repositório, em `revisoes/san3/roteiro-item27-noite/`):** o daemon responde no ambiente alvo — C0: `PONG`, base 28194 (a mais nova publicada; o registro DNS foi lido às 23:09), o EICAR mandado direto ao clamd volta `Eicar-Test-Signature FOUND` e o limpo volta `OK`. O upload deixou de dar 503 — anexo de OS 201 `stored` com o download devolvendo os mesmos bytes (o3) e foto do app 201 com sync `accepted` (m1 e m2). O filtro recusou em produção — EICAR 415 duas vezes pela OS (o4) e 415 pelo app (m3), com 0 objeto gravado (C3). O objeto sobreviveu à troca do contêiner (C4: a mesma chave, o mesmo tamanho e o mesmo checksum depois do `force-new-deployment` das 23:04). Versão publicada `d906d1a7b`, na receita nova da API, com a trava de boot `G-STORAGE-DURAVEL` aceitando o armazenamento durável. **Residual declarado (§A2), que NÃO foi provado em produção:** a recusa **422** do antivírus num arquivo que passe pelo filtro de tipo — o produto dá 415, porque o filtro de tipo vem antes; a detecção foi provada direto no clamd e segue provada nos testes do adaptador e no job `antivirus` do CI. Ver também `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`.
+- **o que FALTA pelo critério desta entrada (a nota `B-AV-REAL`, abaixo), nomeado sem consolidação silenciosa (§A2):** das provas `201/422/503/limite/recuperação` que o critério pede, só o **201** foi medido em produção (anexo de OS `stored` e foto do app 201). Seguem SEM prova no ambiente alvo: a recusa **422** do antivírus num arquivo que passe pelo filtro de tipo (o produto dá 415, porque o filtro de tipo vem antes); o **503** com o antivírus fora do ar (o fail-closed); o **limite** (`StreamMaxLength`); e a **recuperação**. Os outros dois requisitos do critério — **rede privada** e **digest/config/VERSION registrados** — não foram objeto da rodada do item 27 e ficam a conferir contra ele. **E os 4 residuais da C6 que seguem SEM prova em produção**, omitidos pela 1ª redação deste PR (achado F20): (1) a recusa 422; (2) a evidência aparecer em alguma tela — não existe leitor; (3) o metadado da evidência (observação, assinatura, OS) sobreviver ao reinício — `P-EVIDENCIA-METADADO-EM-MEMORIA`, GRAVE, dono `B-EVIDENCIA-INDICE`, que se apoia na leitura DECLARADA do planejador de que isso não segura o item 27, leitura que o dono pode desfazer numa linha; e (4) o fluxo de assinatura.
 
 - **nota B-AV-REAL (2026-10-31):** implementação entregue no ramo `feat/evidence-clamav-scanner`:
   cliente INSTREAM, fail-closed, compose privado, limites reais e job `antivirus` 8/8 sem pulo. A entrada
@@ -9883,6 +9886,8 @@ genérico e o item está no `PLANO_SAN3.md` (§4.1/§5), o campo **dono** traz o
 - **escopo:** `pre-existente` — concessões do `support` antecedem o bloco.
 - **dono:** fila pós-gate (política de suporte).
 - **teste de encerramento:** com a política, as seis saem da allowlist com evidência; sem ela, a concessão é retirada.
+- **apenso 2026-11-20 (registro de 20/11; Emenda 3 do plano `B-USERS-CONCESSAO-PAINEL`; vale no merge do PR #614):** a célula **l.34 × support** (`dashboard:read`) sai desta pendência. A Q2 = (a) do dono (`D-DONO-2011-RESPOSTAS`: o Suporte sozinho vê o painel da organização, só leitura) muda a célula de qualificada para `read`. O guarda `tests/san3-04a-matriz-x-catalogo-guard.test.ts` tira a entrada, e a contagem B passa de 14 para 13. A pendência segue ABERTA com as outras células.
+- **conflito registrado (§A2, sem consolidar):** a Emenda 3 diz que ficam "as outras 2 células (l.33 e l.43)". Medido no ramo do #614 (`1efc0645`), o guarda mantém **6** entradas com esta pendência: l.33 `users.read`, l.43 `tenant_checklists:read`, l.44 `checklist_runs:read`, l.48 `purchase_orders:read`, l.50 `billing:read` e l.56 `audit:read`. Este registro tira só a l.34; as l.44, l.48, l.50 e l.56 continuam aqui até medição que as retire. A l.50 está no guarda e não estava na prova desta pendência (diferença anterior, aqui registrada).
 
 ## P-SAN3-04A-DASHBOARD-SCOPED (2026-09-18) — o painel do Técnico de Campo é da organização inteira, não do seu recorte — MÉDIA
 
@@ -10592,6 +10597,9 @@ Medido pelo revisor independente (`votos/B-SAN3-11/REVISAO-ciclo3.md`, A-2 e A-3
 - **apenso B-ASS-00:** `B-ASS-02` persiste somente `tenant.plan`; a persistência das demais propriedades e ações da organização continua com `B-SAN3-18`.
 - **apenso 2026-11-08 (registro de 08/11; achado A3 do revisor do #509):** a parte `tenant.plan` do `B-ASS-02` está **entregue** pelo PR #504 (merge `43716227`): a assinatura vigente da organização vive em tabela própria (`tenant_subscriptions`), o detalhe da organização a lê de lá (`src/modules/platform/platform-tenant-detail.service.ts:23-110`), e os módulos da organização acompanham a versão do plano (`src/modules/subscription-billing/plans/tenant-modules.sync.ts`). O que sobra é exibição: o campo `plan` literal das organizações em memória (`src/modules/platform/platform-tenants.repository.ts:8,29,64`), que continua com `B-SAN3-18` e com o item 46 do portão (lista de Organizações com dado inventado). Medido em `origin/main` `04bb0e17` por `git grep`. O item 57 do `PLANO_SAN3.md` segue fechado.
 - **bloqueia:** não bloqueia a leitura honesta entregue; bloqueia ações de escrita no console.
+- **apenso 2026-11-20 (registro de 20/11; o nome `P-PLATFORM-TENANTS-EM-MEMORIA` do registro do orquestrador é esta mesma pendência, e não abre outra):** na F7 do `B-APP-ORG` (`f7-apporg-cl`, prova no emulador), o dev mediu que `POST /api/v1/platform/tenants` **não cria organização no banco**: `src/modules/platform/platform-tenants.repository.ts:48-60` é repositório em memória, com 2 organizações fictícias iniciais, e `create()` devolve um id `pten-<slug>`. Nenhuma rota HTTP cria organização no Postgres. A 2ª organização do teste saiu de `PrismaCoreSaasService.createTenant`, num script fora do repositório. O diário da F1 citava a rota de plataforma como a porta da 2ª organização, o que não confere.
+- **apenso 2026-11-21 (registro de 21/11; o nome `P-PLATAFORMA-CRIAR-ORGANIZACAO-SEM-CAMINHO` do registro do orquestrador é esta mesma pendência, e não abre outra):** os ensaios da prova E-69/E-70 (`prep-e5-cx3`, `prep-e6-cl` e `prep-e7-dp`) mediram na `origin/main` que `POST /api/v1/platform/tenants` grava só no repositório em memória mesmo com `CORE_SAAS_PERSISTENCE=prisma`, e que o único caminho que cria organização no banco é `scripts/demo-isolado/fundacao.ts`, que recusa base que não esteja virgem (`ALVO_NAO_VIRGEM`, código 3). Não há caminho de produto para criar 2 organizações no mesmo banco. Pela `D-DONO-2111-E1`, a prova cria os 2 pátios por script num banco descartável, e o conserto desta pendência vira um bloco próprio, depois. **Gravidade para o portão vendável (leitura do orquestrador):** ALTA, como já estava.
+- **apenso 2026-11-24 (registro de 24/11):** o dono aprovou o bloco que grava as organizações no banco (`D-DONO-2411-ORG-REAL-COM-TELA`). O dono dela passa a ser o bloco `B-PLAT-ORG-REAL`, cujo plano ficou pronto em 24/11 (`planos/plano-B-PLAT-ORG-REAL.md`, com as Emendas 1 e 1.1 e as respostas `D-DONO-2411-ORG-P1-P7` e `D-DONO-2411-ORG-PM1-PM3`).
 
 ## P-SAN3-06B-MODULOS-DA-ORG-SEM-PORTA-E-SEM-PERSISTENCIA (2026-10-09) — módulos por organização não têm fluxo real — MÉDIA
 
@@ -11375,6 +11383,7 @@ sessões sobrepostas (fechada como propriedade no bloco; o legado vai no anexo d
 - **nova ocorrência (2026-11-12, PR #542):** o run `43175128180` (push, head `72866b87` do #542) falhou no B16 — intermitente conhecido; as duas rodadas dos heads `3acac2ee` e `6c278b84` passaram. Fonte: `REGISTRO-PENDENTE.md` 12/11 04:43.
 - **nova ocorrência (2026-11-02, PR #481):** o run `41386712734`, job `backend` `125089109273`, head `6cea5f3f`, falhou no B16 (`not ok 1772`) e fechou com 4157 testes, 4154 passados, 1 falha e 2 pulados. O head seguinte `c6f74bc3` ficou verde no run `41388491930`, job `backend` `125094505662`. Fonte: `gh run list --branch chore/kpi-marco-2026-11-02 --limit 5`; logs e JSON de `gh run view` desses runs/jobs.
 - **nova ocorrência (2026-11-14, `B-SAN3-17`, PR #568):** na 3ª de 3 rodadas locais do subconjunto do `backend-postgres` (74 arquivos, no Windows), o B16 falhou com `expected 'ok'` × `actual '422|invalid_status_transition'`; as outras 2 rodadas passaram, e o arquivo sozinho deu 22/22 duas vezes. O bloco não toca inventário.
+- **nova ocorrência (2026-11-21, PR #620, só registro):** o run `44970777701` (`pull_request`, head `e15ed435`, ramo `chore/registro-2111`), tentativa 1, job `backend` `137049857740`, falhou no B16 (`not ok 3640`, `expected 'ok'` × `actual '422|entry_already_adjusted'`, `tests/inventory-cycle-count-close-units-db.test.ts:1065`), com `# tests 7337 # pass 7334 # fail 1 # skipped 2`. O run do push do mesmo head (`44970744973`) passou, e a tentativa 2 (`gh run rerun --failed`) deu `success`. O PR não toca código. Medido pelo `reg-2211-cl` em 22/11 com `gh api …/actions/runs/44970777701/attempts/1/jobs` e o log do job; fonte do aviso: `REGISTRO-PENDENTE.md` 21/11 22:38.
 
 ## P-07CB1-ATRIBUICAO-WEB-COM-DESPACHO-ATIVO (2026-10-17) — atribuir pela web uma OS que tem despacho ativo em outro técnico deixa OS e despacho divergentes — MÉDIA (permissão)
 
@@ -12727,6 +12736,7 @@ sessões sobrepostas (fechada como propriedade no bloco; o legado vai no anexo d
 - **apenso (2026-11-15, `B-APP-APARENCIA` F1):** também "Sessao expirada" no `_ExpiredSessionView` do Perfil (`profile_screen.dart`), fora do PERMITIDO da F1 (plano §4).
 - **apenso (2026-11-16, `B-APP-APARENCIA` F2, Emenda 5 `E-APARAPP-ACENTOS`):** os passos da OS passam a "Início" e "Conclusão" (`work_order_steps.dart`), nas 3 aparências da execução; o `b116_execution_stepper_test.dart` mudou só esses literais. O resto desta lista continua aqui.
 - **apenso (2026-11-15, `B-SAN3-16`):** os 5 motivos do "não consegui iniciar" e o rótulo "Solicitar aprovacao" do detalhe seguem sem acento no app; o servidor rotula os motivos em PT-BR correto no evento e no aviso (B2b). A tela de atendimento já diz "Solicitar aprovação".
+- **apenso 2026-11-22 (ensaio E-69/E-70, A5):** o ensaio mediu mais três ocorrências preexistentes em `work_order_list_screen.dart`: linha 69, "Concluidas"; linha 529, "endereco"; e linha 968, "Ordens de Servico". O dono e o critério de encerramento permanecem os mesmos.
 
 ## P-MOBILE-ROTULO-PAPEIS-FORA-DO-MAPA (2026-11-03) — `super_admin`, `technician` e `viewer` aparecem como "Usuário" — BAIXA
 
@@ -12845,7 +12855,8 @@ sessões sobrepostas (fechada como propriedade no bloco; o legado vai no anexo d
 
 ## P-ASS-CANAL-DESLIGADO (2026-11-03) — canal de pagamento e nota, cofre e webhooks ainda não existem — ALTA
 
-- **status:** ABERTA · **escopo:** item 60 do portão vendável · **dono:** `B-ASS-05`, `B-ASS-06`, `B-ASS-07` e `B-ASS-08` · **PR-alvo:** PRs desses quatro blocos · **bloqueia:** item 60.
+- **status:** FECHADA (2026-11-20, PR #608, `B-ASS-08c3`, squash `769f29d6`; o canal fica pronto e DESLIGADO, porque ligar é ato do dono) · antes: ABERTA · **escopo:** item 60 do portão vendável · **dono:** `B-ASS-05`, `B-ASS-06`, `B-ASS-07` e `B-ASS-08` · **PR-alvo:** PRs desses quatro blocos · **bloqueia:** não (bloqueava o item 60, agora fechado).
+- **prova do fechamento (registro de 20/11, ressalva R3 do `porteiro-608`):** o porteiro (LIBERADO COM RESSALVA) conferiu cumprida a condição "merge + porteira do 08c3". Medido por ele: `prisma/schema.prisma:4326` `enabled Boolean @default(false)`; no CI do head aprovado `a23b7850` (18/18 check-runs `success`), `ok 488 - CA-OFF…` e `ok 489 - CA-OFF3 (mão B)…` (o canal desligado abre 0 conexões); no CI da `main` em `769f29d6`, backend 7336/7334/0 fail e backend-postgres 1092/1092. Cofre, portas, outbox, webhook autenticado, baixa e emissão entraram pelos #569, #579, #587 e #608. Ata `J-608-b-ass-08c3`; item 60 FECHADO no `PLANO_SAN3.md`.
 - **origem:** falas literais registradas em `D-ASS-PLANOS-FRANQUIA-E-CANAL`.
 - **andamento (PR #507, desvio declarado no relatório do dev):** no demonstrativo, `charge_status` e `invoice_status` nascem em `none` e só mudam pelo canal (`B-ASS-06` a `B-ASS-08`); nenhuma rota do B-ASS-04 os altera.
 - **encerramento:** cofre, portas Asaas/Focus NFe, outbox, webhook autenticado, baixa e emissão ficam implementados e fail-closed, com zero chamada externa nos testes e com o canal desligado por padrão.
@@ -13100,6 +13111,7 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **encerramento:** nenhuma rolagem horizontal da página em 390 px, com o shell colapsado, provada por teste no navegador.
 - **apenso 2026-11-11 (V533-P2 da conferência visual `visual-533` do #533, `revisoes/visual-533/parecer.md`, fora do repositório):** com o diálogo "Aprovar orçamento" aberto em 390 px, `scrollWidth` 872 contra `clientWidth` 390. Na emulação de celular, a sobreposição fixa do `Modal` vai parar fora da tela e as linhas da lista de Orçamentos não ficam ao alcance: hoje o fluxo dos itens 40 e 41 é só de desktop. O diálogo isolado em 390 px cabe inteiro.
 
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646 — P646-32 da pré-revisão, pré-existente):** a barra lateral fixa de 236 px de `frontend/src/layouts/PlatformLayout.tsx`, que não recolhe, faz as páginas da plataforma rolarem de lado em 390 px, igual na base: `scrollWidth` 862 em `/platform/tenants`, 795 em `/platform/overview` e 804 em `/platform/cloud-billing`, as duas últimas sem nenhuma mudança do PR, e o diff do PR no layout é vazio (roteiro `s4-overflow.mjs` da pré-revisão). A adaptação da tabela de organizações em tela estreita, que essa rolagem mascarava, virou conserto do próprio PR (C33), medida pela largura do conteúdo, e não da janela. Relacionada: `P-WEB-CONSOLE-CELULAR`.
 ## P-SAN3-10B-BATERIA-B8-FORMATOS (2026-11-04) — a bateria B8 não pega três formatos de linha — BAIXA
 
 - **status:** ABERTA · **escopo:** ressalva da conferência do PR #500 · **dono:** `B-SAN3-10b` (próxima volta) · **PR-alvo:** o PR da próxima volta do `B-SAN3-10b` · **bloqueia:** não.
@@ -13419,11 +13431,13 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 
 ## P-UPLOAD-ARMAZENAMENTO-EFEMERO (2026-11-10) — a evidência móvel guardada pelo servidor fica no diretório temporário do container: um reinício ou um deploy a apaga depois de o app já ter apagado a cópia local — GRAVE
 
-- **status:** ABERTA · **gravidade:** GRAVE (perda de dado sem volta) · **escopo:** `pre-existente` (origem `ba03272f`/`be750e92`, 17–18/06, B-107/B-108) · **dono:** o bloco que liga uploads em produção (item 27 do portão) ou um bloco próprio de armazenamento durável · **PR-alvo:** o PR desse bloco · **bloqueia:** o item 27 do portão (nota ao portão: ele não pode fechar, com upload funcionando em produção, sem esta pendência encerrada).
+- **status:** FECHADA pelo PR do `B-EVIDENCIA-DURAVEL` (ramo `fix/evidencia-duravel`; vale no merge; o efeito em produção vale na publicação da imagem, pelo roteiro do plano do bloco, §8.2 e §11). A foto do app grava pelo provedor da D-014, com a organização do ator no primeiro segmento da chave, e `stored` só sai depois de o provedor confirmar; a trava de boot `G-STORAGE-DURAVEL` recusa produção sem o armazenamento durável, para os 6 tipos de envio (a metade do comprovante já estava no #525). **Teste-dono:** `tests/evidencia-duravel-storage.test.ts` (E1 a E18) e `tests/evidencia-duravel-boot-gate.test.ts` (GS0 a GS15 e GS6b), com as 18 mutações da tabela da Emenda 1 do plano. Vermelho-controle na base `8719cf04`: 13 dos 17 da trava e 17 dos 19 do armazenamento (os verdes são os controles declarados: GS0, GS10, GS11, GS13, E17 e E18). A nota ao item 27 deixa de valer quando o roteiro do item 27 (§11 do plano do bloco) passar em produção.
+- **status anterior:** ABERTA · **gravidade:** GRAVE (perda de dado sem volta) · **escopo:** `pre-existente` (origem `ba03272f`/`be750e92`, 17–18/06, B-107/B-108) · **dono:** o bloco que liga uploads em produção (item 27 do portão) ou um bloco próprio de armazenamento durável · **PR-alvo:** o PR desse bloco · **bloqueia:** o item 27 do portão (nota ao portão: ele não pode fechar, com upload funcionando em produção, sem esta pendência encerrada).
 - **fato (medido pelo orquestrador na `origin/main` `75572269`, 10/11 01:33 SP, a partir do C1-D1 da junta do #525):** `src/modules/mobile/mobile-evidence-upload.ts` l.58–59 grava em `path.join(os.tmpdir(), "erp-mobile-evidence-uploads")`, com `new LocalProtectedEvidenceStorageProvider(evidenceUploadStorageRoot)`. A raiz só muda por `configureMobileEvidenceUploadStorageForTests` (l.61–64); `git grep` não acha outro chamador nem variável de ambiente que a troque (o `env.ts` só tem `CHECKLIST_STORAGE_PROVIDER` local|s3, do checklist). O app apaga o blob local da foto quando o servidor responde `stored` (§6 do CLAUDE.md).
 - **consequência:** em produção, toda foto de evidência guardada pelo servidor fica no diretório temporário do container; um reinício ou um deploy a apaga, e o app já apagou a cópia local. Hoje está mascarado: produção e staging respondem 503 a todo upload (item 27 do portão, `P-O6R-B07B-SCANNER-AV-REAL`). No dia em que o antivírus real responder, a perda começa.
 - **no #525:** a raiz nova do comprovante (`expense-receipt.service.ts` l.63, mesmo padrão) era do bloco (C1-D1, GRAVE dentro do bloco) e entrou no conserto único; a da evidência é pré-existente e não reprovou o #525 (§C7.1-ter(a)).
 - **critério de encerramento:** evidência e comprovante guardados num provedor durável configurado (o checklist já tem `local`|`s3`; a D-014 manda "MESMO backend de storage"), com gate de boot que recusa produção sem ele.
+- **apenso 2026-11-27 (registro da noite; o item 27 do portão foi FECHADO):** o roteiro do item 27 (§11 do plano do `B-EVIDENCIA-DURAVEL`) passou em produção das 22:47 às 23:10 SP, com o "pode" do dono — a nota ao item 27 deixa de valer, como este próprio status previa. A foto do app gravou no armazenamento durável sob a organização e a OS (C1), as 2 chaves do teste estavam sob a organização certa e nenhuma fora (C2), e o objeto sobreviveu à troca do contêiner (C4: a mesma chave, o mesmo tamanho e o mesmo checksum depois do `force-new-deployment` das 23:04). Versão publicada `d906d1a7b`, na receita nova da API. O fechamento está na linha do item 27 de `docs/revisoes/SAN3/PLANO_SAN3.md`, com as divergências em `D-ITEM27-DIVERGENCIAS-2711`.
 
 ## P-USERS-201-SEM-NO-STORE (2026-11-10) — criação de usuário devolve senha provisória sem `no-store` — MÉDIA (gravidade: leitura do redator)
 
@@ -14244,7 +14258,9 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **critério de encerramento:** o próximo PR que tocar o app, ou um PR de registro, aplica o `dart format` vigente ao arquivo; a bateria integral termina com zero arquivo alterável.
 ## P-SAN3-18-PORTA-DE-MODULO-POR-ORG (2026-11-11) — não existe porta real para ligar ou desligar uma área de UMA organização — MÉDIA
 
-- **status:** ABERTA · **escopo:** `pre-existente` (o console de organizações da plataforma é em memória desde o `B-SAN3-06b`) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
+- **status:** FECHADA pelo PR #648 (`B-PLANOS-MODULOS`; merge `862e1b230`, 2026-11-27 21:08 SP; ata `J-648-b-planos-modulos`; o parecer do porteiro pós-merge `porteiro-648-qd` registrou: "fecha depois deste merge, com o #648 e o D2") · **escopo:** `pre-existente` (o console de organizações da plataforma é em memória desde o `B-SAN3-06b`) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
+- **status anterior:** ABERTA (no item próprio, a forma de 30 dos 32 fechamentos deste arquivo — achado H5 da revisão `rev-654-cl`).
+- **prova do fechamento:** a porta `PATCH /api/v1/platform/tenants/:id/modules` grava de verdade para organização SEM assinatura (200, com a lista relida e a trilha nas duas trilhas) e recusa 409 `module_change_requires_subscription` só com assinatura em vigor (`D-PLANOS-MODULOS-PORTA-REAL`); corpo fora da forma dá 400 `invalid_field`, e chave fora do catálogo, inclusive apelido, dá 422 `module_unknown`. Testes: `tests/planos-modulos-porta.test.ts` (**T1 a T12** — 13 testes, porque o T2 tem um caso de apelido além do caso canônico; a 1ª redação dizia "T1 a T11", achado F12 da revisão `rev-654-cl`) e `tests/planos-modulos-porta-db.test.ts` (D1 a D11; a suíte entrou no fim de `SUITES=` do job `backend-postgres` pela `D-DONO-1611-SUITES-REGRA-FIXA`). CI do merge `46086293734`: `backend` 7988 testes, 0 falha, 2 pulados; `backend-postgres` 1489, 0 falha. **Nota:** a `P-SAN3-18-TELA-MODULOS-DA-ORG-ENGANA` segue ABERTA — a tela tem de tratar o 200 e o 409 e, pelo cartão `modulos-lista-vazia` respondido pelo dono em 27/11 22:08, pedir confirmação antes de salvar a lista vazia.
 - **origem:** R-A7 do plano v2 do `B-SAN3-18`; estreita a `P-SAN3-06B-MODULOS-DA-ORG-SEM-PORTA-E-SEM-PERSISTENCIA`, que fica com o `B-SAN3-18` (`D-B-SAN3-18-PORTA-DE-MODULO`).
 - **prova:** `PATCH /api/v1/platform/tenants/:id/modules` gravava em `platform-tenants.repository.ts` (em memória), que nem o gate nem o menu leem; a escrita real de `tenants.modules` só existe pela assinatura (`subscriptions.service.ts` → `tenant-modules.prisma.ts`, que SUBSTITUI a lista) e pelo script `scripts/san3-18-provisionar-modulos.ts` (que só acrescenta).
 - **o que o `B-SAN3-18` entrega:** a porta falsa passa a recusar com 409 `module_change_requires_subscription` (`tests/san3-18-platform-modules-patch.test.ts`).
@@ -14252,10 +14268,12 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 
 ## P-SAN3-18-TELA-MODULOS-DA-ORG-ENGANA (2026-11-11) — a tela de módulos da organização mostra "habilitado" e não avisa do 409 — MÉDIA
 
-- **status:** ABERTA · **escopo:** `dentro-do-bloco` (o 409 nasce no `B-SAN3-18`; a tela é anterior) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
+- **status:** FECHADA (PR #646, Emenda 1.6; prova: FM1 a FM4 verdes no CI do head final) · **escopo:** `dentro-do-bloco` (o 409 nasce no `B-SAN3-18`; a tela é anterior) · **dono:** `B-SAN3-18b` · **bloqueia:** não.
 - **origem:** R2-03 da crítica r2 do plano, opção (a): sem abrir front num bloco de permissão. O §0 item 6 do plano v2 vale como "a tela continua mostrando a lista antiga e não avisa do 409".
 - **prova:** `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx:44-47` — `saveModules()` sem `try/catch`; o selo "habilitado" sai do estado LOCAL (l.83). Com o 409 a promessa rejeita sem nada na tela, e o GET da mesma tela lê o repositório em memória, não `tenants.modules`.
 - **teste de encerramento:** a tela mostra o estado de erro (§7) no 409 e avisa que os módulos mudam pela assinatura; o selo sai da resposta do servidor.
+- **apenso 2026-11-27 (`B-PLANOS-MODULOS`, `D-PLANOS-MODULOS-PORTA-REAL`):** a porta passa a responder **200** para organização SEM assinatura (grava e devolve a lista relida) e **409** só com assinatura em vigor. A tela tem de tratar os dois: o selo e o estado da chave saem da resposta do servidor; 200 recarrega a lista; 409 mostra o aviso de que os módulos mudam pela assinatura (plano do bloco, §6; Emenda 1.6 do plano do PR-b). O teste de encerramento acima passa a valer com os dois casos.
+- **apenso de fechamento (27/11, Emenda 1.6 do `B-PLAT-ORG-REAL`, PR #646):** a prova acima fica como estava, é do estado anterior da tela. A cláusula da E1.6.2 põe `applyServerModules` na página: o 200 recarrega o selo e a chave com a lista que o servidor devolveu, e qualquer falha devolve o selo à última lista lida do servidor. O 409 `module_change_requires_subscription` mostra "Alteração não concluída" e o aviso da assinatura; 400, 422 e 409 de outro motivo dizem "Não foi possível salvar os módulos. Nada foi alterado."; rede caída e 5xx dizem "Não foi possível confirmar se os módulos foram salvos. Recarregue a página para ver a situação atual.", porque o resultado é desconhecido. Evidência: `frontend/tests/plat-org-modulos.smoke.test.tsx`, FM1 a FM4, página real com dublê só na fronteira HTTP — sem a cláusula `# tests 4 # fail 4` (por comportamento), com a cláusula `# pass 4 # fail 0` no worktree, e verdes no CI do head final. O que ficou de fora da cláusula está na `P-PLAT-ORG-MODULOS-TELA-RESTOS`.
 
 ## P-SAN3-18-PORTAL-SEM-GATE (2026-11-11) — os portais do proprietário e da autoridade ficam fora do gate de módulo — BAIXA
 
@@ -14311,6 +14329,7 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **origem:** R2-08 da crítica r2, decidido pela pendência (e não pela classe qualquer-de): `POST /mobile/telemetry` fica `{telemetry}`, porque organização sem Telemetria não acumula ponto de telemetria.
 - **prova:** `buildFeatureFlags` (`src/modules/mobile/mobile.routes.ts`) não tem capacidade de telemetria; o app envia sem olhar (`telemetry_api.dart`) e o buffer descarta depois do teto de tentativas (`telemetry_sync_service.dart:120-147`). Organização com Operação de Campo e sem Telemetria leva 403 em todo lote; não há consumidor desses pontos em OS ou financeiro (medido pela crítica r2).
 - **teste de encerramento:** o bootstrap tem a capacidade de telemetria, e o app não envia sem ela.
+- **apenso 2026-11-22 (ensaio E-69/E-70, A3):** depois da troca de pátio e do login, `POST /mobile/telemetry` respondeu 403 porque `src/modules/navigation/route-modules.ts:157` liga a rota ao módulo `telemetry`, ausente na organização do ensaio. O caso confirma a classe já registrada; o dono e o teste de encerramento permanecem os mesmos.
 
 ## P-SAN3-18-PLANOS-SEM-CHAVES-NOVAS (2026-11-11) — versões de plano gravadas antes do bloco não têm as chaves novas — MÉDIA
 
@@ -15580,6 +15599,7 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **critério de encerramento:** o mesmo lote, reenviado depois de reiniciar a API, devolve `already_applied`, sem OS nova e
   sem evento novo, com teste que fica vermelho sem o conserto.
 - **apenso (2026-11-15, `B-SAN3-16`):** a Emenda 2 do `B-SAN3-16` nunca foi escrita; pelo próprio texto desta pendência e pela decisão do orquestrador de 14/11 22:41, o dono passa a ser o **`B-SAN3-16b`** (a planejar). O `B-SAN3-16` não a implementa e mantém o escopo.
+- **apenso (2026-11-27, `B-EVIDENCIA-DURAVEL`):** a irmã da evidência foi aberta: `P-EVIDENCIA-METADADO-EM-MEMORIA` (o metadado aceito da evidência e a trilha do upload também vivem só em memória, `mobile-evidence-sync.ts:94` e `evidence-storage.ts`). Esta pendência não muda.
 
 ## P-OS-MESMA-SITUACAO-GRAVA-EVENTO (2026-11-14) — a mudança para a mesma situação grava evento no histórico da OS — BAIXA
 
@@ -16019,10 +16039,11 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 
 ## P-567-VER-DEMONSTRATIVO (2026-11-15) — o detalhe da organização na tela de custos não abre o demonstrativo do mês — BAIXA
 
-- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-ASS-10b` (não existe a tela que a ação abriria) · **dono:** o bloco que fizer a tela do demonstrativo da organização no console da plataforma (leitura do dev, declarada: o `B-ASS-10c`, a T4 do item 61, se for ele; trocável pelo orquestrador)
+- **status:** FECHADA (2026-11-21, PR #612, `B-ASS-10c-OPERACAO`, squash `36b5586d`) · antes: ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-ASS-10b` (não existe a tela que a ação abriria) · **dono:** o bloco que fizer a tela do demonstrativo da organização no console da plataforma (leitura do dev, declarada: o `B-ASS-10c`, a T4 do item 61, se for ele; trocável pelo orquestrador)
 - **origem:** achado CV-5 do `cognicao-visual` na J-567 (#567), triado pela ata da J-567 na leva A com a nota "se não existir rota de demonstrativo, a ação NÃO é inventada: vira pendência"; registrada pelo conserto da J-567 (`dev-10b-a-cl`).
 - **fato:** a referência aprovada (`screen-refs/platform-cloud-billing-3opcoes.reference.html`) traz "Ver demonstrativo de <mês>" entre "Abrir organização" e "Mudar de grupo" no detalhe da organização (só com assinatura no mês). Medido em 15/11 no ramo do #567: o console da plataforma não tem rota nem tela de demonstrativo (`App.tsx`: as rotas `/platform/*` são overview, plans-modules, audit, health, apis, settings, tenants, tenants/:tenantId, tenants/:tenantId/modules e cloud-billing). Um botão sem destino seria tela morta, proibida.
 - **critério de encerramento:** existe a tela do demonstrativo da organização no console da plataforma, e o detalhe da organização na tela de custos ganha "Ver demonstrativo de <mês>" que a abre (só quando há assinatura no mês), com teste.
+- **prova do fechamento (registro de 21/11; nota C3-01 da J-612, o plano do bloco §12 mandava fechar no merge):** na `origin/main` `36b5586d`, `frontend/src/modules/platform/cloud-billing/views/cloudBilling.shared.tsx:701` traz "Ver demonstrativo de <mês>", que leva a `/platform/billing?org=&mes=`; o teste `frontend/tests/ass-10c-ver-demonstrativo.smoke.test.tsx` (T-VDE-1) prova que ele aparece só para a organização com assinatura no mês. O `porteiro-612` reexecutou a suíte do bloco (107/107) e o smoke (2097/2097).
 
 ## P-ASS08C-ESTORNO-MANUAL-SEM-COBRANCA (2026-11-15) — depois de quitar à mão (a cobrança é cancelada) e estornar a baixa manual, a conta volta a `closed` sem cobrança viva — BAIXA
 
@@ -16094,13 +16115,14 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 - **fato:** numa organização sem `field_operations`, o aceite dá 403 `module_not_enabled` (B16), e o app mostra o texto de permissão de perfil.
 - **critério de encerramento:** o 403 por módulo mostra um texto que fala do plano da organização.
 
-## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — MÉDIA
+## P-LOCALIZACAO-GESTOR-MARCA-CONSENTIMENTO (2026-11-14) — o gestor ainda cria o cadastro de Profissional já com o consentimento marcado — GRAVE
 
-- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LOC-DECISAO-COM-HORA` (bloco proposto na F7 do `B-SAN3-17`, sem plano ainda; Emenda 1.1 da abertura, CR17R2E-02).
+- **status:** ABERTA · **gravidade:** GRAVE · **dono:** `B-GRAVE-LOC-CONSENTIMENTO` (este bloco; fechada no merge — `merge_commit`/`approved_head` pós-merge). O `B-LOC-DECISAO-COM-HORA` mantém os demais resíduos de localização desta trilha.
 - **origem:** plano v2 §4; reduzida pela Emenda 1 da abertura, 2.6, e pela Emenda 1.1 (CR17R2E-01) (registro da F7 do `B-SAN3-17`, `dev-17-cl`, PR #568).
 - **o que já fecha no bloco:** o gestor não religa um consentimento desligado (422 `tracking_consent_holder_only`, B23) e o não-titular nunca grava `true` (B23b).
 - **o que sobra:** `POST /operator-profiles` com `tracking_consent: true` ainda nasce marcado.
 - **critério de encerramento:** o cadastro nasce sempre sem consentimento, e o gestor só grava "desligado".
+- **consolidação adicional (B-GRAVE-LOC-CONSENTIMENTO, 2026-12-08):** a `P-LOC-PERFIL-LIGADO-PELO-GESTOR` (EXEC, mesma falha na criação de perfil com consentimento) vira alias desta canônica; o dono sai de `B-LOC-DECISAO-COM-HORA` e passa a ser este bloco. `RBAC_MATRIX.md` e `docs/field-operator-location-map.md` passam a descrever a regra fechada da criação.
 - **consolidação (registro de 16/11, `reg-1611-cl`, pela J-568, C3-02):** a `P-568-CRIACAO-COM-CONSENTIMENTO`, que o orquestrador abriu em 15/11 07:00 para o bloco próprio `B-SAN3-17-W` (a CRIAÇÃO de perfil com consentimento também "só pelo app", `D-ORQ-568-CONSENTIMENTO-SO-PELO-APP`), duplica esta e não ganha entrada própria; o dono fica o desta. O `RBAC_MATRIX.md:146` cita o ID que não existe: `P-RBAC-146-ID-INEXISTENTE`.
 
 ## P-WEB-PROFISSIONAIS-CAIXA-DE-CONSENTIMENTO (2026-11-14) — na tela Profissionais, a caixa de consentimento dá erro ao salvar — MÉDIA
@@ -16302,6 +16324,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** J-567, J567-C1-01; já citada em `docs/revisoes/ASSINATURA/B-ASS-10b-dev.md:142`.
 - **fato:** a desmarcação por template (`${money}`) ou por parâmetro `string` de função do próprio módulo escapa; com a conta no `aria-label` do gráfico de 6 meses, nenhum teste pega. O objeto não usa esse caminho.
 - **critério de encerramento:** a trava recusa os 2 caminhos, provado por mutação.
+- **apenso 2026-11-21 (registro de 21/11; nota C3-02 da J-612) — NÃO fecha com o #612:** o plano do `B-ASS-10c-OPERACAO` §12 mandava fechar no merge, mas só a regra 1 (desmarcação por template, R13, mutação M19) foi feita. A regra 2 (parâmetro `string` de função do módulo) saiu por ordem do orquestrador, sem emenda escrita; o próprio guarda diz isso (`frontend/tests/ass-10b-nao-calcula.guard.ts:32`, "a regra 2 ... segue aberta"). Segue ABERTA só pela regra 2, com o mesmo dono (o próximo bloco de tela de dinheiro).
 
 ## P-567-DETALHE-A-SERVICO-CORTADO (2026-11-15) — o detalhe da aparência A corta o nome do serviço — BAIXA
 
@@ -16883,17 +16906,61 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 ## P-APP-LOGIN-MULTI-ORG-SEM-ESCOLHA (2026-11-16) — o app não deixa escolher a organização no login — ALTA
 
-- **status:** ABERTA · **gravidade:** ALTA (produto: quem pertence a mais de uma organização não entra pelo app na organização certa) · **escopo:** `pre-existente` (app de campo, `main` `cf0034d1`) · **dono:** o item 69 do portão (`docs/revisoes/SAN3/PLANO_SAN3.md` §4.1), bloco próprio a abrir (a tela 14 do plano do app guincho; fora do §5) · **gatilho:** a abertura desse bloco; a pendência fecha junto com o item 69 · **bloqueia:** a versão vendável, pelo item 69.
+- **status:** FECHADA em 2026-11-22 · **gravidade:** ALTA · **fechamento:** PRs #619, #622 e #625 na `main`; ensaio E-69/E-70 com 11/11 passos; item 69 fechado com ressalva pelo `porteiro-6970` · **bloqueia:** não mais.
 - **origem:** retrato do app de campo de 16/11 17:56 SP ("App de Campo Hoje", workflow `retrato-do-app`, 7 leitores e 1 crítico, sobre a `main` `cf0034d1`), a confirmar por execução; decisão F (a) do dono (`D-DONO-1711-RETOMADA-APROVA-TUDO`, 17/11): entra no portão como item 69.
 - **N e forma:** achado por leitura do código, ainda não executado: `mobile/flutter_app/lib/features/auth/login_screen.dart` não envia a organização, e o servidor devolve a lista de organizações; 1 tela.
 - **critério de encerramento:** o login do app envia a organização escolhida (o servidor devolve a lista), a escolha chega ao contexto da sessão, e isso está provado por teste no app e no emulador.
+- **apenso (2026-11-20, `B-APP-ORG`, PR #613 — conserto da junta J-613, `fix-j613-cl`) — o dono mudou a regra; esta pendência NÃO fecha com o #613:** em 20/11 o dono decidiu que o guincheiro não escolhe a organização no app: a web (a operação de cada pátio) dá acesso, e ele pode estar ativo em mais de uma ao mesmo tempo (`D-DONO-2011-APP-ORG-ATIVA-NA-WEB`, ~22:58 e ~23:01 SP); que ele tem UM login só, ao qual cada pátio dá acesso, sem juntar contas no app (`D-DONO-2011-GUINCHEIRO-UM-LOGIN`, ~23:35 SP); e que o login e a senha ficam com o gestor do grupo, não com o pátio que o criou (`D-DONO-2011-LOGIN-DO-GRUPO`, ~23:52 SP). As três estão no registro de 20/11 fora do repositório e entram em `decisoes.md` no próximo PR de registro. Consequência, pelas Emendas 1.7, 1.7.1 e 1.7.2 do plano (fora do repositório): o código do #613 fica como está e é a base (travas, fila por organização e pessoa, ponto único da troca); a tela Seleção de organização (`mobile/flutter_app/lib/features/auth/tenant_selector_screen.dart`, rota `/tenant-select`) e a entrada "Trocar de organização" do Perfil (`mobile/flutter_app/lib/shared/ui/profile_screen.dart`) saem no `B-APP-ORG-2` (fatia 2b), porque até a escuta de várias organizações existir elas são o único caminho para a outra; a escolha no Entrar sai na fatia 2a. O **código** desta pendência não muda (o histórico não quebra); muda o **critério de encerramento**, que passa a ser o da Emenda 1.7 §6 (o app entra direto nas organizações ativas que a web deu, sem tela de escolha), e o **dono** passa a ser o `B-APP-ORG-2`. Isto substitui o "fecham no merge" do plano §12 (nota C3-04 da junta). A pendência `P-APP-ORG-ESCOLHA-SAI` (ALTA, dona `B-APP-ORG-2`, Emenda 1.7 §9) é aberta pelo registro da Emenda 1.7, não aqui.
 
 ## P-APP-TROCA-ORG-NAO-TROCA (2026-11-16) — a troca de organização no app não troca — ALTA
 
-- **status:** ABERTA · **gravidade:** ALTA (produto e isolamento: o app segue falando com a organização do token e mostra o cache da anterior) · **escopo:** `pre-existente` (app de campo, `main` `cf0034d1`) · **dono:** o item 70 do portão (`docs/revisoes/SAN3/PLANO_SAN3.md` §4.1), bloco próprio a abrir (a tela 15 do plano do app guincho; fora do §5) · **gatilho:** a abertura desse bloco; a pendência fecha junto com o item 70 · **bloqueia:** a versão vendável, pelo item 70.
+- **status:** FECHADA em 2026-11-22 · **gravidade:** ALTA · **fechamento:** PRs #619, #622 e #625 na `main`; ensaio E-69/E-70 com 11/11 passos; item 70 fechado com ressalva pelo `porteiro-6970` · **bloqueia:** não mais.
 - **origem:** retrato do app de campo de 16/11 17:56 SP ("App de Campo Hoje", sobre a `main` `cf0034d1`), a confirmar por execução; decisão F (a) do dono (`D-DONO-1711-RETOMADA-APROVA-TUDO`, 17/11): entra no portão como item 70.
 - **N e forma:** achado por leitura do código, ainda não executado: o servidor usa a organização do token; o app não chama `/auth/active-tenant` e não limpa o cache, embora `mobile/flutter_app/lib/features/auth/tenant_selector_screen.dart` diga que limpa; 1 tela.
 - **critério de encerramento:** ao trocar de organização, o app chama `/auth/active-tenant`, passa a usar o token da organização nova e limpa o cache da anterior, provado por teste no app e no emulador.
+- **apenso (2026-11-20, `B-APP-ORG`, PR #613 — conserto da junta J-613, `fix-j613-cl`) — o dono mudou a regra; esta pendência NÃO fecha com o #613:** em 20/11 o dono decidiu que o guincheiro não escolhe a organização no app: a web (a operação de cada pátio) dá acesso, e ele pode estar ativo em mais de uma ao mesmo tempo (`D-DONO-2011-APP-ORG-ATIVA-NA-WEB`, ~22:58 e ~23:01 SP); que ele tem UM login só, ao qual cada pátio dá acesso, sem juntar contas no app (`D-DONO-2011-GUINCHEIRO-UM-LOGIN`, ~23:35 SP); e que o login e a senha ficam com o gestor do grupo, não com o pátio que o criou (`D-DONO-2011-LOGIN-DO-GRUPO`, ~23:52 SP). As três estão no registro de 20/11 fora do repositório e entram em `decisoes.md` no próximo PR de registro. Consequência, pelas Emendas 1.7, 1.7.1 e 1.7.2 do plano (fora do repositório): o código do #613 fica como está e é a base (travas, fila por organização e pessoa, ponto único da troca); a tela Seleção de organização (`mobile/flutter_app/lib/features/auth/tenant_selector_screen.dart`, rota `/tenant-select`) e a entrada "Trocar de organização" do Perfil (`mobile/flutter_app/lib/shared/ui/profile_screen.dart`) saem no `B-APP-ORG-2` (fatia 2b), porque até a escuta de várias organizações existir elas são o único caminho para a outra; a escolha no Entrar sai na fatia 2a. O **código** desta pendência não muda (o histórico não quebra); muda o **critério de encerramento**, que passa a ser o da Emenda 1.7 §6 (o app recebe os chamados de todas as organizações ativas sem misturar; abrir um chamado de outra organização troca o contexto com segurança, sem tela de escolha; ligar e desligar pela web chega ao app; a metade "não mistura na troca" já é entregue pelo #613), e o **dono** passa a ser o `B-APP-ORG-2`. Isto substitui o "fecham no merge" do plano §12 (nota C3-04 da junta). A pendência `P-APP-ORG-ESCOLHA-SAI` (ALTA, dona `B-APP-ORG-2`, Emenda 1.7 §9) é aberta pelo registro da Emenda 1.7, não aqui.
+
+## P-APP-ORG-MAIS-DE-3 (2026-11-20) — quem tem o e-mail em 4 ou mais organizações não entra no app — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (subiu de BAIXA na Emenda 1 §9 do `B-APP-ORG`) · **escopo:** `dentro-do-bloco`, aberta pelo plano do `B-APP-ORG` §12 (Q3 = (a)) e pela Emenda 1 §9 · **dono:** o bloco da Q3-bis (O1, o código da organização; bloco próprio depois do `B-APP-ORG`, ainda sem ID; ver `C-APP-ORG-Q3-REFEITA` em `decisoes.md`), dono escrito na Emenda 1 §9 · **gatilho:** a abertura desse bloco · **bloqueia:** não (o plano não diz; leitura do redator `fix-j613-cl`, declarada).
+- **origem:** plano do `B-APP-ORG` §12 e Emenda 1 §9 (fora do repositório); não registrada até a junta J-613 (achado C3-01 da C3, `jc3-613-cl`); gravada no conserto (`fix-j613-cl`).
+- **N e forma:** o servidor responde 400 sem lista, de propósito, quando o e-mail tem mais de 3 contas (`src/modules/auth/services/anonymous-login.service.ts`); o app mostra um texto que diz a verdade e não deixa entrar. Saídas O1/O2/O3 na Emenda 1 §A2.3. A Emenda 1.7 (20/11) mantém esta pendência; com a regra do dono de UM login por guincheiro (`D-DONO-2011-GUINCHEIRO-UM-LOGIN`), o caso tende a encolher, o que não foi medido.
+- **critério de encerramento:** quem tem o e-mail em 4 ou mais organizações entra no app (pelo O1, ou pela saída que o dono escolher), com teste no app e no servidor; ou o dono descarta a pendência por causa da regra de um login só.
+
+## P-APP-ORG-VINCULAR-PELO-APP (2026-11-20) — a pessoa não consegue ligar, pelo app, o acesso a outra organização — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `dentro-do-bloco`, aberta pelo plano do `B-APP-ORG` §12 (Q4 = (a)) · **dono:** o `B-APP-ORG-2` (a concessão de acesso da Emenda 1.7.1 §2, que é o caminho novo) — **proposta do redator `fix-j613-cl`, declarada: o plano não escreve dono** · **gatilho:** o plano do `B-APP-ORG-2` · **bloqueia:** não.
+- **origem:** plano do `B-APP-ORG` §11 (Q4) e §12 (fora do repositório); não registrada até a junta J-613 (C3-01); gravada no conserto.
+- **N e forma:** o #613 entrega "Entrar em outra organização", que sai da sessão e volta ao Entrar com o e-mail preenchido; vincular pelo app (`POST /auth/identity-links`) ficou de fora. Em 20/11 o dono decidiu que não existe juntar contas no app: o pátio dá acesso ao login que já existe (`D-DONO-2011-GUINCHEIRO-UM-LOGIN`; Emenda 1.7.1 §2, a concessão).
+- **critério de encerramento:** o `B-APP-ORG-2` entrega a concessão (o pátio dá acesso ao login que já existe), e o plano dele declara esta pendência fechada por ela; ou o dono a descarta.
+
+## P-WEB-TROCA-NAO-REVOGA-ORIGEM (2026-11-20) — a troca de organização no web deixa a sessão de origem viva até vencer — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (web e servidor; o `B-APP-ORG` não toca `frontend/` nem `src/`) · **dono:** o próximo bloco que tocar a troca de organização do web (`frontend/src/modules/context/`); se nenhum vier antes, a varredura de segurança do portão (§C7 item 10(6)) — **proposta do redator `fix-j613-cl`, declarada: o plano não escreve dono** · **gatilho:** um bloco tocar `frontend/src/modules/context/repository.ts` ou o `POST /auth/active-tenant`, ou a varredura final · **bloqueia:** não.
+- **origem:** plano do `B-APP-ORG` §12 (fora do repositório); não registrada até a junta J-613 (C3-01); gravada no conserto.
+- **N e forma:** o web troca de organização sem revogar a sessão de origem (`frontend/src/modules/context/repository.ts:66-127`), e o servidor também não a revoga (`src/modules/auth/routes/auth.routes.ts:417-506`); a sessão de origem vive até vencer. No app, o #613 revoga a de origem. **Nota da Emenda 1.7 §9 (20/11):** no app, manter a sessão de origem passa a ser o comportamento desejado (várias sessões, uma por organização ativa); isto não muda o caso do web.
+- **critério de encerramento:** o web revoga a sessão de origem na troca, ou fica escrito (decisão do dono) por que ela pode ficar viva, com teste do que for decidido.
+
+## P-APP-ENTRAR-APARENCIA-ANTES-DO-LOGIN (2026-11-20) — a tela Entrar não sabe que aparência usar, porque antes do login não há dono da preferência — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `dentro-do-bloco`, aberta pelo plano do `B-APP-ORG` §8 e §12 · **dono:** o AP-5 do plano do app guincho (dono escrito no plano §12) · **gatilho:** o AP-5 (as aparências B e C de Entrar e Seleção) · **bloqueia:** não.
+- **origem:** plano do `B-APP-ORG` §8 e §12 (fora do repositório); não registrada até a junta J-613 (C3-01); gravada no conserto.
+- **N e forma:** a aparência é guardada por organização e pessoa (`mobile/flutter_app/lib/core/appearance/app_appearance_providers.dart`), e antes do login não há dono; o #613 entrega só a opção padrão (A) de Entrar e Seleção.
+- **critério de encerramento:** o AP-5 decide (com o dono) que aparência a tela de entrada usa e a entrega, com teste.
+
+## P-APP-CACHE-NEGOCIO-SO-POR-ORGANIZACAO (2026-11-20) — o cache de OS, despesas e vistorias no aparelho é só por organização; outra pessoa da mesma organização, depois do "Sair", encontra o cache da primeira — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (dado de uma pessoa visível a outra da mesma organização no mesmo aparelho; não cruza organizações) · **escopo:** `pre-existente` (o "Sair" não apaga o banco local desde o #588) · **dono:** o `B-APP-ORG-2`, fatia 2a (o "Sair" e a renovação por sessão) — **proposta do redator `fix-j613-cl`, declarada: a Emenda 1 §9 não escreve dono** · **gatilho:** o plano do `B-APP-ORG-2` · **bloqueia:** não (a Emenda 1 não diz; leitura do redator, declarada; se bloqueia a versão vendável, é o dono que decide).
+- **origem:** Emenda 1 §9 do `B-APP-ORG` (evidência X4; fora do repositório); não registrada até a junta J-613 (C3-01); gravada no conserto.
+- **N e forma:** a fila de envio é por organização e pessoa (#613), mas o cache de negócio (OS, despesas, vistorias, no banco local do app) é só por organização. O que a tela mostra para a segunda pessoa é hipótese (Emenda 1 §A3.2), não medido.
+- **critério de encerramento:** o cache de negócio passa a ser por organização e pessoa (ou é apagado no "Sair"), com teste no app que prova que a segunda pessoa não vê o cache da primeira.
+
+## P-APP-TELEMETRIA-SESSAO-EXPIRADA-GASTA-TENTATIVA (2026-11-20) — o envio de telemetria do app gasta tentativa com sessão expirada e descarta o evento na 5ª — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (perde evento de telemetria, não dado de negócio) · **escopo:** `pre-existente` · **dono:** o próximo bloco que tocar `mobile/flutter_app/lib/core/telemetry/telemetry_sync_service.dart`; se nenhum vier antes, o `B-APP-ORG-2` (fatia 2a, que mexe na expiração por sessão) — **proposta do redator `fix-j613-cl`, declarada: a Emenda 1 §9 não escreve dono** · **gatilho:** um bloco tocar o envio de telemetria ou a expiração de sessão · **bloqueia:** não.
+- **origem:** Emenda 1 §9 do `B-APP-ORG` (fora do repositório); não registrada até a junta J-613 (C3-01); gravada no conserto.
+- **N e forma:** o `TelemetrySyncService` conta `ApiSessionExpiredError` como tentativa e descarta o evento na 5ª (`telemetry_sync_service.dart:57-62,115-124`, pela Emenda 1); os outros consumidores voltam a ação a `pending` sem custo.
+- **critério de encerramento:** sessão expirada não gasta tentativa no envio de telemetria (o evento volta a pendente, como nos outros consumidores), com teste.
 
 ## P-GUI00-ERRO-ESCOLHE-A-DIRETO (2026-11-17) — no caminho de erro, três telas do app escolhem a aparência A direto, sem passar pelo padrão da tela — BAIXA
 
@@ -17048,6 +17115,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** triagem da J-588, achado C2-A1; o porteiro-588 (R1) pede dono, PR-alvo e `bloqueia`.
 - **fato:** sob contenda de máquina, o `[T3j]` deu 1 vermelho na linha de base, e re-execuções verdes de M2/M5 caíram com restauro; nenhum dos três é reprodutível isolado e o CI do objeto está verde. Ambiente, sem defeito de produto.
 - **critério de encerramento:** o teste para de oscilar sob carga (tempo-limite ou isolamento), ou fica registrado como tolerância conhecida.
+- **apenso (2026-11-20, junta J-613 do `B-APP-ORG`, PR #613 — gravado no conserto por `fix-j613-cl`):** mais um teste de sessão da mesma origem (#588) oscila sob carga. O `[T9p]` de `mobile/flutter_app/test/core/auth/bsessao_renova_revogacao_test.dart` deu `+482 -1` em 1 de 7 rodadas da regressão de 51 arquivos no objeto `9d96c93b` (`Expected ['R-NEW'] Actual ['R-OLD','R-NEW']`), 0 em 5 isolado, 0 em 3 suítes inteiras e 0 nas 2 do CI; na base `769f29d6`, 0 em 6 (nota C3-05 da C3, `jc3-613-cl`). O `[T9o]` do mesmo arquivo deu `+137 -1` em 1 de 3 rodadas e passou isolado (base da C1, `jc1-613-dp`). O arquivo e `lib/core/auth/pending_revocations.dart` não mudam no #613. Hipótese da C3: a resposta do R-OLD fica presa num Completer com servidor HTTP real e vira nova tentativa. O critério de encerramento acima passa a valer também para o `[T9p]` e o `[T9o]`.
 
 ## P-APP-LIGAR-SEM-DISCADOR (2026-11-17) — o botão de ligar do detalhe do app exige um pacote novo — BAIXA
 
@@ -17130,6 +17198,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **N e forma:** `can` e `hasAny` passam para `isPlatformAdmin` (papel "Super Admin" OU `platform:tenants:read`); `auth.adapter.ts:391` mapeia `super_admin` e `platform_admin` para o mesmo rótulo.
 - **critério de encerramento:** os guards de plataforma do front valem só a permissão que o login devolve, com teste por tela.
 
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646 — P646-04 da pré-revisão):** neste PR o atalho chegou a oferecer ação de escrita. No head `139cdfdda`, uma sessão só com `platform:tenants:read` e `platform:billing:read` via o botão "Nova organização" e as 4 ações do painel da organização; na base, a mesma sessão via 0 ação (roteiro `s8-foco.mjs` da pré-revisão). O servidor recusaria a escrita, porque exige o papel de plataforma e a permissão explícita, mas a tela oferecia o que a pessoa não pode fazer. Hoje o efeito é latente: só `super_admin` e `platform_admin` recebem a leitura de plataforma, e com o catálogo inteiro. **O que o #646 fez (C04):** as telas de organização passaram à conferência estrita (`permissions.includes(...)`), sem ler o `can()`, e a página de módulos só mostra o salvar com `platform:modules:manage`. Nas outras telas, o `can()` e o `hasAny()` continuam liberando tudo a quem tem `platform:tenants:read`: `frontend/src/providers/**` e `frontend/src/navigation/**` eram PROIBIDOS no PR-b. Relacionada: `P-DASH-PERFIL-SUPER-ADMIN-ATALHO-UI`.
 ## P-CLOUD-CHARGE-ROUTER-ORFAO (2026-11-17) — `cloud-charge.routes.ts` está exportado e não montado — BAIXA
 
 - **status:** ABERTA · **gravidade:** BAIXA (9 portões fora do app; o censo da plataforma não os vê até alguém montar o roteador) · **escopo:** `pre-existente` (superado por `D-COBRANCA-ASSINATURA-FRANQUIA`) · **dono:** a limpeza das chaves órfãs `platform:cloud-charge-rules:*` e `platform:cloud-charges:*` · **gatilho:** essa limpeza · **bloqueia:** não.
@@ -17182,7 +17251,8 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 ## P-PLATAFORMA-PERMISSAO-IGNORADA (2026-11-17) — a checagem de permissão de plataforma falha aberta, e 5 rotas pedem chaves fora do catálogo — ALTA
 
-- **status:** ABERTA · **gravidade:** ALTA (escalada de privilégio de plataforma, hoje sem papel em produção) · **escopo:** `pre-existente` (o desenho da porta de plataforma × o catálogo) · **dono:** `B-PLAT-PERMISSAO` (o item 72 saiu do portão por `D-DONO-1711-72-FORA-DO-PORTAO`) · **gatilho:** a volta do bloco `B-PLAT-PERMISSAO` · **bloqueia:** depois dos bloqueantes (não entra no portão), **e bloqueia a Fase 6 da AWS** (criação do 1º administrador da plataforma), por `D-AWS-13`.
+- **status:** FECHADA (2026-11-20, PR #610, `B-PLAT-PERMISSAO`, squash `3b7351e7`, head `c5f30058`; ressalva (1) do `porteiro-610-cl`) · antes: ABERTA · **gravidade:** ALTA (escalada de privilégio de plataforma, hoje sem papel em produção) · **escopo:** `pre-existente` (o desenho da porta de plataforma × o catálogo) · **dono:** `B-PLAT-PERMISSAO` (o item 72 saiu do portão por `D-DONO-1711-72-FORA-DO-PORTAO`) · **bloqueia:** não no repositório. Na AWS, a Fase 6 só começa com a migração `20260905000000` aplicada lá (`D-AWS-13`, "no ar"; depende da `P-AWS-MIGRADOR`).
+- **prova do fechamento (registro de 20/11):** o porteiro conferiu o critério no código: `src/modules/platform/platform-permissions.ts:76`, `if (!hasPlatformRole || !hasPermission)`; as 6 chaves em `catalog.ts`; a migração `20260905000000_plat_permissoes_de_organizacao`, só para o `super_admin`. Conferiu também por mutação: sem `|| !hasPermission`, matriz e censo deram `fail 3`. No CI do merge: backend 7228/7226/0 fail e backend-postgres 1009/1009, com `ok 518..521 plat-perm`. Junta completa: ata `J-610-b-plat-permissao`. Absorve a `P-PLAT-PORTAO-SEM-PERMISSAO`, aberta na F4 do bloco (`6a9a8c24`) e não restaurada, porque duplicaria esta.
 - **origem:** a correção do orquestrador sobre o item 72 (17/11 16:0x, §A2) e a decisão do dono de 22:00 (`D-DONO-1711-72-FORA-DO-PORTAO`).
 - **fato:** o `requirePlatformPermission` não confere a permissão (falha aberta); 5 rotas pedem 6 chaves que não estão no catálogo; o banco (a migração do B-ASS-04, `settle` só para o `super_admin`) diverge do catálogo. O plano + Emendas 1 e 2 ficaram prontos, e a migração das 6 chaves (só para o `super_admin`) segue autorizada (`D-DONO-1711-72-P1`).
 - **critério de encerramento:** a checagem falha fechada, as 6 chaves entram no catálogo (migração autorizada) e as 5 rotas passam a exigir a permissão que de fato possuem, com teste e junta completa.
@@ -17391,6 +17461,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** plano do `B-ASS-08c3` §4.8 e §14 (fora do repositório). Nasce porque a Q3 ficou em (a), resposta do dono de 19/11 15:19 SP (registrada em `C-08C3-Q1-PADRAO-SEM-RESPOSTA`, `controle/decisoes.md`).
 - **N e forma:** um pagamento que gerou crédito é estornado depois que o crédito já pagou parte do mês seguinte, e esse mês já tem nota. O bloco devolve à dívida do mês seguinte o valor do crédito (CR-PARCIAL), mas a nota desse mês continua com o valor antigo. Pela Q3 = (a), não há ato fiscal automático: a nota não é cancelada nem reemitida.
 - **critério de encerramento:** a tela de operação da cobrança (`B-ASS-10c`) mostra o alerta da nota que diverge do total, e o contador define a regra fiscal, registrada como decisão do dono.
+- **apenso 2026-11-21 (registro de 21/11; Emenda 2 item 7 do plano `B-ASS-10c-OPERACAO` e nota C3-01 da J-612) — novo dono do alerta na tela: `B-ASS-10d`.** O #612 não mostra o alerta: nenhuma leitura do servidor traz o sinal de divergência, e mostrá-lo exigiria a tela calcular dinheiro ou uma rota nova. A parte do contador (a regra fiscal) não muda.
 
 ## P-08C3-FOCUS-404-NO-SANDBOX (2026-11-20) — confirmar no sandbox que o Focus responde 404 à referência inexistente com credencial válida, e se devolve `id` no GET — BAIXA
 
@@ -17419,3 +17490,1742 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **origem:** notas C2-N3 e C2-N4 da cadeira C2 (`jc2-608-cl`) da junta do #608, B-ASS-08c3; triagem do orquestrador de 20/11. As outras notas da C2 foram consertadas no #608 (C2-N2, C2-N7, C2-N8) ou anexadas a pendências existentes (C2-N5 à `P-08C3-TESTES-DB-DE-VERDADE`, C2-N6 à `P-08C3-40P01-CRU`); a C2-01 virou a `P-08C3-CLOSE-TIMEOUT-FRIO`.
 - **C2-N3:** o EW1 por comportamento (`tests/ass-08c3-provider-routes-db.test.ts`) pula a rota `POST /vault/rotate` no laço (`grep -n '/vault/rotate' tests/ass-08c3-provider-routes-db.test.ts`). Pela leitura, o `rotate` só toca credenciais, nunca o `enabled`. **Critério:** o EW1 exercita também o `rotate` e mostra o `enabled` intacto.
 - **C2-N4:** com o canal desligado, a trilha da confirmação do operador publica evento na fila de jobs (Redis da infraestrutura) dentro da transação: `audit-log.service.ts:65` → `domain-event.publisher.ts:72` → `job.queue.ts` → `redis.client.ts:24`. É a única conexão tentada na sonda CA-OFF3 da C2, e não é rede de provedor. **Critério:** a publicação sai da transação (depois do commit, ou pela outbox de eventos), ou fica escrito por que ela pode ficar dentro, com teste.
+
+## P-AWS-ROTEIRO-TRACCAR-DIVERGE (2026-11-20) — o roteiro da AWS para o Traccar (fases 3c e 3d) diverge da arquitetura aprovada — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **escopo:** `dentro-do-plano` · **dono:** o PR de documentação que corrigir o roteiro, antes de qualquer provisionamento do Traccar · **bloqueia:** o provisionamento das fases 3c e 3d.
+- **origem:** o levantamento do Traccar de 20/11.
+- **Divergências** (arquivo e linha do roteiro × decisão que contraria):
+  1. o roteiro põe o Traccar em sub-rede com NAT (`docs/infra/roteiro-aws-cloudshell.md:243` e `:996`), e a decisão é "sem saída para a internet" e manda "sem NAT" (`agent-orchestration/controle/decisoes.md:3345`). A rota que leva as sub-redes privadas ao NAT está em `:261` ("as privadas, só pelo NAT (passo 1.4)") e em `:335` (`aws ec2 create-route --route-table-id "$RT_PRIV" --destination-cidr-block 0.0.0.0/0 --network-interface-id "$NAT_ENI"`);
+  2. o roteiro puxa a imagem do Docker Hub (`docs/infra/roteiro-aws-cloudshell.md:872`: `traccar/traccar@sha256:…`), e a decisão é espelhar no ECR (`agent-orchestration/controle/decisoes.md:3346`: "imagem é espelhada num ECR privado com o mesmo digest");
+  3. o roteiro guarda o backup por 7 dias (`docs/infra/roteiro-aws-cloudshell.md:897`: `--backup-retention-period 7` do RDS do Traccar), e a decisão do dono (F-8) fixou 14 (`agent-orchestration/controle/decisoes.md:3388`: "Backup do banco do Traccar: 14 dias");
+  4. o roteiro abre a porta 5055 (OsmAnd) em público (`docs/infra/roteiro-aws-cloudshell.md:55` e `:1032`), e a decisão `D-TRC-CELULAR-PELO-APP` diz que o celular vai pelo app — a 5055 só serviria a teste (`agent-orchestration/controle/decisoes.md:3478`: "em produção não é preciso abrir a porta OsmAnd"). **Duas fontes aprovadas apontam em direções diferentes — conflito registrado sem escolher lado (§A2):**
+    - o roteiro não inventou a 5055: segue a `PD-TRC-616`, aprovada por escrito pelo dono em 2026-10-11 com OsmAnd e GT06 (`docs/omega-pd.md:1696`: "aprovada por escrito pelo dono em 2026-10-11, com OsmAnd e GT06"), e abre exatamente o que ela aprovou (`docs/infra/roteiro-aws-cloudshell.md:1032`: "Abre-se **só** o que a `PD-TRC-616` aprovou: **GT06 na 5023** e **OsmAnd na 5055**");
+    - a `D-TRC-CELULAR-PELO-APP` entrega a escolha da porta pública ao gate `G-TRC-NLB` (`agent-orchestration/controle/decisoes.md:3479`: "porta pública de cada protocolo se decide no `G-TRC-NLB`"), e o roteiro já põe esse gate como trava antes de executar (`docs/infra/roteiro-aws-cloudshell.md:55`: "trava: modelo de ameaças do `G-TRC-NLB` + junta 5/5 antes de executar"). A pergunta ao dono ("abrir a 5055 só para teste ou nunca") continua aberta;
+  5. o roteiro sobe a 3c direto em produção (`docs/infra/roteiro-aws-cloudshell.md:995`: `--cluster erp-prod`), e o plano do Traccar manda staging depois dos blocos 01 a 05 (`docs/revisoes/TRACCAR/PLANO_TRACCAR.md:62-63`: "Do B-TRC-01 ao B-TRC-05 tudo roda em dev" e "a escolha só pesa no staging (B-TRC-06)") — é uma decisão do dono, a registrar;
+  6. o custo da 3d aparece duas vezes com valores diferentes no próprio roteiro: cerca de US$ 35/mês na tabela (`docs/infra/roteiro-aws-cloudshell.md:55`) e cerca de US$ 24 mais logs no detalhe (`docs/infra/roteiro-aws-cloudshell.md:1034`). Não escolho um valor: registro os dois.
+- **Perguntas ao dono, sem resposta:** "staging × produção direta" e "abrir a 5055 só para teste ou nunca".
+
+## P-SYNC-SETSTATE-NO-BUILD (2026-11-20) — a tela de Sincronização do app dispara "setState() called during build" quando é reaberta depois de a sessão mudar — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (defeito anterior ao `B-APP-ORG`, visto na F5) · **dono:** o próximo bloco que tocar a tela de Sincronização do app · **bloqueia:** não.
+- **origem:** Emenda 1.5 do plano `B-APP-ORG` (E1.5-2), a partir do diário da F5 (`dev-apporg-f5-cl`) e da conferência visual do orquestrador, 20/11.
+- **fato:** reaberta depois de a sessão mudar, a tela dispara, em debug, "setState() or markNeedsBuild() called during build" (`sync_screen.dart:171`). É hipótese com evidência, ainda a reproduzir na `main`.
+- **critério de encerramento:** reproduzido na `main` e consertado, com um teste que reabre a tela depois da troca de sessão sem o aviso; ou não reproduzido, com o comando registrado.
+
+## P-SYNC-LINHA-TRANSBORDA-390 (2026-11-20) — na tela de Sincronização, uma linha transborda 37 px no aparelho de 390 px — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (anterior ao `B-APP-ORG`) · **dono:** o próximo bloco que tocar a tela de Sincronização do app · **bloqueia:** não.
+- **origem:** Emenda 1.5 do plano `B-APP-ORG` (E1.5-2).
+- **fato:** com uma ação de OS pendente, uma linha da tela de Sincronização transborda 37 px no aparelho de 390 px.
+- **critério de encerramento:** a linha cabe em 390 px com uma ação pendente, provada por teste de widget nessa largura.
+
+## P-APPORG-RESUMO-POR-ORGANIZACAO (2026-11-20) — falta no backend o resumo por organização, a situação dela e a hora do bootstrap que a maquete da Seleção de organização mostra — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA ("falta no backend") · **escopo:** `pre-existente` (dado que o servidor não dá) · **dono:** o AP-5 (as aparências B e C das telas Entrar e Seleção de organização) · **bloqueia:** não.
+- **origem:** Emenda 1.5 do plano `B-APP-ORG` (E1.5-3). As diferenças em relação à maquete aprovada foram aceitas porque o servidor não dá o dado.
+- **fato:** "Envios pendentes" e "OS abertas hoje" aparecem só da organização ATUAL, porque o servidor não dá os das outras. Não há a pílula "Suspensa", porque a lista não traz a situação. O aviso de pendências mostra só o total, sem quebra por tipo. Não há o estado "dados desatualizados", porque o bootstrap não guarda a hora.
+- **critério de encerramento:** o servidor entrega, por organização da pessoa, o resumo, a situação e a hora do bootstrap, e a tela os mostra.
+
+## P-API-CLIENT-DETAILS-DESCARTADO (2026-11-20) — o cliente de API da web descarta o `details` do erro, e a recusa de Ligar o canal não chega à tela com a lista do servidor
+
+- **status:** ABERTA · **gravidade:** sem fonte (o registro do orquestrador abre a pendência sem dizer a gravidade) · **escopo:** `pre-existente` (`frontend/src/services/api/client.ts`, fora do escopo do `B-ASS-10c-OPERACAO`) · **dono:** sem fonte (a nomear pelo orquestrador) · **bloqueia:** não, pela decisão do orquestrador de 20/11 ~17:00 SP, que mandou não mexer no `client.ts` neste bloco e deixar a janela com texto honesto.
+- **origem:** pedido de emenda E-DEV-1 do dev da tela de operação da cobrança (`dev-cobop-cl`, PR #612); a pendência foi aberta pelo orquestrador em 20/11.
+- **fato:** `client.ts` descarta o `details` do envelope de erro, então a lista `details.failed[]` da recusa de Ligar não chega à tela. A janela mostra um checklist DERIVADO do que já leu do canal, e diz isso com texto honesto (o teste `T-LIG-2` prende o texto). O conserto proposto pelo dev são 4 linhas aditivas em `client.ts` (`ApiError.details` opcional, lido do envelope).
+- **critério de encerramento:** o `details` do erro chega à tela, e a janela de Ligar mostra a lista da recusa do servidor, com teste.
+
+## P-ASS10C-FORMA-DA-COBRANCA (2026-11-20) — a forma de cada cobrança não vem nas respostas do servidor, e o quadro "Cobranças por forma" da tela de operação fica sem dado
+
+- **status:** ABERTA · **gravidade:** sem fonte (proposta pelo dev, sem gravidade) · **escopo:** `pre-existente` (dado que o servidor não dá) · **dono:** `B-ASS-10d` (proposto pelo dev) · **bloqueia:** não (a tela diz, com o selo "ainda não vem do servidor", que o dado falta).
+- **origem:** leitura declarada do dev da tela de operação da cobrança (`dev-cobop-cl`, PR #612), registrada pelo orquestrador em 20/11.
+- **fato:** a forma de cada cobrança não vem no demonstrativo nem em `/charges`; o quadro "Cobranças por forma" da opção A fica sem dado.
+- **critério de encerramento:** o servidor devolve a forma da cobrança, e o quadro mostra o dado real.
+
+## P-USRCON-R11-R12-SEM-CASO-DB (2026-11-20) — no banco, as leituras R11 e R12 do despachante com técnico perderam o caso de teste — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` ao bloco no plano (o §7.3 do plano do `B-USERS-CONCESSAO-PAINEL` só pede R10a/R10b) · **dono:** o plano do `B-USERS-CONCESSAO-PAINEL` · **bloqueia:** não.
+- **origem:** achado A4 da verificação `verif-usrcon-b-cl` (F4/F5a da concessão, `8eeec29f`), 20/11.
+- **fato:** no `tests/wo-leitura-scope-db.test.ts` do ramo da concessão, R11 e R12 do despachante com técnico saíram do `D-UNIAO` e não entraram no `D-MODULO`. Em memória, o `L-MODULO` cobre R11/R12. Na verificação, o `grep -E` das linhas `D-(UNIAO|MODULO) · field_dispatcher+ft · R1[12]` no TAP do `-db` deu 0.
+- **critério de encerramento:** R11 e R12 do despachante com técnico têm caso no `-db`, com o resultado que a regra do bloco manda.
+
+## P-APP-ORG-ESCOLHA-SAI (2026-11-20) — a tela Seleção de organização e o "Trocar de organização" saem do app — ALTA
+
+- **status:** FECHADA (2026-11-22, PR #619, `B-APP-ORG-2`, squash `51acef6b`, head `d2f55bd1`; ressalva (3) do `porteiro-619`) · antes: ABERTA · **gravidade:** ALTA · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2` (a regra nova do dono muda o que o #613 entregou) · **dono:** `B-APP-ORG-2` · **bloqueia:** não mais.
+- **origem:** Emenda 1.7 §9 do plano `B-APP-ORG` (Fable, fora do repositório), pela `D-DONO-2011-APP-ORG-ATIVA-NA-WEB`; ressalva R4 do `porteiro-613` (o registro levou para cá). Registrada pelo PR de registro de 21/11 (`reg-2111-cl`).
+- **fato:** o #613 (squash `38442d94`) deixou na `main` a tela Seleção de organização (`mobile/flutter_app/lib/features/auth/tenant_selector_screen.dart`, rota `/tenant-select`) e a entrada "Trocar de organização" do Perfil. Pela decisão do dono de 20/11, o guincheiro não escolhe: o app entra direto nas organizações que a web ativou.
+- **andamento (21/11):** a fatia A2 do `B-APP-ORG-2` apaga a tela e tira a rota (Emenda 1.8.3.7, `2175575c`, CONFERIDA por `reconf2-a2-cx5`), e está no PR #619.
+- **critério de encerramento:** o PR do `B-APP-ORG-2` na `main` sem a tela de escolha, com o app entrando direto nas organizações ativas (Emenda 1.7 §6), provado por teste.
+- **fechamento (2026-11-22, `reg-2211-cl`, medido na `origin/main` `554ee022`, que contém o squash `51acef6b` do #619):**
+  - `git cat-file -e origin/main:mobile/flutter_app/lib/features/auth/tenant_selector_screen.dart` → `fatal: path … does not exist`, ec 128: a tela saiu;
+  - `git grep -n -E 'tenant-select|TenantSelectorScreen|tenant_selector_screen' origin/main -- mobile/flutter_app/lib` → só o comentário de origem em `lib/shared/ui/organization_avatar.dart:2`: nenhuma rota nem classe;
+  - `git grep -n 'Trocar de organização' origin/main -- mobile/flutter_app/lib` → só comentários, em `lib/shared/ui/profile_screen.dart:161` (o que diz que a entrada saiu) e `:493`: a entrada do Perfil saiu;
+  - o teste que prova: `test/features/bapporg2_outros_patios_tela_test.dart:697`, T5 ("o roteador não tem a rota da Seleção e o Perfil não tem…"), com `expect(doApp, isNot(contains('/tenant-select')))` nas l.709 e 712 e o controle positivo `contains('/work-orders')` na l.708. Verde no CI da `main` no `51acef6b` (run `44973243958`, job `flutter` `+2069 ~238`, medido pelo `porteiro-619`) e na suíte que o porteiro reexecutou;
+  - os chamados dos outros pátios entram na lista de chamados (A2, T1 a T6 do mesmo arquivo), e tocar num deles troca, sem tela de escolha.
+- **o que NÃO fecha aqui, declarado (§A6):** a escolha no Entrar, quando o servidor de hoje responde 409 com mais de uma organização, continua no app (`test/features/bapporg_entrar_escolha_test.dart:283`, L1), porque a parte do servidor (`B-APP-ORG-2S`) não está na `main`. Ela segue nas pendências dos itens 69 e 70 (`P-APP-LOGIN-MULTI-ORG-SEM-ESCOLHA` e `P-APP-TROCA-ORG-NAO-TROCA`), que continuam ABERTAS; o `porteiro-619` mediu que nada na `main` declara o 69 ou o 70 fechado.
+
+- **apenso 2026-11-22 (`dev-628-fix2-cl`, Claude Opus, pela 2ª leitura `gem-628-argon` conferida pelo orquestrador) — a frase acima está SUPERADA, sem reescrever:** o parágrafo "o que NÃO fecha aqui" diz que `P-APP-LOGIN-MULTI-ORG-SEM-ESCOLHA` e `P-APP-TROCA-ORG-NAO-TROCA` "continuam ABERTAS". Isso valia em 21/11. Desde 22/11 as duas estão FECHADAS (PRs #619, #622 e #625 na `main`; itens 69 e 70 fechados com ressalva pelo `porteiro-6970`), e a parte do servidor (`B-APP-ORG-2S`) está na `main` (squash `c572a937` do #622).
+## P-GRUPO-GESTOR-PAINEL (2026-11-20) — falta o painel do gestor do grupo, com o financeiro do grupo e de cada pátio — ALTA
+
+- **status:** FECHADA (2026-11-22, PRs #623 e #627) · antes: ABERTA · **gravidade:** ALTA (prioridade "altíssima" do dono) · **escopo:** bloco novo · **dono:** `B-GRUPO-GESTOR` · **bloqueia:** não o portão; a `D-DONO-2111-BLOQUEANTES-PRIMEIRO` pôs os itens 69 e 70 antes dele.
+- **origem:** `D-DONO-2011-GESTOR-DO-GRUPO` e `D-DONO-2011-GESTOR-GRUPO-PRIORIDADE` (20/11 ~23:10 e ~23:14 SP).
+- **fato:** não existe tela nem papel para o gestor dos pátios de um mesmo grupo ver o financeiro do grupo e de cada pátio. O plano `B-GRUPO-GESTOR` (Fable, com as Emendas 1, 2, 3 e 3.1, fora do repositório) está pronto para o dev: a 1ª entrega traz a marca de gestor, o financeiro, os chamados, o SLA (tempo de chegada, média do mês) e os funcionários, com as 2 tabelas autorizadas pela `D-DONO-2111-RESPOSTAS-13` (item 2).
+- **critério de encerramento:** a 1ª entrega do `B-GRUPO-GESTOR` na `main`, com junta completa.
+- **fechamento (2026-11-22, `dev-628-fix2-cl`, pelo achado A2 do `porteiro-627`):** a 1ª entrega do `B-GRUPO-GESTOR` está na `main`, com junta completa. O servidor (`B-GRUPO-GESTOR-1a`, #623, squash `c8fbd91a`) passou pela junta J-GRP e pela conferência, e a tela com o menu (`B-GRUPO-GESTOR-1b`, #627, squash `afe3106a`) passou pela revisão `rev-627-cx6` (Codex conta 6, GPT-5.6 Sol), que APROVA em `9aec26eb2` e é o verificador do #627 (achado N1 do `porteiro-627`). O `porteiro-623` e o `porteiro-627` deram LIBERADO COM RESSALVA. O que falta, a janela Gestores do grupo, segue na `P-GRUPO-JANELA-GESTORES`, abaixo.
+
+## P-GRUPO-JANELA-GESTORES (2026-11-22) — falta a janela Gestores do grupo, para a plataforma marcar quem é gestor — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **escopo:** bloco novo · **dono:** `B-GRUPO-GESTOR-1c` · **bloqueia:** não o portão.
+- **origem:** Emenda 1b §5 do plano `B-GRUPO-GESTOR` (Fable, fora do repositório) e a resposta (A) do dono (`D-DONO-2211-GRUPO-JANELA-A`); achado A1 do `porteiro-627`. Registrada por `dev-628-fix2-cl`.
+- **fato:** a `main` tem o painel e o menu, mas ninguém marca um gestor pela tela. A janela, mais as mudanças S1 e S2 do servidor (Emenda 1b §3.3), ficaram para PR próprio, com junta completa.
+- **critério de encerramento:** o `B-GRUPO-GESTOR-1c` na `main`: a janela lista os gestores do grupo e deixa marcar e desmarcar quem tem a permissão, e o servidor S1/S2 está provado por teste, com junta completa.
+
+## P-GRUPO-PALETA (2026-11-22) — o Painel do grupo não aparece na paleta de comandos (Ctrl+K) — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** bloco novo · **dono:** `B-GRUPO-GESTOR-1c` · **bloqueia:** não.
+- **origem:** Emenda 1b §2.3 item 7 e §5; achado A1 do `porteiro-627`. Registrada por `dev-628-fix2-cl`.
+- **fato:** a paleta chama `buildSidebarNav(roles)` sem o 3º parâmetro (o número de pátios do grupo), e o item fica escondido. Levar o número à paleta mexe em `frontend/src/components/**`.
+- **critério de encerramento:** o gestor marcado acha o Painel do grupo pela paleta, provado por teste; quem não é gestor não acha.
+
+## P-GRUPO-PROVEDOR-COMPARTILHADO (2026-11-20) — a configuração de pagamento e de nota é global da plataforma, não do grupo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (leitura do redator, declarada: a Q4 do recorte pôs o pagamento on-line no MVP) · **escopo:** `pre-existente` (o #608 guarda a configuração do provedor para a plataforma inteira) · **dono:** `B-PATIO-RECEBIMENTO`, ou um bloco próprio (plano `B-GRUPO-GESTOR`, Emenda 1) · **bloqueia:** o pagamento on-line do pátio num grupo.
+- **origem:** fala do dono de 20/11 ~23:16 SP (`D-DONO-2011-GESTOR-DO-GRUPO`: *"a API de pagamento e a API de nota fiscal do grupo é uma só"*), que confirma a `D-CNPJ-UNICO-FILIAIS-DOIS-MODOS`; plano `B-GRUPO-GESTOR`.
+- **fato:** hoje a configuração do provedor (pagamento e nota) é da plataforma. A regra do dono é uma configuração por grupo, compartilhada pelos pátios, com os recebimentos da conta única atribuídos a cada pátio.
+- **critério de encerramento:** a configuração do provedor ligada ao grupo, com o recebimento atribuído ao pátio certo, provado por teste.
+
+## P-PATIO-LIBERA-COM-LIVRO-VAZIO (2026-11-21) — com o livro de cobranças vazio, o servidor dá a taxa do pátio como paga — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (risco de dinheiro, a confirmar por execução) · **escopo:** `pre-existente` (`src/modules/charging/charge.service.ts:185` na `origin/main` `38442d94`) · **dono:** o recorte do MVP (pátio) · **bloqueia:** o pátio 100% do MVP mínimo, se confirmada.
+- **origem:** varredura do pátio para o MVP mínimo (Explore, Opus, só leitura em `origin/main` `38442d94`), 21/11 ~09:55 SP.
+- **fato:** `const debtsSettled = exigible.every((line) => line.settledAt !== undefined);` dá verdadeiro para a lista vazia. Hipótese com evidência de leitura: sem cobrança lançada, o veículo pode sair sem pagar.
+- **critério de encerramento:** medido por execução; se confirmado, a liberação com livro vazio é recusada (ou segue a regra que o dono definir), com teste que fica vermelho sem o conserto.
+
+## P-612-ACEITE-FORMA-REAL (2026-11-21) — o aceite na forma real da tela de operação da cobrança não roda sem banco — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **escopo:** `dentro-do-bloco` do `B-ASS-10c-OPERACAO` (aceite §8.2 do plano) · **dono:** o orquestrador (o e2e com banco no CI ou o ensaio da AWS) · **bloqueia:** não.
+- **origem:** achado C1-01 da junta J-612 (`jc1-612-sol3`), triado como não grave e grande (`omega/juntas/J-612-b-ass-10c-operacao.md`).
+- **fato:** com a API em memória, o login de `platform_admin` responde 500 e a lista vem vazia, então o aceite §8.2 do plano não roda na forma real.
+- **critério de encerramento:** o aceite §8.2 roda com banco (no e2e do CI ou no ensaio da AWS), com a saída registrada.
+
+## P-612-RAMO-ORIGINAL-ABSORCAO (2026-11-21) — o ramo original `feat/cobranca-operacao` ficou sem prova de absorção — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** limpeza §C5 do #612 · **dono:** o orquestrador · **bloqueia:** não.
+- **origem:** limpeza do merge do #612 e ressalva (c) do `porteiro-612`.
+- **fato:** o ramo `feat/cobranca-operacao` (`3fcd973f`), anterior ao squash do #608, foi mantido de propósito: o merge-tree com a `main` sobra 20 arquivos (+1132) que não foram provados absorvidos.
+- **critério de encerramento:** árvores comparadas com a `main` (`rev^{tree}`) e o ramo apagado, ou o que faltar levado por PR.
+
+## P-612-COMENTARIO-MAQUETE (2026-11-21) — 3 comentários citam uma maquete que não existe — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `dentro-do-bloco` do #612 (texto, não comportamento) · **dono:** o próximo PR que tocar o módulo `platform/billing-operations` · **bloqueia:** não.
+- **origem:** ressalva (d) do `porteiro-612`.
+- **fato:** `frontend/src/modules/appearance/appearance.registry.ts:122`, `frontend/src/modules/platform/billing-operations/pages/PlatformBillingOpsPage.tsx:22` e `frontend/src/modules/platform/billing-operations/views/billingOps.shared.tsx:60` citam `cob-op-3opcoes.reference.html`; o nome certo é `platform-cobranca-3opcoes.reference.html`.
+- **critério de encerramento:** os 3 comentários com o nome certo.
+
+## P-ASS10C-RESUMO-ENTRE-ORGANIZACOES (2026-11-21) — a tela de operação da cobrança lê organização por organização — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** fora do `B-ASS-10c-OPERACAO` (resposta P2 (a) do plano) · **dono:** `B-ASS-10d` · **bloqueia:** não; a fazer antes de a base passar de ~30 organizações.
+- **origem:** plano do `B-ASS-10c-OPERACAO` §4 e P2 (fora do repositório); nota C3-01 da J-612 (não estava registrada).
+- **fato:** os indicadores da plataforma leem N organizações, no máximo 3 por vez, e contam linhas sem somar dinheiro; organização que falhou aparece como "não carregou".
+- **critério de encerramento:** uma rota de resumo entre organizações no servidor, e a tela a usa.
+
+## P-ASS10C-NOTA-NUMERO-PDF-PLATAFORMA (2026-11-21) — o detalhe da cobrança na plataforma não mostra o número nem o PDF da nota — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-ASS-10c-OPERACAO` · **dono:** `B-ASS-10d` · **bloqueia:** não.
+- **origem:** plano do `B-ASS-10c-OPERACAO` §4; nota C3-01 da J-612.
+- **fato:** o detalhe mostra só a situação da nota (`invoiceStatus`), sem número nem PDF.
+- **critério de encerramento:** o número e o PDF da nota no detalhe, vindos do servidor.
+
+## P-ASS10C-MENU-SERVIDOR (2026-11-21) — o item "Cobrança" não está no menu do servidor — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-ASS-10c-OPERACAO` · **dono:** `B-ASS-10d`, junto da `P-ASS10B-MENU-SERVIDOR-GUARDA` · **bloqueia:** não.
+- **origem:** plano do `B-ASS-10c-OPERACAO` §4; nota C3-01 da J-612.
+- **fato:** o item entra só em `PlatformLayout.tsx` e em `platformNavigation.ts`; o `src/modules/navigation/navigation.registry.ts` não o tem.
+- **critério de encerramento:** o item no menu do servidor, com o guarda de paridade.
+
+## P-GINVOICE-COMENTARIO-POR-REGEX (2026-11-21) — o guarda G-INVOICE tira comentário por regex, e um `/*` dentro de comentário esconde código — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (`frontend/tests/b-san3-25-faturar-os.smoke.test.tsx:149`, `stripComments`) · **dono:** o próximo bloco que tocar o guarda G-INVOICE (leitura do redator, declarada: a nota C3-01 da J-612 achou a pendência sem dono) · **bloqueia:** não.
+- **origem:** Emenda 2 item 7 do plano `B-ASS-10c-OPERACAO` e o diário do conserto `fix-cobop-cl` §10.1 (fora do repositório); nota C3-01 da J-612.
+- **fato:** no conserto da pré-revisão, o `/*` dentro do comentário de `billing-ops.adapter.ts` (`` `/api/v1/platform/billing/*` ``) abriu um pseudo-comentário que só fechava 150 linhas depois. O guarda acusou um falso positivo; o mesmo caminho pode esconder um verdadeiro.
+- **critério de encerramento:** o guarda tira comentário por parser (ou equivalente), com caso de teste do `/*` dentro de comentário.
+
+## P-COMISSAO-LIQUIDACAO-CENTAVO (2026-11-21; apelido `P-COMISSAO-LIQUIDACAO-ARREDONDA-EM-DOUBLE`) — a liquidação da comissão arredonda em double e erra 1 centavo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA · **escopo:** `pre-existente` ao `B-APP-ORG-2S` · **dono:** `B-COMISSAO-MOTOR` · **bloqueia:** não; o teste-trava CS3 segura enquanto nenhum valor de comissão é gravado antes do motor.
+- **origem:** Emenda 1.8.3 do `B-APP-ORG` (Fable), fatos novos; o nome único veio da C0 `c0-apporg183-dp` (C0-02) e da Emenda 1.8.3.2.
+- **fato:** a liquidação arredonda em double e erra 1 centavo em ~5,8% dos empates (medido pelo planejador).
+- **critério de encerramento:** a liquidação em centavos exatos, com o CS3 verde e mutação que o deixa vermelho.
+
+## P-COMISSAO-WEB-EM-NUMBER (2026-11-21) — a web mostra o total da comissão em `number` — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (`frontend/src/modules/finance/commissions/commissions-kpi-detail.ts:26`, `formatBRL(summary.total)`) · **dono:** `B-COMISSAO-MOTOR` · **bloqueia:** não.
+- **origem:** Emenda 1.8.3.1 (proposta, leitura declarada do planejador); decidida pelo orquestrador na Emenda 1.8.3.2 (C0-03).
+- **fato:** o total da web passa por `number`; no app, o mesmo dado vai em centavos como texto.
+- **critério de encerramento:** a web mostra o total a partir de centavos exatos, com teste.
+
+## P-COMISSAO-LEITOR-GENERICO (2026-11-21) — leitor de dinheiro montado por nome fora de `metering/**` escapa da guarda — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do redator, declarada; o registro só diz "bloqueia: não") · **escopo:** limite declarado da guarda do `B-COMISSAO-MOTOR` · **dono:** `B-COMISSAO-MOTOR`; quem fecha é a varredura de segurança final do portão (§C7 item 10(6)) · **bloqueia:** não.
+- **origem:** verificação `crit4-comissao-dp` da Emenda 1.5 (D4-COM-01) e Emenda 1.5.1 do plano `B-COMISSAO-MOTOR` (orquestrador).
+- **fato:** um leitor de dinheiro montado por nome fora de `metering/**` não é alcançado pelos dois padrões da guarda.
+- **critério de encerramento:** a varredura final mede que não há esse leitor, ou a guarda passa a alcançá-lo, com mutação.
+
+## P-APP-T13-DADOS-INTERMITENTE (2026-11-21) — o `[T13-dados]` falha 1 vez em 5 por prazo de relógio — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `pre-existente` à fatia A3 (`mobile/flutter_app/test/core/sync/bapporg_isolamento_troca_test.dart:1040`, do #613) · **dono:** `B-APP-ORG-2` · **bloqueia:** não.
+- **origem:** cobertura da A3-dados (`dev-a3d-cl`), 21/11 ~14:06 SP.
+- **fato:** o teste usa um prazo de relógio de 5 s e falhou 1 vez em 5 rodadas.
+- **critério de encerramento:** o teste sem dependência de relógio, verde em N ≥ 10 rodadas.
+
+## P-APP-T9O-SOB-CARGA (2026-11-21) — o T9o estoura o tempo sob carga — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (`mobile/flutter_app/test/core/auth/bsessao_renova_revogacao_test.dart`) · **dono:** `B-APP-ORG-2` (leitura do redator, declarada) · **bloqueia:** não.
+- **origem:** fatia A1 (`dev-a1-cl`), 21/11 ~14:36 SP.
+- **fato:** com a suíte inteira e a máquina carregada, o T9o deu tempo esgotado; sozinho, passou 3 de 3.
+- **critério de encerramento:** o T9o verde em N ≥ 10 rodadas sob a suíte inteira, ou o prazo trocado por sinal determinístico.
+
+## P-APP-OSCARD-TRANSBORDA-390 (2026-11-21) — o `MobileOsCard` transborda 23 px no aparelho de 390 px — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (já existia antes do `B-APP-ORG-2`, pelo diário da A2) · **dono:** o próximo bloco que tocar o `MobileOsCard` · **bloqueia:** não.
+- **origem:** fatia A2 (`dev-a2-cl`), 21/11 ~14:53 SP; nota C3-08 da junta do #619.
+- **fato:** com código longo e a situação "Despachada", o cartão passa 23 px a 390 px.
+- **critério de encerramento:** o cartão cabe em 390 px nesse caso, provado por teste de widget nessa largura.
+
+## P-APP-COMISSOES-SKELETON-DO-KIT (2026-11-21) — a aba Comissões usa um esqueleto próprio, não o do kit — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fatia A3 do `B-APP-ORG-2` · **dono:** `B-APP-ORG-2` (leitura do redator, declarada) · **bloqueia:** não.
+- **origem:** Adendo 1 da Emenda 1.8.3.7 (l.44), depois da verificação `verif-a2-cx5`; nota C3-05 da junta do #619.
+- **fato:** a peça `MobileSkeletonList` nasceu no kit para a A2; a A3 continua com o esqueleto dela.
+- **critério de encerramento:** a aba Comissões usa a `MobileSkeletonList` do kit.
+
+## P-APP-SERIAL-LOCK-UNICO (2026-11-21) — duas cópias da trava serial no app — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2` (repetição de propósito, Emenda 1.8.3.9) · **dono:** o bloco de manutenção do app · **bloqueia:** não.
+- **origem:** Emenda 1.8.3.9 §12 (`plan-1839-fable`); nota C3-02 da junta do #619.
+- **fato:** `serial_lock.dart` traz `SerialLock`, igual ao `_SerialLock` de `pending_revocations.dart:125-133`, repetido para não reabrir a fila do Sair aprovada no #613.
+- **critério de encerramento:** uma trava só, usada nos dois lugares, com os testes dos dois verdes.
+
+## P-APP-SAIR-LIMPEZA-QUE-LANCA (2026-11-21) — se o `repo.logout()` lançar no fim do Sair, o app fica "autenticado" com a sessão já revogada — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `pre-existente` (`git show 36b5586d:mobile/flutter_app/lib/core/auth/auth_notifier.dart | grep -n "await repo.logout();"` → `341`, do #613) · **dono:** o bloco de sessão do app · **bloqueia:** não (§C7.1-ter(a)).
+- **origem:** Emenda 1.8.3.9 §12 (`plan-1839-fable`); nota C3-03 da junta do #619.
+- **fato:** o estado fica "autenticado" com a sessão revogada no servidor quando a limpeza final lança.
+- **critério de encerramento:** o Sair termina "não autenticado" mesmo quando a limpeza lança, com teste que injeta a falha.
+
+## P-GRUPO-VOLTA-TODAS-AS-ORGS (2026-11-21) — a procura dos pátios do grupo lê todas as organizações da plataforma — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2S` (custo O(N) aceito no plano 1.8 §3.1) · **dono:** `B-APP-ORG-2S-ESCALA` (novo dono após o merge do #622; leitura do redator, declarada) · **bloqueia:** não.
+- **origem:** Emenda 1.8.3.10 §4; verificação `verif-s2a-dp` (S2a `ab4083ce`), 21/11 ~16:41 SP.
+- **fato:** `probeGroupPeers` lê todas as organizações (`SELECT id FROM tenants`) e troca o contexto de RLS uma a uma a cada criação ou concessão. Medido: 93 → 155 ms de 10 para 200 organizações (~+0,5 ms por organização). Usuário só é lido dentro do grupo; sem vazamento medido.
+- **critério de encerramento:** a procura limitada aos pátios do grupo, com o custo medido de novo.
+
+## P-GRUPO-EMAIL-MAIUSCULA (2026-11-21) — a trava do e-mail único no grupo diferencia maiúsculas — BAIXA
+
+- **status:** FECHADA em 2026-11-22 · **gravidade:** BAIXA · **fechamento:** o #622 compara com `lower(u.email) = lower(...)`, o K0-MAIUSCULA passou no CI e a medição de leitura na base viva encontrou 0 e-mails com maiúscula · **bloqueia:** não.
+- **origem:** verificação `verif-s1-cl` do S1 (`0a0fa336`), 21/11 ~17:25 SP.
+- **fato:** um usuário antigo gravado em maiúsculas direto no banco não trava a criação com o mesmo e-mail em minúsculas. A regra do dono é o e-mail único no grupo (`D-DONO-2011-EMAIL-UNICO-NO-GRUPO`).
+- **critério de encerramento:** medido quantos e-mails com maiúscula há na base viva; a trava compara sem diferenciar maiúsculas, ou a medição dá 0 e a API normaliza na entrada.
+
+## P-SC-TESTES-SAIDA-PELO-VALID-TO (2026-11-21) — os testes da saída do grupo simulam a saída apagando a linha — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2S-c` · **dono:** `B-APP-ORG-SC-SEG` (novo dono após o merge do #625) · **bloqueia:** não.
+- **origem:** verificação `verif-sc-cl` da SC (`c23ddfef`), 21/11 ~17:30 SP.
+- **fato:** X1-X3, X5 e X6 simulam a saída apagando a linha do grupo; a forma real (`valid_to`) só tem o X4 e a sonda do verificador.
+- **critério de encerramento:** os testes da saída usam o `valid_to`.
+
+## P-AUDITORIA-EMAIL-NO-METADADO (2026-11-21) — o e-mail vai no metadado de `user.access_granted` e de `auth.login.success` — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` em parte (o `auth.login.success` vem da `main`; o `user.access_granted` vem da S2a) · **dono:** `B-APP-ORG-2S` (leitura do redator, declarada) · **bloqueia:** não.
+- **origem:** Adendo 1 da Emenda 1.8.3.13, depois da verificação `verificar-18313`, 21/11 ~21:18 SP.
+- **fato:** o e-mail aparece no metadado de auditoria dos dois eventos, no próprio pátio.
+- **critério de encerramento:** o metadado sem o e-mail (allowlist §2.8), ou a decisão registrada de que ele fica, com o motivo.
+
+## P-CI-SMOKE-COMPOSE-LOGIN-INTERMITENTE (2026-11-21) — o smoke do compose falha às vezes no login real — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (job `docker` da CI; o PR #619 só mexe em `mobile/flutter_app/`) · **dono:** o próximo bloco que tocar o smoke do compose (leitura do redator, declarada) · **bloqueia:** não.
+- **origem:** CI do PR #619 no `7eee8d11`, 21/11 ~18:45 SP.
+- **fato:** uma rodada do job `docker` deu "login REAL ... fetch failed" no passo 8; a outra rodada do mesmo SHA deu `success`.
+- **critério de encerramento:** a causa medida e o passo estável em N rodadas.
+
+## P-DIARIO-AZURE-POWERSHELL-ESCAPE (2026-11-21) — o braço do Azure grava o diário por um caminho que come `\f` e `\r` — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** ferramenta do orquestrador, fora do repositório · **dono:** o orquestrador · **bloqueia:** não.
+- **origem:** reconferência `reconf-a4-cl` da A4 (`cf781a48`), 21/11 ~20:03 SP.
+- **fato:** as literais das mutações MC1, MC4 e MC5 no diário do dev saíram corrompidas; a junta mediu pelas literais da reconferência.
+- **critério de encerramento:** o lançador grava o diário sem escapar caracteres, provado numa tarefa.
+
+## P-APP-OS-LISTA-ACENTO (2026-11-21) — "Ordens de Servico" sem acento na lista de OS do app — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (`mobile/flutter_app/lib/features/work_orders/ui/work_order_list_screen.dart:425`) · **dono:** o próximo bloco que tocar a lista de OS do app · **bloqueia:** não.
+- **origem:** conserto `fix-617-cl` do #617 (fora do mandato) e ressalva do `porteiro-617`.
+- **fato:** o texto `'Ordens de Servico'` está sem acento (§11.3 do contrato).
+- **critério de encerramento:** "Ordens de Serviço", com teste do texto.
+
+## P-TESTE-STUB-APROVACOES-FRAGIL (2026-11-21) — o teste do consentimento usa uma página falsa de Aprovações achada pelo texto — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` (`mobile/flutter_app/test/features/location/bsan317_porta_consentimento_test.dart:198`) · **dono:** o próximo bloco que tocar esse teste · **bloqueia:** não.
+- **origem:** conserto `fix-617-cl` do #617 (a mesma fragilidade do B1, consertado lá por `Key` própria) e ressalva do `porteiro-617`.
+- **fato:** a rota `/approvals` do teste monta `Scaffold(body: Text('Aprovações'))`; um teste que procure o texto passa por essa página falsa.
+- **critério de encerramento:** a página falsa achada por `Key` própria, como no B1 do #617.
+
+## P-APP-ORG-SESSAO-DE-ESCUTA-ORFA (2026-11-21) — app morto ou dados apagados deixam até 1 sessão de escuta órfã por pátio no servidor — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2` (resto declarado do desenho da escuta, Emendas 1.8, 1.8.1 §5.3, 1.8.3 §4 e 1.8.3.9 §12) · **dono:** o bloco de sessão do app (leitura do redator, declarada: o mesmo dono da `P-APP-SAIR-LIMPEZA-QUE-LANCA`; trocável pelo orquestrador) · **bloqueia:** não.
+- **origem:** nota C3-04 da junta J-619 (`jc3-app-sol3`, `votos/C3-voto.json`: o id não existia nem no registro de fora nem na `main`); ressalva (2) do `porteiro-619`. Registrada no registro de 22/11 (`reg-2211-cl`).
+- **fato:** o app pede ao servidor uma sessão de escuta por pátio e guarda o token num diário (`lib/core/auth/listen_token_journal.dart`). Se o app morrer entre o servidor emitir o token e o diário gravar, ou se a pessoa apagar os dados do app ou desinstalar, fica no servidor até 1 sessão órfã por pátio por aparelho, que expira em 7 dias. Ela não dá acesso além do que o vínculo já dá (Emenda 1.8, "Riscos"). O parecer `crit-1839-dp` mediu que esse é o único resíduo do funil de revogação.
+- **critério de encerramento:** o servidor revoga, no login seguinte do mesmo aparelho, as sessões de escuta que o app não conhece mais, provado por teste; ou a decisão registrada de que a expiração em 7 dias basta, com o motivo.
+
+## P-APP-ORG-COMISSAO-A-RECEBER (2026-11-21) — a aba Comissões do app não mostra "a receber" nem a divisão por tipo de serviço — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-APP-ORG-2` (a regra do dono para a A3 era "sobre rotas que já existem", e as rotas não dão esses números) · **dono:** `B-COMISSAO-MOTOR` (Emenda 1.8.1 §7.3 e §9) · **bloqueia:** não.
+- **origem:** Emendas 1.8.1 (l.89 e l.249) e 1.8.3.5 do plano `B-APP-ORG` (fora do repositório); nota C3-06 da junta J-619 (o id não existia nem no registro de fora nem na `main`); ressalva (2) do `porteiro-619`. Registrada no registro de 22/11 (`reg-2211-cl`).
+- **fato:** a referência `screen-refs/mobile/comissoes.png` mostra "a receber", "pago no mês" e a divisão por tipo de serviço. As rotas de hoje (`/commissions/calculations/mine` e `/commissions/statements/my-summary`) devolvem lançamentos e totais, sem total "a receber" nem tipo de serviço. A aba entregue no #619 deixa o lugar reservado.
+- **critério de encerramento:** o servidor manda os dois números, e a aba os mostra por pátio, provado por teste.
+
+## P-APP-COMISSOES-SEM-NUMERO-DO-CHAMADO (2026-11-21) — a linha da comissão no app não mostra o número do chamado — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** fora do `B-APP-ORG-2` (o servidor não manda o número; a A3 trabalhou sobre as rotas que existem) · **dono:** `B-COMISSAO-MOTOR` (leitura do redator, declarada: é o bloco que redesenha o que a comissão devolve; trocável pelo orquestrador) · **bloqueia:** não.
+- **origem:** diário da fatia A3-tela (`dev-a3t-cl`, §8, pendência (4)); nota C3-07 da junta J-619 (a pendência só existia descrita no diário, sem id e sem dono); ressalva (2) do `porteiro-619`. Registrada no registro de 22/11 (`reg-2211-cl`).
+- **fato:** cada lançamento da aba Comissões (`lib/features/commissions/ui/commissions_screen.dart`) aparece sem o número do chamado que o gerou. O cálculo devolvido pelo servidor traz `sourceType` e `sourceId`, mas não o número que a pessoa conhece.
+- **critério de encerramento:** o servidor devolve o número do chamado em cada lançamento, e a linha o mostra, provado por teste.
+
+# Registro de 22/11/2026 — juntas #622, #623, #625, ensaio 69/70 e pátio
+
+## P-ENV-REDIS-PADRAO-LOCALHOST (2026-11-22) — teste sem `REDIS_URL` escreve no Redis vivo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de processo · **dono:** `B-ARNES-REDIS-ISOLADO` (bloco de ferramenta a abrir) · **bloqueia:** qualquer teste que apague ou omita `REDIS_URL` sem a guarda da base viva.
+- **origem:** rodadas 2s3/2s4 da J-622; `src/config/env.ts` cai em `localhost:6379`.
+- **critério de encerramento:** teste sem `REDIS_URL` falha antes de conectar ao Redis vivo, e o guard é exercido por mutação no CI.
+
+## P-ARNES-APAGA-REDIS-URL (2026-11-22) — geradores removem `REDIS_URL` do terreno — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de processo · **dono:** `B-ARNES-REDIS-ISOLADO` · **bloqueia:** não, enquanto a guarda de base viva for obrigatória.
+- **origem:** J-622 rodada 2s4 e ressalva R2 do porteiro #622.
+- **critério de encerramento:** os geradores preservam/injetam o Redis próprio, e uma sonda prova que nunca alcançam `127.0.0.1:6379`.
+
+## P-S2P-HC1B-OSCILA-NO-CI (2026-11-22) — HC1b ultrapassou 300 ms numa tentativa — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-2S-ESTABILIDADE` · **bloqueia:** não.
+- **origem:** pré-revisão do #622 e C3-04 da J-622: 323,5 ms numa tentativa e 125,2 ms na repetição.
+- **critério de encerramento:** N ≥ 20 rodadas no GitHub abaixo do limite, ou orçamento/teste redesenhado com causa medida.
+
+## P-S2P-GR6-CONCESSAO-ESPERA-REDEFINICAO (2026-11-22) — concessão passa do orçamento ao esperar redefinição — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-APP-ORG-2S-ESTABILIDADE` · **bloqueia:** não; falha fechada.
+- **origem:** dev/conferência do #622 e C3-16/C5-N3 da J-622.
+- **critério de encerramento:** GR6 verde em pelo menos 20 rodadas no CI e em corrida própria, sem 400/503 espúrio.
+
+## P-CRIACAO-ORCAMENTO-DEPENDE-DO-LOCALE (2026-11-22) — prazo esgotado depende do idioma do PostgreSQL — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-APP-ORG-2S-ERROS-SQL` · **bloqueia:** não; a falha é fechada.
+- **origem:** C1-02 da J-622 e conferência do conserto da 1.8.3.17.
+- **critério de encerramento:** o SQLSTATE é lido da causa real do adaptador, e o mesmo teste devolve 503 com `lc_messages` em inglês e português.
+
+## P-J622-CONTROLE-SERIAL-C5 (2026-11-22) — sonda espera 403 e o produto dá 401 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de arnês · **dono:** `B-APP-ORG-2S-TESTES` · **bloqueia:** não.
+- **origem:** classificação do dev e ressalva R2 do porteiro #622; C5-N2.
+- **critério de encerramento:** a sonda afirma 401 `session_inactive` e preserva a propriedade de que o vínculo não move.
+
+## P-J622-C1-NOTAS (2026-11-22) — oito notas da cadeira C1 — BAIXA/MÉDIA
+
+- **status:** ABERTA · **gravidade:** BAIXA/MÉDIA · **dono do grupo:** `B-APP-ORG-2S-TESTES`; **C1-07/C1-08:** `B-APP-ORG-2S-ESCALA`; **C1-02:** `B-APP-ORG-2S-ERROS-SQL` · **bloqueia:** não.
+- **itens:** C1-01 e C1-03 a C1-06 corrigem âncoras/mutações ou o teste nominal; C1-02 é o locale; C1-07 mede a volta O(N); C1-08 mede o custo de `lower(email)`.
+- **critério de encerramento:** cada mutação aplicável morre no teste nomeado; locale independe do idioma; a busca não percorre toda a plataforma e tem orçamento publicado.
+
+## P-J622-C2-NOTAS (2026-11-22) — seis notas da cadeira C2 — BAIXA/MÉDIA
+
+- **status:** ABERTA · **gravidade:** BAIXA/MÉDIA · **dono:** `B-APP-ORG-2S-SEGURANCA-SENHA`; C2-N6 acompanha `B-APP-ORG-2S-ESCALA` · **bloqueia:** não.
+- **itens:** C2-N2 (falha silenciosa sem `EXECUTE`), C2-N3 (âncora duplicada), C2-N4 (faltam 20 rodadas), C2-N5 (erro transitório mapeado como 400), C2-05 (reauth conta tentativa só num par) e C2-N6 (religação O(N)).
+- **critério de encerramento:** falha de permissão é explícita; mutação tem âncora única; corrida roda 20 vezes; erro transitório tem envelope correto; tentativas contam por pessoa; religação deixa de percorrer toda a base.
+
+## P-J622-C3-NOTAS (2026-11-22) — nove notas da cadeira C3 — BAIXA/MÉDIA
+
+- **status:** ABERTA · **gravidade:** BAIXA/MÉDIA · **dono:** `B-APP-ORG-2S-REGISTRO-TESTES`; C3-13 fica com `B-DADOS-RETENCAO-TENANT`; C3-15/C3-16 com `B-APP-ORG-2S-ESTABILIDADE` · **bloqueia:** não.
+- **itens:** C3-02 ordem compartilhada; C3-04 HC1b; C3-06 motivos genéricos; C3-07r CR residual; C3-09 trailers; C3-10 registro; C3-13 FK `CASCADE`; C3-15 travas globais; C3-16 GR6.
+- **critério de encerramento:** cada apenso canônico acima fecha; motivos e autoria ficam verificáveis; retenção da FK é decidida; testes paralelos deixam de compartilhar ordem/trava global.
+
+## P-J622-C4-NOTAS (2026-11-22) — quatro notas da cadeira C4 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-2-REGRESSAO-UI` · **bloqueia:** não.
+- **itens:** C4-05 origem interna não exposta; C4-08 centavos sem teste no dublê; C4-09 guarda de armazenamento incompleta; C4-10 restauro fora de `finally`.
+- **critério de encerramento:** teste prende centavos exatos, qualquer escrita em armazenamento e restauração mesmo em falha; a origem segue fora do payload/auditoria pública.
+
+## P-J622-C5-NOTAS (2026-11-22) — três notas da cadeira C5 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-2S-ESTABILIDADE` e `B-APP-ORG-2S-TESTES` · **bloqueia:** não.
+- **itens:** C5-N1 erro de espera >5 s vira 400; C5-N2 sonda espera 403 em vez de 401; C5-N3 GR6 intermitente.
+- **critério de encerramento:** envelope transitório correto, sonda alinhada ao produto e GR6 estável por N ≥ 20 no CI.
+
+## P-GRUPO-TRILHA-COMPLETE-FINAL (2026-11-22) — `complete` registra o estado anterior às gravações — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-GRUPO-GESTOR-2b` · **bloqueia:** não.
+- **critério de encerramento:** semântica final de `complete` decidida e provada quando outra trilha falha.
+
+## P-GRUPO-FKS-SEM-RELATION (2026-11-22) — FKs novas não têm `@relation` — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de integridade · **dono:** `B-GRUPO-GESTOR-2b` · **bloqueia:** o merge do 2b e qualquer `prisma migrate dev`.
+- **critério de encerramento:** `migrate diff` não propõe derrubar as oito FKs e a FK tenant-first segue protegida.
+
+## P-GRUPO-SUMMARY-ORCAMENTO-TEMPO (2026-11-22) — `/summary` sem orçamento para muitos pátios — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o mesmo de `P-GRUPO-ESCALA-100` · **bloqueia:** não.
+- **critério de encerramento:** re-medição após o recorte mensal e orçamento aprovado para 10, 30 e 100 pátios.
+
+## P-GRUPO-SLA-CUSTO-POR-LINHA (2026-11-22) — conversão de data custa CPU por linha — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** o mesmo de `P-GRUPO-ESCALA-100` · **bloqueia:** não.
+- **critério de encerramento:** conversão deixa o laço do processo ou cumpre orçamento medido em 20 mil e 100 mil linhas.
+
+## P-GRUPO-REVOKE-400-INTERMITENTE (2026-11-22) — retirar gestor deu 400 uma vez — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-GRUPO-GESTOR-GP` · **bloqueia:** não; volta ao conserto se repetir no CI do dono.
+- **critério de encerramento:** causa raiz classificada e zero ocorrência em N ≥ 20 rodadas.
+
+## P-GRUPO-EXCLUIR-GRUPO-SEM-TRAVA (2026-11-22) — exclusão corre com abertura de vínculo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de integridade · **dono:** `B-GRUPO-GESTOR-GP` · **bloqueia:** esse bloco.
+- **critério de encerramento:** exclusão e abertura concorrentes não deixam grupo apagado com vínculo aberto, por teste de corrida.
+
+## P-GRUPO-TOTAL-DE-PATIOS (2026-11-22) — total do grupo pendente — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** fatia `GP` · **bloqueia:** não.
+- **critério de encerramento:** total real de pátios exposto e testado.
+
+## P-GRUPO-ESCALA-100 (2026-11-22) — painel com 100 pátios — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** segunda entrega do Painel · **bloqueia:** não.
+- **critério de encerramento:** carga de 100 pátios dentro do orçamento aprovado, sem consulta N+1.
+
+## P-GRUPO-SLA-PRAZO (2026-11-22) — prazo do SLA a definir — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco a nomear depois do MVP · **bloqueia:** não.
+- **critério de encerramento:** regra de prazo decidida, documentada e testada.
+
+## P-GRUPO-FUNCIONARIOS-EM-CAMPO-POR-SINAL (2026-11-22) — presença depende do sinal de campo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** trilha posterior ao Traccar · **bloqueia:** não.
+- **critério de encerramento:** estado em campo derivado do sinal real, com teste.
+
+## P-GRUPO-TICKET-MEDIO (2026-11-22) — definição de ticket médio pendente — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** produto define; depois, bloco pequeno · **bloqueia:** não.
+- **critério de encerramento:** fórmula e janela aprovadas e implementadas sem `float`.
+
+## P-GRUPO-HISTORICO-DE-POSICAO (2026-11-22) — histórico de posição pendente — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco a nomear · **bloqueia:** não.
+- **critério de encerramento:** histórico real disponível ao Painel com retenção definida.
+
+## P-GRUPO-COMENTARIO-SLA (2026-11-22) — comentário dizia o oposto do código — FECHADA
+
+- **status:** FECHADA em 2026-11-22 · **gravidade:** BAIXA · **dono:** PR #626 · **fechamento:** comentário alinhado à regra; CI verde · **bloqueia:** não.
+
+## P-SC-ME-TENANTS-MOSTRA-PATIO-CAIDO (2026-11-22) — lista ainda mostra pátio cujo acesso caiu — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-SC-SEG` · **bloqueia:** não.
+- **critério de encerramento:** `/me/tenants` não lista Y após a saída, com teste que mata a remoção do filtro.
+
+## P-SC-ARNES-ENTRAR-SEM-GUARDA (2026-11-22) — arnês substitui o Entrar por leitura administrativa — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-SC-SEG` · **bloqueia:** não.
+- **critério de encerramento:** o arnês passa pela guarda SC, ou declara explicitamente que não mede esse caminho.
+
+## P-SC-GR6-503-INTERMITENTE (2026-11-22) — GR6 teve 503 isolado — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-SC-SEG` · **bloqueia:** não; falha fechada.
+- **critério de encerramento:** zero ocorrência em pelo menos 20 rodadas de `backend-postgres`; qualquer repetição recebe diagnóstico de causa.
+
+## P-REG-CONFIRMA-CRIACAO-SEM-COUNT (2026-11-22) — confirmação não verifica linha alterada — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-SC-SEG` · **bloqueia:** não.
+- **critério de encerramento:** `confirmCreation` exige `count === 1` e falha fechado, com teste de mutação.
+
+## P-SC-VINCULO-SEM-ORIGEM (2026-11-22) — concessão sem origem falha fechado — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-SC-SEG` · **bloqueia:** não.
+- **critério de encerramento:** consulta de leitura na base viva dá zero e `confirmAccessGrant` impede o estado, com teste.
+
+## P-APP-ORG-SAIDA-DO-GRUPO-CONCESSOES (2026-11-22) — acessos concedidos caem na saída — FECHADA
+
+- **status:** FECHADA em 2026-11-22 · **gravidade:** ALTA · **fechamento:** PR #625, regra SC nos quatro pontos e conferência independente · **bloqueia:** não.
+
+## P-6970-ABRIR-OUTRO-PATIO-2-TOQUES (2026-11-22) — chamado de outro pátio abre só no segundo toque — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-APP-ORG-2d` · **bloqueia:** não o portão; entra no MVP do app.
+- **critério de encerramento:** teste do caminho real sem OS pré-gravada fica vermelho hoje e verde no conserto; reensaio abre no primeiro toque.
+
+## P-6970-DETALHE-SEM-PATIO (2026-11-22) — detalhe da OS não mostra o pátio — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-2d` · **bloqueia:** não.
+- **critério de encerramento:** com mais de um pátio, o detalhe mostra o nome; decisão do dono resolve também a linha do pátio ativo.
+
+## P-6970-INICIO-SO-PATIO-ATIVO (2026-11-22) — Início não mostra outros pátios — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-APP-ORG-2d`, após pergunta de UX ao dono · **bloqueia:** não.
+- **critério de encerramento:** decisão registrada; se a seção entrar, teste de tela correspondente.
+
+## P-6970-COMISSAO-VALOR-PONTA-A-PONTA (2026-11-22) — ensaio não teve comissão real calculada — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-COMISSAO-MOTOR` · **bloqueia:** não o portão.
+- **critério de encerramento:** E70-3 com cálculo real em X e Y, cada valor somente no bloco do respectivo pátio.
+
+## P-6970-WEB-NOVO-USUARIO-SEM-TECNICO (2026-11-22) — formulário não oferece Técnico de Campo — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-USERS-TECNICO` · **bloqueia:** não o portão; entra no MVP.
+- **critério de encerramento:** formulário oferece Técnico de Campo e o `POST /users` pela tela devolve 201; antes, confirmar se a omissão era intencional.
+
+## P-6970-PORTAO-CRITERIO-NOVO (2026-11-22) — portão ainda trazia o critério antigo — FECHADA
+
+- **status:** FECHADA neste PR de registro · **gravidade:** ALTA de registro · **dono:** `reg-2211-cx6` · **bloqueia:** não mais.
+- **fechamento:** itens 69/70 reescritos com Emenda 1.8.1 §6 e D7, nota `C-APP-ORG-69-70-SENTIDO-MUDOU`, evidência dos PRs #619/#622/#625 e ensaio 11/11.
+
+## P-PATIO-HELPERS-CADEIA-RASOS (2026-11-22) — helpers não provam toda a cadeia de custódia — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-PATIO-LIBERACAO-ENDURECIMENTO` · **bloqueia:** não.
+- **critério de encerramento:** helper semeia um gênesis real, recompõe os hashes da cadeia, confere o evento `CHARGE_ACCRUAL` e a soma do livro, e fica vermelho ao retirar qualquer elo exigido.
+
+## P-RELEASE-SETTLEDTOTAL-SOB-TRAVA (2026-11-22) — total quitado precisa ser lido sob trava — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** `B-PATIO-LIBERACAO-ENDURECIMENTO` · **bloqueia:** o fechamento desse bloco.
+- **critério de encerramento:** primeiro, teste determinístico chama `consumeReleaseAtomic` com o livro quitado e um total de entrada diferente da soma; depois, o total gravado é recomposto sob a mesma transação e trava da liberação.
+
+## P-PATIO-F3-SEM-CORRIDA (2026-11-22) — F3 sem teste concorrente — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-PATIO-LIBERACAO-ENDURECIMENTO` · **bloqueia:** não.
+- **critério de encerramento:** F3 usa a barreira da sonda `f3b`, chega à trava nos dois caminhos concorrentes e fica vermelho quando um adicional posterior ao `COMMIT` deixa cobrança aberta num processo liberado.
+
+## P-PATIO-FUSO-NO-REGIME (2026-11-22) — regime de diária sem fuso explícito — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-PATIO-FUSO-NO-REGIME` · **bloqueia:** não.
+- **critério de encerramento:** o regime do processo fotografa o fuso aplicável; mudar o fuso do pátio depois do `start` não muda o devido no `consume`, com limites de dia testados.
+
+## P-LEILAO-VOLTA-COM-FROZEN (2026-11-22) — resgate do lote preserva estado congelado — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** `B-PATIO-LEILAO-DIARIAS` · **bloqueia:** esse bloco.
+- **critério de encerramento:** `LOTTED → ACTIVE_CUSTODY` limpa o `frozen_at` do arremate sob a trava; o cenário de dez diárias volta a cobrar dez, e não cinco, com teste de regressão.
+
+## P-LEILAO-FECHAMENTO-DIARIAS (2026-11-22) — leilão e reciclagem congelam antes de fechar as diárias — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** `B-PATIO-LEILAO-DIARIAS` · **bloqueia:** o fechamento desse bloco.
+- **origem:** §10 do plano do #624 e C3-11 da J-624; o crédito da cascata pode sair menor quando o congelamento ocorre antes de lançar todas as diárias devidas.
+- **critério de encerramento:** antes de congelar no arremate ou na reciclagem, o produto lança todas as diárias devidas e a cascata credita exatamente o valor do livro, com teste de produto sobre os dois caminhos.
+
+## P-RELEASE-GATE-CONC-FORA-DO-GUARD (2026-11-22) — teste concorrente fora da lista com guarda de zero pulos — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teste · **dono:** `B-PATIO-LIBERACAO-ENDURECIMENTO` · **bloqueia:** não.
+- **origem:** §10 do plano do #624 e C3-11 da J-624; `tests/release-gate-concurrency.test.ts` não integra a lista do `backend-postgres` protegida pelo guarda de zero pulos.
+- **critério de encerramento:** a suíte concorrente entra na lista do `backend-postgres`, sob o guarda de zero pulos, e o TAP confirma todos os casos executados, sem `skip`.
+
+## P-PATIO-LIBERACOES-ANTIGAS (2026-11-22) — liberações antigas podem ter diária devida não lançada — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** `B-PATIO-LIBERACAO-ENDURECIMENTO` · **bloqueia:** não enquanto não houver base de produção.
+- **origem:** §10 do plano do #624 e C3-11 da J-624; o alcance é somente leitura quando existir base de produção.
+- **critério de encerramento:** consulta de leitura na base de produção mede todas as liberações anteriores ao #624, registra N e forma das divergências e deixa zero liberação com diária devida não lançada, após remediação aprovada quando houver ocorrência.
+
+## P-PATIO-ISENCAO-REGISTRADA (2026-11-22) — isenção precisa ficar registrada no livro — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro e auditoria · **dono:** `B-PATIO-ISENCAO-REGISTRADA` · **bloqueia:** o PR próprio da isenção.
+- **origem:** §10 do plano do #624, C3-11 da J-624 e decisão P3 = (i).
+- **critério de encerramento:** toda isenção grava as diárias a 0,00 no próprio livro, com motivo e autor, e teste de produto prova que não existe dispensa fora dessa trilha.
+
+## P-PATIO-LIVRO-VAZIO-LIBERA (2026-11-22) — livro vazio liberava sem pagamento — ALTA/GRAVE
+
+- **status:** FECHADA em 2026-11-22 · **gravidade:** ALTA/GRAVE de dinheiro · **dono:** PR #624 · **bloqueia:** não mais.
+- **fechamento:** #624, squash `6235b894e`, cumpre `D-DONO-2211-PATIO-LIVRO-A`, P2 e P3; CI e registro do bloco na `main`.
+
+## P-S2P-REDEFINICAO-TRES-VIAS (2026-11-21) — redefinição de senha cruzada com concessão e outra redefinição: uma das duas cai em 503 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (falha fechada: nada é gravado) · **escopo:** `dentro-do-bloco` do `B-APP-ORG-2S` (resto declarado das Emendas 1.8.3.13 e 1.8.3.16) · **dono:** `B-APP-ORG-2S` · **bloqueia:** não.
+- **origem:** Emenda 1.8.3.13 l.437 (a corrida de 3 vias, raciocinada e **não medida**) e Emenda 1.8.3.16 §2.4 e Revisão 1, R1.9 (`planejador-mestre`, Fable, 21/11 22:55 SP): a pendência era citada como existente, mas não estava em `pendencias.md`. Registrada no registro de 22/11 (`reg-2211-cl`).
+- **fato:**
+  - **corrida de 3 vias (1.8.3.13):** redefinição por X, concessão a Z e redefinição por Z no mesmo instante; a volta tardia trava o vínculo de Z fora da ordem. Uma das duas redefinições responde 503 e nada muda;
+  - **o resíduo do §2.4 da 1.8.3.16:** em `resetPasswordByAdmin` (`src/modules/auth/services/identity-link.service.ts`), quando a identidade lida sem trava diverge da identidade da linha travada, o ramo chama `resolveResetFamily` só para classificar (409 `identity_linked_elsewhere` ou 503 `reset_unavailable`) e nunca grava. Nesse ramo, a volta pede `FOR SHARE` nos vínculos da identidade confirmada sem a pré-trava dos pátios de id menor (a pré-trava foi feita para a pista). Se cruzar com outra redefinição, o PostgreSQL derruba uma, a resposta é 503 e nada é gravado.
+- **critério de encerramento:** a corrida medida por teste `-db` com barreira, nos dois casos, mostrando 503 sem gravação e nenhum par com senha nova e velha; ou a pré-trava estendida ao ramo, com o mesmo teste.
+
+## P-LIBERACAO-CUSTODIA-JA-CONGELADA (2026-11-23) — liberação preserva congelamento legado — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** bloco próprio `B-LIBERACAO-CUSTODIA-JA-CONGELADA` · **bloqueia:** não o `B-PATIO-LEILAO-DIARIAS`.
+- **origem:** Emenda 9.1 do plano `B-PATIO-LEILAO-DIARIAS`: processo em custódia ativa já congelado pode chegar à liberação, e `src/modules/release/**` estava fora daquele bloco.
+- **critério de encerramento:** a liberação de processo em custódia ativa já congelado decide e aplica a regra de descongelamento sob trava, recompõe as diárias devidas sem lacuna nem duplicidade e tem teste de produto sobre o legado.
+
+## P-LEILAO-REVENDA-SEM-CAMINHO (2026-11-23) — inadimplência sem caminho de revenda — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de produto e dinheiro · **dono:** `B-LEILAO-REVENDA` · **bloqueia:** o fechamento desse bloco do MVP.
+- **origem:** Emenda 10.2 do plano `B-PATIO-LEILAO-DIARIAS`; entrou no MVP por `D-DONO-2311-REVENDA-NO-MVP`.
+- **nota (E11.10 do plano B-PATIO-LEILAO-DIARIAS):** a revenda mantém o **mesmo** período aberto do leilão.
+- **critério de encerramento:** após inadimplência, um ato autorizado cria nova rodada em lote e permite nova venda sem reabrir a quitação antiga, sem congelar diárias antes do pagamento e sem dois sucessos concorrentes de resgate e relote.
+
+## P-LEILAO-DESERTO-DEPOIS-DO-LOTE (2026-11-23) — rodada em lote não registra leilão deserto — FECHADA
+
+- **status:** FECHADA em 2026-11-25 · **gravidade:** MÉDIA de fluxo · **dono:** `B-LEILAO-DESERTO` · **bloqueia:** não mais.
+- **origem:** plano `B-LEILAO-REVENDA`, §11: a rodada deserta só é aceita antes do lote, e o veículo permanece em lote quando não há lance.
+- **critério de encerramento:** o produto registra, por ato autorizado e auditável, uma rodada em lote sem lance e conduz o processo ao próximo estado definido, com teste de produto para a primeira rodada e para a revenda.
+- **fechamento:** PR #641, squash `44a64521e`, por `D-DONO-2411-DESERTO-NO-MVP`: o ato novo (a rota de leilão sem venda depois do lote, com a permissão de resgate) registra a rodada em lote sem lance, fecha os editais loteados, devolve o veículo ao pátio em custódia ativa, emite o evento de leilão encerrado e faz a diária voltar a ser cobrada dentro do teto; o período de suspensão fecha no instante exato do ato. Espelhado nos dois repositórios (memória e banco). Provas: LD1 e LD2.
+
+## P-LEILAO-VALORES-DO-INADIMPLENTE (2026-11-23) — valores retidos e nova participação sem regra — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro e conformidade · **dono:** bloco próprio `B-LEILAO-VALORES-DO-INADIMPLENTE` · **bloqueia:** não o `B-LEILAO-REVENDA`.
+- **origem:** plano `B-LEILAO-REVENDA`, §11: não há regra implementada para valores retidos do arrematante inadimplente nem para sua participação posterior; o plano não conferiu a norma citada na fonte.
+- **critério de encerramento:** a fonte normativa é conferida, a regra de retenção e de participação posterior é decidida e implementada com dinheiro exato, auditoria e testes de produto, sem inferir identidade a partir de texto minimizado.
+
+## P-KPI-EXTRATOR-ID-COM-TEXTO (2026-11-23) — extrator perde ID acompanhado de texto — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA, não grave e pré-existente · **dono:** `scripts/kpi-history-append.mjs` · **bloqueia:** não.
+- **origem:** achado A3 da revisão do PR #629: o extrator reconhece somente ID isolado entre parênteses e substitui por rótulo de PR quando o título traz texto junto.
+- **critério de encerramento:** o extrator identifica o ID de bloco também quando ele compartilha os parênteses com outro texto, por teste que cobre os títulos dos PRs #622 e #625, sem edição manual da referência.
+
+## P-AWS-ROTEIRO-NAT-SWAP (2026-11-23) — user-data da NAT instala antes da swap — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação e infra · **dono:** o orquestrador, no próximo PR de documentação · **bloqueia:** não.
+- **origem:** defeito do roteiro medido em 23/11 às 16:00 SP: o user-data do passo 1.5 instala dependências antes de criar a swap, e a instalação foi morta por falta de memória. O conserto ao vivo (swap criada e instalação refeita) foi aplicado e conferido.
+- **nota de 24/11:** no primeiro ciclo de religamento, a NAT permaneceu numa máquina um tamanho acima porque faltou capacidade para o tamanho anterior na zona; a swap e o encaminhamento foram conferidos depois da subida.
+- **critério de encerramento:** o user-data do passo 1.5 cria a swap antes da instalação (ou usa instância com mais memória), e o roteiro é atualizado no próximo PR de documentação.
+
+## P-AWS-TOKEN-GHCR-TROCAR (2026-11-23) — trocar o token do GitHub do cofre — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de segurança · **dono:** o dono · **bloqueia:** não; antes do go-live.
+- **origem:** o token de leitura de pacotes do GitHub foi colado no chat antes de ser guardado no cofre local; o escopo dele é só leitura de pacotes.
+- **critério de encerramento:** um token novo no cofre local e o antigo revogado no GitHub, antes do go-live.
+
+## P-PATIO-ROTULO-FALLBACK-TETO (2026-11-23) — fallback local ainda diz "6 meses" e "Ilimitado" — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA, não grave e pré-existente · **dono:** bloco de tela do pátio (o mesmo de `P-EXTRATO-MOSTRAR-PERIODO-LEILAO`) · **bloqueia:** não.
+- **origem:** achado C3-02 da J-631: `frontend/src/modules/patios/profiles/profiles.service.ts:31` e `:50` ainda dizem "6 meses (art. 271 §10)" e "Ilimitado (contratual)", rótulos antigos do teto.
+- **critério de encerramento:** o fallback local de mock/erro passa a refletir o teto de 180 diárias, em PT-BR e sem termo técnico.
+
+## P-LEILAO-LEGADO-EM-LOTE-SEM-PERIODO (2026-11-23) — legado em lote/arrematado sem período aberto — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** `B-PATIO-LEILAO-DIARIAS`, fatia G8 (script `--abrir-periodo-leilao`), depois da P14 · **bloqueia:** não o merge do bloco; fecha quando a G8 rodar em cada organização.
+- **origem:** E11.5 item 2 do plano `B-PATIO-LEILAO-DIARIAS`: processos em lote ou arrematados, sem congelamento, com diária lançada durante o leilão, seguem cobrando até o script abrir o período.
+- **critério de encerramento:** o modo `--abrir-periodo-leilao` do script roda, por organização, e abre o período de cada processo em `AUCTION_PREP`, `LOTTED` ou `AUCTIONED` sem período (início no último evento `AUCTION_PREP` da cadeia); sem evento na cadeia, o processo é listado e não alterado.
+
+## P-TETO-180-PAGAS-ACIMA (2026-11-23) — diárias acima de 180 já pagas — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro · **dono:** o dono decide caso a caso, pela lista do script · **bloqueia:** não.
+- **origem:** P15 do plano `B-PATIO-LEILAO-DIARIAS`: o bloco só lista os casos de diária acima de 180 já paga; linha paga nunca é estornada sozinha. O ato de devolução virou `P-TETO-180-ATO-DE-DEVOLUCAO`, bloco próprio.
+- **critério de encerramento:** a lista dos casos acima de 180 já pagos é produzida pelo script (modo `--listar-pagas-acima-do-teto`), e o dono decide um a um; o ato de devolução fica no bloco próprio `P-TETO-180-ATO-DE-DEVOLUCAO`.
+
+## P-TETO-RENOMEAR-IDENTIFICADOR (2026-11-23) — renomear o identificador técnico do teto — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA, não segura nada · **dono:** bloco próprio de saneamento; o orquestrador registra · **bloqueia:** não.
+- **origem:** E11.10 do plano `B-PATIO-LEILAO-DIARIAS` (l.1804): `SIX_MONTHS` fica como nome técnico, nunca exibido; trocar o nome exigiria reescrever o regime gravado de todo processo, sem ganho para o produto.
+- **critério de encerramento:** o identificador técnico do teto é renomeado (ou a decisão de mantê-lo é registrada) sem exibir termo técnico na interface.
+
+## P-EXTRATO-MOSTRAR-PERIODO-LEILAO (2026-11-23) — extrato e guia dizerem "em leilão, sem diária" — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de tela e fluxo · **dono:** bloco de tela do pátio, com as regras do §4 do plano · **bloqueia:** não.
+- **origem:** E11.10 do plano `B-PATIO-LEILAO-DIARIAS`: o extrato e a guia precisam dizer "em leilão, sem diária".
+- **critério de encerramento:** o extrato e a guia do pátio mostram "em leilão, sem diária" no período aberto, com as regras do §4 do plano.
+
+## P-CLAMAV-BASE-VELHA-NA-SUBIDA (2026-11-23) — antivírus subia com a base velha — FECHADA
+
+- **status:** FECHADA · **gravidade:** ALTA para operar (não para dado) · **dono:** `B-AV-BASE-SUBIDA` · **bloqueia:** não mais.
+- **origem:** AWS 3b.6 de 23/11: o `clamd` só inicia depois da atualização, e a base da imagem ficava mais velha a cada subida; com o desligamento diário, toda manhã repetiria a corrida.
+- **fechamento:** PR #633 (`ba99eb41`), que faz o `clamd` só começar com a base em dia; na AWS, fechou com a receita nova do antivírus (imagem 1.4.7, base do dia sem recarga manual).
+
+## P-CLAMAV-IMAGEM-1-4-7 (2026-11-23) — subir a imagem 1.4.7 do antivírus — FECHADA
+
+- **status:** FECHADA · **gravidade:** MÉDIA de infra · **dono:** `B-AV-BASE-SUBIDA` · **bloqueia:** não mais.
+- **origem:** o log do antivírus recomendava a 1.4.7; a troca do digest ia por PR em `infra/clamav` e na receita.
+- **fechamento:** PR #633 (`ba99eb41`), que fixou a imagem 1.4.7 por digest e atualizou a receita e as topologias.
+
+## P-FLAKY-L11A-TEARDOWN-TEXT-UUID (2026-11-24) — limpeza de teste confundia `tenant_id` textual com UUID — FECHADA
+
+- **status:** FECHADA em 2026-11-24 · **gravidade:** MÉDIA de teste · **dono:** PR #636 · **bloqueia:** não mais.
+- **origem:** o teardown L11a varria tabelas de teste por nome de coluna e tentava comparar como UUID inclusive uma `tenant_id` textual, produzindo falha intermitente sem relação com o produto.
+- **fechamento:** PR #636, squash `f2f6076a`, restringiu a limpeza às colunas `tenant_id` de tipo UUID, cobriu as ocorrências irmãs e incluiu o caso novo no subconjunto PostgreSQL do CI; a reconferência leu `# fail 0` nos jobs `backend` e `backend-postgres`.
+
+## P-FLAKY-K11H-TITULO-CAS (2026-11-24) — barreira do teste de CAS deixa a corrida escapar — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de teste de dinheiro · **dono:** bloco de saneamento do teste K11h · **bloqueia:** não o marco de KPI; exige investigação.
+- **origem:** revisão do PR #635: o caso T-K11h aceitou o perdedor depois de duas mudanças de estado numa tentativa do `backend-postgres`, mas passou na repetição sem mudança de produto. A barreira atual não torna a corrida determinística.
+- **critério de encerramento:** o T-K11h controla a ordem dos dois escritores, prova que o perdedor é recusado depois das duas mudanças de estado e passa repetidamente no CI sem depender de reexecução.
+
+## P-TETO-180-ATO-DE-DEVOLUCAO (2026-11-24) — devolução de diária já paga acima do teto precisa de ato próprio — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de dinheiro e auditoria · **dono:** bloco próprio do ato de devolução · **bloqueia:** não o leilão.
+- **origem:** P15 e Emenda 11.1 do `B-PATIO-LEILAO-DIARIAS`: o script apenas lista as linhas já pagas acima do teto; nenhuma linha paga é estornada automaticamente.
+- **critério de encerramento:** existe um ato autorizado e auditável que recebe a decisão caso a caso do dono, devolve o valor exato sem estorno automático ou duplicado e deixa teste de produto para autorização, idempotência e trilha financeira.
+
+## P-LEILAO-LOTE-RODADA-COM-RESULTADO (2026-11-24) — preparação e lote aceitam rodada já concluída — FECHADA
+
+- **status:** FECHADA em 2026-11-25 · **gravidade:** ALTA de fluxo · **dono:** `B-LEILAO-DESERTO`, §4.4 do plano · **bloqueia:** não mais.
+- **origem:** a preparação e o lote não consultam as tentativas; o painel pode sugerir uma rodada que já tem resultado e conduzir a um lote que não pode ser vendido nem declarado deserto.
+- **critério de encerramento:** preparar e lotear recusam rodada que já tenha resultado, a sugestão do painel aponta a próxima rodada livre e testes de produto cobrem memória, banco e regressão da revenda.
+- **fechamento:** PR #641, squash `44a64521e`, por `D-DONO-2411-DESERTO-TRAVA-MESMO-BLOCO`: a preparação recusa com `prep_round_has_result` e o lote recusa com `lot_round_has_result`, nos dois repositórios, e o registro tardio de rodada mais antiga é recusado com `attempt_round_not_new` e `default_round_not_new` (`D-DONO-2411-DESERTO-D7-A`); o painel passa a sugerir a próxima rodada livre (`shouldShowDesertedAfterLot`). Provas: LD9, LD13, LD14 e LD15, em memória e em banco, mais a regressão da revenda (o RV20 ajustado para a rodada nova).
+
+## P-LEILAO-SUCATA-RODADAS-FIXAS (2026-11-24) — sucata depende das rodadas fixas 1 e 2 — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de fluxo · **dono:** bloco próprio do leilão, após decisão do dono · **bloqueia:** não o `B-LEILAO-DESERTO`.
+- **origem:** leitura F10 do plano do `B-LEILAO-DESERTO`: a sucata exige as rodadas 1 e 2 desertas; após revenda, as rodadas desertas podem ter números maiores e a sucata nunca fica disponível.
+- **critério de encerramento:** a regra de quais rodadas desertas habilitam a sucata é decidida e registrada, e o produto a aplica também depois de revenda, com teste que use números de rodada posteriores.
+
+## P-LEILAO-DESERTO-ANTES-DO-LOTE (2026-11-24) — rota antiga registra deserto antes do lote — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de produto · **dono:** bloco próprio de decisão do fluxo de leilão · **bloqueia:** não o `B-LEILAO-DESERTO`.
+- **origem:** o caminho antigo continua registrando tentativa deserta sem o veículo ter ido a lote; com o ato novo depois do lote, o produto precisa decidir se esse caminho ainda faz sentido.
+- **critério de encerramento:** o dono decide se o deserto antes do lote permanece; a decisão fica documentada e o caminho escolhido é mantido ou removido com teste de produto e sem dois atos contraditórios.
+
+## P-LEILAO-DATA-DO-LEILAO (2026-11-24) — sistema não guarda a data do leilão — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de regra temporal · **dono:** bloco próprio de data e prazo do leilão · **bloqueia:** não o `B-LEILAO-DESERTO`.
+- **origem:** plano do `B-LEILAO-DESERTO`: sem a data do leilão, o deserto e o arremate podem ser registrados antes do prazo do edital terminar.
+- **critério de encerramento:** o leilão tem data e prazo persistidos, os atos de arremate e deserto recusam execução antecipada e testes de produto cobrem o instante anterior, o limite e o instante posterior ao prazo.
+
+## P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO (2026-11-24) — avaliação de rodada com resultado era aceita e reescrevia sem rastro — FECHADA
+
+- **status:** FECHADA em 2026-11-24 · **gravidade:** ALTA de dinheiro · **dono:** `B-LEILAO-REVENDA` (o conserto único) · **bloqueia:** não mais.
+- **origem:** achado K3 da Emenda 2.4.1 da revenda: com o processo ainda elegível, a avaliação de uma rodada que já tem resultado era aceita e reescrevia sem evento a avaliação e o lance mínimo do certame encerrado (medido na base: `12000.00/6000.00` → `11000.00/5500.00`).
+- **fechamento:** PR #637, squash `cae731c0`, por `D-DONO-2411-REVENDA-K3-JUNTO`: a avaliação passa a ser recusada em todo estado quando o edital é de uma rodada que já tem resultado (`appraisal_round_has_result`), nos dois repositórios, com teste vermelho antes.
+
+## P-COMISSAO-A1-LITERAL (2026-11-24) — meta do A1 da comissão não reproduz o número real — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de registro/aceite · **dono:** o próximo bloco da comissão (`B-COMISSAO-SALDO` ou `-WEB`) · **bloqueia:** não.
+- **origem:** triagem da J-639: o plano pede `# pass >= 30` no A1, e a execução real mediu 22 (12 + 10), medida 4 vezes; o corpo do PR #639 e o diário do dev declararam 27. A meta do plano é inconsistente com o que o produto exercita.
+- **critério de encerramento:** o aceite A1 do plano é reescrito para o número que a execução reproduz (ou o caso passa a exercitar o número pedido), e o corpo, a ata e o diário declaram o número real.
+
+## P-COMISSAO-M-2N (2026-11-24) — meta `M >= 2N` da comissão não alcançada literalmente — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de registro · **dono:** o próximo bloco da comissão · **bloqueia:** não.
+- **origem:** triagem da J-639: a meta `M >= 2N` não foi alcançada literalmente (o "pelo menos 45" sim).
+- **critério de encerramento:** a meta de mutações do plano é reescrita para o que o produto exercita, ou o número é alcançado e medido por execução.
+
+## P-COMISSAO-M18-ANCORA (2026-11-24) — âncora da M18 da comissão com múltiplas ocorrências — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de registro · **dono:** o próximo bloco da comissão · **bloqueia:** não.
+- **origem:** triagem da J-639: a âncora `B-COMISSAO:total-sem-estorno` tem 3 ocorrências, e a M33 tem 2.
+- **critério de encerramento:** a âncora com múltiplas ocorrências é singularizada, ou a mutação passa a nomear a ocorrência exata, com a contagem conferida antes de cada mutação.
+
+## P-DNS-ZONA-EXPORT-CONFERIR (2026-11-24) — conferir a exportação da zona do provedor antigo — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de continuidade de e-mail e site · **dono:** o orquestrador · **bloqueia:** não.
+- **origem:** incidente de DNS de 24/11 (17:20–17:27): na troca de servidores de nome, a zona nova só tinha NS, SOA e o CNAME de validação, e o domínio ficou sem site e sem e-mail por cerca de 7 minutos. Foram copiados 17 registros da zona do provedor antigo, conferidos 12 por amostra.
+- **critério de encerramento:** o responsável do cliente entrega a exportação da zona do provedor antigo, e o orquestrador confere se falta algum registro além dos 17 copiados; a lição de copiar a zona inteira antes da troca fica registrada no roteiro.
+
+## P-DNS-SPF-DUPLO (2026-11-24) — dois SPF no domínio do cliente — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de entrega de e-mail · **dono:** o responsável do cliente, a corrigir na AWS com o "pode" do dono · **bloqueia:** não.
+- **origem:** medição de 24/11: o domínio do cliente tem dois TXT de SPF no mesmo nome, o que é inválido pela norma. É pré-existente, e não é do sistema.
+- **critério de encerramento:** resta um único SPF válido no domínio do cliente, e a zona fica conforme a norma.
+
+## P-DNS-TTL-300 (2026-11-24) — os 17 registros copiados ficaram com TTL de 5 min — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de operação · **dono:** o orquestrador · **bloqueia:** não.
+- **origem:** restauração de DNS de 24/11: os 17 registros copiados para a zona nova entraram com TTL de 300 (5 min).
+- **critério de encerramento:** depois de 48 h estável, os registros sobem para TTL de 3600, com o "pode" do dono.
+
+## P-GRUPO-PUT-MEMBERS-DOIS-PUTS-SIMULTANEOS (2026-11-24) — dois PUT /members simultâneos podem perder vínculo — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de corrida · **dono:** bloco de cobrança · **bloqueia:** não.
+- **origem:** Emenda 1.1 do plano `B-PLAT-ORG-REAL` (K8): dois `PUT …/members` simultâneos da tela de grupos podem terminar num conjunto que não é o de nenhum dos dois. O conserto fecha a perda por construção (um `addMember` novo pelo `applyMembershipChanges` existente), mas a corrida dos dois PUT simultâneos já existe hoje e fica para um bloco próprio; o desenho da trava está medido no plano.
+- **critério de encerramento:** dois `PUT …/members` simultâneos não perdem vínculo, com teste de corrida (barreira `pg_locks`) e mutação morta.
+
+## P-PORTAL-UMA-FILIAL-POR-IMPLANTACAO (2026-11-24) — portal do proprietário atende uma filial por implantação — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA para a migração · **dono:** bloco do portal, antes da carga da 2ª filial · **bloqueia:** não o `B-PLAT-ORG-REAL`.
+- **origem:** Emenda 1 do plano `B-PLAT-ORG-REAL`: o portal do proprietário e o da autoridade atendem uma organização só por implantação, a do `PORTAL_TENANT_ID`. Com muitas filiais, o proprietário do veículo de uma filial sem essa configuração não tem portal.
+- **critério de encerramento:** o portal do proprietário e o da autoridade passam a atender cada filial da implantação, com a regra decidida, registrada e testada.
+
+## P-LEILAO-RAZOES-SEM-TEXTO (2026-11-24) — razões do relote sem tradução — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de tela · **dono:** o bloco do painel do leilão · **bloqueia:** não.
+- **origem:** R2 da E2.4-10 do plano da revenda: `lot_payment_pending`, `auction_daily_charges_missing` e `auction_daily_charges_unpostable` caem no texto genérico do 409, no lote e agora no relote.
+- **critério de encerramento:** cada uma das três razões tem texto próprio em `auction.adapter.ts`, e um caso afirma cada texto.
+
+## P-PAINEL-LEILAO-ENVIO-COMPARTILHADO (2026-11-24) — envio compartilhado no painel do leilão — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de tela · **dono:** o bloco do painel do leilão · **bloqueia:** não.
+- **origem:** R3 da E2.4-10 do plano da revenda: o `busy` é um só para todos os atos; salvar a avaliação põe "Loteando…" no relote, e o nome acessível do relote não acompanha o rótulo de envio. Mesmo padrão do "Lotear" e do "Preparar".
+- **critério de encerramento:** só o botão do ato em curso mostra o rótulo de envio, o nome acessível acompanha o texto visível, e um teste no molde "-live" cobre.
+
+## P-UI-BUTTON-FOCO-VISIVEL (2026-11-24) — `.ui-button` sem foco visível próprio — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de acessibilidade · **dono:** o bloco de acessibilidade da biblioteca de componentes · **bloqueia:** não.
+- **origem:** R4 da E2.4-10 do plano da revenda: `.ui-button` não tem regra própria de `:hover` nem de `:focus-visible`; o foco depende do contorno do navegador, no sistema inteiro.
+- **critério de encerramento:** `git grep -n -E "\.ui-button[a-z-]*:(hover|focus-visible)"` acha pelo menos um resultado de cada, e a conferência visual confirma.
+
+## P-AWS-CLOUDFRONT-CONTA-VERIFICADA (2026-11-24) — a conta precisava de verificação para criar distribuição do CloudFront — FECHADA
+
+- **status:** FECHADA em 2026-11-25 · **gravidade:** ALTA de continuidade do roteiro · **dono:** o dono (só ele abre o pedido ao Suporte) · **bloqueia:** não mais.
+- **origem:** passo 4.6 do roteiro da AWS, em 24/11 às 20:26: a criação da distribuição foi recusada porque a conta precisa de verificação antes de criar recursos do CloudFront, e o pedido ao Suporte só o dono abre (a API de suporte não funciona no plano básico). Os passos 4.7 (o build e a publicação), 4.8 (a política do papel do GitHub) e 5.5 (o registro do app no domínio) ficaram esperando.
+- **fechamento:** 25/11, 11:29–11:33: o Suporte aprovou o pedido de cota de distribuições web, o dono refez o login e a distribuição foi criada (o alias do app, o certificado do app e duas origens: o bucket privado e a API), com a política do bucket restrita a essa distribuição; implantação concluída às 11:33. Os passos que esperavam foram feitos no mesmo dia: o 4.7 (129 arquivos publicados, com cache longo nos assets e sem cache no índice), o 4.8 (a política do papel do GitHub, com 4 declarações) e o 5.5 (os registros do app no domínio, por criação, apontando para a distribuição). O endereço do app respondeu 200, com TLS válido.
+
+## P-AUTH-HEALTH-LOGIN-SEM-ORG-INATIVO (2026-11-25) — a saúde diz que o login sem organização está inativo, mas o login responde 200 — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de operação e de leitura da saúde · **dono:** o bloco `B-AUTH-LOGIN-PLATAFORMA` · **bloqueia:** não.
+- **origem:** passo 6.8 do roteiro da AWS, em 25/11: depois da concessão de execução da função de candidatos ao login e da reciclagem da tarefa da API, o login sem organização do administrador de plataforma respondeu 200 com `authenticated: true`, mas a saúde continuou dizendo `login_without_org: inactive` (3 leituras, 1 tarefa, 1 implantação). Hipótese registrada: a sonda do boot exige que a dona da função tenha atributo elevado, e a dona atual não tem. O login funciona mesmo assim.
+- **nota de 25/11 21:51 (leitura de produção só leitura, `D-DONO-2511-AUTH-E1-RESPOSTA-A`):** a trava de isolamento ESTÁ ligada em produção — `users`, `local_auth_credentials`, `auth_identities`, `auth_identity_links` e `auth_identity_link_events` com segurança de linha ligada e forçada (`relrowsecurity = t` e `relforcerowsecurity = t`), dono administrativo, e o papel de runtime não é dono nem membro do dono; `tenants` sem segurança de linha, como o modelo prevê. A conexão do próprio app tem o contexto de organização vazio. A hipótese "tabelas sem a trava forçada" (a que reproduziu o 200 com saúde "inativo" num banco local sem FORCE) NÃO vale para a produção. A causa da saúde "inativo" continua em apuração; os passos seguintes do pré-voo (definição, dono e configuração da função, políticas, papéis e privilégios no esquema), também só leitura, esperam um novo "pode" do dono.
+- **critério de encerramento:** a saúde e o login concordam (a saúde passa a dizer que o login sem organização está ativo), ou o plano do bloco registra, medido, por que divergem e o que a saúde passa a afirmar.
+
+## P-WEB-CONSOLE-CELULAR (2026-11-25) — o console web no celular abre no layout de computador — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de tela (classificação do redator do registro; o REGISTRO não deu gravidade) · **dono:** um bloco de tela, quando o dono priorizar · **bloqueia:** não.
+- **origem:** uso real do dono no celular, em 25/11, na Cobrança da plataforma: o console web abre no layout de computador, o menu lateral não recolhe e o seletor de organização fica cortado à direita.
+- **critério de encerramento:** o console web responde no celular com o menu lateral recolhível e o seletor de organização inteiro na tela, com teste de tela que cubra a largura estreita.
+
+## P-MARCA-DESIGN-SYSTEM (2026-11-25) — a base de design ainda diz "azul industrial", contra a marca nova — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de documentação e de coerência de design (classificação do redator do registro; a fonte não deu gravidade) · **dono:** um bloco próprio de emenda da base de design e da skill · **bloqueia:** não.
+- **origem:** maquetes do login da marca nova (25/11). Conflito §A2 registrado pelo Qwen, não consolidado: `DESIGN_SYSTEM.md` ("Primary: deep industrial blue"), `COMPONENT_LIBRARY.md` e a REGRA ZERO da skill `ui-ux-pro-max` ("paleta fixa: azul industrial") contra as decisões do dono de 25/11 (`D-DONO-2511-MARCA-PATIOSUL`, `D-DONO-2511-MARCA-CORES-NO-SISTEMA-TODO` e `D-DONO-2511-MARCA-TELAS-AZUIS-PELOS-TOKENS`: as cores dos logos, as 3 aparências de cor no sistema todo e as telas azuis passando para a marca nova pelos tokens). Pelo §A1, vale a decisão do dono.
+- **critério de encerramento:** `DESIGN_SYSTEM.md`, `COMPONENT_LIBRARY.md` e a skill de UI/UX (com os dois espelhos de skills) descrevem a paleta da marca nova e as 3 aparências de cor, com a emenda registrada em `agent-orchestration/controle/`.
+- **atualização (2026-11-27, fatia G do `B-MARCA-LOGIN-SIDEBAR`):** este registro emendou a base de design e a skill. O `DESIGN_SYSTEM.md` ganhou as linhas da paleta e a seção "Marca Pátio Sul ERP" (os tokens `--ps-*` e as 3 cores do login), e a skill `ui-ux-pro-max` deixou de dizer "paleta fixa" e aponta para o `DESIGN_SYSTEM.md`, nos dois espelhos de skills (conflito C7 da `C-MARCA-LOGIN-SIDEBAR`). **Continua aberta** para o que falta: a biblioteca de componentes (`COMPONENT_LIBRARY.md`, com o registro do componente da sidebar, que nasce junto com ele) e as 3 cores no sistema todo (as telas de dentro seguem nos tokens azuis até o bloco das telas azuis pelos tokens; a sidebar na Branca e na Preta é a `P-MARCA-SIDEBAR-BRANCA-PRETA`).
+
+## P-MARCA-LOGO-SEM-SITE (2026-11-25) — falta a versão do logo horizontal sem a linha do site — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de marca (classificação do redator do registro; a fonte não deu gravidade) · **dono:** o dono (que pede à marca) · **bloqueia:** não.
+- **origem:** `D-DONO-2511-MARCA-LOGO-SEM-SITE` (25/11 20:56): pedir à marca uma versão do logo horizontal sem a linha do site e, até ela chegar, usar o logo como está.
+- **critério de encerramento:** a versão do logo sem a linha do site chega e substitui a atual na base da marca e nas maquetes.
+
+## P-COBRANCA-DEMONSTRATIVOS-POR-MES (2026-11-25) — o quadro "Demonstrativos por mês e situação" da Cobrança não vem do servidor — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de dado na tela da Cobrança (classificação do redator do registro; a fonte não deu gravidade) · **dono:** um bloco de backend pequeno, agendado sem data (`D-DONO-2511-COBRANCA-AGENDADA`) · **bloqueia:** não.
+- **origem:** tela da Cobrança da plataforma: o quadro "Demonstrativos por mês e situação" está marcado como "ainda não vem do servidor" — a série mensal não existe no servidor. Agendado pelo dono em 25/11: *"agenda isso aí, deixa documentado, depois nós vamos fazer"*.
+- **critério de encerramento:** a série mensal por mês e situação é servida pelo servidor e o quadro passa a consumi-la, sem o aviso "ainda não vem do servidor".
+
+## P-PLANOS-MODULOS-MEMORIA-DOIS-ARMAZENS (2026-11-27) — em modo memória, a porta de módulos grava no console e o gate não enxerga — BAIXA
+
+- **status:** ABERTA · **escopo:** `pre-existente` (o console e o núcleo em memória têm armazéns separados desde o `B-SAN3-06b`) · **dono:** quem unificar o arnês em memória · **bloqueia:** não.
+- **origem:** L3 e R6 do plano do `B-PLANOS-MODULOS`.
+- **prova:** em memória, `PATCH /platform/tenants/:id/modules` grava em `InMemoryPlatformOrganizationsRepository`, e o gate lê os módulos pelo `ICoreSaasService` do app (`module-gate.middleware.ts`); `tests/san3-18-platform-modules-patch.test.ts` mostra a organização do armazém do gate respondendo 404 na porta. Produção recusa modo memória no boot (`src/config/env.ts`), e a prova de que o gate enxerga é o D2 de `tests/planos-modulos-porta-db.test.ts`, com Postgres.
+- **teste de encerramento:** em modo memória, ligar uma área pela porta faz o gate e o menu da organização enxergarem na requisição seguinte.
+
+## P-PLANOS-MODULOS-PORTA-COM-ASSINATURA (2026-11-27) — com assinatura em vigor, só o plano muda módulo; não há cortesia de área por cima do plano — BAIXA
+
+- **status:** ABERTA · **escopo:** `pre-existente` · **dono:** decisão do dono (P2 do plano do `B-PLANOS-MODULOS`) e, se ele quiser, bloco próprio · **bloqueia:** não.
+- **origem:** P2 do plano do `B-PLANOS-MODULOS` (não trava o dev; recomendação "não agora").
+- **prova:** com assinatura em vigor (`valid_to` nulo ou no futuro), a porta responde 409 `module_change_requires_subscription` (`tests/planos-modulos-porta-db.test.ts`, D5 e D7).
+- **teste de encerramento:** a decisão do dono sobre a cortesia fica registrada; se for "sim", um bloco próprio entrega a área por cima do plano com trilha e com o que acontece quando o plano muda.
+
+## P-PLANOS-MODULOS-ETIQUETAS-CONSOLE-SAN3-05 (2026-11-27) — 6 rotas do console de organizações seguem etiquetadas "em memória, não toca o banco" — BAIXA
+
+- **status:** ABERTA · **escopo:** `pre-existente` (o console grava no banco desde o #642) · **dono:** o próximo bloco que tocar o console de organizações ou o `san3-05` · **bloqueia:** não.
+- **origem:** achado do `dev-planos-cl` no `B-PLANOS-MODULOS`, ao corrigir as 2 etiquetas das rotas de módulos.
+- **prova:** `tests/san3-05-leituras-de-plataforma-db.test.ts` etiqueta `GET`/`POST /platform/tenants`, `GET`/`PATCH /platform/tenants/:tenantId`, `PATCH /platform/tenants/:tenantId/status` e `POST /platform/tenants/:tenantId/admin-user` como `SEM-FORCE`, sem tabela, com a nota "PlatformTenantsRepository em memória — não toca o banco"; o `changeStatus` grava `audit_logs` e revoga `auth_sessions`, e o `create` grava `economic_group_members` e `audit_logs` (`src/modules/platform/platform-organizations-prisma.repository.ts`). A etiqueta `SEM-FORCE` sem tabela passa no T11g sem medir nada.
+- **teste de encerramento:** as 6 rotas nomeiam as tabelas FORCE que tocam, com cenário próprio no T11 (super × papel sem bypass), ou a nota registra, medido, por que não tocam.
+
+## P-PLANOS-MODULOS-LEILAO-REVENDA-TEARDOWN-TEXT (2026-11-27) — o teardown de `tests/leilao-revenda-db.test.ts` quebra com 42883 quando a tabela irmã `tenant_id text` existe — MÉDIA
+
+- **status:** ABERTA · **escopo:** `pre-existente` (a classe é a do #636, que pôs o filtro `data_type = 'uuid'` em outros teardowns; este arquivo ficou sem) · **dono:** o próximo bloco que tocar o leilão/revenda, ou um bloco pequeno de arnês · **bloqueia:** não (instabilidade de CI, não de produto).
+- **origem:** medido pelo `dev-planos-cl` no CI do `B-PLANOS-MODULOS` (job `backend-postgres` da rodada de push do head `b3d525714`): `not ok 752 - RV16`, `failureType: 'hookFailed'`, `Raw query failed. Code: 42883. Message: operator does not exist: text = uuid`, em `tests/leilao-revenda-db.test.ts:160` (o `teardown`). Os D1 a D10 do bloco passaram na mesma rodada (`# tests 1488 · # fail 1`).
+- **prova:** o `teardown` (l.152-163 na `origin/main` `8719cf045`) lista toda tabela de `public` com coluna `tenant_id`, sem filtrar o tipo, e faz `DELETE … WHERE tenant_id = $1::uuid`; `tests/sweep-tenant-text-db.test.ts:33` cria de propósito, no mesmo banco e em paralelo, a tabela `sweep_guard_text_*` com `tenant_id text`. Quando as duas se cruzam, o `DELETE` quebra. Os arquivos estão fora do PERMITIDO do bloco, e ele não os toca.
+- **teste de encerramento:** o `teardown` filtra `c.data_type = 'uuid'` (como `tests/helpers/sweep-tenant.ts`), ou usa o `sweepTenant`, e N ≥ 10 rodadas do `backend-postgres` com a tabela irmã presente ficam com `# fail 0`.
+- **apenso 2026-11-28 (o 2º MODO, medido no CI da F1 do #646):** a mesma corrida de catálogo no arnês apareceu num 2º modo, com outro código de erro. No job `backend-postgres` da rodada de push `46119639144` (head `386c14426` do PR #646), o vermelho foi o **RV17** de `tests/leilao-revenda-db.test.ts`: `failureType: hookFailed` no `teardown` (l.157-172), `Raw query failed. Code: 42P01. Message: relation "sweep_guard_text_txt-…" does not exist` (`# tests 1489 · # fail 1`). O 1º modo, o `42883` do RV16, é o do corpo desta entrada; neste 2º a tabela irmã de texto **já sumiu** quando o `teardown` a lista, e o `DELETE` quebra por relação inexistente. É a MESMA classe: o `teardown` deste arquivo lista tabela por conta própria, sem usar o helper que filtra `uuid` e tolera a tabela sumida, como outros 6 arquivos já fazem. **Classificação do orquestrador, pela mensagem:** corrida entre arquivos de teste que rodam ao mesmo tempo; não é do produto nem do bloco (a F1 do #646 só mexe no frontend). **Dono:** o bloco `B-ARNES-LEILAO-TEARDOWN` (**PR #659**, em rascunho, lançado às 04:47 de 28/11 — medido neste PR: `gh pr view 659` dá `OPEN` com `isDraft: true`, então a pendência **segue ABERTA**), cujo mandato cobre os 2 modos: os 2 vermelhos determinísticos (`42883` com a tabela irmã presente e `42P01` com a tabela que some) e o `teardown` passando a usar o `sweepTenant` de `tests/helpers/sweep-tenant.ts`. **O teste de encerramento do corpo desta entrada vale para os 2 modos**; com o #659 na `main`, a entrada inteira fecha.
+- **apenso 2026-11-28 (manhã — a `main` vermelha no RV16 depois do #658, o #653 no mesmo modo, e o estado do #659):** **(a)** a **`main` ficou vermelha no RV16 depois do #658** (rodada **46131204697**, `# fail 1` em 1489, `hookFailed` **42883** no `teardown`): é o **modo já registrado no corpo desta entrada**, e **não é regressão do #658**, que só mexe em `Kpis/`. **(b)** o **PR do #653 também ficou vermelho no mesmo modo**: a fonte registra o **push verde e o pull_request vermelho só no RV16**, com **1535 testes e 1 falha**; a rodada é a **46140186141**, medida neste PR por comando (`gh run view 46140186141` → `conclusion: failure`, `event: pull_request`, `headBranch: feat/evidencia-indice`) — o número da rodada não vem na fonte, que dá só o fato. **(c)** o **#659 levou VOLTA na revisão reforçada das 07:41** (fluxo `wpoa62ffy`, Claude Opus, banco próprio; parecer fora do repositório): **1 MEDIO e 2 BAIXO**. O **MEDIO**: a tolerância do `sweepTenant` à tabela sumida (**42P01**) **não vale dentro da transação do `teardown`** — o 1º erro aborta a transação e todo o resto falha com **25P02**; o `rv17` do dev só ficou verde **pela ordem física do `pg_class`**, e a sonda nova **`rv17x`, independente da ordem, dá 0 de 34** no head. Mesmo assim, **o 42883 e o 42P01 que o CI viu (as tabelas `text`) estão fechados, mas pelo filtro de tipo, não pela tolerância**; hoje nenhuma suíte cria tabela `uuid` efêmera, **por isso não é ALTO**. Os **2 BAIXO**: **(i)** a mensagem do vermelho cita só 25P02, e o SQLSTATE real some; **(ii)** "npm run check EXIT=0" foi dado como prova do arquivo de teste, mas o check só lê `src/**` — medido direto, os 2 TS2345 já existiam e o PR não acrescenta erro. **(d)** o #659 **ganhou o ajuste por savepoint** (`5c3a82271`; caminho do orquestrador, declarado: um cliente de savepoint no `teardown`, sem mudar o helper), com o **CI verde nas 2 rodadas** (46140088544 push e 46140091852 pull_request). **A pendência SEGUE ABERTA: o #659 ainda não está na `main`** — medido neste PR: `gh pr view 659 --json state,isDraft,headRefOid` → `OPEN`, rascunho, head `5c3a822715e4ce16d5272cb06b344d28e6e39e95`. **Faltava o passo 10** — o corpo do PR não citava o savepoint. **11:31 — o passo 10 FOI FEITO:** `dev-teardown-sp2-qw` publicou o **corpo do PR** (ENTREGA-CONCLUIDA); o corpo **cita o savepoint**, **não atribui à tolerância** o fechamento do **42883** e do **42P01** que o CI viu, e diz que o `npm run check` **não cobre o arquivo**. O sucessor apontou **2 lacunas do antecessor**: o cluster dele **ficou no disco (292 MB)** — apagado pelo orquestrador às **11:39**, depois de conferir **0 processo usando** e nenhum `postmaster.pid`, junto do log e de 1 temporário do dev — e **o tempo do `teardown` nunca foi medido**, embora o mandato mandasse; **isso vai para a conferência**. **11:39 — a conferência do ajuste foi para `conf-659-qd`** (DeepSeek V4 Pro pelo plano do Qwen, **cruzamento** com o dev Qwen). **A pendência continua ABERTA e NÃO fecha neste registro.** Fontes: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md` l.7053–7058, l.7069, l.7140–7141 e **l.7197–7202**.
+
+## P-EVIDENCIA-METADADO-EM-MEMORIA (2026-11-27) — o metadado aceito da evidência e a trilha do upload vivem só em memória: o texto da observação some no reinício, e o upload depois do reinício dá 409 — GRAVE
+
+- **status:** FECHADA em 2026-11-28, no merge deste PR (o do `B-EVIDENCIA-INDICE`); o efeito em produção vale na publicação, como o §11 do plano manda · **gravidade:** era GRAVE (perda de dado: o texto da observação) — leitura do planejador do `B-EVIDENCIA-DURAVEL`, declarada (§A6) · **escopo:** `pre-existente` (B-098e, B-108) · **dono:** `B-EVIDENCIA-INDICE` (junta completa) · **PR-alvo:** o PR desse bloco · **bloqueia:** não mais.
+- **fato (medido pelo planejador na `origin/main` `8719cf04`, diário M10 do plano do `B-EVIDENCIA-DURAVEL`, fora do repositório):** o metadado aceito da evidência vive só em memória (`src/modules/mobile/mobile-evidence-sync.ts:94`, `const syncReceipts = new Map<string, MobileEvidenceSyncReceipt>();`), e a trilha do upload também (`auditEvents` de `src/modules/evidence/evidence-storage.ts`). A observação em texto não tem arquivo e some no reinício. Depois do reinício, ou com 2 instâncias, o upload do binário dá 409 `evidence_metadata_required`: o app preserva a foto, mas a evidência trava. Não há tabela nem leitor de evidência por OS, e o `file_id` não é gravado.
+- **o que o `B-EVIDENCIA-DURAVEL` deixou pronto para este bloco:** a foto fica no armazenamento durável com a organização, a OS (do recibo), o usuário e o código da evidência na chave (`<prefixo>/<org>/mobile-evidence-wo-<OS>/<uuid>-u-<usuário>--<evidência>.<ext>`, ou `mobile-evidence-field`), e o `file_id` é derivado dela (`evfile_` + 32 hexadecimais do SHA-256 de `<provedor>:<chave>`): o índice religa o `evidence_id` listando o prefixo.
+- **itens que vão DENTRO desta pendência, para o mesmo bloco:** (1) o reenvio depois de uma resposta perdida cria um segundo objeto (sem tabela não há como deduplicar); (2) a evidência não entra na medição da franquia de armazenamento (a medição lê as 4 tabelas de anexo); (3) o app rotula todo 503 como `SCAN_FAILED`, inclusive a falha de armazenamento (`mobile/**` não mudou); (4) o mapa de recibos do checklist (`src/modules/mobile/mobile-checklist-sync.ts:169`) tem a mesma forma, e a idempotência dele depois do reinício não foi medida; (5) nota do dev do `B-EVIDENCIA-DURAVEL`: `docs/mobile-sync-contracts.md` l.397 ainda diz "com provider local protegido", fora do trecho que o bloco podia tocar.
+- **critério de encerramento:** metadado e vínculo arquivo, evidência e OS em tabela com RLS; o mesmo lote reenviado depois de reiniciar devolve `already_applied`; existe leitura da evidência por OS; teste que fica vermelho sem o conserto.
+- **FECHAMENTO (2026-11-28, `B-EVIDENCIA-INDICE`, registrado pelo dev da fatia F6 `dev-indice-f6-qw` no PR do bloco):** os 4 critérios acima estão cumpridos, cada um com o teste-dono que fica vermelho sem o conserto.
+  - **metadado e vínculo arquivo, evidência e OS em tabela com RLS:** a tabela `mobile_evidences` com RLS `ENABLE`+`FORCE` e política de isolamento (`prisma/migrations/20261127000000_add_mobile_evidences/migration.sql:100-105`), o modelo no `prisma/schema.prisma:3127-3156`, o repositório Prisma com RLS (`src/modules/mobile/mobile-evidence-prisma.repository.ts`) e o vínculo do arquivo pela troca CONDICIONAL `markFileStored` (`:89-95`, `updateMany` com `file_status: "awaiting_file"` no `where` — é o que faz dois reenvios simultâneos terem UM vencedor). Testes: `[D1]`, `[D2]`, `[D3]`, `[D4]`, `[D7]` (RLS forçado sob papel `NOSUPERUSER NOBYPASSRLS`), `[D8]` e `[D9]` em `tests/evidencia-indice-db.test.ts`.
+  - **o mesmo lote reenviado depois de reiniciar devolve `already_applied`:** a idempotência passou a ser a LINHA, não o mapa em memória — `@@unique([tenant_id, actor_user_id, client_evidence_id], map: "mobile_evidences_idem_key")` (`prisma/schema.prisma:3154`), com o ramo `duplicate` no sync (`src/modules/mobile/mobile-evidence-sync.ts:212-222`). Testes: `[D2]` ("reinício: o mesmo lote volta already_applied com o mesmo recibo, e continua 1 linha por ação"), `[D3]`, `[D4]`, `[D5]`, `[D6]` e `[D14]`; em memória, `S2`, `S3`, `S4`, `S11a` e `S11b`.
+  - **existe leitura da evidência por OS:** as 2 rotas (`src/modules/work-orders/work-order.routes.ts:255-270`), o serviço (`work-order-evidence.service.ts`) e o DTO em allowlist positiva (`work-order-evidence.dto.ts:24-50`). Testes: `L1` a `L10` em `tests/evidencia-indice-leitura.test.ts` e `[D10 rota]` / `[D10 complemento]` com banco.
+  - **teste que fica vermelho sem o conserto:** o elenco de mutações do bloco (§8.7 do plano, substituído pelo §E1.8 e somado pelas Emendas E2 e E3), medido pelo dev e re-executado pela pré-revisão e pelas cadeiras da junta.
+- **o que NÃO fecha aqui, item a item da lista "itens que vão DENTRO" acima, para nada se perder em silêncio (§A2):** **(1)** o reenvio depois de resposta perdida criar segundo objeto — FECHADO por este bloco: o ramo do reenvio responde DA LINHA, sem objeto novo (`src/modules/mobile/mobile-evidence-upload.ts:302-326`; testes `U2`, `U3`, `U7` e `[D4]`, que afirma 1 objeto e 0 `save` no reenvio). **(2)** a evidência não entrar na medição da franquia de armazenamento — segue ABERTA em `P-EVIDENCIA-FORA-DA-FRANQUIA` (já estava na `main`; mexe em cobrança → junta completa). **(3)** o app rotular todo 503 como `SCAN_FAILED`, inclusive a falha de armazenamento — segue ABERTA em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE` (dono: trilha mobile; `mobile/**` é PROIBIDO neste bloco, §10.2). **(4)** o mapa de recibos do checklist ter a mesma forma, com a idempotência depois do reinício não medida — vira `P-CHECKLIST-RECIBOS-EM-MEMORIA`. **(5)** a nota do dev do `B-EVIDENCIA-DURAVEL` sobre `docs/mobile-sync-contracts.md` ainda dizer "com provider local protegido" — vira `P-DOCS-UPLOAD-PROVEDOR-LOCAL-DEFASADO`.
+- **ressalva de publicação (do §11 do plano):** o fechamento vale no merge; **o efeito em produção vale na publicação**, e a ordem de publicação é a do §6.1 do plano — a migração ANTES da imagem nova (ela é aditiva: a imagem antiga ignora a tabela), cada passo ato do orquestrador em produção, um comando por vez, com o "pode" do dono. Antes de publicar, o §6.2 e o §6.4 do plano pedem duas medições de só-leitura (quantos lotes aceitos se perdem na troca de container; quantos objetos há sob os prefixos `mobile-evidence-wo-*` e `mobile-evidence-field`), e o resultado é informado ao dono.
+
+## P-STORAGE-FORCE-PATH-STYLE-COERCE (2026-11-27) — `CHECKLIST_STORAGE_S3_FORCE_PATH_STYLE=false` é lido como verdadeiro — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (não perde dado) · **escopo:** `pre-existente` (`src/config/env.ts`: a chave usa `z.coerce.boolean().default(true)`) · **dono:** o próximo bloco que tocar `src/config/env.ts`, ou a varredura de segurança do portão vendável · **PR-alvo:** esse mesmo bloco · **bloqueia:** não.
+- **fato (medido pelo planejador do `B-EVIDENCIA-DURAVEL`, diário M7, e no P0 do orquestrador de 27/11):** a string `false` vira `true`. Produção declara `false` e roda com `true`. Os anexos de OS gravam assim e funcionam; o `forcePathStyle` não entra na trava `G-STORAGE-DURAVEL`.
+- **critério de encerramento:** a chave usa o `booleanFlag` do próprio `env.ts`, com teste; antes de mudar, medir em produção que os 6 tipos de envio continuam gravando e lendo.
+
+## P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA (2026-11-27) — o painel de KPI cita o provedor da evidência que saiu do código — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `Kpis/**` (congelado, `D-GOV-PROPORCIONAL`; PROIBIDO no `B-EVIDENCIA-DURAVEL`) · **dono:** o próximo marco de KPI (o loop) · **PR-alvo:** o PR desse marco · **bloqueia:** não.
+- **fato (Emenda 1 §E1.6 do plano do `B-EVIDENCIA-DURAVEL`, re-medido pelo dev no ramo):** `Kpis/README.md:145`, `Kpis/kpis-history.json:77` e `Kpis/kpis-history.md:1448-1449` citam `EvidenceStorageProvider` e `LocalProtectedEvidenceStorageProvider`, que saíram do código neste bloco.
+- **critério de encerramento:** decidir, no próximo marco de KPI, se a descrição histórica do B-108 fica como está (é história) ou ganha uma nota de que o provedor saiu no `B-EVIDENCIA-DURAVEL`.
+
+## P-EVIDENCIA-TRILHA-SANEADOR-CHAVES (2026-11-27) — o saneador da trilha da evidência não nega as chaves `key`, `prefix`, `fileurl`, `endpoint` e `arn` — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (não há vazamento real no `B-EVIDENCIA-DURAVEL`: nenhum evento da trilha grava essas chaves) · **escopo:** `pre-existente` (o conjunto `sensitiveAuditKeys` e as funções de saneamento de `src/modules/evidence/evidence-storage.ts` são idênticos na base `8719cf04` e no ramo do bloco; provado por execução pela cadeira C1 da junta do #649, e o trecho do conjunto tem o mesmo md5 nos dois) · **dono:** a definir pelo orquestrador · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** achado C1-02 da cadeira C1 da junta do PR #649 (`B-EVIDENCIA-DURAVEL`); o mesmo furo já tinha sido medido no 1º ataque ao plano do bloco (`crit-evidencia-qw`), fora do repositório.
+- **fato:** `sanitizeEvidenceAuditMetadata` só remove as chaves do conjunto `sensitiveAuditKeys` (`authorization`, `bearer`, `accesstoken`, `refreshtoken`, `token`, `base64`, `file_data`, `local_path`, `path`, `bucket`, `storage_key`, `storagekey`, `absolutepath`). As chaves `key`, `prefix`, `fileurl`, `endpoint` e `arn` passam, na raiz e aninhadas. Hoje os eventos do upload não as carregam (o E13 de `tests/evidencia-duravel-storage.test.ts` confere a trilha do envio); um evento futuro que as gravasse sairia sem filtro.
+- **critério de encerramento:** o saneador nega também `key`, `prefix`, `fileurl`, `endpoint` e `arn`, na raiz e aninhadas, com teste que fica vermelho sem o conserto.
+
+## P-PLAT-CONTADOR-COBRANCA-VENCIDA (2026-11-27) — o contador de cobranças vencidas no menu da plataforma não tem número pronto no servidor — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de produto (classificação do redator do registro; a fonte não deu gravidade) · **dono:** um bloco de backend próprio, com o nível que a trava der · **bloqueia:** não.
+- **origem:** resposta `sb-06` do dono (27/11 16:13:55, os 4 contadores; `D-DONO-2711-MARCA-RESPOSTAS`) e o plano do `B-MARCA-LOGIN-SIDEBAR` (Emenda 1, E1.5). "Vencida" hoje é calculado na tela de Cobrança, com várias leituras por organização; fazer isso no menu, a cada tela, é caro, e um total pronto exige rota nova no servidor, fora de um bloco só de apresentação. Pela regra "só número real" (conflito C11 da `C-MARCA-LOGIN-SIDEBAR`), o contador não entra na sidebar enquanto o número não existir.
+- **critério de encerramento:** o servidor entrega o total de cobranças vencidas da plataforma numa leitura só, e o menu da plataforma mostra o contador (zero não aparece; erro de leitura não mostra nada).
+
+## P-PLAT-AVISOS-SEM-FONTE (2026-11-27) — o sino do console da plataforma não tem serviço de avisos — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de produto (classificação do redator do registro; a fonte não deu gravidade) · **dono:** um bloco de backend próprio · **bloqueia:** não.
+- **origem:** resposta `sb-06` do dono (27/11 16:13:55, os 4 contadores; `D-DONO-2711-MARCA-RESPOSTAS`) e o plano do `B-MARCA-LOGIN-SIDEBAR` (Emenda 1, E1.5). O console da plataforma não tem serviço de avisos; o ponto vermelho do sino de hoje é fixo, não é dado, e sai. O sino do shell da organização tem fonte e continua.
+- **critério de encerramento:** existe um serviço de avisos da plataforma, e o sino do console mostra o número real de não lidos.
+
+## P-PLAT-BUSCA-SEM-FUNCAO (2026-11-27) — a busca do console da plataforma é só um desenho, sem função — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de produto (classificação do redator do registro; a fonte não deu gravidade) · **dono:** um bloco de tela do console da plataforma · **bloqueia:** não.
+- **origem:** plano do `B-MARCA-LOGIN-SIDEBAR` (seção 4.4 e Emenda 1, E1.4). A busca desenhada no console da plataforma não abre nada: a paleta de comandos lista destinos da organização, não os da plataforma. Com a resposta `sb-04` = "sidebar", a busca não é desenhada na sidebar do console enquanto não tiver função; no shell da organização ela abre a paleta e continua.
+- **critério de encerramento:** a busca do console da plataforma tem função (os destinos da plataforma) e passa a ser desenhada na sidebar do console.
+
+## P-MARCA-SIDEBAR-BRANCA-PRETA (2026-11-27) — a sidebar só tem desenho aprovado em grafite — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de marca (classificação do redator do registro; a fonte não deu gravidade) · **dono:** o lote de telas com o dono (`D-DONO-2011-UMA-TELA-POR-LOTE`) · **bloqueia:** não.
+- **origem:** o login sai nas 3 cores (`D-DONO-2711-LOGIN-MAIS-BRANCA-E-PRETA`), mas o modelo aprovado da sidebar (`D-DONO-2711-SIDEBAR-MODELO-VIDEO`) só existe em grafite. Por enquanto a cor escolhida só aparece no login; a sidebar na Branca e na Preta pede maquete e a escolha do dono.
+- **critério de encerramento:** a maquete da sidebar na Branca e na Preta aprovada pelo dono e implementada pelos tokens `--ps-sb-*`, trocados pelo `data-tema`.
+
+## P-DOCS-NOME-CUSTO-DA-NUVEM (2026-11-27) — documentos vigentes ainda dizem "Cloud Billing" — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação (classificação do redator do registro; a fonte não deu gravidade) · **dono:** o PR semanal de registro · **bloqueia:** não.
+- **origem:** resposta `sb-08` do dono (27/11 16:14:14): o rótulo na tela passa a "Custo da nuvem". A troca na tela vai num PR próprio do `B-MARCA-LOGIN-SIDEBAR`; o contrato (§4) e o índice das referências (`docs/claude-code-handoff/screen-refs/README.md`) ganharam a nota neste registro. Os documentos vigentes que ainda dizem "Cloud Billing" (`COMPONENT_LIBRARY.md`, `PROJECT_MEMORY.md`, o `screen-refs/README.md` da raiz e os de `docs/`) ficam para depois. Registro histórico (`agent-orchestration/**`, `Kpis/**`) e nome de arquivo não mudam.
+- **critério de encerramento:** os documentos vigentes dizem "Custo da nuvem" onde falam do rótulo da tela, com o nome técnico (rota, chave e arquivo) intacto.
+
+## P-CLAMAV-FRESHCLAM-SO-NO-BOOT (2026-11-27) — a base do antivírus só é checada no boot do contêiner: uma versão nova só chega com o reinício, e o upload em produção passa a recusar com 503 quando a base em uso passa de 72 h — ALTA
+
+- **status:** ABERTA · **gravidade:** **ALTA** — era MÉDIA na 1ª redação (leitura do orquestrador no roteiro do item 27, declarada como tal); revista pelo achado F03 da revisão `rev-654-cl`, que mediu no código a recusa com 503 acima de 72 h · **escopo:** `pre-existente` (a imagem e o comando de boot do serviço de antivírus; nenhum bloco de 27/11 tocou nele) · **dono:** a definir pelo orquestrador (infra do antivírus) · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** **o upload em produção** a partir de ~03:27 de 28/11 (São Paulo), se a base em uso não mudar — não segurou o item 27 do portão, que foi provado antes desse prazo.
+- **origem:** divergência (c) declarada no fechamento do item 27 do portão em 27/11 (`D-ITEM27-DIVERGENCIAS-2711`); achado de operação do roteiro da noite, fora do repositório (`revisoes/san3/roteiro-item27-noite/`).
+- **fato (medido em produção em 27/11, das 23:08:59 às 23:09:22, no log do serviço de antivírus e no registro DNS público do fornecedor):** depois do boot do contêiner do antivírus (12:30), não houve checagem nova do `freshclam` no log. A base em uso era a 28194, que era a mais nova publicada — medido no registro DNS de `current.cvd.clamav.net` às 23:09 —, mas tinha sido publicada em 25/11. Uma versão nova da base só chegaria com o reinício do contêiner. **Autorização desta leitura, corrigida pelo achado F15 da revisão `rev-654-cl`:** a 1ª redação citava a `D-DONO-2711-LEITURA-PRODUCAO-LIBERADA`, que cobre SÓ LEITURA no BANCO do ERP em produção — e não a leitura de log na nuvem. O que cobriu esta leitura foi o "pode" do dono para a rodada do item 27, dado às 22:58 (*"pode completar a rodada direto, pode pra rodada"* — fonte: D77 do diário do roteiro do item 27, fora do repositório, em `revisoes/san3/roteiro-item27-noite/`; e o registro do orquestrador, `REGISTRO-PENDENTE.md` l.6508), que pela fonte vale para a rodada inteira, junto com o cartão `item-27` = **api**. A liberação geral de VERIFICAR na AWS só veio às 00:29 de 28/11, depois desta medição, e por isso não é a autorização dela.
+- **consequência (corrigida pelo achado F03 da revisão `rev-654-cl`; a 1ª redação dizia "sem aviso e sem medição", e o código desmente):** há medição e há recusa. `src/modules/evidence/clamav-scanner.ts:153-180` lê a data da base no `zVERSION` ANTES de cada envio (com cache de 60 s), faz o parse da data e devolve `failed: signatures_stale` quando a idade passa de `CLAMAV_MAX_DB_AGE_HOURS`, cujo padrão em produção é **72 h** (`src/config/env.ts:909-910`); o portão do upload traduz a falha do scanner em `scanner_unavailable`, que responde **503**. **O efeito real é o contrário de um enfraquecimento silencioso:** com a base **28194** de `Wed Nov 25 06:26:59 2026` (UTC), **TODO upload em produção passa a falhar fechado por volta das 03:27 de 28/11 (São Paulo)** — 72 h depois da publicação da base. Pela natureza desta pendência a base só muda com o reinício do contêiner; se o fornecedor não publica versão nova desde 25/11, reiniciar NÃO basta, e a escolha passa a ser subir o limite ou deixar o upload recusado. **Suposições declaradas pela revisão:** o relógio do contêiner em UTC e a receita em uso com os mesmos 72 h da anterior. O que o item 27 do portão garante segue garantido — a detecção em si está provada (C0: o EICAR mandado direto ao clamd volta `Eicar-Test-Signature FOUND` e o limpo volta `OK`); o que esta pendência põe em risco é a **DISPONIBILIDADE** do upload, e não a detecção.
+- **critério de encerramento:** a base é atualizada periodicamente sem reiniciar o contêiner (ou o boot passa a garantir a base corrente), com prova em log de uma atualização periódica acontecendo sem reinício; e a defasagem da base fica observável por quem opera. **Acrescentado pelo achado F03:** e o limite `CLAMAV_MAX_DB_AGE_HOURS` é compatível com o ritmo real de publicação do fornecedor, ou existe alerta antes de o limite vencer — para que o upload não volte a falhar fechado por base defasada.
+
+## P-ITEM27-TRILHA-ORG-SEM-ATOR (2026-11-27) — a trilha `tenant.modules_changed` da organização sai sem ator, enquanto a da plataforma tem: é o desenho, afirmado por teste, e o que falta é decidir se o desenho muda — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA — **reenquadrada pelo achado F11 da revisão `rev-654-cl`**: a 1ª redação dizia "a verificar" e admitia "artefato do caminho usado no roteiro", e a ref desmente — a trilha da organização sem ator é o DESENHO, afirmado por teste (o D3 de `tests/planos-modulos-porta-db.test.ts` confere a trilha dupla e afirma `actorType` = `system` na trilha da organização, sem conferir ator nenhum nela; só a trilha da plataforma tem `actor_user_id`). O que falta NÃO é medir: é decidir se o desenho muda · **escopo:** `a definir` (a escrita da trilha de mudança de módulo no `audit_logs` da organização) · **dono:** a definir pelo orquestrador · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não (não segurou o item 27 do portão).
+- **origem:** divergência (d) declarada no fechamento do item 27 do portão em 27/11 (`D-ITEM27-DIVERGENCIAS-2711`).
+- **fato (medido em 27/11 na C5 do roteiro, em `READ ONLY` com `ROLLBACK`, depois da mudança de módulos da 1ª organização real):** a trilha da PLATAFORMA (`organization.modules_changed`, em `platform_audit_logs`) sai com ator; a trilha da ORGANIZAÇÃO (`tenant.modules_changed`, em `audit_logs`) sai sem ator.
+- **o que falta decidir (era "o que falta medir"; reenquadrado pelo achado F11):** a trilha da organização sem ator é comportamento do produto, e já está exercitada por execução — `tests/planos-modulos-porta-db.test.ts` (D1 a D11) exercita a transação e as duas trilhas, e o **D3** afirma a trilha dupla (1 linha em `platform_audit_logs` e 1 em `audit_logs`, só com os metadados permitidos), com `actor_user_id` na trilha da plataforma e `actorType` = `system` na da organização. A leitura da C5 em produção bate com o desenho: `tenant.modules_changed | tenant | t | f` (`tem_ator` = f). Falta, portanto, a DECISÃO — o desenho continua como está, ou a trilha da organização passa a gravar o ator da mudança.
+- **critério de encerramento:** o dono ou o orquestrador decide o desenho, e a entrada fecha por um dos dois lados — (a) a trilha da organização passa a gravar o ator da mudança, com teste que fica vermelho sem o conserto; ou (b) o desenho é mantido (a trilha da organização é `system` de propósito), e a pendência é fechada como descartada com a prova anexada (o D3 de `tests/planos-modulos-porta-db.test.ts` e a leitura da C5 em produção).
+
+## P-PLANO-SAN3-TABELA-41-SEM-MARCA (2026-11-28) — a tabela do §4.1 do portão não sustenta, sozinha, o "71 de 71" que o registro publica — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (é defeito de registro, não de produto: nenhum item volta a abrir por isto) · **escopo:** `pre-existente` (as 10 linhas já estão sem marca na base `f657162be`; o PR #654 só publicou a contagem) · **dono:** a definir pelo orquestrador (candidato: o próximo PR de registro que tocar no `PLANO_SAN3.md`) · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** achado F21 da revisão `rev-654-cl` do PR #654 (o registro da noite de 27/11). O achado é pré-existente, tem evidência de origem na base e, pelo §C7.1-ter(a), não reprova o bloco: vira esta pendência nomeada, com bloco dono.
+- **fato (medido no head `41abc1320` e na base `f657162be`, por script que lê cada linha `| N |` da tabela do §4.1 de `docs/revisoes/SAN3/PLANO_SAN3.md` e procura marca de fechamento na linha inteira):** a tabela tem **71 linhas numeradas**. No head, **61** têm marca de fechamento (`✓` ou FECHADO) e **10 não têm marca nenhuma** — os itens **1, 2, 4, 8, 11, 13, 17, 19, 39 e 45**. Na base eram 60 com marca e 11 sem: as mesmas 10 mais o item 27, que o PR #654 marcou. A única fonte do "71 de 71" publicado no registro e no estado é a linha do orquestrador da noite (*"o portão fica em 71 de 71"*), que fica fora do repositório.
+- **consequência:** o documento do portão, lido sozinho, não sustenta o 100% publicado — 10 itens aparecem sem nenhuma marca de fechamento. Quem auditar o gate pela tabela não reproduz a contagem, e o número publicado fica dependendo de uma fonte que o leitor do repositório não consegue abrir.
+- **medida de contorno já tomada no PR #654:** o `status-geral.md` e a linha do item 27 no `PLANO_SAN3.md` passam a dizer de onde vem o "71 de 71" e quantas linhas da tabela têm marca. Falta o conserto da tabela em si.
+- **critério de encerramento:** cada uma das 10 linhas recebe a sua marca de fechamento (com o PR, o SHA e a prova, no estilo das linhas 25, 26 e 28) OU a tabela ganha uma nota, item a item, dizendo por que essas 10 linhas não têm marca e onde está a prova delas — e a contagem publicada no registro passa a bater com o que a tabela mostra.
+
+## P-SESSAO-DIR-TROCA-SOZINHA (2026-11-27) — o resolvedor de pasta de sessão da orquestração troca de pasta sozinho no meio do trabalho, e o vigia fica cego para os braços — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA de processo (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade) · **escopo:** `ferramenta de orquestração, FORA do repositório` (o resolvedor de pasta de sessão; medido neste PR: `git grep -ln sessao-dir` na árvore dá **0** ocorrência, então nenhum arquivo rastreado depende dele) · **dono:** o orquestrador, no início de cada sessão · **PR-alvo:** nenhum (não há código do repositório a mudar) · **bloqueia:** não.
+- **origem:** erro de ferramenta do orquestrador às 23:52 de 27/11, registrado fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.6550 a l.6552) e listado como erro 3 da §5 da conferência de completude da madrugada de 28/11.
+- **fato:** o script que resolve a pasta de sessão escolheu outra pasta sozinho, no meio da noite. O vigia que lê os arquivos de status dos braços passou a olhar a pasta errada e ficaria cego para 3 braços. Nenhum id de pasta vai para o repositório (regra de higiene do repositório público).
+- **conserto já dito na fonte:** fixar a variável de ambiente da pasta de sessão (`ERP_SESSAO_DIR`) no início da sessão, antes de lançar qualquer braço ou vigia.
+- **divergência declarada (§A2), sem consolidação silenciosa:** a conferência de completude marcou este item como "a conferir — é pendência do repositório ou só da ferramenta, que fica fora dele?". **Leitura do redator, declarada (§A6):** entra aqui porque o mandato deste PR de registro a lista e porque o registro de pendências é a única trilha durável que o orquestrador lê antes de cada bloco; o `escopo` acima diz de forma explícita que o conserto NÃO é em arquivo rastreado. Se o orquestrador decidir que pendência de ferramenta fica só no diário dele, esta entrada é fechada como descartada com esta linha de motivo.
+- **critério de encerramento:** a pasta de sessão é fixada por variável de ambiente no início de cada sessão, com a conferência escrita no roteiro de abertura (o vigia e os braços leem a mesma pasta), e nenhuma troca espontânea volta a aparecer; OU a entrada é descartada por decisão registrada do orquestrador, com o motivo.
+
+## P-CLAMAV-IDADE-PELA-PUBLICACAO (2026-11-28) — o portão do antivírus mede a idade da base pela data de PUBLICAÇÃO, e não pela última conferência com o fornecedor: quando ele passa dias sem publicar, o portão fecha com a base em dia — ALTA
+
+- **status:** ABERTA · **gravidade:** **ALTA** (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade. É a mesma classe da irmã `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`, e o efeito é a recusa de TODO envio de arquivo em produção) · **escopo:** `pre-existente` (o critério de idade está no portão do upload: `src/modules/evidence/clamav-scanner.ts:153-180`, com o limite em `src/config/env.ts:909-910`) · **dono:** decisão de DESENHO do dono (o critério do portão) e, depois dela, um bloco próprio · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** sim, em produção — desde ~03:27 de 28/11 (hora por CÁLCULO, não medida: medir pediria um envio de teste em produção, que é escrita) todo envio de arquivo em produção é recusado, pelo app e pelo portal, enquanto o fornecedor não publicar base nova e o dono não decidir.
+- **origem:** alerta de produção de 28/11, confirmado no código às 00:46 e relido às 03:55; o achado de produto foi declarado "a registrar" às 02:14 no registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.6636). A causa externa está pesquisada em `PD-ANTIVIRUS-BASE-PARADA-2026-11-28` (`docs/omega-pd.md`), com 47 fatos conferidos por verificação adversarial.
+- **fato (o critério):** o portão lê a data da base no `zVERSION` do serviço e devolve `failed: signatures_stale` quando a idade passa de `CLAMAV_MAX_DB_AGE_HOURS`, cujo padrão em produção é **72 h**. A idade é contada desde a DATA DE PUBLICAÇÃO da base, e não desde a última conferência bem-sucedida com o fornecedor. Quando o fornecedor passa dias sem publicar, a base em uso é a mais nova que existe e mesmo assim o portão fecha.
+- **fato (a parada medida em 28/11, das 02:14 às 02:40, em 3 fontes públicas do fornecedor):** a base mais nova publicada era a **28194**, de **25/11**. Confirmaram: (1) o registro DNS do fornecedor, renovado às 02:00 de São Paulo; (2) o cabeçalho do arquivo da base no servidor de download; (3) o arquivo diferencial da versão seguinte, que dá 404. A pesquisa achou relatos de outros sistemas desde 27/11 e um chamado aberto no projeto do antivírus em 28/11 às 03:07 UTC, sem resposta da equipe; e precedentes de parada de ~48 h (03 a 05/11/2026) e ~85 h (14 a 17/11/2025). **Não é defeito nosso:** o fornecedor parou de publicar, e reiniciar o contêiner não resolve.
+- **sem perda de dado (LIDO no código da `origin/main`, NÃO medido em produção):** `signatures_stale` vira `scanner_unavailable` no portão (`src/modules/evidence/upload-gate.ts:183`), que responde **503** (`src/modules/evidence/upload-gate.ts:104`); o app trata o 503 como falha de varredura e **preserva** a foto no aparelho, marcada para reenvio (`mobile/flutter_app/lib/core/evidence/evidence_upload.dart:199-207` e `:264` — a foto local só é apagada com o status `stored`/`uploaded`); no portal web o usuário vê a recusa e continua com o arquivo para tentar de novo. Nas duas saídas do dono não há perda; na que deixa o portão fechado, o trabalho espera.
+- **liga-se a:** `P-CLAMAV-FRESHCLAM-SO-NO-BOOT` (a base só é checada no boot do contêiner) e ao cartão aberto `antivirus-idade` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`), que é a MITIGAÇÃO provisória (subir o limite), não o conserto do critério.
+- **critério de encerramento:** o dono decide o desenho e o portão passa a medir o que prova que a base está em dia — por exemplo, comparar a versão carregada com a anunciada no registro DNS do fornecedor, ou medir a última conferência bem-sucedida do atualizador — com teto pela data para não reabrir o buraco que a `P-CLAMAV-FRESHCLAM-SO-NO-BOOT` cobre, e com teste que fica vermelho sem o conserto.
+
+## P-MARCA-MENU-APARENCIA-A11Y (2026-11-28) — a estrutura ARIA do painel de cores do sistema (um grupo de opções dentro de um menu) não é a recomendada, e a pendência citada no código não tinha entrada — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de acessibilidade (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade. Não quebra função: o painel funciona pelo teclado, com alvo de 44 px e ordem de Tab) · **escopo:** `novo` (nasceu na fatia L do `B-MARCA-LOGIN-SIDEBAR`, PR #655, mergeado às 01:51 de 28/11) · **dono:** o próximo bloco que tocar o menu de aparência, ou a revisão de acessibilidade do portão vendável · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** dívida de registro apontada pelo porteiro pós-merge do #655 (`porteiro-655-cx3`, parecer BLOQUEADO para a fatia P, 28/11 02:16): a pendência é citada **no código, no plano e na revisão** e não tinha entrada em `agent-orchestration/controle/pendencias.md`.
+- **fato (medido neste PR, na `main` `201c50389`):** a única ocorrência do id na árvore é o comentário de `frontend/src/modules/appearance/AppearanceMenu.tsx:191`, que diz: *"A estrutura ARIA do painel (um `radiogroup` dentro de `role="menu"`) é a pendência `P-MARCA-MENU-APARENCIA-A11Y` (E2.1.4)."* O painel "Cores do sistema" (Grafite, Branca e Preta) é uma preferência pessoal e usa `role="radiogroup"` com `role="radio"` de propósito — nunca `menuitemradio` — para não mudar o que os testes do menu contam; as setas andam e escolhem dentro do grupo, sem passar para os itens do menu.
+- **o que está em aberto:** um grupo de opções aninhado dentro de `role="menu"` é uma estrutura que as recomendações de acessibilidade tratam com ressalva, e o bloco a adotou por restrição de teste, declarando a dívida em vez de resolvê-la. Falta a revisão da estrutura (ou a confirmação registrada de que ela é aceitável), com o comportamento do leitor de tela conferido.
+- **critério de encerramento:** a estrutura ARIA do painel de cores é revista por quem entende de acessibilidade e o resultado fica registrado — se mudar, o código, o comentário da l.191 e os testes do menu saem juntos; se for confirmada como aceitável, esta entrada fecha como descartada com a prova anexada e o comentário da l.191 deixa de apontar para pendência aberta.
+
+## P-REPO-NOMES-DE-RECURSO-NA-MAIN (2026-11-28) — a `main` já tem nome de recurso de nuvem em arquivos rastreados, e o repositório é PÚBLICO — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade. É exposição de informação de infraestrutura em repositório público, **sem segredo**: nenhum dos trechos medidos traz chave, ARN, credencial nem preço contratado novo) · **escopo:** `pre-existente` (todos os arquivos são anteriores ao PR #654, que foi o primeiro a aplicar a regra do repositório público a um diff de registro) · **dono:** a definir pelo orquestrador (a política é dele) · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** achado `R654-NEW-01` (MEDIO) da re-revisão `rerev-654-cx5` do PR #654, que deu VOLTA às 02:49 de 28/11 porque o diff de registro acrescentava o nome da receita de execução da API na nuvem, proibido pela §5 das lições dos braços. Ao tratar o achado, o orquestrador mediu que a `main` **já tinha** o nome do serviço do antivírus em arquivos de votos do `B-AV-REAL` (registro fora do repositório, l.6713), e declarou a pendência "a registrar".
+- **fato (medido neste PR, na `main` `201c50389`, com `git grep -l` — o nome NÃO é reproduzido aqui, pela mesma regra que gerou esta pendência):** o nome do serviço do antivírus aparece em **16 arquivos rastreados**. Classificados um a um:
+  - **4 são o serviço LOCAL do compose, e não recurso de nuvem:** `docker-compose.yml:36` e `:60` (as chaves de `services:`), `.github/workflows/ci.yml:498-547` (os comandos `docker compose … <serviço>` do job do antivírus), `docs/deployment.md:530` e `:547` (os mesmos comandos, no roteiro local) e `tests/avreal-compose-topology.test.ts` (que afirma a topologia do compose). **Isto responde o "a conferir" da conferência de completude:** nestes 4, o nome é o do serviço local.
+  - **6 são votos e evidências da junta do `B-AV-REAL`:** `agent-orchestration/omega/juntas/votos/B-AV-REAL/00-inspetor.md` (1 ocorrência), `B-AV-REAL-emenda-junta.md` (5), `c2-evidencia.md` (2), `c2-voto.json` (1), `c3-evidencia.md` (4) e `conf-evidencia.md` (2). A fonte falava em "5 arquivos de votos"; a medida dá 6 arquivos, sendo 5 de voto ou evidência e 1 de emenda.
+  - **3 são documentos do bloco:** `docs/revisoes/SAN3/B-AV-REAL-plano.md`, `docs/revisoes/SAN3/B-AV-REAL-dev.md` (13 ocorrências) e `docs/revisoes/SAN3/B-AV-REAL-emenda-junta.md` (5).
+  - **1 é `docs/omega-pd.md:1446` e `:1449`** — a entrada PD sobre a topologia de OUTRO provedor, onde o nome é proposta de desenho e não recurso nosso.
+  - **1 é `tests/av-base-subida.test.ts`** — o teste de subida da base.
+  - **1 é `docs/infra/roteiro-aws-cloudshell.md`** — o roteiro de infraestrutura na nuvem, que **concentra nome de recurso por natureza**: o serviço do antivírus, o cluster de produção, os grupos de log e o serviço de descoberta, cada um com o comando de fazer, o de conferir e o de desfazer. Os nomes NÃO são reproduzidos aqui.
+- **regra violada:** §5 das lições dos braços (nada de nome de recurso de nuvem em arquivo rastreado, commit ou PR) e a regra de ouro 8 da Parte B do contrato (allowlist de exposição). O `R654-NEW-01` foi o primeiro caso em que a regra foi aplicada a um diff; este registro mostra que o passivo é anterior.
+- **critério de encerramento:** o orquestrador decide e registra a política — por exemplo, (a) nome de recurso de nuvem só no roteiro de infraestrutura, tratado como exceção declarada com o motivo; (b) em nenhum arquivo rastreado, com a reescrita dos 16 arquivos sem perder o fato que cada um registra; ou (c) outra — e os arquivos fora da política escolhida são ajustados. Enquanto a política não for decidida, nenhum diff NOVO acrescenta nome de recurso: a §5 das lições dos braços segue valendo para os braços, e o `grep` do mandato de registro segue dando 0.
+
+## P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE (2026-11-28) — o filtro de período do rateio do custo da nuvem: o objeto comum das 4 tabelas passa a ter teste, e o filtro próprio de cada uma das outras 3 segue sem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador da Emenda E2 do `B-EVIDENCIA-INDICE`, declarada na fonte) · **escopo:** `pre-existente` (o residual — o filtro próprio por tabela — é igual na `main`; o bloco do índice não o conserta, e a cobertura do objeto comum vem da saída (a) da Emenda E2, que ainda está em rascunho no #653) · **dono:** a definir pelo orquestrador (candidato: o bloco que tocar o rateio do custo da nuvem) · **PR-alvo:** a definir · **bloqueia:** não (não segurou a Emenda E2 nem o #653).
+- **origem:** Revisão 2 da Emenda E2 do plano do `B-EVIDENCIA-INDICE`, 28/11 04:20, fora do repositório (`~/erp-pausa-2026-10-03/planos/plano-B-EVIDENCIA-INDICE.md`: o bloco PRÉ-EXISTENTE declarado da l.1720 e a "medida a mais" da l.1862); citada no registro do orquestrador (l.6874) e na lista de pendências do plano (l.1812).
+- **fato — a cobertura que existe:** o rateio do custo da nuvem soma o tamanho dos arquivos das 4 tabelas de anexo (`checklist_attachments`, `work_order_attachments`, `attachments` e `damage_attachments`) pelo MESMO critério — o registro criado até o fim do período —, aplicado pelo objeto comum `storageWhere` de `src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts:471`, que as 4 consultas da l.472-493 compartilham (lido na `origin/main` `201c50389`). A Emenda E2 adotou esse critério como **fato de desenho** para a evidência (a evidência segue o mesmo filtro dos outros anexos) e, na **saída (a)** do plano, criou o caso **`T-STO-db-8`**, com datas em meses diferentes, mais as mutações E2-A6, E2-A7 e E2-A8, cada uma das quais o deixa vermelho. **O `T-STO-db-8` prende o objeto COMUM `storageWhere`, com linhas fora do período em `attachments` E na evidência** — logo, aplicada a saída (a), as 4 tabelas antigas NÃO seguem sem teste: a semente do caso inclui uma delas, e o que ela prova vale para o critério que as 4 compartilham. **O que hoje não tem teste é o limite do período:** na `main` a mutação E2-A8 (as 5 tabelas sem filtro de período) sobrevive aos 9 casos de hoje do `tests/san3-03-derived-basis-db.test.ts` (`# tests 9 · # pass 9 · # fail 0 · # skipped 0`, medido pela Revisão 2 em cluster próprio); o `T-STO-db-1` soma as 4 tabelas, mas todas as linhas da semente estão DENTRO do período (`created_at: ctx.periodStart`), então nenhuma prende a data do filtro.
+- **residual exato (como o plano o declara, l.1720 e l.1862):** continua sem teste que uma das outras 3 consultas — `checklist_attachments`, `work_order_attachments` ou `damage_attachments` — ganhe um filtro PRÓPRIO, divergente do objeto comum. Com o `T-STO-db-8` o critério comum fica preso; o critério de cada tabela, não.
+- **por que importa:** é por esse critério que se reparte dinheiro entre as organizações. Com a cobertura presa só no objeto comum, uma tabela que deixar o `storageWhere` e passar a filtrar por outra data (por exemplo, a data em que o arquivo chegou) não deixa nenhuma guarda vermelha.
+- **critério de encerramento:** cada uma das 4 consultas de anexo tem teste que fica vermelho se ela trocar o objeto comum `storageWhere` por um filtro próprio divergente, com datas em meses diferentes e na forma do `T-STO-db-8`; OU a entrada é fechada como descartada, com a prova de que um teste já existente na `main` cobre o critério por tabela.
+
+## P-WO-LEITURA-DB-COMENTARIOS-DEFASADOS (2026-11-28) — os comentários do teste de leitura com banco ficaram defasados de propósito, pela Emenda E3 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (a fonte diz "não grave"; não muda comportamento nenhum — é comentário) · **escopo:** `novo` (nasceu da Emenda E3 do `B-EVIDENCIA-INDICE`, aplicada no #653 em 28/11) · **dono:** a família do `B-WO-LEITURA` · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não (não segurou o bloco do índice).
+- **origem:** Emenda E3 do plano do `B-EVIDENCIA-INDICE`, §E3.4, 28/11 05:20, fora do repositório (plano local l.1932); registrada no diário do dev que a aplicou e conferida pela cadeira de outra casa (`revisoes/mobile/conf-e3-indice-q4.md`, l.43).
+- **fato:** a E3 trocou UMA linha de `tests/wo-leitura-scope-db.test.ts` — a contagem da l.252, de 19 para 21, porque as rotas novas R19 e R20 entraram no censo. Os comentários das **l.41** e **l.295-296** do mesmo arquivo, que dizem "as 18 do bloco", "19" e "16", ficaram como estavam e passaram a estar defasados. A E3 os deixou assim **de propósito**: o limite da emenda era uma linha só, e mexer neles sairia do PERMITIDO. A defasagem foi declarada no plano e neste registro, não escondida.
+- **critério de encerramento:** os comentários das l.41 e l.295-296 de `tests/wo-leitura-scope-db.test.ts` passam a dizer a contagem real, e o arquivo continua verde (a contagem da l.252 não muda).
+
+## P-EVIDENCIA-FORA-DA-FRANQUIA (2026-11-28) — os bytes do arquivo da evidência do app não entram na franquia de armazenamento, e o comentário do medidor fica defasado se o rateio passar a contá-los — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do planejador do `B-EVIDENCIA-INDICE`, declarada na fonte; mexe em cobrança → junta completa) · **escopo:** `pre-existente` (o medidor de arquivos lê as 4 tabelas de anexo; a evidência do app nunca esteve nele) · **dono:** o bloco de assinatura que tocar o medidor (é o mesmo dono da irmã `P-EVIDENCIA-FORA-DO-RATEIO`, que o plano prevê criar SÓ se o dono escolher a saída (b) do cartão `indice-rateio`; as duas fecham juntas, porque a ordem do inventário do rateio é a que o medidor de arquivos declara seguir) · **PR-alvo:** o desse bloco · **bloqueia:** não.
+- **origem:** plano do `B-EVIDENCIA-INDICE`, §3.5 (era o R9 do plano anterior) e a tabela de pendências do §11 (l.761), fora do repositório; citado no registro do orquestrador às 02:28 (l.6657).
+- **divergência declarada (§A2), sem consolidação silenciosa:** a fonte dá esta pendência como "já existente", e a conferência de completude mediu que ela **NÃO existe** nem na `main` nem no ramo `feat/evidencia-indice` — só no plano local, em 6 ocorrências. A fonte também abriu a pergunta: *"quem a registra, o PR do bloco ou o de registro?"*. **Leitura do redator, declarada (§A6):** registra este PR de registro, porque o PR do bloco (#653) está em RASCUNHO, tem escopo de código e depende da decisão do dono no cartão `indice-rateio`; se o bloco vier a registrá-la também, vale a entrada do bloco e esta vira referência, com a duplicidade resolvida por quem mergear por último.
+- **fato:** os bytes do arquivo da evidência do app não entram na medição da **franquia** de armazenamento (o que a organização paga no plano): o medidor de arquivos lê as 4 tabelas de anexo, e a evidência não está entre elas. Como está no plano que o dono aprovou, essa parte fica para um bloco de cobrança próprio — o bloco do índice NÃO a muda.
+- **acrescentado pela Emenda E2 (só se o dono escolher a saída (a) do cartão `indice-rateio`):** o comentário de `src/modules/subscription-billing/metering/metering.types.ts:9` ("a ordem aqui é a ordem do inventário") passa a estar defasado — o inventário do rateio teria 5 tabelas e o medidor de arquivos, 4. O arquivo é PROIBIDO para o bloco do índice e não é editado por ele; a correção fica para o dono desta pendência, que é quem pode editar o arquivo.
+- **critério de encerramento:** os bytes do arquivo da evidência do app entram na medição da franquia de armazenamento, com o comentário do `metering.types.ts` alinhado ao inventário real, e com teste que fica vermelho sem o conserto, por junta completa (mexe em cobrança).
+
+## P-SAN305-T11G-SEM-COMPLETUDE (2026-11-28) — o censo T11g confere que a tabela declarada existe e tem a trava forçada, mas NÃO confere que a lista bate com o que a rota lê — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador da Emenda E2, declarada na fonte) · **escopo:** `pre-existente` (a superfície fechada do censo T11g; medido igual na `main` e no head do bloco do índice) · **dono:** a família de censos do `B-SAN3-05` · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não (não segurou o `B-EVIDENCIA-INDICE` nem a Emenda E2, e o bloco NÃO a conserta).
+- **origem:** prova [E2.r1] da Emenda E2 do plano do `B-EVIDENCIA-INDICE`, §E2.2 (plano local l.1487 e l.1847), fora do repositório. **Divergência declarada (§A2):** o registro do orquestrador NÃO a cita, e o plano a dá como "registrada em `controle/pendencias.md`" (l.1812) — não estava. Este PR a registra.
+- **fato (medido pelo planejador e reproduzido na fonte):** a lista de tabelas da rota do rateio no censo 3 (`tests/san3-05-leituras-de-plataforma-db.test.ts:70`) **já omite** `tenant_usage_daily`, que é ENABLE+FORCE em `src/modules/subscription-billing/metering/censored-tables.ts:109` e que a rota LÊ (`src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts:532`, `tx.tenantUsageDaily.findFirst`). É assim na `main` e no head `399edae54` do bloco (o diff desse arquivo só acrescenta `mobile_evidences`).
+- **consequência:** o T11g confere que cada tabela DECLARADA existe e tem a trava de isolamento forçada; ele NÃO confere COMPLETUDE — que a lista declarada bata com o que a rota lê de fato. Uma rota pode ler tabela com isolamento forçado sem declará-la, e o censo passa verde.
+- **critério de encerramento:** o T11g (ou um censo irmão) passa a conferir a completude da lista contra o que a rota lê, e `tenant_usage_daily` entra na lista do censo 3 ou a omissão é justificada por escrito; com teste que fica vermelho sem o conserto.
+
+## P-KPI-VELOCIDADE-ROTULOS-SOBREPOSTOS (2026-11-28) — 11 dos 12 rótulos de data do gráfico "Blocos entregues por semana" do painel de KPI se sobrepõem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de painel (classificação da revisão do #658, que a deu como "BAIXO, preexistente"; não pesou no veredito) · **escopo:** `pre-existente` (medido IGUAL na `main` e no head do #658; o PR do marco não mexeu no layout) · **dono:** um bloco de painel de KPI · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** achado A4 (11) da revisão independente do PR #658 (`rev-kpi-658`, 28/11 05:19), confirmada pela re-checagem (`rerev-kpi-658`, 06:35: "os achados 11 e 12 seguem como estavam"). **O id não existe na fonte:** a revisão deu o achado sem id, e o nome desta entrada é do redator do registro (leitura declarada, §A6). O #658 só mexeu em `Kpis/**` e não criou entrada para ele.
+- **fato (medido pela revisão, por script que serve a pasta `Kpis/` da `main` e a do head e mede as caixas dos rótulos de data do `#chart-velocity` a 1440 px):** **12 rótulos de data, 11 sobrepostos** — o mesmo número antes (`Snapshot de 23/11/2026 · versão KPI-MARCO-2026-11-23`) e depois (`Snapshot de 28/11/2026 · versão KPI-MARCO-2026-11-28`). O eixo do gráfico de ritmo de entrega desenha um rótulo por semana e não os afasta, então o texto se sobrepõe e a data fica ilegível no painel aberto no navegador.
+- **por que importa:** o `Kpis/index.html` é o artefato principal da política de KPI (§C3 item 0) — é ele que o dono abre para ver onde o projeto está. Um eixo ilegível é dado que existe e não se consegue ler.
+- **critério de encerramento:** os rótulos de data do `#chart-velocity` não se sobrepõem na largura em que o painel é lido (rotação, passo maior entre rótulos ou texto alternativo), medido pelo mesmo script da revisão, com o guard `tests/kpi-dashboard-charts.test.ts` verde e sem depender de biblioteca nova (o painel é SVG inline, zero dependência — PD-004).
+
+## P-KPI-PAINEL-ICONE-404 (2026-11-28) — o painel de KPI não declara ícone: toda abertura em modo servido dá um 404 de `/favicon.ico` no console — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de painel (classificação da revisão do #658, "BAIXO, preexistente"; não pesou no veredito) · **escopo:** `pre-existente` (`Kpis/index.html` não muda há marcos; medido que o PR do #658 não o tocou) · **dono:** um bloco de painel de KPI · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** achado A5 (12) da revisão independente do PR #658 (`rev-kpi-658`, 28/11 05:19), confirmada pela re-checagem (`rerev-kpi-658`, 06:35: "o 12 apareceu de novo na tela"). **O id não existe na fonte:** o achado veio sem id, e o nome desta entrada é do redator do registro (leitura declarada, §A6).
+- **fato (medido pela revisão, com o painel aberto no navegador em modo servido):** a abertura produz **um único erro de console**, `Failed to load resource: the server responded with a status of 404`, que é o pedido automático de `/favicon.ico`. O `index.html` do painel não declara ícone; a revisão provou que o PR do marco não o alterou. Não houve `pageerror` nem `requestfailed` — **nenhum erro vem do painel em si.**
+- **por que importa:** um erro de console a cada abertura suja a única sinalização que o revisor tem para achar erro de verdade no painel, e é o que faz cada revisão gastar um passo provando que o 404 é inofensivo.
+- **critério de encerramento:** a abertura do painel em modo servido não registra erro de console — declarando um ícone (em linha, sem arquivo novo, para não quebrar a abertura por `file://`) ou suprimindo de outra forma o pedido —, medido no navegador e registrado na revisão seguinte.
+
+## P-KPI-CARTOES-LINGUAGEM-DE-DONO (2026-11-28) — 4 BAIXO de linguagem e de forma nos cartões do painel de KPI, achados na re-checagem do #658 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (os 4 achados são de forma e de linguagem; a re-checagem mediu que **nenhum é fato errado** — nenhum número, nenhuma contagem e nenhuma atribuição de teste está errada) · **escopo:** `novo` (nasceu no conserto do #658, mergeado às 06:35 de 28/11) · **dono:** o **PRÓXIMO MARCO DE KPI** (atribuição do mandato deste PR de registro) · **PR-alvo:** o do próximo marco · **bloqueia:** não.
+- **origem:** os 4 achados novos (N1 a N4) da re-checagem `rerev-kpi-658` (28/11 06:35), que deu **SEGUE** no #658 com os 11 itens fechados por execução e deixou estes 4 para a triagem (§C7 item 10(3)). O registro do orquestrador os nomeou às 06:35 e deu o id `P-KPI-CARTOES-LINGUAGEM-DE-DONO`.
+- **itens (os 4, como a fonte os lista):**
+  1. **N1 — a trilha técnica nos cartões:** os cartões do #637, do #639 e do #642, em "Entregas recentes", falam em linguagem técnica onde o painel fala com o dono (a forma do cartão).
+  2. **N2 — o título do cartão do #648 e os títulos sem fonte declarada (as DUAS partes, como a fonte as define):** **(a)** o título do cartão diz MAIS do que o PR: o PR é "a plataforma liga módulo de organização sem assinatura" e o corpo diz que passa a gravar de verdade **só para organização SEM assinatura em vigor**, enquanto o título do cartão ("Módulos de organização ligam e desligam de verdade") omite o "sem assinatura" — o `resumo`, logo abaixo, traz o limite; **(b)** os 13 títulos dos cartões são uma constante digitada (`TITULOS`) no script de conserto do marco, que ficou fora do repositório: 9 são iguais aos do rascunho anterior e 4 são novos (#645, #648, #649 e #644), e o diário declara a origem dos resumos, mas não a dos títulos. A re-checagem conferiu os 13 contra o título e o corpo de cada PR, e só o do #648 generaliza.
+  3. **N3 — a localização de 1 fonte do #639:** o cartão cita "título do squash" como fonte, e a fonte real está em outro lugar.
+  4. **N4 — 1 linha do diário do conserto:** a rodada de CI atribuída está errada no diário (fora do repositório), não no painel.
+- **por que importa:** o §C3 item 0 faz do `Kpis/index.html` a ENTREGA, e o painel é lido pelo dono. Cartão com trilha técnica é o mesmo defeito que a Parte B §3 proíbe na tela: termo técnico onde quem lê não é técnico.
+- **critério de encerramento:** o próximo marco de KPI reescreve os cartões na linguagem do dono (N1); fecha as DUAS partes do N2 — o título do cartão do #648 não diz além do PR (traz o limite "sem assinatura") **e** a origem dos títulos dos cartões passa a ser declarada no diário do marco, como já é a dos resumos; corrige a citação de fonte do #639 (N3); e acerta a linha do diário (N4) — com o guard `tests/kpi-dashboard-charts.test.ts` verde e o `FROZEN` byte a byte igual ao JSON.
+
+## P-PLAT-ORG-MODULOS-TELA-RESTOS (2026-11-27) — o que a cláusula de módulos da organização não cobriu — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela · **escopo:** resíduo da Emenda 1.6 do `B-PLAT-ORG-REAL` (PR #646) · **dono:** o orquestrador, que a passa ao próximo bloco de tela da plataforma · **bloqueia:** não.
+- **origem:** E1.6.2 da Emenda 1.6. A cláusula cobre o selo, a chave e as mensagens depois do PATCH; os cinco pontos abaixo ficam de fora dela, de propósito. As linhas citadas são as do head final do PR #646 em `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx`.
+- **itens:** (1) a l.28 mostra o texto cru do erro de rede; (2) a l.65 chama qualquer falha do GET de "Módulos não encontrados"; (3) a lista vazia sai sem pedir confirmação, e com o `B-PLANOS-MODULOS` isso desliga tudo — é decisão de produto e vai ao dono num cartão da página de decisões, não trava o PR-b; (4) o botão Salvar (l.78) não se desliga durante o envio, então um duplo clique gera dois PATCH (leitura do código, não medido); (5) não há aviso de sucesso depois do 200.
+- **anterioridade:** os itens 1 e 2 já existiam antes do bloco (na base `8719cf045`, l.31 e l.57).
+- **critério de encerramento:** cada item tem conserto com teste de tela, ou decisão registrada do dono que o dispensa; o item 3 só fecha com a resposta do dono.
+
+- **apenso (2026-11-28, PR #646):** item 3 resolvido na Emenda 1.7 (E1.7.5).
+
+## P-CLAMAV-VOLTA-72H (2026-11-28) — o limite de idade da base do antivírus está em 168 h de forma provisória em produção e tem de voltar a 72 h quando o fornecedor publicar base nova — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (é a volta de uma trava de segurança afrouxada em produção; **classificação do redator deste registro, declarada — §A6**: a fonte não dá gravidade) · **escopo:** produção — **a receita da API e o serviço da API** (nenhum nome de recurso de nuvem entra aqui: repositório PÚBLICO, Parte B §2 item 8) · **dono:** **o orquestrador** · **PR-alvo:** nenhum — é ato de operação na nuvem, **com o "pode" do dono** · **bloqueia:** não bloqueia bloco de código; **bloqueia ter como fechada a volta do limite de 72 h**.
+- **origem:** decisão **`D-DONO-2811-ANTIVIRUS-168H-PROVISORIO`** — a fala do dono às ~07:26 de 28/11, literal: *"podde fazer a provisorio"*, isto é, **a opção A do cartão `antivirus-idade`**. Aplicada das **07:27 às 07:30**: **a revisão 6 da receita da API** (a comparação por máquina deu exatamente 1 diferença em relação à revisão 5: a variável em 168) e **o serviço da API na revisão 6**, estável às **07:30:20** (1 implantação `COMPLETED`; a tarefa nova `RUNNING` e `HEALTHY` desde 07:28:31; a API respondeu 200 às 07:29 e às 07:30). Os JSON da receita, com os valores de ambiente, foram apagados depois do uso. Fonte: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md` l.7034–7041 e l.7105–7109.
+- **fato:** o limite de idade da base (`CLAMAV_MAX_DB_AGE_HOURS`) está em **168 h** na receita em uso; estava em **72 h** na revisão 5. Enquanto valer 168 h, o portão do upload de evidência (`src/modules/evidence/clamav-scanner.ts`, que devolve `signatures_stale`, e `src/modules/evidence/upload-gate.ts`, que o traduz em 503 `scanner_unavailable`) só fecha com a base mais velha que 168 h. **A base do fornecedor NÃO mudou:** conferido às 08:16–08:19, o DNS do fornecedor tinha sido atualizado às **08:00**, mas a daily **segue em 28194** — ainda não há base nova. **Impacto medido nos logs da API:** **desde 03:00, 0 eventos** de `signatures_stale`, `evidence_scan_failed`, `scanner_unavailable`, `evidence/upload` e `attachments` — ninguém tentou enviar arquivo enquanto o portão esteve fechado; as ~1741 linhas com "scan" são "Job completed." (nível 30, informativo), amostradas em 400.
+- **critério de encerramento:** o DNS `current.cvd.clamav.net` mostrar uma daily **acima da 28194**, **o antivírus a carregar**, e **o serviço da API voltar à revisão 5** — `aws ecs update-service --task-definition <família>:5` — **com o "pode" do dono**, conferido depois por leitura (revisão em uso = 5, limite de volta a 72 h, serviço estável e API 200). **Enquanto os 168 h valerem, o orquestrador confere a versão no DNS a cada sessão.**
+- **relação com as outras (esta NÃO as fecha):** `P-CLAMAV-IDADE-PELA-PUBLICACAO` (ALTA — o portão mede a idade pela data de PUBLICAÇÃO, e não pela última conferência com o fornecedor) e `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`. Os 168 h são provisórios justamente porque o fornecedor passa dias sem publicar base nova (ver `PD-ANTIVIRUS-BASE-PARADA-2026-11-28` em `docs/omega-pd.md`).
+
+## P-WEB-FAVICON-AUSENTE (2026-11-28) — o site publicado não tem ícone de aba: a conferência no ar registrou um 403 no `favicon.ico` — BAIXA
+
+- **status:** ABERTA · **gravidade:** **BAIXA** (como a fonte a dá) · **escopo:** `pre-existente` — **"o site não tem ícone, desde antes"**, isto é, desde antes do login novo publicado na manhã de 28/11 · **dono:** um bloco de tela/publicação do portal web · **PR-alvo:** a definir pelo orquestrador · **bloqueia:** não.
+- **origem:** a **conferência no ar da publicação do login (P7, 07:28:51 de 28/11)**, que rodou navegador sem interface **nas 3 cores, web e celular**: os **6 casos estão certos** (o título, o `data-tema`, o logo certo em cada cor, sem rolagem lateral, sem "Tenant" e 0 pedido falho) e **o único erro de console é um 403 no `favicon.ico`**. A fonte nomeia a pendência e a gravidade no mesmo lugar. Fonte: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md` l.7048–7051.
+- **fato:** o site publicado não declara ícone de aba, e o pedido automático de `favicon.ico` volta **403**. **Não há outro erro de console** na conferência — o login novo está no ar desde 07:28, conferido nas 3 cores.
+- **por que importa:** um erro de console a cada abertura suja a única sinalização que a conferência no ar tem para achar erro de verdade na publicação, e faz cada conferência gastar um passo provando que o pedido do ícone é inofensivo.
+- **AVISO DE DUPLICIDADE PARCIAL, declarado (§A2, sem consolidação silenciosa):** `P-KPI-PAINEL-ICONE-404` é da **mesma classe**, mas é **OUTRO objeto**: aquela é o **painel de KPI** aberto em modo servido, com **404**; esta é o **site publicado**, com **403**. As duas seguem abertas, cada uma com o seu critério.
+- **critério de encerramento:** a abertura do site publicado **não registra erro de console por causa do ícone** — declarando um ícone (em linha, sem arquivo novo que a publicação não sirva) ou suprimindo de outra forma o pedido —, medido na **conferência no ar seguinte, nas 3 cores e nos 2 formatos (web e celular)**.
+
+## P-EVIDENCIA-SEM-TELA (2026-11-28) — a evidência do app é legível por rota, mas nenhuma tela a mostra — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do planejador do §11 do plano do `B-EVIDENCIA-INDICE`, declarada na fonte) · **escopo:** `frontend/**` e `mobile/**` — os dois PROIBIDOS neste bloco (§10.2) · **dono:** o lote de telas de Ordens de Serviço, com o dono · **PR-alvo:** o lote de telas de OS · **bloqueia:** não (nenhuma pendência nova segura este bloco, §11 do plano).
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE` (pendências novas) e o cartão `indice-tela` = **servidor-agora** (27/11 22:07:17), registrado em `D-DONO-2711-CARTOES-NOITE`: o servidor do índice vai agora, e a TELA entra no lote de telas de OS, definida com o dono — não nasce avulsa.
+- **fato (medido no ramo `feat/evidencia-indice`):** as 2 rotas de leitura existem, estão no censo e têm teste — `GET /api/v1/work-orders/:workOrderId/evidences` e `GET /api/v1/work-orders/:workOrderId/evidences/:evidenceId/download` (`src/modules/work-orders/work-order.routes.ts:255-270`), com o DTO pronto em `src/modules/work-orders/work-order-evidence.dto.ts:24-50`. Nenhuma tela as consome: `grep -rn "evidences" frontend/src` devolve vazio e `grep -rn "evidences/" mobile/flutter_app/lib` devolve vazio. O Detalhe da OS mostra os anexos (`work-order-attachment*`), não a evidência do app.
+- **por que importa:** o dado existe, é durável e é autorizado, mas o usuário não o alcança. É a metade "tela" da decisão do dono, que ficou para o lote.
+- **critério de encerramento:** a tela no Detalhe da OS, definida no lote de telas de Ordens de Serviço com o dono, consumindo as 2 rotas, com os estados obrigatórios (loading/skeleton, empty, error, acesso não permitido) e as 3 aparências aprovadas (`D-TELAS-SAEM-COM-TRES`), partindo da tela-modelo do módulo (`D-TELAS-SEGUEM-O-PADRAO`).
+
+## P-EVIDENCIA-CAMPO-SEM-LEITOR (2026-11-28) — a evidência de escopo `field` (sem OS) é guardada e não tem rota de leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador do §11 do plano, declarada) · **escopo:** `src/modules/**` (rota nova) · **dono:** a definir com o dono (a regra de quem a vê não está escrita) · **PR-alvo:** o bloco que decidir a regra · **bloqueia:** não.
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE`; é a leitura declarada (2) de `D-EVIDENCIA-INDICE`, que o dono pode desfazer numa linha.
+- **fato (medido no ramo):** o sync aceita os 3 tipos de campo — `evidence.field_photo`, `evidence.field_signature` e `evidence.field_observation` (`src/modules/mobile/mobile-evidence-sync.ts:137-139`), sob a permissão `field_location:send`, e os grava com `scope = 'field'` e `work_order_id` NULL (a migração força `("scope" = 'work_order') = ("work_order_id" IS NOT NULL)`, `prisma/migrations/20261127000000_add_mobile_evidences/migration.sql:43`). O repositório só expõe leitura POR OS: `listByWorkOrder` e `findByIdForWorkOrder` (`src/modules/mobile/mobile-evidence.repository.ts:23-24`; Prisma em `mobile-evidence-prisma.repository.ts:117-130`). Não há rota que liste a evidência de campo.
+- **por que importa:** o dado é guardado e não é alcançável. Não pertence a OS nenhuma, e não há regra escrita de quem a vê — por isso não foi inventada aqui.
+- **critério de encerramento:** a regra de quem vê a evidência de campo, decidida pelo dono e registrada, mais a rota com teste de escopo e de isolamento entre organizações, no padrão das 2 rotas deste bloco (allowlist positiva, sem chave nem bucket, §2.8).
+
+## P-EVIDENCIA-TRILHA-EM-MEMORIA (2026-11-28) — os eventos `evidence.upload.*` continuam só em memória: a trilha de tentativas recusadas some no reinício — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador do §11 do plano, declarada) · **escopo:** `src/modules/evidence/evidence-storage.ts` e o módulo de auditoria · **dono:** o bloco de auditoria · **PR-alvo:** o bloco que levar a trilha para `audit_logs` · **bloqueia:** não.
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE`.
+- **fato (medido no ramo):** a trilha é um array em memória do processo — `const auditEvents: EvidenceAuditEvent[] = [];` (`src/modules/evidence/evidence-storage.ts:97`), com `push` em `:102`, leitura em `:110` e o `length = 0` do reset de teste em `:117`. A LINHA da evidência já guarda quem, quando e o quê (o ator, as datas, a situação do arquivo e o checksum), mas a trilha das tentativas RECUSADAS — `evidence.upload.rejected`, `scan_failed`, `storage_failed`, e os 3 eventos que este bloco acrescentou à união (`index_failed`, `replayed`, `orphan_object`, `evidence-storage.ts:67-69`) — não sobrevive ao reinício.
+- **por que importa:** é justamente a trilha do que DEU ERRADO que some; o que deu certo fica na linha. Nenhum dos eventos carrega chave, bucket nem caminho, então levá-los ao banco não pede exceção ao §2.8.
+- **critério de encerramento:** os eventos `evidence.upload.*` gravados em `audit_logs`, com allowlist positiva de metadados (nunca `storage_key`, `storage_provider`, bucket, caminho, `tenant_id` externo ou binário), e teste que fica vermelho sem a gravação.
+
+## P-EVIDENCIA-OBJETO-ORFAO (2026-11-28) — objeto no armazenamento sem linha na tabela: o que a limpeza "melhor esforço" não apagou e as fotos guardadas antes de a tabela existir — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador do §11 do plano, declarada; **não é perda de dado** — o que sobra é objeto sem índice) · **escopo:** leitura no provedor de armazenamento + `mobile_evidences` · **dono:** a varredura de segurança do portão · **PR-alvo:** a varredura · **bloqueia:** não.
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE` (risco R2) e §6.3 do plano (as fotos guardadas pelo `B-EVIDENCIA-DURAVEL` antes de a tabela existir).
+- **fato (medido no ramo):** há DUAS fontes de objeto sem linha. **(1)** quando o banco falha ao ligar o arquivo à linha, o servidor apaga o próprio objeto em "melhor esforço" e responde 503 (`src/modules/mobile/mobile-evidence-upload.ts:462-481`: o `deleteObject` na l.472 e o evento `evidence.upload.orphan_object` na l.476, com `reason: "cleanup_failed"` na l.481); se a limpeza falha, o objeto sobra. **(2)** entre a publicação do `B-EVIDENCIA-DURAVEL` e a deste bloco, cada foto aceita virou objeto com a organização, a OS, o usuário e o código da evidência no nome, SEM linha — a tabela ainda não existia. Esses objetos não aparecem na leitura nova.
+- **por que importa:** objeto sem linha é custo de armazenamento que ninguém vê e que nenhuma rota alcança. O nome do objeto dá a organização, a OS, o usuário e o código, mas NÃO dá a observação, o nome de quem assinou nem a posição — esses se perderam com o metadado em memória (§6.2 do plano).
+- **critério de encerramento:** varredura que lista os prefixos `mobile-evidence-wo-*` e `mobile-evidence-field`, cruza com a tabela `mobile_evidences` e RELATA a diferença (organização, contagem e datas). **Apagar só com decisão nominal do dono** — é remoção de dado sem volta (§C7.5). Religar objeto a linha pede roteiro próprio com emenda escrita, e é escrita em produção: só com o "pode" do dono, um comando por vez (§6.4 do plano).
+
+## P-EVIDENCIA-LISTA-SEM-PAGINACAO (2026-11-28) — a lista da evidência por OS não pagina, igual ao anexo de OS — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador do §11 do plano, risco R7, declarada) · **escopo:** `src/modules/work-orders/work-order-evidence.service.ts` e o repositório · **dono:** junto com a tela (`P-EVIDENCIA-SEM-TELA`) · **PR-alvo:** o bloco da tela · **bloqueia:** não.
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE` (risco R7: "a lista de evidências de uma OS cresce sem paginação" · mitigação: "segue o molde do anexo, sem paginação").
+- **fato (medido no ramo):** a lista devolve todas as linhas da OS sem limite — `findMany` com `where` e `orderBy: [{ created_at: "desc" }]`, sem `take` (`src/modules/mobile/mobile-evidence-prisma.repository.ts:117-123`); o repositório em memória idem (`src/modules/mobile/mobile-evidence.repository.ts:109-114`). É o mesmo comportamento do anexo de OS, que este bloco seguiu de propósito para não criar padrão novo.
+- **por que importa:** uma OS com muitas fotos devolve um corpo grande de uma vez. Hoje o volume real é baixo; o risco é de escala, não de correctness.
+- **critério de encerramento:** paginação (ou limite com aviso) decidida junto com a tela, no mesmo padrão que o anexo de OS adotar — as duas listas paginam juntas, para não haver dois comportamentos na mesma aba.
+
+## P-EVIDENCIA-SHA-DECLARADO-NAO-CONFERIDO (2026-11-28) — o SHA-256 declarado no manifesto não é comparado com o do arquivo enviado depois — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do planejador do §11 do plano, declarada) · **escopo:** `pre-existente` (medido igual na `main`: o upload sempre conferiu só o SHA que vem com ele) · **dono:** o próximo bloco que tocar o upload da evidência · **PR-alvo:** esse bloco · **bloqueia:** não.
+- **origem:** §11 do plano do `B-EVIDENCIA-INDICE`.
+- **fato (medido no ramo):** o app declara `sha256` no manifesto (`POST /api/v1/mobile/sync/evidence-actions`, payload de foto e assinatura) e declara `sha256` de novo no form do upload. O servidor confere SÓ o segundo: `declaredSha256` vem do campo `sha256` do form (`src/modules/mobile/mobile-evidence-upload.ts:156`), é validado como 64 hexadecimais (`:215`) e comparado com o SHA calculado dos bytes recebidos (`:229-232`, `400 sha256_mismatch`). O SHA declarado no manifesto não vira coluna da tabela — o modelo `MobileEvidence` (`prisma/schema.prisma:3127-3156`) tem `fingerprint_sha256` (l.3137, o fingerprint de idempotência da AÇÃO) e `checksum_sha256` (l.3145, o do ARQUIVO, calculado pelo servidor), e nenhum dos dois é o SHA que o manifesto declarou — e ele nunca é comparado com o do arquivo guardado. A linha guarda o checksum DO ARQUIVO (`checksum_sha256`, calculado pelo servidor), que é o que vale.
+- **por que importa:** um app que declare um SHA no manifesto e envie outro arquivo no upload não é pego pela divergência ENTRE as duas declarações. Não é perda de dado nem quebra de isolamento: o que fica gravado é sempre o SHA que o servidor calculou dos bytes que recebeu.
+- **critério de encerramento:** o próximo bloco que tocar o upload decide, com o dono do app, se a divergência entre o SHA do manifesto e o do arquivo passa a ser recusa (e com qual reason) ou se o SHA do manifesto deixa de ser pedido; qualquer das duas saídas com teste que fica vermelho sem ela.
+
+## P-CHECKLIST-RECIBOS-EM-MEMORIA (2026-11-28) — o mapa de recibos do sync de checklist tem a mesma forma em memória que o índice da evidência tinha: a idempotência depois do reinício não foi medida — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (não medida — o que se afirma aqui é que a forma é a mesma e que NINGUÉM mediu o efeito; declarada) · **escopo:** `pre-existente` (`src/modules/mobile/mobile-checklist-sync.ts`, anterior a este bloco; PROIBIDO no `B-EVIDENCIA-INDICE`, §10.2) · **dono:** o próximo bloco que tocar o sync de checklist · **PR-alvo:** esse bloco · **bloqueia:** não.
+- **origem:** item (4) da lista "itens que vão DENTRO desta pendência" de `P-EVIDENCIA-METADADO-EM-MEMORIA`, que este bloco FECHA pelo critério dela. O item (4) NÃO é coberto pelo critério de encerramento (que é sobre a evidência) e não está no §11 do plano do `B-EVIDENCIA-INDICE`; é carregado para cá com id próprio para não se perder em silêncio no fechamento (§A2).
+- **fato (medido no ramo):** `const syncReceipts = new Map<string, MobileChecklistSyncReceipt>();` (`src/modules/mobile/mobile-checklist-sync.ts:169`) — a MESMA forma que o índice da evidência tinha antes deste bloco (`const syncReceipts = new Map<...>()` em `mobile-evidence-sync.ts`, que a F2a substituiu pelo repositório). O que NÃO foi medido, e por isso não se afirma aqui: se o sync de checklist repete efeito depois do reinício ou com 2 instâncias. As respostas de checklist têm caminho próprio de persistência (`mobile-checklist-sync.ts:684,699`, citado em `P-O6R-B07B-MOBILE-RETRY-PERMANENTE`), então o recibo em memória pode ou não ser a única guarda.
+- **por que importa:** é a classe de defeito que este bloco acabou de fechar para a evidência (perda de estado no reinício). Se o checklist tiver a mesma exposição, ela é do mesmo tamanho e ninguém a mediu.
+- **critério de encerramento:** medir a idempotência do `POST /api/v1/mobile/sync/checklist-actions` depois de reinício e com 2 instâncias, com teste; se repetir efeito, dar a ela o mesmo tratamento durável que o índice da evidência recebeu (tabela ou coluna de recibo, com RLS e teste que fica vermelho sem ele). Se a medição mostrar que o caminho persistido já cobre, registrar a medição e fechar sem código.
+
+## P-DOCS-UPLOAD-PROVEDOR-LOCAL-DEFASADO (2026-11-28) — `docs/mobile-sync-contracts.md` ainda descreve o "provider local protegido" que saiu do código no `B-EVIDENCIA-DURAVEL` — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação · **escopo:** `docs/mobile-sync-contracts.md` (a seção `POST /api/v1/mobile/evidence-uploads`) · **dono:** o próximo bloco que tocar essa seção, ou o orquestrador num PR de registro · **PR-alvo:** qualquer um dos dois · **bloqueia:** não.
+- **origem:** item (5) da lista "itens que vão DENTRO desta pendência" de `P-EVIDENCIA-METADADO-EM-MEMORIA` — a nota do dev do `B-EVIDENCIA-DURAVEL`, que na época registrou o item como "fora do trecho que o bloco podia tocar". Carregado para cá com id próprio, pelo mesmo motivo do item (4): o fechamento não pode apagá-lo em silêncio (§A2).
+- **fato (medido no ramo):** `docs/mobile-sync-contracts.md:402` diz *"Status B-108: parcial endurecido; upload multipart local/dev apos metadata sync, com **provider local protegido**, scanner testavel e auditoria segura sem expor storage interno."* O provedor local protegido do B-108, que gravava no diretório temporário do servidor, SAIU do código no `B-EVIDENCIA-DURAVEL` — o próprio `docs/api.md:206` já diz isso ("o provedor local protegido do B-108, que gravava no diretorio temporario do servidor, saiu do codigo"), e o upload grava pelo provedor da D-014, o mesmo dos anexos de OS (S3 em produção).
+- **por que não foi consertado neste bloco, declarado:** o §A1.6 do plano pôs as duas seções da evidência deste documento no PERMITIDO da F6, mas ENUMEROU as frases que o bloco muda (a idempotência, as 4 chaves recusadas, a persistência fora do manifesto, os erros seguros do upload) e escreveu que "nenhuma outra seção do documento muda". A l.402 não está entre as enumeradas. Editá-la seria mudança não mandada; deixar de registrá-la seria consolidação silenciosa. Ficou o registro.
+- **critério de encerramento:** a linha passa a nomear o provedor real (o da D-014, o mesmo dos anexos de OS) e a situação real do contrato, por quem tocar a seção — sem mudar nenhuma outra frase.
+
+## P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE (2026-11-28) — o fundo colorido do ícone dos indicadores da maquete usa tokens que o CSS do front não tem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a pré-revisão deu MEDIO ao conjunto P646-21, de 8 subitens, e não deu gravidade a este subitem: é a cor de fundo de um ícone, sem dado nem regra) · **escopo:** subitem 2 do P646-21 da pré-revisão do #646, `dentro-do-bloco` (a base tinha o ícone colorido, e no PR-b ele ficou cinza neutro; a E1.5.5 proíbe a cor literal), adiado por conflito (§A2), e não por tamanho · **dono:** o bloco `B-MARCA`, na fatia que levar ao CSS do sistema os tokens da base de cores (proposta da Emenda 1.7; o redator a mantém, e o orquestrador pode trocá-la — §A6) · **PR-alvo:** o PR dessa fatia · **bloqueia:** não.
+- **origem:** P646-21, subitem 2, da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e C21 da Emenda 1.7 do `B-PLAT-ORG-REAL`; o conflito está em `D-PLAT-ORG-B-E17-ICONE-FUNDO-VALE-A-E155`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** a maquete do lote, aprovada pelo dono em 24/11, pinta o fundo do ícone de cada indicador com `var(--success-soft)`, `var(--danger-soft)`, `var(--warning-soft)`, `var(--primary-soft)` e `var(--violet-soft)`. Nenhum dos cinco existe em `frontend/src` (0 ocorrência na `main` `80e9fc4ba` e no ramo `b52b9ed83`, medido pelo redator). A E1.5.5 do plano só admite token já existente e medido, sem cor literal nem paleta derivada do logo. No head `139cdfdda`, o fundo do ícone era cinza neutro (pré-revisão).
+- **terreno que andou:** desde o #655, o `:root` de `frontend/src/styles/tokens/tokens.css` tem quatro tokens de fundo (`--ps-grafite-fundo`, `--ps-ok-fundo`, `--ps-perigo-fundo` e `--ps-aviso-fundo`); nenhum tem o nome dos cinco da maquete. Usá-los aqui é decisão do bloco dono, não deste registro.
+- **critério de encerramento:** os indicadores da lista de organizações ganham o fundo colorido do ícone que a maquete aprovada desenha, com tokens que existem no CSS (sem cor literal), conferido nas três aparências de cor do sistema.
+
+## P-PLAT-ORG-PLANO-SO-SE-AUSENTE-NO-SERVIDOR (2026-11-28) — o servidor aceita o PUT de assinatura por cima de uma assinatura que já existe e apaga o contrato negociado; a tela do #646 fecha o caminho, o servidor não — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é o resíduo no servidor de um achado grave da classe "erra dinheiro", hoje latente, porque nenhuma tela chega a esse caminho depois do C02 da Emenda 1.7) · **escopo:** `pre-existente` (o serviço de assinatura, `src/modules/subscription-billing/plans/subscriptions.service.ts`; `src/**` é PROIBIDO no PR-b, e o diff do #646 tem 0 caminho em `src/`, medido no ramo `b52b9ed83`) · **dono:** um bloco novo de backend, `B-ASS-ESCRITA-SEGURA-DA-PLATAFORMA` (id proposto pela Emenda 1.7; o bloco ainda não existe; o redator mantém o id, e o orquestrador pode trocá-lo — §A6), com junta completa (escrita de dinheiro) · **PR-alvo:** o PR desse bloco · **bloqueia:** não.
+- **origem:** P646-02 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e C02 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão, no head `139cdfdda`):** um clique na tela trocou o plano `starter` por `business`; numa organização com contrato negociado, o preço próprio `150.00` virou nulo, o vencimento passou de 5 para 10 dias e a nota sumiu.
+- **fato (medido por execução pela `crit-e17-q4`: o 422 do 2º PUT do mesmo dia, contra a API da `main` em memória; a troca da assinatura de dia anterior, no serviço, com o repositório em memória):** o PUT por cima de uma assinatura de dia anterior fecha a anterior e perde o preço negociado (15000 centavos para nulo), o vencimento (5 para 10) e a nota; o 2º PUT do mesmo dia responde 422 `subscription_retroactive` e deixa a assinatura intacta.
+- **o que o #646 já faz (C02):** a tela só liga plano onde não há assinatura: relê a assinatura no clique, não envia o PUT se ela existir ou se a leitura falhar, e o corpo é só `{planCode, validFrom}`. Pela porta da API, o servidor continua trocando às cegas (o fato acima).
+- **liga-se a:** é pré-requisito da tela de contrato da pergunta `plano-troca-tela` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`, cartão (3)), se o dono a quiser; e à irmã `P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR`, do mesmo bloco dono.
+- **critério de encerramento:** o servidor deixa de trocar às cegas uma assinatura que já existe (a Emenda 1.7 propõe aceitar este PUT só quando não há assinatura), com teste que fica vermelho sem o conserto, por junta completa; a forma é decisão de desenho do bloco.
+
+## P-PLAT-ORG-PERFIL-PUT-SEM-GUARDA-NO-SERVIDOR (2026-11-28) — o PUT dos dados da empresa grava o corpo inteiro: um corpo incompleto apaga o que estava preenchido, e não há volta — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é o resíduo no servidor de um achado grave da classe "perde dado", hoje latente, porque a tela do #646 só salva por cima de uma leitura boa, C01 da Emenda 1.7) · **escopo:** `pre-existente` (é contrato declarado na rota: `src/modules/subscription-billing/statements/statements.platform.routes.ts:543`, "PUT incompleto é rascunho aceito", na `main` `80e9fc4ba`; `src/**` é PROIBIDO no PR-b) · **dono:** o mesmo bloco novo, `B-ASS-ESCRITA-SEGURA-DA-PLATAFORMA` (id proposto pela Emenda 1.7, mantido pelo redator — §A6), com junta completa (perda de dado) · **PR-alvo:** o PR desse bloco · **bloqueia:** não.
+- **origem:** P646-01 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 (Revisão 1) e C01 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão, no head `139cdfdda`):** com a leitura do perfil falhando, a tela mandou um PUT com `document`, `email` e `address` nulos, e o servidor respondeu 200; o perfil passou de completo a incompleto, e a tela disse "concluídos". Com a leitura só atrasada 5 s, o efeito foi o mesmo.
+- **fato (leitura de código da Emenda 1.7, não executada):** a trilha da gravação guarda só `complete`, `missingCount` e `paymentMethod` (o dado pessoal fica fora, por desenho), então não há volta. Qualquer cliente que mande o corpo incompleto apaga o perfil.
+- **o que o #646 já faz (C01):** o diálogo só salva por cima de uma leitura boa, com os 11 campos, e o corpo leva o perfil lido com só o que a pessoa mudou.
+- **critério de encerramento:** o servidor não anula campo preenchido sem um sinal explícito de limpeza, ou a escrita passa a ter volta; a forma é decisão de desenho do bloco; com teste que fica vermelho sem o conserto, por junta completa.
+
+## P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE (2026-11-28) — o diálogo de suspender da maquete descreve o corte do PR-d; até lá, a tela fica com o texto de hoje — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: o texto de hoje é verdadeiro, e o que falta é a composição da maquete) · **escopo:** o PR-d do `B-PLAT-ORG-REAL` (a maquete marca 5 dos 6 itens da lista com "vem no PR-d") · **dono:** o PR-d do `B-PLAT-ORG-REAL`, que entrega o corte e, com ele, o texto e o botão "Suspender e cortar tudo" · **PR-alvo:** o PR-d · **bloqueia:** não.
+- **origem:** C06 da Emenda 1.7 do `B-PLAT-ORG-REAL` (Revisão 1) e triagem da E1.7.1; o conflito está em `D-PLAT-ORG-B-E17-SUSPENDER-E-O-PR-D`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** o diálogo de suspender da maquete aprovada lista o que a suspensão corta (a equipe, o portal do proprietário, o portal da autoridade, os rastreadores, os avisos e as rotinas automáticas); 5 dos 6 itens levam a marca "vem no PR-d", e o aviso dos veículos fala do proprietário e da autoridade, cujos portais só param no PR-d. No PR-b, o texto ao suspender não muda e o botão diz "Suspender".
+- **critério de encerramento:** o PR-d entrega o corte e, junto, o diálogo de suspender com a composição da maquete (a lista, o aviso dos veículos e o botão "Suspender e cortar tudo"), com teste de tela; o aviso dos veículos só entra com a recusa da liberação medida nos três caminhos (equipe, proprietário e autoridade).
+
+## P-PLAT-LAYOUT-RODAPE-PERFIL-FIXO (2026-11-28) — o rodapé da barra da plataforma diz "Super-administrador" para qualquer sessão, até a só de leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de tela (classificação do redator do registro, declarada — §A6; a fonte não deu gravidade: é rótulo, não dá permissão) · **escopo:** `pre-existente` (rótulo fixo em `frontend/src/layouts/PlatformLayout.tsx:242-244`, igual no `139cdfdda`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`; `frontend/src/layouts/**` é PROIBIDO no PR-b) · **dono:** o bloco de shell que a `P-WEB-SHELL-CELULAR-ROLA-DE-LADO` já propõe (proposta da Emenda 1.7, mantida pelo redator — §A6) · **PR-alvo:** o primeiro PR desse bloco · **bloqueia:** não.
+- **origem:** fato fora do mandato da reprodução do P646-04, na pré-revisão do #646 (fora do repositório), levado à triagem da E1.7.1 e à 11.8 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** o rodapé da barra lateral da plataforma mostra "Admin Plataforma" e "Super-administrador" em qualquer sessão, inclusive na que só lê. São textos fixos do layout, não lidos da sessão.
+- **critério de encerramento:** o rodapé mostra o perfil que veio da sessão (no rótulo de UI, §3 do contrato), ou deixa de mostrar perfil, com teste de tela numa sessão só de leitura.
+
+## P-WEB-PAGE-HEADING-ROW-NAO-MEDIDO (2026-11-28) — 42 arquivos do front usam o cabeçalho em linha que, na tela de organizações, esticava o botão; ninguém mediu os outros — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (pendência de medição; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (as regras `.page-heading` e `.page-heading--row` de `frontend/src/styles/app.css` são anteriores ao bloco; `git grep -l -F 'page-heading page-heading--row'` em `frontend/src` dá 42 arquivos na base `8719cf045`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`, medido pelo redator) · **dono:** o lote de telas com o dono (`D-DONO-2011-UMA-TELA-POR-LOTE`): cada tela do lote mede o seu cabeçalho · **PR-alvo:** o PR de cada tela do lote · **bloqueia:** não.
+- **origem:** precisão do P646-15 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e 11.8 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão na tela de organizações, a 1440 px):** a regra `.page-heading` (`display: grid`, `app.css:351`) vence a `.page-heading--row` (`:96`, que põe em linha), e o botão "Nova organização" ficava esticado, com 478 px, embaixo do subtítulo. O #646 trocou esse cabeçalho pelo `PageHeader` da biblioteca (C15). Ninguém mediu se o botão estica nas outras telas que usam a mesma classe. Abaixo de 768 px o `app.css` empilha o cabeçalho por desenho, então o peso do achado está na largura de computador.
+- **critério de encerramento:** cada tela que usa `page-heading page-heading--row` tem o cabeçalho medido no navegador quando passar pelo seu lote (título e subtítulo, com as ações à direita, §11 item 4 do contrato), e a que esticar o botão é consertada no PR da própria tela.
+
+## P-PLAT-ORG-ESC-NO-PAINEL (2026-11-28) — com o foco dentro do painel aberto da lista, o Esc não fecha o painel — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teclado (a pré-revisão a deu como INFO, pré-existente; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (o `onKeyDown` fica só no `<tr>` de `frontend/src/components/dense-list/DenseExpandableRow.tsx`, desde o `B-SAN3-12b`; o diff do PR-b nesse arquivo só acrescenta `expandable`) · **dono:** o PR-c do `B-PLAT-ORG-REAL`, o próximo que toca estas telas · **PR-alvo:** o PR-c · **bloqueia:** não.
+- **origem:** P646-41 da pré-revisão do #646 (INFO, fora do repositório) e triagem da E1.7.1 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato (medido pela pré-revisão):** com o foco dentro do painel, o Esc não fecha (`openCount 1`); com o foco na linha, fecha.
+- **critério de encerramento:** o Esc fecha o painel aberto também com o foco dentro dele, e o foco volta à linha, com teste de teclado.
+- **apenso (2026-11-28, Emenda 1.7, fato N7):** o `Modal` de `components/ui` também não fecha com Esc; a maquete fecha (l.1373). Pela leitura do código, nenhum dos 5 diálogos da tela de organizações fecha com Esc; a medida no navegador é da conferência do #646. É anterior ao bloco (o `Modal` sem tecla vem de `fb0ea65ba`, de 26/05/2026), e a pergunta ao dono é o cartão `esc-dialogos` (`D-ORQUESTRADOR-2811-CARTOES-ABERTOS`).
+- **apenso (2026-11-28, Emenda 1.9, A-13):** além do Esc, o `Modal` da biblioteca precisa levar o foco para o diálogo, prender o Tab enquanto ele estiver aberto e devolver o foco ao botão que o abriu. A peça fica em `frontend/src/components/ui`, fora do permitido no #646, e alcança todos os diálogos. O bloco dono é `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, que reúne este tratamento de foco com a resposta do dono a `esc-dialogos` = (a): um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-13):** o A-13 é **MÉDIO**: o tratamento de foco precisa entrar no diálogo, prender o Tab e voltar ao botão que abriu. A pendência-mãe segue **BAIXA** para o Esc do painel. O bloco `B-BIBLIOTECA-DIALOGOS-ESC-E-FOCO`, ligado à resposta `esc-dialogos` = (a), é o bloco que fecha os dois.
+
+## P-PLAT-ORG-ROTA-MODULOS-SEM-LINK (2026-11-28) — a página de módulos da organização não tem link em tela nenhuma — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de navegação (a pré-revisão a deu como INFO, pré-existente; classificação do redator do registro, declarada — §A6) · **escopo:** `pre-existente` (igual na base `8719cf045` e no head do PR) · **dono:** o PR-c do `B-PLAT-ORG-REAL`, o próximo que toca estas telas · **PR-alvo:** o PR-c · **bloqueia:** não.
+- **origem:** P646-42 da pré-revisão do #646 (INFO, fora do repositório) e triagem da E1.7.1 da Emenda 1.7 do `B-PLAT-ORG-REAL`. Registrada pelo C28 da Emenda 1.7.
+- **fato:** a rota `/platform/tenants/:tenantId/modules` existe (`frontend/src/App.tsx:258`, na `main` `80e9fc4ba` e no ramo `b52b9ed83`), e nenhuma tela leva a ela: só se chega pelo endereço.
+- **critério de encerramento:** a página de módulos da organização ganha um caminho na tela, com teste que segue o link até ela; ou a rota sai, por decisão registrada.
+
+## P-TESTE-T40-NOME-23-ENDPOINTS (2026-11-28) — o nome do T40 dizia 23 endpoints, e a asserção é 80 — FECHADA
+
+- **status:** FECHADA no PR #646 (Emenda 1.7 do `B-PLAT-ORG-REAL`, carona do C09; vale no merge) · **gravidade:** BAIXA de teste (a pré-revisão a deu como BAIXO) · **escopo:** `pre-existente` (nome e asserção iguais na base `8719cf045`) · **dono:** o dev da Emenda 1.7 · **bloqueia:** não mais.
+- **origem:** P646-33 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1, C09 e 11.8 da Emenda 1.7. Registrada pelo C28 da Emenda 1.7.
+- **fato:** em `frontend/tests/san3-06b-navegacao-plataforma.test.ts`, o nome do T40 dizia "inventário conserva 23 endpoints", e a asserção é `endpoints sob /api/v1/platform = 80`.
+- **fechamento:** commit `853599e51` do ramo `feat/plat-org-real-b` (fatia F2, C09, PR #646), que dá ao teste o nome literal da E1.7.6: `T40 módulos não vaza código interno e inventário conserva 80 endpoints`. Prova, em `frontend/`: `grep -cF 'T40 módulos não vaza código interno e inventário conserva 80 endpoints' tests/san3-06b-navegacao-plataforma.test.ts` = `1` e `grep -c 'conserva 23 endpoints' tests/san3-06b-navegacao-plataforma.test.ts` = `0`, medidos pelo redator no ramo `b52b9ed83` (por `git show`); a `conf-646-qw` repete no objeto final.
+
+## P-TESTE-FIXTURE-COM-NOME-DE-PESSOA (2026-11-28) — a fixture do teste do detalhe da organização usava nome e e-mail de pessoa — FECHADA
+
+- **status:** FECHADA no PR #646 (Emenda 1.7 do `B-PLAT-ORG-REAL`, que a previa como carona do C11; vale no merge) · **gravidade:** BAIXA de teste (a pré-revisão a deu como BAIXO) · **escopo:** `pre-existente` (a linha está na base `8719cf045`, l.152, desde o commit `179b52c28`, de 2026-07-21, PR #256) · **dono:** o dev da Emenda 1.7 · **bloqueia:** não mais.
+- **origem:** P646-34 da pré-revisão do #646 (fora do repositório), triagem da E1.7.1 e 11.8 da Emenda 1.7. O plano do bloco pede nomes de fixture neutros nos testes. Registrada pelo C28 da Emenda 1.7.
+- **fato:** `frontend/tests/platform-tenant-detail.smoke.test.tsx` tinha, numa fixture, o nome e o e-mail de uma pessoa (os valores não se repetem aqui).
+- **fechamento:** commit `10e4437d7` do ramo `feat/plat-org-real-b` (PR #646). Prova, em `frontend/`: `grep -o -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' tests/platform-tenant-detail.smoke.test.tsx | grep -v -c -E '@example\.(com|org|net)$'` = `0` no objeto final, conferido pela `conf-646-qw`.
+
+## P-PLAT-ORG-FUNDO-SELECAO-TOKEN (2026-11-28) — o fundo da linha selecionada exige token que a biblioteca ainda não tem — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-06 da Emenda 1.9 do #646, fora do permitido do bloco · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-06.
+- **fato:** o C21.6 manda repetir por token o fundo de seleção da biblioteca, mas a biblioteca usa `#eff6ff` literal em `frontend/src/styles/app.css` e não existe token com esse valor; `frontend/src/styles/tokens/**` era proibido no #646, e a guarda da tela proíbe introduzir cor literal na regra escopada.
+- **critério de encerramento:** criar ou escolher, no bloco dono, um token do design system para o fundo de seleção e usá-lo na linha aberta, sem cor literal, com a guarda de tokens verde.
+- **apenso de correção da junção (2026-11-29, Emenda 1.9, A-06):** **Conflito declarado (§A2): a regra do C21.6 pede o que o PERMITIDO não deixa criar.** O critério de encerramento completo é criar um token novo para o fundo de seleção, ou o dono decidir aceitar o fundo do hover.
+
+## P-PLAT-ORG-CONTRASTE-TEXTOS (2026-11-28) — três textos da tela ficam abaixo de 4,5:1 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-07 da Emenda 1.9 do #646; duas peças são preexistentes da biblioteca e o terceiro texto depende de token novo · **dono:** `B-MARCA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-07.
+- **fato:** o parecer mediu contrastes de 4,14:1, 2,56:1 e 4,34:1. Dois textos vêm de `KpiStatCard` e `PageHeader`, em `frontend/src/components/patterns/**`; o selo precisa de um verde mais escuro. A decisão de tokens é a mesma de `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE`.
+- **critério de encerramento:** os três textos alcançam pelo menos 4,5:1 nas aparências do sistema, usando tokens da biblioteca e teste de contraste; nenhuma cor literal nasce na tela.
+
+## P-PLAT-ORG-SENHA-PROVISORIA-TEXTO (2026-11-28) — o aviso da senha provisória do administrador fala em técnico — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** resíduo A-12 da Emenda 1.9 do #646; módulo de usuários fora do permitido · **dono:** `B-USERS-TEXTO-SENHA-PROVISORIA` · **bloqueia:** não.
+- **origem:** Emenda 1.9 §1.1, A-12.
+- **fato:** ao criar um administrador, o aviso compartilhado diz que a senha serve para o técnico criar a própria senha. O texto vem de `frontend/src/modules/users/users.adapter.ts`, e o diálogo compartilhado não recebe uma mensagem específica por contexto.
+- **critério de encerramento:** o aviso exibido para administrador usa o perfil correto, sem quebrar os outros chamadores do diálogo compartilhado, com teste de tela para cada contexto afetado.
+
+## P-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE (2026-11-28) — o POST de organizações executa passos sem exigir as permissões próprias — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA (permissão) · **escopo:** `pre-existente` no PR #642, já na `main`; o #646 não toca `src/**` · **dono:** `B-PLAT-TENANTS-CREATE-PASSOS-SEM-CHAVE`, bloco próprio de permissão com junta completa, logo depois do #646 · **bloqueia:** não bloqueia o #646.
+- **origem:** achado C1-04 da junta do #646.
+- **fato:** `POST /api/v1/platform/tenants`, em `src/modules/platform/platform.routes.ts`, tem como porta somente `platform:tenants:create`, mas o fluxo composto cria administrador, assinatura e perfil sem exigir também `platform:users:create_admin` e `platform:billing:manage`. A sonda da junta enviou somente leitura e criação de organização e recebeu 201 com os quatro passos concluídos. O defeito está latente hoje porque os papéis de plataforma recebem o catálogo inteiro.
+- **critério de encerramento:** o bloco dono decide e implementa, por emenda e junta completa, as permissões de cada passo composto; teste de rota fica vermelho quando uma chave exigida falta e verde somente com as chaves autorizadas, sem ampliar o catálogo dos papéis.
+
+## P-PLAT-ORG-MODULOS-ERRO-SEM-RETRY (2026-11-28) — 403 aparece como módulos não encontrados e o erro não oferece nova tentativa — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **escopo:** `pre-existente` em `frontend/src/modules/platform/pages/PlatformTenantModulesPage.tsx`, igual antes do #646 · **dono:** `B-PLAT-ORG-MODULOS-ESTADOS` · **bloqueia:** não.
+- **origem:** achado C2-06 da junta do #646.
+- **fato:** no navegador, um GET 403 mostra `Módulos não encontrados` com texto de sessão ou permissão; um 500 mostra o mesmo título. Nenhum dos estados oferece `Tentar novamente`.
+- **critério de encerramento:** 403 usa o estado obrigatório `Acesso não permitido`; falha recuperável mostra erro sem fingir ausência de dado e oferece nova tentativa, com testes de tela para 403 e 5xx.
+
+## P-PLAT-OVERVIEW-TOCOUNT-NAO-NUMERO (2026-11-28) — o adaptador da visão geral transforma contagem inválida em zero — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **escopo:** `pre-existente` em `frontend/src/modules/platform/platform-overview.adapter.ts`, sem diff no #646 · **dono:** `B-PLAT-OVERVIEW-CONTAGENS` · **bloqueia:** não.
+- **origem:** achado C2-03 da junta do #646.
+- **fato:** `toCount` transforma qualquer valor que não seja número em `0`. Na sonda, `userCount: null` virou soma parcial em vez de contagem indisponível; o estado `—` só apareceu quando a linha inteira faltou. A API real hoje envia número.
+- **critério de encerramento:** valor ausente ou inválido continua distinguível de zero até a UI e aparece como indisponível, com teste do adaptador e da página.
+
+## P-PLAT-ALVOS-TOQUE-MENORES-44 (2026-11-28) — botões e campos da biblioteca ficam abaixo de 44 px em 390 px — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de acessibilidade · **escopo:** `pre-existente`; as alturas vêm de `.pat-btn` e dos campos da biblioteca, sem mudança no #646 · **dono:** `B-BIBLIOTECA-ALVOS-TOQUE-44` · **bloqueia:** não.
+- **origem:** achado C2-07 da junta do #646.
+- **fato:** a 390 px, a junta mediu alvos entre 29 e 40 px, inclusive botão principal, busca, seletor, links de ação e salvar; ficam abaixo do mínimo de 44 px exigido para toque.
+- **critério de encerramento:** todas as superfícies interativas afetadas medem pelo menos 44 por 44 px em 390 px, por correção na biblioteca e sem ajuste local repetido, com teste de navegador.
+
+## P-TESTE-EN3B-CORRIDA-INTERMITENTE (2026-11-28) — a corrida EN3b falhou uma vez na main e passou na nova execução — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de teste intermitente · **escopo:** `pre-existente`; observado na `main` depois do #653 · **dono:** `B-TESTES-EN3B-CORRIDA-INTERMITENTE` · **bloqueia:** não.
+- **origem:** CI da `main` no head `df35b5cc9`, run `46208181403`, tentativa 1; comparação com o CI do #646, run `46224180562`.
+- **fato:** o teste `EN3b: corrida do G14 — dono liga outro provedor sem commitar, enable espera e vira 409`, em `tests/ass-08c3-provider-routes-db.test.ts`, falhou na primeira tentativa do job `backend-postgres` da `main` (`# tests 1535`, `# pass 1534`, `# fail 1`, `# skipped 0`) e passou quando o job foi executado novamente. No CI do #646 passou nos dois jobs de backend.
+- **critério de encerramento:** a trilha de testes reproduz e elimina a intermitência sem afrouxar a asserção; o mesmo teste passa em rodadas repetidas de `backend` e `backend-postgres`, preservando a propriedade da corrida.
+
+## P-WEB-PROFISSIONAIS-ROTULO-ACEITE (2026-12-04) — tela web mantém o rótulo antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-SAN3-17-W` · **bloqueia:** não.
+- **fato:** a tela web de Profissionais ainda usa “consentimento”; `frontend/**` é proibido no B-LOC-GATE-APP.
+- **critério de encerramento:** a UI web usa “aviso”/“aceite”, sem alterar os contratos técnicos.
+
+## P-LOC-NOMES-TECNICOS-CONSENT (2026-12-04) — rota e coluna preservam nome técnico antigo — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de compatibilidade de contrato · **bloqueia:** não.
+- **fato:** nomes técnicos versionados ainda contêm `consent`; renomeá-los quebraria contrato e está fora do bloco.
+- **critério de encerramento:** decidir compatibilidade e migração sem quebrar clientes existentes.
+
+## P-LOC-GATE-APP-AUTORIDADE (2026-12-04) — autoridade precisa aplicar a condição operacional — ALTA
+
+- **status:** ABERTA · **gravidade:** ALTA de permissão · **dono:** `M09-02` · **bloqueia:** ativação ampla, não este PR.
+- **fato:** este bloco fecha o app de guincho; o app da autoridade está fora do escopo.
+- **critério de encerramento:** a autoridade aplica e testa a política aprovada sem ampliar papéis.
+
+## P-LOC-CONTRATO-DO-PRESTADOR (2026-12-04) — formalizar a condição no vínculo de trabalho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** produto/jurídico P8 · **bloqueia:** ativação ampla, não este PR.
+- **fato:** o app informa a condição de uso, mas a formalização externa não pertence ao código deste bloco.
+- **critério de encerramento:** produto e jurídico registram a base e o texto operacional aprovado.
+
+## P-LOC-TRILHA-ACEITE-MELHOR-ESFORCO (2026-12-04) — aviso novo de perfil já ligado fica provado só no audit log — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco backend do B-SAN3-17 · **bloqueia:** não.
+- **fato:** a auditoria é melhor esforço e reafirmar aceite num perfil já ligado mantém o carimbo anterior; a versão nova fica apenas em `audit_logs`.
+- **critério de encerramento:** o backend grava de forma durável a versão vigente também para perfil previamente ligado, com falha explícita e teste PostgreSQL.
+
+## P-LOC-GATE-POSICAO-AVISO-ANTIGO (2026-12-04) — posição colhida sob o aviso antigo ainda sai com o portão fechado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco seguinte de localização do app (M09) · **bloqueia:** não.
+- **fato:** com o aceite do texto antigo (`2026-11.b-san3-17.v1`), o portão fecha pedindo o aviso novo, mas o envio de posição (`field_location_service.dart`: `positionsStillAllowed` = aceito e registrado) e o envio da telemetria (só `settleDecision`) ainda mandam as posições colhidas sob o aceite antigo. A P1 (a) diz que nenhuma posição sai com o portão fechado. As posições foram colhidas com aceite válido e o servidor ainda guarda esse aceite; o conserto exige `field_location_service.dart` e `lib/core/telemetry/**`, proibidos no B-LOC-GATE-APP.
+- **critério de encerramento:** com o aviso mudado e ainda não aceito, o passe não envia posição nem telemetria com coordenada (teste no molde do F5 do `b129_location_gate_fila_test.dart`, com mutação), sem apagar o que foi colhido antes.
+
+## P-M10-01-CHAVE-TELA-MAIUSCULA (2026-12-05) — chave de permissão com maiúscula some do perfil resolvido no banco — ALTA
+
+- **status:** FECHADA no PR do B-LEG-M10-01a (2026-12-06; vale no merge) — a saída foi escolhida pelo dono (`D-DONO-0512-CHAVE-CAIXA-A`: bloco próprio para TODAS as chaves) e entrou na main pelo #767 (`B-RBAC-CHAVE-CAIXA`, `canonicalizePermission`), que provou as chaves de tela da web no banco (`tests/b-rbac-chave-caixa-db.test.ts`). No ramo da 01a com a main integrada, sem mudar o código da 01a, T-A6a–d ficaram verdes (`tests/b-leg-m10-01a-mobile-access-db.test.ts`, 7/7 sob papel sem bypass) e vermelhos com o código da 01a fora · **gravidade:** ALTA de permissão · **dono:** dono do produto (decisão) + orquestrador (emenda) · **bloqueia:** o critério A6 da fatia 01a do `B-LEG-M10-01` e, na main, as 29 chaves de tela da web herdadas do M11-03/M14-08.
+- **fato:** `isValidPermission` normaliza a chave para minúsculas e a compara com um conjunto case-sensitive montado a partir de `PERMISSION_CATALOG`; toda chave não-minúscula é descartada pelo `.filter(isValidPermission)` do resolvedor de RBAC persistente. Medido: 403 chaves no catálogo, 32 não-minúsculas; 2999 grants, 334 invisíveis, em 13 papéis. Na 01a isso esvazia `access.screens` e `access.home` no modo banco, que é o modo de produção. Registro completo e as três saídas possíveis: `decisoes.md`, `D-LEG-M10-01a-DIVERGENCIAS`, item D-6. Nenhuma saída foi escolhida pelo dev.
+- **critério de encerramento:** emenda escrita ao plano escolhendo uma das saídas (ou outra), com o alcance medido; depois, `access.screens` do guincheiro real no modo banco traz as três telas na ordem do registro (T-A6a–d verdes) e nenhuma chave de tela da web some do perfil resolvido.
+
+## P-M10-01-CANAL-DURO (2026-12-05) — recusa dura de canal no bootstrap do app — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não (na 01a o canal é informativo, leitura L-1).
+- **fato:** a 01a devolve `access.channel.tow_app = { allowed: false, reason: "profile_without_tow_app" }` com **200**; quem não é guincheiro continua baixando o bootstrap como hoje, sem dado novo.
+- **critério de encerramento:** ligar o 403 `channel_not_allowed` no bootstrap para perfil sem canal, junto da tela do app que o trata.
+
+## P-M10-01-ESTADO-SEM-CONSTANTE (2026-12-05) — ação de escrita cujo serviço não exporta a constante de estado — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-05` · **bloqueia:** não a 01a (é da fatia 01c).
+- **fato:** o registro de ações do menu ⋮ (01c) importa a constante de estado do serviço; onde o serviço não exporta constante, a entrada fica `"any"` e o estado é garantido pelo 409 do servidor, sem inventar regra.
+- **medida 01c (PR da fatia 01c):** a ação de escrita "Emitir notificação" (`impound.issue-notification`) ficou `states: "any"` porque o serviço não exporta constante de estados de PROCESSO — `src/modules/impound/impound.notifications.service.ts` exporta só a máquina da NOTIFICAÇÃO (DUE→ISSUED/WAIVED/FAILED, congelamento JUDICIAL_HOLD no sweep). O estado continua garantido pelo servidor (regra do serviço); nenhuma regra foi inventada no registro.
+- **critério de encerramento:** o serviço exporta a constante de estado e a entrada do registro passa a apontar para ela por referência (identidade, não cópia).
+
+## P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app do guincho — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não.
+- **fato:** o ator com `tenantId = "platform"` no app passa pelo resolvedor do banco como nos outros 70 roteadores; a 01a não mediu se esse caminho responde 500 (`AUTHORIZATION_CONTEXT_ERROR`).
+- **critério de encerramento:** medir o contexto de plataforma no app e, se responder 500, decidir com o M10-07 o comportamento (recusa explícita ou opt-in), com teste.
+
+## P-M10-01-FILA-TROCA-DE-ORG (2026-12-05) — troca de organização com fila pendente nos dois lados — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01a (a fatia não altera a fila nem `mobile/flutter_app/lib/**`).
+- **fato:** o teste exigido em `PLANO/M10.md` §6 para o `B-LEG-M10-01` (troca de organização com fila pendente, l.327) fica com o M10-07; o §6 daquele bloco já lista "fila pendente" (l.375), mas o caso COMBINADO precisa ser nomeado e provado. Registrado pela Emenda 1, E-3.
+- **critério de encerramento (obrigatório no M10-07):** teste Flutter de ponta a ponta `T-M10-07-FILA-TROCA-DE-ORG` em `mobile/flutter_app/test/features/`, no plano reemitido, executado com o Dart/Flutter do CI: item pendente de A e item pendente de B, troca A→B com sessão válida, prova de que só a fila de B é enviada na sessão B, item de A permanece intacto e sai ao voltar a A; falha ou timeout de troca mantém a sessão e ambas as filas; nenhum envio usa a organização errada. Mutação literal de controle já ancorada na main: em `mobile/flutter_app/lib/core/auth/tenant_switch_orchestrator.dart`, trocar a ocorrência única de `port.releaseAfterSessionChange(switchedTo: switched ? tenantId : null);` por `port.releaseAfterSessionChange(switchedTo: null);`.
+
+## P-LEG-M11-06B-DICIONARIO-PERMISSOES (2026-12-05) — a tela Perfis de acesso não tem nome em português para toda ação — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de catálogo de rótulos de permissão (trilha de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q29 = A.
+- **fato:** a tela mostra só as ações que já têm nome em português; o que não tem vira contagem por área ("+N outras ações de <área>"), sem chave técnica. Não existe fonte única de rótulo por permissão fora da página, e `RBAC_MATRIX.md` não dá rótulo.
+- **critério de encerramento:** existe uma fonte única e aprovada de rótulo em português por permissão, fora da página, e a tela deixa de agregar o que tem nome.
+
+## P-LEG-M11-06B-CONTAGEM-POR-PERFIL (2026-12-05) — o servidor não diz quantas pessoas têm cada perfil — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** bloco de leitura de usuários por perfil (backend de Usuários e perfis) · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), resposta do dono Q28 = A.
+- **fato:** a leitura de perfis devolve perfil e permissões, sem a contagem de pessoas. Por isso o indicador se chama "Perfis no catálogo" e ficam fora da tela: "Perfis em uso", "Perfis sem ninguém", "Usuários por perfil", a coluna de usuários da lista e o alerta de combinações fora do normal.
+- **critério de encerramento:** o servidor devolve, por perfil, quantas pessoas o têm, e a tela passa a mostrar os indicadores acima com esse número.
+
+## P-LEG-M11-06B-AJUSTE-INDIVIDUAL-E-LEGADO-SEM-PAR (2026-12-05) — dois indicadores da tela Perfis de acesso seguem sem leitura — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** bloco de leitura agregada de ajustes individuais e do mapa de perfis do sistema antigo · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** "Com ajuste individual" e "Do sistema antigo sem par" aparecem como "—" com "leitura ainda indisponível" e não são clicáveis: os ajustes individuais só se leem pessoa por pessoa, e o mapa do perfil antigo para a categoria nova não tem leitura para a tela.
+- **critério de encerramento:** existem a leitura agregada de ajustes individuais e a leitura do mapa do perfil antigo, e os dois indicadores mostram número e filtram a lista.
+
+## P-LEG-M11-06B-ROTULO-OPERADOR-DUPLICADO (2026-12-05) — dois perfis aparecem com o mesmo nome "Operador Logístico" — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** decisão do dono sobre o nome dos dois perfis · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750).
+- **fato:** os perfis `operator` e `technician` têm o mesmo rótulo desde o bloco pai (#714). A tela Perfis de acesso já separa "Financeiro · pátio" de "Financeiro · geral", mas a tela de Usuários mantém "Financeiro" para os dois; a divergência entre as duas telas fica registrada aqui.
+- **critério de encerramento:** o dono decide se os dois perfis ganham nomes distintos ou são agrupados, e se a tela de Usuários adota a mesma separação do Financeiro.
+
+## P-LEG-M11-06B-INVENTARIO-DE-FLUXOS-DEFASADO (2026-12-05) — o inventário de fluxos não cita a tela nova como leitora dos perfis — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA de documentação · **dono:** bloco que regenerar `docs/refino/inventario-fluxos.json` · **bloqueia:** não.
+- **origem:** `B-LEG-M11-06b` (PR #750), nota da revisão da Emenda 4.
+- **fato:** o arquivo gerado diz que nenhuma tela chama a leitura de perfis; a tela Perfis de acesso passou a chamá-la. O arquivo está fora do escopo permitido do bloco e nenhum teste o confere.
+- **critério de encerramento:** o inventário é regenerado e cita a tela Perfis de acesso.
+
+## P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE (2026-12-05) — chave gravada no banco em outra grafia passa o filtro e aparece sem abrir porta — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco de endurecimento do resolvedor de permissões do banco (trilha de permissões) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §11 e §2.2 item 2.
+- **fato:** o resolvedor do banco filtra a chave gravada com `isValidPermission`, que normaliza caixa e espaço ASCII; uma chave gravada como `SCREEN:OPERATIONS.WORKORDERS` passa o filtro e entra em `actor.permissions` na grafia gravada, mas não abre porta nenhuma, porque as portas comparam por igualdade exata. Já era assim para as chaves minúsculas antes do bloco.
+- **critério de encerramento:** o resolvedor do banco aceita só a grafia exata do catálogo, com teste que fique vermelho quando uma grafia diferente aparecer em `actor.permissions`.
+
+## P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL (2026-12-05) — no banco semeado, o papel de plataforma não tem as concessões do catálogo em linha global — MÉDIA
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido na ref `732a37308`; a Emenda 1 não refez a medida).
+- **fato:** no banco semeado, `platform_admin` tem 0 ou 1 concessão em linha global, antes e depois do bloco. Não se mediu o que resolve esse papel em produção.
+- **critério de encerramento:** medido, só leitura, o que resolve `platform_admin` em produção, e o resultado bate com `ROLE_PERMISSIONS.platform_admin` ou tem decisão registrada.
+
+## P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO (2026-12-05) — 12 telas de plataforma classificadas e fora do catálogo de permissões — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** trilha de permissões de plataforma · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, plano §3 (medido em `f27d10a73` com a sonda de alcance).
+- **fato:** 12 chaves de tela `screen:platform.*` estão classificadas no registro de acesso às telas e não estão em `PERMISSION_CATALOG`; seguem inválidas, antes e depois do bloco.
+- **critério de encerramento:** cada uma das 12 entra no catálogo com concessão decidida, ou sai do registro de telas, com teste que confira as duas listas.
+
+## P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO (2026-12-05) — contar em produção chaves de permissão gravadas com caractere fora do ASCII — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada; o esperado é zero) · **dono:** operação, consulta só leitura · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§2.2 item 6 e §12).
+- **fato:** o bloco passa a recusar toda entrada de chave com caractere fora do ASCII. Uma chave assim gravada na tabela `permissions` de produção deixaria de aparecer em `actor.permissions` (onde hoje aparece sem abrir porta). O banco semeado tem 0 (401 chaves, todas ASCII). Produção não foi medida.
+- **critério de encerramento:** consulta só leitura em produção conta as linhas de `permissions` cuja chave tem caractere fora do ASCII ou espaço nas pontas; resultado registrado aqui (zero fecha; diferente de zero vira decisão).
+
+## P-RBAC-PAPEL-FORA-DO-ASCII (2026-12-05) — a chave de papel usa a mesma normalização e aceita espaço fora do ASCII nas pontas — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** bloco próprio de papéis (fora da decisão do dono sobre chaves de permissão) · **bloqueia:** não.
+- **origem:** `B-RBAC-CHAVE-CAIXA`, Emenda 1 do plano (§11).
+- **fato:** `normalizeRole` e `isValidRole` usam `trim` + `toLowerCase`. Nenhuma das chaves de papel tem `k`, então o sinal Kelvin não alcança papel hoje; os 19 espaços fora do ASCII nas pontas são aceitos (`isValidRole` de `<U+00A0>tenant_admin` devolve `true`).
+- **critério de encerramento:** a comparação de papel recusa entrada fora do ASCII como a de permissão, com teste derivado do motor, ou decisão registrada de manter.
+
+## P-REL-TELA-LEGADO-ACAO-403 (2026-12-06) — ação de liberação e regra de tela do legado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco próprio de liberação · **bloqueia:** não a F2a.
+- **fato:** o middleware de permissão aplica `screen:patios.releases` às rotas de ação existentes. O plano F2 (§E1.2) mediu a negação de `POST …/release/recipient` para perfis legados em dublê do middleware; esta F2a só adicionou uma rota de leitura.
+- **critério de encerramento:** reproduzir por HTTP a rota de ação para os perfis legados autorizados, decidir o portão correto e cobrir a correção em bloco próprio.
+
+## P-IMP-F2-JUDICIAL-LIGACAO-01B (2026-12-06) — ligação do termo judicial à fonte 01b
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** bloco do termo judicial · **bloqueia:** não a F2a.
+- **fato:** o plano F2 (§4.4 e §E1.2) registra que a 01b ainda não entrega à F2 o dado necessário para escolher o título judicial. A F2a devolve `titleVariant=DEFAULT` e não cria um estado judicial provisório.
+- **critério de encerramento:** emenda do plano dono da 01b definindo a origem e a passagem do dado até o DTO do termo, seguida de implementação e testes no bloco correspondente.
+
+## P-IMP-F2-REIMPRESSAO-APOS-SAIDA (2026-12-06) — termo após conclusão da liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** decisão de produto e bloco próprio · **bloqueia:** não a F2a.
+- **fato:** `getActiveReleaseView` em memória e Prisma filtra apenas `IN_PROGRESS` e `AUTHORIZED`. A F2a usa esse leitor, portanto não recupera uma liberação `COMPLETED` para reimpressão depois da saída. O botão existente abre o comprovante enquanto o painel tem a liberação em curso.
+- **pergunta ao dono:** a reimpressão depois da saída deve existir no ERP como no sistema legado? A F2a não adicionou essa função.
+- **critério de encerramento:** resposta de produto; se aprovada, plano de leitura por liberação concluída com autorização, alçada, máscara e testes de reimpressão.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados e observação no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA (leitura do bloco, declarada) · **dono:** F2c-srv e F2c-web (plano B-LEG-IMPRESSOS-F2, Emenda 3) · **bloqueia:** não a F2b.
+- **fato:** a folha do termo da F2b sai sem os elementos #34–#35 do molde ("Itens Cobrados" e a tabela) e sem dado para o #36 (`Obs:`); a regra do `Obs:` já está na folha, por propriedade e sem chamador. Medido no raster 150 DPI da F2b: a faixa de 340 a 360 pt só tem tinta no velho.
+- **critério de encerramento:** F2c-srv e F2c-web na `main`, com o bloco de itens e a observação ligados ao termo e conferidos no raster contra a referência do acervo.
+
+## P-IMP-F2B-DATA-NO-FUSO-DO-PATIO (2026-12-06) — data e hora do termo no fuso do pátio
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o plano F2 (§2) quer `paidAt` e `releasedAt` "no fuso do pátio"; o DTO da F2a manda os dois como instantes ISO, sem o fuso, e a folha da F2b formata no fuso do navegador (padrão do sistema). Para quem imprime em outro fuso, a data pode trocar de dia.
+- **critério de encerramento:** o servidor formata as duas datas no fuso do pátio (como já faz com `enteredDate`), com teste de virada de dia.
+
+## P-IMP-F2B-ENDERECO-DO-EMITENTE (2026-12-06) — separadores do endereço no timbre do termo
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** bloco do termo no servidor (sucessor da F2a) · **bloqueia:** não a F2b.
+- **fato:** o §1.1 #4 do plano F2 quer `rua, número - bairro - cidade - UF`; o `joinAddress` da F2a junta todas as partes com `, `. A folha da F2b imprime o que o servidor manda, sem reformatar.
+- **critério de encerramento:** o servidor monta o endereço no formato do molde, com teste da string exata.
+
+## P-IMP-F2B-RODAPE-CORPO (2026-12-06) — corpo da nota de rodapé do termo: 10 pt no acervo, 8 pt no plano
+
+- **status:** FECHADA (2026-12-06, PR #774, Emenda 6 do plano: vale o velho, 10 pt com a mesma fonte e cor da declaração, pelo limite do dono `D-DONO-0512-IMPRESSOS-IGUAL-LEGADO`; folha ajustada, teste "T-imp-02 rodapé do recibo" vermelho com 8 pt no head 4ec50fff6 e verde com 10 pt; raster das 4 variantes refeito, faixa 790–810 pt com 0 px de diferença > 64). Valor anterior: ABERTA · **gravidade:** BAIXA (leitura do bloco, declarada) · **dono:** emenda do plano B-LEG-IMPRESSOS-F2 · **bloqueia:** não a F2b.
+- **fato:** no raster da F2b, a nota de rodapé do velho sai em 10 pt: o tamanho 10 definido antes da declaração continua valendo até o rodapé no molde do acervo. O §1.1 #43 do plano diz 8 pt, e a F2b seguiu o plano. O dev não decidiu a divergência.
+- **critério de encerramento:** emenda do plano fixando o corpo (8 ou 10 pt) e, se mudar, o ajuste da folha com o raster refeito.
+
+## P-IMP-F2C-ITENS-COBRADOS (2026-12-06) — itens cobrados no termo de liberação
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) e F2c-web · **bloqueia:** a F2c-web.
+- **fato:** a entrega tem duas fatias. A F2c-srv põe `charges` no DTO do termo (B-LEG-IMPRESSOS-F2c-srv); a F2c-web desenha a tabela na folha.
+- **critério de encerramento:** F2c-srv e F2c-web mergeadas.
+
+## P-IMP-F2C-NAO-CABE-NO-MOLDE (2026-12-06) — itens ou observação que não cabem no molde
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-web · **bloqueia:** o PR final da F2c-web.
+- **fato:** o dono respondeu P-F2c-1 = B (igual ao antigo enquanto cabe; quando não cabe, o resto da folha desce, todos os itens saem e a observação quebra em linhas). A F2c-srv não muda por isso.
+- **critério de encerramento:** F2c-web mergeada com a opção B e os testes de excesso.
+
+## P-IMP-F2C-OPERADOR-DE-PATIO-ITENS (2026-12-06) — o operador de pátio vê os itens no termo
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** F2c-srv (este PR) · **bloqueia:** não.
+- **fato:** o dono respondeu P-F2c-2 = A. A F2c-srv liga os itens no termo para os 9 perfis que o leem, sem guarda `charging:read`; T-F2c-09 trava a lista e T-F2c-12 prova que as rotas de cobrança seguem fechadas ao operador de pátio.
+- **critério de encerramento:** merge da F2c-srv.
+
+## P-IMP-F2C-JUDICIAL-ITENS (2026-12-06) — itens e saldo no termo judicial
+
+- **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M01-01` 01b · **bloqueia:** não a F2c.
+- **fato:** no termo judicial a tabela de itens e o saldo devedor vêm da 01b; a F2c não os liga.
+- **critério de encerramento:** a 01b entrega o dado e o bloco dela o liga ao termo judicial.
+
+## P-IMP-F2C-EMENDA-RESPOSTA (2026-12-06) — emenda de resposta às P-F2c-2 e P-F2c-3 não escrita
+
+- **status:** ABERTA · **gravidade:** BAIXA (leitura do dev, declarada) · **dono:** planejador do plano F2 · **bloqueia:** não.
+- **fato:** o plano F2 (E4.2/E4.3) pedia uma emenda de resposta antes do código das opções A (matriz, guarda e mutações M-F2c-06 e M-F2c-10). As respostas chegaram sem a emenda. O dev da F2c-srv aplicou a opção A como o plano a descreve e executou duas mutações extras declaradas no lugar das que não têm âncora sob A (diário do dev e corpo do PR).
+- **critério de encerramento:** a junta da F2c-srv aceita as leituras, ou a emenda é escrita e a diferença vira conserto.
+
+## P-INSTAVEL-APROVDUR-T3-5S (2026-12-07) — `tests/b-aprov-duraveis-atomic-db.test.ts` T3(i)/T3(j) estouram o limite de 5 s da transação interativa sob carga
+
+- **status:** ABERTA · **gravidade:** MÉDIA (teste instável; leitura do redator) · **escopo:** `pre-existente` (o arquivo não foi tocado pelo bloco que o viu cair) · **dono:** bloco de arnês `B-ARNES-APROVDUR-5S`, aberto em 2026-12-07 (diagnóstico e plano: `arnes-aprovdur-cl-713`) · **bloqueia:** não; pela `D-DONO-0312-TESTE-INSTAVEL-MORRE` (§C7 item 13(f)) morre no bloco de arnês, e rerun não fecha o assunto.
+- **N e forma:** medido em 06/12 pelo dev do arnês 40P01 (rodadas locais na forma do job `backend-postgres`): na rodada 21, 3 vermelhos do mesmo arquivo; na rodada 30, T3(i) e T3(j) — `Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms, however 5117 ms / 5050 ms passed`. Paralelos 89/90 (laço limpo) e 87/90 (laço com carga extra). Na CI ainda não apareceu.
+- **causa (hipótese, a medir pelo bloco):** o relógio padrão de 5 s da transação interativa do Prisma, sob carga; falta classificar se é defeito do arnês ou do produto.
+- **critério de encerramento:** o bloco de arnês mergeado com a causa medida e o conserto determinístico (sem `sleep`, timeout maior, retry, skip ou asserção removida), com o vermelho-controle registrado; se a causa for do produto e grave, o bloco para e a pendência sobe.
+
+## P-M14-LOTE2-PERGUNTAS-ABERTAS (2026-12-07) — importador do legado: 14 das 26 perguntas do M14 seguem abertas
+
+- **status:** FECHADA (2026-12-08, B-REG-0712: D-DONO-0712-M14-LOTE2 e D-DONO-0712-M14-MIDIA-PRAZO) · **gravidade:** MÉDIA · **dono:** o dono (lote de perguntas M8) · **bloqueia:** os blocos do importador que dependem de cada resposta; o lote 1 já respondido segue (`D-DONO-0612-M14-LOTE1`).
+- **fato:** as 12 do lote 1 foram respondidas em 06/12 ~22:31 SP. Continuam abertas, cada uma com recomendação no lote de decisões do M14 (fora do repositório):
+  - §12 como um registro antigo volta a virar trabalho (promoção);
+  - §13 política de retenção do acervo;
+  - §15 o proprietário vê o arquivo antigo no portal público;
+  - §16 o primeiro ensaio pode começar com decisões de dados abertas;
+  - §17 quem assina os números do go/no-go;
+  - §18 quem bloqueia a escrita no sistema velho no corte;
+  - §19 onde ficam os ensaios e o espaço mínimo;
+  - §20 a autorização da abertura no PR ou no dia da virada;
+  - §21 a alçada que autoriza o rollback de uma organização;
+  - §22 o rollback automático limitado antes da abertura;
+  - §23 quem reabre o sistema velho durante um rollback;
+  - §24 quem arquiva a credencial antiga do gateway fora das tabelas do M14;
+  - §25 a área temporária depois da migração;
+  - §26 início e encerramento da primeira semana de acompanhamento.
+  Também segue aberta a data-limite da mídia antes do ensaio 2 (§10 do lote 1).
+- **critério de encerramento:** as 14 respondidas pelo dono e registradas em `decisoes.md`. Pergunta aberta continua parada; nenhuma recomendação vira padrão sem resposta.
+
+## P-FERR-PROVA-INTEGRACAO-MAIN-ERRADA (2026-12-07) — a prova de integração (M4) decide contra a `main` do momento, não contra a que o merge integrou
+
+- **status:** ABERTA · **gravidade:** BAIXA (ferramenta de processo, conhecida; leitura do redator) · **dono:** o orquestrador (a ferramenta vive fora do repositório) · **bloqueia:** não; com prova VERMELHA vale o caminho de antes (conferente de outra casa e revalidação, §C7 item 15(b) M4).
+- **fato:** a ferramenta de prova de integração da M4 decide VERDE/VERMELHA comparando o head novo com a `origin/main` do momento da execução. Quando a `main` anda depois do merge que o PR recebeu, os caminhos que entraram depois contam como "perdidos" e a prova sai VERMELHA sem defeito; a comparação com a `main` que o head novo de fato integrou só aparece como DIAGNÓSTICO, que não decide. Medido no cabeçalho da própria ferramenta, em 06/12: no caso-controle (#743) a decisão deu 42 perdidos contra a `main` do momento e 0 perdidos contra a `main` integrada; no #755, 21 perdidos com a `main` à frente.
+- **critério de encerramento:** a ferramenta decide contra a `main` que o head novo integrou (e manda refazer a junção quando ela está velha), com os casos-controle re-medidos e registrados no cabeçalho.
+
+## P-MAPA-1-4-RESPONDIDAS (2026-12-07) — perguntas P-MAPA-1..4 do pacote de mapa AWS respondidas pelo dono
+
+- **status:** FECHADA (2026-12-07) · **gravidade:** — · **dono:** o dono (respondidas) · **bloqueia:** não.
+- **fato:** as quatro perguntas novas do §15 do plano `plano-B-MAPA-AWS.md` — P-MAPA-1 (em quais rotas calcular pedágio), P-MAPA-2 (o aviso novo exige reaceite?), P-MAPA-3 (teto mensal conta por organização ou por pátio?) e P-MAPA-4 (navegador pode receber chave só de mapa?) — foram respondidas pelo dono em 2026-12-07 (~19:10 SP), **todas na opção A**. Texto completo em `decisoes.md` (`D-DONO-0712-GRAVES-E-MAPA`, parte mapa). Decisão respondida é limite: os trechos `ESPERA P-MAPA-n` do plano estão liberados; nada do pacote de mapa segue aberto como pergunta ao dono.
+- **critério de encerramento:** atendido — respostas registradas em `decisoes.md` na mesma data. A Fatia 0 (teste real na AWS com teto + conferência R-0 dos termos para recolorir o estilo) segue como TAREFA da trilha do orquestrador (fora do repo), não como pergunta aberta; F4 espera só o R-0.
+
+## P-TERMO-MASCARADO-SEM-PAPEL-REAL (2026-12-07) — nenhum papel real do catálogo lê o termo de liberação mascarado
+
+- **status:** ABERTA · **gravidade:** MÉDIA (produto que ninguém usa; não é vazamento) · **escopo:** `pre-existente` · **dono:** o dono (fato para decidir) + Emenda E5.11 do plano do B-LEG-M08-05P · **bloqueia:** não.
+- **fato:** medido na conferência do #743: o ramo mascarado do termo só é alcançado por sessão de gestor sem a permissão de ler dado pessoal; os papéis reais que leem o termo leem em claro, por autorização. Falta decidir se algum papel deve ver só o mascarado.
+- **critério de encerramento:** o dono diz qual papel (ou nenhum) lê o termo mascarado, e o bloco que aplica a resposta mergeia.
+
+## Atualização 2026-12-08 — B-REG-0712
+
+- `P-M14-LOTE2-PERGUNTAS-ABERTAS`: **FECHADA** por `D-DONO-0712-M14-LOTE2` e `D-DONO-0712-M14-MIDIA-PRAZO` (as 26 perguntas do M14 respondidas; data-limite da mídia antiga 22/12/2026).
+
+## P-M02-02-404-ENTRE-ORGS (2026-12-08) — usuário de outra organização respondia 403 em vez de 404 no resolvedor real de `user_term_identity`
+
+- **status:** FECHADA (2026-12-08) · **gravidade:** GRAVE (oráculo de existência entre organizações) · **escopo:** `src/modules/core-saas/services/core-saas.service.ts` (corpo de `getUserForTenant`, modo memória) · **dono:** bloco `B-GRAVE-M02-404-ENTRE-ORGS` · **bloqueia:** não (fechada).
+- **origem:** junta do PR #735 (`B-LEG-M02-02`), cadeiras C1 e C3 — "usuário que existe em outra organização recebe 403 em vez de 404 pelo resolvedor real de `user_term_identity` (`getUserForTenant`), e o teste usa um resolvedor falso". A fonte declarou o achado como MÉDIO; o registro pós-migração (fora do repositório) o elevou a GRAVE com a divergência escrita — divergência registrada, não consolidada em silêncio (§A2). Este bloco tratou como GRAVE.
+- **fato (medido na ref `589b33c26`):** `getUserForTenant` do modo memória (`CoreSaasRegistry`) tinha DOIS ramos — id sem cadastro → 404 `user_not_found`; usuário com `tenantId` diverso → 403 `tenant_access_denied` (`accessDeniedAcrossTenants`). `resolveVia` (`src/modules/attachments/attachment-entity-resolver.ts`) só colapsa erro 404 em `undefined`, então o 403 atravessava `AttachmentService.assertOwnership` e chegava à resposta HTTP. O PAR de respostas distintas confirmava a existência do usuário em outra organização, alcançável por qualquer ator com `release:process` (leitura de assinatura/carteira na emissão de termos) ou `users.manage`. O modo Prisma (produção) JÁ respondia 404 uniforme (`findUserByIdForTenant`, `withTenantRls`): a divergência morava no dublê de memória, que não cumpria o contrato de produção. `tests/b-leg-m02-02-signatures.test.ts` não pegou o defeito porque monta à mão um descriptor cujo `get` devolve `undefined` para o alvo alheio — nunca chama a primitiva real.
+- **conserto (raiz, não paliativo):** UMA condição no corpo de `getUserForTenant`, na forma já usada por `updateUser` — `if (!user || user.tenantId !== tenantId) throw notFound("user_not_found", ...)` — de modo que id sem cadastro e usuário de outra organização produzem o MESMO erro (404 `NOT_FOUND` `user_not_found`, mesma forma de mensagem), nos DOIS modos. `accessDeniedAcrossTenants` permanece intacta para os demais call-sites (guarda ator × tenant). Contrato documentado acima de `getUserForTenant` em `core-saas-service.interface.ts`; o comentário do `B-LEG-M09-02` em `users.routes.ts` foi atualizado — o colapso local continua de pé como DEFESA EM PROFUNDIDADE, não como correção de um 403 que a primitiva não emite mais. Nenhuma lógica de rota mudou; `src/modules/attachments/**` intocado (o comentário do resolvedor passou a ser verdadeiro sozinho). Quem lê/escreve assinatura e carteira segue o mesmo (`release:process` / `users.manage`); o 403 de permissão insuficiente continua 403 — o oráculo fechado é o de EXISTÊNCIA do alvo, não o de permissão do ator.
+- **prova:** PR #795 · merge commit `(backfill pós-merge)` · head aprovado `(backfill pós-merge)` · testes que exercitam a cadeia REAL (sem dublê): `tests/b-grave-m02-404-entre-orgs.test.ts` (T-01 primitiva, T-02 descriptor real `user_term_identity`, T-03 `AttachmentService` real, T-04 caminho positivo), `tests/b-grave-m02-404-entre-orgs-db.test.ts` (T-08 paridade do descriptor real no modo Prisma) e `tests/core-saas.test.ts` (T-05 `GET /users/:id` e T-06 `permission-grants` com asserção cross-tenant atualizada para 404 + reason; T-07 comparando a resposta HTTP INTEIRA de alvo alheio × id sem cadastro). Mutações M1 (ramo 403 reintroduzido), M2 (comparação de `tenantId` invertida) e M3 (verificação de organização removida) morrem nos testes nomeados no plano.
+- **critério de encerramento:** ATENDIDO — resposta uniforme 404 nos dois modos, presa por teste que exercita a cadeia real (a lacuna que deixou o defeito passar), com `npm run check`/`lint` verdes, censos e guardas verdes sem edição e CI `backend` + `backend-postgres` com TAP lido. **Nenhuma pendência nova nasce deste bloco:** o conserto-raiz cobre todas as rotas alcançadas pela primitiva; `getTenantForActor` fica como está, consistente entre os dois modos.
+
+## Atualização 2026-12-11 — B-REG-1112: as pendências do dia 11/12
+
+Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível menor, declarado). Fonte: a lista de pendências do dia que o orquestrador mantém fora do repositório (cada uma com dono), mais as que as decisões de 11/12 abriram. Três fecham neste mesmo PR: `P-GOV-827-CITACAO-TRUNCADA`, `P-M0210B-TEXTO-PERMISSAO` e `P-REG-VOTOS-824`.
+
+## P-USERS-A4 (2026-12-11) — achado A4 da revisão do #819, não grave, ficou como pendência permitida
+
+- **status:** ABERTA · **gravidade:** BAIXA (não grave, pela triagem da revisão) · **dono:** bloco `B-USERS-ACESSO-POR-MODULO` (próxima fatia) · **bloqueia:** não.
+- **origem:** revisão do PR #819 (`B-USERS-ACESSO-POR-MODULO`, merge `1007aa26a`); o conserto do #819 (diário `dev-fix819-px-1256`, fora do repositório) deixou o A4 como pendência permitida.
+- **critério de encerramento:** o bloco dono trata o A4 ou registra por que ele não se aplica.
+
+## P-USERS-VALID-MODULE-KEYS (2026-12-11) — a lista de módulos válidos repete à mão os 12 módulos do menu
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-USERS-ACESSO-POR-MODULO` · **bloqueia:** não.
+- **fato:** `VALID_MODULE_KEYS` (`frontend/src/modules/auth/auth.adapter.ts:609`) repete à mão os 12 módulos de `MODULE_NAV` (`frontend/src/layouts/appSidebarNav.ts:201`). Um módulo novo posto só numa das listas some do menu; não abre acesso (falha fechada).
+- **critério de encerramento:** uma lista derivada da outra, com teste que falha se divergirem.
+
+## P-USERS-PR819-CONTAGEM (2026-12-11) — o corpo do #819 diz 11 testes; no merge são 14
+
+- **status:** ABERTA · **gravidade:** BAIXA (só registro) · **dono:** o orquestrador (nota no registro) · **bloqueia:** não.
+- **fato:** o corpo do PR #819 cita 11 testes; o conteúdo mergeado (`1007aa26a`) tem 14.
+- **critério de encerramento:** a contagem certa anotada no registro do bloco (este registro anota: 14).
+
+## P-M0818-T-D16 (2026-12-11) — T-D16 intermitente no teste de despacho de notificações
+
+- **status:** ABERTA · **gravidade:** MÉDIA (teste instável) · **escopo:** `pre-existente` ao #818 · **dono:** `B-LEG-M08-05` · **bloqueia:** não; pela `D-DONO-0312-TESTE-INSTAVEL-MORRE`, rerun não fecha o assunto.
+- **fato:** T-D16 em `tests/b-leg-m08-05-notification-dispatch-db.test.ts:787-800` (corrida do observador) falhou no CI da `main` em `1e7d1257b` (merge do #818) e passou em `1007aa26a`.
+- **critério de encerramento:** a causa medida e o conserto determinístico (sem `sleep`, timeout maior, retry ou skip), com vermelho-controle.
+
+## P-M1306-FAIXA-SEM-CARTAO (2026-12-11) — painel de pátios: a faixa de indicadores aparece sem cartão
+
+- **status:** ABERTA · **gravidade:** BAIXA (visual) · **escopo:** `pre-existente` (anterior à fatia 06b) · **dono:** o próximo bloco que mexer no painel de pátios · **bloqueia:** não.
+- **fato:** a faixa Ocupação / Processos ativos / … do painel de pátios aparece sem o cartão em volta.
+- **critério de encerramento:** a faixa no cartão do padrão, conferida contra a referência aprovada.
+
+## P-M0902-PORTAL-420PX (2026-12-11) — portal da autoridade: colunas cortam a 420 px
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** no portal da autoridade (#821, merge `f5392764e`), as colunas Veículo e Pátio cortam a 420 px de largura; o detalhe mostra tudo.
+- **critério de encerramento:** as colunas legíveis a 420 px (ou recolhidas no detalhe), com captura.
+
+## P-M0902-PORTAL-APARENCIA-UNICA (2026-12-11) — o portal externo saiu com uma aparência só
+
+- **status:** ABERTA · **gravidade:** MÉDIA (regra do dono não cumprida) · **dono:** `B-LEG-M09-02` + `P-APARENCIA-POR-USUARIO` · **bloqueia:** não.
+- **fato:** o portal da autoridade (#821) saiu com uma aparência, contra `D-TELAS-SAEM-COM-TRES` (plano §3.3; regra de 20/11).
+- **critério de encerramento:** as 3 aparências aprovadas no portal, ou decisão do dono que isente o portal externo.
+
+## P-M0902-PORTAL-ALLOWLIST-ENDPOINTS (2026-12-11) — cliente do portal com regex genérica em vez da lista dos 7 endpoints
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado BAIXO do revisor `rev-pr821-qt4-1260`) · **dono:** `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** o cliente do portal da autoridade aceita caminhos por uma regex genérica; o desenho pede a allowlist dos 7 endpoints.
+- **critério de encerramento:** a allowlist fechada dos 7 endpoints, com teste que recusa um caminho fora dela.
+
+## P-GOV-827-CITACAO-TRUNCADA (2026-12-11) — §C7 item 18 com a citação do dono incompleta
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`) · **gravidade:** BAIXA (achado A3 da revisão `rev-pr827-qtd-1274`) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **fato:** o #827 escreveu no §C7 item 18 do `CLAUDE.md` e do `AGENTS.md` a forma curta *"documente isso e difunda"*; o dono disse *"Documente isso e difunda, noticie para todo mundo."*
+- **conserto:** a citação completa nos dois contratos, idêntica; o diff dos itens 17 e 18 entre `CLAUDE.md` e `AGENTS.md` é vazio. A citação completa também entra em `decisoes.md` (atualização `B-REG-1112`).
+
+## P-M1001C-MUTACOES-VACUAS (2026-12-11) — mutações M-C3 e M-C5 do plano não mordem sobre os dados de hoje
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A1 da revisão `rev-pr832-qt4-1289`) · **dono:** `B-LEG-M10-01` · **bloqueia:** não.
+- **fato:** com todas as ações do menu do veículo em `states: "any"`, as mutações M-C3 e M-C5 do plano do #832 (`B-LEG-M10-01c`, merge `e984cadf9`) não têm o que matar.
+- **critério de encerramento:** refazer M-C3 e M-C5 quando houver ação com estado restrito, com o vermelho registrado.
+
+## P-M1001C-14-ESTADOS (2026-12-11) — plano e comentário dizem 14 estados; a lista tem 15
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A2 da mesma revisão) · **dono:** `B-LEG-M10-01` · **bloqueia:** não.
+- **fato:** o plano e o comentário de `src/modules/impound/impound.types.ts:12` dizem "14 estados"; `IMPOUND_STATUSES` tem 15.
+- **critério de encerramento:** texto e comentário com o número certo (ou derivado da lista).
+
+## P-M1001C-PORTAL-PERMISSION-NULL (2026-12-11) — canal portal com 4 ações de `permission: null`
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A3 da mesma revisão; registro de decisão de desenho) · **dono:** `B-LEG-M10-01` + `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** o canal portal oferece 4 ações com `permission: null`; o servidor guarda por Bearer do portal (desenho §4.2). Falta a decisão registrada.
+- **critério de encerramento:** a decisão de desenho escrita em `decisoes.md` (ou a permissão nomeada nas 4 ações).
+
+## P-FIN-TITULOS-TOTAL-NUMBER (2026-12-11) — o total da lista de títulos convertido com `Number()`
+
+- **status:** ABERTA · **gravidade:** MÉDIA (dinheiro, perda de precisão acima de 2^53) · **escopo:** `pre-existente` (achado da crítica `crit-volta823-cl`, fora do diff do #823) · **dono:** o próximo bloco do financeiro que tocar a lista de títulos · **bloqueia:** não.
+- **fato:** `src/modules/financial-titles/financial-title-prisma.repository.ts:148-150` converte o total da lista com `Number()`, com a mesma perda acima de 2^53 que o #823 corrige no seu próprio caminho (PX-823-01).
+- **critério de encerramento:** o total em decimal/inteiro de centavos sem `Number()`, com teste acima de 2^53.
+
+## P-M0210B-TEXTO-PERMISSAO (2026-12-11) — o contrato da correção da vistoria dizia "só gestão e admins"
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`, pela `D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO`) · **gravidade:** BAIXA (texto; ressalva R-1 do porteiro do #824) · **escopo:** `pre-existente` (os perfis do legado têm `impound:inspect` desde o #683, `B-LEG-M11-03`, 02/12) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **fato:** o contrato `impound_intake_inspection_correction@2026-12-11.b-leg-m02-10b` e o corpo do #824 diziam que só gestão e admins corrigem a vistoria de recepção concluída; os perfis do legado Operador de pátio, Liberação, Supervisor de pátio e os gestores de unidade já têm `impound:inspect` (`src/modules/core-saas/permissions/legacy-access.catalog.ts:210-221`).
+- **resposta do dono:** *"igual ao velho"* — no sistema velho quem fazia a vistoria a corrigia. O código do #824 já é assim.
+- **conserto:** só o texto de `API_CONTRACTS.md` (§3.6.4): corrige quem tem `impound:inspect`, os perfis que vistoriam; a versão nova, o motivo e o autor continuam. O corpo do #824, já mergeado, fica como histórico.
+
+## P-MAIN-SUITE-MEMORIA (2026-12-11) — a suíte em memória (job `backend`) da `main` não concluiu desde o #824
+
+- **status:** ABERTA · **gravidade:** BAIXA (conferência pendente; ressalva R-2 do porteiro do #824) · **dono:** o orquestrador · **bloqueia:** não.
+- **fato:** os 3 runs do job `backend` na `main` depois do #824 foram cancelados por merges seguidos. O conteúdo do squash é igual ao head aprovado, que teve o `backend` verde (`# fail 0`).
+- **critério de encerramento:** `# fail 0` lido no `backend` do próximo run da `main` que concluir.
+
+## P-REG-VOTOS-824 (2026-12-11) — a pré-revisão e os 2 votos do #824 no registro
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`) · **gravidade:** BAIXA (registro; ressalva R-3 do porteiro do #824) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **conserto:** o resumo da junta do #824 (quem votou, modelo, objeto, veredito e o que mediu) está em `agent-orchestration/docs/status-geral.md`, seção de 2026-12-11. **Leitura do redator, declarada (§A6):** os arquivos completos (pré-revisão, 2 votos, parecer do porteiro e as sondas) ficam no registro do orquestrador, fora do repositório, porque trazem caminhos da máquina, que o repositório público não aceita.
+
+## P-PRINCIPAL-COPIA-TESTE-10B (2026-12-11) — cópia solta de um teste no diretório principal
+
+- **status:** ABERTA · **gravidade:** BAIXA (terreno local, fora do repositório) · **dono:** o dono ou o limpador autorizado (o orquestrador não mexe no diretório principal) · **bloqueia:** não.
+- **fato:** no diretório principal há `?? tests/b-leg-m02-10b-intake-version.test.ts`, cópia de um braço anterior; a `main` agora tem esse arquivo com outro conteúdo, então um checkout da `main` no principal será recusado (ressalva R-4 do porteiro do #824).
+- **critério de encerramento:** a cópia removida por caminho literal, nunca por curinga.
+
+## P-VISTORIA-CORRECOES-POR-SEMANA (2026-12-11) — a contagem de correções de vistoria por semana não existe no servidor
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-LEG-M02-10` (fatia 10d, tela web) ou uma fatia de servidor antes dela · **bloqueia:** só o painel "Correções no pátio" da opção C.
+- **origem:** `D-CLAUDE-APROVA-MAQUETES-LOTE2-1112` — na maquete aprovada `vistoria-correcao-3opcoes.reference.html`, o painel da C traz o selo "Exemplo".
+- **critério de encerramento:** a contagem servida pelo servidor; na tela de produção o painel só entra com o dado real.
+
+## P-M01-01-BC-1 (2026-12-11) — lacunas de servidor da maquete de Outros destinos e Ordens judiciais
+
+- **status:** FECHADA como pergunta (2026-12-11, `D-DONO-1112-M0101-BC1-RECOMENDACAO`); o trabalho segue na fatia 01b2 · **dono:** `B-LEG-M01-01` (fatia de servidor 01b2) · **bloqueia:** a 01c (tela), até a 01b2 mergear.
+- **resposta do dono:** *"siga a recomendação, priorize nao deixar nada para traz, resolver tudo logo"*. Os filtros, o vínculo de origem, a flag de termo emitido e os agregados dos painéis B e C entram numa fatia de servidor própria, a 01b2; nada fica como "sem dado".
+
+## P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA (2026-12-11) — `docs/padrao-de-telas.md` (P2) diz que a tela sai com uma aparência
+
+- **status:** ABERTA · **gravidade:** BAIXA (documento em conflito com o contrato canônico) · **dono:** o próximo PR de governança ou de registro · **bloqueia:** não; vale o `CLAUDE.md`.
+- **fato:** `docs/padrao-de-telas.md:28` diz "Toda tela sai com UMA aparência aprovada (P2)"; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` (§4 item 7) dizem três. Conflito registrado em `D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C` (§A2).
+- **critério de encerramento:** o documento alinhado ao contrato, ou decisão do dono que mude o contrato.
+
+## P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive`
+
+- **status:** ABERTA · **gravidade:** MÉDIA (experiência; sem vazamento adicional) · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01m.
+- **fato:** depois da 01m, o login direcionado de usuário desativado responde `403 user_inactive`; o app ainda mapeia esse 403 para a mensagem genérica de permissão.
+- **critério de encerramento:** `mapLoginError` mostra "Seu acesso está desativado. Fale com o administrador da sua organização." e um teste Flutter fica vermelho sem esse mapeamento e verde com ele.
+
+## P-M10-01-TELA-ORG-SUSPENSA (2026-12-13) — login não mostra mensagem própria de organização suspensa
+
+- **status:** ABERTA · **gravidade:** BAIXA (experiência) · **dono:** `B-LEG-M10-01b` na web e `B-LEG-M10-07` no app · **bloqueia:** não a 01m.
+- **fato:** o servidor responde `403 tenant_suspended`, mas a web mostra "Não foi possível autenticar agora." e o app usa a mensagem genérica de permissão. A P-01 = A decidiu somente a mensagem de usuário desativado.
+- **critério de encerramento:** as telas aprovadas exibem a mensagem própria de organização suspensa, com teste de cada cliente e sem expor termo técnico.
+
+## P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencial
+
+- **status:** ABERTA · **gravidade:** MÉDIA (permissão) · **dono:** `B-LEG-M10-01b` · **bloqueia:** somente a superfície visual correspondente.
+- **fato:** a Emenda P-01-P-02-A define a permissão `can_upload_photos` da credencial, mas o interruptor da tela pertence ao lote visual do módulo. A fatia 01p entregou o servidor: campo na credencial e a rota dedicada `POST /api/v1/authority-credentials/:credentialId/photo-upload` (`authority_credentials:manage`).
+- **critério de encerramento:** a tela de credenciais aprovada permite ao administrador ligar e desligar a permissão, oculta a ação sem a permissão de gestão e prova por teste o mesmo predicado da rota do servidor.
+## P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do acervo mostra a chave crua de cada coluna
+
+- **status:** ABERTA · **gravidade:** BAIXA (texto de tela) · **dono:** o bloco de tela de cada recorte (Pátio e veículos, Acessos antigos, Acervo de mídia) · **bloqueia:** não.
+- **fato:** o detalhe genérico dos recortes Pátio e veículos, Acessos antigos e Acervo de mídia ainda mostra a chave crua de cada coluna; precisa de rótulos por coluna (dicionário do legado) e da maquete desses recortes. A `B-LEG-M11-08` (fatia 08b) só rotula usuários e perfis.
+- **critério de encerramento:** cada recorte com rótulo PT-BR por coluna e maquete aprovada.
+
+## P-08B-AUTO-SOCORRO-NOME (2026-12-12) — o auto socorro do usuário antigo aparece como código antigo
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** o bloco de importação de prestadores · **bloqueia:** não.
+- **fato:** no detalhe do usuário antigo (`B-LEG-M11-08`, fatia 08b), o auto socorro aparece como código antigo, porque o elo da tabela `auto_socorro` com um modelo do ERP não foi medido.
+- **critério de encerramento:** o elo medido e o nome do prestador servido pelo servidor.
+
+## P-08B-ROTA-SO-READ-YARD (2026-12-12) — a rota do acervo só abria com a leitura do pátio
+
+- **status:** FECHADA (2026-12-12, no PR da fatia 08b do `B-LEG-M11-08`) · **gravidade:** BAIXA · **dono:** `B-LEG-M11-08` (fatia 08b) · **bloqueia:** não.
+- **fato:** a rota `/legacy-archive` exigia `legacy_archive:read_yard`; quem recebia só as chaves de pessoas por concessão individual não abria a tela.
+- **conserto:** a guarda da rota abre com `read_yard` OU com as 3 chaves (`legacy_archive:read`, `legacy_archive:read_people`, `users.read`). Prova: T-T17 (`frontend/tests/leg-m11-08-archive-ui.test.tsx`), vermelho na `main` e verde no PR; a mutação M31 o mata.
+
+## P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da tela até o recorte por pátio
+
+- **status:** ABERTA · **gravidade:** MEDIA (dado financeiro sem recorte por pátio) · **dono:** a F08b do programa de recorte por pátio + o bloco de liberação da tela · **bloqueia:** só a exibição das fontes financeiras na tela do acervo.
+- **fato:** a tela do acervo (`B-LEG-M11-08`, fatia 08b) filtra TODAS as fontes financeiras no modelo, inclusive `pessoas`, mesmo para quem tem `legacy_archive:read_financial`, porque a F08a e a F08b do programa não estão na `main`.
+- **critério de encerramento:** os SHAs da F08a e da F08b ancestrais da `origin/main` (`git merge-base --is-ancestor`), o teste `-db` de pátio A × pátio B na rota real verde, e o predicado e o teste da tela reabertos só para as fontes autorizadas.
+
+## P-08B-MENU-CONCESSAO-INDIVIDUAL (2026-12-12) — o item do menu do acervo some para quem só tem a concessão individual
+
+- **status:** ABERTA · **gravidade:** BAIXA (o menu só esconde; a rota abre pelo endereço) · **dono:** o bloco que puder tocar `src/modules/core-saas/navigation/navigation.registry.ts` · **bloqueia:** não.
+- **fato:** na fatia 08b do `B-LEG-M11-08`, a rota abre com `read_yard` OU com as 3 chaves de pessoas, mas o menu do servidor (`navigation.registry.ts`, item `tenant.legacyArchive`) ainda exige `legacy_archive:read_yard`, e o front esconde o item que o servidor não traz. `src/**` era PROIBIDO na fatia.
+- **critério de encerramento:** o item do menu do servidor com o mesmo predicado da rota, com teste.
+
+## P-913-M03-CONTRACT-VERSION (2026-12-16) — a ativação da 06a não incrementou o literal `M03_CONTRACT_VERSION` — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — literal novo `m03_access@2026-12-16.b-leg-m03-06a`, com as asserções de versão e o `API_CONTRACTS.md` alinhados.
+- **fato:** a OBSERVAÇÃO (não-bloqueante) da conferência do #913 (`diario-conf-pr913-qc2-1455.md`) apontou que a PR virou 018 active mantendo `M03_CONTRACT_VERSION = "m03_access@2026-12-12.b-leg-m03-09a"` idêntico ao `origin/main`, sem o bump da asserção em `tests/b-leg-m03-01-access-contract.test.ts`; o rótulo `b-leg-m03-09a` não refletia a ativação da 06a.
+- **conserto / evidência:** literal `m03_access@2026-12-16.b-leg-m03-06a` em `src/modules/charging/m03-access.contract.ts`, nas 3 asserções (`tests/b-leg-m03-01-access-contract.test.ts`, `tests/b-leg-m03-03-contract.test.ts`, `tests/b-leg-m03-09-boundaries.test.ts`) e em `API_CONTRACTS.md`; suítes 7/7, 5/5 e 22/22 (`# fail 0`).
+
+## P-917-M02-DTO (2026-12-16) — a mutação M-02 (`Number.parseFloat` na fronteira DTO) sobrevivia ao teste da leitura fiscal — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — teste vermelho que prende a M-02 na fronteira DTO do modelo de leitura fiscal.
+- **fato:** M-02 (`Number.parseFloat` na fronteira DTO de `src/modules/fiscal/fiscal.dto.ts`) sobreviveu com `1 pass, 0 fail` porque nenhum teste prendia o total como string decimal exata no DTO/HTTP.
+- **conserto / evidência:** T-05 em `tests/b-nfse-tela.test.ts` prende `totalAmount` como string decimal `"150.00"` nos dois DTOs (`toFiscalDocumentReadDto` e `toFiscalDocumentDto`). Prova de vermelho: com M-02 aplicada, T-05 falha (`# tests 4 # pass 3 # fail 1`, `not ok 4`) e T-01/T-02/T-04 seguem verdes; restaurada, a suíte volta a `# tests 4 # pass 4 # fail 0` e o `git diff` fica vazio.
+
+## P-917-PAGINACAO-SQL (2026-12-16) — a listagem fiscal fazia `SELECT *` do universo e paginava em memória — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — paginação e ordenação no banco (`LIMIT`/`OFFSET`), mantendo o contrato e a ordem.
+- **fato:** `fiscal-document-prisma.repository.ts:~260` trazia o universo e paginava em memória; o total e o resumo eram corretos e isolados, mas não era paginação no banco.
+- **conserto / evidência:** o repositório passou a 3 consultas paralelas (`$queryRaw`): resumo do universo por escopo, `COUNT` de `totalItem` e a página por `ORDER BY created_at DESC, id DESC LIMIT/OFFSET`; a semântica casa com a paginação em memória anterior (resumo = universo por escopo; itens/`totalItem` = filtro por status+yardId). Teste `-db` `tests/b-nfse-tela-db.test.ts` (2/2) prova a mesma página/total/ordem (5 documentos do pátio A, ordem NFS-5..NFS-1, total 235.00) e o isolamento entre organizações (pátio B e tenant estrangeiro fora).
+
+## P-CONF3-912-RIPPLE-FORA-PERMITIDO (2026-12-16) — o #912 alterou `tests/authority-credential-console.test.ts` fora do PERMITIDO literal — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — medida na `main` e fechada com evidência; ripple necessário e não nocivo.
+- **fato:** a conferência do #912 apontou a alteração fora do literal PERMITIDO (`P-CONF3-912-RIPPLE-FORA-PERMITIDO`).
+- **conserto / evidência:** medido na `main`: `tests/authority-credential-console.test.ts` 2/2 verde; o diff apenas atualiza a allowlist para incluir `locationNoticeRequired`, casando com o 3º parâmetro de `toAuthorityLoginResponse(session, authorityName, locationNoticeRequired)` — ripple obrigatório do contrato do #912, sem tocar dinheiro/tenant/isolamento.
+
+## P-CONF3-908-ESCOPO-TESTE-FUSO (2026-12-16) — o #908 alterou `tests/db-fuso-utc-pontos-de-conexao.test.ts` fora do PERMITIDO — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — medida na `main` e fechada com evidência.
+- **fato:** a conferência do #908 apontou a alteração fora do literal PERMITIDO; o arquivo é a catraca G3 do fuso (`new PrismaPg(`).
+- **conserto / evidência:** medido na `main`: `tests/db-fuso-utc-pontos-de-conexao.test.ts` 6/6 verde; a catraca subiu de 224 para 227 porque o #908 somou 3 `new PrismaPg(` fora de `tests/helpers/` (`b-leg-m03-05a-domain-db.test.ts` = 1, `b-leg-m03-05a-migration-drill-db.test.ts` = 2) — só desce, coerente com a guarda.
+
+## P-CONF3-912-RAMO-DESATUALIZADO (2026-12-16) — o ramo do #912 ficou desatualizado da main antes do merge — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — evidência de CI verde na `main` pós-merge.
+- **fato:** regra operacional de ramo atualizado; a `origin/main` avançou após a bateria do #912.
+- **conserto / evidência:** `gh -R thiagodorgo/ERP_Techsolutios run list --branch main -L 5` mostra o merge `ec4fe71b2` (do #917, que já contém o #912) em `success` e os demais `skipped`/`cancelled` — nenhum `failure`. CI da `main` verde no merge.
+
+## P-917-INTEGRAR-MAIN (2026-12-16) — o #917 precisava integrar a main e revalidar o CI antes do merge — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — ramo atualizado com a `origin/main` e CI verde.
+- **fato:** a `origin/main` avançou após a bateria do #917 (`#912`, `#913`), sem interseção de arquivo fiscal; a regra exige merge + CI novamente antes do merge.
+- **conserto / evidência:** ramo `fix/pendencias-merges-1612` atualizado com a `origin/main` (sem conflito) e CI da `main` no merge `ec4fe71b2` em `success` (nenhum `failure`); a bateria do ramo roda integralmente no PR.
+
+## P-917-GATES-WEB (2026-12-16) — gates de menu/rota web do #917 ficam fora desta fatia — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-NFSE-TELA-F2` · **bloqueia:** não.
+- **fato:** em `HEAD`, `fiscal.routes.ts:48-49` exige `fiscal_documents:read`, igual a `RBAC_MATRIX.md:103`; T-03/M-03 de menu/rota web pertencem à F2 e não existem nesta fatia.
+- **critério de encerramento:** gates de menu/rota web do #917 entregues na F2, com teste.
+
+## P-917-TELA-ESTADOS (2026-12-16) — tela-modelo, shell e estados do #917 ficam para F2/F4 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-NFSE-TELA-F2` (estados de tela também em F4) · **bloqueia:** não.
+- **fato:** `git diff ... -- frontend` vazio; tela-modelo, shell e estados loading/empty/error/403/stale ficam em F2/F4.
+- **critério de encerramento:** tela-modelo e estados do #917 entregues em F2/F4, com teste.
+
+## P-CONF3-912-CAPTURA-390X812 (2026-12-16) — captura visual 390×812 do #912 não medida na cadeira — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `cap-loc-aut-cx7-1645` · **bloqueia:** não.
+- **fato:** a conferência do #912 registrou a captura visual 390×812 como NÃO MEDIDA nesta cadeira.
+- **critério de encerramento:** captura visual do #912 a 390×812 medida e registrada (ou declarada fora de escopo com o dono).

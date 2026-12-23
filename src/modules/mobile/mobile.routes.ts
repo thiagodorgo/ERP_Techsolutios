@@ -1,13 +1,29 @@
 import { Router, type Response } from "express";
 
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import {
+  createPersistentRbacContextMiddleware,
+  type PersistentAuthorizationResolver,
+} from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { createDefaultExpenseManagementService } from "../expense-management/expense-management.service.js";
+import { ImpoundChecklistLinkController } from "../impound/impound.checklist-link.controller.js";
+import { createDefaultImpoundChecklistLinkService } from "../impound/impound.checklist-link.service.js";
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
+import { buildMobileAccess, MOBILE_TOW_APP_PERMISSION } from "./mobile-access.js";
+import {
+  resolveMobileTowAccess,
+  type MobileTowDeps,
+  type MobileTowResult,
+} from "./mobile-tow-access.js";
+import { createTowAccessReaderDeps } from "../tow-drivers/tow-driver.service.js";
+import { createDefaultFieldDispatchService } from "../field-dispatch/field-dispatch.service.js";
 import { syncMobileChecklistActions } from "./mobile-checklist-sync.js";
+import { syncMobileDispatchActions } from "./mobile-dispatch-sync.js";
 import { syncMobileEvidenceActions } from "./mobile-evidence-sync.js";
 import { uploadMobileEvidenceFile } from "./mobile-evidence-upload.js";
 import { MOBILE_INVENTORY_SYNC_PERMISSION, syncMobileInventoryActions } from "./mobile-inventory-sync.js";
@@ -39,15 +55,46 @@ const MOBILE_APP_MIN_SUPPORTED_VERSION = "0.1.0";
 const MOBILE_APP_RECOMMENDED_VERSION = "0.1.0";
 const MOBILE_CATALOG_VERSION = "mobile-catalogs:v1";
 
-export function createMobileRouter(service: ICoreSaasService): Router {
+// B-LEG-M10-03b (R3.2/A-4) — o resolvedor do RBAC persistente fica INJETÁVEL (mesmo padrão de
+// `navigation.routes.ts`): produção usa o resolvedor real; o arnês de memória injeta o grant vigente de
+// `mobile:tow:intake`. Nenhuma guarda `requirePermission` entra como middleware desta rota (G-1 fica no
+// `processAction`, por item).
+type MobileRouterOptions = {
+  readonly resolveAuthorization?: PersistentAuthorizationResolver;
+};
+
+export function createMobileRouter(
+  service: ICoreSaasService,
+  options: MobileRouterOptions = {},
+): Router {
   const router = Router();
   let inventoryServicePromise: ReturnType<typeof createDefaultInventoryService> | undefined;
   let workOrderServicePromise: ReturnType<typeof createDefaultWorkOrderService> | undefined;
+  let yardChecklistServicePromise: ReturnType<typeof createDefaultImpoundChecklistLinkService> | undefined;
 
   const resolveInventoryService = () => inventoryServicePromise ??= createDefaultInventoryService(service);
   const resolveWorkOrderService = () => workOrderServicePromise ??= createDefaultWorkOrderService();
+  const resolveYardChecklistService = () =>
+    yardChecklistServicePromise ??= createDefaultImpoundChecklistLinkService();
+  // B-APP-ACEITE-DESPACHO — o serviço de despacho, lazy (memória compartilhada ou Prisma+RLS).
+  const resolveFieldDispatchService = () => createDefaultFieldDispatchService(service);
+
+  // B-LEG-M10-01p: leitores do `access.tow` resolvidos lazy (memória compartilhada ou Prisma+RLS).
+  let towReaderDepsPromise: ReturnType<typeof createTowAccessReaderDeps> | undefined;
+  const resolveTowReaderDeps = () => towReaderDepsPromise ??= createTowAccessReaderDeps();
+
+  const yardChecklistController = new ImpoundChecklistLinkController(resolveYardChecklistService);
 
   router.use(tenantContextMiddleware);
+  // B-LEG-M10-01a (L-3, item 046 da paridade) — o app passa a ler o perfil DO BANCO, como os outros 70
+  // roteadores: o ajuste por organização (D-MIG-M11-PERFIS) e a negação individual (B-LEG-M04-02a) valem
+  // aqui como valem na web. Com o caminho "/mobile" de propósito: este roteador é montado em /api/v1 e um
+  // router.use sem caminho consultaria o banco em TODA requisição que o atravessa, inclusive as que não
+  // são do app.
+  router.use("/mobile", createPersistentRbacContextMiddleware({
+    // EM-M1003-B-R4:resolve-authorization — injeta o resolvedor (produção: o real; arnês: grant vigente).
+    resolveAuthorization: options.resolveAuthorization,
+  }));
 
   router.get(
     "/mobile/bootstrap",
@@ -84,6 +131,9 @@ export function createMobileRouter(service: ICoreSaasService): Router {
       const serverTime = new Date();
       const expiresAt = new Date(serverTime.getTime() + BOOTSTRAP_TTL_SECONDS * 1000);
       const featureFlags = buildFeatureFlags(tenant.modules, actor);
+      // B-LEG-M10-01p: canal primeiro, depois leitura do vínculo. Sem permissão → tow null + reason
+      // profile_without_tow_app; com permissão → resolve o vínculo único (ou ambiguous/not_linked).
+      const towResolution = await resolveTowAccessForActor(actor, await resolveTowReaderDeps());
 
       response.json({
         data: {
@@ -130,6 +180,7 @@ export function createMobileRouter(service: ICoreSaasService): Router {
           })),
           feature_flags: featureFlags,
           mobile_policy: buildMobilePolicy(),
+          access: buildMobileAccess(actor.permissions, towResolution),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),
@@ -154,11 +205,47 @@ export function createMobileRouter(service: ICoreSaasService): Router {
     }),
   );
 
+  // ── B-LEG-M02-03a · vistoria de pátio feita no app (contrato do servidor, sem UI nesta fatia) ────────────
+  // Lista ESTREITA das custódias do recorte do ator. A OS não é obrigatória: o caminhão de terceiro chega sem
+  // ordem de serviço e é justamente ele que o guincheiro precisa achar aqui. Guarda `impound:read` (Emenda 1 ·
+  // E2); o recorte de filial/UOP/pátio vem do ator autenticado no serviço, nunca de parâmetro do cliente.
+  router.get(
+    "/mobile/yard-processes",
+    requirePermission("impound:read"),
+    handleAsyncRoute(async (request, response) => {
+      response.json((await yardChecklistController.listYardProcesses(request)).body);
+    }),
+  );
+
+  // O modelo PUBLICADO que o tipo cadastrado do processo escolhe, mais o estado da vistoria daquela fase —
+  // pré-requisito da criação, daí a guarda `impound:yard_checklist_create` OU `impound:read` (Emenda 1 · E2).
+  // Resposta allowlisted: ids opacos, tipo, fase, modelo/versão/componentes e estado; sem binário nem base64.
+  router.get(
+    "/mobile/yard-checklists/:processId/available",
+    requireAnyPermission(["impound:yard_checklist_create", "impound:read"]),
+    handleAsyncRoute(async (request, response) => {
+      response.json((await yardChecklistController.yardChecklistAvailability(request)).body);
+    }),
+  );
+
   router.post(
     "/mobile/sync/checklist-actions",
     handleAsyncRoute(async (request, response) => {
       response.json({
         data: await syncMobileChecklistActions(request.tenantContext, request.body ?? {}),
+      });
+    }),
+  );
+
+  // B-APP-ACEITE-DESPACHO — o técnico aceita ou recusa a OS que a central lhe enviou. Decidir é mudar o status do
+  // próprio despacho, a mesma permissão de `PATCH /operations/dispatches/:id/status`; o escopo (só o despacho do ator)
+  // e a organização vêm da sessão e são conferidos por item no serviço.
+  router.post(
+    "/mobile/sync/dispatch-actions",
+    requirePermission("field_dispatch:update"),
+    handleAsyncRoute(async (request, response) => {
+      response.json({
+        data: await syncMobileDispatchActions(request.tenantContext, request.body ?? {}, await resolveFieldDispatchService()),
       });
     }),
   );
@@ -456,6 +543,20 @@ function canReadExpenseBootstrapCatalog(actor: AuthenticatedActor): boolean {
     permission === "expense_report:read_own" ||
     permission === "expense_report:create"
   );
+}
+
+// B-LEG-M10-01p: cabo-de-leitura do `access.tow`. PREDICADO DE CANAL PRIMEIRO ([EM2-A2]): sem
+// `mobile:tow:access` nada é lido — retorna null imediatamente. Com a permissão, delega ao resolvedor puro.
+// A guarda `if (!permissions.includes(...)) return null` é a âncora da mutação MTA-1: removê-la faria a
+// leitura acontecer sem o canal do app do guincho.
+export async function resolveTowAccessForActor(
+  actor: Pick<AuthenticatedActor, "permissions" | "tenantId" | "userId">,
+  deps: MobileTowDeps,
+): Promise<MobileTowResult | null> {
+  if (!actor.permissions.includes(MOBILE_TOW_APP_PERMISSION)) {
+    return null;
+  }
+  return resolveMobileTowAccess({ tenantId: actor.tenantId, userId: actor.userId }, deps);
 }
 
 function sendForbidden(

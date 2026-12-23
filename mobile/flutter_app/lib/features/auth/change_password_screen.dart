@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/auth_repository.dart';
 import '../../core/network/connectivity_repository.dart';
-import '../../shared/theme/erp_mobile_theme.dart';
+import '../../shared/theme/ps_cores.dart';
 
 // B-USERS-ACESSO-SEG (T2) — troca da senha provisória no app de campo, OPÇÃO A
 // ("Padrão fiel": o cartão do login com outro título). Referência aprovada:
@@ -52,6 +52,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
 
   /// Acesso não permitido (403): só "Sair" continua ativo.
   bool _locked = false;
+  bool _temporaryExpired = false;
   bool _currentInvalid = false;
   String? _error;
 
@@ -72,7 +73,11 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
     final email = authState?.session?.user.email ?? '';
     final isOffline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
 
-    final banner = isOffline
+    final exitOnly = _temporaryExpired;
+    // Senha vencida: a frase de saída fica na tela mesmo sem conexão (C4-01).
+    final banner = exitOnly && _error != null
+        ? _Banner(text: _error!)
+        : isOffline
         ? const _Banner(
             text: kPasswordChangeOfflineMessage,
             icon: Icons.wifi_off,
@@ -97,32 +102,38 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.psCores.superficie,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: ErpMobileTheme.cardBorder),
+                      border: Border.all(color: context.psCores.borda),
                     ),
                     child: AutofillGroup(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // Senha vencida (C4-04): o título e o subtítulo
+                          // dizem o mesmo que a frase de saída.
                           Semantics(
                             header: true,
-                            child: const Text(
-                              'Crie sua nova senha',
+                            child: Text(
+                              exitOnly
+                                  ? 'Senha provisória vencida'
+                                  : 'Crie sua nova senha',
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,
-                                color: ErpMobileTheme.ink,
+                                color: context.psCores.texto,
                                 height: 1.25,
                               ),
                             ),
                           ),
                           const SizedBox(height: 4),
-                          const Text(
-                            'Por segurança, troque a senha provisória antes de continuar.',
+                          Text(
+                            exitOnly
+                                ? 'Para continuar, saia e entre com a nova senha provisória.'
+                                : 'Por segurança, troque a senha provisória antes de continuar.',
                             style: TextStyle(
                               fontSize: 13,
-                              color: ErpMobileTheme.inkMuted,
+                              color: context.psCores.textoMudo,
                               height: 1.35,
                             ),
                           ),
@@ -134,10 +145,10 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                             'Entrando como $email',
                             key: ChangePasswordScreen.accountLineKey,
                             softWrap: true,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: ErpMobileTheme.inkMuted,
+                              color: context.psCores.textoMudo,
                               height: 1.3,
                             ),
                           ),
@@ -146,84 +157,86 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                             banner,
                             const SizedBox(height: 14),
                           ],
-                          const _FieldLabel('Senha provisória'),
-                          _PasswordField(
-                            fieldKey: ChangePasswordScreen.currentFieldKey,
-                            controller: _currentController,
-                            focusNode: _currentFocus,
-                            semanticLabel: 'Senha provisória',
-                            revealLabel: 'Mostrar senha provisória',
-                            hideLabel: 'Ocultar senha provisória',
-                            autofillHint: AutofillHints.password,
-                            enabled: fieldsEnabled,
-                            invalid: _currentInvalid,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) => _newFocus.requestFocus(),
-                            onChanged: (_) {
-                              if (_currentInvalid) {
-                                setState(() => _currentInvalid = false);
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          const _FieldLabel('Nova senha'),
-                          _PasswordField(
-                            fieldKey: ChangePasswordScreen.newFieldKey,
-                            controller: _newController,
-                            focusNode: _newFocus,
-                            semanticLabel: 'Nova senha',
-                            revealLabel: 'Mostrar nova senha',
-                            hideLabel: 'Ocultar nova senha',
-                            autofillHint: AutofillHints.newPassword,
-                            enabled: fieldsEnabled,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) => _confirmFocus.requestFocus(),
-                          ),
-                          const SizedBox(height: 12),
-                          const _FieldLabel('Confirme a nova senha'),
-                          _PasswordField(
-                            fieldKey: ChangePasswordScreen.confirmFieldKey,
-                            controller: _confirmController,
-                            focusNode: _confirmFocus,
-                            semanticLabel: 'Confirme a nova senha',
-                            revealLabel: 'Mostrar confirmação da nova senha',
-                            hideLabel: 'Ocultar confirmação da nova senha',
-                            autofillHint: AutofillHints.newPassword,
-                            enabled: fieldsEnabled,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: canSubmit ? (_) => _submit() : null,
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Use pelo menos 8 caracteres, diferente do seu e-mail e da senha provisória.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: ErpMobileTheme.inkMuted,
-                              height: 1.35,
+                          if (!exitOnly) ...[
+                            const _FieldLabel('Senha provisória'),
+                            _PasswordField(
+                              fieldKey: ChangePasswordScreen.currentFieldKey,
+                              controller: _currentController,
+                              focusNode: _currentFocus,
+                              semanticLabel: 'Senha provisória',
+                              revealLabel: 'Mostrar senha provisória',
+                              hideLabel: 'Ocultar senha provisória',
+                              autofillHint: AutofillHints.password,
+                              enabled: fieldsEnabled,
+                              invalid: _currentInvalid,
+                              textInputAction: TextInputAction.next,
+                              onSubmitted: (_) => _newFocus.requestFocus(),
+                              onChanged: (_) {
+                                if (_currentInvalid) {
+                                  setState(() => _currentInvalid = false);
+                                }
+                              },
                             ),
-                          ),
-                          const SizedBox(height: 18),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton(
-                              key: ChangePasswordScreen.saveButtonKey,
-                              onPressed: canSubmit ? _submit : null,
-                              child: _submitting
-                                  ? Semantics(
-                                      label: 'Salvando…',
-                                      child: const SizedBox(
-                                        height: 20,
-                                        width: 20,
-                                        child:
-                                            CircularProgressIndicator.adaptive(
-                                              strokeWidth: 2,
-                                            ),
-                                      ),
-                                    )
-                                  : const Text('Salvar nova senha'),
+                            const SizedBox(height: 12),
+                            const _FieldLabel('Nova senha'),
+                            _PasswordField(
+                              fieldKey: ChangePasswordScreen.newFieldKey,
+                              controller: _newController,
+                              focusNode: _newFocus,
+                              semanticLabel: 'Nova senha',
+                              revealLabel: 'Mostrar nova senha',
+                              hideLabel: 'Ocultar nova senha',
+                              autofillHint: AutofillHints.newPassword,
+                              enabled: fieldsEnabled,
+                              textInputAction: TextInputAction.next,
+                              onSubmitted: (_) => _confirmFocus.requestFocus(),
                             ),
-                          ),
-                          const SizedBox(height: 4),
+                            const SizedBox(height: 12),
+                            const _FieldLabel('Confirme a nova senha'),
+                            _PasswordField(
+                              fieldKey: ChangePasswordScreen.confirmFieldKey,
+                              controller: _confirmController,
+                              focusNode: _confirmFocus,
+                              semanticLabel: 'Confirme a nova senha',
+                              revealLabel: 'Mostrar confirmação da nova senha',
+                              hideLabel: 'Ocultar confirmação da nova senha',
+                              autofillHint: AutofillHints.newPassword,
+                              enabled: fieldsEnabled,
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: canSubmit ? (_) => _submit() : null,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Use pelo menos 8 caracteres, diferente do seu e-mail e da senha provisória.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.psCores.textoMudo,
+                                height: 1.35,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton(
+                                key: ChangePasswordScreen.saveButtonKey,
+                                onPressed: canSubmit ? _submit : null,
+                                child: _submitting
+                                    ? Semantics(
+                                        label: 'Salvando…',
+                                        child: const SizedBox(
+                                          height: 20,
+                                          width: 20,
+                                          child:
+                                              CircularProgressIndicator.adaptive(
+                                                strokeWidth: 2,
+                                              ),
+                                        ),
+                                      )
+                                    : const Text('Salvar nova senha'),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                          ],
                           Center(
                             child: TextButton(
                               key: ChangePasswordScreen.exitButtonKey,
@@ -279,6 +292,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
       _submitting = true;
       _error = null;
       _currentInvalid = false;
+      _temporaryExpired = false;
     });
 
     try {
@@ -296,6 +310,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
         _submitting = false;
         _error = e.safeMessage;
         _locked = e.locksForm;
+        _temporaryExpired = e.failure == PasswordChangeFailure.temporaryExpired;
         if (e.failure == PasswordChangeFailure.wrongCurrentPassword) {
           _currentInvalid = true;
           _currentController.clear();
@@ -360,23 +375,23 @@ class _BrandCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       child: Row(
         children: [
           Container(
             width: 44,
             height: 44,
-            decoration: const BoxDecoration(
-              color: Color(0xFFECFDF5),
+            decoration: BoxDecoration(
+              color: context.psCores.sucessoFundo,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.eco, color: Color(0xFF059669), size: 24),
+            child: Icon(Icons.eco, color: context.psCores.sucesso, size: 24),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -385,14 +400,14 @@ class _BrandCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
                 Text(
                   'Plataforma de operação em campo',
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: ErpMobileTheme.inkMuted,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -418,10 +433,10 @@ class _FieldLabel extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 6),
         child: Text(
           text,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: ErpMobileTheme.inkMuted,
+            color: context.psCores.textoMudo,
           ),
         ),
       ),
@@ -447,23 +462,23 @@ class _Banner extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.all(11),
         decoration: BoxDecoration(
-          color: const Color(0xFFFEF2F2),
+          color: context.psCores.erroFundo,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFFECACA)),
+          border: Border.all(color: context.psCores.erro),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 18, color: ErpMobileTheme.danger),
+              Icon(icon, size: 18, color: context.psCores.erro),
               const SizedBox(width: 8),
             ],
             Expanded(
               child: Text(
                 text,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: Color(0xFF991B1B),
+                  color: context.psCores.erro,
                   height: 1.35,
                 ),
               ),
@@ -518,8 +533,8 @@ class _PasswordFieldState extends State<_PasswordField> {
   @override
   Widget build(BuildContext context) {
     final borderColor = widget.invalid
-        ? ErpMobileTheme.danger
-        : ErpMobileTheme.cardBorder;
+        ? context.psCores.erro
+        : context.psCores.borda;
 
     return Semantics(
       label: widget.semanticLabel,
@@ -537,31 +552,31 @@ class _PasswordFieldState extends State<_PasswordField> {
         inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
         onChanged: widget.onChanged,
         onSubmitted: widget.onSubmitted,
-        style: const TextStyle(fontSize: 16, color: ErpMobileTheme.ink),
+        style: TextStyle(fontSize: 16, color: context.psCores.texto),
         decoration: InputDecoration(
           // A dica é decorativa: fora da semântica, para o leitor de tela ler
           // só o rótulo do campo.
-          hint: const ExcludeSemantics(
+          hint: ExcludeSemantics(
             child: Text(
               '••••••••',
-              style: TextStyle(color: ErpMobileTheme.inkFaint),
+              style: TextStyle(color: context.psCores.textoMudo),
             ),
           ),
-          prefixIcon: const ExcludeSemantics(
+          prefixIcon: ExcludeSemantics(
             child: Icon(
               Icons.lock_outline,
               size: 18,
-              color: ErpMobileTheme.inkFaint,
+              color: context.psCores.textoMudo,
             ),
           ),
           suffixIcon: IconButton(
             tooltip: _visible ? widget.hideLabel : widget.revealLabel,
             isSelected: _visible,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            color: ErpMobileTheme.inkMuted,
-            selectedIcon: const Icon(
+            color: context.psCores.textoMudo,
+            selectedIcon: Icon(
               Icons.visibility_off_outlined,
-              color: ErpMobileTheme.primary,
+              color: context.psCores.link,
             ),
             icon: const Icon(Icons.visibility_outlined),
             onPressed: widget.enabled
@@ -569,7 +584,7 @@ class _PasswordFieldState extends State<_PasswordField> {
                 : null,
           ),
           filled: true,
-          fillColor: const Color(0xFFF1F5F9),
+          fillColor: context.psCores.superficie2,
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
@@ -588,14 +603,14 @@ class _PasswordFieldState extends State<_PasswordField> {
           ),
           disabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: ErpMobileTheme.cardBorder),
+            borderSide: BorderSide(color: context.psCores.borda),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide(
               color: widget.invalid
-                  ? ErpMobileTheme.danger
-                  : ErpMobileTheme.primary,
+                  ? context.psCores.erro
+                  : context.psCores.link,
               width: 2,
             ),
           ),

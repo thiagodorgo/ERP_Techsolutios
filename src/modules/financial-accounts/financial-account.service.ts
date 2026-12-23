@@ -24,8 +24,10 @@ import {
   parseOptionalBankName,
   parseOptionalDocument,
   parseOptionalNotes,
+  parseOptionalSearch,
   parseRequiredUuid,
   readOptionalBoolean,
+  accountHasMovementsError,
 } from "./financial-account.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -38,6 +40,7 @@ export class FinancialAccountService {
       tenantId: actor.tenantId,
       includeInactive: readOptionalBoolean(query.include_inactive ?? query.includeInactive) ?? false,
       kind: parseKindFilter(query.kind),
+      search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -88,6 +91,16 @@ export class FinancialAccountService {
       notes: parseOptionalNotes(body.notes),
       updatedBy: actor.userId,
     };
+    // Precedência pública (§5.2): 400/404 antes de 422 — conta inexistente, de outra organização ou inativa
+    // responde 404 mesmo que tenha histórico. O fast-fail é atalho; a verdade é o re-check sob o row lock.
+    const current = await this.repository.findById(input.tenantId, input.financialAccountId);
+    if (!current?.isActive) {
+      throw accountNotFoundError();
+    }
+    const hasMovements = await this.repository.hasAnyEntries(input.tenantId, input.financialAccountId);
+    if (hasMovements && (input.openingBalance !== undefined || input.currency !== undefined)) {
+      throw accountHasMovementsError();
+    }
     const updated = await this.repository.update(input);
     if (!updated) {
       throw accountNotFoundError();

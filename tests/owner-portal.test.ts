@@ -23,6 +23,7 @@ import {
 } from "../src/modules/portal-shared/index.js";
 import {
   createMemoryImpoundService,
+  getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import {
@@ -33,17 +34,36 @@ import {
   createMemoryYardService,
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
 import {
   createMemoryJurisdictionService,
   resetJurisdictionRuntimeForTests,
 } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import { InMemoryPortalReleaseRequestRepository } from "../src/modules/owner-portal/index.js";
-import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
 const SESSION_SECRET = "test-portal-session-secret";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
+
+function assertOpaqueSession(value: unknown): asserts value is string {
+  assert.ok(typeof value === "string", "a sessão pública deve ser uma string opaca");
+  const segments = value.split(".");
+  assert.equal(segments.length, 5, "a sessão deve usar serialização JWE compacta");
+  const decodedJsonSegments = segments.flatMap((segment) => {
+    try {
+      return [JSON.parse(Buffer.from(segment, "base64url").toString("utf8")) as unknown];
+    } catch {
+      return [];
+    }
+  });
+  const decodedJsonText = JSON.stringify(decodedJsonSegments).toLowerCase();
+  for (const field of INTERNAL_SESSION_FIELDS) {
+    assert.equal(decodedJsonText.includes(field), false, `a sessão não pode decodificar ${field} como JSON público`);
+  }
+}
 
 function wrongSolutionFor(salt: string, difficulty: number): string {
   for (let attempt = 0; attempt < 10_000; attempt += 1) {
@@ -107,20 +127,25 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
   return { accessLog, antiAbuse, service, challengeStore };
 }
 
-async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<void> {
+async function seedProcess(input: { plate: string; renavam: string; yardId?: string; originAuthority?: string }): Promise<ImpoundProcess> {
   const impound = createMemoryImpoundService();
-  await impound.create(actor(), {
+  return impound.create(actor(), {
     profile_id: randomUUID(),
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
     vehicle_renavam: input.renavam,
-    yard_id: input.yardId,
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "VW",
+    vehicle_model: "Gol",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: input.yardId ?? randomUUID(),
   });
 }
 
 async function seedYard(name: string, address: string): Promise<string> {
   const yardService = createMemoryYardService();
-  const yard = await yardService.create(actor(), { name, address });
+  const yard = await criarPatioComFilial(yardService, actor(), { name, address });
   return yard.id;
 }
 
@@ -334,13 +359,103 @@ test("§2.8: resposta FOUND minimizada — allowlist de 6 campos, SEM UUID/orige
       ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
     );
     assert.equal(parsed.data.process.yardPublicName, "Pátio Municipal Central");
-    // NENHUM UUID em lugar nenhum do corpo (nem o processId — a sessão é JWE opaco, não base64-decodável).
-    assert.equal(UUID_RE.test(res.text), false, "a resposta pública não pode conter UUID");
+    const { session, ...publicData } = parsed.data;
+    assertOpaqueSession(session);
+    const publicText = JSON.stringify({ data: publicData });
+    // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter UUID interno.
+    assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID");
     // origem/Renavam/tenant_id NUNCA vazam.
     assert.equal(res.text.includes("Delegacia-Fantasma-SECRETA"), false);
     assert.equal(res.text.includes("44444444444"), false);
-    assert.equal(res.text.toLowerCase().includes("tenant"), false);
+    assert.equal(publicText.toLowerCase().includes("tenant"), false);
     assert.equal(res.text.includes(TENANT), false);
+  });
+});
+
+test("T-13: lookup e dossie publicos rotulam TRANSFERRED_OUT sem expor o ato privado", async () => {
+  const { service } = buildHarness();
+  const privateRef = "DESTINO-PRIVADO-NAO-PODE-VAZAR";
+  const privateReason = "Motivo privado da transferencia";
+  const process = await seedProcess({ plate: "TRF1A23", renavam: "12345678901" });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "TRANSFERRED_OUT" });
+
+  await withApp(service, async (baseUrl) => {
+    const lookup = await lookupFlow(baseUrl, { plate: "TRF1A23", renavam: "12345678901" });
+    assert.equal(lookup.status, 200, lookup.text);
+    const found = JSON.parse(lookup.text) as {
+      data: { found: boolean; process: Record<string, unknown>; session: string };
+    };
+    assert.equal(found.data.found, true);
+    assert.equal(found.data.process.status, "TRANSFERRED_OUT");
+    assert.equal(found.data.process.statusLabel, "Transferido");
+    assert.deepEqual(
+      Object.keys(found.data.process).sort(),
+      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+    );
+
+    const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
+      headers: { authorization: `Bearer ${found.data.session}` },
+    });
+    const dossierText = await dossierResponse.text();
+    assert.equal(dossierResponse.status, 200, dossierText);
+    const dossier = JSON.parse(dossierText) as { data: Record<string, unknown> };
+    assert.equal(dossier.data.status, "TRANSFERRED_OUT");
+    assert.equal(dossier.data.statusLabel, "Transferido");
+
+    const publicText = JSON.stringify({ lookup: found.data.process, dossier: dossier.data });
+    assert.equal(UUID_RE.test(publicText), false, "lookup/dossie nao podem expor UUID interno");
+    assert.equal(publicText.includes(TENANT), false);
+    assert.equal(publicText.includes(privateRef), false);
+    assert.equal(publicText.includes(privateReason), false);
+    assert.equal(publicText.toLowerCase().includes("tenant_id"), false);
+    assert.equal(publicText.toLowerCase().includes("destination_ref"), false);
+    assert.equal(publicText.toLowerCase().includes("reason"), false);
+  });
+});
+
+// B-LEG-M01-01b (T-13/T-16) — o portal público rotula RELEASED_BY_COURT ("Ordem judicial") sem expor o ato
+// judicial privado (número da ordem, vara, oficial, referência, saldo). Mesma allowlist byte a byte do 01a.
+test("T-13: lookup e dossie publicos rotulam RELEASED_BY_COURT sem expor o ato judicial privado", async () => {
+  const { service } = buildHarness();
+  const privateCourt = "0009999-88.2026.8.26.0100";
+  const privateOfficer = "Oficial Sigiloso de Justica";
+  const privateOrder = "Oficio Sigiloso 999/2026";
+  const process = await seedProcess({ plate: "JUD1A23", renavam: "22345678901" });
+  getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "RELEASED_BY_COURT" });
+
+  await withApp(service, async (baseUrl) => {
+    const lookup = await lookupFlow(baseUrl, { plate: "JUD1A23", renavam: "22345678901" });
+    assert.equal(lookup.status, 200, lookup.text);
+    const found = JSON.parse(lookup.text) as {
+      data: { found: boolean; process: Record<string, unknown>; session: string };
+    };
+    assert.equal(found.data.found, true);
+    assert.equal(found.data.process.status, "RELEASED_BY_COURT");
+    assert.equal(found.data.process.statusLabel, "Ordem judicial");
+    assert.deepEqual(
+      Object.keys(found.data.process).sort(),
+      ["enteredAt", "statusLabel", "status", "totalDueLabel", "yardPublicAddress", "yardPublicName"].sort(),
+    );
+
+    const dossierResponse = await fetch(`${baseUrl}/portal/v1/owner/dossier`, {
+      headers: { authorization: `Bearer ${found.data.session}` },
+    });
+    const dossierText = await dossierResponse.text();
+    assert.equal(dossierResponse.status, 200, dossierText);
+    const dossier = JSON.parse(dossierText) as { data: Record<string, unknown> };
+    assert.equal(dossier.data.status, "RELEASED_BY_COURT");
+    assert.equal(dossier.data.statusLabel, "Ordem judicial");
+
+    const publicText = JSON.stringify({ lookup: found.data.process, dossier: dossier.data });
+    assert.equal(UUID_RE.test(publicText), false, "lookup/dossie nao podem expor UUID interno");
+    assert.equal(publicText.includes(TENANT), false);
+    assert.equal(publicText.includes(privateCourt), false);
+    assert.equal(publicText.includes(privateOfficer), false);
+    assert.equal(publicText.includes(privateOrder), false);
+    assert.equal(publicText.toLowerCase().includes("tenant_id"), false);
+    assert.equal(publicText.toLowerCase().includes("court_case_number"), false);
+    assert.equal(publicText.toLowerCase().includes("officer_name"), false);
+    assert.equal(publicText.toLowerCase().includes("order_reference"), false);
   });
 });
 

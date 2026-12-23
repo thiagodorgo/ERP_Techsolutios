@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/bapporg2s_latencia-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "HC1b preservada em processo isolado com concorrência 1."
+}

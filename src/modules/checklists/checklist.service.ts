@@ -34,6 +34,7 @@ import {
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
   InMemoryChecklistRepository,
+  type AfterRunInserted,
   type ChecklistRepository,
   type RepositoryRunDetails,
 } from "./checklist.repository.js";
@@ -57,6 +58,8 @@ import type {
   UpdateChecklistRunInput,
   UpdateChecklistTemplateInput,
 } from "./checklist.validator.js";
+import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload } from "./checklist.signature.js";
+import type { ImpoundChecklistLinkService, YardExitWriteContext } from "../impound/impound.checklist-link.service.js";
 
 type ActorContext = {
   readonly tenantId: string;
@@ -80,6 +83,29 @@ export type ChecklistRenderSchema = {
   readonly components: readonly ChecklistTemplateComponent[];
 };
 
+export function assertYardExitAcknowledgement(
+  context: YardExitWriteContext,
+  input: CreateChecklistAcknowledgementInput,
+): void {
+  const recipientPartyId = typeof input.metadata.recipientPartyId === "string"
+    ? input.metadata.recipientPartyId.trim()
+    : "";
+  if (!context.recipientPartyId || recipientPartyId !== context.recipientPartyId) {
+    throw new ChecklistError(422, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required", "Acknowledgement must identify the current release recipient.");
+  }
+  if (!input.observation?.trim()) {
+    throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
+  }
+  if (input.metadata.refused !== true) return;
+  const reason = typeof input.metadata.refusalReason === "string" ? input.metadata.refusalReason.trim() : "";
+  const witnesses = Array.isArray(input.metadata.witnesses)
+    ? input.metadata.witnesses.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    : [];
+  if (!reason || new Set(witnesses).size !== 2) {
+    throw new ChecklistError(422, "YARD_EXIT_REFUSAL_INCOMPLETE", "yard_exit_refusal_incomplete", "Refusal requires a reason and two distinct witnesses.");
+  }
+}
+
 // B-O6R-07c-b1 (Ω6R-SEC-002, item 51 `P-SAN3-CHECKLIST-RUN-SEM-ESCOPO-POR-OBJETO`) — a recusa de escopo da
 // vistoria: 403 `not_assigned_to_actor`, como a da OS; carrega a marca "já foi técnico da OS" (`D2-07c`) para o
 // lote devolver conflito em vez de recusa.
@@ -98,6 +124,9 @@ export class ChecklistService {
   constructor(
     private readonly repository: ChecklistRepository,
     private readonly resolveWorkOrderServiceFn?: () => Promise<WorkOrderService>,
+    private readonly resolveYardServiceFn?: () => Promise<
+      Pick<ImpoundChecklistLinkService, "getYardExitWriteContext">
+    >,
   ) {}
 
   listComponents() {
@@ -318,7 +347,12 @@ export class ChecklistService {
   // fase a vistoria nasceu.
   async createRun(
     actor: ActorContext,
-    input: CreateChecklistRunInput & { readonly role?: ChecklistRunRole },
+    input: CreateChecklistRunInput & {
+      readonly role?: ChecklistRunRole;
+      // B-LEG-M02-03a — repassado ao repositório, que o executa DENTRO da transação da inserção: é como a
+      // vistoria de pátio grava o vínculo AUTO ao processo na mesma unidade atômica da run (§2.3 do plano).
+      readonly afterRunInserted?: AfterRunInserted;
+    },
   ): Promise<ChecklistRun> {
     // B-O6R-07c-b1 (plano 07c-b.4: `createRun` também passa pelo escopo) — hoje o papel de campo não tem
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS
@@ -532,6 +566,16 @@ export class ChecklistService {
       return details;
     }
 
+    // B-LEG-M02-01 — o técnico com a permissão dedicada de vistoria do pátio atua sobre a custódia,
+    // não sobre uma OS atribuída. O vínculo e a fase vêm do servidor; uma run avulsa não atravessa esta porta.
+    if (
+      details.run.relatedEntityType === "impound_process" &&
+      (details.run.role === "custody_yard" || details.run.role === "custody_exit") &&
+      actor.permissions?.includes("impound:yard_checklist_create")
+    ) {
+      return details;
+    }
+
     const workOrderId =
       details.run.relatedEntityType === "work_order" && typeof details.run.relatedEntityId === "string"
         ? details.run.relatedEntityId.trim()
@@ -565,6 +609,14 @@ export class ChecklistService {
     const existing = await this.assertRunMutationScope(actor, runId);
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
+    const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
+    for (const answer of input.answers) {
+      const component = template?.components.find((item) => item.id === answer.componentId);
+      if (!component) {
+        throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
+      }
+      assertChecklistSignatureAnswer(component, answer.value);
+    }
 
     const run = await this.repository.updateRun({
       tenantId: actor.tenantId,
@@ -607,7 +659,8 @@ export class ChecklistService {
     runId: string,
     upload: ChecklistAttachmentUpload,
   ): Promise<ChecklistAttachment> {
-    await this.assertRunComponent(actor, runId, upload.componentId);
+    const component = await this.assertRunComponent(actor, runId, upload.componentId);
+    const publicMetadata = assertChecklistSignatureUpload(component, upload.file.mimeType, upload.metadata);
 
     // B-O6R-07b (Ω6R-SEC-004) — O SCAN NASCE AQUI. Esta via NÃO tinha scanner nenhum: nem Noop.
     // `createUploadedAttachment` ia direto de `assertRunComponent` para `saveChecklistAttachmentFile`,
@@ -642,7 +695,7 @@ export class ChecklistService {
         mimeType: stored.mimeType,
         sizeBytes: stored.sizeBytes,
         metadata: {
-          ...upload.metadata,
+          ...publicMetadata,
           storageProvider: stored.storageDriver,
           storageDriver: stored.storageDriver,
           storageKey: stored.storageKey,
@@ -661,8 +714,6 @@ export class ChecklistService {
         fileName: attachment.fileName,
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
       });
 
       await publishDomainEvent(
@@ -747,15 +798,19 @@ export class ChecklistService {
     input: CompleteChecklistRunInput,
   ): Promise<RepositoryRunDetails> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    const yardExit = await this.assertCurrentYardExit(actor, existing);
+    const hasDivergence = yardExit
+      ? yardExit.comparison.state === "comparable" && yardExit.comparison.differences.length > 0
+      : input.hasDivergence;
 
-    if (input.hasDivergence && !input.observation?.trim()) {
+    if (hasDivergence && !input.observation?.trim()) {
       throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
     }
 
     // Concluir de novo o que já está concluído (ou cancelado) é mutação de prova assinada → 409.
     assertChecklistRunFieldWritable(existing.run);
 
-    const status = input.hasDivergence ? "pending_acknowledgement" : "completed";
+    const status = hasDivergence ? "pending_acknowledgement" : "completed";
     // B-O6R-06 / EMENDA E1.2 — ESTE e o unico dos tres chamadores de `repository.completeRun` que
     // FATURA hoje (e o unico que publica `checklist_run.completed`). A unidade e gravada DENTRO da
     // transacao do UPDATE de status, com chave derivada da run — nao mais pelo consumidor do evento.
@@ -769,7 +824,7 @@ export class ChecklistService {
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runCompleted, "checklist_run", run.run.id, {
       status: run.run.status,
-      hasDivergence: input.hasDivergence,
+      hasDivergence,
     });
 
     // Junta PR-03 (ALTA do critico-adversarial) — a premissa original estava ERRADA. Quem alimenta
@@ -791,7 +846,7 @@ export class ChecklistService {
         runId: run.run.id,
         templateId: run.run.templateId,
         status: run.run.status,
-        hasDivergence: input.hasDivergence,
+        hasDivergence,
         isReopenedRun,
         ...(isReopenedRun ? { reopenedFromRunId: run.run.reopenedFromRunId } : {}),
       },
@@ -817,6 +872,14 @@ export class ChecklistService {
    * FATURAMENTO: publica `checklist_run.reopened`, NUNCA `checklist_run.created` — este último alimenta a
    * métrica FATURADA `checklist_runs_count` (cloud-usage.events), e cobrar de novo pela correção de uma
    * vistoria seria cobrar duas vezes o mesmo trabalho de campo.
+   *
+   * B-LEG-M02-10a — IDEMPOTÊNCIA DURÁVEL do ato de reabrir (A-04). Quando o cliente manda `client_action_id`,
+   * o repositório grava um recibo na MESMA transação da versão nova (tabela `checklist_reopen_actions`):
+   * repetir a chave com o mesmo pedido devolve a versão já gravada (`replayed`), e a mesma chave com pedido
+   * diferente é recusada em 409 sem gravar nada. O replay NÃO re-audita nem re-publica o evento — o ato foi
+   * registrado uma única vez — mas a resposta HTTP é idêntica (201 com o mesmo corpo), que é o que o cliente
+   * precisa para sair do retry depois de um timeout ou de um restart do servidor. O gate continua
+   * `checklist_runs:reopen` e o RBAC não muda (P-2 respondida: gestão reabre, guincheiro nunca).
    */
   async reopenRun(
     actor: ActorContext,
@@ -833,10 +896,18 @@ export class ChecklistService {
       runId,
       actorUserId: actor.userId,
       reason: input.reason,
+      ...(input.clientActionId ? { clientActionId: input.clientActionId } : {}),
     });
 
     if (!result) {
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+    }
+
+    if (result.replayed) {
+      return {
+        run: await this.getRun(actor, result.run.id),
+        previousRunId: result.previous.id,
+      };
     }
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runReopened, "checklist_run", result.run.id, {
@@ -895,6 +966,7 @@ export class ChecklistService {
     // divergência SEM arquivo (componente + observação): pula a criação de anexo para NUNCA gerar "anexo
     // fantasma" (schema exige file_url NOT NULL) e apenas marca a run como pending_acknowledgement.
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertCurrentYardExit(actor, existing);
     assertChecklistRunFieldWritable(existing.run);
 
     let attachment: ChecklistAttachment | null = null;
@@ -929,8 +1001,8 @@ export class ChecklistService {
     }
 
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runDivergenceRegistered, "checklist_run", run.run.id, {
-      observation: input.observation,
       attachmentId: attachment?.id ?? null,
+      observationPresent: Boolean(input.observation.trim()),
     });
 
     await publishDomainEvent(
@@ -959,10 +1031,13 @@ export class ChecklistService {
     readonly run: RepositoryRunDetails;
   }> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    const yardExit = await this.assertCurrentYardExit(actor, existing);
 
     if (existing.run.status !== "pending_acknowledgement") {
       throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
     }
+
+    if (yardExit) assertYardExitAcknowledgement(yardExit, input);
 
     const acknowledgement = await this.repository.createAcknowledgement(actor.tenantId, runId, actor.userId, input);
 
@@ -1006,6 +1081,42 @@ export class ChecklistService {
     };
   }
 
+  private async assertCurrentYardExit(
+    actor: ActorContext,
+    details: RepositoryRunDetails,
+  ): Promise<YardExitWriteContext | undefined> {
+    if (details.run.role !== "custody_exit") return undefined;
+    if (details.run.relatedEntityType !== "impound_process" || !details.run.relatedEntityId) {
+      throw new ChecklistError(409, "YARD_EXIT_INVALID", "yard_exit_invalid", "Yard exit inspection is not linked to a custody process.");
+    }
+    const current = await this.repository.getCurrentYardExitRun({
+      tenantId: actor.tenantId,
+      processId: details.run.relatedEntityId,
+    });
+    if (!current || current.run.id !== details.run.id) {
+      throw new ChecklistError(409, "YARD_EXIT_NOT_CURRENT", "yard_exit_not_current", "Only the current yard exit inspection can be changed.");
+    }
+    if (!this.resolveYardServiceFn) {
+      return {
+        comparison: {
+          entryRunId: null,
+          exitRunId: details.run.id,
+          entryStatus: null,
+          exitStatus: details.run.status,
+          state: "missing_entry",
+          differences: [],
+          acknowledgementStatus: "not_required",
+        },
+      };
+    }
+    const yard = await this.resolveYardServiceFn();
+    return yard.getYardExitWriteContext(
+      { ...actor, roles: actor.roles ?? [], permissions: actor.permissions ?? [] },
+      details.run.relatedEntityId,
+      details.run.id,
+    );
+  }
+
   private async audit(
     actor: ActorContext,
     action: Parameters<ChecklistRepository["createAuditEvent"]>[0]["action"],
@@ -1026,17 +1137,18 @@ export class ChecklistService {
   // Pré-condição comum das escritas de anexo: a run existe no tenant, o ator tem escopo de objeto (07c-b),
   // AINDA aceita escrita (PR-03) e o campo pertence ao modelo dela. A ordem importa no caminho multipart:
   // a trava roda ANTES de gravar o binário — vistoria travada ou fora de escopo nunca chega a escrever arquivo.
-  private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<void> {
+  private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<ChecklistTemplateComponent> {
     const details = await this.assertRunMutationScope(actor, runId);
 
     assertChecklistRunFieldWritable(details.run);
 
     const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
-    const componentBelongsToRun = template?.components.some((component) => component.id === componentId) ?? false;
+    const component = template?.components.find((item) => item.id === componentId);
 
-    if (!componentBelongsToRun) {
+    if (!component) {
       throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
     }
+    return component;
   }
 
   private async resolveWorkOrderService(): Promise<WorkOrderService> {
@@ -1097,7 +1209,10 @@ export function resetChecklistRuntimeForTests(): void {
 async function createPrismaChecklistService(): Promise<ChecklistService> {
   const { createPrismaChecklistRepository } = await import("./checklist-prisma.repository.js");
 
-  return new ChecklistService(await createPrismaChecklistRepository());
+  return new ChecklistService(await createPrismaChecklistRepository(), undefined, async () => {
+    const { createDefaultImpoundChecklistLinkService } = await import("../impound/impound.checklist-link.service.js");
+    return createDefaultImpoundChecklistLinkService();
+  });
 }
 
 export type ChecklistRunDetailsDto = {

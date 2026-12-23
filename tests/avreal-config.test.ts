@@ -56,18 +56,24 @@ test("timeout total precisa ser maior que timeout de conexão", () => {
 test("produção com clamav recusa idade zero e aceita default seguro", () => {
   const base = {
     NODE_ENV: "production",
-    JWT_SECRET: "secret",
+    JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
     JWT_REFRESH_SECRET: "refresh",
     CORS_ORIGIN: "https://app.example.com",
     PORTAL_SESSION_SECRET: "portal-secret",
     PORTAL_LOG_SECRET: "portal-log-secret",
     PORTAL_AUTHORITY_SESSION_SECRET: "authority-secret",
+    PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "authority-mobile-secret",
     PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
     PORTAL_CORS_ORIGIN: "https://portal.example.com",
     CORE_SAAS_PERSISTENCE: "prisma",
     DATABASE_URL: "postgresql://erp:erp@db.example.com:5432/erp",
     JOBS_WORKER_ENABLED: "true",
     REDIS_URL: "redis://redis.example.com:6379",
+    // B-EVIDENCIA-DURAVEL — a trava G-STORAGE-DURAVEL do env.ts: produção só sobe com o armazenamento durável da D-014.
+    CHECKLIST_STORAGE_PROVIDER: "s3",
+    CHECKLIST_STORAGE_S3_BUCKET: "erp-teste-evidencia",
+    CHECKLIST_STORAGE_S3_REGION: "us-east-1",
+    CHECKLIST_STORAGE_S3_ENDPOINT: "https://s3.us-east-1.amazonaws.com",
     EVIDENCE_SCANNER: "clamav",
     CLAMAV_HOST: "clamav.internal",
   };
@@ -92,18 +98,24 @@ test("factory resolve ClamAvEvidenceScanner em processo isolado", () => {
 test("produção com clamav e sem CLAMAV_MAX_DB_AGE_HOURS resolve 72; test resolve 0", () => {
   const prodOk = {
     NODE_ENV: "production",
-    JWT_SECRET: "a-real-production-secret",
+    JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
     JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
     CORS_ORIGIN: "https://app.exemplo.com",
     PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
     PORTAL_LOG_SECRET: "a-real-production-portal-log-secret",
     PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+    PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
     PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
     PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
     CORE_SAAS_PERSISTENCE: "prisma",
     DATABASE_URL: "postgresql://erp:erp@db.interno.exemplo.com:5432/erp?schema=public",
     JOBS_WORKER_ENABLED: "true",
     REDIS_URL: "redis://redis.interno.exemplo.com:6379",
+    // B-EVIDENCIA-DURAVEL — a trava G-STORAGE-DURAVEL do env.ts: produção só sobe com o armazenamento durável da D-014.
+    CHECKLIST_STORAGE_PROVIDER: "s3",
+    CHECKLIST_STORAGE_S3_BUCKET: "erp-teste-evidencia",
+    CHECKLIST_STORAGE_S3_REGION: "us-east-1",
+    CHECKLIST_STORAGE_S3_ENDPOINT: "https://s3.us-east-1.amazonaws.com",
     EVIDENCE_SCANNER: "clamav",
     CLAMAV_HOST: "clamav",
   };

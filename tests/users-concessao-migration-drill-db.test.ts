@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION_NAME = "20260906000000_users_grant_organization_view";
+const MIGRATION_NAME = "20261223150007_users_grant_organization_view";
 const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const KEY = "users:grant_organization_view";
-const EXPECTED_ROLES = ["manager", "super_admin", "tenant_admin"] as const;
-const SEEDED_ROLES = [...EXPECTED_ROLES, "support"] as const;
+const EXPECTED_ROLES = ["manager", "tenant_admin"] as const;
+const SEEDED_ROLES = [...EXPECTED_ROLES, "super_admin", "support"] as const;
 
 if (!connectionString) {
   test("users-concessao migration drill exige DATABASE_URL com CREATE DATABASE", {
@@ -90,7 +90,7 @@ if (!connectionString) {
     return rows[0]?.n ?? 0;
   }
 
-  test("D-MIG-1 — aplicação concede a chave exatamente para manager/super_admin/tenant_admin", async () => {
+  test("D-MIG-1 — aplicação concede a chave exatamente para manager e tenant_admin (nenhum administrador de plataforma)", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     admin = createPrismaClient(connectionString!);
 
@@ -165,14 +165,14 @@ if (!connectionString) {
     assert.equal(await rolePermissionCount(), rolePermissionsBeforeApply);
   });
 
-  test("D-MIG-4 — aplicar o corpo aumenta role_permissions em +3", async () => {
+  test("D-MIG-4 — aplicar o corpo aumenta role_permissions em +2", async () => {
     assert.ok(db);
 
     const before = await rolePermissionCount();
     await applyBody();
     const after = await rolePermissionCount();
 
-    assert.equal(after - before, 3);
+    assert.equal(after - before, 2);
     assert.deepEqual(await grantRoles(), [...EXPECTED_ROLES]);
   });
 

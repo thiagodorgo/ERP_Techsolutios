@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-05c-letter-cadastros-t13",
+  "reason": "B-LEG-M08-05C: as quatro chaves do cadastro oficial da carta usam o tx do callback de withTenantRls com tenant_id do ator repetido no dado ou no predicado.",
+  "decisionRef": "20261208010100_official_letter_cadastros",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/letter-cadastros/letter-cadastros-prisma.repository.ts\tPrismaLetterCadastrosRepository.appendAudit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "appendAudit recebe o tx do callback de withTenantRls usado pela escrita; a entrada leva tenant_id do ator e é criada na mesma transação tenant-scoped."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/letter-cadastros/letter-cadastros-prisma.repository.ts\tPrismaLetterCadastrosRepository.resolveIssuerContextTx\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "resolveIssuerContextTx recebe o tx do withTenantRls e busca o processo com tenant_id do ator mais id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/letter-cadastros/letter-cadastros-prisma.repository.ts\tPrismaLetterCadastrosRepository.resolveIssuerContextTx\ttx.impoundProcess\timpoundProcess.findFirst.select.service_order\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "O select aninhado da OS ocorre na consulta tenant_id mais id ao processo e no mesmo tx do withTenantRls; não abre acesso raiz paralelo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/letter-cadastros/letter-cadastros-prisma.repository.ts\tPrismaLetterCadastrosRepository.resolveIssuerContextTx\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do pátio usa o mesmo tx do withTenantRls e repete tenant_id do ator mais o yard_id obtido do processo tenant-scoped."
+    }
+  ]
+}

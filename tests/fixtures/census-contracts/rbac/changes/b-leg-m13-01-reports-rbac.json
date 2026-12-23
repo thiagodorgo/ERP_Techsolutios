@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-01-reports-rbac",
+  "reason": "Grants aprovados dos relatorios e exportacoes (B-LEG-M13-01): reports:money:read e reports:export entram no catalogo integral (super_admin e platform_admin) e no filtro nao-platform (tenant_admin); manager e finance ganham money+export; auditor ganha money. Ordem preservada apos reports:read.",
+  "decisionRef": "B-LEG-M13-01-PR-704",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "reports:money:read", "after": "reports:read" },
+    { "kind": "grant", "role": "super_admin", "permission": "reports:export", "after": "reports:money:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "reports:money:read", "after": "reports:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "reports:export", "after": "reports:money:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "reports:money:read", "after": "reports:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "reports:export", "after": "reports:money:read" },
+    { "kind": "grant", "role": "manager", "permission": "reports:money:read", "after": "reports:read" },
+    { "kind": "grant", "role": "manager", "permission": "reports:export", "after": "reports:money:read" },
+    { "kind": "grant", "role": "finance", "permission": "reports:money:read", "after": "reports:read" },
+    { "kind": "grant", "role": "finance", "permission": "reports:export", "after": "reports:money:read" },
+    { "kind": "grant", "role": "auditor", "permission": "reports:money:read", "after": "reports:read" }
+  ]
+}

@@ -62,6 +62,21 @@ class WorkOrderSyncActionTypes {
   // D1 (seleção viatura/equipe): carrega vehicle_id/team_id opcionais + o
   // operator_id atual da OS (obrigatório no backend).
   static const assign = 'work_order.assign';
+
+  // B-LEG-M10-03b (R4): pré-entrada do guincheiro (conclusão de OS de guincho
+  // coleta os dados do veículo/motorista/dono e envia junto com a conclusão).
+  static const towIntake = 'work_order.tow_complete_with_intake';
+}
+
+// B-LEG-M10-03b (R4, §4.1) — versão do payload da pré-entrada; o servidor só
+// aceita `tow_intake_v1` (parseTowIntakeV1). Vive FORA de `*SyncActionTypes`
+// de propósito: as guardas F24 (B-SAN3-13) e R1 (B-SAN3-16) leem toda
+// `static const … = '…'` de classe `*SyncActionTypes` como TIPO DE AÇÃO, e a
+// versão do payload não é um tipo de ação.
+class TowIntakeContract {
+  const TowIntakeContract._();
+
+  static const version = 'tow_intake_v1';
 }
 
 class ExpenseSyncActionTypes {
@@ -129,6 +144,22 @@ class ChecklistSyncActionTypes {
   static const attachmentAttach = 'checklist_attachment.attach';
 }
 
+class EntryChargeApiEndpoints {
+  const EntryChargeApiEndpoints._();
+
+  static String composition(String processId) =>
+      '/api/v1/impound-processes/$processId/entry-charges';
+
+  static String options(String processId) =>
+      '/api/v1/impound-processes/$processId/entry-charge-options';
+}
+
+class EntryChargeSyncActionTypes {
+  const EntryChargeSyncActionTypes._();
+
+  static const compositionCreate = 'entry_charge.composition_create';
+}
+
 class InventoryApiEndpoints {
   const InventoryApiEndpoints._();
 
@@ -145,6 +176,24 @@ class InventorySyncActionTypes {
   static const exitCreate = 'inventory_exit.create';
   static const materialAdd = 'work_order_material.add';
   static const materialRemove = 'work_order_material.remove';
+}
+
+// B-APP-ACEITE-DESPACHO — o técnico responde ao despacho dele (aceitar ou recusar com motivo), offline-first.
+// Contrato `mobile_dispatch_actions_sync@2026-12-18.b-app-aceite-despacho`. A lista e o detalhe do despacho são os
+// da Operação de Campo, que o servidor já restringe ao próprio técnico.
+class FieldDispatchApiEndpoints {
+  const FieldDispatchApiEndpoints._();
+
+  static const dispatches = '/api/v1/operations/dispatches';
+  static const sync = '/api/v1/mobile/sync/dispatch-actions';
+
+  static String dispatch(String id) => '/api/v1/operations/dispatches/$id';
+}
+
+class FieldDispatchSyncActionTypes {
+  const FieldDispatchSyncActionTypes._();
+
+  static const decision = 'field_dispatch_decision';
 }
 
 class EvidenceApiEndpoints {

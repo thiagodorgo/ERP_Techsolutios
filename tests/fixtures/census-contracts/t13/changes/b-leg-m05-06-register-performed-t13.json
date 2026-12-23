@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-06-register-performed-t13",
+  "reason": "Registra no ratchet T13 as chaves de acesso a dados do registro antecipado da notificação OWNER_INITIAL (B-LEG-M05-06 F1, rota POST /impound-processes/:id/notifications/register-performed). Todo o acesso acontece numa transação única sob withTenantRls(tenantId das claims), com papel de runtime NOSUPERUSER NOBYPASSRLS (RLS forçado isola por organização); nenhuma leitura/escrita cruza tenant.",
+  "decisionRef": "B-LEG-M05-06 (emenda E-M05-06; replan R1/R-1874/R2-1882)",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notifications-prisma.repository.ts\t-.createPerformedProjection\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Lock do processo sob a tx autorizada: SELECT custody_seq_head, custody_hash_head, yard_id, profile_id FROM impound_processes WHERE tenant_id=$1 AND id=$2 FOR UPDATE, via $queryRaw com bind de tenant+id. É a 1ª instrução de createPerformedProjection — serializa o registro×sweep por processo e fornece yardId/authorityId para o predicado de pátio (canRegisterPerformedResource) ANTES de ler negócio; o tx vem do callback de withTenantRls (GUC da organização já setado)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notifications-prisma.repository.ts\t-.createPerformedProjection\ttx\tRAW-SQL($queryRaw)\tprocess_notifications\tPARAMETRO(tx)\t×1",
+      "reason": "Checagem de existência sob o lock: SELECT 1 FROM process_notifications WHERE tenant_id=$1 AND process_id=$2 AND kind=$3 LIMIT 1, via $queryRaw com bind de tenant+process+kind. Decide 409 already_registered (uma linha OWNER_INITIAL por processo), antes de criar a projeção; estático, não escreve, não cruza tabela nem tenant."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notifications-prisma.repository.ts\t-.createPerformedProjection\ttx.processNotification\tprocessNotification.create\tprocess_notifications\tPARAMETRO(tx)\t×1",
+      "reason": "Cria a projeção ISSUED do registro antecipado em process_notifications (tenant_id das claims, process_id, kind=OWNER_INITIAL, status ISSUED, due_at=marco do perfil, issued_at=fato, created_by/updated_by=ator), sob a mesma tx de withTenantRls. O índice único (tenant,process,kind) faz backstop ao 23505 ⇒ already_registered."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.notifications-prisma.repository.ts\t-.finishPerformed\ttx.attachment\tattachment.create\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "Persiste o comprovante da prova (quando houver) em attachments, vinculado à notificação (entity_type=process_notification, entity_id=notificationId, tenant_id das claims, status stored), na MESMA tx do fecho. Qualquer falha posterior desfaz também este insert (rollback total — T-08)."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.notifications-prisma.repository.ts\tnew PrismaNotificationDispatchRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Instancia o repositório de envios com o MESMO executor da operação (tx) para inserir o 1º envio POSTAL/SNE (sequence=1, sent_at=fato) dentro da transação única; reusa o repositório de dispatch existente sem abrir segunda transação, mantendo o isolamento por organização do withTenantRls."
+    }
+  ]
+}

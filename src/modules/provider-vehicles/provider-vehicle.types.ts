@@ -1,0 +1,136 @@
+import { BUSINESS_TIMEZONE, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
+import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import { authorizationDayOf, authorizationToday, isAuthorizationExpired } from "./provider-vehicle-authorization-day.js";
+
+export const PROVIDER_VEHICLE_KINDS = [
+  "PLATAFORMA_HIDRAULICA",
+  "RAMPA",
+  "LANCA",
+  "ASA_DELTA",
+  "MUNK",
+  "LANCA_CAMINHAO",
+  "PLATAFORMA_CAMINHAO",
+  "CARRO_MOTOS_SOS",
+] as const;
+
+export type ProviderVehicleKind = (typeof PROVIDER_VEHICLE_KINDS)[number];
+
+// Situação da validade da autorização do reboque. A validade é um DIA no fuso de negócio; sem data = NÃO autorizado.
+export const PROVIDER_VEHICLE_AUTHORIZATION_STATUSES = ["VALID", "EXPIRING", "EXPIRED", "NONE"] as const;
+export type ProviderVehicleAuthorizationStatus = (typeof PROVIDER_VEHICLE_AUTHORIZATION_STATUSES)[number];
+
+// "Vencendo" = do dia de hoje até hoje + 2 (o último dia vale inteiro).
+export const AUTHORIZATION_EXPIRING_DAYS = 2;
+
+// Soma dias de calendário a uma data de negócio "AAAA-MM-DD" (aritmética em UTC, sem fuso: só o calendário).
+export function addBusinessDays(day: string, days: number): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year!, month! - 1, date! + days)).toISOString().slice(0, 10);
+}
+
+// A data é livre, sem limite máximo prático; o único teto é o que o banco e o JSON guardam: o instante final tem de
+// caber em ano de 4 dígitos (UTC). Depois disso a gravação é recusada (400) e a leitura de uma linha ruim não quebra.
+export const AUTHORIZATION_MAX_UNTIL_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
+export function isAuthorizationUntilInRange(until: Date): boolean {
+  const time = until.getTime();
+  return Number.isFinite(time) && time <= AUTHORIZATION_MAX_UNTIL_MS;
+}
+
+export function authorizationStatusOf(until: Date | undefined, now: Date): ProviderVehicleAuthorizationStatus {
+  if (!until) return "NONE";
+  // Linha com data fora da faixa (dado ruim): não autorizado, sem derrubar a leitura.
+  if (!isAuthorizationUntilInRange(until)) return "NONE";
+  if (isAuthorizationExpired(until, now, BUSINESS_TIMEZONE)) return "EXPIRED";
+  const today = authorizationToday(now, BUSINESS_TIMEZONE);
+  const lastExpiringDay = addBusinessDays(today, AUTHORIZATION_EXPIRING_DAYS);
+  return authorizationDayOf(until) <= lastExpiringDay ? "EXPIRING" : "VALID";
+}
+
+// Forma única de gravar a validade: o fim do dia de negócio do dia informado.
+export function authorizationUntilOf(day: string): Date {
+  return endOfBusinessDay(parseBusinessDate(day));
+}
+
+export type ProviderVehicleActorContext = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly roles: readonly Role[];
+  readonly permissions: readonly Permission[];
+};
+
+export type ProviderVehicle = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly branchId?: string;
+  readonly supplierId?: string;
+  readonly plate: string;
+  readonly kind: ProviderVehicleKind;
+  readonly isActive: boolean;
+  readonly authorizedUntil?: Date;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type ListProviderVehicleInput = {
+  readonly tenantId: string;
+  // B-LEG-M09-03a-v: ator da sessão; a lista aplica a visibilidade do prestador pai (462 §3).
+  readonly actorUserId: string;
+  readonly supplierId?: string;
+  readonly isActive?: boolean;
+  readonly kind?: ProviderVehicleKind;
+  readonly search?: string;
+  // Situação da validade (filtro no servidor, paginado) e o relógio com que ela é medida.
+  readonly authorization?: ProviderVehicleAuthorizationStatus;
+  readonly now?: Date;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type ListProviderVehicleResult = {
+  readonly items: readonly ProviderVehicle[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type CreateProviderVehicleInput = Omit<
+  ProviderVehicle,
+  "id" | "isActive" | "createdAt" | "updatedAt"
+> & {
+  readonly isActive?: boolean;
+};
+
+export type UpdateProviderVehicleInput = Partial<
+  Pick<
+    ProviderVehicle,
+    | "plate"
+    | "kind"
+    | "supplierId"
+    | "branchId"
+    | "isActive"
+    | "updatedBy"
+  >
+> & {
+  readonly tenantId: string;
+  readonly vehicleId: string;
+  // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.
+  readonly authorizedUntil?: Date | null;
+  // Renovação sem atropelar (ER-CRITREB-2212): só grava se a validade no banco ainda for esta (comparação no próprio
+  // UPDATE). Ausente: sem comparação.
+  readonly expectedAuthorizedUntil?: Date;
+};
+
+export class ProviderVehicleError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ProviderVehicleError";
+  }
+}

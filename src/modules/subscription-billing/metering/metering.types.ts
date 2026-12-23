@@ -12,6 +12,7 @@ export const METERING_ATTACHMENT_MODELS = [
   "work_order_attachments",
   "attachments",
   "damage_attachments",
+  "historical_attachments",
 ] as const;
 
 export type MeteringAttachmentModel = (typeof METERING_ATTACHMENT_MODELS)[number];
@@ -22,6 +23,7 @@ export const METERING_ATTACHMENT_FILTERS: Record<MeteringAttachmentModel, { read
   work_order_attachments: { deletedAt: true, status: true },
   attachments: { deletedAt: true, status: true },
   damage_attachments: {},
+  historical_attachments: { status: true },
 };
 
 export type TenantUsageDaily = {

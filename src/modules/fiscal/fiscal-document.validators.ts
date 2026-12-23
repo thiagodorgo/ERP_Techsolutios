@@ -1,0 +1,116 @@
+// B-LEG-M07-02a — validação do pedido de emissão e do tomador (plano §2): CPF/CNPJ válido para brasileiro,
+// nome, rua, bairro, cidade, UF, CEP 8 dígitos, IBGE 7 dígitos; número vazio vira S/N. Ausência/invalidade
+// retorna 422 com o NOME dos campos, nunca com eco de PII. Tomador estrangeiro (P1 sem resposta do dono):
+// 422 e revisão fiscal, sem emitir.
+import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
+import type { ProcessPartyRole } from "../parties/process-party.types.js";
+import { FISCAL_RECIPIENT_ROLES, FiscalDocumentError, type FiscalDocumentRecipient, type FiscalRecipientRole } from "./fiscal-document.types.js";
+
+type Raw = Record<string, unknown>;
+
+// B-NFSE-TELA F5 (G-1) — `reissue` é a intenção explícita de emitir OUTRA nota para um serviço cuja última nota foi
+// cancelada. Só o booleano `true` vale; ausente ou `false` é o pedido comum. Texto, número ou nulo: 400, nunca "quase sim".
+export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipientRole; clientActionId: string; reissue: boolean } {
+  const raw = (body ?? {}) as Raw;
+  const roleValue = raw.recipientRole ?? raw.recipient_role;
+  if (typeof roleValue !== "string" || !(FISCAL_RECIPIENT_ROLES as readonly string[]).includes(roleValue)) {
+    throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "invalid_enum", "recipientRole is invalid.");
+  }
+  const clientActionId = raw.client_action_id ?? raw.clientActionId;
+  if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  if (raw.reissue !== undefined && typeof raw.reissue !== "boolean") {
+    throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "reissue_invalid", "reissue must be a boolean.");
+  }
+  // O resto do body é IGNORADO de propósito: dinheiro nunca vem do pedido (plano §2).
+  return { recipientRole: roleValue as FiscalRecipientRole, clientActionId: clientActionId.trim(), reissue: raw.reissue === true };
+}
+
+export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const clientActionId = raw.client_action_id ?? raw.clientActionId;
+  if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  const reason = raw.reason;
+  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500) {
+    throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cancel_reason_required", "A cancellation reason is required.");
+  }
+  return { clientActionId: clientActionId.trim(), reason: reason.trim() };
+}
+
+export function parseFiscalArchiveBody(body: unknown): { clientActionId: string } {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const clientActionId = raw.client_action_id ?? raw.clientActionId;
+  if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  return { clientActionId: clientActionId.trim() };
+}
+
+export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient {
+  const snapshot = role.snapshot;
+  const missing: string[] = [];
+
+  const displayName = typeof snapshot.displayName === "string" ? snapshot.displayName.trim() : "";
+  if (!displayName) missing.push("displayName");
+
+  let documentType: "CPF" | "CNPJ" | undefined;
+  let documentKey = "";
+  if (snapshot.documentType === "FOREIGN") {
+    // P1 sem resposta: estrangeiro NÃO emite; vai para revisão fiscal.
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_PENDING_REVIEW", "foreign_recipient_fiscal_review", "Foreign recipients require fiscal review before issuing an NFS-e.");
+  }
+  if (snapshot.documentType === "CPF" && isValidCpf(snapshot.documentKey ?? "")) {
+    documentType = "CPF";
+    documentKey = snapshot.documentKey ?? "";
+  } else if (snapshot.documentType === "CNPJ" && isValidCnpj(snapshot.documentKey ?? "")) {
+    documentType = "CNPJ";
+    documentKey = snapshot.documentKey ?? "";
+  } else {
+    missing.push("document");
+  }
+
+  const address = snapshot.contacts.find((contact) => contact.kind === "ADDRESS");
+  if (!address) {
+    missing.push("address");
+  }
+  const street = address?.street?.trim() ?? "";
+  const neighborhood = address?.neighborhood?.trim() ?? "";
+  const city = address?.city?.trim() ?? "";
+  const state = address?.state?.trim() ?? "";
+  const postalCode = (address?.postalCode ?? "").replace(/\D/g, "");
+  const ibgeCode = (address?.ibgeCode ?? "").replace(/\D/g, "");
+  const number = address?.number?.trim() ?? "";
+  const complement = address?.complement?.trim() ?? "";
+  if (address) {
+    if (!street) missing.push("street");
+    if (!neighborhood) missing.push("neighborhood");
+    if (!city) missing.push("city");
+    if (!/^[A-Z]{2}$/.test(state)) missing.push("state");
+    if (!/^\d{8}$/.test(postalCode)) missing.push("postalCode");
+    if (!/^\d{7}$/.test(ibgeCode)) missing.push("ibgeCode");
+  }
+
+  if (missing.length > 0 || !documentType) {
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_INCOMPLETE", "recipient_fields_missing", `Recipient fiscal data is missing or invalid: ${[...new Set(missing)].join(", ")}.`);
+  }
+
+  return {
+    role: role.role as FiscalRecipientRole,
+    partyId: role.partyId,
+    displayName,
+    documentType,
+    documentKey,
+    street,
+    // Número vazio ⇒ S/N (paridade com o velho, plano §2).
+    number: number === "" ? "S/N" : number,
+    ...(complement ? { complement } : {}),
+    neighborhood,
+    city,
+    state,
+    postalCode,
+    ibgeCode,
+  };
+}

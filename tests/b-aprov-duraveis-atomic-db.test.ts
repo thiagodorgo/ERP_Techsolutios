@@ -56,6 +56,8 @@ import {
 const connection = process.env.DATABASE_URL;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MOTIVO_DA_CONCLUSAO = "Ordem de servico concluida e pronta para validacao operacional.";
+// B-ARNES-APROVDUR-5S — o cenário do T3(z): mais que o relógio padrão de 5 000 ms da transação interativa do Prisma.
+const TRAVA_ALEM_DO_RELOGIO_MS = 5_500;
 
 if (!connection) {
   test("o B-APROVACOES-DURAVEIS (atomicidade) no Postgres exige DATABASE_URL", {
@@ -471,6 +473,49 @@ if (!connection) {
     });
   });
 
+  // B-ARNES-APROVDUR-5S — guarda do teardown: outra sessão segura a linha de uma OS da organização; o teardown espera
+  // nela (a barreira o vê bloqueado) e a trava dura 5,5 s DEPOIS da barreira, mais que o relógio de 5 s de uma
+  // transação interativa. O teardown tem de terminar e limpar tudo. Os 5,5 s são o cenário, não sincronização.
+  test("T3(z) · o teardown não tem relógio de 5 s: espera uma trava de 5,5 s numa linha da organização e limpa tudo", async (t) => {
+    await comCenario(async (c) => {
+      const { createPrismaClient } = await import("../src/database/pg-connection.js");
+      const applicationName = buildApplicationName("baprov-t3z");
+      const limpador: any = createPrismaClient(withApplicationName(connection!, applicationName));
+      try {
+        const os = await c.criarOsDoTecnico();
+        const segurador = await c.segurarOs(os);
+        const inicio = performance.now();
+        const limpeza = captureSettled(teardown(limpador, c.tenantId));
+        let barreira = "";
+        try {
+          barreira = await waitForOwnBlockedOrSettled(c.admin, {
+            applicationName,
+            minBlocked: 1,
+            loser: limpeza,
+            label: "T3(z) teardown",
+            timeoutMs: 20_000,
+          });
+          if (/^bloqueado: /.test(barreira)) await new Promise((resolve) => setTimeout(resolve, TRAVA_ALEM_DO_RELOGIO_MS));
+        } finally {
+          segurador.release();
+        }
+        const desfecho = await limpeza;
+        const ms = performance.now() - inicio;
+        t.diagnostic(`T3(z) teardown ${ms.toFixed(0)} ms ${desfecho.status} barreira=${barreira.slice(0, 120)}`);
+        assert.match(barreira, /^bloqueado: /, `a barreira não viu o teardown bloqueado na trava da OS (${barreira})`);
+        assert.equal(
+          desfecho.status,
+          "fulfilled",
+          `o teardown caiu com a trava alheia: ${desfecho.status === "rejected" ? String((desfecho.reason as { message?: unknown })?.message ?? desfecho.reason).slice(0, 300) : ""}`,
+        );
+        assert.ok(ms >= TRAVA_ALEM_DO_RELOGIO_MS, `o teardown não esperou a trava (${ms.toFixed(0)} ms)`);
+        assert.equal((await segurador.done).status, "fulfilled", "o segurador falhou");
+      } finally {
+        await limpador.$disconnect();
+      }
+    });
+  });
+
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -774,16 +819,30 @@ async function teardown(client: any, tenantId: string): Promise<void> {
   };
   let sobras: string[] = [];
   for (let volta = 0; volta < 20; volta += 1) {
-    await client.$transaction(async (tx: any) => {
-      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-      for (const { table_name } of tabelas) {
-        await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
-      }
-      await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
-    });
+    await client.$executeRawUnsafe(limpezaEmUmaInstrucao(tabelas, tenantId));
     await new Promise((resolve) => setTimeout(resolve, 100));
     sobras = await residuo();
     if (sobras.length === 0) break;
   }
   assert.deepEqual(sobras, [], `teardown deixou linha(s) da organização descartável: ${sobras.join(", ")}`);
+}
+
+// B-ARNES-APROVDUR-5S — a limpeza de uma volta é UMA instrução (`DO`) executada no servidor: atômica (a instrução é a
+// própria transação, e o `set_config(..., true)` vale só dentro dela), sem transação interativa do Prisma e, portanto,
+// sem o relógio de 5 s que somava 188 idas e voltas (186 tabelas + `SET LOCAL` + `tenants`) e caía sob carga com
+// "A query cannot be executed on an expired transaction". O id da organização e o nome de cada tabela são conferidos
+// antes de entrarem no texto.
+function limpezaEmUmaInstrucao(tabelas: ReadonlyArray<{ table_name: string }>, tenantId: string): string {
+  assert.match(tenantId, UUID);
+  const deletes = tabelas.map(({ table_name }) => {
+    assert.match(table_name, /^[a-z_][a-z0-9_]*$/, `nome de tabela inesperado no teardown: ${table_name}`);
+    return `DELETE FROM "${table_name}" WHERE tenant_id = '${tenantId}'::uuid;`;
+  });
+  return [
+    "DO $limpa$ BEGIN",
+    "PERFORM set_config('session_replication_role', 'replica', true);",
+    ...deletes,
+    `DELETE FROM tenants WHERE id = '${tenantId}'::uuid;`,
+    "END $limpa$",
+  ].join("\n");
 }

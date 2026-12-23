@@ -1,6 +1,16 @@
+import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
 import {
+  applyFinancialEntriesReverseBornBlock,
+  applyLegacyMediaUploadBornBlock,
+  applyM01AdminBornBlock,
+  applyPresentationBornBlock,
+  ADMIN_ROLE_PERMISSIONS_UNGATED,
+  isAdminPermissionAllowedForRole,
+  isAdminRole,
+  isPlatformRole,
   isValidPermission,
   isValidRole,
+  orgRoleSourceOnlyViolations,
   uniquePermissions,
   type Permission,
   type Role,
@@ -30,6 +40,21 @@ type RoleRepositoryLike = {
   listPermissionsByRoleId(roleId: string): Promise<readonly RolePermissionRecord[]>;
 };
 
+type UserPermissionGrantRecord = {
+  readonly effect: string;
+  readonly starts_at: Date;
+  readonly expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly permission: { readonly key: string };
+};
+
+type UserPermissionGrantRepositoryLike = {
+  listByUserForTenant(
+    userId: string,
+    tenantId: string,
+  ): Promise<readonly UserPermissionGrantRecord[]>;
+};
+
 // B-USERS-ACESSO-SEG (S4, ajuste 2 da crítica, D-USERS-3) — a leitura do STATUS do usuário na
 // organização. Obrigatória no construtor (fail-closed por tipo): nenhum caminho monta este serviço
 // sem dizer de onde vem o status. P-SEG-2 (Emenda 1): a mesma leitura traz a marca da senha
@@ -41,6 +66,14 @@ export type UserStatusLookupLike = {
   ): Promise<{ readonly status: string; readonly mustChangePassword?: boolean } | null>;
 };
 
+// M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — fonte dos módulos ativos da organização, para derivar o
+// padrão de tela (`screen:*`) de papéis modernos que hoje não recebem essas chaves por SQL. Aceita
+// valor já resolvido ou Promise. OPCIONAL: ausente = sem derivação (compatível com o construtor
+// posicional de 5 argumentos já exercitado pelos testes.)
+export type TenantModuleSourceLike = (
+  tenantId: string,
+) => Promise<readonly string[]> | readonly string[];
+
 export type ResolvePersistentAuthorizationInput = {
   readonly tenantId: string;
   readonly userId: string;
@@ -49,14 +82,49 @@ export type ResolvePersistentAuthorizationInput = {
 export type PersistentAuthorizationResult = {
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — as negações individuais VIGENTES, ordenadas. A lista efetiva acima já vem
+  // sem elas; este campo existe para a regra por lado do Financeiro (negar só um lado a quem tem a geral).
+  // OPCIONAL: ausente = nenhuma negação (o fail-closed do usuário inativo mantém a forma de sempre).
+  readonly deniedPermissions?: readonly Permission[];
   readonly source: "persistent_rbac";
 };
+
+// B-SEG-PERM-NOVA-BLOQUEADA (E6) — portão de fonte admin:
+//   - passesAdminSourceGate: papel não-admin passa sempre; papel admin só passa a chave que a
+//     baseline congelada ou a aprovação nominal (isAdminPermissionAllowedForRole) deixar.
+//   - isAllowBlockedForAdmin: o ator tem algum papel admin que herdaria esta chave e de quem o filtro a
+//     RETIROU (hoje: reverse × super/platform) — nesse caso o allow individual não reabre a chave. Chave que o
+//     papel admin nunca herdou (tela delegated-only) segue o canal individual (EMENDA R7.13-ALLOW).
+function passesAdminSourceGate(role: Role, permission: Permission): boolean {
+  return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
+}
+
+const ADMIN_UNGATED_SETS: Readonly<Record<keyof typeof ADMIN_ROLE_PERMISSIONS_UNGATED, ReadonlySet<string>>> = {
+  super_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin),
+  tenant_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin),
+  platform_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin),
+};
+
+function isAllowBlockedForAdmin(
+  validRoles: readonly Role[],
+  permission: Permission,
+): boolean {
+  return validRoles.some(
+    (role) =>
+      isAdminRole(role) &&
+      ADMIN_UNGATED_SETS[role].has(permission) &&
+      !isAdminPermissionAllowedForRole(role, permission),
+  );
+}
 
 export class PersistentAuthorizationService {
   constructor(
     private readonly userRoles: UserRoleRepositoryLike,
     private readonly roles: RoleRepositoryLike,
     private readonly users: UserStatusLookupLike,
+    private readonly grants?: UserPermissionGrantRepositoryLike,
+    private readonly now: () => Date = () => new Date(),
+    private readonly tenantModules?: TenantModuleSourceLike,
   ) {}
 
   async resolveForActor(
@@ -94,21 +162,99 @@ export class PersistentAuthorizationService {
       .filter(isValidRole)
       .map((role) => role as Role);
     const permissionRecords = await Promise.all(
-      [...roleEntries.values()].map((role) =>
-        this.roles.listPermissionsByRoleId(role.id),
+      [...roleEntries.values()].map(async (role) => ({
+        role: role.key,
+        records: await this.roles.listPermissionsByRoleId(role.id),
+      })),
+    );
+    const basePermissions = uniquePermissions(
+      permissionRecords
+        .flatMap(({ role, records }) =>
+          records
+            .map((entry) => entry.permission.key)
+            .filter(isValidPermission)
+            .map(
+              (key): { role: Role; key: Permission } => ({
+                role: role as Role,
+                key,
+              }),
+            ),
+        )
+        .filter((entry) => passesAdminSourceGate(entry.role, entry.key))
+        .map((entry) => entry.key),
+    );
+    // B-PERM-LEILAO-ENVIO-ADMIN R2 — fonte papel da ORGANIZAÇÃO: só papéis que não são de plataforma.
+    const orgRoleSourcePermissions = new Set<string>(
+      [...roleEntries.values()].flatMap((role, index) =>
+        isPlatformRole(role.key) ? [] : (permissionRecords[index]?.records ?? []).map((entry) => entry.permission.key),
       ),
     );
-    const permissions = uniquePermissions(
-      permissionRecords
-        .flat()
-        .map((entry) => entry.permission.key)
-        .filter(isValidPermission)
-        .map((permission) => permission as Permission),
+    const effective = new Set<Permission>(basePermissions);
+    const vigenteDenials = new Set<Permission>();
+    const denied = new Set<Permission>();
+
+    if (this.grants) {
+      const now = this.now();
+      const grants = await this.grants.listByUserForTenant(input.userId, input.tenantId);
+      const allowed = new Set<Permission>();
+
+      for (const grant of grants) {
+        if (
+          grant.revoked_at !== null ||
+          grant.starts_at > now ||
+          (grant.expires_at !== null && grant.expires_at <= now) ||
+          !isValidPermission(grant.permission.key)
+        ) {
+          continue;
+        }
+
+        const permission = grant.permission.key as Permission;
+        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) allowed.add(permission);
+        if (grant.effect === "deny") denied.add(permission);
+      }
+
+      for (const permission of allowed) effective.add(permission);
+    }
+
+    // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
+    // única aplicação, antes do laço de deny. Papel misto não contorna; o deny individual continua vencendo.
+    const unblocked = new Set<string>(
+      applyM01AdminBornBlock(
+        applyLegacyMediaUploadBornBlock(
+          applyFinancialEntriesReverseBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+          validRoles,
+        ),
+        validRoles,
+      ),
     );
+    for (const permission of [...effective]) {
+      if (!unblocked.has(permission)) effective.delete(permission);
+    }
+    // B-PERM-LEILAO-ENVIO-ADMIN R2 — plataforma só envia lote pela fonte papel da organização (Q-LEILAO-2).
+    for (const permission of orgRoleSourceOnlyViolations([...effective], validRoles, orgRoleSourcePermissions)) effective.delete(permission as Permission);
+    // Negação individual sempre vence categoria, complemento e concessão individual.
+    for (const permission of denied) {
+      effective.delete(permission);
+      vigenteDenials.add(permission);
+    }
+
+    // M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — padrão de tela derivado de módulo ativo + ação do
+    // papel, aplicado DEPOIS do laço de deny: deriva sobre o conjunto de AÇÕES já limpo e descarta
+    // qualquer chave de tela que esteja negada individualmente. `allow` de tela não entra aqui (ação
+    // e módulo não são concedidos por derivação).
+    if (this.tenantModules) {
+      const activeModules = await this.tenantModules(input.tenantId);
+      for (const key of deriveScreenPermissions([...effective], activeModules)) {
+        if (isValidPermission(key) && !denied.has(key)) {
+          effective.add(key as Permission);
+        }
+      }
+    }
 
     return {
       roles: [...new Set(validRoles)],
-      permissions,
+      permissions: [...effective].sort(),
+      deniedPermissions: [...vigenteDenials].sort(),
       source: "persistent_rbac",
     };
   }

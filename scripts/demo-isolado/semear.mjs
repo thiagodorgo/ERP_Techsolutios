@@ -56,10 +56,20 @@ const CONJUNTOS_DE_FOTO = ["FRONT", "REAR", "LEFT", "RIGHT", "ROOF", "DASH_PANEL
 // A foto da vistoria e so uma URL (o produto nao guarda o binario dela). Dominio reservado: nunca resolve.
 const BASE_DAS_FOTOS = "https://fotos.exemplo.invalid";
 const CHAVE_MARCADOR = "demo_isolado.fixture_sha256";
-// O consentimento de rastreio (B-SAN3-10b-SEED-CONSENT): a versao do texto e a do app
-// (`mobile/flutter_app/lib/core/location/location_consent_store.dart`), e ele so se liga pela rota do app, com a
-// sessao do proprio titular (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP).
-const TEXTO_DO_CONSENTIMENTO = "2026-11.b-san3-17.v1";
+// O consentimento de rastreio (B-SAN3-10b-SEED-CONSENT): a versao do texto e a VIGENTE do app, lida da fonte unica
+// (`mobile/flutter_app/lib/core/location/location_notice_texts.dart`, B-MAPA-AWS-08), nunca cravada aqui; e ele so
+// se liga pela rota do app, com a sessao do proprio titular (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP).
+export function lerVersaoDoAviso(
+  arquivo = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../mobile/flutter_app/lib/core/location/location_notice_texts.dart",
+  ),
+) {
+  const achado = /const locationNoticeTextVersion = '([^']+)';/.exec(fs.readFileSync(arquivo, "utf8"));
+  if (!achado) throw new ErroMotor(1, "a versao do aviso de localizacao do app nao foi encontrada");
+  return achado[1];
+}
+const TEXTO_DO_CONSENTIMENTO = lerVersaoDoAviso();
 const ROTA_DO_ACEITE = "/mobile/location-consent";
 
 // UUID v4 deterministico a partir de uma semente (o aceite exige UUID): a repeticao e a mesma decisao na auditoria.
@@ -173,9 +183,12 @@ export function validarFixture(f) {
     exige(texto(x?.nome) && texto(x?.escopo), `perfis_normativos[${i}]`);
     for (const r of lista(x?.requisitos_liberacao)) exige(texto(r?.codigo) && texto(r?.rotulo), `perfis_normativos[${i}].requisitos_liberacao`);
   }
+  for (const [i, x] of lista(f.filiais).entries()) exige(texto(x?.nome) && texto(x?.codigo), `filiais[${i}]`);
+  const filiais = nomes("filiais");
   const vagas = new Set();
   for (const [i, p] of lista(f.patios).entries()) {
     exige(texto(p?.nome) && texto(p?.endereco) && texto(p?.fuso), `patios[${i}]`);
+    exige(filiais.has(p?.filial), `patios[${i}].filial`);
     for (const a of lista(p?.areas)) {
       exige(texto(a?.nome) && texto(a?.tipo), `patios[${i}].areas`);
       for (const v of lista(a?.vagas)) {
@@ -590,6 +603,11 @@ async function et3(ctx) {
   return contagem;
 }
 
+// Corpo do POST /yards (T-12). B-PATIO-FILIAL-OBRIGATORIA: todo pátio leva a filial (ativa, do tipo Filial).
+export function corpoDoPatio(pt, ids) {
+  return { name: pt.nome, address: pt.endereco, timezone: pt.fuso, branch_id: ids.filiais[pt.filial] };
+}
+
 async function et4(ctx) {
   const contagem = contar("ET4");
   const f = ctx.fixture;
@@ -610,11 +628,19 @@ async function et4(ctx) {
     );
     ctx.ids.perfis[p.nome] = item.id;
   }
+  for (const fl of f.filiais ?? []) {
+    const { item: filial } = await garantir(
+      contagem,
+      async () => (await lerLista(ctx, gestao, "/branches?kind=FILIAL", "ET4")).find((i) => i.code === fl.codigo),
+      criador(ctx, gestao, "/branches", { name: fl.nome, code: fl.codigo, kind: "FILIAL" }, "ET4"),
+    );
+    ctx.ids.filiais[fl.nome] = filial.id;
+  }
   for (const pt of f.patios ?? []) {
     const { item: patio } = await garantir(
       contagem,
       async () => (await lerLista(ctx, gestao, "/yards", "ET4")).find((i) => i.name === pt.nome),
-      criador(ctx, gestao, "/yards", { name: pt.nome, address: pt.endereco, timezone: pt.fuso }, "ET4"),
+      criador(ctx, gestao, "/yards", corpoDoPatio(pt, ctx.ids), "ET4"),
     );
     ctx.ids.patios[pt.nome] = patio.id;
     for (const a of pt.areas ?? []) {
@@ -1033,7 +1059,7 @@ export async function semear(opcoes = {}) {
     fetch: opcoes.fetch ?? globalThis.fetch,
     base: String(base).replace(/\/+$/, ""),
     sessoes: {},
-    ids: { usuarios: {}, clientes: {}, viaturas: {}, equipes: {}, servicos: {}, perfis: {}, patios: {}, vagas: {}, contas: {} },
+    ids: { usuarios: {}, clientes: {}, viaturas: {}, equipes: {}, servicos: {}, perfis: {}, filiais: {}, patios: {}, vagas: {}, contas: {} },
   };
   try {
     const senhaPlataforma = exigirSenha(lerSenha(args["--admin-plataforma"]));

@@ -62,7 +62,8 @@ App e banco **distintos** do staging, no **Fly.io/gru**. Config-as-code JA no re
 **Secrets** via **GitHub Environment `production`** (`FLY_API_TOKEN`, `PROD_DATABASE_URL`, `PROD_API_URL`,
 opcional `PROD_SMOKE_EMAIL`/`PROD_SMOKE_PASSWORD`) + **Fly secrets do app** (`DATABASE_URL`, `REDIS_URL`,
 `JWT_SECRET`, `JWT_REFRESH_SECRET`, `CORS_ORIGIN`, e os 5 `PORTAL_*`: `PORTAL_SESSION_SECRET`,
-`PORTAL_LOG_SECRET`, `PORTAL_AUTHORITY_SESSION_SECRET`, `PORTAL_TENANT_ID`, `PORTAL_CORS_ORIGIN`).
+`PORTAL_LOG_SECRET`, `PORTAL_AUTHORITY_SESSION_SECRET`, `PORTAL_AUTHORITY_MOBILE_SESSION_SECRET`,
+`PORTAL_TENANT_ID`, `PORTAL_CORS_ORIGIN`).
 Nenhum versionado — os cabecalhos dos `fly.*.toml` trazem so os **nomes**.
 
 **O que o boot passa a EXIGIR em producao (B-O6R-05 — gates fail-closed do `env.ts`).** Alem do
@@ -259,6 +260,7 @@ silêncio. (Achado B1/ALTA do `agente-dba-guardiao` na junta do CHECKLIST P1 PR-
 ```bash
 npm run db:provision-rbac -- --dry-run   # só relata o que faria; não escreve
 npm run db:provision-rbac                # aplica (aditivo/idempotente)
+npm run db:provision-default-cost-centers # cria/reconcilia o padrão protegido por organização (idempotente)
 bash scripts/rbac-provision-drill.sh     # drill: banco DESCARTÁVEL erp_provision_drill, criado e apagado
 ```
 
@@ -386,6 +388,14 @@ e escrita para o vencedor no PR 5.
   `scripts/smoke-compose-persistence.mjs`. Buildar prova que o Dockerfile compila; **so subir prova que o processo
   BOOTA** — e e no boot que moravam os dois P0 deste bloco (agregado core-saas em memoria; worker de jobs que
   nunca subia). Ver "Smoke de contêiner" abaixo.
+- **TLS do banco gerenciado (B-INFRA-RDS-CA, 23/11/2026)** — o driver `pg` trata `sslmode=require` como
+  `verify-full`, e o Node nao conhece a autoridade certificadora do RDS: sem o pacote dela, a API recusa a
+  conexao ao banco no boot ("self-signed certificate in certificate chain", medido contra o RDS de producao).
+  O estagio `runtime` copia o pacote publico do RDS (`docker/certs/rds-global-bundle.pem`, todas as regioes,
+  baixado de `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`) e define
+  `NODE_EXTRA_CA_CERTS`, sem desligar a verificacao. A `DATABASE_URL` de producao usa `sslmode=verify-full` com o
+  host real do RDS, e entao o certificado e o nome sao conferidos. Guarda: `tests/dockerfile-rds-ca.test.ts`.
+  O pacote vence por certificado (o mais curto, ver o teste) e se troca baixando de novo o mesmo endereco.
 
 ### Validacao local-prod (nao e o deploy do provedor)
 
@@ -514,7 +524,9 @@ docker compose -p erp-trc01-demo -f docker-compose.prod.yml -f docker-compose.tr
 ```
 
 Produção e staging do Traccar NÃO estão ligados aqui: dependem do Ato 2, dos gates de produção e dos blocos
-B-TRC-06/07 (plano `docs/revisoes/TRACCAR/PLANO_TRACCAR.md`). Nunca usar os servidores públicos de demonstração do
+B-TRC-06/07 (plano `docs/revisoes/TRACCAR/PLANO_TRACCAR.md`). Exigem OK do dono: recurso AWS pago; compra, pareamento
+ou ligação do rastreador físico; e abertura de porta de protocolo — a porta também exige threat model e junta completa.
+Nunca usar os servidores públicos de demonstração do
 Traccar, em ambiente nenhum.
 
 #### Antivírus de evidência — ClamAV em container: DEV, local-prod e desenho AWS (B-AV-REAL)
@@ -523,12 +535,12 @@ Traccar, em ambiente nenhum.
   `127.0.0.1:3310`. O perfil `av-limits`/porta `127.0.0.1:3311` existe apenas para provar limites.
 - ~~Local-prod: aplicar `docker-compose.clamav.yml` sobre `docker-compose.prod.yml`; o clamd fica na rede~~
   ~~interna `clamav_private`, sem `ports`, e a API usa `EVIDENCE_SCANNER=clamav`/`CLAMAV_HOST=clamav`.~~
-  Local-prod (atualizado em E2): aplicar `docker-compose.clamav.yml` sobre `docker-compose.prod.yml`; a API usa `EVIDENCE_SCANNER=clamav`/`CLAMAV_HOST=clamav`, e o overlay sobe **dois** containers da mesma imagem: `clamav` (só clamd, como usuário `clamav`, só na rede interna `clamav_private`, sem saída e sem `ports`) e `clamav-freshclam` (só freshclam, na rede `clamav_update`, com saída HTTPS para `database.clamav.net`, sem `ports`); compartilham o volume `clamav_db`; o clamd recarrega a base sozinho a cada `SelfCheck 120` s.
-- **A base da imagem fixada está congelada na data do digest (25/10/2026)**: no 1º boot, e depois de qualquer parada maior que `CLAMAV_MAX_DB_AGE_HOURS` (72 h), **todo upload responde 503** (`scanReason: signatures_stale`, nada gravado, blob preservado no app) até o atualizador baixar a base **e** o clamd recarregar — janela medida na máquina do dono: ≈ 2–3 min com link bom (`healthy` 12–23 s + download 2–20 s + `SelfCheck` ≤ 120 s + recarga ≈ 20 s; 117–126 s do `updated` ao `VERSION` novo); sem saída para a internet a janela não fecha.
+  Local-prod (atualizado em B-AV-BASE-SUBIDA): aplicar `docker-compose.clamav.yml` sobre `docker-compose.prod.yml`; a API usa `EVIDENCE_SCANNER=clamav`/`CLAMAV_HOST=clamav`, e o overlay sobe **dois** containers da mesma imagem: `clamav` (só clamd, como usuário `clamav`, só na rede interna `clamav_private`, sem saída e sem `ports`) e `clamav-freshclam` (só freshclam, na rede `clamav_update`, com saída HTTPS para `database.clamav.net`, sem `ports`); compartilham o volume `clamav_db`. O atualizador faz uma rodada síncrona antes de ficar saudável, e só então o `clamav` começa. Depois, o clamd recarrega novas bases sozinho a cada `SelfCheck 120` s.
+- **A base embarcada continua sendo o fallback seguro:** se a atualização inicial falhar por falta de rede, a subida prossegue com a base da imagem; a API mantém `CLAMAV_MAX_DB_AGE_HOURS=72` e responde 503 (`scanReason: signatures_stale`, nada gravado, blob preservado no app) se ela estiver velha. Não aumente o limite: restaure a saída do atualizador; o daemon do freshclam continua tentando e o `SelfCheck` recarrega quando houver base nova.
 - Como ver: `docker compose -p erp-avreal -f docker-compose.prod.yml -f docker-compose.clamav.yml exec clamav sh -c 'echo VERSION | nc 127.0.0.1 3310'` (data da base) e `docker compose -p erp-avreal -f docker-compose.prod.yml -f docker-compose.clamav.yml logs clamav-freshclam` (`updated`/`up-to-date`; `Could not resolve hostname` = sem saída). Se `docker ps` mostrar `clamav` `Exited`: `docker compose -p erp-avreal -f docker-compose.prod.yml -f docker-compose.clamav.yml logs clamav` (`Failed to start clamd` = conf sem `LocalSocket`, regressão do E1) e `docker compose -p erp-avreal -f docker-compose.prod.yml -f docker-compose.clamav.yml up -d clamav`; o overlay, como o `docker-compose.prod.yml`, **não** declara `restart`.
 - Nunca `CLAMAV_MAX_DB_AGE_HOURS=0` em produção (o boot recusa); a resposta certa a `signatures_stale` é restaurar a saída do atualizador, não afrouxar a idade. `AV_NO_FRESHCLAM` só vale para o compose de DEV.
 - Os arquivos de `infra/clamav/` são LF por `.gitattributes`: com CRLF o `clamd` não aceita a configuração. Em checkout anterior a essa regra no Windows, apague os arquivos e rode `git checkout -- infra/clamav`.
-- A imagem é `clamav/clamav:1.4.6@sha256:982e28f90061d0e66eb03276419f589a47c9fa601e985e472fc2f6c64b497ca0`.
+- A imagem é `clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d` (índice publicado em 2026-11-23; `linux/amd64`).
   `AlertExceedsMax yes` é obrigatório. O job `antivirus` executa limpo, EICAR, limites e HTTP 201/422
   contra os dois serviços e falha com qualquer pulo.
 - AWS: tarefa Fargate privada, SG TCP 3310 aceitando somente o SG da API, sem IP público nem LB;
@@ -596,6 +608,15 @@ Comprovante de despesa (B-RDV-COMPROVANTE, conserto c1 do PR #525) — usa o MES
 - o bucket e privado (Block Public Access), com SSE e versionamento, e sem regra de ciclo de vida que expire ou apague objetos sob o prefixo `CHECKLIST_STORAGE_S3_PREFIX` (padrao `checklist-attachments/`): o comprovante divide bucket e prefixo com os anexos da D-014, na chave `<prefixo>/<org>/expense-receipt-<rep>/<uuid>-comprovante.<ext>`;
 - sem isso, a rota responde 503 `receipt_storage_unavailable`, antes do antivirus e da gravacao, e o comprovante fica no aparelho;
 - nenhuma variavel nova (a `CHECKLIST_STORAGE_S3_ENDPOINT` ja existe e o mesmo valor serve aos outros usuarios da D-014); `docker-compose.prod.yml`, `Dockerfile`, `fly.*.toml` e o job `docker` da CI nao mudam. O compose de validacao local-prod continua sem S3, e o comprovante responde 503 la, como ja responde pelo antivirus `unavailable`.
+
+Trava de boot do armazenamento duravel e a foto do app de campo (B-EVIDENCIA-DURAVEL, fecha `P-UPLOAD-ARMAZENAMENTO-EFEMERO`):
+
+- com `NODE_ENV=production` (staging incluso), o processo NAO sobe sem o armazenamento duravel da D-014 (gate `G-STORAGE-DURAVEL` do `src/config/env.ts`, sem valvula): `CHECKLIST_STORAGE_PROVIDER=s3` (o padrao `local` e o legado `CHECKLIST_ATTACHMENT_STORAGE_DRIVER` sao recusados, mesmo com diretorio declarado), `CHECKLIST_STORAGE_S3_BUCKET` preenchido, `CHECKLIST_STORAGE_S3_REGION` na forma de regiao da AWS, `CHECKLIST_STORAGE_S3_ENDPOINT=https://s3.<regiao>.amazonaws.com` exato, e `CHECKLIST_STORAGE_S3_ACCESS_KEY_ID`/`CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY` as duas ou nenhuma (nenhuma = papel da tarefa). E a mesma regra do portao do comprovante, num lugar so (`src/config/storage-durability.ts`), e vale para os 6 tipos de envio de arquivo;
+- o log de boot da recusa cita a chave que falta, nunca o valor (o nome do bucket nao vai para o log);
+- toda definicao de tarefa que roda codigo que alcanca `src/config/env.ts` precisa das 4 chaves: direto (ex.: `scripts/patio-fechar-diarias-congelados.ts`) ou por `src/modules/auth/index.js` (os seeds). `scripts/bootstrap-platform-admin.ts` nao alcanca o `env.ts`, de proposito. A conferencia le o bloco de variaveis E o de segredos da definicao efetiva;
+- a foto que o app envia (`POST /api/v1/mobile/evidence-uploads`) deixou o diretorio temporario do servidor, que sumia no reinicio: grava pelo mesmo provedor, bucket e prefixo dos anexos, na chave `<prefixo>/<org>/mobile-evidence-wo-<OS>/<uuid>-u-<usuario>--<evidencia>.<ext>` (ou `mobile-evidence-field`, quando a evidencia nao e da OS), e a rota so responde `stored` depois de o S3 confirmar. A permissao do papel da tarefa que serve aos anexos (gravar e ler sob o prefixo) serve a evidencia, e a regra de "sem ciclo de vida que expire objeto sob o prefixo" vale para ela;
+- sem armazenamento duravel em producao, ou com falha do provedor, a rota responde 503 `evidence_storage_unavailable` (mensagem fixa) e o app mantem a foto para reenviar;
+- isto atualiza o ultimo item da lista do comprovante, acima: o `docker-compose.prod.yml` (validacao local-prod) passa a declarar as 4 chaves, com um bucket MARCADOR (`local-prod-validation-bucket-not-a-secret`) e sem credencial, porque sem elas o stack nao sobe. Com o antivirus ligado por cima, um envio de arquivo la responde 503 em vez de gravar em disco. Os `fly.*.toml` (inertes) nomeiam as 4 chaves no cabecalho.
 
 Gerar Prisma Client:
 
@@ -706,6 +727,31 @@ Cloud charge markup rules nao exige variavel de ambiente propria nesta branch. O
   outras. Depois, retire a `_PREVIOUS` (G-BILLING-VAULT-PREV recusa anterior igual à atual ou com versão >= atual).
 - **Chave perdida:** as credenciais ficam ilegíveis e precisam ser cadastradas de novo na tela, pelo dono. Nada mais
   se perde: o demonstrativo e a baixa manual não dependem do cofre.
+
+### E-mail transacional pelo Amazon SES (B-EMAIL-SES)
+
+Convite de usuário e recuperação de senha saem por e-mail pelo Amazon SES v2. O código nasce **desligado**: sem
+`EMAIL_DELIVERY_PROVIDER=ses` o convite responde `503 delivery_unavailable`, a recuperação responde `202` sem envio e
+nenhuma chamada sai para a AWS. Não há variável de chave de acesso: o cliente usa a cadeia padrão do SDK (o papel da
+tarefa, com permissão `ses:SendEmail` só na identidade do domínio).
+
+| Variável | Padrão | Regra |
+|---|---|---|
+| `EMAIL_DELIVERY_PROVIDER` | `disabled` | `disabled` ou `ses` |
+| `EMAIL_SES_REGION` | `sa-east-1` | com `ses`: forma de região AWS |
+| `EMAIL_FROM_ADDRESS` | vazio | com `ses`: e-mail válido (ex.: `nao-responda@exemplo.com.br`) |
+| `EMAIL_FROM_NAME` | vazio | opcional; sem `<`, `>`, aspas nem quebra de linha |
+| `EMAIL_SES_CONFIGURATION_SET` | vazio | opcional; letras, números, `_` e `-`, até 64 |
+| `EMAIL_LINK_BASE_URL` | vazio | com `ses`: exatamente `https://<host>` (ex.: `https://erp.exemplo.com.br`), sem porta, caminho, consulta, fragmento nem barra final |
+| `EMAIL_SEND_TIMEOUT_MS` | `5000` | inteiro de 1000 a 15000 |
+
+- Com `ses`, configuração incompleta recusa o boot em qualquer ambiente; a mensagem nomeia a variável e não ecoa o valor.
+- O token vai no fragmento do link (`/accept-invitation#t=…`, `/reset-password#t=…`), que o navegador não envia ao servidor.
+- Limite por usuário e por organização em memória, por processo (melhor esforço; com mais de uma instância o limite
+  real multiplica até o store ir para o Redis).
+- Falha de envio vira auditoria `auth.email.delivery_failed` `critical` com só `purpose`, `failureClass` e `provider`.
+- **Ligar é ato do dono**, pelo runbook do SES (fora deste repositório, que é público), com o "pode" em cada passo. As
+  páginas web que leem o link e o alcance do convite por pátio são pré-requisitos de ligar em produção.
 
 ### Webhook de cobrança dos provedores (B-ASS-08b)
 

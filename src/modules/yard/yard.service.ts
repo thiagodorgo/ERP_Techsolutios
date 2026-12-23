@@ -1,8 +1,15 @@
 import { env } from "../../config/env.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { InMemoryYardRepository, type YardRepository } from "./yard.repository.js";
 import type {
   ListYardResult,
   Yard,
+  YardAccountLink,
   YardActorContext,
   YardArea,
   YardSpot,
@@ -23,6 +30,16 @@ import {
   parseOptionalName,
   parseOptionalSearch,
   parseOptionalTimezone,
+  parseOptionalBankAccountType,
+  parseOptionalCityIbgeCode,
+  parseOptionalDocument,
+  parseOptionalEmail,
+  parseOptionalLatitude,
+  parseOptionalLongitude,
+  parseOptionalPhone,
+  parseOptionalText,
+  parseOptionalUf,
+  parseOptionalZipCode,
   parseOptionalUuid,
   parseOptionalVehicleClass,
   parseRequiredUuid,
@@ -34,13 +51,21 @@ import {
 type RawRecord = Record<string, unknown>;
 
 export class YardService {
-  constructor(private readonly repository: YardRepository) {}
+  constructor(
+    private readonly repository: YardRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+  ) {}
 
   async list(actor: YardActorContext, query: RawRecord): Promise<ListYardResult> {
+    const scope = await this.resolveScope(actor);
     return this.repository.listYards({
       tenantId: actor.tenantId,
       branchId: parseOptionalUuid(query.branch_id ?? query.branchId, "branchId"),
+      ...(scope.organizationWide
+        ? {}
+        : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
       active: readOptionalBoolean(query.active),
+      missingFiscal: readOptionalBoolean(query.missing_fiscal ?? query.missingFiscal),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
@@ -48,14 +73,44 @@ export class YardService {
   }
 
   async create(actor: YardActorContext, body: RawRecord): Promise<Yard> {
+    // B-PATIO-FILIAL-OBRIGATORIA — todo pátio nasce com filial (tipo Filial, ativa, da organização e do escopo do ator).
+    const scope = await this.resolveScope(actor);
+    const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
+    const financialAccountId = parseOptionalUuid(rawFinancialAccount(body), "financialAccountId");
     return this.repository.createYard({
       tenantId: actor.tenantId,
-      branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
+      branchId,
       name: parseName(body.name),
       address: parseAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
+      policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
+      financialAccountId,
+      accountLink: accountLinkOf(actor, body, financialAccountId),
+      document: parseOptionalDocument(body.document),
+      legalName: parseOptionalText(body.legal_name ?? body.legalName, "legalName", 240),
+      tradeName: parseOptionalText(body.trade_name ?? body.tradeName, "tradeName", 160),
+      cityIbgeCode: parseOptionalCityIbgeCode(body.city_ibge_code ?? body.cityIbgeCode),
+      street: parseOptionalText(body.street, "street", 240),
+      addressNumber: parseOptionalText(body.address_number ?? body.addressNumber, "addressNumber", 20),
+      addressComplement: parseOptionalText(body.address_complement ?? body.addressComplement, "addressComplement", 240),
+      addressNeighborhood: parseOptionalText(body.address_neighborhood ?? body.addressNeighborhood, "addressNeighborhood", 240),
+      addressCity: parseOptionalText(body.address_city ?? body.addressCity, "addressCity", 240),
+      addressState: parseOptionalUf(body.address_state ?? body.addressState),
+      zipCode: parseOptionalZipCode(body.zip_code ?? body.zipCode),
+      phone: parseOptionalPhone(body.phone),
+      email: parseOptionalEmail(body.email),
+      managerName: parseOptionalText(body.manager_name ?? body.managerName, "managerName", 160),
+      managerDocument: parseOptionalDocument(body.manager_document ?? body.managerDocument, "managerDocument"),
+      bankCode: parseOptionalText(body.bank_code ?? body.bankCode, "bankCode", 20),
+      bankAgency: parseOptionalText(body.bank_agency ?? body.bankAgency, "bankAgency", 20),
+      bankAgencyDigit: parseOptionalText(body.bank_agency_digit ?? body.bankAgencyDigit, "bankAgencyDigit", 10),
+      bankAccount: parseOptionalText(body.bank_account ?? body.bankAccount, "bankAccount", 30),
+      bankAccountDigit: parseOptionalText(body.bank_account_digit ?? body.bankAccountDigit, "bankAccountDigit", 10),
+      bankAccountType: parseOptionalBankAccountType(body.bank_account_type ?? body.bankAccountType),
+      latitude: parseOptionalLatitude(body.latitude),
+      longitude: parseOptionalLongitude(body.longitude),
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });
@@ -64,6 +119,10 @@ export class YardService {
   async get(actor: YardActorContext, yardId: string): Promise<Yard> {
     const yard = await this.repository.findYardById(actor.tenantId, parseRequiredUuid(yardId, "yardId"));
     if (!yard) {
+      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+    }
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { branchId: yard.branchId, yardId: yard.id })) {
       throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
     }
     return yard;
@@ -77,16 +136,47 @@ export class YardService {
   }
 
   async update(actor: YardActorContext, yardId: string, body: RawRecord): Promise<Yard> {
-    await this.get(actor, yardId);
+    const current = await this.get(actor, yardId);
+    // B-PATIO-FILIAL-OBRIGATORIA — sem o campo, a filial fica; com `null`/vazio, 422; a filial NOVA passa pelo
+    // escopo do ator (CA-05) e pela mesma validação da criação.
+    const scope = await this.resolveScope(actor);
+    const branchId = hasOwnBranch(body) ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current.branchId) : undefined;
+    const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
-      branchId: parseNullableUuid(body.branch_id ?? body.branchId, "branchId"),
+      branchId,
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       address: body.address === undefined ? undefined : parseOptionalAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
       timezone: parseOptionalTimezone(body.timezone),
       active: readOptionalBoolean(body.active),
+      policeStationId: parseNullableUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
+      financialAccountId,
+      accountLink: accountLinkOf(actor, body, financialAccountId),
+      document: parseNullableText(body.document, parseOptionalDocument),
+      legalName: parseNullableText(body.legal_name ?? body.legalName, (value) => parseOptionalText(value, "legalName", 240)),
+      tradeName: parseNullableText(body.trade_name ?? body.tradeName, (value) => parseOptionalText(value, "tradeName", 160)),
+      cityIbgeCode: parseNullableText(body.city_ibge_code ?? body.cityIbgeCode, parseOptionalCityIbgeCode),
+      street: parseNullableText(body.street, (value) => parseOptionalText(value, "street", 240)),
+      addressNumber: parseNullableText(body.address_number ?? body.addressNumber, (value) => parseOptionalText(value, "addressNumber", 20)),
+      addressComplement: parseNullableText(body.address_complement ?? body.addressComplement, (value) => parseOptionalText(value, "addressComplement", 240)),
+      addressNeighborhood: parseNullableText(body.address_neighborhood ?? body.addressNeighborhood, (value) => parseOptionalText(value, "addressNeighborhood", 240)),
+      addressCity: parseNullableText(body.address_city ?? body.addressCity, (value) => parseOptionalText(value, "addressCity", 240)),
+      addressState: parseNullableText(body.address_state ?? body.addressState, parseOptionalUf),
+      zipCode: parseNullableText(body.zip_code ?? body.zipCode, parseOptionalZipCode),
+      phone: parseNullableText(body.phone, parseOptionalPhone),
+      email: parseNullableText(body.email, parseOptionalEmail),
+      managerName: parseNullableText(body.manager_name ?? body.managerName, (value) => parseOptionalText(value, "managerName", 160)),
+      managerDocument: parseNullableText(body.manager_document ?? body.managerDocument, (value) => parseOptionalDocument(value, "managerDocument")),
+      bankCode: parseNullableText(body.bank_code ?? body.bankCode, (value) => parseOptionalText(value, "bankCode", 20)),
+      bankAgency: parseNullableText(body.bank_agency ?? body.bankAgency, (value) => parseOptionalText(value, "bankAgency", 20)),
+      bankAgencyDigit: parseNullableText(body.bank_agency_digit ?? body.bankAgencyDigit, (value) => parseOptionalText(value, "bankAgencyDigit", 10)),
+      bankAccount: parseNullableText(body.bank_account ?? body.bankAccount, (value) => parseOptionalText(value, "bankAccount", 30)),
+      bankAccountDigit: parseNullableText(body.bank_account_digit ?? body.bankAccountDigit, (value) => parseOptionalText(value, "bankAccountDigit", 10)),
+      bankAccountType: parseNullableText(body.bank_account_type ?? body.bankAccountType, parseOptionalBankAccountType),
+      latitude: parseNullableNumber(body.latitude, parseOptionalLatitude),
+      longitude: parseNullableNumber(body.longitude, parseOptionalLongitude),
       updatedBy: actor.userId,
     });
     if (!updated) {
@@ -132,6 +222,7 @@ export class YardService {
     if (!area) {
       throw new YardError(404, "YARD_AREA_NOT_FOUND", "not_found", "Yard area was not found.");
     }
+    await this.get(actor, area.yardId);
     return area;
   }
 
@@ -196,6 +287,7 @@ export class YardService {
     if (!spot) {
       throw new YardError(404, "YARD_SPOT_NOT_FOUND", "not_found", "Yard spot was not found.");
     }
+    await this.getArea(actor, spot.areaId);
     return spot;
   }
 
@@ -220,6 +312,89 @@ export class YardService {
     await this.get(actor, yardId);
     return this.repository.listSpotsByYard({ tenantId: actor.tenantId, yardId: parseRequiredUuid(yardId, "yardId") });
   }
+
+  // B-PATIO-FILIAL-OBRIGATORIA — ordem: obrigatoriedade → formato → escopo (404) → existência na organização (422)
+  // → tipo → situação. O escopo vem antes da existência para o ator restrito não descobrir filial alheia pelo código.
+  // `current` (filial atual, na edição) dispensa tipo e situação: filial que ficou inativa não trava a edição (P-1).
+  private async requireFilial(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown, current?: string): Promise<string> {
+    if (raw === undefined || raw === null || raw === "") throw branchRequired();
+    const branchId = parseRequiredUuid(raw, "branchId");
+    if (!scope.organizationWide && !scope.branchIds.has(branchId)) throw yardNotFound();
+    if (branchId === current) return branchId;
+    const branch = await this.repository.findBranchForYard(actor.tenantId, branchId);
+    if (!branch) throw invalidBranchReference();
+    if (branch.kind !== "FILIAL") throw branchNotFilial();
+    if (branch.status !== "active") throw branchInactive();
+    return branchId;
+  }
+
+  private async resolveScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+}
+
+function hasOwnBranch(body: RawRecord): boolean {
+  return Object.prototype.hasOwnProperty.call(body, "branch_id") || Object.prototype.hasOwnProperty.call(body, "branchId");
+}
+
+// B-GRV-PATIO-CONTA-ALHEIA — `null` em qualquer das duas grafias RETIRA a conta. Com `??`, o `null` em
+// `financial_account_id` caía na outra grafia e virava "não mexer": a retirada respondia 200 sem retirar.
+function rawFinancialAccount(body: RawRecord): unknown {
+  return body.financial_account_id !== undefined ? body.financial_account_id : body.financialAccountId;
+}
+
+function accountLinkOf(actor: YardActorContext, body: RawRecord, accountId: string | null | undefined): YardAccountLink | undefined {
+  if (accountId === undefined) return undefined;
+  return {
+    actorUserId: actor.userId,
+    confirmShared: readOptionalBoolean(body.confirm_shared_account ?? body.confirmSharedAccount) === true,
+  };
+}
+
+function yardNotFound(): YardError {
+  return new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+}
+
+function branchRequired(): YardError {
+  return new YardError(422, "YARD_BRANCH_REQUIRED", "branch_required", "The yard branch is required.");
+}
+
+// Mesmo corpo para filial inexistente e para filial de outra organização (não vaza existência entre organizações).
+function invalidBranchReference(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
+}
+
+function branchNotFilial(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "branch_not_filial", "The yard branch must be of kind FILIAL.");
+}
+
+function branchInactive(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "branch_inactive", "The yard branch is inactive.");
+}
+
+function resolveUserAccessScopeForLegacyRuntime(): EffectiveUserAccessScope {
+  return {
+    organizationWide: true,
+    branchIds: new Set(),
+    yardIds: new Set(),
+    teamIds: new Set(),
+    authorityIds: new Set(),
+  };
+}
+
+// B-LEG-M01-10 — PATCH com null explícito (ou texto vazio) LIMPA o campo; undefined mantém. Tipo errado NÃO limpa:
+// o parser lança 400 invalid_type antes de chegar aqui (achado 2 da 2ª revisão do PR #666).
+function parseNullableText<T>(value: unknown, parse: (value: unknown) => T | undefined): T | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parse(value) ?? null;
+}
+
+function parseNullableNumber(value: unknown, parse: (value: unknown) => number | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parse(value) ?? null;
 }
 
 // I1 — ocupação transacional. SERVIÇO ÚNICO (sem rota HTTP em PR-01; wire ao processo real = PR-06). Os métodos
@@ -241,6 +416,7 @@ export class OccupancyService {
       tenantId: actor.tenantId,
       actorId: actor.userId,
       spotId: parseRequiredUuid(input.spotId, "spotId"),
+      expectedProcessId: undefined,
     });
   }
 
@@ -250,6 +426,7 @@ export class OccupancyService {
       actorId: actor.userId,
       fromSpotId: parseRequiredUuid(input.fromSpotId, "fromSpotId"),
       toSpotId: parseRequiredUuid(input.toSpotId, "toSpotId"),
+      expectedProcessId: undefined,
     });
   }
 }
@@ -264,6 +441,11 @@ export function createMemoryYardService(): YardService {
 
 export function createMemoryOccupancyService(): OccupancyService {
   return new OccupancyService(memoryRepository);
+}
+
+/** Existência do pátio na organização, no repositório em memória (usado pela planilha de custos em memória). */
+export async function memoryYardExists(tenantId: string, yardId: string): Promise<boolean> {
+  return Boolean(await memoryRepository.findYardById(tenantId, yardId));
 }
 
 export function getMemoryYardRepositoryForTests(): InMemoryYardRepository {
@@ -294,7 +476,11 @@ export function resetYardRuntimeForTests(): void {
 
 async function createPrismaYardService(): Promise<YardService> {
   const { createPrismaYardRepository } = await import("./yard-prisma.repository.js");
-  return new YardService(await createPrismaYardRepository());
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new YardService(await createPrismaYardRepository(), new RlsUserAccessScopeRepository(prisma));
 }
 
 async function createPrismaOccupancyService(): Promise<OccupancyService> {

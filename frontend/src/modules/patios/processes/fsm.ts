@@ -94,6 +94,8 @@ export function transitionErrorMessage(reason: string | null | undefined, status
       return "Informe o fundamento desta transição.";
     case "reception_inspection_incomplete":
       return "Conclua a vistoria de recepção antes de graduar para custódia ativa.";
+    case "entry_composition_missing":
+      return "Registre os itens da entrada ou a isenção antes de ativar a custódia.";
     default:
       if (status === 401 || status === 403) return "Sessão expirada ou sem permissão para alterar o estado.";
       if (status === 409) return "O estado do processo mudou. Recarregue o dossiê e tente novamente.";

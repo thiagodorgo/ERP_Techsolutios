@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+
 import { config } from "dotenv";
 import { z } from "zod";
 
 import { SNIFFABLE_MIME_TYPES, type SniffableMimeType } from "../modules/evidence/content-sniff.js";
 import { parseVaultKey } from "../modules/subscription-billing/vault/vault-keys.js";
+import { storageDurabilityProblems } from "./storage-durability.js";
 
 config();
 
@@ -204,10 +207,22 @@ function isRedisHostRefusedInProduction(hostname: string): boolean {
   return parsed.kind === "malformed";
 }
 
+function isRealCivilDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  const reconstructed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    reconstructed.getUTCFullYear() === year &&
+    reconstructed.getUTCMonth() === month - 1 &&
+    reconstructed.getUTCDate() === day
+  );
+}
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.string().default("info"),
+  LEGACY_M14_CUTOVER_DATE: z.string().trim().refine(isRealCivilDate, "Data civil inválida.").optional(),
   // P-SAN-CORS (Ω-INFRA-3) — allowlist de origens (CSV). Vazio = permissivo (reflete a origem da
   // requisição) em dev/test; em PRODUÇÃO o gate abaixo exige allowlist explícita sem curinga.
   CORS_ORIGIN: z.string().trim().default(""),
@@ -296,12 +311,30 @@ export const envSchema = z.object({
   // Ω1b-2 — Geocodificação de endereços de OS (dev-only). Master switch DESLIGADO por default:
   // com false o backend usa o NoopGeocoder (nenhuma chamada externa) — CI e prod ficam seguros.
   GEOCODING_ENABLED: booleanFlag(false),
+  AWS_LOCATION_REGION: z.string().trim().min(1).default("sa-east-1"),
+  AWS_LOCATION_SERVER_KEY: z.string().trim().default(""),
+  AWS_LOCATION_ROUTES_ENABLED: booleanFlag(false),
+  AWS_LOCATION_AUTOCOMPLETE_ENABLED: booleanFlag(false),
+  AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   GEOCODING_PROVIDER: z.enum(["nominatim"]).default("nominatim"),
   NOMINATIM_BASE_URL: z.string().trim().url().default("https://nominatim.openstreetmap.org/search"),
+  // B-COMISSAO-MOTOR (P1 = (b), D-DONO-2011-COMISSAO-P1-P4) — quando a comissão calculada vira "a receber" (approved):
+  // on_validation (padrão) = após validação operacional aprovada da OS; on_completion = já na conclusão da OS.
+  COMMISSION_RELEASE_MODE: z.enum(["on_validation", "on_completion"]).default("on_validation"),
   NOMINATIM_USER_AGENT: z.string().trim().min(1).default("ERP-Techsolutions/1.0 (+contato-do-operador)"),
   NOMINATIM_COUNTRY_CODES: z.string().trim().default("br"),
   NOMINATIM_MIN_INTERVAL_MS: z.coerce.number().int().nonnegative().default(1100),
   NOMINATIM_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  // B-LEG-M12-01 — serviço único de CEP (ViaCEP). Fonte pública permitida em produção; timeout curto e cache por CEP.
+  CEP_PROVIDER_BASE_URL: z.string().trim().url().default("https://viacep.com.br"),
+  CEP_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
   // ── Ω5P PR-16 — owner-portal (superfície PÚBLICA ISOLADA) ────────────────────────────────────────────────────
   // D-Ω5P-PORTAL-01/02/05. O portal público é um APP EXPRESS DISTINTO (src/portal-app.ts), porta própria, CORS
   // próprio, sessão própria (jose, secret PRÓPRIO ≠ JWT do ERP), tenant por BINDING de deploy (não por JWT).
@@ -317,6 +350,11 @@ export const envSchema = z.object({
   // PORTAL_SESSION_SECRET do owner (isolamento authority×owner×ERP; um token não verifica no outro). Obrigatório em
   // produção (gate abaixo espelha o do PORTAL_SESSION_SECRET).
   PORTAL_AUTHORITY_SESSION_SECRET: z.string().trim().min(1).optional(),
+  PORTAL_AUCTIONEER_LINK_SECRET: z.string().trim().min(32).optional(),
+  AUCTION_LOT_SENDER_DOMAIN: z.string().trim().min(1).default("patiosul.com.br"),
+  AUCTION_LOT_ARTIFACT_PREFIX: z.string().trim().min(1).default("auction-lot-packages"),
+  // Sessão móvel da Autoridade: segredo próprio, sem default e isolado das três outras audiências.
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Segredo do HMAC do PortalAccessLog (query_fingerprint / ip_hash) e da comparação em tempo constante do 2º
   // fator — nunca guarda placa/Renavam/IP crus (I10 §2.8). Obrigatório em produção.
   PORTAL_LOG_SECRET: z.string().trim().min(1).optional(),
@@ -364,12 +402,25 @@ export const envSchema = z.object({
   // B-ASS-08c-wh (P25) — quantos proxies confiáveis acrescentam entrada ao `X-Forwarded-For` antes do app (0..3). 0 =
   // usa o socket e ignora o cabeçalho. É medido na borda escolhida (ato do dono); ligar em produção com 0 é recusado.
   BILLING_WEBHOOK_TRUSTED_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3).default(0)),
+  // B-EMAIL-SES — e-mail transacional (convite e recuperação de senha) pelo Amazon SES v2. DESLIGADO por padrão:
+  // `disabled` mantém o comportamento anterior (convite 503, recuperação 202 sem envio, zero chamada ao SES). Não há
+  // variável de chave de acesso: o cliente usa a cadeia padrão do SDK (papel da tarefa). Ligar é o runbook do dono.
+  EMAIL_DELIVERY_PROVIDER: z.enum(["disabled", "ses"]).default("disabled"),
+  EMAIL_SES_REGION: z.string().trim().default("sa-east-1"),
+  EMAIL_FROM_ADDRESS: z.string().trim().default(""),
+  EMAIL_FROM_NAME: z.string().default(""),
+  EMAIL_SES_CONFIGURATION_SET: z.string().trim().default(""),
+  EMAIL_LINK_BASE_URL: z.string().trim().default(""),
+  EMAIL_SEND_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(15000).default(5000)),
 }).superRefine((value, context) => {
   const developmentOnlySecrets = new Set([
     "dev-only-change-me",
     "dev-only-refresh-change-me",
     "change-me-in-local-development",
     "change-me-refresh-in-local-development",
+    // B-LEG-M11-05F (E3-2a.2) — os defaults de dev com 32+ caracteres continuam recusados em produção.
+    "dev-only-change-me-0123456789abcdef",
+    "dev-only-change-me-in-local-development",
     // Ω5P PR-16 — defaults de dev do portal público (rejeitados em produção, como os do JWT).
     "dev-only-portal-session-change-me",
     "dev-only-portal-log-change-me",
@@ -442,6 +493,17 @@ export const envSchema = z.object({
     });
   }
 
+  // B-LEG-M11-05F (E4-2/E4-5) — a raiz da cripto de conta exige 32+ caracteres em TODA derivação
+  // (`account-security.crypto.ts`). Em produção a subida recusa a raiz curta, sem ecoar o valor.
+  // Fora de produção o esticamento de `getAccountSecurityRootSecret` cobre dev e CI.
+  if (value.NODE_ENV === "production" && value.JWT_SECRET && value.JWT_SECRET.length < 32) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["JWT_SECRET"],
+      message: "JWT_SECRET must contain at least 32 characters in production.",
+    });
+  }
+
   if (
     value.NODE_ENV === "production" &&
     (!value.JWT_REFRESH_SECRET || developmentOnlySecrets.has(value.JWT_REFRESH_SECRET))
@@ -503,6 +565,18 @@ export const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ["PORTAL_AUTHORITY_SESSION_SECRET"],
       message: "PORTAL_AUTHORITY_SESSION_SECRET must be set to a production secret (never the ERP JWT nor the owner portal secret).",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    (!value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET ||
+      developmentOnlySecrets.has(value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must be set to a production secret (never the ERP JWT, the owner portal secret nor the authority-web secret).",
     });
   }
   // O binding de tenant do portal é obrigatório em produção (sem ele o portal não resolve qual operador serve).
@@ -569,6 +643,42 @@ export const envSchema = z.object({
       message: "PORTAL_AUTHORITY_SESSION_SECRET must not equal JWT_SECRET (isolamento authority×ERP).",
     });
   }
+
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.JWT_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message: "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal JWT_SECRET (isolamento mobile×ERP).",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.PORTAL_SESSION_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal PORTAL_SESSION_SECRET (isolamento mobile×owner).",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.PORTAL_AUTHORITY_SESSION_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal PORTAL_AUTHORITY_SESSION_SECRET (isolamento mobile×authority-web).",
+    });
+  }
   if (
     value.NODE_ENV === "production" &&
     value.PORTAL_AUTHORITY_SESSION_SECRET &&
@@ -593,6 +703,24 @@ export const envSchema = z.object({
       path: ["GEOCODING_ENABLED"],
       message:
         "Geocodificação com a instância pública do Nominatim é proibida em produção (política de uso). Use um provedor próprio ou mantenha GEOCODING_ENABLED=false.",
+    });
+  }
+
+  const routeCaps = [
+    value.AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY,
+  ];
+  if (
+    value.NODE_ENV === "production" &&
+    value.AWS_LOCATION_ROUTES_ENABLED &&
+    (!value.AWS_LOCATION_REGION || !value.AWS_LOCATION_SERVER_KEY || routeCaps.some((cap) => cap <= 0))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AWS_LOCATION_ROUTES_ENABLED"],
+      message: "aws_location_caps_required_in_production",
     });
   }
 
@@ -749,6 +877,58 @@ export const envSchema = z.object({
       message: `Ω6R-SEC-004: ${effectiveAllowedMimeSource} declara tipo(s) que o gate de upload não sabe verificar por assinatura de bytes: ${notSniffable.join(", ")}. Tipos verificáveis: ${SNIFFABLE_MIME_TYPES.join(", ")}.`,
     });
   }
+
+  // G-STORAGE-DURAVEL (B-EVIDENCIA-DURAVEL, plano §3.4; fecha P-UPLOAD-ARMAZENAMENTO-EFEMERO) — produção NÃO sobe com
+  // armazenamento de arquivo no disco do contêiner. A foto do app de campo ia para o diretório temporário do servidor e
+  // sumia no reinício, DEPOIS de a rota responder `stored` e o app apagar a cópia dele. Vale para os 6 tipos de envio de
+  // arquivo: o armazenamento é um só, o da D-014. O provedor lido é o EFETIVO, pela mesma cadeia do objeto exportado lá
+  // embaixo (`CHECKLIST_STORAGE_PROVIDER ?? CHECKLIST_ATTACHMENT_STORAGE_DRIVER ?? "local"`). As condições de provedor,
+  // bucket, região e endpoint são a regra ÚNICA de `storage-durability.ts`, a mesma dos portões por requisição do
+  // comprovante e da evidência. Sem válvula: `local` em produção é recusado mesmo com diretório declarado (o código não
+  // sabe se há volume montado), e uma chave "permitir local em produção" seria o defeito com outro nome. A mensagem cita
+  // a chave e NUNCA o valor recebido: o nome do bucket não vai para o log de boot.
+  if (value.NODE_ENV === "production") {
+    const storageProblems = storageDurabilityProblems({
+      provider: value.CHECKLIST_STORAGE_PROVIDER ?? value.CHECKLIST_ATTACHMENT_STORAGE_DRIVER ?? "local",
+      bucket: value.CHECKLIST_STORAGE_S3_BUCKET,
+      region: value.CHECKLIST_STORAGE_S3_REGION,
+      endpoint: value.CHECKLIST_STORAGE_S3_ENDPOINT,
+    });
+    const storageIssue = (key: string, message: string): void => {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `P-UPLOAD-ARMAZENAMENTO-EFEMERO (G-STORAGE-DURAVEL): ${message}`,
+      });
+    };
+    if (storageProblems.includes("provider")) {
+      storageIssue(
+        "CHECKLIST_STORAGE_PROVIDER",
+        "em produção o armazenamento de arquivo tem de ser o S3 durável da D-014: CHECKLIST_STORAGE_PROVIDER=s3. O padrão local e o legado CHECKLIST_ATTACHMENT_STORAGE_DRIVER gravam no disco do contêiner, que some no reinício. Não há válvula.",
+      );
+    }
+    if (storageProblems.includes("bucket")) {
+      storageIssue("CHECKLIST_STORAGE_S3_BUCKET", "CHECKLIST_STORAGE_S3_BUCKET é obrigatório em produção.");
+    }
+    if (storageProblems.includes("region")) {
+      storageIssue("CHECKLIST_STORAGE_S3_REGION", "CHECKLIST_STORAGE_S3_REGION precisa ter a forma de região da AWS (por exemplo, sa-east-1).");
+    }
+    if (storageProblems.includes("endpoint")) {
+      storageIssue(
+        "CHECKLIST_STORAGE_S3_ENDPOINT",
+        "CHECKLIST_STORAGE_S3_ENDPOINT precisa ser exatamente https://s3.<região>.amazonaws.com, da região configurada, sem porta, usuário, senha, caminho, consulta nem fragmento. Vazio é recusado: com ele o SDK escolheria o destino por variáveis que a trava não vê.",
+      );
+    }
+    const hasStaticAccessKey = value.CHECKLIST_STORAGE_S3_ACCESS_KEY_ID !== "";
+    const hasStaticSecret = value.CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY !== "";
+    if (hasStaticAccessKey !== hasStaticSecret) {
+      storageIssue(
+        hasStaticAccessKey ? "CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY" : "CHECKLIST_STORAGE_S3_ACCESS_KEY_ID",
+        "CHECKLIST_STORAGE_S3_ACCESS_KEY_ID e CHECKLIST_STORAGE_S3_SECRET_ACCESS_KEY vêm as duas ou nenhuma (nenhuma = o papel da tarefa).",
+      );
+    }
+  }
+
   // ── B-ASS-05 — G-BILLING-VAULT e G-BILLING-VAULT-PREV (plano §3.9, R-VLT-6) ─────────────────────────────────
   // Uma chave DECLARADA e inválida é erro de configuração em qualquer ambiente (não vira "cofre indisponível"
   // em silêncio). Ligar o canal em produção sem chave válida recusa o boot. Produção sem canal e sem chave
@@ -808,6 +988,35 @@ export const envSchema = z.object({
       message: "BILLING_PROVIDERS_ENABLED=true em produção exige BILLING_WEBHOOK_PUBLIC_BASE_URL https://.",
     });
   }
+
+  // ── B-EMAIL-SES — portão do e-mail transacional (CA-03) ────────────────────────────────────────────────────────────
+  // Com `ses`, em QUALQUER ambiente (não há valor de dev que faça sentido mandar e-mail real): região na forma AWS,
+  // remetente válido e base do link exatamente `https://<host>` (sem porta, usuário, caminho, consulta nem fragmento:
+  // o token vai no fragmento `#t=` e a base não pode carregá-lo para outro lugar). As mensagens nomeiam a variável e
+  // NUNCA ecoam o valor recebido. `disabled` não exige nada.
+  if (value.EMAIL_DELIVERY_PROVIDER === "ses") {
+    const emailIssue = (key: string, message: string): void => {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `B-EMAIL-SES: ${message}` });
+    };
+    if (!/^[a-z]{2}-[a-z]+-\d$/.test(value.EMAIL_SES_REGION)) {
+      emailIssue("EMAIL_SES_REGION", "EMAIL_SES_REGION precisa ter a forma de região da AWS (por exemplo, sa-east-1).");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.EMAIL_FROM_ADDRESS)) {
+      emailIssue("EMAIL_FROM_ADDRESS", "EMAIL_FROM_ADDRESS precisa ser um endereço de e-mail válido com EMAIL_DELIVERY_PROVIDER=ses.");
+    }
+    if (/[<>"\r\n]/.test(value.EMAIL_FROM_NAME)) {
+      emailIssue("EMAIL_FROM_NAME", "EMAIL_FROM_NAME não pode ter <, >, aspas nem quebra de linha.");
+    }
+    if (value.EMAIL_SES_CONFIGURATION_SET !== "" && !/^[A-Za-z0-9_-]{1,64}$/.test(value.EMAIL_SES_CONFIGURATION_SET)) {
+      emailIssue("EMAIL_SES_CONFIGURATION_SET", "EMAIL_SES_CONFIGURATION_SET aceita só letras, números, _ e -, até 64 caracteres.");
+    }
+    if (!/^https:\/\/[a-z0-9.-]+$/i.test(value.EMAIL_LINK_BASE_URL)) {
+      emailIssue(
+        "EMAIL_LINK_BASE_URL",
+        "EMAIL_LINK_BASE_URL precisa ser exatamente https://<host>, sem porta, usuário, caminho, consulta, fragmento nem barra final.",
+      );
+    }
+  }
 });
 
 const parsedEnv = envSchema.parse(process.env);
@@ -830,10 +1039,13 @@ export const env = {
   // Ω5P PR-18a — default de dev do authority-portal (rejeitado em produção pelo gate acima). ≠ owner ≠ ERP.
   PORTAL_AUTHORITY_SESSION_SECRET:
     parsedEnv.PORTAL_AUTHORITY_SESSION_SECRET ?? "dev-only-portal-authority-session-change-me",
+  PORTAL_AUCTIONEER_LINK_SECRET:
+    parsedEnv.PORTAL_AUCTIONEER_LINK_SECRET ?? "dev-only-auctioneer-link-secret-change-me",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: parsedEnv.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET,
   // B-O6R-05 — default de DEV do Redis (em produção o gate G5 exige a URL declarada e fora do loopback).
   // Mesma mecânica dos secrets: optional no schema, `??` aqui. O tipo exportado continua `string`.
   REDIS_URL: parsedEnv.REDIS_URL ?? "redis://localhost:6379",
-  JWT_SECRET: parsedEnv.JWT_SECRET ?? "dev-only-change-me",
+  JWT_SECRET: parsedEnv.JWT_SECRET ?? "dev-only-change-me-0123456789abcdef",
   JWT_REFRESH_SECRET: parsedEnv.JWT_REFRESH_SECRET ?? "dev-only-refresh-change-me",
   CHECKLIST_STORAGE_PROVIDER: parsedEnv.CHECKLIST_STORAGE_PROVIDER ?? parsedEnv.CHECKLIST_ATTACHMENT_STORAGE_DRIVER ?? "local",
   CHECKLIST_STORAGE_LOCAL_DIR: parsedEnv.CHECKLIST_STORAGE_LOCAL_DIR ?? parsedEnv.CHECKLIST_ATTACHMENT_STORAGE_PATH ?? "storage/checklist-attachments",
@@ -857,4 +1069,22 @@ export const env = {
   DATABASE_RUNTIME_ROLE_GUARD:
     parsedEnv.DATABASE_RUNTIME_ROLE_GUARD ?? (parsedEnv.NODE_ENV === "production" ? "enforce" : "skip"),
 };
+
+// B-LEG-M11-05F (E4-3/E4-5) — a derivação de conta exige raiz de 32+ caracteres. Fora de produção
+// (complemento exato do portão acima) a raiz curta é ESTICADA por SHA-256, para dev e CI seguirem
+// funcionando sem afrouxar o crypto. Em produção não há esticamento: o portão recusa a subida.
+// A decisão fica AQUI e o consumidor só pergunta o booleano: o valor do segredo do ERP não sai destes
+// pontos fechados (guarda (c) de users-acesso-seg-portao-estatico). O aviso é do consumidor, pelo logger:
+// este módulo é importado pelo próprio logger e não pode escrever (guarda G3 de sec-log-sanitiza).
+export function accountSecurityRootSecretIsStretched(): boolean {
+  return !(env.NODE_ENV === "production" || env.JWT_SECRET.length >= 32);
+}
+
+export function getAccountSecurityRootSecret(): string {
+  const secret = env.JWT_SECRET;
+  if (!accountSecurityRootSecretIsStretched()) {
+    return secret;
+  }
+  return createHash("sha256").update(`dev-only-stretch:${secret}`).digest("hex");
+}
 

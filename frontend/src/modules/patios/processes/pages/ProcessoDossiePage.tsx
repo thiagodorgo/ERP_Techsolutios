@@ -1,50 +1,132 @@
-import { ArrowLeft, PackageOpen, Plus } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Landmark, LogOut, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
+import { Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useScreenAppearance } from "../../../appearance";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
+import { EntryCompositionPanel } from "../../charges/components/EntryCompositionPanel";
+import { ChargeCommentsPanel } from "../../charges/components/ChargeCommentsPanel";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import { useStatement } from "../../charges/useStatement";
+import { useChargeComments } from "../../charges/useChargeComments";
+import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
+import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
+import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
+import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
+import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
+import { EditarProcessoModal } from "../components/EditarProcessoModal";
+import { ExitProcessModal, exitActions } from "../components/ExitProcessModal";
+import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
+import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
+import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
+import { ProcessExitDetail } from "../components/ProcessExitDetail";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
+import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
-import { getVehicleLabel } from "../processes.adapter";
+import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
+import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieViewA";
+import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
+import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
+import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
+import { deriveActiveHold, getVehicleLabel } from "../processes.adapter";
+import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
-import { useProcessDossie } from "../useProcessDossie";
+import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 
+// B-LEG-M01-04 (fatia 04b) — a Ficha do processo sai com as 3 aparências aprovadas
+// (`screen-refs/processo-dossie-3opcoes.reference.html`; D-TELAS-SAEM-COM-TRES, D-APARENCIA-POR-USUARIO). Este arquivo é
+// o CONTÊINER: as leituras, os painéis com ação própria (vistoria, ofícios, notificações, débitos, liberação, leilão) e
+// os modais ficam aqui; as vistas A/B/C só arrumam as seções. Os estados §7 (carregando, acesso não permitido, erro com
+// "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
+type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
   const { processId } = useParams<{ processId: string }>();
   const { can } = usePermissions();
+  const { appearance } = useScreenAppearance("processo-dossie");
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
 
-  const canAllocate = can("impound:allocate");
+  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
+  const canAllocate = can("impound:allocate") && can("yard:read");
   const canTransition = can("impound:transition");
-  const canCreateCharge = can("charging:create");
+  const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
+  const canUpdate = can("impound:update");
+  const canInspect = can("impound:inspect");
+  const canNotify = can("impound:notify");
+  // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
+  // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").
+  const canExternalLookup = can("parties:external_lookup");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
-  const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId);
+  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  // B-LEG-M01-01 (01c): registrar saída (outro destino) exige impound:transition; a ordem judicial exige também
+  // release:process (o servidor decide de novo, numa transação só).
+  const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
+  // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
+  const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
+  // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
+  const now = useMemo(() => (lastUpdatedAt ? new Date(lastUpdatedAt) : new Date()), [lastUpdatedAt]);
+  // B-LEG-M01-05 (05c, D2) — bloqueio ativo da 05a, derivado dos eventos do servidor (sem campo novo no servidor).
+  const activeHold = useMemo(() => deriveActiveHold(events), [events]);
 
   const [moveState, setMoveState] = useState<MoveState>(null);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
+  const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
+  // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
+  // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
+  const [reception, setReception] = useState<ReceptionWindow | null>(null);
+  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const inspection = inspectionReading.view;
+
+  useEffect(() => {
+    if (!process?.vehicleTypeId) {
+      setVehicleTypeName(null);
+      return;
+    }
+    let active = true;
+    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
+      if (active) setVehicleTypeName(data.items.find((item) => item.id === process.vehicleTypeId)?.name ?? null);
+    });
+    return () => { active = false; };
+  }, [context, process?.vehicleTypeId]);
+
+  // B-LEG-M01-04 (04b) — as ações do detalhe da lista chegam por `?acao=`: abrem o mesmo modal do cabeçalho, uma vez,
+  // depois que a ficha (e a vaga atual) carregaram, e só para quem tem a permissão.
+  const actionHandled = useRef(false);
+  useEffect(() => {
+    if (actionHandled.current || !process || loading) return;
+    actionHandled.current = true;
+    const action = searchParams.get("acao");
+    if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
+    if (action === "mover-vaga" && canAllocate) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+  }, [process, loading, searchParams, canUpdate, canAllocate, currentSpot]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -53,7 +135,14 @@ export function ProcessoDossiePage() {
     error: statementError,
     denied: statementDenied,
     reload: reloadStatement,
+    canProject: canProjectCharge,
+    asOfDate: chargeAsOfDate,
+    setAsOfDate: setChargeAsOfDate,
+    stale: statementStale,
+    lastUpdatedAt: statementLastUpdatedAt,
   } = useStatement(processId);
+  const chargeComments = useChargeComments(processId);
+  const entryComposition = useEntryComposition(context, processId, reloadStatement);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
@@ -66,94 +155,173 @@ export function ProcessoDossiePage() {
   } = useProcessChecklistRuns(processId);
   const { items: historyItems, loading: historyLoading, error: historyError, reload: reloadHistory } = useCustodyHistory(processId);
 
-  return (
-    <section className="page-stack work-orders-page">
-      <Link to="/patios/processos" style={backLinkStyle}>
-        <ArrowLeft size={16} aria-hidden /> Voltar aos processos
-      </Link>
+  const backLink = (
+    <Link to="/patios/processos" style={backLinkStyle}>
+      <ArrowLeft size={16} aria-hidden /> Voltar aos processos
+    </Link>
+  );
 
-      {loading && !process ? <Skeleton lines={8} /> : null}
-
-      {error ? (
-        <Alert title="Não foi possível carregar o dossiê" tone="warning">
-          {error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>
-            Tentar novamente
-          </Button>
-        </Alert>
-      ) : null}
-
-      {!loading && !error && notFound ? (
-        <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
-      ) : null}
-
-      {process ? (
-        <>
-          <header className="page-heading page-heading--row">
-            <div>
-              <span>Pátios · Processos</span>
-              <h1>
-                {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} />
-              </h1>
-              <p>
-                Autoridade solicitante: {process.originAuthority || "—"}
-                {process.legalBasis ? ` · ${process.legalBasis}` : ""}
-              </p>
-            </div>
-            <div className="work-orders-actions">
-              {canAllocate ? (
-                currentSpot ? (
-                  <>
-                    <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
-                      <PackageOpen size={15} aria-hidden /> Mover vaga
-                    </Button>
-                    <Button type="button" variant="ghost" onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
-                      Liberar vaga
-                    </Button>
-                  </>
-                ) : (
-                  <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
-                    <Plus size={15} aria-hidden /> Alocar vaga
+  let view = null;
+  if (process && !denied) {
+    const header = (
+      <PageHeader
+        kicker="PÁTIOS · PROCESSOS"
+        title={
+          <>
+            {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
+          </>
+        }
+        subtitle={
+          <>
+            Autoridade solicitante: {process.originAuthority || "—"}
+            {process.legalBasis ? ` · ${process.legalBasis}` : ""}
+          </>
+        }
+        actions={
+          <div className="work-orders-actions" data-acoes="ficha">
+            {canUpdate && process.status !== "IN_REMOVAL" ? (
+              <Button type="button" variant="secondary" onClick={() => setEditModalOpen(true)}>
+                <Pencil size={15} aria-hidden /> Corrigir dados
+              </Button>
+            ) : null}
+            {canAllocate ? (
+              currentSpot ? (
+                <>
+                  <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
+                    <PackageOpen size={15} aria-hidden /> Mover vaga
                   </Button>
-                )
-              ) : null}
-            </div>
-          </header>
+                  <Button type="button" variant="ghost" onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
+                    Liberar vaga
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
+                  <Plus size={15} aria-hidden /> Alocar vaga
+                </Button>
+              )
+            ) : null}
+            {exitGestures.register ? (
+              <Button type="button" variant="secondary" onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
+                <LogOut size={15} aria-hidden /> Registrar saída
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+    );
 
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+    // Dado carregado e a atualização falhou: o dado fica e a faixa avisa (§7). Falha de uma ação em primeiro plano com a
+    // ficha à vista: aviso com "tentar de novo", sem esconder a ficha.
+    const banners = stale ? (
+      <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload()} />
+    ) : error ? (
+      <div role="alert" className="pat-banner pat-banner--warning">
+        <AlertTriangle size={14} aria-hidden="true" />
+        <span>Não foi possível carregar a ficha do processo.</span>
+        <Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>
+          <RefreshCw size={14} aria-hidden /> Tentar novamente
+        </Button>
+      </div>
+    ) : null;
 
-          <Card title="Integridade do registro">
-            <IntegritySeal verify={verify} loading={loading} />
-          </Card>
-
-          <Card title="Linha do tempo da custódia">
-            <ProcessTimeline events={events} />
-          </Card>
-
-          {/* P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read. */}
-          <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />
-
-          <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
-          </Card>
-
-          {/* P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo). */}
-          {canReadChecklist ? (
-            <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} />
+    const sections: DossieSections = {
+      identity: (
+        <>
+          {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: na aparência A fica logo abaixo
+              de Restrições legais (maquete EM-MAQ-13b); o painel arruma o próprio corpo pela aparência do usuário. */}
+          {canExternalLookup ? (
+            <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
+          <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
+        </>
+      ),
+      integrity: (
+        <Card title="Integridade do registro">
+          <IntegritySeal verify={verify} loading={loading} />
+        </Card>
+      ),
+      timeline: (
+        <Card title="Linha do tempo da custódia">
+          <ProcessTimeline events={events} />
+        </Card>
+      ),
+      // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.
+      history: <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />,
+      inspection: (
+        <div id="vistoria-fotos" className="page-stack">
+          <RecepcaoPanel
+            status={process.status}
+            reading={inspectionReading}
+            canInspect={canInspect}
+            canTransition={canTransition}
+            onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
+          />
+          {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}
+          {inspectionReading.state === "failed" ? (
+            process.status === "RECEPTION" ? null : <InspectionUnreadable reading={inspectionReading} />
+          ) : (
+            <>
+              <Card title="Vistoria de recepção">
+                <InspectionSection view={inspection} context={context} />
+              </Card>
 
+              <Card title="Fotos do veículo">
+                <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
+              </Card>
+            </>
+          )}
+        </div>
+      ),
+      documents: (
+        <>
+          {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
+              registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}
+          <ReceivedDocumentsSection processId={process.id} context={context} canNotify={canNotify} />
+
+          {/* B-LEG-M08-05b (T2) — Notificações e AR, logo depois dos Ofícios recebidos: as notificações do processo, os
+              envios com AR de cada uma e as mesmas ações da lista (painel compartilhado). Ler: impound:read; registrar:
+              impound:notify; corrigir endereço: parties:update_address (o backend é a autoridade). */}
+          <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} />
+        </>
+      ),
+      // P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo).
+      checklist: canReadChecklist ? (
+        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} />
+      ) : null,
+      fsm: (
+        <>
           <TransicaoFsmPanel
             processId={process.id}
             status={process.status}
             inspectionComplete={inspection?.complete ?? false}
             canTransition={canTransition}
+            holdActive={activeHold !== null}
             context={context}
             onDone={() => {
               void reload();
               void reloadStatement();
             }}
           />
-
+          {/* B-LEG-M01-05 (05c, D4) — Atos do processo (bloquear, levantar, anular, reentrar): painel único, no mesmo
+              espaço da transição de estado nas 3 aparências; cada cartão só existe com a chave e no estado certo. */}
+          <ProcessoAtosPanel
+            process={process}
+            activeHold={activeHold}
+            context={context}
+            onDone={() => {
+              void reload();
+              void reloadStatement();
+            }}
+          />
+        </>
+      ),
+      debts: (
+        <>
+          {process.status === "RECEPTION" ? (
+            <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
+          ) : null}
           <GuiaDebitos
             statement={statement}
             loading={statementLoading}
@@ -162,10 +330,33 @@ export function ProcessoDossiePage() {
             canCreate={canCreateCharge}
             onRetry={() => void reloadStatement()}
             onLaunch={() => setChargeModalOpen(true)}
+            canProject={canProjectCharge}
+            asOfDate={chargeAsOfDate}
+            onAsOfDateChange={setChargeAsOfDate}
+            stale={statementStale}
+            lastUpdatedAt={statementLastUpdatedAt}
+            comments={chargeComments.comments}
+            canComment={chargeComments.canCreate}
+            commentSaving={chargeComments.saving}
+            onComment={(body, alert, chargeId) => chargeComments.create(body, alert, chargeId)}
           />
 
-          {/* Ω5P PR-11 — Liberação I5 (aditivo/merge-safe: os painéis acima ficam intactos). O painel orquestra por
-              process.status × liberação em curso e consome os módulos backend release/charging:settle. */}
+          <ChargeCommentsPanel
+            comments={chargeComments.comments}
+            loading={chargeComments.loading}
+            error={chargeComments.error}
+            saving={chargeComments.saving}
+            canRead={chargeComments.canRead}
+            canCreate={chargeComments.canCreate}
+            onRetry={() => void chargeComments.reload()}
+            onCreate={chargeComments.create}
+          />
+        </>
+      ),
+      // Ω5P PR-11 — Liberação I5. O painel orquestra por process.status × liberação em curso e consome os módulos
+      // backend release/charging:settle.
+      release: (
+        <>
           <LiberacaoPanel
             process={process}
             statement={statement}
@@ -174,11 +365,18 @@ export function ProcessoDossiePage() {
               void reload();
               void reloadStatement();
             }}
+            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} lines={statement?.lines ?? null} /> : null}
           />
-
-          {/* Ω5P PR-15a — Leilão administrativo (aditivo/merge-safe: os painéis acima ficam intactos). O painel
-              orquestra por process.status e consome o módulo backend auction (FSM de leilão, gate I8, sigilo art. 28).
-              A liquidação em cascata (§6º) é a seção 15b, no <LiquidacaoPanel> logo abaixo. */}
+          {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
+              `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
+          <NfseProcessPanel processId={process.id} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
+          <ExitDocumentsPanel processId={process.id} context={context} />
+        </>
+      ),
+      // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º
+      // (cascata I7 + ciclo do saldo §12), silenciosa fora de AUCTION_CLOSED sem liquidação.
+      auction: (
+        <>
           <AuctionPanel
             process={process}
             context={context}
@@ -188,9 +386,6 @@ export function ProcessoDossiePage() {
             }}
           />
 
-          {/* Ω5P PR-15b — Liquidação em cascata §6º (aditivo/merge-safe: os painéis acima ficam intactos). O painel
-              orquestra por process.status × existência de liquidação e consome o módulo backend auction.settlement
-              (cascata I7 + ciclo do saldo §12). Silencioso fora de AUCTION_CLOSED sem liquidação. */}
           <LiquidacaoPanel
             process={process}
             context={context}
@@ -200,6 +395,75 @@ export function ProcessoDossiePage() {
             }}
           />
         </>
+      ),
+    };
+
+    const viewProps: ProcessoDossieViewProps = {
+      process,
+      header,
+      banners,
+      sections,
+      inspection,
+      verify,
+      release,
+      releaseFailed,
+      documentsCount,
+      initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : null,
+      now,
+    };
+    // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
+    view = (
+      <InspectionReadingProvider value={inspectionReading}>
+        {appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />}
+      </InspectionReadingProvider>
+    );
+  }
+
+  return (
+    <section className="page-stack work-orders-page">
+      {backLink}
+
+      {/* Carregando: nada lido ainda (nem ficha, nem erro, nem 403/404) — esqueleto, nenhum dado inventado. */}
+      {!process && !error && !denied && !notFound ? <Skeleton lines={8} /> : null}
+
+      {denied ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não permite ver a ficha deste processo de custódia." />
+      ) : null}
+
+      {!denied && error && !process ? (
+        <div role="alert" className="pat-banner pat-banner--warning">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>Não foi possível carregar a ficha do processo.</span>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>
+            <RefreshCw size={14} aria-hidden /> Tentar novamente
+          </Button>
+        </div>
+      ) : null}
+
+      {!loading && !error && !denied && notFound ? (
+        <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
+      ) : null}
+
+      {exitAct ? <ProcessExitDetail act={exitAct} currency={statement?.currency ?? "BRL"} onClose={() => setExitAct(null)} /> : null}
+
+      {view}
+
+      {exitModalOpen && process ? (
+        <ExitProcessModal
+          process={process}
+          context={context}
+          canJudicial={exitGestures.judicial}
+          debtBalance={statement?.balance ?? null}
+          currency={statement?.currency ?? "BRL"}
+          appearance={appearance}
+          onClose={() => setExitModalOpen(false)}
+          onDone={(act) => {
+            setExitModalOpen(false);
+            setExitAct(act);
+            void reload();
+            void reloadStatement();
+          }}
+        />
       ) : null}
 
       {chargeModalOpen && process ? (
@@ -213,6 +477,37 @@ export function ProcessoDossiePage() {
             // Recarrega a Guia ANTES de fechar: o encargo aparece nela e o modal segue travado até lá.
             await reloadStatement();
             setChargeModalOpen(false);
+          }}
+          onRefresh={() => reloadStatement()}
+        />
+      ) : null}
+
+      {reception ? (
+        <RecepcaoDialog
+          processId={reception.processId}
+          vehicleLabel={reception.label}
+          vehicleDetail={reception.detail}
+          status={reception.status}
+          context={context}
+          canTransition={canTransition}
+          initialTarget={reception.target}
+          onClose={() => setReception(null)}
+          onChanged={() => {
+            void reload();
+            inspectionReading.retry();
+            void reloadStatement();
+          }}
+        />
+      ) : null}
+
+      {editModalOpen && process ? (
+        <EditarProcessoModal
+          process={process}
+          context={context}
+          onClose={() => setEditModalOpen(false)}
+          onSaved={() => {
+            setEditModalOpen(false);
+            void reload();
           }}
         />
       ) : null}

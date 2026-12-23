@@ -30,6 +30,7 @@ export class PrismaTariffRepository implements TariffRepository {
           currency: input.currency,
           origin: input.origin,
           rule: input.rule ?? null,
+          billing_mode: input.billingMode ?? null,
           valid_from: input.validFrom ?? null,
           valid_to: input.validTo ?? null,
           status: input.status,
@@ -95,6 +96,7 @@ export class PrismaTariffRepository implements TariffRepository {
           currency: input.currency,
           origin: input.origin,
           rule: nullable(input.rule),
+          billing_mode: nullable(input.billingMode),
           valid_from: nullable(input.validFrom),
           valid_to: nullable(input.validTo),
           status: input.status,
@@ -173,6 +175,7 @@ function mapTariffRecord(record: {
   readonly currency: string;
   readonly origin: string;
   readonly rule: string | null;
+  readonly billing_mode: string | null;
   readonly valid_from: Date | null;
   readonly valid_to: Date | null;
   readonly status: string;
@@ -193,6 +196,7 @@ function mapTariffRecord(record: {
     currency: record.currency,
     origin: record.origin,
     rule: record.rule ?? undefined,
+    billingMode: record.billing_mode == null ? undefined : (record.billing_mode as Tariff["billingMode"]),
     validFrom: record.valid_from ?? undefined,
     validTo: record.valid_to ?? undefined,
     status: record.status,

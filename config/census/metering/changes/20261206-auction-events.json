@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-01-auction-events",
+  "reason": "B-LEG-M06-01 cria evento, trilha e lotes de leilão por organização com RLS forçado.",
+  "decisionRef": "prisma/migrations/20261206230000_add_auction_events_lots",
+  "operations": [
+    { "kind": "include", "table": "auction_event_changes" },
+    { "kind": "include", "table": "auction_events" },
+    { "kind": "include", "table": "auction_lots" }
+  ]
+}

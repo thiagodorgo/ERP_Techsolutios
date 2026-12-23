@@ -53,6 +53,7 @@ const RULE_SELECT = {
   service_catalog_id: true,
   service_type: true,
   customer_id: true,
+  vehicle_inspection_type: true,
   role: true,
   is_active: true,
   notes: true,
@@ -70,6 +71,7 @@ type ChecklistApplicabilityRuleRecord = {
   readonly service_catalog_id: string | null;
   readonly service_type: string | null;
   readonly customer_id: string | null;
+  readonly vehicle_inspection_type: string | null;
   readonly role: string;
   readonly is_active: boolean;
   readonly notes: string | null;
@@ -98,6 +100,7 @@ export class PrismaChecklistApplicabilityRepository implements ChecklistApplicab
           service_catalog_id: input.serviceCatalogId ?? null,
           service_type: input.serviceType ?? null,
           customer_id: input.customerId ?? null,
+          vehicle_inspection_type: input.vehicleInspectionType ?? null,
           role: input.role,
           is_active: input.isActive ?? true,
           notes: input.notes ?? null,
@@ -184,6 +187,7 @@ export class PrismaChecklistApplicabilityRepository implements ChecklistApplicab
           service_catalog_id: input.serviceCatalogId,
           service_type: input.serviceType,
           customer_id: input.customerId,
+          vehicle_inspection_type: input.vehicleInspectionType,
           role: input.role,
           is_active: input.isActive,
           notes: input.notes,
@@ -292,6 +296,7 @@ function mapRuleRecord(record: ChecklistApplicabilityRuleRecord): ChecklistAppli
     serviceCatalogId: record.service_catalog_id ?? undefined,
     serviceType: record.service_type ?? undefined,
     customerId: record.customer_id ?? undefined,
+    vehicleInspectionType: record.vehicle_inspection_type ?? undefined,
     // O CHECK `checklist_applicability_rules_role_chk` é quem garante que só as três fases do domínio existem
     // no banco. O casamento entre o CHECK e a união de TypeScript é travado por teste
     // (`tests/checklist-applicability-prisma-db.test.ts`): estender um sem o outro reprova a suíte — é o mesmo

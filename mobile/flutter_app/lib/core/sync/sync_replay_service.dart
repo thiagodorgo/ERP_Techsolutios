@@ -1,11 +1,13 @@
 import 'package:dio/dio.dart';
 
+import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../network/api_contracts.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
 import '../network/work_order_api_codec.dart';
 import 'sync_models.dart';
 import 'sync_queue_repository.dart';
+import 'sync_session_changed.dart';
 import 'sync_session_expired.dart';
 
 // ── Result model ──────────────────────────────────────────────────────────────
@@ -16,6 +18,11 @@ class SyncActionResult {
     required this.status,
     this.resultRef,
     this.errorCode,
+    this.conflictServerId,
+    this.conflictNextAction,
+    this.conflictRetriable,
+    this.reopenedFromRunId,
+    this.reopenReason,
   });
 
   final String clientActionId;
@@ -27,6 +34,19 @@ class SyncActionResult {
   final String? resultRef;
 
   final String? errorCode;
+
+  // B-LEG-M02-10c — orientação do conflito (`conflict.server_id`/`next_action`/
+  // `retriable` do contrato mobile_checklist_actions_sync): a resolução manual
+  // lê daqui em vez de decorar strings.
+  final String? conflictServerId;
+  final String? conflictNextAction;
+  final bool? conflictRetriable;
+
+  // B-LEG-M02-10c — cadeia da correção vinda do recibo (`server_state.run` do
+  // toChecklistRunDto): motivo declarado pela gestão ao reabrir (Q6=A) e a run
+  // anterior. Chegam SEM rota nova, no replay comum.
+  final String? reopenedFromRunId;
+  final String? reopenReason;
 }
 
 class SyncReplayResult {
@@ -339,6 +359,17 @@ class SyncReplayService {
       // dart format on
       for (final action in syncing) {
         await _queue.update(backToPendingSessionExpired(action));
+      }
+      return SyncReplayResult(
+        synced: synced,
+        failed: failed,
+        conflicts: conflicts,
+      );
+      // dart format off
+    } on ApiSessionChangedError { // sessão trocou: lote de despesa
+      // dart format on
+      for (final action in syncing) {
+        await _queue.update(backToPendingSessionChanged(action));
       }
       return SyncReplayResult(
         synced: synced,
@@ -806,6 +837,7 @@ class WorkOrderSyncCodec {
       WorkOrderSyncActionTypes.unableToStart => _unableToStartPayload(
         action.payload,
       ),
+      WorkOrderSyncActionTypes.towIntake => _towIntakePayload(action.payload),
       _ => const {},
     };
   }
@@ -974,6 +1006,75 @@ class WorkOrderSyncCodec {
     );
   }
 
+  // B-LEG-M10-03b (R4, §4.1) — a pré-entrada do guincheiro sai EXATAMENTE com o allowlist do backend
+  // (`work_order_id`, `version`, `drv_number`, `vehicle`, `driver`, `owner`, `call`). Sem `metadata`, tenant,
+  // token, dinheiro ou storage: qualquer chave extra é recusada (`unknown_intake_key`). A versão é fixa.
+  Map<String, Object?> _towIntakePayload(Map<String, Object?> source) {
+    final explicitWorkOrderId = _readNonEmptyString(source['work_order_id']);
+    final workOrderId =
+        _readNonEmptyString(source['server_id']) ??
+        (explicitWorkOrderId != null &&
+                !_isLocalWorkOrderId(explicitWorkOrderId)
+            ? explicitWorkOrderId
+            : null);
+
+    final payload = <String, Object?>{
+      'version': TowIntakeContract.version,
+      'work_order_id': workOrderId,
+      'drv_number': _readNonEmptyString(source['drv_number']),
+      'vehicle': _towIntakeVehicle(source['vehicle']),
+      'driver': _towIntakePerson(source['driver']),
+      'owner': _towIntakePerson(source['owner']),
+      'call': _towIntakeCall(source['call']),
+    }..removeWhere((_, value) => value == null);
+
+    return Map.unmodifiable(payload);
+  }
+
+  Map<String, Object?>? _towIntakeVehicle(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    return Map.unmodifiable(
+      <String, Object?>{
+        'plate': _readNonEmptyString(map['plate']),
+        'brand': _readNonEmptyString(map['brand']),
+        'model': _readNonEmptyString(map['model']),
+        'color': _readNonEmptyString(map['color']),
+        'chassis': _readNonEmptyString(map['chassis']),
+        'renavam': _readNonEmptyString(map['renavam']),
+      }..removeWhere((_, v) => v == null),
+    );
+  }
+
+  Map<String, Object?>? _towIntakePerson(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    return Map.unmodifiable(
+      <String, Object?>{
+        'name': _readNonEmptyString(map['name']),
+        'document': _readNonEmptyString(map['document']),
+        'phone': _readNonEmptyString(map['phone']),
+      }..removeWhere((_, v) => v == null),
+    );
+  }
+
+  Map<String, Object?>? _towIntakeCall(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    final call = <String, Object?>{
+      'called_at': _readNonEmptyString(map['called_at']),
+      'arrival_at': _readNonEmptyString(map['arrival_at']),
+      'origin': _readNonEmptyString(map['origin']),
+      'destination': _readNonEmptyString(map['destination']),
+      'notes': _readNonEmptyString(map['notes']),
+      'latitude': _readNum(map['latitude']),
+      'longitude': _readNum(map['longitude']),
+    }..removeWhere((_, v) => v == null);
+    return call.isEmpty ? null : Map.unmodifiable(call);
+  }
+
+  num? _readNum(Object? value) => value is num && value.isFinite ? value : null;
+
   // B-SAN3-16 — corta o texto no limite do contrato sem partir um par substituto (UTF-16) ao meio. O servidor conta o
   // tamanho na mesma unidade (`String.length`/`length` nos dois lados); vazio não viaja.
   String? _cut(Object? value, int max) {
@@ -1102,6 +1203,8 @@ const b107BackendWorkOrderActionTypes = {
   // B-SAN3-16 (item 5) — os 2 pedidos do técnico: dependentes da OS no servidor (saem depois do `create`), com motivo.
   WorkOrderSyncActionTypes.approvalRequest,
   WorkOrderSyncActionTypes.unableToStart,
+  // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro é replay-elegível (precisa do serverId real da OS).
+  WorkOrderSyncActionTypes.towIntake,
 };
 
 // B-SAN3-16 — o grupo dos dependentes do replay de OS é DERIVADO do conjunto (todo tipo de envio menos a criação): tipo
@@ -1163,14 +1266,20 @@ class WorkOrderSyncReplayService {
     required WorkOrderSyncBatchApi api,
     this.maxRetry = 5,
     WorkOrderSyncEntityUpdater? entityUpdater,
+    TowIntakeDraftStore? towIntakeDraftStore,
   }) : _queue = queue,
        _api = api,
-       _entityUpdater = entityUpdater;
+       _entityUpdater = entityUpdater,
+       _towIntakeDraftStore = towIntakeDraftStore;
 
   final SyncQueueRepository _queue;
   final WorkOrderSyncBatchApi _api;
   final int maxRetry;
   final WorkOrderSyncEntityUpdater? _entityUpdater;
+  final TowIntakeDraftStore? _towIntakeDraftStore;
+
+  TowIntakeDraftStore get _intakeDraftStore =>
+      _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
 
   Future<SyncReplayResult> replayTenant(String tenantId) async {
     final createResult = await _replayEligible(
@@ -1218,6 +1327,13 @@ class WorkOrderSyncReplayService {
       // dart format on
       for (final a in syncing) {
         await _queue.update(backToPendingSessionExpired(a));
+      }
+      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      // dart format off
+    } on ApiSessionChangedError { // sessão trocou: lote de OS
+      // dart format on
+      for (final a in syncing) {
+        await _queue.update(backToPendingSessionChanged(a));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     } catch (_) {
@@ -1331,6 +1447,11 @@ class WorkOrderSyncReplayService {
         await _entityUpdater?.call(a, result, next.status);
       }
 
+      // EM-M1003-B-R5 — política única de retenção/limpeza da pré-entrada: só o
+      // aceite compatível (`processed`/`ignored` → synced) limpa o rascunho do
+      // escopo confirmado; falha/conflito/timeout/5xx PRESERVA fila e draft.
+      await _applyTowIntakeDraftPolicy(a, result, next);
+
       switch (next.status) {
         case SyncStatus.synced:
           synced.add(next);
@@ -1366,6 +1487,61 @@ class WorkOrderSyncReplayService {
       );
     }
   }
+
+  /// EM-M1003-B-R5 — decide, com o resultado TIPADO do replay (nunca "HTTP 2xx
+  /// ou ausência de erro"), se o rascunho da pré-entrada é limpo ou preservado.
+  Future<void> _applyTowIntakeDraftPolicy(
+    SyncAction action,
+    SyncActionResult? result,
+    SyncAction next,
+  ) async {
+    if (action.type != WorkOrderSyncActionTypes.towIntake) return;
+
+    final accepted =
+        result != null &&
+        (result.status == 'processed' || result.status == 'ignored') &&
+        next.status == SyncStatus.synced;
+    if (accepted) {
+      await clearAcceptedTowIntakeDraft(
+        action,
+      ); // EM-M1003-B-R5:clear-accepted-only
+      return;
+    }
+
+    return preserveTowIntakeFailure(action); // EM-M1003-B-R5:preserve-failure
+  }
+
+  /// Limpa SOMENTE o rascunho do `(tenantId, userId, workOrderLocalId)` que o
+  /// próprio `action` carrega — o `resultMap` já casou esta resposta com o
+  /// `client_action_id` da ação, portanto nenhum escopo alheio é limpo.
+  Future<void> clearAcceptedTowIntakeDraft(SyncAction action) async {
+    final localId = _readBackendWorkOrderId(action.payload['local_id']);
+    final userId = _normalizeUserIdForDraft(action.userId);
+    final tenantId = action.tenantId.trim();
+    if (localId == null || userId == null || tenantId.isEmpty) return;
+
+    await _intakeDraftStore.clear(
+      TowIntakeScope(
+        tenantId: tenantId,
+        userId: userId,
+        workOrderLocalId: localId,
+      ),
+    );
+  }
+
+  /// Falha no replay NÃO é sucesso implícito: a fila já registrou o status de
+  /// falha e o rascunho do escopo fica intacto para nova tentativa. Nenhum
+  /// `clear` vive neste caminho — é a fronteira que T-R5-06 aponta.
+  Future<void> preserveTowIntakeFailure(SyncAction action) async {
+    // Nada a fazer por design: a pré-entrada já está preservada na fila e no
+    // store (CA-R5-06). O aceite compatível é o único caminho que limpa.
+  }
+}
+
+String? _normalizeUserIdForDraft(String? value) {
+  final trimmed = value?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  return trimmed;
 }
 
 // ── Checklist batch API ───────────────────────────────────────────────────────
@@ -1436,6 +1612,8 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'processed',
             resultRef: _resultRef(item),
+            reopenedFromRunId: _reopenedFromRunId(item),
+            reopenReason: _reopenReason(item),
           ),
       for (final item in _listOfMaps(
         data['already_applied'] ?? data['alreadyApplied'],
@@ -1445,6 +1623,8 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'ignored',
             resultRef: _resultRef(item),
+            reopenedFromRunId: _reopenedFromRunId(item),
+            reopenReason: _reopenReason(item),
           ),
       for (final item in _listOfMaps(data['rejected']))
         if (_clientActionId(item) != null)
@@ -1459,6 +1639,9 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'conflict',
             errorCode: _conflictCode(item) ?? 'CHECKLIST_CONFLICT',
+            conflictServerId: _conflictServerId(item),
+            conflictNextAction: _conflictNextAction(item),
+            conflictRetriable: _conflictRetriable(item),
           ),
     ];
 
@@ -1509,6 +1692,10 @@ class ChecklistSyncCodec {
 
   Map<String, Object?> _backendPayload(SyncAction action) {
     return switch (action.type) {
+      'checklist.yard_run_create' => {
+        'process_id': action.payload['process_id'],
+        'phase': 'entry',
+      },
       ChecklistSyncActionTypes.answerUpsert => _answerPayload(
         action.payload,
         noteOnly: _noteOnly(action.payload),
@@ -1769,6 +1956,8 @@ class ChecklistSyncCodec {
     final run = _asStringMap(serverState['run']);
     return _readNonEmptyString(item['result_ref']) ??
         _readNonEmptyString(item['resultRef']) ??
+        _readNonEmptyString(item['server_run_id']) ??
+        _readNonEmptyString(item['checklist_run_id']) ??
         _readNonEmptyString(serverState['id']) ??
         _readNonEmptyString(run['id']);
   }
@@ -1786,6 +1975,38 @@ class ChecklistSyncCodec {
     return _readNonEmptyString(conflict['conflict_type']) ??
         _readNonEmptyString(conflict['conflictType']) ??
         _errorCode(item);
+  }
+
+  // B-LEG-M02-10c — orientação do conflito (a resolução manual lê o
+  // `next_action` do contrato em vez de decorar strings) e cadeia da correção:
+  // o recibo `server_state.run` (toChecklistRunDto) já devolve o motivo e a
+  // run anterior da reabertura feita pela gestão (Q6=A), sem rota nova.
+  String? _conflictServerId(Map<String, dynamic> item) =>
+      _readNonEmptyString(_asStringMap(item['conflict'])['server_id']);
+
+  String? _conflictNextAction(Map<String, dynamic> item) =>
+      _readNonEmptyString(_asStringMap(item['conflict'])['next_action']) ??
+      _readNonEmptyString(_asStringMap(item['conflict'])['nextAction']);
+
+  bool? _conflictRetriable(Map<String, dynamic> item) {
+    final value = _asStringMap(item['conflict'])['retriable'];
+    return value is bool ? value : null;
+  }
+
+  Map<String, dynamic> _runStateOf(Map<String, dynamic> item) => _asStringMap(
+    _asStringMap(item['server_state'] ?? item['serverState'])['run'],
+  );
+
+  String? _reopenedFromRunId(Map<String, dynamic> item) {
+    final run = _runStateOf(item);
+    return _readNonEmptyString(run['reopenedFromRunId']) ??
+        _readNonEmptyString(run['reopened_from_run_id']);
+  }
+
+  String? _reopenReason(Map<String, dynamic> item) {
+    final run = _runStateOf(item);
+    return _readNonEmptyString(run['reopenReason']) ??
+        _readNonEmptyString(run['reopen_reason']);
   }
 }
 
@@ -1880,6 +2101,37 @@ bool _isRetryableChecklistConflict(String? errorCode) {
   return _retryableChecklistConflictCodes.contains(errorCode.toLowerCase());
 }
 
+/// B-LEG-M02-10c — RETENÇÃO CENTRAL DA PROVA da vistoria de pátio na correção
+/// (reabertura pela gestão, Q6=A): erro, timeout, conflito, `rejected`,
+/// `pending_review` e `scan_failed` PRESERVAM a ação na fila e o blob local;
+/// SOMENTE o status de servidor `stored` permite remover o blob. É o mesmo
+/// critério do upload multipart (§B-108), nomeado aqui como regra única do
+/// fluxo de correção — nenhum reenvio "resolve" apagando prova.
+const checklistReopenBlobRetention = 'checklist_reopen_blob_retention';
+
+bool checklistProofAllowsBlobRemoval(String? serverStatus) =>
+    serverStatus == 'stored';
+
+/// B-LEG-M02-10c — carimba no payload da ação o que o recibo do servidor
+/// trouxe e o aparelho precisa lembrar: o id da entidade criada, a cadeia da
+/// correção (motivo + versão anterior, do `server_state.run`) e a orientação
+/// do conflito (`next_action`/`server_id`) para a resolução manual. Sem novo
+/// schema: o payload da fila já é persistido.
+Map<String, Object?> _stampReceipt(SyncAction action, SyncActionResult result) {
+  final stamp = <String, Object?>{
+    if (result.resultRef != null) 'result_ref': result.resultRef!,
+    if (result.reopenReason != null) 'reopen_reason': result.reopenReason!,
+    if (result.reopenedFromRunId != null)
+      'reopened_from_run_id': result.reopenedFromRunId!,
+    if (result.conflictNextAction != null)
+      'conflict_next_action': result.conflictNextAction!,
+    if (result.conflictServerId != null)
+      'conflict_server_id': result.conflictServerId!,
+  };
+  if (stamp.isEmpty) return action.payload;
+  return {...action.payload, ...stamp};
+}
+
 class ChecklistSyncReplayService {
   const ChecklistSyncReplayService({
     required SyncQueueRepository queue,
@@ -1941,6 +2193,13 @@ class ChecklistSyncReplayService {
         await _queue.update(backToPendingSessionExpired(a));
       }
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
+      // dart format off
+    } on ApiSessionChangedError { // sessão trocou: lote de checklist
+      // dart format on
+      for (final a in syncing) {
+        await _queue.update(backToPendingSessionChanged(a));
+      }
+      return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     } catch (_) {
       final failed = <SyncAction>[];
       for (final a in syncing) {
@@ -1983,9 +2242,7 @@ class ChecklistSyncReplayService {
             processedAt: DateTime.now().toUtc(),
             lastErrorCode: null,
             lastSafeError: null,
-            payload: result.resultRef != null
-                ? {...a.payload, 'result_ref': result.resultRef}
-                : a.payload,
+            payload: _stampReceipt(a, result),
           ),
           // NÃO-TERMINAL (junta PR-B): 409 ACKNOWLEDGEMENT_NOT_REQUIRED é uma
           // corrida de ordem (o ack chegou antes de a run virar
@@ -2006,6 +2263,9 @@ class ChecklistSyncReplayService {
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
             lastSafeError: 'Conflito remoto exige decisão manual.',
+            // B-LEG-M02-10c — a orientação do contrato fica na ação para a
+            // resolução manual ler (ex.: stop_retrying_and_request_run_reopen).
+            payload: _stampReceipt(a, result),
           ),
           'failed' => a.copyWith(
             status: SyncStatus.failed,
@@ -2016,6 +2276,7 @@ class ChecklistSyncReplayService {
           'ignored' => a.copyWith(
             status: SyncStatus.synced,
             processedAt: DateTime.now().toUtc(),
+            payload: _stampReceipt(a, result),
           ),
           _ => a.copyWith(
             status: SyncStatus.failed,

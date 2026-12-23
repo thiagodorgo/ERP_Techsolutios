@@ -9,12 +9,13 @@ import { envSchema } from "../src/config/env.js";
 
 const PROD_OK = {
   NODE_ENV: "production",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   CORS_ORIGIN: "https://app.exemplo.com",
   PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
   PORTAL_LOG_SECRET: "a-real-production-portal-log-secret",
   PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   // B-O6R-05 — gates de RUNTIME de produção (Ω6R-DAT-001 + Ω6R-DIN-006). O baseline VÁLIDO precisa
@@ -23,6 +24,11 @@ const PROD_OK = {
   DATABASE_URL: "postgresql://erp:erp@db.interno.exemplo.com:5432/erp?schema=public",
   JOBS_WORKER_ENABLED: "true",
   REDIS_URL: "redis://redis.interno.exemplo.com:6379",
+  // B-EVIDENCIA-DURAVEL — a trava G-STORAGE-DURAVEL do env.ts: produção só sobe com o armazenamento durável da D-014.
+  CHECKLIST_STORAGE_PROVIDER: "s3",
+  CHECKLIST_STORAGE_S3_BUCKET: "erp-teste-evidencia",
+  CHECKLIST_STORAGE_S3_REGION: "us-east-1",
+  CHECKLIST_STORAGE_S3_ENDPOINT: "https://s3.us-east-1.amazonaws.com",
 };
 
 function rejectsOn(overrides: Record<string, unknown>, path: string): void {

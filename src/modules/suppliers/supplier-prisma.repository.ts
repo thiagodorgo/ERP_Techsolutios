@@ -10,11 +10,26 @@ import type {
 } from "./supplier.types.js";
 import { SupplierError } from "./supplier.types.js";
 import type { SupplierRepository } from "./supplier.repository.js";
+import {
+  PrismaSupplierAccessUnit,
+  type SupplierAccessUnit,
+  type SupplierUnitActor,
+} from "./supplier-access-scope.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaSupplierRepository implements SupplierRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  // rootClient: o PrismaClient de onde a transação `client` nasceu (composição da unidade financeira).
+  constructor(
+    private readonly client: PrismaExecutor,
+    private readonly rootClient?: PrismaClient,
+  ) {}
+
+  // Dentro de uma transação já aberta (unidade financeira): NÃO abre outra.
+  async withAccessUnit<T>(actor: SupplierUnitActor, fn: (unit: SupplierAccessUnit) => Promise<T>): Promise<T> {
+    if (!this.rootClient) throw new Error("supplier_access_unit_requires_root_client");
+    return fn(new PrismaSupplierAccessUnit(this.client as Prisma.TransactionClient, this.rootClient, actor));
+  }
 
   async create(input: CreateSupplierInput): Promise<Supplier> {
     try {
@@ -27,6 +42,8 @@ export class PrismaSupplierRepository implements SupplierRepository {
           phone: input.phone ?? null,
           address: input.address ?? null,
           category: input.category ?? null,
+          is_workshop: input.isWorkshop ?? false,
+          workshop_specialties: [...(input.workshopSpecialties ?? [])],
           notes: input.notes ?? null,
           status: input.status,
           is_active: input.isActive ?? true,
@@ -57,6 +74,14 @@ export class PrismaSupplierRepository implements SupplierRepository {
     return supplier ? mapSupplierRecord(supplier) : undefined;
   }
 
+  async findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    const records = await this.client.supplier.findMany({
+      where: { tenant_id: tenantId, document },
+      orderBy: [{ created_at: "desc" }],
+    });
+    return records.map(mapSupplierRecord);
+  }
+
   async update(input: UpdateSupplierInput): Promise<Supplier | undefined> {
     try {
       const updated = await this.client.supplier.updateManyAndReturn({
@@ -68,6 +93,8 @@ export class PrismaSupplierRepository implements SupplierRepository {
           phone: nullable(input.phone),
           address: nullable(input.address),
           category: nullable(input.category),
+          is_workshop: input.isWorkshop,
+          workshop_specialties: input.workshopSpecialties === undefined ? undefined : [...input.workshopSpecialties],
           notes: nullable(input.notes),
           status: input.status,
           is_active: input.isActive,
@@ -87,6 +114,12 @@ export class PrismaSupplierRepository implements SupplierRepository {
 export class RlsPrismaSupplierRepository implements SupplierRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
+  withAccessUnit<T>(actor: SupplierUnitActor, fn: (unit: SupplierAccessUnit) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) =>
+      fn(new PrismaSupplierAccessUnit(tx, this.prismaClient, actor)),
+    );
+  }
+
   create(input: CreateSupplierInput): Promise<Supplier> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaSupplierRepository(tx).create(input));
   }
@@ -97,6 +130,10 @@ export class RlsPrismaSupplierRepository implements SupplierRepository {
 
   findById(tenantId: string, supplierId: string): Promise<Supplier | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaSupplierRepository(tx).findById(tenantId, supplierId));
+  }
+
+  findByDocument(tenantId: string, document: string): Promise<Supplier[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaSupplierRepository(tx).findByDocument(tenantId, document));
   }
 
   update(input: UpdateSupplierInput): Promise<Supplier | undefined> {
@@ -134,6 +171,8 @@ function mapSupplierRecord(record: {
   readonly phone: string | null;
   readonly address: string | null;
   readonly category: string | null;
+  readonly is_workshop?: boolean | null;
+  readonly workshop_specialties?: readonly string[] | null;
   readonly notes: string | null;
   readonly status: string;
   readonly is_active: boolean;
@@ -151,6 +190,8 @@ function mapSupplierRecord(record: {
     phone: record.phone ?? undefined,
     address: record.address ?? undefined,
     category: record.category ?? undefined,
+    isWorkshop: record.is_workshop ?? false,
+    workshopSpecialties: [...(record.workshop_specialties ?? [])],
     notes: record.notes ?? undefined,
     status: record.status,
     isActive: record.is_active,

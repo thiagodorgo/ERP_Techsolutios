@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-04a-uow-title-changes-t13",
+  "reason": "Registra no ratchet T13 derivado a chave L2 do repositório do histórico do título (B-LEG-M04-02c, main 0636a21f3 / PR #784) que o merge fiel com a fábrica de contexto extraída pelo B-LEG-M03-04a (PR #787) compõe, com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M03-04a-PR-787",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaFinancialTitleChangeRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Merge da main 0636a21f3 (#784 B-LEG-M04-02c) com o B-LEG-M03-04a (PR #787): o #784 acrescentou `titleChanges: new PrismaFinancialTitleChangeRepository(tx)` ao contexto da unidade financeira, inline no callback de `withTenantRls` (tx provado, sem chave no inventário da main); a fábrica `createFinancialUowContextForTx` do #787 extraiu 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesma fábrica de repositórios da UoW, mesmos chamadores sob `withTenantRls`), e o merge fiel compõe os dois: o campo do #784 passa a ser construído dentro da fábrica, onde o `tx` é parâmetro (PARAMETRO(tx)). Os únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a composição não cria acesso novo sem contexto."
+    }
+  ]
+}

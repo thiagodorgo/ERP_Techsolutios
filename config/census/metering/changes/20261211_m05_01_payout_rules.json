@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-01-payout-rules",
+  "reason": "B-LEG-M05-01 F1 cria recebedores e regras de repasse com RLS forcado por organizacao.",
+  "decisionRef": "B-LEG-M05-01-F1-c",
+  "operations": [
+    { "kind": "include", "table": "payout_recipients" },
+    { "kind": "include", "table": "payout_rules" }
+  ]
+}

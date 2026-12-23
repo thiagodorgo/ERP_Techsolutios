@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M11-04-user-access-scopes",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-LEG-M11-04.",
+  "decisionRef": "prisma/migrations/20261201200000_add_user_access_scopes/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "user_access_scopes"
+    }
+  ]
+}

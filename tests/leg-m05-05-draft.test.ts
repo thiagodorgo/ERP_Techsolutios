@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { randomUUID } from "node:crypto";
+
+import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import { PayoutError } from "../src/modules/payouts/payout.types.js";
+
+const tenantA = randomUUID();
+const tenantB = randomUUID();
+const yardA = randomUUID();
+const yardB = randomUUID();
+const userA = randomUUID();
+const actorA = { tenantId: tenantA, userId: userA };
+const actorB = { tenantId: tenantB, userId: randomUUID() };
+
+test("T-19 maquininha não gera DRAFT e PLATFORM_ACCOUNT exige partes", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
+  const card = await service.publishYardPayoutProfile(actorA, { yardId: yardA, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
+  await assert.rejects(
+    service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: card.id, reason: "importação" }),
+    (error: unknown) => error instanceof PayoutError && error.reason === "payout_profile_not_platform",
+  );
+  assert.equal(repository.listRules(tenantA).length, 0);
+  await assert.rejects(
+    service.publishYardPayoutProfile(actorA, {
+      yardId: yardA,
+      receiptMode: "CARD_MACHINE_MANUAL",
+      shares: [{ recipientId: randomUUID(), percentage: "100" }],
+    }),
+    (error: unknown) => error instanceof PayoutError && error.reason === "payout_profile_shares_forbidden",
+  );
+});
+
+test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares legados", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"));
+  const recipient = await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor A" });
+  const profile = await service.publishYardPayoutProfile(actorA, {
+    yardId: yardA,
+    receiptMode: "PLATFORM_ACCOUNT",
+    shares: [{ recipientId: recipient.id, percentage: "100" }],
+  });
+  const draft = await service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: profile.id, reason: "importação" });
+  assert.equal(draft.status, "DRAFT");
+  assert.equal(draft.profileId, profile.id);
+  assert.equal(draft.recipientId, undefined);
+  assert.equal(draft.percentage, undefined);
+  // E-1155-04: conta não confirmada falha sem escrita; a DRAFT continua DRAFT e nada ACTIVE nasce.
+  const recipientsBefore = repository.listRecipients(tenantA).length;
+  await assert.rejects(
+    service.activateDraftRule(actorA, draft.id, { reason: "confirmação" }),
+    (error: unknown) => error instanceof PayoutError && error.statusCode === 422 && error.reason === "recipient_not_eligible",
+  );
+  assert.deepEqual(
+    repository.listRules(tenantA).map((rule) => rule.status),
+    ["DRAFT"],
+  );
+  await service.confirmRecipientAccount(actorA, recipient.id, "conta-opaca-a");
+  const active = await service.activateDraftRule(actorA, draft.id, { reason: "confirmação" });
+  assert.equal(active.status, "ACTIVE");
+  assert.equal(active.profileId, profile.id);
+  assert.equal(active.recipientId, undefined);
+  assert.equal(active.percentage, undefined);
+  assert.equal(repository.listRecipients(tenantA).length, recipientsBefore);
+});
+
+test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository);
+  await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor solto" });
+  const recipientsBefore = repository.listRecipients(tenantA).length;
+  await assert.rejects(
+    service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: randomUUID(), reason: "importação" }),
+    (error: unknown) => error instanceof PayoutError && error.statusCode === 404 && error.reason === "payout_profile_not_found",
+  );
+  assert.equal(repository.listRules(tenantA).length, 0);
+  assert.equal(repository.listRecipients(tenantA).length, recipientsBefore);
+});
+
+test("T-23 memória: perfil da organização B não influencia A", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository);
+  const recipientB = await service.createRecipient(actorB, { yardId: yardB, displayName: "Recebedor B" });
+  await service.publishYardPayoutProfile(actorB, {
+    yardId: yardB,
+    receiptMode: "PLATFORM_ACCOUNT",
+    shares: [{ recipientId: recipientB.id, percentage: "100" }],
+  });
+  assert.equal(await repository.findActiveYardPayoutProfile(tenantA, yardB), null);
+  assert.ok(await repository.findActiveYardPayoutProfile(tenantB, yardB));
+});

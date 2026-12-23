@@ -15,8 +15,12 @@ header `Authorization: Bearer` + `X-Tenant-Id` · `Idempotency-Key` em POST.
 | POST | `/auth/refresh` | renova access token | interceptor |
 | POST | `/auth/logout` | encerra sessão | perfil |
 | POST | `/auth/active-tenant` | fixa organização ativa | Seleção de Organização |
+| POST | `/auth/mfa/verify` | confirma TOTP/recuperação do passe efêmero e só então emite sessão | Login web/mobile |
+| POST | `/auth/mfa/challenge/enroll` · `/auth/mfa/challenge/confirm` | cadastro obrigatório após a senha; sessão e 10 recuperações só na confirmação | Login web |
 | GET | `/me` · `/me/tenants` | usuário + organizações | perfil, seleção |
 | GET | `/mobile/bootstrap` | usuário+orgs+papel+módulos+flags | Splash/Home mobile |
+
+`/auth/login` e `/auth/active-tenant` podem responder `401 MFA_REQUIRED` ou `401 MFA_ENROLLMENT_REQUIRED` com passe de uso único que vence em 5 min, sem access/refresh token. Cinco códigos errados bloqueiam por 15 min. O app confirma cadastro ativo; cadastro obrigatório é concluído pelo portal web.
 
 ## work-orders (OS)
 | Método | Rota | Uso |
@@ -68,7 +72,8 @@ header `Authorization: Bearer` + `X-Tenant-Id` · `Idempotency-Key` em POST.
 | Método | Rota | Uso |
 |---|---|---|
 | POST | `/mobile/field-locations` | enviar localização agora |
-| POST | `/mobile/location-consent` · `/mobile/location-consent/revoke` | o técnico registra (`field_location:send`) e revoga (só o papel) o PRÓPRIO consentimento; corpo `{decided_at, client_action_id, text_version}`; `200 {granted, granted_at, client_action_id, status: applied\|superseded, profile_updated_at}`; `422 operator_profile_required`; sem consentimento a posição dá `422 tracking_consent_required` e nada é gravado; `PATCH /operator-profiles/:id` nunca liga: num perfil desligado, `422 tracking_consent_holder_only` a quem não é o titular e `422 tracking_consent_app_only` ao titular (num perfil ligado, não escreve o campo); a posição e a decisão podem dar `503 field_location_busy` (fila do titular ou banco ocupados; nada gravado, repita) (`mobile_location_consent@2026-11.b-san3-17`, B-SAN3-17) |
+| POST | `/operator-profiles` | criação: `tracking_consent: true` → 422 `tracking_consent_holder_only` (não-titular) / `tracking_consent_app_only` (titular), nada gravado; sem/`false` → 201, `trackingConsent=false`, sem carimbo |
+| POST | `/mobile/location-consent` · `/mobile/location-consent/revoke` | o técnico registra (`field_location:send`) e retira o PRÓPRIO aceite; o app usa `text_version=2026-12.b-loc-gate.v1` e, para quem tem a permissão, exige aviso vigente + permissão durante o uso + localização exata + localização do aparelho ligada antes de abrir rota protegida; corpo `{decided_at, client_action_id, text_version}`; `200 {granted, granted_at, client_action_id, status: applied\|superseded, profile_updated_at}`; `422 operator_profile_required`; sem aceite a posição dá `422 tracking_consent_required` e nada é gravado; `PATCH /operator-profiles/:id` nunca liga: num perfil desligado, `422 tracking_consent_holder_only` a quem não é o titular e `422 tracking_consent_app_only` ao titular (num perfil ligado, não escreve o campo); a posição e a decisão podem dar `503 field_location_busy` (fila do titular ou banco ocupados; nada gravado, repita) (`mobile_location_consent@2026-11.b-san3-17`, B-SAN3-17; portão B-LOC-GATE-APP) |
 
 ## sync (offline)
 | Método | Rota | Uso |
@@ -111,6 +116,7 @@ Assinatura da organização (plataforma → cliente): `GET /billing/subscription
 | POST | `/mobile/expense-reports` · `/:reportId/entries` · `/:reportId/submit` | criar/lançar/enviar |
 | POST | `/mobile/ocr/scan` | OCR de recibo |
 | GET | `/mobile/commissions` | minhas comissões |
+| GET/PUT/POST | `/commissions/rates` · `/commissions/rates/mine` · `/commissions/rates/payees/:userId` · `/commissions/rates/payees/:userId/history` · `/commissions/reconcile` · `/commissions/overview` · `/commissions/payees` · `/commissions/payees/:userId/overview` · `/commissions/mine/overview` | motor de comissão (`B-COMISSAO-MOTOR`, C-CENTS: dinheiro em centavos inteiros `…Cents` sem sinal: `toReceiveCents`, `forecastCents`, `paidInPeriodCents`, `paidThisMonthCents`, `calculatedCents`, `paidCents`, `totalCents`, `baseCents`, `amountCents`, `settledTotalCents`, `netCents`, `rateValueCents`) |
 
 ## notifications / chat
 | Método | Rota | Uso |

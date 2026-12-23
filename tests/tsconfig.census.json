@@ -1,0 +1,28 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "rootDir": ".."
+  },
+  "include": [
+    "../scripts/census-contracts.mjs",
+    "../scripts/build-metering-census.mjs",
+    "../scripts/discover-postgres-suites.mjs",
+    "../scripts/run-postgres-tests.mjs",
+    "../scripts/san3-05-acessos-de-plataforma.mjs",
+    "census-ci-routing.test.ts",
+    "census-metering-build.test.ts",
+    "census-contracts.test.ts",
+    "census-rls-db.test.ts",
+    "helpers/census-db.ts",
+    "ass-03-metering-census-db.test.ts",
+    "core-saas-role-authority.test.ts",
+    "core-saas.test.ts",
+    "npm-test-runner-guard.test.ts",
+    "plat-perm-censo.test.ts",
+    "san3-05-acessos-de-plataforma-guard.test.ts",
+    "san3-05-runtime-role-guard-db.test.ts"
+  ]
+}

@@ -1,45 +1,159 @@
-import { ArrowRight, FileStack, Plus, RefreshCw } from "lucide-react";
-import type { CSSProperties } from "react";
+import { AlertTriangle, Landmark, Plus, UserRoundX, X } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import {
+  ColumnSelector,
+  DEFAULT_PAGE_SIZE,
+  DenseListPagination,
+  PAGE_SIZE_OPTIONS,
+  columnPrefsStorageKey,
+  readColumnPrefs,
+  resolveVisibleColumns,
+  toggleColumn,
+  writeScreenColumns,
+} from "../../../../components/dense-list";
+import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
+import { KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useScreenAppearance } from "../../../appearance";
+import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
+import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
+import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
+import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
 import { NovoProcessoModal } from "../components/NovoProcessoModal";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
-import { filterProcesses, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
-import type { ProcessListItem, ProcessesFilters, ProcessStatusFilter } from "../processes.types";
-import { useProcesses } from "../useProcesses";
+import { ProcessosViewA } from "../components/aparencias/ProcessosViewA";
+import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
+import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
+import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
+import { formatCount, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import {
+  NO_RESTRICTION_DETAIL,
+  NO_RESTRICTION_TEXT,
+  NO_RESTRICTION_TITLE,
+  PROCESS_ALTERNATE_COLUMNS,
+  PROCESS_COLUMN_OPTIONS,
+  PROCESS_DEFAULT_COLUMNS,
+  PROCESS_LIST_SCREEN_KEY,
+  PROCESS_SORT_FIELD_BY_COLUMN,
+  RESTRICTION_FILTER_OPTIONS,
+  applyListFocus,
+  buildProcessListFilters,
+  createdProcessPhotoTarget,
+  daysSince,
+  queueFromSearchParam,
+  restrictionFilterFromValue,
+  showReleasedWindowNotice,
+} from "../processes.list";
+import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
+import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
+import { useProcessCounts, useProcesses } from "../useProcesses";
 
-// Ω5P PR-08a — Processos de custódia (dense-list ligada a GET /api/v1/impound-processes). Carrega a janela (limit)
-// uma vez; filtros de estado/pátio/placa são client-side (padrão dos cadastros irmãos). Backend é a autoridade
-// de RBAC (403 real); a criação manual mínima é gated por impound:create.
-const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
-
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+// Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
+// a fila, a situação, o pátio, a paginação (offset/limit) E a ordenação por coluna vão para o SERVIDOR — o total é o
+// do servidor, a página 101+ é alcançável e clicar numa coluna ordena o estoque inteiro, não só a página. As colunas
+// opcionais ficam lembradas por usuário (seletor da biblioteca). Backend é a autoridade de RBAC (403 real); a criação
+// manual mínima é gated por impound:create.
+//
+// B-LEG-M01-04 (fatia 04b) — a tela sai com as 3 aparências aprovadas (`screen-refs/processos-3opcoes.reference.html`;
+// D-TELAS-SAEM-COM-TRES, D-APARENCIA-POR-USUARIO). Este arquivo é o CONTÊINER: estado, filtros, consultas, colunas e o
+// detalhe da linha; as vistas A/B/C só desenham. A linha tem uma altura, sem botão, e abre o detalhe embaixo com as
+// propriedades e as ações (D-PADRAO-BLOCOS-CLICAVEIS). A restrição vai em texto, com o neutro "Nada registrado" quando o
+// servidor não tem nenhuma (nunca "sem restrição", T-03).
+const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" };
 
 export function ProcessosPage() {
+  const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
+  const { appearance } = useScreenAppearance("processos");
+  const [searchParams] = useSearchParams();
+  const [serverSearch, setServerSearch] = useState("");
+  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(() => queueFromSearchParam(searchParams.get("fila")));
+  const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
+  const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>("");
+  const [yardFilter, setYardFilter] = useState("");
+  const [sectorFilter, setSectorFilter] = useState("");
+  const [vehicleTypeFilter, setVehicleTypeFilter] = useState("");
+  const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(() => searchParams.get("financeira") ?? "");
+  const [financedOnly, setFinancedOnly] = useState(() => searchParams.get("financiado") === "sim" || Boolean(searchParams.get("financeira")));
+  const [authorityFilter, setAuthorityFilter] = useState("");
+  const [periodStart, setPeriodStart] = useState(() => searchParams.get("periodo_de") ?? "");
+  const [periodEnd, setPeriodEnd] = useState(() => searchParams.get("periodo_ate") ?? "");
+  const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
+  const [personGap, setPersonGap] = useState<PersonGap | null>(null);
+  const [personPreferenceError, setPersonPreferenceError] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
+  const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  // Indicador, bloco, barra ou pátio clicado: a lista mostra o universo da MESMA consulta que deu o número.
+  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams));
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
+  const today = useMemo(() => new Date(), []);
+
+  // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
+  useEffect(() => {
+    setPage(1);
+  }, [serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+
+  // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
+  const filters = useMemo<ProcessesFilters>(
+    () =>
+      applyListFocus(
+        buildProcessListFilters({
+          queue: queueFilter,
+          status: statusFilter,
+          restrictionType: restrictionFilter,
+          yardId: yardFilter,
+          branchId: sectorFilter,
+          vehicleTypeId: vehicleTypeFilter,
+          financialInstitutionId: financialInstitutionFilter || undefined,
+          financed: financedOnly ? true : undefined,
+          search: serverSearch,
+          authority: authorityFilter,
+          periodStart,
+          periodEnd,
+          missingRequiredEntryPhotos,
+          personGap: personGap ?? undefined,
+          sort,
+          page,
+          pageSize,
+        }),
+        focus?.filters ?? null,
+      ),
+    [statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
+  );
+  const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [yards, setYards] = useState<YardItem[]>([]);
-  const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
-  const [yardFilter, setYardFilter] = useState("");
-  const [modalOpen, setModalOpen] = useState(false);
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
+  const [sectors, setSectors] = useState<readonly ProcessBranchOption[]>([]);
+  const canReadFinancialInstitutions = can("financial_institutions:read");
+  const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
+
+  // B-NFSE-TELA (F3) — a coluna "Nota fiscal" só existe para quem lê documentos fiscais.
+  const canReadFiscal = can("fiscal_documents:read");
+  const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
 
   const canCreate = can("impound:create");
+  const canUpdate = can("impound:update");
+  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
+  const canAllocate = can("impound:allocate") && can("yard:read");
 
   const context = useMemo(
     () => ({
@@ -53,46 +167,123 @@ export function ProcessosPage() {
   );
 
   useEffect(() => {
+    if (!activeContext) return undefined;
+    let active = true;
+    void getProcessFiltersPreference(context).then((preference) => {
+      if (active) setPersonGap(preference.personGap || null);
+    }).catch(() => {
+      if (active) setPersonPreferenceError("Não foi possível recuperar seu filtro salvo.");
+    });
+    return () => { active = false; };
+  }, [activeContext, context]);
+
+  useEffect(() => {
     if (!activeContext) return;
     let active = true;
     void listYardsFromApi(context, { limit: 100 }).then((data) => {
       if (active) setYards(data.items);
     });
+    void listVehicleTypesFromApi(context, { limit: 100, isActive: "active" }).then((data) => {
+      if (active) setVehicleTypes(data.items);
+    });
+    // B-LEG-M12-12b — setores do recorte para o filtro. Sem resposta, o filtro fica só com "Todos os setores".
+    void listProcessBranchOptions(context)
+      .then((data) => {
+        if (active) setSectors(data.sectors);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [activeContext, context]);
 
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
+  const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
 
-  // A dense-list controla busca (placa)+ordenação+paginação; a situação (14 estados) e o pátio são filtros próprios
-  // — o vocabulário "all/active/inactive" da dense-list não cobre os estados de custódia. isActive é ignorado aqui.
-  const filterAdapter = useCallback(
-    (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
-      void filters.isActive;
-      return filterProcesses(rows, { plate: filters.search, status: statusFilter, yardId: yardFilter });
+  // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
+  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
+  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
+    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS),
+  );
+  useEffect(() => {
+    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS));
+  }, [columnPrefsKey]);
+  const chooseColumns = useCallback(
+    (next: readonly string[]) => {
+      const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
+      setVisibleColumns(resolved);
+      writeScreenColumns(columnPrefsKey, PROCESS_LIST_SCREEN_KEY, resolved);
     },
-    [statusFilter, yardFilter],
+    [columnPrefsKey],
   );
 
-  const columns: DenseColumn<ProcessListItem>[] = [
+  const fiscalColumnOn = canReadFiscal && visibleColumns.includes("fiscal");
+  const pageProcessIds = useMemo(() => items.map((process) => process.id), [items]);
+  const fiscalSummaries = useFiscalProcessSummaries(context, pageProcessIds, fiscalColumnOn);
+
+  // Filtros, paginação e ordenação já foram aplicados no SERVIDOR: a tabela mostra a página como ela veio. Só as
+  // colunas com campo ordenável no servidor (PROCESS_SORT_FIELD_BY_COLUMN) têm cabeçalho clicável. A linha não tem
+  // botão nem link (D-PADRAO-BLOCOS-CLICAVEIS): abrir a ficha fica no detalhe.
+  const allColumns = useMemo<DenseColumn<ProcessListItem>[]>(() => [
     {
       key: "vehicle",
       header: "Identificação",
       sortable: true,
-      sortValue: (process) => getVehicleLabel(process),
       render: (process) => (
-        <Link to={`/patios/processos/${process.id}`} aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
+        <span style={ellipsisStyle}>
           <strong>{getVehicleLabel(process)}</strong>
-        </Link>
+          {(process.restrictionAlerts ?? []).length > 0 ? <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" /> : null}
+        </span>
       ),
+    },
+    {
+      key: "seal",
+      header: "Lacre",
+      render: (process) => (process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
+    },
+    {
+      key: "chassis",
+      header: "N. Chassi",
+      render: (process) => process.vehicleChassis || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "brand",
+      header: "Fabricante",
+      sortable: true,
+      render: (process) => process.vehicleBrand || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "model",
+      header: "Modelo",
+      sortable: true,
+      render: (process) => process.vehicleModel || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "color",
+      header: "Cor",
+      sortable: true,
+      render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "vehicleType",
+      header: "Tipo",
+      render: (process) => process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span style={mutedStyle}>—</span>,
+    },
+    {
+      key: "removalDocument",
+      header: "Documento de remoção",
+      render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
     },
     {
       key: "status",
       header: "Situação",
       sortable: true,
-      sortValue: (process) => process.statusLabel,
       render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
+    },
+    {
+      key: "restrictions",
+      header: "Restrições",
+      render: (process) => <RestrictionCell process={process} />,
     },
     {
       key: "yard",
@@ -100,132 +291,421 @@ export function ProcessosPage() {
       render: (process) => (process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>),
     },
     {
+      key: "sectorUop",
+      header: "Setor · UOP",
+      render: (process) => {
+        const label = sectorUopLabel(process);
+        return label ? <span title={label}>{label}</span> : <span style={mutedStyle}>—</span>;
+      },
+    },
+    {
       key: "enteredAt",
       header: "Entrada",
       sortable: true,
-      sortValue: (process) => process.enteredAt ?? "",
+      tabular: true,
       render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>),
+    },
+    {
+      key: "days",
+      header: "Dias",
+      align: "right",
+      tabular: true,
+      render: (process) => {
+        const days = daysSince(process.enteredAt, today);
+        return days === null ? <span style={mutedStyle}>—</span> : <span title={`${days} dia(s) desde a entrada`}>{days}</span>;
+      },
+    },
+    {
+      key: "releasedAt",
+      header: "Saída",
+      tabular: true,
+      render: (process) => (process.releasedAt ? formatDate(process.releasedAt) : <span style={mutedStyle}>—</span>),
+    },
+    {
+      key: "entryCount",
+      header: "Ent.",
+      align: "right",
+      tabular: true,
+      render: (process) =>
+        typeof process.entryCount === "number" ? (
+          <span title={`${process.entryCount} passagem(ns) deste veículo pela organização`}>{process.entryCount}</span>
+        ) : (
+          <span style={mutedStyle}>—</span>
+        ),
     },
     {
       key: "authority",
       header: "Autoridade solicitante",
       sortable: true,
-      sortValue: (process) => process.originAuthority,
       render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
     },
     {
-      key: "actions",
-      header: "Ações",
-      render: (process) => (
-        <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-          <Link to={`/patios/processos/${process.id}`} className="ui-button ui-button--secondary ui-button--sm" aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
-            <ArrowRight size={14} aria-hidden /> Abrir dossiê
-          </Link>
-        </div>
-      ),
+      key: "fiscal",
+      header: "Nota fiscal",
+      render: (process) => {
+        const indicator = fiscalIndicatorOf(fiscalSummaries.get(process.id));
+        if (indicator === "none") return <span style={mutedStyle}>—</span>;
+        return indicator === "available"
+          ? <StatusPill sm label={FISCAL_INDICATOR_LABEL.available} bg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" fg="var(--color-status-success)" />
+          : <StatusPill sm label={FISCAL_INDICATOR_LABEL.in_progress} bg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" fg="var(--color-status-info)" />;
+      },
     },
-  ];
+  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
-  const dense = useDenseList<ProcessListItem>({ items, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+  // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
+  const columns = useMemo(() => {
+    const visible = new Set(visibleColumns);
+    return allColumns.filter((column) => visible.has(column.key) && (column.key !== "fiscal" || canReadFiscal));
+  }, [allColumns, visibleColumns, canReadFiscal]);
 
-  const hasAnyFilter = dense.hasActiveFilters || statusFilter !== "all" || yardFilter.length > 0;
+  const toggleSort = useCallback((key: string) => {
+    if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
+    setSort((current) => (current && current.key === key && current.dir === "asc" ? { key, dir: "desc" } : { key, dir: "asc" }));
+  }, []);
 
-  return (
-    <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Pátios</span>
-          <h1>
-            <FileStack size={20} aria-hidden style={{ verticalAlign: "-3px", marginRight: 6 }} /> Processos de custódia
-          </h1>
-          <p>Veículos sob custódia da organização — situação, pátio, data de entrada e autoridade solicitante de cada processo.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />
-          {canCreate ? (
-            <Button type="button" onClick={() => setModalOpen(true)}>
-              <Plus size={16} aria-hidden /> Novo processo
-            </Button>
-          ) : null}
-        </div>
-      </header>
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pageSize));
+  const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageEnd = Math.min(page * pageSize, pagination.total);
 
-      {error ? (
-        <Alert title="Não foi possível carregar os processos" tone="warning">
-          {error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
+  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
+
+  const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
+    <ProcessRowDetail
+      process={process}
+      yardName={process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null}
+      vehicleTypeName={process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? null : null}
+      canUpdate={canUpdate}
+      canAllocate={canAllocate}
+      extra={extra}
+    />
+  );
+
+  const headerActions = (
+    <>
+      <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {canCreate ? (
+        <Button type="button" onClick={() => setModalOpen(true)}>
+          <Plus size={16} aria-hidden /> Novo processo
+        </Button>
+      ) : null}
+    </>
+  );
+
+  const filterRow = (
+    <div style={filterRowStyle}>
+      <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
+        <option value="all">Todas as filas</option>
+        <option value="in_yard">Em pátio</option>
+        <option value="released">Liberados</option>
+      </Select>
+      <Select label="Situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProcessStatusFilter)}>
+        <option value="all">Todas as situações</option>
+        {STATUS_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <Select label="Restrição" value={restrictionFilter} onChange={(event) => setRestrictionFilter(restrictionFilterFromValue(event.target.value))}>
+        {RESTRICTION_FILTER_OPTIONS.map((option) => (
+          <option key={option.value || "todas"} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
+        <option value="">Todos os pátios</option>
+        {yards.map((yard) => (
+          <option key={yard.id} value={yard.id}>
+            {yard.name}
+          </option>
+        ))}
+      </Select>
+      <Select label="Setor" value={sectorFilter} onChange={(event) => setSectorFilter(event.target.value)}>
+        <option value="">Todos os setores</option>
+        {sectors.map((sector) => (
+          <option key={sector.id} value={sector.id}>{sector.name}</option>
+        ))}
+      </Select>
+      <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
+        <option value="">Todos os tipos</option>
+        {vehicleTypes.map((item) => (
+          <option key={item.id} value={item.id}>{item.name}</option>
+        ))}
+      </Select>
+      {canReadFinancialInstitutions ? <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
+        <option value="">Todas as financeiras</option>
+        {financialInstitutions.filter((item) => item.isActive || item.id === financialInstitutionFilter).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </Select> : null}
+      <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
+      <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
+      <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+      <label className="ui-field ui-field--checkbox">
+        <span>Fotos obrigatórias</span>
+        <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
+      </label>
+      <ColumnSelector
+        options={columnOptions}
+        visible={visibleColumns}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        presets={[
+          { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+          { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
+        ]}
+        onPreset={chooseColumns}
+      />
+    </div>
+  );
+
+  const notices = (
+    <>
+      {createWarnings.length > 0 ? (
+        <Alert title="Processo criado, sem tarifa vigente" tone="warning">
+          {createWarnings.map((warning) => warning.message).join(" ")} A diária não será calculada até alguém cadastrar a tarifa.{" "}
+          <Button type="button" size="sm" variant="ghost" onClick={() => setCreateWarnings([])}>
+            Fechar aviso
           </Button>
         </Alert>
       ) : null}
+      {showReleasedWindowNotice(queueFilter, periodStart, periodEnd) && !focus ? (
+        <p style={mutedStyle}>A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
+      ) : null}
+    </>
+  );
 
-      <div style={filterRowStyle}>
-        <Select label="Situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProcessStatusFilter)}>
-          <option value="all">Todas as situações</option>
-          {STATUS_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </Select>
-        <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
-          <option value="">Todos os pátios</option>
-          {yards.map((yard) => (
-            <option key={yard.id} value={yard.id}>
-              {yard.name}
-            </option>
-          ))}
-        </Select>
-      </div>
+  // O filtro de financiados (link do cadastro de financeiras) segue como chip removível, ao lado do foco.
+  const extraChips = <>
+    {financedOnly ? <span className="pat-filtro-chip">
+      {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
+      <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>
+    </span> : null}
+    {personGap ? <span className="pat-filtro-chip">{personGap === "missing_owner" ? "Sem proprietário" : "Proprietário sem endereço"}<button type="button" aria-label="Limpar filtro de pessoa" onClick={() => setPersonGap(null)}><X size={11} aria-hidden /></button></span> : null}
+    {personGap ? <Button type="button" size="sm" variant="secondary" onClick={() => void saveProcessFiltersPreference(context, personGap).catch(() => setPersonPreferenceError("Não foi possível salvar sua preferência."))}>Do seu jeito</Button> : null}
+    <Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>
+    {personPreferenceError ? <span role="alert">{personPreferenceError}</span> : null}
+  </>;
 
-      <Card
-        title="Processos"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+  // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
+  const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
+  const { counts: financedCounts } = useProcessCounts(financedSpecs);
+  const financedFocused = focus?.key === "financed";
+  const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
+  const { counts: personGapCounts } = useProcessCounts(personGapSpecs);
+  const extraIndicator =
+    <KpiStatCard
+      icon={Landmark}
+      iconBg="var(--surface-panel-muted)"
+      iconColor="var(--color-status-info)"
+      value={formatCount(financedCounts.financed)}
+      label="Financiados"
+      hint={financedFocused ? "clique para tirar o filtro" : "em pátio · clique para filtrar a lista"}
+      pressed={financedFocused}
+      onClick={() => {
+        setFinancedOnly(false);
+        setFinancialInstitutionFilter("");
+        setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
+      }}
+    />;
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+    <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
+    <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
+  </div></Card>;
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhum processo de custódia"
-            detail={hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente."}
-          />
-        ) : null}
+  const pager = (
+    <DenseListPagination
+      page={page}
+      pageSize={pageSize}
+      pageSizeOptions={PAGE_SIZE_OPTIONS}
+      total={pagination.total}
+      totalPages={totalPages}
+      pageStart={pageStart}
+      pageEnd={pageEnd}
+      onPageChange={setPage}
+      onPageSizeChange={(size) => {
+        setPageSize(size);
+        setPage(1);
+      }}
+    />
+  );
 
-        {!error && dense.total > 0 ? (
-          <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(process) => process.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
-            <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
-            />
-          </>
-        ) : null}
-      </Card>
+  const viewProps: ProcessosViewProps = {
+    headerActions,
+    filters: filterRow,
+    notices: <>{notices}{personGapPanel}</>,
+    extraChips,
+    items,
+    total: pagination.total,
+    loading,
+    error,
+    denied,
+    stale,
+    lastUpdatedAt,
+    onRetry: () => void refresh(),
+    emptyDetail: hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
+    columns,
+    sort,
+    onSort: toggleSort,
+    expandedKey,
+    onToggleRow: (process) => setExpandedKey((current) => (current === process.id ? null : process.id)),
+    renderDetail,
+    pager,
+    focus,
+    onFocus: (next) => setFocus((current) => (current?.key === next.key ? null : next)),
+    onClearFocus: () => {
+      if (focus?.key === "panel-deeplink") {
+        setPeriodStart("");
+        setPeriodEnd("");
+      }
+      setFocus(null);
+    },
+    today,
+    extraIndicator,
+  };
+
+  // A aparência é escolha PESSOAL do usuário (Configurações e o menu do topo); as três desenham os mesmos dados.
+  const view = appearance === "B" ? <ProcessosViewB {...viewProps} /> : appearance === "C" ? <ProcessosViewC {...viewProps} /> : <ProcessosViewA {...viewProps} />;
+
+  return (
+    <section className="page-stack work-orders-page">
+      {view}
 
       {modalOpen ? (
         <NovoProcessoModal
           context={context}
+          userId={session?.user?.id}
+          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
           onClose={() => setModalOpen(false)}
-          onCreated={() => {
+          onCreated={(created, warnings) => {
             setModalOpen(false);
-            void refresh();
+            setCreateWarnings(warnings);
+            if (created) navigate(createdProcessPhotoTarget(created.id));
+            else void refresh();
           }}
         />
       ) : null}
     </section>
   );
+}
+
+export function panelFocusFromSearchParams(params: URLSearchParams): ListFocus | null {
+  if (params.get("origem") !== "painel") return null;
+  const periodStart = params.get("periodo_de") ?? "";
+  const periodEnd = params.get("periodo_ate") ?? "";
+  const periodField = params.get("periodo_campo") === "saida" ? "exit" : params.get("periodo_campo") === "entrada" ? "entry" : undefined;
+  if (!periodStart && !periodEnd && !periodField) return null;
+  return {
+    key: "panel-deeplink",
+    label: periodField === "exit" ? "Saídas escolhidas no painel" : "Entradas escolhidas no painel",
+    filters: { periodStart, periodEnd, ...(periodField ? { periodField } : {}) },
+  };
+}
+
+/** Restrições da linha: o 1º tipo com o motivo em texto e "+N"; o hover leva todos. Vazio é neutro (T-03). */
+function RestrictionCell({ process }: { readonly process: ProcessListItem }) {
+  const alerts = process.restrictionAlerts ?? [];
+  if (alerts.length === 0) {
+    return (
+      <span style={mutedStyle} title={NO_RESTRICTION_TITLE}>
+        {NO_RESTRICTION_TEXT}
+      </span>
+    );
+  }
+  const [first] = alerts;
+  return (
+    <span style={ellipsisStyle} title={alerts.map((item) => `${item.typeLabel} — ${item.reason}`).join("\n")}>
+      <StatusPill label={first!.typeLabel} bg="color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" fg="var(--color-status-escalated)" sm />
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{first!.reason}</span>
+      {alerts.length > 1 ? <strong style={mutedStyle}>+{alerts.length - 1}</strong> : null}
+    </span>
+  );
+}
+
+/** Detalhe da linha (abre embaixo): propriedades em três colunas e as ações conforme o perfil. */
+function ProcessRowDetail({
+  process,
+  yardName,
+  vehicleTypeName,
+  canUpdate,
+  canAllocate,
+  extra,
+}: {
+  readonly process: ProcessListItem;
+  readonly yardName: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly canUpdate: boolean;
+  readonly canAllocate: boolean;
+  readonly extra?: ReactNode;
+}) {
+  const alerts = process.restrictionAlerts ?? [];
+  const vehicleText = [process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || "Não informado";
+  const colorType = [process.vehicleColor, vehicleTypeName].filter(Boolean).join(" · ") || "Não informado";
+  const field = (label: string, value: ReactNode) => (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}</span>
+      <span className="pat-ab-detail-val">{value}</span>
+    </div>
+  );
+  const base = `/patios/processos/${process.id}`;
+  return (
+    <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
+      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+        <div className="pat-ab-detail-col">
+          <strong>Veículo</strong>
+          {field("Chassi", process.vehicleChassis || "Não informado")}
+          {field("Marca/modelo", vehicleText)}
+          {field("Cor · tipo", colorType)}
+          {field("Documento de remoção", process.removalDocumentNumber || "Não informado")}
+          {field("Financiado", process.financialInstitutionName || "Não informado")}
+        </div>
+        <div className="pat-ab-detail-col">
+          <strong>Custódia</strong>
+          {field("Pátio", yardName ?? "Sem pátio")}
+          {field("Setor · UOP", sectorUopLabel(process) ?? "Não informado")}
+          {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
+          {field("Autoridade", process.originAuthority || "Não informada")}
+          {field("Lacre", process.sealNumber || "Sem lacre")}
+        </div>
+        <div className="pat-ab-detail-col">
+          <strong>Restrições ativas</strong>
+          {alerts.length === 0 ? (
+            <p className="pat-ab-detail-note" style={{ margin: 0 }}>{NO_RESTRICTION_DETAIL}</p>
+          ) : (
+            <>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {alerts.map((item, index) => (
+                  <li key={`${item.type}-${index}`}>{`${item.typeLabel} — ${item.reason}`}</li>
+                ))}
+              </ul>
+              <p className="pat-ab-detail-note" style={{ margin: "6px 0 0" }}>O número do processo judicial e a origem de cada restrição ficam na ficha do processo.</p>
+            </>
+          )}
+        </div>
+      </div>
+      {extra}
+      <div className="pat-ab-detail-actions">
+        <Link to={base} className="pat-btn pat-btn--primary">
+          Abrir ficha do processo
+        </Link>
+        {canAllocate ? (
+          <Link to={`${base}?acao=mover-vaga`} className="pat-btn">
+            Mover vaga
+          </Link>
+        ) : null}
+        {canUpdate && process.status !== "IN_REMOVAL" ? (
+          <Link to={`${base}?acao=corrigir`} className="pat-btn">
+            Corrigir dados
+          </Link>
+        ) : null}
+        <span className="pat-ab-detail-note">Ações conforme o seu perfil</span>
+      </div>
+    </div>
+  );
+}
+
+// B-LEG-M12-12b — "Setor · UOP" da lista: os nomes que o servidor resolve; sem UOP, só o setor.
+export function sectorUopLabel(process: Pick<ProcessListItem, "branchName" | "uopName">): string | null {
+  const parts = [process.branchName, process.uopName].filter((part): part is string => Boolean(part && part.trim()));
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export default ProcessosPage;

@@ -1,5 +1,12 @@
 import { ImpoundError, type ImpoundProcess, type ImpoundStatus } from "./impound.types.js";
 
+const HOLDABLE_ORIGINS = ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED"] as const;
+export function assertHoldableOrigin(status: ImpoundStatus): asserts status is (typeof HOLDABLE_ORIGINS)[number] {
+  if (!(HOLDABLE_ORIGINS as readonly string[]).includes(status)) {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_origin_invalid", "Esta etapa não aceita bloqueio de custódia.");
+  }
+}
+
 // ── RN-CUS-03 — máquina de estados (§4.2, 14 estados) ──────────────────────────────────────────────────────
 // DOIS portões, reasons DISTINTOS de propósito (o adversarial ataca exatamente a confusão entre eles):
 //   1. LEGALIDADE: `to ∈ IMPOUND_TRANSITIONS[from]`? Tabela data-driven ÚNICA (espelha WORK_ORDER_STATUS_
@@ -20,18 +27,26 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
     "AUCTION_ELIGIBLE",
     "DIRECT_RECYCLING",
     "JUDICIAL_HOLD",
+    "RELEASED_BY_COURT",
   ],
-  RELEASE_IN_PROGRESS: ["RELEASED"],
+  RELEASE_IN_PROGRESS: ["RELEASED", "ACTIVE_CUSTODY"],
   RELEASED_FOR_REPAIR: ["ACTIVE_CUSTODY", "RELEASED"], // art. 23 §1º / CTB art. 271 §2
   RELEASED: [], // sink (retido — I9)
   AUCTION_ELIGIBLE: ["AUCTION_PREP", "DIRECT_RECYCLING"], // CTB §§16-18 (reciclagem direta)
   AUCTION_PREP: ["LOTTED"],
   LOTTED: ["AUCTIONED", "ACTIVE_CUSTODY"], // reclamado antes da consumação — art. 26 §1º
   AUCTIONED: ["AUCTION_CLOSED", "LOTTED"], // inadimplência do arrematante → reintegra o lote (art. 42)
-  AUCTION_CLOSED: [], // sink
+  // B-LEG-M06-05a — a única saída do vendido consumado é a retirada pelo arrematante (ato do leilão, gated).
+  AUCTION_CLOSED: ["TRANSFERRED_OUT"],
   DIRECT_RECYCLING: ["CLOSED"],
   JUDICIAL_HOLD: ["ACTIVE_CUSTODY"], // §§14-15 ⇄
+  TRANSFERRED_OUT: [], // sink (saída para outro destino — ato imutável ProcessExit)
+  // B-LEG-M01-01b — sink da saída judicial. A aresta ACTIVE_CUSTODY→RELEASED_BY_COURT é legal mas SEM guarda
+  // genérica: a saída judicial é dirigida pela rota dedicada (exitByCourtOrder), nunca pelo endpoint genérico de
+  // transição (que devolve transition_not_enabled_yet). JUDICIAL_HOLD é retenção, não entrega (P1=A).
+  RELEASED_BY_COURT: [],
   CLOSED: [], // sink
+  CANCELLED: [], // anulação lógica: ato próprio, fora da FSM genérica
 };
 
 // Entradas da transição vindas do serviço (reason opcional + inputs sintéticos de guarda). Em PR-05 o marcador
@@ -40,6 +55,8 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
 export type TransitionInputs = {
   readonly reason?: string;
   readonly inspectionComplete?: boolean;
+  readonly entryCompositionRequired?: boolean;
+  readonly entryCompositionResolved?: boolean;
   // Ω5P PR-10a (I5) — insumos SINTÉTICOS das guardas de liberação (mesmo padrão do inspectionComplete/F2). O
   // release.service computa as precondições REAIS via repositório (charging + release) e injeta AQUI; as guardas
   // são PURAS e só leem estas flags. Ausência numa aresta de release ⇒ 409 defensivo release_gate_unresolved (a
@@ -50,6 +67,7 @@ export type TransitionInputs = {
   // (mesmo padrão dos de release). O release.service resolve as precondições REAIS (dossiê FOR_REPAIR) e injeta
   // AQUI; as guardas são PURAS e só leem estas flags.
   readonly releaseForRepair?: ReleaseForRepairStartGateInput;
+  readonly releaseRevert?: ReleaseRevertGateInput;
   readonly releaseForRepairReturn?: ReleaseForRepairReturnGateInput;
   // Ω5P PR-12 (CTB art. 328 / Lei 13.160/2015 / Res. 1025 art. 25-26 — I8) — insumo SINTÉTICO da guarda de
   // ELEGIBILIDADE ao leilão (mesmo padrão dos de release). O auction.service resolve as precondições REAIS (scope/
@@ -76,6 +94,13 @@ export type TransitionInputs = {
   readonly auctionClose?: AuctionCloseGateInput;    // AUCTIONED→AUCTION_CLOSED (consumação: pagamento + nota)
   readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→LOTTED (inadimplência art. 42; reintegração)
   readonly auctionReclaim?: AuctionReclaimGateInput; // LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º)
+  readonly auctionPickup?: AuctionPickupGateInput;   // AUCTION_CLOSED→TRANSFERRED_OUT (retirada pelo arrematante)
+};
+
+// B-LEG-M06-05a — RETIRADA PELO ARREMATANTE (AUCTION_CLOSED→TRANSFERRED_OUT). Insumo SÓ interno: o id da autorização
+// vigente lida sob o lock pelo repositório do leilão. Nunca vem do cliente; a transição genérica não o tem e falha.
+export type AuctionPickupGateInput = {
+  readonly authorizationId: string;
 };
 
 // Salto A (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS): abrir a liberação (freeze T_stop). alreadyInProgress = já há
@@ -88,11 +113,20 @@ export type ReleaseStartGateInput = {
 // Salto B (RELEASE_IN_PROGRESS→RELEASED): consumar (I5 real). Cada flag = uma pré-condição do art. 271 §1º /
 // Res. 1025 art. 24, com reason 409 DISTINTO.
 export type ReleaseConsumeGateInput = {
-  readonly debtsUnsettled: boolean;
   readonly reconciliationPending: boolean;
+  readonly chargesMissing: boolean;
+  readonly noChargesPosted: boolean;
+  readonly debtsUnsettled: boolean;
   readonly requirementUnmet: boolean;
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (R2): 4 flags PLANAS depois das 7 atuais, nesta ordem — assim nenhum teste existente troca de
+  // reason esperado. O guard puro NÃO lê transport_mode: quem decide se o carrier é exigido é o serviço, que
+  // injeta false nas flags de carrier para CONVENIADO/NULL.
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
+  readonly carrierAuthorizationExpired: boolean;
+  readonly recipientContactMissing: boolean;
 };
 
 // Ω5P PR-10b — SAÍDA p/ reparo (ACTIVE_CUSTODY→RELEASED_FOR_REPAIR, art. 271 §2º). NÃO exige quitação/reconciliação/
@@ -102,8 +136,19 @@ export type ReleaseForRepairStartGateInput = {
   readonly repairDeadlineValid: boolean; // deadline presente (≤60d re-checado no validador — 409 defensivo aqui)
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (P-06-1=A, A14): paridade de carrier com o consume definitivo — booleans chatos, sem objeto
+  // aninhado nem aresta nova (plano-470-620:50-52). recipientContactMissing NÃO entra aqui: o contato do
+  // recebedor é exigência só do consume (A6/T-10/T-18); a saída para reparo exige só o carrier (T-19/M15).
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
+  readonly carrierAuthorizationExpired: boolean;
 };
 
+// B-LEG-M09-05 — REVOGAÇÃO PRÉ-SAÍDA (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). Só o release.service dirige esta
+// aresta (nunca o endpoint genérico): a guarda exige o gate resolvido; o efeito não descongela (setFrozenAt=false).
+export type ReleaseRevertGateInput = {
+  readonly active: boolean;
+};
 // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). Guarda LEVE: só a legalidade (portão 1) + o
 // dossiê FOR_REPAIR ativo. Sem reconciliação/quitação. NÃO congela.
 export type ReleaseForRepairReturnGateInput = {
@@ -160,7 +205,7 @@ export type AuctionLotGateInput = {
   readonly minBidMissing: boolean;    // min_bid_amount ausente/<=0 (sigiloso art. 28)
 };
 
-// Ω5P PR-13b — ARREMATE (LOTTED→AUCTIONED). CONGELA (setFrozenAt=true — T_stop §5: a arrematação encerra a diária).
+// Ω5P PR-13b — ARREMATE (LOTTED→AUCTIONED). Não congela; o fechamento das diárias e o congelamento final ficam para os atos terminais.
 // CRÍTICO-1 (amarração probatória rodada-vendida × rodada-LOTADA): roundNotLotted = a rodada vendida NÃO é a rodada
 // cujo edital está LOTTED (status===LOTTED, no máx. 1/processo); roundNotConserved = o edital dessa rodada não é
 // CONSERVED; roundEdictIncomplete = o edital dessa rodada não é completo (ref+published_at+business_days>=15). O gate
@@ -176,13 +221,13 @@ export type AuctionSaleGateInput = {
   readonly noteMissing: boolean;
 };
 
-// Ω5P PR-13b — CONSUMAÇÃO (AUCTIONED→AUCTION_CLOSED). Já frozen. paymentUnconfirmed = pagamento/nota não confirmados
+// Ω5P PR-13b — CONSUMAÇÃO (AUCTIONED→AUCTION_CLOSED). Congela no ato de fechamento. paymentUnconfirmed = pagamento/nota não confirmados
 // (consumação ≤3d + nota, art. 34). Reason 409 DISTINTO.
 export type AuctionCloseGateInput = {
   readonly paymentUnconfirmed: boolean;
 };
 
-// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42). NÃO descongela (set-only; PD-Ω5P-AUC-FROZEN). saleMissing =
+// Ω5P PR-13b — INADIMPLÊNCIA (AUCTIONED→LOTTED, art. 42). Limpa o congelamento legado antes da reintegração e volta ao lote. saleMissing =
 // não há arremate (SOLD) para inadimplir (belt-and-suspenders; a legalidade FSM já garante from=AUCTIONED). Reason DISTINTO.
 export type AuctionDefaultGateInput = {
   readonly saleMissing: boolean;
@@ -216,13 +261,21 @@ const edgeKey = (from: ImpoundStatus, to: ImpoundStatus): string => `${from}->${
 
 // I3 — CUSTODIA_ATIVA só com vistoria de recepção completa (art. 9º I). Em PR-05 o predicado exige o marcador
 // `inspectionComplete` (flag/guardInput sintético); PR-06 lê a vistoria real. Reason DISTINTO da legalidade.
-function guardReceptionInspection(_process: ImpoundProcess, inputs: TransitionInputs): void {
-  if (inputs.inspectionComplete !== true) {
+function guardReceptionInspection(_process: ImpoundProcess, input: TransitionInputs): void {
+  if (input.inspectionComplete !== true) {
     throw new ImpoundError(
       409,
       "IMPOUND_GUARD_FAILED",
       "reception_inspection_incomplete",
       "ACTIVE_CUSTODY requires a complete reception inspection (art. 9º I).",
+    );
+  }
+  if (input.entryCompositionRequired && !input.entryCompositionResolved) { // M03-03c entry gate
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "entry_composition_missing",
+      "Entry charges or a justified exemption must be registered before active custody.",
     );
   }
 }
@@ -277,6 +330,12 @@ function guardReleaseGate(_process: ImpoundProcess, inputs: TransitionInputs): v
   if (gate.reconciliationPending) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
   }
+  if (gate.chargesMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
+  }
+  if (gate.noChargesPosted) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
+  }
   if (gate.debtsUnsettled) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled (or waived) before release.");
   }
@@ -288,6 +347,21 @@ function guardReleaseGate(_process: ImpoundProcess, inputs: TransitionInputs): v
   }
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
+  }
+  // B-LEG-M01-06a (R2): as 4 checagens novas vêm DEPOIS das 7 atuais, na ordem fixa carrierNotRegistered →
+  // carrierAuthorizationMissing → carrierAuthorizationExpired → recipientContactMissing (R1: reason SEM prefixo release_, código da camada pura
+  // IMPOUND_GUARD_FAILED; a rechecagem atômica em consumeReleaseAtomic usa os MESMOS reasons em RELEASE_GUARD_FAILED).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
+  if (gate.recipientContactMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
   }
 }
 
@@ -314,8 +388,35 @@ function guardReleaseForRepairStart(_process: ImpoundProcess, inputs: Transition
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person transporting the vehicle must be identified before releasing it for repair.");
   }
+  // B-LEG-M01-06a (P-06-1=A, C3 passo 7): as 3 flags de carrier vêm DEPOIS das checagens atuais, na mesma ordem
+  // do gate de consume (carrierNotRegistered → carrierAuthorizationMissing → carrierAuthorizationExpired) e com os MESMOS reasons/código da
+  // camada pura (R1: SEM prefixo release_; IMPOUND_GUARD_FAILED aqui, RELEASE_GUARD_FAILED na rechecagem atômica
+  // de exitForRepairAtomic). Mensagens PT-BR literais A2/A3. Âncora da mutação M15 (tratar carrier como
+  // satisfeito na saída para reparo ⇒ T-19 falha). NÃO há recipientContactMissing aqui (só consume — A6/T-10).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
 }
 
+// B-LEG-M09-05 — REVOGAÇÃO pré-saída (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). PURA: só aceita o gate resolvido
+// pelo release.service; sem ele o endpoint genérico de transição não consegue dirigir a aresta.
+function guardReleaseRevert(_process: ImpoundProcess, inputs: TransitionInputs): void {
+  const gate = inputs.releaseRevert;
+  if (!gate || !gate.active) {
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "release_gate_unresolved",
+      "Release transitions must be driven by the release service (gate not resolved).",
+    );
+  }
+}
 // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). PURA e LEVE: a legalidade é do portão 1; a
 // guarda só confirma que há um dossiê FOR_REPAIR ativo. NÃO congela nem descongela (applyTransition é set-only).
 function guardReleaseForRepairReturn(_process: ImpoundProcess, inputs: TransitionInputs): void {
@@ -350,14 +451,14 @@ function guardAuctionEligible(_process: ImpoundProcess, inputs: TransitionInputs
   if (gate.scopeNotPublic) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_scope_not_public", "Only public-agreement yards run the administrative auction (art. 328).");
   }
-  if (gate.deadlineNotReached) {
-    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline (>= 60 days from entry, art. 328) has not been reached.");
-  }
   if (gate.trailIncomplete) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_notification_trail_incomplete", "The legal notification trail must be complete before the auction (I6).");
   }
   if (gate.ownerInitialMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_owner_initial_missing", "The owner's initial notification must be issued (or waived) before the auction.");
+  }
+  if (gate.deadlineNotReached) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline from the returned postal/SNE AR has not been reached.");
   }
   if (gate.chainBroken) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_chain_broken", "The custody hash chain must verify before the auction (I2).");
@@ -482,6 +583,16 @@ function guardAuctionSale(_process: ImpoundProcess, inputs: TransitionInputs): v
   }
 }
 
+function guardAuctionPickup(_process: ImpoundProcess, inputs: TransitionInputs): void {
+  const gate = inputs.auctionPickup;
+  if (!gate) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_gate_unresolved", "Auction transitions must be driven by the auction service (gate not resolved).");
+  }
+  if (gate.authorizationId.trim().length === 0) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "pickup_authorization_missing", "The pickup requires a current pickup authorization.");
+  }
+}
+
 function guardAuctionClose(_process: ImpoundProcess, inputs: TransitionInputs): void {
   const gate = inputs.auctionClose;
   if (!gate) {
@@ -524,6 +635,8 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS")]: { kind: "enabled", setFrozenAt: true, guard: guardReleaseStart },
   // Salto B: consumação (I5). Sem setFrozenAt (já congelado em A). Efeito atômico (RELEASE + release + vacate) no repo.
   [edgeKey("RELEASE_IN_PROGRESS", "RELEASED")]: { kind: "enabled", guard: guardReleaseGate },
+  // B-LEG-M09-05 — revogação PRÉ-SAÍDA: volta à custódia sem descongelar (o período futuro é da fatia 05b).
+  [edgeKey("RELEASE_IN_PROGRESS", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseRevert },
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). setFrozenAt=false EXPLÍCITO (D-Ω5P-REL-07: NÃO congela; a diária
   // segue correndo — o veículo continua sob custódia jurídica, só fisicamente fora). Efeito: vacate + STATUS_CHANGE.
   [edgeKey("ACTIVE_CUSTODY", "RELEASED_FOR_REPAIR")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseForRepairStart },
@@ -548,15 +661,17 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("AUCTION_ELIGIBLE", "AUCTION_PREP")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionPrep },
   // LOTE (edital completo da rodada + min_bid): NÃO congela.
   [edgeKey("AUCTION_PREP", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionLot },
-  // ARREMATE (winner + sold>=min_bid + nota): setFrozenAt=TRUE EXPLÍCITO (T_stop §5 — a arrematação encerra a diária).
-  [edgeKey("LOTTED", "AUCTIONED")]: { kind: "enabled", setFrozenAt: true, guard: guardAuctionSale },
-  // CONSUMAÇÃO (pagamento + nota): já frozen (setFrozenAt não seta ⇒ mantém).
-  [edgeKey("AUCTIONED", "AUCTION_CLOSED")]: { kind: "enabled", guard: guardAuctionClose },
-  // INADIMPLÊNCIA (art. 42 → reintegra o lote): setFrozenAt=false EXPLÍCITO — NÃO descongela (set-only; PD-Ω5P-AUC-
-  // FROZEN: a diária permanece congelada; a penalidade recai sobre o arrematante inadimplente).
+  // ARREMATE (winner + sold>=min_bid + nota): não congela; o congelamento acontece em consumação/reciclagem.
+  [edgeKey("LOTTED", "AUCTIONED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionSale },
+  // CONSUMAÇÃO (pagamento + nota): congela no instante do ato (setFrozenAt=true).
+  [edgeKey("AUCTIONED", "AUCTION_CLOSED")]: { kind: "enabled", setFrozenAt: true, guard: guardAuctionClose },
+  // INADIMPLÊNCIA (art. 42 → reintegra o lote): setFrozenAt=false; o fluxo limpa congelamento legado antes de voltar ao lote.
   [edgeKey("AUCTIONED", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
   // RECLAMADO antes da venda (art. 26 §1º → reabre a liberação PR-10): setFrozenAt=false EXPLÍCITO (nunca congelou).
   [edgeKey("LOTTED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionReclaim },
+  // B-LEG-M06-05a — RETIRADA pelo arrematante: não recongela (o frozen_at do arremate fica); o efeito (pickup + exit +
+  // STATUS_CHANGE + vaga) é atômico no repositório do leilão, a partir da autorização vigente lida sob o lock.
+  [edgeKey("AUCTION_CLOSED", "TRANSFERRED_OUT")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionPickup },
 };
 
 // resolveTransition — portão 1 (legalidade) + portão 2 (guarda). PURA; lança ImpoundError(409). O serviço
@@ -609,6 +724,7 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   // Ω5P PR-10a — caminho padrão de liberação (I5) habilitado.
   ["ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS"],
   ["RELEASE_IN_PROGRESS", "RELEASED"],
+  ["RELEASE_IN_PROGRESS", "ACTIVE_CUSTODY"],
   // Ω5P PR-10b — saída/retorno do reparo (art. 271 §2º) habilitados. RELEASED_FOR_REPAIR→RELEASED segue DEFERIDA.
   ["ACTIVE_CUSTODY", "RELEASED_FOR_REPAIR"],
   ["RELEASED_FOR_REPAIR", "ACTIVE_CUSTODY"],
@@ -627,6 +743,8 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   ["AUCTIONED", "AUCTION_CLOSED"],
   ["AUCTIONED", "LOTTED"],
   ["LOTTED", "ACTIVE_CUSTODY"],
+  // B-LEG-M06-05a — retirada pelo arrematante (gated pela autorização vigente).
+  ["AUCTION_CLOSED", "TRANSFERRED_OUT"],
 ];
 
 export function isEnabledEdge(from: ImpoundStatus, to: ImpoundStatus): boolean {

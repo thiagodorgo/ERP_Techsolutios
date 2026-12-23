@@ -10,6 +10,8 @@ export type CreateAuthSessionData = {
   readonly user_agent?: string;
   readonly ip_address?: string;
   readonly expires_at: Date;
+  readonly second_factor_at?: Date;
+  readonly second_factor_method?: "totp" | "recovery_code" | "enrollment";
 };
 
 export class AuthSessionRepository {
@@ -25,6 +27,8 @@ export class AuthSessionRepository {
         user_agent: data.user_agent,
         ip_address: data.ip_address,
         expires_at: data.expires_at,
+        second_factor_at: data.second_factor_at,
+        second_factor_method: data.second_factor_method,
       },
     });
   }
@@ -150,6 +154,13 @@ export class AuthSessionRepository {
       data: {
         revoked_at: new Date(),
       },
+    });
+  }
+
+  markSecondFactor(sessionId: string, tenantId: string, method: "totp" | "recovery_code" | "enrollment") {
+    return this.client.authSession.updateMany({
+      where: { id: sessionId, tenant_id: tenantId, revoked_at: null },
+      data: { second_factor_at: new Date(), second_factor_method: method },
     });
   }
 }

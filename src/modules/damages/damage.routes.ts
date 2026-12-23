@@ -26,7 +26,11 @@ export const DAMAGE_PERMISSIONS = {
   read: "damages:read",
   create: "damages:create",
   update: "damages:update",
+  // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — decisão do desconto, só do administrador da
+  // organização (por papel `tenant_admin`) ou concessão nominal; bloqueada para plataforma/super/manager.
+  decideDiscount: "damages:approve_discount",
 } as const satisfies Record<string, Permission>;
+const DAMAGE_SCREEN_PERMISSION = "screen:fleet.damages" as const;
 
 export function createDamageRouter(
   coreService: ICoreSaasService,
@@ -41,6 +45,7 @@ export function createDamageRouter(
   router.get(
     "/damages",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -49,6 +54,7 @@ export function createDamageRouter(
   router.post(
     "/damages",
     requirePermission(DAMAGE_PERMISSIONS.create),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -57,6 +63,7 @@ export function createDamageRouter(
   router.get(
     "/damages/:damageId",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -65,14 +72,27 @@ export function createDamageRouter(
   router.patch(
     "/damages/:damageId",
     requirePermission(DAMAGE_PERMISSIONS.update),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
+    }),
+  );
+
+  // B-FROTA-DANO-APROVACAO (§4.3) — decisão do desconto: aprova/recusa o valor proposto e, no "cobrar",
+  // lança o débito no extrato na MESMA transação. Permissão própria + a tela nominal da Frota.
+  router.post(
+    "/damages/:damageId/discount-decision",
+    requirePermission(DAMAGE_PERMISSIONS.decideDiscount),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.decideDiscount(request));
     }),
   );
 
   router.get(
     "/damages/:damageId/attachments",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listAttachments(request));
     }),
@@ -82,6 +102,7 @@ export function createDamageRouter(
   router.post(
     "/damages/:damageId/attachments",
     requireAnyPermission([DAMAGE_PERMISSIONS.create, DAMAGE_PERMISSIONS.update]),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createAttachment(request));
     }),
@@ -90,6 +111,7 @@ export function createDamageRouter(
   router.get(
     "/damages/:damageId/attachments/:attachmentId/download",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.downloadAttachment(request));
     }),
@@ -98,6 +120,7 @@ export function createDamageRouter(
   router.delete(
     "/damages/:damageId/attachments/:attachmentId",
     requirePermission(DAMAGE_PERMISSIONS.update),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.deleteAttachment(request));
     }),

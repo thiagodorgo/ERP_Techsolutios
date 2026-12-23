@@ -62,6 +62,42 @@ export function parseOptionalNotes(value: unknown): string | undefined {
   return parseOptionalBounded(value, "notes", 2000);
 }
 
+// B-FROTA-COMPRAS fatia (a) — campos da oficina. A flag presente tem de ser booleana; a lista de
+// especialidades presente tem de ser array de textos (aparados, não vazios, ≤80), sem duplicata por caixa
+// e com no máximo 20 itens. Ausência é omissão (quem decide o padrão é o serviço).
+const MAX_WORKSHOP_SPECIALTIES = 20;
+const MAX_WORKSHOP_SPECIALTY_LENGTH = 80;
+
+export function parseWorkshopFlag(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  throw new SupplierError(400, "SUPPLIER_INVALID", "invalid_boolean", "isWorkshop must be a boolean.");
+}
+
+export function parseWorkshopSpecialties(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_WORKSHOP_SPECIALTIES * 5) throw invalidWorkshopSpecialties();
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of value) {
+    const normalized = typeof raw === "string" ? raw.trim() : "";
+    if (!normalized || normalized.length > MAX_WORKSHOP_SPECIALTY_LENGTH) throw invalidWorkshopSpecialties();
+    const key = normalized.toLocaleLowerCase("pt-BR");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+  }
+  if (result.length > MAX_WORKSHOP_SPECIALTIES) throw invalidWorkshopSpecialties();
+  return result;
+}
+
+function invalidWorkshopSpecialties(): SupplierError {
+  return new SupplierError(
+    400,
+    "SUPPLIER_INVALID",
+    "invalid_workshop_specialties",
+    `workshopSpecialties must be a list of up to ${MAX_WORKSHOP_SPECIALTIES} non-empty texts (max ${MAX_WORKSHOP_SPECIALTY_LENGTH} characters each).`,
+  );
+}
+
 // Status é texto livre curto (≤40); default "active". Soft-delete usa is_active=false.
 export function parseOptionalStatus(value: unknown): string | undefined {
   return parseOptionalBounded(value, "status", 40);
@@ -105,4 +141,42 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   const search = optionalString(value);
   if (!search) return undefined;
   return search.slice(0, 120);
+}
+
+// B-LEG-M09-03a-v — campo aditivo `accessScopes` de POST/PATCH /suppliers. Propriedade ausente é
+// omissão; presente tem de ser array válido (null, objeto, string → 400). Cada item tem SOMENTE
+// `type` (BRANCH|YARD|AUTHORITY) e `resourceId` UUID; duplicata por (tipo, UUID normalizado) → 400.
+const ACCESS_SCOPE_ITEM_KEYS = new Set(["type", "resourceId"]);
+const ACCESS_SCOPE_TYPES = new Set(["BRANCH", "YARD", "AUTHORITY"]);
+
+export function readAccessScopesField(body: Record<string, unknown>): {
+  readonly hasAccessScopes: boolean;
+  readonly desired: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[];
+} {
+  const hasAccessScopes = Object.hasOwn(body, "accessScopes");
+  if (!hasAccessScopes) return { hasAccessScopes, desired: [] };
+  return { hasAccessScopes, desired: parseAccessScopes(body.accessScopes) };
+}
+
+export function parseAccessScopes(value: unknown) {
+  if (!Array.isArray(value)) throw invalidAccessScopes();
+  const seen = new Set<string>();
+  return value.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidAccessScopes();
+    const item = raw as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !ACCESS_SCOPE_ITEM_KEYS.has(key))) throw invalidAccessScopes();
+    if (typeof item.type !== "string" || !ACCESS_SCOPE_TYPES.has(item.type)) throw invalidAccessScopes();
+    if (typeof item.resourceId !== "string" || !UUID_PATTERN.test(item.resourceId)) throw invalidAccessScopes();
+    const resourceId = item.resourceId.toLowerCase();
+    const key = `${item.type}:${resourceId}`;
+    if (seen.has(key)) throw invalidAccessScopes();
+    seen.add(key);
+    return { type: item.type as "BRANCH" | "YARD" | "AUTHORITY", resourceId };
+  });
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function invalidAccessScopes(): SupplierError {
+  return new SupplierError(400, "SUPPLIER_INVALID", "invalid_access_scopes", "accessScopes must be a list of {type, resourceId}.");
 }

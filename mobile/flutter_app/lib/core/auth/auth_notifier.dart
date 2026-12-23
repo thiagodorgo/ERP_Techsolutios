@@ -1,19 +1,25 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../features/auth/auth_models.dart';
+import '../../features/authority/state/authority_auth_notifier.dart';
 import '../config/app_config.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
+import '../location/location_gate.dart';
 import '../telemetry/telemetry_capture_service.dart';
 import '../telemetry/telemetry_event.dart';
 import '../telemetry/telemetry_providers.dart';
 import 'auth_repository.dart';
 import 'auth_token_storage.dart';
+import 'mobile_principal.dart';
+import 'listen_sessions.dart';
 import 'pending_revocations.dart';
+import 'session_http_client.dart';
 import 'session_renewal.dart';
 
 // ── Providers ─────────────────────────────────────────────────────────────────
@@ -31,6 +37,13 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
     );
   }
   return LocalDevAuthRepository(storage: storage);
+});
+
+/// B-APP-ORG (70, Emenda 1 §A4): o cliente da troca nasce NA HORA da troca,
+/// pela porta de sessão, com a chave guardada igual à viva (a T-b não o
+/// recusa) e a porta da renovação. Os testes trocam o adaptador por aqui.
+final tenantSwitchClientProvider = Provider<Dio Function()>((ref) {
+  return () => sessionHttpClient(ref, ref.read(authenticatedApiConfigProvider));
 });
 
 final authStateProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
@@ -89,6 +102,25 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     return current.session?.tokens.accessToken;
   }
 
+  /// B-APP-ORG (T-b): a chave da sessão autenticada de agora (`sessionKeyOf`),
+  /// ou `null` sem sessão autenticada. O cliente HTTP guarda a do nascimento.
+  String? get liveSessionKey => _sessionKey(state.asData?.value);
+
+  /// B-APP-ORG (69): as organizações que o 409 do último login ofereceu, ou
+  /// vazio. A lista vive só no erro do login ([TenantSelectionRequiredError]):
+  /// nada é gravado, e a senha fica só no formulário. Some quando outro login
+  /// começa (o estado vira carregando) ou termina.
+  List<TenantChoice> get loginTenantChoices => loginTenantChoicesOf(state);
+
+  /// B-APP-ORG (69): o "Voltar" da escolha. Sai dela sem pedido nenhum e sem
+  /// tocar no armazenamento; fora da escolha, não faz nada.
+  void dismissTenantChoice() {
+    if (loginTenantChoicesOf(state).isEmpty) return;
+    state = const AsyncValue.data(
+      AuthState(status: AuthStatus.unauthenticated),
+    );
+  }
+
   @override
   Future<AuthState> build() async {
     // dart format off
@@ -109,6 +141,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         await repo.commitRefreshed(refreshed);
         return AuthState(status: AuthStatus.authenticated, session: refreshed);
       } on ApiUnauthorizedError {
+        // dart format off
+        await _listenSessions.discardAll(); // queda na abertura: os tokens do diário vão para a revogação
+        // dart format on
         await _clearDevice(repo);
         return AuthState(
           status: AuthStatus.expired,
@@ -131,10 +166,36 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     required String password,
     String? tenantId,
   }) async {
+    // B-APP-AUTORIDADE-a (CA-01): o campo único decide o principal. Sem `@` é
+    // nome de usuário da autoridade: o login roda no estado PESSOAL da
+    // autoridade. Esta continua sendo a porta única do formulário — a falha
+    // volta para cá (a tela lê o `authStateProvider`); o sucesso move o router
+    // para `/authority` (o RouterNotifier ouve o provider da autoridade).
+    if (loginPrincipalKindFor(email) == PrincipalKind.authority) {
+      state = const AsyncValue.loading();
+      try {
+        // Aguarda a restauração (build) antes de mutar: impede uma sessão
+        // velha voltar da memória no meio do login.
+        await ref.read(authorityAuthStateProvider.future);
+        await ref
+            .read(authorityAuthStateProvider.notifier)
+            .login(username: email.trim(), password: password);
+        state = const AsyncValue.data(
+          AuthState(status: AuthStatus.unauthenticated),
+        );
+      } catch (e, st) {
+        state = AsyncValue.error(e, st);
+      }
+      return;
+    }
+
     _bumpEpoch(); // ciclo: login
     state = const AsyncValue.loading();
     final release = await _enterSessionLock();
     try {
+      // dart format off
+      await _listenSessions.discardAll(); // entrada: nada da escuta de antes fica
+      // dart format on
       final repo = ref.read(authRepositoryProvider);
       final session = await repo.login(
         email: email,
@@ -164,11 +225,43 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       _recordTelemetry((service) {
         return service.recordAppConnect(tenantId: session.user.tenantId);
       });
+    } on SecondFactorRequiredError catch (error) {
+      state = AsyncValue.data(AuthState.awaitingSecondFactor(error.challenge));
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     } finally {
       release();
     }
+  }
+
+  Future<void> verifySecondFactor(String code) async {
+    final current = state.asData?.value;
+    final challenge = current?.secondFactorChallenge;
+    if (challenge == null || challenge.purpose != SecondFactorPurpose.verify) {
+      return;
+    }
+    final repository = ref.read(authRepositoryProvider);
+    try {
+      final session = await repository.verifySecondFactor(
+        challengeToken: challenge.token,
+        code: code,
+      );
+      state = AsyncValue.data(
+        AuthState(status: AuthStatus.authenticated, session: session),
+      );
+    } on ApiError catch (error) {
+      state = AsyncValue.data(
+        AuthState.awaitingSecondFactor(
+          challenge,
+        ).copyWith(safeError: error.safeMessage),
+      );
+    }
+  }
+
+  void dismissSecondFactor() {
+    state = const AsyncValue.data(
+      AuthState(status: AuthStatus.unauthenticated),
+    );
   }
 
   /// B-USERS-ACESSO-SEG (T2): troca a senha provisória. Sucesso → sessão local
@@ -206,6 +299,82 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  /// B-APP-ORG (70, plano §4.2): troca a SESSÃO inteira para a organização
+  /// [tenantId] pelo `/auth/active-tenant`. Em qualquer falha, lança e a
+  /// sessão atual fica como está (nada gravado, época igual). Só o
+  /// `TenantSwitchOrchestrator` chama: ele fecha e reabre a porta da
+  /// sincronização, que este notifier NÃO lê (o coordenador o ouve; D-A2-3).
+  Future<void> switchTenant(String tenantId) async {
+    final current = state.asData?.value;
+    final session = current?.session;
+    if (current == null || !current.isAuthenticated || session == null) {
+      throw const ApiSessionExpiredError();
+    }
+    // dart format off
+    if (session.user.tenantId == tenantId) return; // já está nela: nada a trocar
+    // dart format on
+    // 2. A época do pedido, e o pedido fora da trava (a renovação usa a trava).
+    final requestEpoch = _epoch;
+    final previousTenantId = session.user.tenantId;
+    final repo = ref.read(authRepositoryProvider);
+    final client = ref.read(tenantSwitchClientProvider)();
+    final switched = await repo.switchTenant(
+      current: session,
+      tenantId: tenantId,
+      client: client,
+    );
+    final release = await _enterSessionLock();
+    try {
+      // dart format off
+        if (_epoch != requestEpoch) return; // 3. outro ciclo começou: o resultado é descartado
+        // dart format on
+      // dart format off
+        if (switched.user.tenantId != tenantId) throw const TenantSwitchMismatchError(); // 4. outra organização na resposta: fica na atual
+        // dart format on
+      // 5. O token de renovação de A, a sessão B gravada e a época nova.
+      final previousRefreshToken =
+          await _readStoredRefreshToken() ?? session.tokens.refreshToken;
+      // dart format off
+          await _listenSessions.discardAll(); // troca: a época antiga sai
+          // dart format on
+      try {
+        await repo.commitSwitched(switched);
+      } catch (_) {
+        // dart format off
+        _listenSessions.reopen(); // a troca não gravou: a sessão fica, e a escuta volta
+        // dart format on
+        rethrow;
+      }
+      _bumpEpoch(); // ciclo: troca de organização
+      state = AsyncValue.data(
+        AuthState(
+          status: switched.mustChangePassword
+              ? AuthStatus.passwordChangeRequired
+              : AuthStatus.authenticated,
+          session: switched,
+        ),
+      );
+      // 6.
+      if (previousRefreshToken != null) {
+        // dart format off
+          await _revocations.revokeOrQueue(previousRefreshToken); // troca: a sessão anterior sai
+          // dart format on
+      }
+      // 7. Telemetria, sem bloquear: o DISCONNECT fica na fila de A (Emenda 1 §A5).
+      if (!switched.mustChangePassword) {
+        _recordTelemetry(
+          (service) => service.recordAppDisconnect(tenantId: previousTenantId),
+        );
+        _recordTelemetry(
+          (service) =>
+              service.recordAppConnect(tenantId: switched.user.tenantId),
+        );
+      }
+    } finally {
+      release();
+    }
+  }
+
   Future<void> logout() async {
     _bumpEpoch(); // ciclo: logout
     // Ω4C PR-13 — hook de ciclo: logout → APP_DISCONNECT (antes de limpar a
@@ -229,6 +398,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // definitiva do servidor.
     final release = await _enterSessionLock();
     try {
+      await _listenSessions.discardAll(); // Sair: as sessões de escuta saem
       final storedRefreshToken = await _readStoredRefreshToken();
       if (storedRefreshToken == null) return await _clearDeviceAfterLogout();
       // dart format off
@@ -241,6 +411,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   PendingRevocations get _revocations => ref.read(pendingRevocationsProvider);
+  ListenSessions get _listenSessions => ref.read(listenSessionsProvider);
 
   Future<void> _clearDeviceAfterLogout() async {
     final repo = ref.read(authRepositoryProvider);
@@ -361,6 +532,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     _bumpEpoch();
     final release = await _enterSessionLock();
     try {
+      await _listenSessions.discardAll(); // queda: as sessões de escuta saem
       final repo = ref.read(authRepositoryProvider);
       try {
         await repo.clearSession();
@@ -412,6 +584,16 @@ class RouterNotifier extends ChangeNotifier {
     _ref.listen<AsyncValue<AuthState>>(authStateProvider, (_, _) {
       notifyListeners();
     });
+    _ref.listen(locationGateProvider, (_, _) {
+      notifyListeners();
+    });
+    // B-APP-AUTORIDADE-a: a sessão da autoridade também move o router.
+    _ref.listen<AsyncValue<AuthorityAuthState>>(authorityAuthStateProvider, (
+      _,
+      _,
+    ) {
+      notifyListeners();
+    });
   }
 
   final Ref _ref;
@@ -455,6 +637,21 @@ String? _sessionKey(AuthState? state) {
   if (state == null || !state.isAuthenticated || session == null) return null;
   return sessionKeyOf(session);
 }
+
+/// B-APP-ORG (69): a lista da escolha de organização no login, lida do estado.
+/// Só um [TenantSelectionRequiredError] do login a traz; qualquer outro estado
+/// (carregando, outro erro, entrou) dá vazio.
+List<TenantChoice> loginTenantChoicesOf(AsyncValue<AuthState> state) {
+  // dart format off
+  if (state case AsyncError(error: final TenantSelectionRequiredError e)) return e.tenants; // a lista vem só do 409
+  // dart format on
+  return const <TenantChoice>[];
+}
+
+/// B-APP-ORG (69): o estado do login com a lista, para a tela de entrada.
+final loginTenantChoicesProvider = Provider<List<TenantChoice>>((ref) {
+  return loginTenantChoicesOf(ref.watch(authStateProvider));
+});
 
 /// Para quem precisa esperar a sessão (os dois `build` do bootstrap): a chave
 /// da sessão autenticada, pelo `selectAsync`.

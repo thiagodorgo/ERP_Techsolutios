@@ -93,6 +93,11 @@ export async function censoCamadas(injecao?: string): Promise<{ res: any; resumo
   const osA = wo.j.data.id;
   const disp = await chamar("POST", "/api/v1/operations/dispatches", H(ADM, "tenant_admin"), { workOrderId: osA, operatorUserId: tecA.id });
   await chamar("POST", "/api/v1/work-orders/" + osA + "/assign", H(ADM, "tenant_admin"), { userId: tecA.id });
+  const { getMemoryFieldLocationRepositoryForTests } = await imp("modules/field-location/field-location.service.ts");
+  await getMemoryFieldLocationRepositoryForTests().record({
+    tenantId: t.id, operatorUserId: tecA.id, source: "traccar", latitude: -23.55, longitude: -46.63,
+    recordedAt: new Date(), metadata: {},
+  });
   const runs = await chamar("GET", "/api/v1/mobile/checklist-runs?workOrderId=" + osA, H(ADM, "tenant_admin"));
   const runA = runs.j?.data?.[0]?.id; const dispA = disp.j?.data?.id;
   if (!osA || !runA || !dispA) { throw new Error("semente incompleta " + JSON.stringify({ osA, runA, dispA })); }
@@ -406,6 +411,11 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "src/config/business-time.ts: part.type === type",
     "src/modules/telemetry/telemetry.dto.ts: part.type === type",
     "src/modules/charging/charge.accrual.ts: p.type === type",
+    "src/modules/suppliers/supplier-access-scope.ts: link.type === expectedType",
+    "src/modules/suppliers/supplier-access-scope.ts: actual === expected",
+    "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",
+    "src/modules/suppliers/supplier-access-scope.ts: actual === (expected as { readonly equals: string }).equals",
+    "src/modules/suppliers/supplier-access-scope.repository.ts: item.type === type",
   ]);
   const CURINGAS_ACEITOS = new Set([
     "src/modules/mobile/mobile-evidence-sync.ts: type.includes(QQ.work_order_QQ)",
@@ -421,7 +431,7 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // D-07c-DESPACHO-ALVO). As `·07c-b` seguem aceitas aqui para que reabrir uma via acenda o T11, e não outro T.
   const IN_PROP = new Set(["OS·07a", "OS·07c-a", "VISTORIA·07c-b", "DESPACHO·07c-b", "EVIDENCIA-OS·07c-b", "VISTORIA·ESCOPO", "DESPACHO·ALVO", "EVIDENCIA-OS·ESCOPO", "OS·SEM-ALCANCE", "LOTE"]);
   const G07A = new Set(["ROTA PATCH /api/v1/work-orders/:workOrderId", "ROTA PATCH /api/v1/work-orders/:workOrderId/status", "PAR /api/v1/mobile/sync/work-order-actions · work_order.status_change"]);
-  const R = new Set(["ROTA POST /api/v1/mobile/telemetry", "ROTA POST /api/v1/fuel-logs", "ROTA PATCH /api/v1/fuel-logs/:fuelLogId", "ROTA POST /api/v1/damages", "ROTA POST /api/v1/expense-reports", "ROTA PATCH /api/v1/expense-reports/:reportId", "ROTA POST /api/v1/expense-reports/:reportId/items", "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt"]); // B-RDV-COMPROVANTE: upload do comprovante — mesma família R (RDV escrito pelo campo)
+  const R = new Set(["ROTA POST /api/v1/mobile/telemetry", "ROTA POST /api/v1/fuel-logs", "ROTA PATCH /api/v1/fuel-logs/:fuelLogId", "ROTA POST /api/v1/damages", "ROTA POST /api/v1/expense-reports", "ROTA PATCH /api/v1/expense-reports/:reportId", "ROTA POST /api/v1/expense-reports/:reportId/items", "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt", "ROTA POST /api/v1/impound-processes/:processId/checklist-runs", "ROTA POST /api/v1/impound-processes/:processId/inspection/photos"]); // B-RDV-COMPROVANTE: upload do comprovante — mesma família R (RDV escrito pelo campo). B-LEG-M02-01: vistoria do pátio por capacidade dedicada, tenant/process-scoped. B-LEG-M02-06b: foto da custódia escrita pelo campo, com tenant/processo e impound:inspect validados no serviço.
   // B-USERS-ACESSO-SEG (S7): "ROTA POST /api/v1/auth/password" entra em N — o campo alcança (todo usuário troca a
   // PRÓPRIA senha, só com o JWT), e a rota não toca OS, vistoria, despacho nem evidência.
   // B-ASS-08b — o webhook de cobrança entra em N (infra, sem módulo — S7 do plano): router próprio montado sob /api/v1
@@ -431,6 +441,30 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // `field_location:send` (como a posição) e a revogação só o ator com papel (como `/auth/password`); as duas só alcançam o
   // perfil do ator e não tocam OS, vistoria, despacho nem evidência.
   const N = new Set(["ROTA POST /api/v1/auth/login", "ROTA POST /api/v1/auth/refresh", "ROTA POST /api/v1/auth/logout", "ROTA POST /api/v1/auth/password", "ROTA POST /api/v1/notifications/fleet-alerts/run", "ROTA POST /api/v1/notifications/:notificationId/read", "ROTA POST /api/v1/notifications/read-all", "ROTA POST /api/v1/notifications/:notificationId/archive", "ROTA POST /api/v1/mobile/field-locations", "ROTA POST /api/v1/mobile/location-consent", "ROTA POST /api/v1/mobile/location-consent/revoke", "ROTA POST /api/v1/damages/:damageId/attachments", "ROTA POST /api/v1/attachments", "ROTA DELETE /api/v1/attachments/:attachmentId", "ROTA POST /api/v1/expense-reports/:reportId/submit", "ROTA POST /api/v1/webhooks/billing/:provider"]);
+  // B-LEG-M11-05 — as três rotas PÚBLICAS dos fluxos de conta entram em N pela MESMA regra de `/auth/login` e
+  // `/auth/refresh`: nascem sem `attachAuthenticatedActor` (o aceite de convite e a recuperação de senha são do
+  // portador do token de uso único, não de uma sessão), respondem igual com e sem permissão de campo e não tocam
+  // OS, vistoria, despacho nem evidência.
+  for (const chave of [
+    "ROTA POST /api/v1/auth/invitations/accept",
+    "ROTA POST /api/v1/auth/password-recovery/request",
+    "ROTA POST /api/v1/auth/password-recovery/complete",
+  ]) N.add(chave);
+  // B-LEG-M11-05F (E4-4) — as três rotas de DESAFIO do 2º fator entram em N pela MESMA regra: nascem sem
+  // `attachAuthenticatedActor`, o passe vai no corpo (nunca em Authorization) e a resposta é igual com e sem
+  // access token (prova em tests/b-leg-m11-05f-rotas-anonimas-mfa.test.ts). `/mfa/enroll` e `/mfa/confirm`
+  // exigem ator autenticado e por isso NÃO entram.
+  for (const chave of [
+    "ROTA POST /api/v1/auth/mfa/verify",
+    "ROTA POST /api/v1/auth/mfa/challenge/enroll",
+    "ROTA POST /api/v1/auth/mfa/challenge/confirm",
+  ]) N.add(chave);
+  // B-LEG-M08-03b (03b-a) — a preferência processFilters (PUT) entra em N: user-scoped (chave tenant+user em
+  // ui_preferences), alcança só o perfil do ator e não toca OS, vistoria, despacho nem evidência — mesmo critério
+  // do POST /api/v1/mobile/location-consent. A permissão segue impound:read (operator lembra o filtro).
+  N.add("ROTA PUT /api/v1/parties/process-filters/preferences");
+  // B-APP-AUTORIDADE R1 opção B: as rotas móveis saíram do app ERP e passaram ao portal público; portanto não
+  // pertencem mais ao censo desta aplicação.
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();
   for (const [k, n] of Object.entries(c3.contagem)) vivas.set(k, { k, n, tipo: k.split(" ")[0] });
@@ -441,7 +475,7 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   }
   for (const p of s3.pares) {
     const k = "PAR " + p.lote + " · " + p.type;
-    vivas.set(k, { k, n: 1, tipo: "PAR", p, prop: /^work_order(_material)?[.]/.test(p.type) || /^checklist/.test(p.type) || /^evidence[.]work_order_/.test(p.type), semAlcance: !p.field_technician.alcanca && !p.technician.alcanca });
+    vivas.set(k, { k, n: 1, tipo: "PAR", p, prop: /^work_order(_material)?[.]/.test(p.type) || /^checklist/.test(p.type) || /^evidence[.]work_order_/.test(p.type) || /^field_dispatch_/.test(p.type), semAlcance: !p.field_technician.alcanca && !p.technician.alcanca });
   }
   function porRegra(v: any): string {
     if (v.tipo === "MIDDLEWARE" || v.tipo === "ROTEADOR" || v.tipo === "SUBAPP") return v.tipo;
@@ -469,6 +503,9 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
       if (v.semAlcance) return "OS·SEM-ALCANCE";
       if (/^work_order(_material)?[.]/.test(t)) return "OS·07c-a";
       if (/^checklist/.test(t)) return "VISTORIA·ESCOPO";
+      // B-APP-ACEITE-DESPACHO: a resposta do técnico ao despacho (aceitar/recusar) é guardada pelo ALVO do despacho — o
+      // operador gravado nele (CAS em status + operator_user_id), a mesma régua de `PATCH …/dispatches/:dispatchId/status`.
+      if (/^field_dispatch_/.test(t)) return "DESPACHO·ALVO";
       return "EVIDENCIA-OS·ESCOPO";
     }
     if (/^expense_/.test(t)) return "R";

@@ -1,5 +1,11 @@
 import { env } from "../../config/env.js";
 import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import {
   InMemoryTeamRepository,
   type TeamRepository,
 } from "./team.repository.js";
@@ -21,6 +27,7 @@ import {
   parseOptionalNotes,
   parseOptionalRoleInTeam,
   parseOptionalSearch,
+  parseOptionalTeamType,
   parseOptionalStatus,
   parseRequiredUuid,
   readOptionalBoolean,
@@ -29,11 +36,16 @@ import {
 type RawRecord = Record<string, unknown>;
 
 export class TeamService {
-  constructor(private readonly repository: TeamRepository) {}
+  constructor(
+    private readonly repository: TeamRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+  ) {}
 
   async list(actor: TeamActorContext, query: RawRecord): Promise<ListTeamsResult> {
+    const scope = await this.resolveScope(actor);
     const input: ListTeamsInput = {
       tenantId: actor.tenantId,
+      allowedTeamIds: scope.organizationWide ? undefined : [...scope.teamIds],
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
@@ -44,9 +56,15 @@ export class TeamService {
   }
 
   async create(actor: TeamActorContext, body: RawRecord): Promise<Team> {
+    const scope = await this.resolveScope(actor);
+    if (!scope.organizationWide) {
+      throw new TeamError(403, "TEAM_SCOPE_FORBIDDEN", "forbidden", "Team scope does not allow this operation.");
+    }
+
     return this.repository.create({
       tenantId: actor.tenantId,
       name: parseName(body.name),
+      type: parseOptionalTeamType(body.type) ?? "operational",
       leaderUserId: parseOptionalLeaderUserId(body.leader_user_id ?? body.leaderUserId),
       status: parseOptionalStatus(body.status) ?? "active",
       notes: parseOptionalNotes(body.notes),
@@ -63,6 +81,11 @@ export class TeamService {
       throw new TeamError(404, "TEAM_NOT_FOUND", "not_found", "Team was not found.");
     }
 
+    const scope = await this.resolveScope(actor);
+    if (!canAccessScopedResource(scope, { teamId: team.id })) {
+      throw new TeamError(404, "TEAM_NOT_FOUND", "not_found", "Team was not found.");
+    }
+
     return team;
   }
 
@@ -72,6 +95,7 @@ export class TeamService {
       tenantId: actor.tenantId,
       teamId: parseRequiredUuid(teamId, "teamId"),
       name: body.name === undefined ? undefined : parseName(body.name),
+      type: body.type === undefined ? undefined : parseOptionalTeamType(body.type),
       leaderUserId: parseOptionalLeaderUserId(body.leader_user_id ?? body.leaderUserId),
       status: parseOptionalStatus(body.status),
       notes: parseOptionalNotes(body.notes),
@@ -111,6 +135,23 @@ export class TeamService {
       throw new TeamError(404, "TEAM_MEMBER_NOT_FOUND", "member_not_found", "Team member was not found.");
     }
   }
+
+  private resolveScope(actor: TeamActorContext) {
+    if (!this.accessScopes) {
+      return Promise.resolve(resolveUserLegacyOrganizationScope());
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+}
+
+function resolveUserLegacyOrganizationScope() {
+  return {
+    organizationWide: true,
+    branchIds: new Set<string>(),
+    yardIds: new Set<string>(),
+    teamIds: new Set<string>(),
+    authorityIds: new Set<string>(),
+  };
 }
 
 const memoryRepository = new InMemoryTeamRepository();
@@ -141,7 +182,8 @@ export function resetTeamRuntimeForTests(): void {
 
 async function createPrismaTeamService(): Promise<TeamService> {
   const { createPrismaTeamRepository } = await import("./team-prisma.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaTeamRepository();
 
-  return new TeamService(repository);
+  return new TeamService(repository, new RlsUserAccessScopeRepository(prisma));
 }

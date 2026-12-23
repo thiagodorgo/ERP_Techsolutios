@@ -6,7 +6,23 @@ import { handleAsyncRoute } from "../../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 
-export function createMeRouter(service: ICoreSaasService): Router {
+export type TowDriverMeResolver = (tenantId: string, userId: string) => Promise<{
+  readonly id: string;
+  readonly supplierId?: string;
+  readonly fullName?: string;
+  readonly usualVehicleId?: string;
+} | undefined>;
+
+export type AccessScopeMeResolver = (
+  tenantId: string,
+  userId: string,
+) => Promise<{ readonly organizationWide: boolean }>;
+
+export function createMeRouter(
+  service: ICoreSaasService,
+  resolveTowDriver?: TowDriverMeResolver,
+  resolveAccessScope?: AccessScopeMeResolver,
+): Router {
   const router = Router();
 
   // Este router é montado no prefixo amplo /api/v1. Limitar os middlewares a
@@ -42,6 +58,9 @@ export function createMeRouter(service: ICoreSaasService): Router {
           service.getTenantForActor(actor.tenantId, actor.tenantId),
         ]);
 
+        const towDriver = await resolveTowDriverActor(resolveTowDriver, actor.tenantId, actor.userId);
+        const scope = await resolveAccessScopeActor(resolveAccessScope, actor.tenantId, actor.userId);
+
         response.json({
           data: {
             user: {
@@ -57,6 +76,8 @@ export function createMeRouter(service: ICoreSaasService): Router {
             },
             roles: [...actor.roles],
             permissions: [...actor.permissions],
+            towDriver: towDriver ?? null,
+            ...meAccessScopeField(scope),
           },
         });
       } catch (err) {
@@ -107,4 +128,47 @@ export function createMeRouter(service: ICoreSaasService): Router {
   );
 
   return router;
+}
+
+async function resolveTowDriverActor(
+  resolver: TowDriverMeResolver | undefined,
+  tenantId: string,
+  userId: string,
+): Promise<{
+  id: string;
+  supplierId: string | null;
+  fullName: string | null;
+  usualVehicleId: string | null;
+} | undefined> {
+  if (!resolver) return undefined;
+  try {
+    const info = await resolver(tenantId, userId);
+    if (!info) return undefined;
+    return {
+      id: info.id,
+      supplierId: info.supplierId ?? null,
+      fullName: info.fullName ?? null,
+      usualVehicleId: info.usualVehicleId ?? null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function resolveAccessScopeActor(
+  resolver: AccessScopeMeResolver | undefined,
+  tenantId: string,
+  userId: string,
+): Promise<{ readonly organizationWide: boolean } | undefined> {
+  try {
+    return await resolver?.(tenantId, userId);
+  } catch {
+    return undefined;
+  }
+}
+
+export function meAccessScopeField(
+  scope: { readonly organizationWide: boolean } | undefined,
+): { readonly accessScope: { readonly organizationWide: boolean } | null } {
+  return { accessScope: scope ?? null };
 }

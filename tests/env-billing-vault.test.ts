@@ -10,12 +10,13 @@ import { envSchema } from "../src/config/env.js";
 // A mesma base de produção do tests/env-geocoding.test.ts: satisfaz todos os gates de produção da casa.
 const PROD_BASE = {
   NODE_ENV: "production",
-  JWT_SECRET: "a-real-production-secret",
+  JWT_SECRET: "a-real-production-secret-with-32-plus-chars",
   JWT_REFRESH_SECRET: "a-real-production-refresh-secret",
   CORS_ORIGIN: "https://app.exemplo.com",
   PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
   PORTAL_LOG_SECRET: "a-real-production-portal-log-secret",
   PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   CORE_SAAS_PERSISTENCE: "prisma",
@@ -24,6 +25,11 @@ const PROD_BASE = {
   REDIS_URL: "redis://redis.interno.exemplo.com:6379",
   // B-ASS-08: um ambiente de produção completo tem a URL pública do webhook (exigida quando o canal liga).
   BILLING_WEBHOOK_PUBLIC_BASE_URL: "https://hooks.exemplo.com",
+  // B-EVIDENCIA-DURAVEL — a trava G-STORAGE-DURAVEL do env.ts: produção só sobe com o armazenamento durável da D-014.
+  CHECKLIST_STORAGE_PROVIDER: "s3",
+  CHECKLIST_STORAGE_S3_BUCKET: "erp-teste-evidencia",
+  CHECKLIST_STORAGE_S3_REGION: "us-east-1",
+  CHECKLIST_STORAGE_S3_ENDPOINT: "https://s3.us-east-1.amazonaws.com",
 };
 
 const KEY = randomBytes(32).toString("base64");

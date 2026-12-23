@@ -23,27 +23,27 @@ import type { User, UsersApiContext } from "../users.types";
 // (`users:grant_organization_view`); o servidor continua sendo a autoridade (403 vira frase).
 
 const BOX: CSSProperties = {
-  background: "#fff",
-  border: "1px solid #e2e8f0",
+  background: "var(--surface-panel)",
+  border: "1px solid var(--border-subtle)",
   borderRadius: 10,
   padding: "12px 14px",
   display: "flex",
   flexDirection: "column",
   gap: 8,
 };
-const BOX_ON: CSSProperties = { ...BOX, borderColor: "#9fd8ee", background: "#f4fbfe" };
-const INFO: CSSProperties = { display: "flex", flexDirection: "column", gap: 3, fontSize: 12, color: "#334155", lineHeight: 1.45 };
+const BOX_ON: CSSProperties = { ...BOX, border: "1px solid color-mix(in srgb, var(--color-status-info) 45%, var(--surface-panel))", background: "color-mix(in srgb, var(--color-status-info) 7%, var(--surface-panel))" };
+const INFO: CSSProperties = { display: "flex", flexDirection: "column", gap: 3, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 };
 const INFO_LINE: CSSProperties = { display: "flex", gap: 7, alignItems: "flex-start", margin: 0 };
-const INFO_ICON: CSSProperties = { flexShrink: 0, marginTop: 2, color: "#64748b" };
+const INFO_ICON: CSSProperties = { flexShrink: 0, marginTop: 2, color: "var(--text-secondary)" };
 const ERROR_BOX: CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 8,
   flexWrap: "wrap",
   padding: "8px 10px",
-  border: "1px solid #fca5a5",
-  background: "#fef2f2",
-  color: "#b91c1c",
+  border: "1px solid color-mix(in srgb, var(--color-status-danger) 45%, var(--surface-panel))",
+  background: "color-mix(in srgb, var(--color-status-danger) 6%, var(--surface-panel))",
+  color: "color-mix(in srgb, var(--color-status-danger) 80%, var(--text-strong))",
   borderRadius: 8,
   fontSize: 12,
   fontWeight: 600,
@@ -54,22 +54,22 @@ const BADGE: CSSProperties = {
   gap: 4,
   fontSize: 10.5,
   fontWeight: 700,
-  color: "#0b6f96",
-  background: "#e6f6fc",
-  border: "1px solid #9fd8ee",
+  color: "var(--color-core-accent-strong)",
+  background: "color-mix(in srgb, var(--color-core-accent) 10%, var(--surface-panel))",
+  border: "1px solid color-mix(in srgb, var(--color-core-accent) 40%, var(--surface-panel))",
   padding: "1px 7px",
   borderRadius: 6,
   whiteSpace: "nowrap",
   lineHeight: 1.4,
 };
 
-/** O selo da linha (nunca um chip de perfil). O texto ao passar o ponteiro diz o efeito para aquele perfil. */
+/** O selo da linha (nunca um chip de perfil): só o ícone, para caber nas três aparências; o nome vai para o leitor de tela e o detalhe. O texto ao passar o ponteiro diz o efeito para aquele perfil. */
 export function OrganizationViewBadge({ roles }: { readonly roles: readonly string[] }) {
   const effect = organizationViewEffect(roles, true);
   return (
     <span className="pat-ov-badge" style={BADGE} title={`${roleLabel(ORGANIZATION_VIEW_ROLE)}: ${effect}`} data-selo="visao-da-organizacao">
-      <Eye size={11} aria-hidden="true" />
-      {roleLabel(ORGANIZATION_VIEW_ROLE)}
+      <Eye size={12} aria-hidden="true" />
+      <span className="sr-only">{roleLabel(ORGANIZATION_VIEW_ROLE)}</span>
     </span>
   );
 }
@@ -135,7 +135,7 @@ export function OrganizationViewControl({ user, context, isSelf, stale = false, 
       {failure ? (
         <div role="alert" style={ERROR_BOX}>
           <AlertTriangle size={14} aria-hidden="true" />
-          <span>{failure.feedback.message}</span>
+          <span style={{ flex: "1 1 200px" }}>{failure.feedback.message}</span>
           {failure.feedback.retryable ? (
             <button type="button" className="pat-link" onClick={() => void save(failure.granted)}>
               Tentar de novo

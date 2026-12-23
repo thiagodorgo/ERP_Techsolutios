@@ -2,10 +2,10 @@ import { useMemo } from "react";
 
 import { createFinancialAccount } from "../accounts/financial-accounts.service";
 import type { CreateFinancialAccountPayload, FinancialAccount } from "../accounts/financial-accounts.types";
-import { getFinancialTitle, payFinancialTitle } from "../titles/financial-titles.service";
-import type { BaixaPaymentMethod, FinancialTitle, PayFinancialTitlePayload } from "../titles/financial-titles.types";
-import { cancelCheque, getFinancialEntry, listPendingChequesForTitle, reconcileFinancialEntry, unlinkChequeFromTitle } from "./financial-entries.service";
-import type { DivergenceType, FinanceApiContext, FinancialEntry, ReconcilePayload, TitleCheque, UnlinkResult } from "./financial-entries.types";
+import { deleteFinancialTitle, getFinancialTitle, payFinancialTitle, updateFinancialTitle } from "../titles/financial-titles.service";
+import type { BaixaPaymentMethod, FinancialTitle, PatchFinancialTitlePayload, PayFinancialTitlePayload } from "../titles/financial-titles.types";
+import { cancelCheque, createFinancialEntry, deleteFinancialEntry, getFinancialEntry, listPendingChequesForTitle, reconcileFinancialEntry, reverseFinancialEntry, unlinkChequeFromTitle } from "./financial-entries.service";
+import type { CreateFinancialEntryPayload, DivergenceType, FinanceApiContext, FinancialEntry, ReconcilePayload, TitleCheque, UnlinkResult } from "./financial-entries.types";
 
 // B-SAN3-12b (§6.3 do plano) — as AÇÕES de dinheiro do Financeiro, as mesmas nas 3 aparências: baixar, reler o título,
 // ler os cheques pendentes do título, trocar a vinculação do cheque, cancelar o cheque desvinculado (E2/R5),
@@ -64,13 +64,15 @@ export type BaixaFields = {
   /** Data civil `YYYY-MM-DD` do recebimento/pagamento. */
   readonly date: string;
   readonly method: BaixaPaymentMethod;
+  /** B-LEG-M12-08H — histórico bancário escolhido; obrigatório no formulário. */
+  readonly financialCategoryId: string;
 };
 
 /** Corpo do POST /financial-titles/:id/pay (F1), ou null quando o formulário ainda não está completo. */
 export function payPayloadFor(fields: BaixaFields, clientActionId: string): PayFinancialTitlePayload | null {
   const amount = parseMoneyInput(fields.amountText);
-  if (!fields.accountId || !Number.isFinite(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date)) return null;
-  return { account_id: fields.accountId, amount, payment_method: fields.method, occurred_at: fields.date, client_action_id: clientActionId };
+  if (!fields.accountId || !fields.financialCategoryId || !Number.isFinite(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date)) return null;
+  return { account_id: fields.accountId, amount, payment_method: fields.method, occurred_at: fields.date, client_action_id: clientActionId, financial_category_id: fields.financialCategoryId };
 }
 
 export type ReconcileChoice = {
@@ -108,6 +110,12 @@ export type FinanceActions = {
   readonly reconcile: (entryId: string, payload: ReconcilePayload) => Promise<FinancialEntry>;
   readonly rereadEntry: (entryId: string) => Promise<FinancialEntry>;
   readonly createAccount: (payload: CreateFinancialAccountPayload) => Promise<FinancialAccount>;
+  readonly createEntry: (payload: CreateFinancialEntryPayload) => Promise<FinancialEntry>;
+  // B-J4-FINANCEIRO-DIA — estorno/exclusão de lançamento e edição/exclusão de título.
+  readonly reverseEntry: (entryId: string) => Promise<FinancialEntry>;
+  readonly deleteEntry: (entryId: string) => Promise<void>;
+  readonly updateTitle: (titleId: string, patch: PatchFinancialTitlePayload) => Promise<FinancialTitle>;
+  readonly deleteTitle: (titleId: string) => Promise<void>;
 };
 
 export function useFinanceActions(context: FinanceApiContext): FinanceActions {
@@ -121,6 +129,11 @@ export function useFinanceActions(context: FinanceApiContext): FinanceActions {
       reconcile: (entryId, payload) => reconcileFinancialEntry(context, entryId, payload),
       rereadEntry: (entryId) => getFinancialEntry(context, entryId),
       createAccount: (payload) => createFinancialAccount(context, payload),
+      createEntry: (payload) => createFinancialEntry(context, payload),
+      reverseEntry: (entryId) => reverseFinancialEntry(context, entryId),
+      deleteEntry: (entryId) => deleteFinancialEntry(context, entryId),
+      updateTitle: (titleId, patch) => updateFinancialTitle(context, titleId, patch),
+      deleteTitle: (titleId) => deleteFinancialTitle(context, titleId),
     }),
     [context],
   );

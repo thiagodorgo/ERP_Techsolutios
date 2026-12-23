@@ -6,14 +6,66 @@
 // Situação da filial — enum do backend. Rótulo PT-BR FEMININO ("Ativa"/"Inativa") no adapter.
 export type BranchStatus = "active" | "inactive";
 
+// B-LEG-M12-11 — dados cadastrais da empresa legada (= filial, D-M02-7). Todos opcionais/nulos.
+// B-LEG-M12-11b — entram CNPJ (14 dígitos; o servidor valida os dígitos verificadores) e o e-mail
+// da empresa. O logo vive no storage único de anexos; a filial carrega só `logoAttachmentId`.
+export type BranchCompanyFields = {
+  readonly cnpj: string | null;
+  readonly tradeName: string | null;
+  readonly stateRegistration: string | null;
+  readonly phone: string | null;
+  readonly companyEmail: string | null;
+  readonly postalCode: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly cityIbge: string | null;
+  readonly state: string | null;
+  readonly contactName: string | null;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+  readonly accountantName: string | null;
+  readonly accountantEmail: string | null;
+  readonly accountantPhone: string | null;
+};
+
+/** Timbre textual estreito devolvido pelo processo, sem identificadores do cadastro da filial. */
+export type IssuingLetterhead = {
+  readonly source: "BRANCH";
+  readonly displayName: string;
+  readonly cnpj: string | null;
+  readonly phone: string | null;
+  readonly companyEmail: string | null;
+  readonly address: {
+    readonly postalCode: string | null;
+    readonly street: string | null;
+    readonly number: string | null;
+    readonly district: string | null;
+    readonly city: string | null;
+    readonly state: string | null;
+  };
+};
+
+// F3 (B-FECHA-CADASTROS-USUARIO) — o setor é uma filial tipada (M12 pergunta 1 = A): `kind` separa Filial, Setor e UOP.
+export type BranchKind = "FILIAL" | "SETOR" | "UOP";
+
+export const BRANCH_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR", "UOP"];
+
 export type BranchItem = {
   readonly id: string;
   readonly name: string;
   readonly code: string;
+  readonly kind: BranchKind;
+  /** Filial-mãe (setor) ou setor-mãe (UOP); `null` na filial. */
+  readonly parentBranchId: string | null;
   readonly status: BranchStatus;
+  /** B-LEG-M12-11b — id do anexo com o logo (gerenciado pelas rotas de logo; nunca editável no form). */
+  readonly logoAttachmentId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
-};
+} & BranchCompanyFields;
 
 export type BranchesPagination = {
   readonly limit: number;
@@ -37,6 +89,8 @@ export type BranchActiveFilter = "all" | "active" | "inactive";
 export type BranchesFilters = {
   readonly search: string;
   readonly isActive: BranchActiveFilter;
+  /** F3 — tipo pedido ao servidor (`kind`); sem ele o servidor devolve todos os tipos. */
+  readonly kind?: BranchKind;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
 };
@@ -53,14 +107,17 @@ export type BranchesApiContext = {
 export type BranchCreatePayload = {
   readonly name: string;
   readonly code: string;
-};
+  /** F3 — só `SETOR` é cadastrado pela tela (UOP pede setor e pátio e fica para o fluxo de UOP). */
+  readonly kind?: BranchKind;
+  readonly parentBranchId?: string;
+} & Partial<BranchCompanyFields>;
 
 // Atualização — `code` é IMUTÁVEL (fica fora do payload na edição; input desabilitado com
 // dica). Desativar/reativar acontece pela transição de `status` no próprio modal.
 export type BranchUpdatePayload = {
   readonly name?: string;
   readonly status?: BranchStatus;
-};
+} & Partial<BranchCompanyFields>;
 
 export type BranchField = keyof BranchCreatePayload;
 

@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
-import type { ProcessDetail } from "../processes.types";
+import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
 
 // Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
@@ -17,10 +17,12 @@ export function ProcessIdentityCard({
   process,
   yardName,
   currentSpot,
+  vehicleTypeName,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
+  readonly vehicleTypeName?: string | null;
 }) {
   return (
     <>
@@ -32,12 +34,28 @@ export function ProcessIdentityCard({
           <Info label="Ano" value={process.vehicleYear != null ? String(process.vehicleYear) : "—"} />
           <Info label="Chassi" value={process.vehicleChassis ?? "—"} />
           <Info label="RENAVAM" value={process.vehicleRenavam ?? "—"} />
+          <Info label="Tipo de veículo" value={vehicleTypeName ?? "—"} />
+          <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
+          {process.sealNumber ? <Info label="Lacre" value={process.sealNumber} /> : null}
+          {process.engineNumber ? <Info label="Nº do motor" value={process.engineNumber} /> : null}
+          <Info label="Motorista" value={process.driverName ?? "—"} />
+          <Info label="Proprietário" value={process.ownerName ?? "—"} />
+          <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />
           <Info label="Órgão / agente" value={process.originAgentName ?? "—"} />
           <Info label="Nº do procedimento" value={process.authorityCaseNumber ?? "—"} />
           <Info label="Nº do auto/BO" value={process.incidentReportNumber ?? "—"} />
           <Info label="Entrada no pátio" value={formatDateTime(process.enteredAt)} />
+          {/* B-LEG-M12-12C: antes da recepção, a data que a entrada informou (vale só quando a recepção confirma). */}
+          {!process.enteredAt && process.declaredEnteredAt ? (
+            <Info label="Entrada informada" value={`${formatDateTime(process.declaredEnteredAt)} — confirma na recepção`} />
+          ) : null}
           {process.frozenAt ? <Info label="Congelamento" value={formatDateTime(process.frozenAt)} /> : null}
           {process.vehicleUnidentified && process.unidentifiedReason ? <Info label="Justificativa (não identificado)" value={process.unidentifiedReason} /> : null}
+          {process.removalCalledTime ? <Info label="Hora do chamado" value={process.removalCalledTime} /> : null}
+          {process.removalArrivalTime ? <Info label="Chegada ao local" value={process.removalArrivalTime} /> : null}
+          {process.removalDistanceKm ? <Info label="Km percorrido (só ida)" value={process.removalDistanceKm.replace(".", ",")} /> : null}
+          {process.removalOriginCity ? <Info label="Cidade de origem" value={process.removalOriginCity} /> : null}
+          {process.removalDestinationCity ? <Info label="Cidade de destino" value={process.removalDestinationCity} /> : null}
         </div>
       </Card>
 
@@ -48,6 +66,11 @@ export function ProcessIdentityCard({
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
             {currentSpot ? ` · Vaga ${currentSpot.code}` : process.yardId ? " · Sem vaga alocada" : ""}
           </span>
+        </div>
+        {/* B-LEG-M12-12b — setor e UOP da entrada, pelos nomes que o servidor resolve. */}
+        <div style={{ ...infoGrid, marginTop: 12 }}>
+          <Info label="Setor" value={process.branchName ?? "—"} />
+          <Info label="UOP" value={process.uopName ?? "—"} />
         </div>
       </Card>
     </>
@@ -61,6 +84,12 @@ function Info({ label, value }: { readonly label: string; readonly value: string
       <span style={valueStyle}>{value}</span>
     </div>
   );
+}
+
+function formatOwnerAddress(address: ProcessOwnerAddress | null | undefined): string {
+  if (!address) return "—";
+  const parts = [address.street, address.number, address.complement, address.neighborhood, address.city, address.state].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : "—";
 }
 
 export default ProcessIdentityCard;

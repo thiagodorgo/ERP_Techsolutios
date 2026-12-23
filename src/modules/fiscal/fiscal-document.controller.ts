@@ -1,0 +1,114 @@
+import type { Request } from "express";
+
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { toFiscalDocumentDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import type { FiscalDocumentService } from "./fiscal-document.service.js";
+
+export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
+
+// B-LEG-M07-02a — controle do documento fiscal. Auditoria só com IDs opacos, ação, status e tempo
+// (allowlist do plano §2): nada de tomador, documento, endereço, segredo ou tenant_id.
+export class FiscalDocumentController {
+  constructor(private readonly resolveService: FiscalDocumentServiceResolver) {}
+
+  async issue(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.issue(actor, this.target(request), request.body ?? {});
+    await this.audit(request, "fiscal.document.issue_requested", result.document.id, {
+      status: result.document.status,
+      replayed: result.replayed,
+    });
+    return { status: 202, data: toFiscalDocumentDto(result.document) };
+  }
+
+  async status(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.status(actor, this.target(request));
+    await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
+    return { status: 200, data: toFiscalDocumentDto(document) };
+  }
+
+  async read(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.read(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
+    return { status: 200, data: toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)) };
+  }
+
+  async refresh(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.refresh(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.refresh", document.id, { status: document.status });
+    return { status: 200, data: this.actionData(actor.permissions, document) };
+  }
+
+  async cancel(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 202, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  async archive(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.archiveRejected(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.archived", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 200, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  async fetchPdf(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.fetchPdf(actor, this.target(request));
+    await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
+    return result;
+  }
+
+  async listForProcess(request: Request) {
+    const [service, actor] = await this.context(request);
+    const rows = await service.listForProcess(actor, String(request.params.processId));
+    return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+  }
+
+  async list(request: Request) {
+    const [service, actor] = await this.context(request);
+    const page = await service.listFiscalDocuments(actor, request.query ?? {});
+    return {
+      status: 200,
+      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination },
+    };
+  }
+
+  async summarizeForProcesses(request: Request) {
+    const [service, actor] = await this.context(request);
+    const raw = typeof request.query.processIds === "string" ? request.query.processIds.split(",") : [];
+    return { status: 200, data: await service.summarizeForProcesses(actor, raw) };
+  }
+
+  private actionData(permissions: readonly string[], document: import("./fiscal-document.types.js").FiscalDocument) {
+    return permissions.includes("fiscal_documents:read")
+      ? toFiscalDocumentReadDto(document)
+      : { id: document.id, status: document.status };
+  }
+
+  private target(request: Request) {
+    return { processId: String(request.params.processId), chargeId: String(request.params.chargeId) };
+  }
+
+  private async context(request: Request) {
+    const tenantContext = requireTenantContext(request);
+    return [await this.resolveService(), {
+      ...tenantContext,
+      email: request.actor?.email,
+      authType: request.actor?.authType,
+    }] as const;
+  }
+
+  private audit(request: Request, action: string, resourceId: string, metadata: Record<string, unknown>) {
+    return recordRequestAuditBestEffort(request, { action, resourceType: "fiscal_document", resourceId, outcome: "success", severity: "info", metadata });
+  }
+}

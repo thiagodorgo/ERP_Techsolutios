@@ -4,6 +4,7 @@ import {
   assertAssignableRole,
   getRolePermissions,
   isValidRole,
+  isValidPermission,
   listRoleDefinitions,
   type Permission,
   type Role,
@@ -16,6 +17,8 @@ import {
   type AuthenticatedActor,
   type CreateTenantInput,
   type CreateUserInput,
+  type GrantedUserAccess,
+  type GrantUserAccessInput,
   type ListTenantOptions,
   type LoginCandidate,
   type SetOrganizationViewInput,
@@ -23,6 +26,8 @@ import {
   type TenantMembership,
   type UpdateUserInput,
   type User,
+  type UserPermissionGrant,
+  type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import { MAX_LOGIN_CANDIDATES } from "../../auth/anonymous-login.constants.js";
 import {
@@ -31,7 +36,10 @@ import {
 } from "../store/core-saas.store.js";
 import {
   TENANT_ADMIN_ROLE,
+  assertOrganizationViewTargetBelowActor,
+  assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "./tenant-admin-guard.js";
@@ -65,6 +73,8 @@ export class CoreSaasRegistry {
   private userSequence = 0;
   private auditSequence = 0;
   private identitySequence = 0;
+  private permissionGrantSequence = 0;
+  private readonly permissionGrants = new Map<string, UserPermissionGrant>();
   private readonly identities = new Map<string, { readonly id: string; readonly createdAt: Date }>();
   private readonly identityLinksByPair = new Map<string, MemoryIdentityLink>();
   private readonly identityLinkEvents: MemoryIdentityLinkEvent[] = [];
@@ -77,6 +87,8 @@ export class CoreSaasRegistry {
     this.userSequence = 0;
     this.auditSequence = 0;
     this.identitySequence = 0;
+    this.permissionGrantSequence = 0;
+    this.permissionGrants.clear();
     this.identities.clear();
     this.identityLinksByPair.clear();
     this.identityLinkEvents.length = 0;
@@ -205,6 +217,9 @@ export class CoreSaasRegistry {
       input.roles.map((role) => assertAssignableRole(this.validateRole(role))),
     );
 
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+
     // B-USERS-ACESSO-SEG (S6, ajuste 9 da crítica) — espelho do índice único (tenant_id, email) do
     // caminho Prisma: e-mail repetido na MESMA organização → 409, nada é gravado. Outra organização
     // aceita o mesmo e-mail (o e-mail nunca decide entre organizações).
@@ -224,6 +239,7 @@ export class CoreSaasRegistry {
       email,
       roles,
       branchIds: uniqueStrings(input.branchIds ?? []),
+      teams: [],
       status: input.status ?? "active",
       createdAt: new Date(),
     };
@@ -244,6 +260,20 @@ export class CoreSaasRegistry {
     });
 
     return savedUser;
+  }
+
+  grantUserAccess(
+    input: GrantUserAccessInput,
+    actor: AuthenticatedActor,
+  ): GrantedUserAccess {
+    if (input.tenantId !== actor.tenantId) throw accessDeniedAcrossTenants();
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor.roles, currentRoles: [], nextRoles: ["field_technician"] });
+    throw new CoreSaasError(
+      404,
+      "NOT_FOUND",
+      "login_not_found_in_group",
+      "Não há login com este e-mail no grupo.",
+    );
   }
 
   updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): User {
@@ -329,6 +359,9 @@ export class CoreSaasRegistry {
       next,
     });
 
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
+
     if (removesActiveTenantAdmin(current, next)) {
       const otherActiveAdmins = this.store
         .listUsersByTenant(user.tenantId)
@@ -379,6 +412,8 @@ export class CoreSaasRegistry {
     if (!user || user.tenantId !== input.tenantId) { // B-USERS-CONCESSAO:xt
       throw notFound("user_not_found", `User not found: ${input.userId}`);
     }
+
+    assertOrganizationViewTargetBelowActor({ actorRoles: actor?.roles, isSelf: actor?.userId === user.id, targetRoles: user.roles, targetPermissionKeys: [] });
 
     const has = user.roles.includes(ORGANIZATION_VIEW_ROLE);
 
@@ -569,15 +604,97 @@ export class CoreSaasRegistry {
 
     const user = this.store.findUserById(userId);
 
-    if (!user) {
+    if (!user || user.tenantId !== tenantId) {
       throw notFound("user_not_found", `User not found: ${userId}`);
     }
 
-    if (user.tenantId !== tenantId) {
-      throw accessDeniedAcrossTenants();
-    }
-
     return user;
+  }
+
+  listUserPermissionGrants(userId: string, tenantId: string): UserPermissionGrant[] {
+    this.getUserForTenant(userId, tenantId);
+    return [...this.permissionGrants.values()]
+      .filter((grant) => grant.userId === userId)
+      .sort((left, right) => left.permission.localeCompare(right.permission));
+  }
+
+  upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): UserPermissionGrant {
+    if (actor.tenantId !== input.tenantId) throw accessDeniedAcrossTenants();
+    this.getUserForTenant(input.userId, input.tenantId);
+    const permission = input.permission.trim();
+    const reason = input.reason.trim();
+    const startsAt = input.startsAt ?? new Date();
+    const expiresAt = input.expiresAt ?? null;
+    if (!isValidPermission(permission)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+    }
+    if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+    if (
+      input.effect === "allow" &&
+      expiresAt === null &&
+      permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-memory-exception
+    ) {
+      // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+    } else if (input.effect === "allow" && expiresAt === null) {
+      throw new CoreSaasError(
+        400,
+        "BAD_REQUEST",
+        "allow_expiration_required",
+        "Allow grants require an expiration.",
+      );
+    }
+    if (Number.isNaN(startsAt.getTime()) || (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= startsAt))) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
+    }
+    const key = `${input.tenantId}:${input.userId}:${permission}:${input.effect}`;
+    const previous = this.permissionGrants.get(key);
+    const now = new Date();
+    const grant: UserPermissionGrant = {
+      id: previous?.id ?? nextId("upg", ++this.permissionGrantSequence),
+      userId: input.userId,
+      permission,
+      effect: input.effect,
+      startsAt,
+      expiresAt,
+      revokedAt: null,
+      reason,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    };
+    this.permissionGrants.set(key, grant);
+    this.recordAudit({
+      action: "user_permission_grant.upserted",
+      actor_user_id: actor.userId,
+      tenant_id: input.tenantId,
+      metadata: {
+        before: previous ? memoryPermissionGrantAuditSnapshot(previous) : null,
+        after: memoryPermissionGrantAuditSnapshot(grant),
+      },
+    });
+    return grant;
+  }
+
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): void {
+    if (actor.tenantId !== tenantId) throw accessDeniedAcrossTenants();
+    const entry = [...this.permissionGrants.entries()].find(
+      ([key, grant]) => key.startsWith(`${tenantId}:`) && grant.id === grantId && grant.revokedAt === null,
+    );
+    if (!entry) throw notFound("grant_not_found", "Grant not found.");
+    const [key, grant] = entry;
+    const revoked = { ...grant, revokedAt: new Date(), updatedAt: new Date() };
+    this.permissionGrants.set(key, revoked);
+    this.recordAudit({
+      action: "user_permission_grant.revoked",
+      actor_user_id: actor.userId,
+      tenant_id: tenantId,
+      metadata: {
+        before: memoryPermissionGrantAuditSnapshot(grant),
+        after: memoryPermissionGrantAuditSnapshot(revoked),
+      },
+    });
   }
 
   listRoles(): RoleDefinition[] {
@@ -649,6 +766,18 @@ export class CoreSaasRegistry {
 }
 
 export { DEFAULT_ROLES };
+
+function memoryPermissionGrantAuditSnapshot(grant: UserPermissionGrant) {
+  return {
+    userId: grant.userId,
+    permission: grant.permission,
+    effect: grant.effect,
+    startsAt: grant.startsAt.toISOString(),
+    expiresAt: grant.expiresAt?.toISOString() ?? null,
+    revoked: grant.revokedAt !== null,
+    reason: grant.reason,
+  };
+}
 
 function assertTenantId(tenantId: string): void {
   if (!tenantId.trim()) {

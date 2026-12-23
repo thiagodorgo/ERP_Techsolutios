@@ -5,6 +5,15 @@ import type {
   AuctionClassification,
   AuctionEdictDto,
   AuctionEdictStatus,
+  AuctionEventChange,
+  AuctionEventDetail,
+  AuctionEventListItem,
+  AuctionEventStatus,
+  AuctionEventSummary,
+  AuctionFunnelProcessRow,
+  AuctionReleasedRow,
+  AuctionFunnelSummary,
+  AuctionLotRow,
   AuctionOutcome,
   AuctionStage,
   AuctionView,
@@ -96,6 +105,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "A reciclagem direta exige a classificação do bem como sucata ou inservível (§§16-18).";
     case "recycling_release_in_progress":
       return "Há uma liberação em andamento; o veículo não pode ir para reciclagem direta.";
+    case "recycling_blocked_by_renajud":
+      return "Veículo com Renajud ativo não pode ir para reciclagem. Dê baixa na restrição antes.";
     // Preparo do certame.
     case "prep_classification_not_conserved":
       return "A preparação do leilão exige um edital com classificação Conservado (art. 328).";
@@ -122,15 +133,50 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     // Consumação / inadimplência / reclamado.
     case "close_payment_unconfirmed":
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
+    case "self_confirmation_forbidden":
+      return "Você registrou este arremate. A confirmação do pagamento precisa ser feita por outra pessoa com acesso ao leilão, de qualquer pátio da organização.";
+    case "sale_author_unknown":
+      return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
       return "Informe o fundamento do ato para concluir esta ação.";
+    case "settle_after_auction_list":
+      return "Depois de lotado, arrematado ou encerrado, a quitação segue bloqueada e o retorno ao fluxo ocorre por retirada de quitado.";
+    case "auction_debts_settled":
+      return "O processo já está quitado para leilão; use ‘Retirar do leilão (quitado)’ para voltar à custódia ativa.";
+    case "auction_withdraw_not_settled":
+      return "A retirada do leilão exige livro quitado e reconciliação consistente para este processo.";
     // AuctionError do serviço.
     case "auction_not_eligible":
       return "Só um processo elegível a leilão pode registrar uma rodada do certame.";
     case "auction_edict_missing":
       return "Registre o edital desta rodada antes de lançar uma rodada deserta.";
+    case "auction_edict_not_found":
+      return "Registre o edital desta rodada antes de informar a avaliação.";
+    case "appraisal_locked_after_lot":
+      return "A avaliação não pode ser alterada depois que a rodada foi colocada em lote.";
+    case "appraisal_round_has_result":
+      return "A avaliação não pode ser alterada depois que a rodada teve resultado.";
+    case "deserted_round_not_lotted":
+      return "Esta rodada não é a que está em leilão. Atualize a página e confira.";
+    case "deserted_round_has_result":
+      return "Esta rodada já tem resultado registrado. Se o arrematante não pagou, registre o novo lote.";
+    case "prep_round_has_result":
+    case "lot_round_has_result":
+      return "Esta rodada já foi a leilão. Registre o edital de uma rodada nova.";
+    case "attempt_round_not_new":
+    case "default_round_not_new":
+      return "Já existe resultado numa rodada de número igual ou maior. Registre na rodada nova.";
+    case "resale_not_pending":
+      return "Este veículo não está aguardando revenda.";
+    case "resale_round_not_new":
+      return "Use uma rodada nova, com número maior que as rodadas já encerradas.";
+    case "auction_reading_stale":
+      return "As informações do leilão mudaram. Recarregue o dossiê e tente novamente.";
+    case "custody_seq_required":
+    case "custody_seq_invalid":
+      return "Recarregue o dossiê antes de concluir esta ação.";
     // Valores inválidos (avaliação/lance/arremate).
     case "appraisal_amount_invalid":
     case "min_bid_amount_invalid":
@@ -293,7 +339,17 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
   const edicts = (readArray(payload.edicts) ?? [])
     .map((item) => adaptEdict(item))
     .filter((item): item is AuctionEdictDto => Boolean(item));
-  return { status, strikeCount, maxAttempts, strikesRemaining, attempts, edicts };
+  return {
+    status,
+    strikeCount,
+    maxAttempts,
+    strikesRemaining,
+    attempts,
+    edicts,
+    resalePending: dataRecord.resalePending === true || dataRecord.resale_pending === true,
+    custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
+    closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
+  };
 }
 
 function adaptEdict(input: unknown): AuctionEdictDto | null {
@@ -373,15 +429,20 @@ export function buildRoundRows(view: AuctionView): AuctionRoundRow[] {
     }));
 }
 
+// B-LEILAO-REVENDA (E2.4/E2.4.2): ESPELHO client-side de isRoundNotNew, negado: a rodada nova é maior que toda rodada com resultado.
+export function isNewAuctionRound(view: AuctionView, roundNumber: number): boolean {
+  return view.attempts.every((attempt) => attempt.roundNumber < roundNumber);
+}
+
 // Rodada default sugerida para uma ação por estágio (o edital de maior rodada; a lotada p/ o arremate/consumação).
 export function defaultRoundForStage(view: AuctionView, stage: AuctionStage): number {
   if (stage === "lotted" || stage === "auctioned" || stage === "closed") {
     const lotted = view.edicts.find((edict) => edict.status === "LOTTED");
     if (lotted) return lotted.roundNumber;
   }
-  const maxEdictRound = view.edicts.reduce((max, edict) => Math.max(max, edict.roundNumber), 0);
+  const maxEdictRound = view.edicts.filter((edict) => isNewAuctionRound(view, edict.roundNumber)).reduce((max, edict) => Math.max(max, edict.roundNumber), 0);
   if (maxEdictRound > 0) return maxEdictRound;
-  return view.strikeCount + 1; // próxima rodada a designar (elegível sem editais ainda)
+  return Math.max(view.strikeCount, ...view.attempts.map((attempt) => attempt.roundNumber)) + 1; // próxima rodada nova a designar
 }
 
 function readArray(value: unknown): unknown[] | undefined {
@@ -409,4 +470,305 @@ function readNumber(input: Record<string, unknown> | undefined, keys: readonly s
     if (Number.isFinite(parsed)) return parsed;
   }
   return undefined;
+}
+
+// ── B-LEG-M06-01 (01c) — leilão administrativo como OBJETO (tela /patios/leiloes) ─────────────────────────────
+// Contagem inteira ≥ 0 do resumo/funil do servidor, OU `null` ("—"): null nunca vira 0 inventado (D-007). É a régua
+// de TODO número da tela — indicadores, selos de tendência, etapas do funil e contagem do calendário.
+export function readCount(raw: unknown, key: string): number | null {
+  const record = readRecord(raw);
+  if (!record) return null;
+  const value = record[key];
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.trunc(parsed);
+}
+
+// Rótulos PT-BR da situação do leilão NA TELA (white-label; nunca o código DRAFT/PUBLISHED na UI).
+const EVENT_SITUATION_LABELS: Record<AuctionEventSituationLike, string> = {
+  draft: "Lote em preparação",
+  published: "Lote preparado",
+  passed: "Data já passou",
+  cancelled: "Cancelado",
+};
+type AuctionEventSituationLike = "draft" | "published" | "passed" | "cancelled";
+
+export function auctionEventSituationLabel(situation: AuctionEventSituationLike): string {
+  return EVENT_SITUATION_LABELS[situation];
+}
+
+// Tom semântico (Chip/StatusPill) da situação: preparação=âmbar, lote preparado=azul, passou=cinza, cancelado=vermelho.
+export function auctionEventSituationTone(situation: AuctionEventSituationLike): ChipTone {
+  if (situation === "published") return "info";
+  if (situation === "cancelled") return "danger";
+  if (situation === "passed") return "audit";
+  return "warning";
+}
+
+// Tom da classificação do leilão: conservado=verde, sucata=âmbar, inservível=cinza; sem classe = pendente (roxo).
+export function auctionClassificationTone(classification: AuctionClassification | null): ChipTone {
+  if (classification === "CONSERVED") return "success";
+  if (classification === "SCRAP") return "warning";
+  if (classification === "UNRECOVERABLE") return "audit";
+  return "pending";
+}
+
+// Situação NA TELA a partir do status do servidor + data do leilão × hoje (fuso de São Paulo, passado pela tela).
+// O servidor só conhece DRAFT/PUBLISHED/CANCELLED; "Data já passou" é derivada aqui (PUBLISHED com data antes de hoje).
+export function computeAuctionSituation(status: AuctionEventStatus, auctionOn: string, today: string): AuctionEventSituationLike {
+  if (status === "CANCELLED") return "cancelled";
+  if (status === "PUBLISHED") return auctionOn < today ? "passed" : "published";
+  return "draft";
+}
+
+export function adaptAuctionEventListItem(input: unknown): AuctionEventListItem | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  const name = readString(item, ["name"]);
+  const auctionOn = readString(item, ["auction_on", "auctionOn"]);
+  if (!id || !name || !auctionOn) return null;
+  const classification = (readString(item, ["classification"]) ?? null) as AuctionClassification | null;
+  const status = (readString(item, ["status"]) ?? "DRAFT") as AuctionEventStatus;
+  return {
+    id,
+    branchId: null, // §allowlist: o id da filial não é renderizado; a tela usa só o nome.
+    branchName: readString(item, ["branch_name", "branchName"]) ?? null,
+    name,
+    auctionOn,
+    edictOn: readString(item, ["edict_on", "edictOn"]) ?? null,
+    classification,
+    classificationLabel: classification ? getClassificationLabel(classification) : null,
+    legacyClassificationLabel: readString(item, ["legacy_classification_label", "legacyClassificationLabel"]) ?? null,
+    classificationPending: item.classification_pending === true || item.classificationPending === true,
+    status,
+    version: readNumber(item, ["version"]) ?? 1,
+    publishedAt: readString(item, ["published_at", "publishedAt"]) ?? null,
+    cancelledAt: readString(item, ["cancelled_at", "cancelledAt"]) ?? null,
+    cancelledReason: readString(item, ["cancelled_reason", "cancelledReason"]) ?? null,
+    createdAt: readString(item, ["created_at", "createdAt"]) ?? auctionOn,
+    updatedAt: readString(item, ["updated_at", "updatedAt"]) ?? auctionOn,
+    lotCount: readCount(item, "lot_count") ?? readCount(item, "lotCount"),
+  };
+}
+
+export function adaptAuctionEventList(response: unknown): { items: AuctionEventListItem[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? []).map(adaptAuctionEventListItem).filter((item): item is AuctionEventListItem => Boolean(item));
+  return { items, total: readCount(payload, "total") ?? items.length };
+}
+
+function adaptAuctionEventChange(input: unknown): AuctionEventChange | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  return {
+    id,
+    version: readNumber(item, ["version"]) ?? 0,
+    // §2.8 — actor_id é id interno: NÃO é lido nem renderizado.
+    reason: readString(item, ["reason"]) ?? null,
+    createdAt: readString(item, ["created_at", "createdAt"]) ?? new Date().toISOString(),
+  };
+}
+
+export function adaptAuctionEventDetail(response: unknown): AuctionEventDetail | null {
+  const base = adaptAuctionEventListItem(response);
+  if (!base) return null;
+  const payload = readRecord(response);
+  const changes = (readArray(payload?.changes) ?? [])
+    .map(adaptAuctionEventChange)
+    .filter((change): change is AuctionEventChange => Boolean(change))
+    .sort((a, b) => b.version - a.version);
+  return { ...base, changes };
+}
+
+export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const classification = (readString(item, ["classification"]) ?? null) as AuctionClassification | null;
+  const processRestricted = item.process_restricted === true || item.processRestricted === true;
+  const process = readRecord(item.process);
+  const restrictionAlerts = (readArray(process?.restriction_alerts ?? process?.restrictionAlerts) ?? [])
+    .map((alert) => (typeof alert === "string" ? alert : readString(readRecord(alert), ["label", "reason", "type"]) ?? null))
+    .filter((alert): alert is string => Boolean(alert));
+  return {
+    id,
+    processId: readString(item, ["process_id", "processId"]) ?? "",
+    classification,
+    classificationLabel: classification ? getClassificationLabel(classification) : null,
+    status: readString(item, ["status"]) ?? "PLANNED",
+    processRestricted,
+    // §allowlist/recorte: processo restrito (fora do recorte do ator) nunca mostra placa nem veículo.
+    plate: processRestricted || !process ? null : readString(process, ["plate"]) ?? null,
+    vehicleLabel: processRestricted || !process ? null : readString(process, ["vehicle_label", "vehicleLabel"]) ?? null,
+    vehicleTypeName: processRestricted || !process ? null : readString(process, ["vehicle_type_name", "vehicleTypeName"]) ?? null,
+    enteredAt: process ? readString(process, ["entered_at", "enteredAt"]) ?? null : null,
+    restrictionAlerts,
+  };
+}
+
+export function adaptAuctionLotList(response: unknown): { items: AuctionLotRow[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? []).map(adaptAuctionLotRow).filter((lot): lot is AuctionLotRow => Boolean(lot));
+  return { items, total: readCount(payload, "total") ?? items.length };
+}
+
+export function adaptAuctionEventSummary(response: unknown): AuctionEventSummary | null {
+  const raw = readRecord(response);
+  if (!raw) return null;
+  const byMonth = (readArray(raw.by_month ?? raw.byMonth) ?? []).map((entry) => {
+    const record = readRecord(entry) ?? {};
+    return { month: readString(record, ["month"]) ?? "", events: readCount(record, "events") ?? 0, lots: readCount(record, "lots") ?? 0 };
+  });
+  const byClassification = (readArray(raw.by_classification ?? raw.byClassification) ?? []).map((entry) => {
+    const record = readRecord(entry) ?? {};
+    return { classification: (readString(record, ["classification"]) ?? null) as AuctionClassification | null, events: readCount(record, "events") ?? 0 };
+  });
+  const branches = (readArray(raw.branches) ?? []).map((entry) => {
+    const record = readRecord(entry) ?? {};
+    // §allowlist: o id da filial fica no filtro (query), mas nunca é renderizado; a tela usa só o nome.
+    return { id: readString(record, ["id"]) ?? null, name: readString(record, ["name"]) ?? null, events: readCount(record, "events") ?? 0 };
+  });
+  const calendarRecord = readRecord(raw.calendar) ?? {};
+  const days = (readArray(calendarRecord.days) ?? []).map((entry) => {
+    const record = readRecord(entry) ?? {};
+    return { date: readString(record, ["date"]) ?? "", auctions: readCount(record, "auctions") ?? 0, edicts: readCount(record, "edicts") ?? 0 };
+  });
+  const nextEventRecord = readRecord(raw.next_event ?? raw.nextEvent);
+  const nextEvent = nextEventRecord
+    ? {
+        id: readString(nextEventRecord, ["id"]) ?? "",
+        name: readString(nextEventRecord, ["name"]) ?? "",
+        auctionOn: readString(nextEventRecord, ["auction_on", "auctionOn"]) ?? "",
+        edictOn: readString(nextEventRecord, ["edict_on", "edictOn"]) ?? null,
+        publishedAt: readString(nextEventRecord, ["published_at", "publishedAt"]) ?? null,
+        status: (readString(nextEventRecord, ["status"]) ?? "DRAFT") as AuctionEventStatus,
+        classification: (readString(nextEventRecord, ["classification"]) ?? null) as AuctionClassification | null,
+        lotCount: readCount(nextEventRecord, "lot_count") ?? readCount(nextEventRecord, "lotCount"),
+        restrictionAlertCount: readCount(nextEventRecord, "restriction_alert_count") ?? readCount(nextEventRecord, "restrictionAlertCount"),
+      }
+    : null;
+  return {
+    today: readString(raw, ["today"]) ?? "",
+    active: readCount(raw, "active"),
+    cancelled: readCount(raw, "cancelled"),
+    draft: readCount(raw, "draft"),
+    published: readCount(raw, "published"),
+    passed: readCount(raw, "passed"),
+    next30: readCount(raw, "next_30") ?? readCount(raw, "next30"),
+    next7: readCount(raw, "next_7") ?? readCount(raw, "next7"),
+    noClassification: readCount(raw, "no_classification") ?? readCount(raw, "noClassification"),
+    lotsUpcoming: readCount(raw, "lots_upcoming") ?? readCount(raw, "lotsUpcoming"),
+    createdLast30: readCount(raw, "created_last_30") ?? readCount(raw, "createdLast30"),
+    publishedLast7: readCount(raw, "published_last_7") ?? readCount(raw, "publishedLast7"),
+    byMonth,
+    byClassification,
+    branches,
+    calendar: { month: readString(calendarRecord, ["month"]) ?? "", days },
+    nextEvent,
+  };
+}
+
+export function adaptAuctionFunnel(response: unknown): AuctionFunnelSummary {
+  const raw = readRecord(response);
+  const stages = (readArray(raw?.stages) ?? []).map((entry) => {
+    const stage = readRecord(entry) ?? {};
+    return { status: (readString(stage, ["status"]) ?? "") as ImpoundStatus, count: readCount(stage, "count") };
+  });
+  const eligible = readRecord(raw?.eligible_without_lot ?? raw?.eligibleWithoutLot);
+  const byVehicleType = (readArray(eligible?.by_vehicle_type ?? eligible?.byVehicleType) ?? []).map((entry) => {
+    const record = readRecord(entry) ?? {};
+    return {
+      vehicleTypeId: readString(record, ["vehicle_type_id", "vehicleTypeId"]) ?? null,
+      name: readString(record, ["name"]) ?? null,
+      count: readCount(record, "count") ?? 0,
+    };
+  });
+  return {
+    stages,
+    total: readCount(raw, "total"),
+    eligibleWithoutLot: { total: readCount(eligible, "total"), byVehicleType },
+  };
+}
+
+// Linha da aba "Veículos no funil" a partir do DTO do impound (/impound-processes). daysInYard = de enteredAt a hoje.
+export function adaptAuctionFunnelProcessRow(input: unknown, nowMs: number): AuctionFunnelProcessRow | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const plate = readString(item, ["vehiclePlate", "vehicle_plate"]) ?? null;
+  const unidentified = item.vehicleUnidentified === true || item.vehicle_unidentified === true;
+  const brandModel = [readString(item, ["vehicleBrand", "vehicle_brand"]), readString(item, ["vehicleModel", "vehicle_model"])].filter(Boolean).join(" ");
+  const vehicleLabel = plate ?? (brandModel || (unidentified ? "Não identificado" : "Sem placa informada"));
+  const enteredAt = readString(item, ["enteredAt", "entered_at"]) ?? null;
+  const daysInYard = enteredAt ? Math.max(0, Math.floor((nowMs - new Date(enteredAt).getTime()) / 86400000)) : null;
+  const event = readRecord(item.activeAuctionEvent ?? item.active_auction_event);
+  return {
+    id,
+    plate,
+    vehicleLabel,
+    vehicleTypeName: readString(item, ["vehicleTypeName", "vehicle_type_name"]) ?? null,
+    status: (readString(item, ["status"]) ?? "") as ImpoundStatus,
+    statusLabel: readString(item, ["statusLabel", "status_label"]) ?? "",
+    auctionEventName: event ? readString(event, ["name"]) ?? null : null,
+    enteredAt,
+    daysInYard: daysInYard !== null && Number.isFinite(daysInYard) ? daysInYard : null,
+    originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
+  };
+}
+
+export function adaptAuctionFunnelProcessList(response: unknown, nowMs: number): { items: AuctionFunnelProcessRow[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? [])
+    .map((raw) => adaptAuctionFunnelProcessRow(raw, nowMs))
+    .filter((row): row is AuctionFunnelProcessRow => Boolean(row));
+  const pagination = readRecord(payload?.pagination);
+  return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
+}
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — a lista "Liberados por leilão" (GET /impound-processes?queue=auction&status=AUCTION_CLOSED).
+// Só o que a tela mostra: nenhum campo de proprietário é lido (dado pessoal fica no dossiê).
+export function adaptAuctionReleasedRow(input: unknown, nowMs: number): AuctionReleasedRow | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const plate = readString(item, ["vehiclePlate", "vehicle_plate"]) ?? null;
+  const unidentified = item.vehicleUnidentified === true || item.vehicle_unidentified === true;
+  const brandModelColor = [
+    readString(item, ["vehicleBrand", "vehicle_brand"]),
+    readString(item, ["vehicleModel", "vehicle_model"]),
+    readString(item, ["vehicleColor", "vehicle_color"]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const enteredAt = readString(item, ["enteredAt", "entered_at"]) ?? null;
+  const days = enteredAt ? Math.max(0, Math.floor((nowMs - new Date(enteredAt).getTime()) / 86400000)) : null;
+  const event = readRecord(item.activeAuctionEvent ?? item.active_auction_event);
+  const sectorUop = [readString(item, ["branchName", "branch_name"]), readString(item, ["uopName", "uop_name"])].filter(Boolean).join(" · ");
+  return {
+    id,
+    plate,
+    sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
+    vehicleLabel: brandModelColor || (unidentified ? "Não identificado" : "Sem dados do veículo"),
+    auctionEventName: event ? readString(event, ["name"]) ?? null : null,
+    enteredAt,
+    daysInYard: days !== null && Number.isFinite(days) ? days : null,
+    originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
+    statusLabel: readString(item, ["statusLabel", "status_label"]) ?? "",
+    sectorUop: sectorUop || null,
+  };
+}
+
+export function adaptAuctionReleasedList(response: unknown, nowMs: number): { items: AuctionReleasedRow[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? [])
+    .map((raw) => adaptAuctionReleasedRow(raw, nowMs))
+    .filter((row): row is AuctionReleasedRow => Boolean(row));
+  const pagination = readRecord(payload?.pagination);
+  return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
 }

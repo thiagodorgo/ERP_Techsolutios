@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { DEFAULT_PAGE_SIZE, paginate } from "../../../../../components/dense-list";
 import type { PatiosDashboardSummary, YardOccupancySummary } from "../../../dashboard/dashboard.types";
+export { computeYardKpis } from "../../yards.adapter";
 import type { YardItem, YardsApiContext } from "../../yards.types";
 
 // B-APARENCIA-USUARIO — o que as 3 aparências de Pátios (A Padrão, B Analítica, C Mesa de pátio) compartilham.
@@ -25,17 +26,6 @@ export function occupancyBandTag(pct: number): { label: string; bg: string; fg: 
   return { label: "saudável", bg: "#DCFCE7", fg: "#15803D" };
 }
 
-/** KPIs derivados SÓ de dados reais. `summary` ausente/negado → recai nas contagens do cadastro (honesto). */
-export function computeYardKpis(items: readonly YardItem[]) {
-  const ativos = items.filter((yard) => yard.active);
-  return {
-    total: items.length,
-    ativos: ativos.length,
-    inativos: items.length - ativos.length,
-    capacidadePrevista: ativos.reduce((sum, yard) => sum + (yard.capacityHint ?? 0), 0),
-    semCapacidade: ativos.filter((yard) => yard.capacityHint === null).length,
-  };
-}
 
 /** Convite do protótipo: só com 1 pátio REAL (total do servidor), sem filtro e para quem pode criar. */
 export function shouldShowInvite(input: {
@@ -121,8 +111,20 @@ export function timezoneLabel(timezone: string): string {
   return TIMEZONE_LABELS[timezone] ?? timezone;
 }
 
+/** Fusos que o formulário oferece (rótulo legível; o valor gravado continua o identificador). */
+export const TIMEZONE_OPTIONS: readonly { readonly value: string; readonly label: string }[] = Object.entries(TIMEZONE_LABELS).map(([value, label]) => ({ value, label }));
+
 export type PatiosViewProps = {
   readonly items: readonly YardItem[];
+  /** B-LEG-M01-10 (A3) — lista filtrada no servidor (GET /yards?missing_fiscal=true). */
+  readonly missingFiscalItems: readonly YardItem[];
+  /** B-LEG-M01-10 (A3) — contagem de "sem dado fiscal" vinda do servidor (pagination.total). */
+  readonly missingFiscalTotal: number;
+  /** B-LEG-M01-10 (V8) — a consulta do filtro fiscal falhou: o bloco mostra "—" e a lista filtrada, o erro. */
+  readonly missingFiscalError?: boolean;
+  readonly onRetryMissingFiscal?: () => void;
+  readonly missingOnly: boolean;
+  readonly onToggleMissingOnly: () => void;
   readonly serverTotal: number;
   readonly partialWindow: boolean;
   readonly loading: boolean;
@@ -203,6 +205,24 @@ export function ActiveFilterChip({ label, onClear }: { readonly label: string | 
         <span>{`Filtro: ${label}`}</span>
         <button type="button" onClick={onClear} aria-label="Limpar filtro">
           ✕
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * B-LEG-M01-10 (V8) — estado de ERRO da lista filtrada por "Sem dado fiscal": a consulta ao servidor falhou, então a
+ * tela diz isso e oferece "Tentar de novo" — nunca "Nenhum pátio encontrado", que afirmaria um fato sem dado.
+ */
+export function FiscalFilterError({ onRetry }: { readonly onRetry?: () => void }) {
+  return (
+    <div className="pat-table__empty" role="alert">
+      <div className="pat-table__empty-title">Não foi possível consultar os pátios sem dado fiscal</div>
+      <div className="pat-table__empty-detail">
+        Verifique a conexão e tente novamente —{" "}
+        <button type="button" className="pat-link" onClick={() => onRetry?.()}>
+          Tentar de novo
         </button>
       </div>
     </div>

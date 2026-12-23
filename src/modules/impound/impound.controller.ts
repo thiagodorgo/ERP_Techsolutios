@@ -1,20 +1,39 @@
 import type { Request } from "express";
 
+import {
+  isMultipartAttachmentRequest,
+  parseMultipartAttachmentRequest,
+} from "../attachments/attachment.storage.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import {
   toCustodyEventListDto,
+  toEntryBranchOptionsDto,
+  toEntryChargePreviewDto,
+  toImpoundProcessDetailDto,
   toImpoundProcessDto,
   toImpoundProcessListDto,
+  toIssuingLetterheadDto,
+  toImpoundExitAggregatesDto,
+  toLegalRestrictionDto,
+  toLegalRestrictionListDto,
+  toOperationalProfileDto,
+  toProcessExitDto,
   toVerifyDto,
 } from "./impound.dto.js";
 import {
   toInspectionPhotoDto,
+  toInspectionPhotoHistoryDto,
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
+import { entryDraftRevision } from "./impound.intake.js";
+import { toEntryChargeSuggestionDto, toEntryOptionsDto } from "./impound.entry-options.js";
+import type { IntakeInspectionVersion } from "./impound.intake.types.js";
+import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
+import { ImpoundError } from "./impound.types.js";
 
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
 
@@ -24,28 +43,172 @@ export class ImpoundController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toImpoundProcessListDto(result) };
+    // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
+    // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
+    return {
+      body: toImpoundProcessListDto(result, {
+        canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
+        personalDataRead: actor.permissions.includes("parties:read_personal"),
+      }),
+    };
+  }
+
+  async exitAggregates(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.exitAggregates(actor, request.query as Record<string, unknown>);
+    return { body: toImpoundExitAggregatesDto(result) };
+  }
+
+  async auctionFunnel(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.auctionFunnel(actor);
+    return { body: result };
+  }
+
+  // B-LEG-M02-09 — fila de conferência de vistorias e fotos (leitura; impound:read + recorte do ator).
+  async listInspectionReview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listInspectionReview(actor, request.query as Record<string, unknown>);
+    return { body: toInspectionReviewDto(result) };
   }
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const process = await service.create(actor, request.body ?? {});
-    // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.created",
-      resourceType: "impound_process",
-      resourceId: process.id,
-      outcome: "success",
-      severity: "info",
-      metadata: { status: process.status },
-    });
-    return { status: 201, data: toImpoundProcessDto(process) };
+    let opened: Awaited<ReturnType<ImpoundService["openOrReplay"]>>;
+    try {
+      opened = await service.openOrReplay(actor, request.body ?? {});
+    } catch (error) {
+      // B-GRV-PROCESSO-ENTRADA-REENVIO — os dois 409 da abertura levam o próximo passo (id e situação) no corpo.
+      if (error instanceof ImpoundError && error.details !== undefined) {
+        return {
+          status: error.statusCode,
+          body: { error: { code: error.code, reason: error.reason, message: error.message, details: error.details } },
+        };
+      }
+      throw error;
+    }
+    const { process, replayed } = opened;
+    // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.
+    if (!replayed) {
+      // Auditoria best-effort SEM PII/valores (nada de placa/origem/BO em metadata — §2.8): só id/status.
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.created",
+        resourceType: "impound_process",
+        resourceId: process.id,
+        outcome: "success",
+        severity: "info",
+        metadata: { status: process.status },
+      });
+    }
+    // B-LEG-M12-12 — a entrada manual AVISA no momento quando não há tarifa vigente para a filial e a
+    // categoria do veículo (paridade com cobranca-pagamento-005); o motor de diárias segue falhando fechado.
+    const { createDefaultChargeService } = await import("../charging/charge.service.js");
+    const entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(actor.tenantId, process.id);
+    const data = { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] };
+    return replayed ? { status: 200, body: { data, replayed: true } } : { status: 201, data };
   }
 
+  // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (impound:read + charging:read; leitura, nada lançado).
+  async previewEntryCharges(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const preview = await service.previewEntryCharges(actor, request.query as Record<string, unknown>);
+    return { data: toEntryChargePreviewDto(preview) };
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — opções da abertura e item sugerido sem quantia (impound:create; leitura).
+  async listEntryOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryOptionsDto(await service.listEntryOptions(actor)) };
+  }
+
+  async suggestEntryCharge(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryChargeSuggestionDto(await service.suggestEntryCharge(actor, request.query as Record<string, unknown>)) };
+  }
+
+  // B-LEG-M12-12b — setores e UOPs do recorte (modal de entrada e filtro da lista).
+  async listBranchOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const options = await service.listBranchOptions(actor, request.query as Record<string, unknown>);
+    return { data: toEntryBranchOptionsDto(options) };
+  }
+
+  // B-LEG-M01-04a (A5) — dossiê: processo + restrições legais + perfil operacional. ADITIVO sobre a resposta
+  // anterior; caseNumber só aparece aqui, para ator com impound:read (A9/E6).
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const process = await service.get(actor, readRouteParam(request.params.processId));
-    return { data: toImpoundProcessDto(process) };
+    const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
+    return { data: toImpoundProcessDetailDto(detail) };
+  }
+
+  async getIssuingLetterhead(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const letterhead = await service.getIssuingLetterhead(actor, readRouteParam(request.params.processId));
+    return { data: toIssuingLetterheadDto(letterhead) };
+  }
+
+  // ── B-LEG-M01-04a: restrições legais e perfil operacional ───────────────────────────────────────────────
+  // Auditoria best-effort SEM dado sensível (§2.8/A9/T-11): só ID opaco, ação, tipo e origem. Motivo livre e
+  // número de processo judicial NUNCA entram em metadata, log ou resposta de erro.
+  async listLegalRestrictions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restrictions = await service.listLegalRestrictions(actor, readRouteParam(request.params.processId));
+    return { body: toLegalRestrictionListDto(restrictions) };
+  }
+
+  async createLegalRestriction(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restriction = await service.createLegalRestriction(
+      actor,
+      readRouteParam(request.params.processId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.legal_restriction.created",
+      resourceType: "process_legal_restriction",
+      resourceId: restriction.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { type: restriction.type, origin: restriction.origin },
+    });
+    return { status: 201, data: toLegalRestrictionDto(restriction) };
+  }
+
+  async updateLegalRestriction(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const restriction = await service.updateLegalRestriction(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.restrictionId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: restriction.validTo ? "impound.legal_restriction.closed" : "impound.legal_restriction.updated",
+      resourceType: "process_legal_restriction",
+      resourceId: restriction.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { type: restriction.type, origin: restriction.origin, closed: restriction.validTo !== undefined },
+    });
+    return { data: toLegalRestrictionDto(restriction) };
+  }
+
+  async updateOperationalProfile(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const profile = await service.updateOperationalProfile(
+      actor,
+      readRouteParam(request.params.processId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.operational_profile.updated",
+      resourceType: "process_operational_profile",
+      resourceId: profile.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {},
+    });
+    return { data: toOperationalProfileDto(profile) };
   }
 
   async update(request: Request) {
@@ -60,6 +223,20 @@ export class ImpoundController {
       metadata: { status: process.status },
     });
     return { data: toImpoundProcessDto(process) };
+  }
+
+  async grantLateEntry(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const grant = await service.grantLateEntry(actor, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.late_entry_granted",
+      resourceType: "impound_late_entry_grant",
+      resourceId: grant.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: { scope: grant.scope, validOn: grant.validOn },
+    });
+    return { status: 201, data: { id: grant.id, requesterUserId: grant.requesterUserId, scope: grant.scope, validOn: grant.validOn } };
   }
 
   async listEvents(request: Request) {
@@ -77,6 +254,14 @@ export class ImpoundController {
   async transition(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
+    let entryTariffWarning: { readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined;
+    if (typeof body.to === "string" && body.to.trim().toUpperCase() === "ACTIVE_CUSTODY") {
+      const { createDefaultChargeService } = await import("../charging/charge.service.js");
+      entryTariffWarning = await (await createDefaultChargeService()).getEntryTariffWarning(
+        actor.tenantId,
+        readRouteParam(request.params.processId),
+      );
+    }
     const process = await service.transition(actor, readRouteParam(request.params.processId), body);
     // Metadata: só o estado de destino (from é derivável; sem reason/PII no log de auditoria).
     await recordRequestAuditBestEffort(request, {
@@ -87,7 +272,118 @@ export class ImpoundController {
       severity: "info",
       metadata: { status: process.status },
     });
+    if (process.status === "ACTIVE_CUSTODY") {
+      return { data: { ...toImpoundProcessDto(process), warnings: entryTariffWarning ? [entryTariffWarning] : [] } };
+    }
     return { data: toImpoundProcessDto(process) };
+  }
+
+  async exitToOtherDestination(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.exitToOtherDestination(actor, readRouteParam(request.params.processId), request.body ?? {});
+    // ?4/allowlist: o metadata NAO carrega reason/destinationRef/placa ? so o minimo do ato.
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.exit_to_other_destination",
+      resourceType: "process_exit",
+      resourceId: result.exit.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: {
+        processId: result.exit.processId,
+        exitId: result.exit.id,
+        kind: result.exit.kind,
+        destinationType: result.exit.destinationType,
+        actorId: actor.userId,
+        occurredAt: result.exit.exitAt.toISOString(),
+      },
+    });
+    return { status: 201, data: toProcessExitDto(result.exit) };
+  }
+
+  async holdProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.holdProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.hold.created", resourceType: "impound_hold", resourceId: result.hold.id,
+      outcome: "success", severity: "warning", metadata: { processId: result.process.id, holdId: result.hold.id },
+    });
+    return { status: 201, data: { id: result.hold.id, status: result.process.status,
+      originStatus: result.hold.originStatus, activatedAt: result.hold.activatedAt.toISOString() } };
+  }
+
+  async releaseHold(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.releaseHold(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.hold.released", resourceType: "impound_hold", resourceId: result.hold.id,
+      outcome: "success", severity: "warning", metadata: { processId: result.process.id, holdId: result.hold.id },
+    });
+    return { data: { id: result.hold.id, status: result.process.status,
+      originStatus: result.hold.originStatus, releasedAt: result.hold.releasedAt?.toISOString() } };
+  }
+
+  async voidProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.voidProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.void.created", resourceType: "impound_void_action", resourceId: result.voidAction.id,
+      outcome: "success", severity: "warning",
+      metadata: { processId: result.process.id, voidActionId: result.voidAction.id },
+    });
+    return { status: 201, data: { id: result.voidAction.id, status: result.process.status,
+      occurredAt: result.voidAction.occurredAt.toISOString() } };
+  }
+
+  async reenterProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.reenterProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.reentry.created",
+      resourceType: "impound_reentry",
+      resourceId: result.reentry.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {},
+    });
+    return {
+      status: 201,
+      data: {
+        process: toImpoundProcessDto(result.process),
+        reentry: {
+          id: result.reentry.id,
+          originProcessId: result.reentry.originProcessId,
+          newProcessId: result.reentry.newProcessId,
+          reason: result.reentry.reason,
+          originExitAt: result.reentry.originExitAt.toISOString(),
+          declaredEnteredAt: result.reentry.declaredEnteredAt.toISOString(),
+          occurredAt: result.reentry.occurredAt.toISOString(),
+        },
+      },
+    };
+  }
+
+  // B-LEG-M01-01b — saída judicial. Auditoria allowlist {processId,exitId,kind,destinationType,actorId,occurredAt}:
+  // NUNCA número da ordem, vara, oficial, motivo ou saldo no AuditLog/log/erro (M11). O detalhe autorizado
+  // (resposta) preserva a referência; o termo emitido vai como termDocumentId (mecanismo versionado M01-07).
+  async exitByCourtOrder(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.exitByCourtOrder(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.exit_by_court_order",
+      resourceType: "process_exit",
+      resourceId: result.exit.id,
+      outcome: "success",
+      severity: "warning",
+      metadata: {
+        processId: result.exit.processId,
+        exitId: result.exit.id,
+        kind: result.exit.kind,
+        destinationType: result.exit.destinationType,
+        actorId: actor.userId,
+        occurredAt: result.exit.exitAt.toISOString(),
+      },
+    });
+    return { status: 201, data: { ...toProcessExitDto(result.exit), termDocumentId: result.termDocumentId ?? null } };
   }
 
   // ── PR-06: vistoria de recepção (I3) ──────────────────────────────────────────────────────────────────────
@@ -108,34 +404,113 @@ export class ImpoundController {
       severity: "info",
       metadata: { signatureStatus: inspection.signatureStatus },
     });
-    return { data: toIntakeInspectionDto(inspection) };
+    // A revisão muda a cada gravação: sem devolvê-la aqui, o segundo campo da MESMA pessoa sairia com a revisão
+    // velha e ela receberia um conflito contra si mesma (B-FECHA-RECEPCAO-TELA, E-1).
+    return { data: { ...toIntakeInspectionDto(inspection), draftRevision: entryDraftRevision(inspection) } };
+  }
+
+  // B-LEG-M02-10b — correção da vistoria concluída por versão nova (201). Auditoria só com versão e id: o
+  // texto do motivo, assinatura, storage key e organização externa NUNCA entram no metadado (§2.8/§3).
+  async correctInspection(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.correctInspection(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.inspection.corrected",
+      resourceType: "impound_intake_inspection_version",
+      resourceId: result.version.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { version: result.version.version, versionId: result.version.id },
+    });
+    return {
+      status: 201,
+      data: {
+        version: toInspectionVersionDto(result.version),
+        previous: toInspectionVersionDto(result.previous),
+        inspection: toIntakeInspectionDto(result.inspection),
+      },
+    };
+  }
+
+  async listInspectionVersions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listInspectionVersions(actor, readRouteParam(request.params.processId));
+    return { data: { currentVersion: result.currentVersion, items: result.items.map(toInspectionVersionDto) } };
   }
 
   async addInspectionPhoto(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const photo = await service.addInspectionPhoto(actor, readRouteParam(request.params.processId), request.body ?? {});
-    // §2.8: só id/set no metadata de auditoria (nunca fileUrl/storage_key/PII).
+    if (!isMultipartAttachmentRequest(request)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "multipart_required", "Inspection photo upload requires multipart/form-data.");
+    }
+    const processId = readRouteParam(request.params.processId);
+    const photo = await service.addInspectionPhoto(actor, processId, await parseMultipartAttachmentRequest(request));
+    // §2.8: só id/etapa/posição no metadata de auditoria (nunca fileUrl/storage_key/PII).
     await recordRequestAuditBestEffort(request, {
       action: "impound.inspection.photo_added",
       resourceType: "impound_intake_inspection_photo",
       resourceId: photo.id,
       outcome: "success",
       severity: "info",
-      metadata: { set: photo.set },
+      metadata: { stage: photo.stage, position: photo.position },
     });
-    return { status: 201, data: toInspectionPhotoDto(photo) };
+    return { status: 201, data: toInspectionPhotoDto(photo, processId) };
+  }
+
+  async downloadInspectionPhoto(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const file = await service.getInspectionPhotoDownload(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.photoId),
+    );
+    return { file };
+  }
+
+  async invalidateInspectionPhoto(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const photo = await service.invalidateInspectionPhoto(
+      actor,
+      processId,
+      readRouteParam(request.params.photoId),
+      request.body ?? {},
+    );
+    // §2.8: só id/etapa/posição no metadata de auditoria (motivo fica SÓ na cadeia probatória).
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.inspection.photo_invalidated",
+      resourceType: "impound_intake_inspection_photo",
+      resourceId: photo.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { stage: photo.stage, position: photo.position },
+    });
+    return { data: toInspectionPhotoHistoryDto(photo, processId) };
+  }
+
+  async listInspectionPhotosHistory(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const photos = await service.listInspectionPhotosHistory(actor, processId);
+    return { body: photos.map((photo) => toInspectionPhotoHistoryDto(photo, processId)) };
   }
 
   async completeInspection(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const requestedAt = Date.now();
     const inspection = await service.completeInspection(actor, readRouteParam(request.params.processId));
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.inspection.completed",
-      resourceType: "impound_intake_inspection",
-      resourceId: inspection.id,
-      outcome: "success",
-      severity: "info",
-    });
+    // Repetir a conclusão devolve o registro existente e não é um novo ato: só entra na auditoria a conclusão feita
+    // por ESTE pedido (B-FECHA-RECEPCAO-TELA, E-7), nunca a repetição atribuída a quem clicou depois.
+    const completedNow = inspection.completedAt !== undefined && inspection.completedAt.getTime() >= requestedAt && inspection.completedBy === actor.userId;
+    if (completedNow) {
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.inspection.completed",
+        resourceType: "impound_intake_inspection",
+        resourceId: inspection.id,
+        outcome: "success",
+        severity: "info",
+      });
+    }
     return { data: toIntakeInspectionDto(inspection) };
   }
 
@@ -186,4 +561,45 @@ export class ImpoundController {
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }
+}
+
+// B-LEG-M02-10b — versão da vistoria para o console autenticado. Allowlist: sem organização, sem storage key,
+// caminho, bucket ou bytes; fotos só por ID de anexo + etapa/posição. O motivo sai só aqui (histórico
+// autenticado), nunca em log nem em auditoria.
+const INSPECTION_VERSION_STATE_LABELS: Record<IntakeInspectionVersion["state"], string> = {
+  ORIGINAL: "Original",
+  CORRECTION: "Correção",
+};
+
+function toInspectionVersionDto(version: IntakeInspectionVersion) {
+  const snapshot = version.snapshot;
+  return {
+    id: version.id,
+    processId: version.processId,
+    inspectionId: version.inspectionId,
+    version: version.version,
+    state: version.state,
+    stateLabel: INSPECTION_VERSION_STATE_LABELS[version.state],
+    reason: version.reason ?? null,
+    authorId: version.authorId ?? null,
+    previousVersionId: version.previousVersionId ?? null,
+    createdAt: version.createdAt.toISOString(),
+    inspection: {
+      inspectedAt: snapshot.inspectedAt,
+      agentName: snapshot.agentName,
+      bodyworkState: snapshot.bodyworkState,
+      paintState: snapshot.paintState,
+      tiresState: snapshot.tiresState,
+      internalObjects: snapshot.internalObjects,
+      missingEquipment: snapshot.missingEquipment,
+      odometerKm: snapshot.odometerKm,
+      observations: snapshot.observations,
+      signerName: snapshot.signerName,
+      signatureStatus: snapshot.signatureStatus,
+      signedAt: snapshot.signedAt,
+      completedAt: snapshot.completedAt,
+      completedBy: snapshot.completedBy,
+      photos: snapshot.photos.map((photo) => ({ attachmentId: photo.attachmentId, stage: photo.stage, position: photo.position })),
+    },
+  };
 }

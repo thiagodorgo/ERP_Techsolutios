@@ -1,14 +1,37 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { adaptAuctionView, auctionActionErrorMessage } from "./auction.adapter";
+import {
+  adaptAuctionEventDetail,
+  adaptAuctionEventList,
+  adaptAuctionEventSummary,
+  adaptAuctionFunnel,
+  adaptAuctionFunnelProcessList,
+  adaptAuctionReleasedList,
+  adaptAuctionLotList,
+  adaptAuctionView,
+  auctionActionErrorMessage,
+} from "./auction.adapter";
 import type {
   AppraisalInput,
   AuctionApiContext,
+  AuctionEventDetail,
+  AuctionEventFilters,
+  AuctionEventListItem,
+  AuctionEventSummary,
+  AuctionFunnelProcessRow,
+  AuctionReleasedRow,
+  AuctionFunnelSummary,
+  AuctionLotRow,
   AuctionView,
+  CancelAuctionEventInput,
+  CreateAuctionEventInput,
+  DesertedAfterLotInput,
   DesertedAttemptInput,
   EdictInput,
+  PublishAuctionEventInput,
   SaleInput,
   UnrecoverableInput,
+  UpdateAuctionEventInput,
 } from "./auction.types";
 
 // Ω5P PR-15a — cliente do Leilão administrativo. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO
@@ -68,6 +91,7 @@ export async function registerEdict(context: AuctionApiContext, processId: strin
       round_number: input.roundNumber,
       edict_reference: input.edictReference.trim(),
     };
+    body.classification = input.classification;
     if (input.edictPlatform?.trim()) body.edict_platform = input.edictPlatform.trim();
     if (input.publishedAt?.trim()) body.published_at = input.publishedAt.trim();
     if (input.auctioneerRef?.trim()) body.auctioneer_ref = input.auctioneerRef.trim();
@@ -181,11 +205,198 @@ export async function defaultAuction(context: AuctionApiContext, processId: stri
 }
 
 // POST .../auction/reclaim (impound:transition, art. 26 §1º) — LOTTED→ACTIVE_CUSTODY (reclamado antes da venda).
-export async function reclaimBeforeSale(context: AuctionApiContext, processId: string, reason: string): Promise<AuctionView | null> {
+export async function reclaimBeforeSale(context: AuctionApiContext, processId: string, reason: string, custodySeq: number): Promise<AuctionView | null> {
   try {
-    const response = await apiRequest<unknown>(auctionPath(processId, "/reclaim"), { ...context, method: "POST", body: { reason: reason.trim() } });
+    const response = await apiRequest<unknown>(auctionPath(processId, "/reclaim"), { ...context, method: "POST", body: { reason: reason.trim(), custody_seq: custodySeq } });
     return adaptAuctionView(response);
   } catch (error) {
     rethrow(error);
   }
+}
+
+export async function recordDesertedAfterLot(context: AuctionApiContext, processId: string, input: DesertedAfterLotInput): Promise<AuctionView | null> {
+  try {
+    const desertedAfterLotBody = buildDesertedAfterLotBody(input);
+    const response = await apiRequest<unknown>(auctionPath(processId, "/deserted"), { ...context, method: "POST", body: desertedAfterLotBody });
+    return adaptAuctionView(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+export function buildDesertedAfterLotBody(input: DesertedAfterLotInput) {
+  const desertedAfterLotBody = { round_number: input.roundNumber, custody_seq: input.custodySeq, notes: input.notes };
+  return desertedAfterLotBody;
+}
+
+export async function relotForResale(context: AuctionApiContext, processId: string, roundNumber: number, custodySeq: number): Promise<AuctionView | null> {
+  try {
+    const response = await apiRequest<unknown>(auctionPath(processId, "/relot"), {
+      ...context,
+      method: "POST",
+      body: { round_number: roundNumber, custody_seq: custodySeq },
+    });
+    return adaptAuctionView(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST .../auction/withdraw-settled (impound:transition) — retira do rito quando o processo foi quitado antes do lote.
+export async function withdrawSettled(context: AuctionApiContext, processId: string): Promise<AuctionView | null> {
+  try {
+    const response = await apiRequest<unknown>(auctionPath(processId, "/withdraw-settled"), { ...context, method: "POST", body: {} });
+    return adaptAuctionView(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// ── B-LEG-M06-01 (01c) — cliente do leilão como OBJETO (tela /patios/leiloes) ─────────────────────────────────
+// Consome o servidor 01c-0 (/auction-events*, /impound-processes/auction-funnel). As LEITURAS deixam o ApiError
+// propagar (o hook classifica 403 → "acesso não permitido"); modo mock devolve lista e resumo VAZIOS e honestos
+// (D-007). As AÇÕES embrulham o reason do backend numa mensagem PT-BR white-label (AuctionActionError).
+
+// Montador da querystring da lista (D-007: só o que o filtro realmente pede vai à URL). A ordem e o nome dos
+// parâmetros são o contrato do backend (parseEventSituation/parseEventWindow/parseEventClassificationFilter).
+export function buildAuctionEventQuery(filters: AuctionEventFilters): string {
+  const query = new URLSearchParams();
+  if (filters.situation) query.set("situation", filters.situation);
+  if (filters.window) query.set("window", filters.window);
+  if (filters.classification) query.set("classification", filters.classification);
+  if (filters.branchId) query.set("branch_id", filters.branchId);
+  if (filters.auctionOnFrom) query.set("auction_on_from", filters.auctionOnFrom);
+  if (filters.auctionOnTo) query.set("auction_on_to", filters.auctionOnTo);
+  if (filters.onDate) query.set("on_date", filters.onDate);
+  if (filters.search?.trim()) query.set("search", filters.search.trim());
+  if (filters.sort) query.set("sort", filters.sort);
+  if (filters.order) query.set("order", filters.order);
+  if (filters.includeCancelled) query.set("includeCancelled", "true");
+  if (typeof filters.page === "number") query.set("page", String(filters.page));
+  if (typeof filters.limit === "number") query.set("limit", String(filters.limit));
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
+// GET /auction-events (screen:patios.auctions + impound:read). Mock → vazio honesto; erro propaga (o hook classifica).
+export async function listAuctionEvents(context: AuctionApiContext, filters: AuctionEventFilters = {}): Promise<{ items: AuctionEventListItem[]; total: number }> {
+  if (isMockMode()) return { items: [], total: 0 };
+  const response = await apiRequest<unknown>(`/auction-events${buildAuctionEventQuery(filters)}`, context);
+  return adaptAuctionEventList(response);
+}
+
+// GET /auction-events/summary — todos os indicadores. Mock → null (a tela mostra "—", nunca 0 inventado).
+export async function getAuctionEventSummary(context: AuctionApiContext): Promise<AuctionEventSummary | null> {
+  if (isMockMode()) return null;
+  const response = await apiRequest<unknown>("/auction-events/summary", context);
+  return adaptAuctionEventSummary(response);
+}
+
+// GET /auction-events/:id — o detalhe + a trilha de alterações. Mock → null.
+export async function getAuctionEvent(context: AuctionApiContext, eventId: string): Promise<AuctionEventDetail | null> {
+  if (isMockMode() || !eventId) return null;
+  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}`, context);
+  return adaptAuctionEventDetail(response);
+}
+
+// GET /auction-events/:id/lots — os veículos do leilão (lote). Mock → vazio.
+export async function listAuctionLots(context: AuctionApiContext, eventId: string): Promise<{ items: AuctionLotRow[]; total: number }> {
+  if (isMockMode() || !eventId) return { items: [], total: 0 };
+  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, context);
+  return adaptAuctionLotList(response);
+}
+
+// POST /auction-events (screen:patios.auctions + auction:manage) — cadastra o leilão. Idempotente por client_action_id.
+export async function createAuctionEvent(context: AuctionApiContext, input: CreateAuctionEventInput): Promise<AuctionEventListItem | null> {
+  try {
+    const body: Record<string, unknown> = { client_action_id: input.clientActionId, name: input.name.trim(), auction_on: input.auctionOn };
+    if (input.edictOn) body.edict_on = input.edictOn;
+    if (input.classification) body.classification = input.classification;
+    if (input.branchId) body.branch_id = input.branchId;
+    const response = await apiRequest<unknown>("/auction-events", { ...context, method: "POST", body });
+    return adaptAuctionEventDetail(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// PATCH /auction-events/:id (auction:manage) — corrige os dados. Depois de publicado, o motivo é obrigatório (servidor).
+export async function updateAuctionEvent(context: AuctionApiContext, eventId: string, input: UpdateAuctionEventInput): Promise<AuctionEventListItem | null> {
+  try {
+    const body: Record<string, unknown> = { expectedVersion: input.expectedVersion };
+    if (input.name !== undefined) body.name = input.name.trim();
+    if (input.auctionOn !== undefined) body.auction_on = input.auctionOn;
+    if (input.edictOn !== undefined) body.edict_on = input.edictOn;
+    if (input.classification !== undefined) body.classification = input.classification;
+    if (input.branchId !== undefined) body.branch_id = input.branchId;
+    if (input.reason?.trim()) body.reason = input.reason.trim();
+    const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}`, { ...context, method: "PATCH", body });
+    return adaptAuctionEventDetail(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST /auction-events/:id/cancel (auction:manage) — cancela o leilão (motivo obrigatório; versão esperada).
+export async function cancelAuctionEvent(context: AuctionApiContext, eventId: string, input: CancelAuctionEventInput): Promise<AuctionEventListItem | null> {
+  try {
+    const body = { expectedVersion: input.expectedVersion, reason: input.reason.trim() };
+    const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/cancel`, { ...context, method: "POST", body });
+    return adaptAuctionEventDetail(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST /auction-events/:id/publish (auction:manage) — publica o edital (versão esperada + data do edital).
+export async function publishAuctionEvent(context: AuctionApiContext, eventId: string, input: PublishAuctionEventInput): Promise<AuctionEventListItem | null> {
+  try {
+    const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/publish`, {
+      ...context,
+      method: "POST",
+      body: { expectedVersion: input.expectedVersion, edict_on: input.edictOn },
+    });
+    return adaptAuctionEventDetail(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// GET /impound-processes/auction-funnel (impound:read) — contagem por etapa + aptos sem leilão. Mock → vazio honesto.
+export async function getAuctionFunnel(context: AuctionApiContext): Promise<AuctionFunnelSummary> {
+  if (isMockMode()) return { stages: [], total: null, eligibleWithoutLot: { total: null, byVehicleType: [] } };
+  const response = await apiRequest<unknown>("/impound-processes/auction-funnel", context);
+  return adaptAuctionFunnel(response);
+}
+
+// GET /impound-processes?queue=auction (impound:read) — a lista de veículos do funil, por etapa. Mock → vazio.
+export async function listAuctionFunnelProcesses(
+  context: AuctionApiContext,
+  filters: { status?: string; withoutAuctionLot?: boolean } = {},
+): Promise<{ items: AuctionFunnelProcessRow[]; total: number }> {
+  if (isMockMode()) return { items: [], total: 0 };
+  const query = new URLSearchParams({ queue: "auction" });
+  if (filters.status) query.set("status", filters.status);
+  if (filters.withoutAuctionLot) query.set("without_auction_lot", "true");
+  const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
+  return adaptAuctionFunnelProcessList(response, Date.now());
+}
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — GET /impound-processes?queue=auction&status=AUCTION_CLOSED (impound:read): os veículos
+// "Liberados por leilão", paginados NO SERVIDOR (limit/offset), da entrada mais recente. Mock → vazio honesto (D-007).
+export const AUCTION_RELEASED_PAGE_SIZE = 20;
+
+export async function listAuctionReleasedProcesses(
+  context: AuctionApiContext,
+  filters: { page: number },
+): Promise<{ items: AuctionReleasedRow[]; total: number }> {
+  if (isMockMode()) return { items: [], total: 0 };
+  const query = new URLSearchParams({ queue: "auction" });
+  query.set("status", "AUCTION_CLOSED");
+  query.set("limit", String(AUCTION_RELEASED_PAGE_SIZE));
+  query.set("offset", String(Math.max(0, filters.page - 1) * AUCTION_RELEASED_PAGE_SIZE));
+  query.set("sort_by", "entered_at");
+  query.set("sort_dir", "desc");
+  const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
+  return adaptAuctionReleasedList(response, Date.now());
 }

@@ -1,0 +1,348 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
+
+// B-APP-ACEITE-DESPACHO — o que só o PostgreSQL REAL prova sobre a decisão do técnico enviada pelo app
+// (`POST /api/v1/mobile/sync/dispatch-actions`, `syncMobileDispatchActions`):
+//   T-03  a transição e o evento com o recibo interno são UMA transação: replay idêntico não cria segundo evento, o
+//         mesmo id com outro payload é conflito sem escrita, dois envios simultâneos da mesma ação gravam um evento só,
+//         e uma falha injetada no INSERT do evento deixa despacho e recibo intactos (o reenvio depois aplica);
+//   T-04  reatribuído entre a decisão e o envio: o ex-técnico recebe conflito, nada é gravado; quem nunca foi, rejected;
+//   T-05  recusa válida grava `failed` + código canônico + motivo; inválida não escreve; aceite grava só `accepted`;
+//   T-06  outra organização não acha o despacho nem o recibo — tudo sob um papel NOSUPERUSER NOBYPASSRLS, o mesmo
+//         caminho de produção (serviço padrão → repositório com RLS), com a postura do papel medida.
+//
+// Cada caso cria organizações DESCARTÁVEIS e as remove no `finally`, pelo id que semeou (nunca curinga).
+// Sem DATABASE_URL, o arquivo se declara pulado (forma canônica do runner).
+
+const connectionString = process.env.DATABASE_URL;
+const RULE_CODE = "dispatch_declined_by_technician";
+
+if (!connectionString) {
+  test("B-APP-ACEITE-DESPACHO no Postgres exige DATABASE_URL", {
+    skip: "Defina DATABASE_URL, suba o PostgreSQL e rode as migrações para executar este teste.",
+  });
+} else {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+
+  type Harness = Awaited<ReturnType<typeof bootstrap>>;
+  let harnessPromise: Promise<Harness> | undefined;
+  const harness = (): Promise<Harness> => (harnessPromise ??= bootstrap());
+
+  after(async () => {
+    if (!harnessPromise) return;
+    const h = await harnessPromise;
+    const { prisma } = await import("../src/database/prisma.js");
+    await prisma.$disconnect();
+    await h.role.drop();
+    await h.admin.$disconnect();
+  });
+
+  async function bootstrap() {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString!);
+    let roleUrl = "";
+    const role: EphemeralRole = await createEphemeralRole(admin, connectionString!, (url) => {
+      roleUrl = url;
+      return createPrismaClient(url);
+    });
+    const posture = (await admin.$queryRawUnsafe(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName)) as Array<{
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+    }>;
+    assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }], "o produto roda em papel NOSUPERUSER NOBYPASSRLS");
+    // O produto (singleton Prisma do serviço) passa a falar com o banco PELO PAPEL sem bypass.
+    process.env.DATABASE_URL = roleUrl;
+    const [{ resolvePermissionsForRoles }, wo, fd, sync, { env }] = await Promise.all([
+      import("../src/modules/core-saas/permissions/catalog.js"),
+      import("../src/modules/work-orders/work-order.service.js"),
+      import("../src/modules/field-dispatch/field-dispatch.service.js"),
+      import("../src/modules/mobile/mobile-dispatch-sync.js"),
+      import("../src/config/env.js"),
+    ]);
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
+    wo.resetWorkOrderRuntimeForTests();
+    fd.resetFieldDispatchRuntimeForTests();
+    const ordens = await wo.createDefaultWorkOrderService();
+    const nucleo = { getUserForTenant: async (id: string, tid: string) => ({ id, tenantId: tid, roles: ["field_technician"] }) };
+    const despachos = await fd.createDefaultFieldDispatchService(nucleo as never);
+    return { admin, role, resolvePermissionsForRoles, ordens, despachos, sync };
+  }
+
+  test("[T-03] replay idêntico → already_applied sem novo evento; mesmo id com outro payload → conflito sem escrita", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const id = randomUUID();
+      const r1 = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+      const r2 = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+      const r3 = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "decline", reasonCode: RULE_CODE, reasonText: "Outra coisa." });
+      assert.equal(r1.status, "applied", JSON.stringify(r1));
+      assert.equal(r2.status, "already_applied", JSON.stringify(r2));
+      assert.equal(r3.status, "conflict");
+      assert.equal(r3.conflict.conflict_type, "idempotency_payload_mismatch");
+      assert.equal((await c.linha(d)).status, "accepted");
+      assert.equal(await c.recibos(id), 1, "exatamente um recibo");
+      assert.equal(await c.eventos(d), 2, "criação + um aceite");
+    });
+  });
+
+  test("[T-03] dois envios simultâneos da mesma ação gravam um evento só e os dois respostas dizem que foi aplicada", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const id = randomUUID();
+      const [a, b] = await Promise.all([
+        c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" }),
+        c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" }),
+      ]);
+      assert.deepEqual([a.status, b.status].sort(), ["already_applied", "applied"], `${a.status} ${b.status}`);
+      assert.equal(await c.recibos(id), 1);
+      assert.equal(await c.eventos(d), 2);
+    });
+  });
+
+  test("[T-03] falha injetada no INSERT do evento: nada fica (despacho e recibo intactos); o reenvio depois aplica", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const id = randomUUID();
+      const nome = `bapp_aceite_inj_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      await runHarnessDdl(c.admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'BAPP_ACEITE_INJ'; END $f$`);
+      let erro: unknown;
+      try {
+        await runHarnessDdl(
+          c.admin,
+          `CREATE TRIGGER ${nome} BEFORE INSERT ON field_dispatch_events FOR EACH ROW WHEN (NEW.tenant_id = '${c.tenantId}'::uuid AND NEW.metadata->>'sync_client_action_id' = '${id}') EXECUTE FUNCTION ${nome}()`,
+        );
+        const falhou = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+        assert.equal(falhou.status, "retryable", JSON.stringify(falhou));
+        assert.equal((await c.linha(d)).status, "assigned", "o UPDATE do despacho voltou junto");
+        assert.equal((await c.linha(d)).accepted_at, null);
+        assert.equal(await c.recibos(id), 0);
+      } catch (error) {
+        erro = error;
+      } finally {
+        await dropHarnessObjects(c.admin, erro, [`DROP TRIGGER IF EXISTS ${nome} ON field_dispatch_events`, `DROP FUNCTION IF EXISTS ${nome}()`]);
+      }
+      if (erro !== undefined) throw erro;
+      const depois = await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" });
+      assert.equal(depois.status, "applied", JSON.stringify(depois));
+      assert.equal(await c.recibos(id), 1);
+    });
+  });
+
+  test("[T-04] reatribuído entre a decisão e o envio: ex-técnico em conflito, nunca-técnico rejected, banco intacto", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      await c.h.despachos.reassign(c.gestao, d, { operatorUserId: c.tecnicoB, reason: "Troca de turno." });
+      const antes = { linha: await c.linha(d), eventos: await c.eventos(d) };
+      const ex = await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" });
+      assert.equal(ex.status, "conflict", JSON.stringify(ex));
+      assert.equal(ex.conflict.conflict_type, "assignment_changed_pending_review");
+      assert.equal(ex.conflict.retriable, false);
+      const nunca = await c.decidir(c.tecnicoC, { dispatchId: d, decision: "accept", expected: "reassigned" });
+      assert.equal(nunca.status, "rejected");
+      assert.equal(nunca.error.reason, "not_assigned_to_actor");
+      assert.deepEqual({ linha: await c.linha(d), eventos: await c.eventos(d) }, antes, "nenhuma escrita");
+      // O status esperado errado também é conflito, sem escrita, para o técnico atual.
+      const velho = await c.decidir(c.tecnicoB, { dispatchId: d, decision: "accept", expected: "assigned" });
+      assert.equal(velho.status, "conflict");
+      assert.deepEqual({ linha: await c.linha(d), eventos: await c.eventos(d) }, antes);
+    });
+  });
+
+  test("[T-05a] recusa válida grava failed com código canônico e motivo obrigatório", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const r = await c.decidir(c.tecnicoA, { dispatchId: d, decision: "decline", reasonCode: RULE_CODE, reasonText: "  Guincho em manutenção.  " });
+      assert.equal(r.status, "applied", JSON.stringify(r));
+      const linha = await c.linha(d);
+      assert.equal(linha.status, "failed");
+      assert.equal(linha.reason, "Guincho em manutenção.");
+      const [evento] = await c.sql(
+        "SELECT to_status, metadata FROM field_dispatch_events WHERE tenant_id = $1::uuid AND dispatch_id = $2::uuid AND to_status = 'failed'",
+        [c.tenantId, d],
+      );
+      assert.equal(evento.metadata.reason_code, RULE_CODE);
+      assert.equal(evento.metadata.reason_text, "Guincho em manutenção.");
+      assert.equal(await c.eventos(d), 2, "um evento");
+    });
+  });
+
+  test("[T-05b] recusa ausente, branca ou acima de 500 rejeita sem escrita", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const antes = { linha: await c.linha(d), eventos: await c.eventos(d) };
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      const ausente = await c.decidir(c.tecnicoA, { id: ids[0], dispatchId: d, decision: "decline", reasonCode: RULE_CODE });
+      const branco = await c.decidir(c.tecnicoA, { id: ids[1], dispatchId: d, decision: "decline", reasonCode: RULE_CODE, reasonText: " \t " });
+      const longo = await c.decidir(c.tecnicoA, { id: ids[2], dispatchId: d, decision: "decline", reasonCode: RULE_CODE, reasonText: "a".repeat(501) });
+      assert.deepEqual(
+        [ausente, branco, longo].map((r) => [r.status, r.error?.reason]),
+        [
+          ["rejected", "reason_text_required"],
+          ["rejected", "reason_text_required"],
+          ["rejected", "reason_text_too_long"],
+        ],
+      );
+      assert.deepEqual({ linha: await c.linha(d), eventos: await c.eventos(d) }, antes);
+      for (const id of ids) assert.equal(await c.recibos(id), 0);
+    });
+  });
+
+  test("[T-05c] aceite grava apenas accepted e não inicia a caminho", async () => {
+    await comCenario(async (c) => {
+      const d = await c.despachar(c.tecnicoA);
+      const r = await c.decidir(c.tecnicoA, { dispatchId: d, decision: "accept" });
+      assert.equal(r.status, "applied");
+      const linha = await c.linha(d);
+      assert.equal(linha.status, "accepted");
+      assert.notEqual(linha.accepted_at, null);
+      assert.equal(linha.on_route_at, null);
+      const [{ n }] = await c.sql(
+        "SELECT count(*)::int AS n FROM field_dispatch_events WHERE tenant_id = $1::uuid AND dispatch_id = $2::uuid AND to_status = 'on_route'",
+        [c.tenantId, d],
+      );
+      assert.equal(n, 0);
+    });
+  });
+
+  test("[T-06] outra organização não acha o despacho nem o recibo (papel sem bypass de RLS)", async () => {
+    await comCenario(async (c) => {
+      await comCenario(async (outra) => {
+        const d = await c.despachar(c.tecnicoA);
+        const id = randomUUID();
+        assert.equal((await c.decidir(c.tecnicoA, { id, dispatchId: d, decision: "accept" })).status, "applied");
+        // O técnico da outra organização tenta o MESMO id de ação e o MESMO despacho.
+        const intruso = await outra.decidir(outra.tecnicoA, { id, dispatchId: d, decision: "accept" });
+        assert.equal(intruso.status, "rejected", JSON.stringify(intruso));
+        assert.equal(intruso.error.reason, "dispatch_not_found");
+        assert.equal(JSON.stringify(intruso).includes(c.tecnicoA), false, "não revela o dono");
+        assert.equal(await c.recibos(id), 1, "o recibo da organização A segue um só");
+        assert.equal(await outra.recibos(id), 0, "nada nasceu na organização B");
+      });
+    });
+  });
+
+  // ── cenário ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async function comCenario(callback: (c: Cenario) => Promise<void>): Promise<void> {
+    const h = await harness();
+    const c = await montarCenario(h);
+    try {
+      await callback(c);
+    } finally {
+      await teardown(h.admin, c.tenantId);
+    }
+  }
+
+  type Cenario = Awaited<ReturnType<typeof montarCenario>>;
+
+  async function montarCenario(h: Harness) {
+    const admin = h.admin;
+    const sufixo = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const tenant = await admin.tenant.create({ data: { name: `Aceite app DB ${sufixo}`, slug: `aceite-app-db-${sufixo}` } });
+    const tenantId = tenant.id;
+    const usuario = (nome: string) =>
+      admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `aceite-app-db-${nome}-${sufixo}@example.com` } });
+    const [gestor, tecnicoA, tecnicoB, tecnicoC] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-b"), await usuario("tecnico-c")];
+    const atorDe = (userId: string, role: "manager" | "field_technician") => ({
+      tenantId,
+      userId,
+      roles: [role],
+      permissions: h.resolvePermissionsForRoles([role]),
+      explicitPermissions: true,
+    });
+    const gestao = atorDe(gestor.id, "manager") as never;
+    const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
+
+    return {
+      h,
+      admin,
+      tenantId,
+      gestao,
+      tecnicoA: tecnicoA.id,
+      tecnicoB: tecnicoB.id,
+      tecnicoC: tecnicoC.id,
+      sql,
+      async despachar(tecnico: string): Promise<string> {
+        const os = await h.ordens.create(gestao, { title: "OS do aceite no banco" });
+        const d = await h.despachos.create(gestao, { workOrderId: os.id, operatorUserId: tecnico });
+        assert.equal(d.status, "assigned");
+        return d.id;
+      },
+      async decidir(
+        tecnico: string,
+        a: { id?: string; dispatchId: string; decision: string; reasonCode?: string; reasonText?: string; expected?: string },
+      ): Promise<any> {
+        const clientActionId = a.id ?? randomUUID();
+        const r = await h.sync.syncMobileDispatchActions(atorDe(tecnico, "field_technician") as never, {
+          client_batch_id: randomUUID(),
+          actions: [
+            {
+              client_action_id: clientActionId,
+              type: "field_dispatch_decision",
+              payload: {
+                dispatch_id: a.dispatchId,
+                decision: a.decision,
+                expected_status: a.expected ?? "assigned",
+                ...(a.reasonCode !== undefined ? { reason_code: a.reasonCode } : {}),
+                ...(a.reasonText !== undefined ? { reason_text: a.reasonText } : {}),
+              },
+            },
+          ],
+        }, h.despachos);
+        return r.results.find((x) => x.client_action_id === clientActionId);
+      },
+      async linha(dispatchId: string): Promise<Record<string, any>> {
+        const [linha] = await sql(
+          "SELECT status, operator_user_id::text, reason, accepted_at, on_route_at, failed_at, updated_at FROM field_dispatches WHERE tenant_id = $1::uuid AND id = $2::uuid",
+          [tenantId, dispatchId],
+        );
+        return linha;
+      },
+      async eventos(dispatchId: string): Promise<number> {
+        const [{ n }] = await sql("SELECT count(*)::int AS n FROM field_dispatch_events WHERE tenant_id = $1::uuid AND dispatch_id = $2::uuid", [
+          tenantId,
+          dispatchId,
+        ]);
+        return n;
+      },
+      async recibos(clientActionId: string): Promise<number> {
+        const [{ n }] = await sql(
+          "SELECT count(*)::int AS n FROM field_dispatch_events WHERE tenant_id = $1::uuid AND metadata->>'sync_client_action_id' = $2",
+          [tenantId, clientActionId],
+        );
+        return n;
+      },
+    };
+  }
+
+  // Teardown ESCOPADO à organização descartável (o idioma de `o6r07c-b-scope-db.test.ts`): toda tabela com `tenant_id`
+  // uuid, pelo id que o caso semeou, com gatilhos de FK em modo réplica; depois, zero linha residual.
+  async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
+    const tabelas: Array<{ table_name: string }> = await admin.$queryRawUnsafe(
+      `SELECT c.table_name FROM information_schema.columns c
+         JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name`,
+    );
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      for (const { table_name } of tabelas) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+      }
+      await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
+    });
+    for (const { table_name } of tabelas) {
+      const [{ n }]: Array<{ n: number }> = await admin.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+      assert.equal(n, 0, `teardown deixou ${n} linha(s) em ${table_name} da organização descartável`);
+    }
+  }
+}

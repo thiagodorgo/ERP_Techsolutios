@@ -1,0 +1,1539 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correção de vistoria · 3 opções (Claude) · Pátio Sul</title>
+<style>
+/* ─── SIDEBAR E SHELL DE PRODUÇÃO (sidebar-patiosul.reference.html; Sidebar.tsx, AppShell.tsx) ─── */
+/* ==========================================================================================================
+   REFERÊNCIA RENDERIZADA da sidebar da marca Pátio Sul ERP no shell da organização (CLAUDE.md §11; bloco
+   B-MARCA-LOGIN-SIDEBAR, fatia S1, passo 2 da seção 6.3 do plano).
+   - O desenho é o modelo aprovado pelo dono em 27/11/2026 (D-DONO-2711-SIDEBAR-MODELO-VIDEO), na maquete da
+     plataforma, aplicado ao menu que JÁ existe no shell da organização: grupos, itens, ordem e ícones saem do
+     buildSidebarNav da origin/main 201c503892ecb734883af9d86fe97246bb0c8c62 para o perfil de administrador (7 grupos,
+     52 itens), sem itens escondidos e sem o Painel do grupo. O menu rola dentro da sidebar.
+   - Respostas do dono aplicadas (27/11): sb-03 amarelo · sb-04 sidebar (sem barra de cima) · sb-05 topo ·
+     sb-06 contadores reais · sb-07 flutua. A sb-01 vale para o console da plataforma; aqui ficam os 7 grupos.
+   - Dois estados: aberta (236 px) e recolhida (74 px). O botão redondo da borda alterna; com #recolhida no fim
+     do endereço, a página abre recolhida.
+   - Números de exemplo: 7 não lidas e 120 aprovações pendentes (aparece "99+"). No sistema, só número
+     real, das leituras que o AppShell já faz; zero não aparece.
+   - Cor só por variável: os tokens --ps-* do DESIGN_SYSTEM.md (seção "Marca Pátio Sul ERP") e os da sidebar
+     (plano 4.1 com a Emenda 2, E2.4). Os valores de apoio sem token no plano estão marcados como "apoio".
+   - Nomes fictícios: "Organização Exemplo" e "Usuário Exemplo".
+   - Os links não navegam (é uma referência); clicar num item só move o destaque.
+   - Montada por um Claude (D-DESIGN-SO-CLAUDE), fora do repositório, a partir da maquete aprovada, que não entra
+     no repositório. Abaixo da tela, a "camada de revisão" é nota para quem confere e não faz parte da tela.
+   ========================================================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+html{-webkit-text-size-adjust:100%}
+
+/* ---------- tokens ---------- */
+:root{
+  /* pilha de fontes do sistema (frontend/src/styles/tokens/tokens.css, l.70-71) */
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"Roboto Mono","SFMono-Regular",Consolas,monospace;
+  /* marca, já na main (fatia L, tokens.css) */
+  --ps-grafite:#3A3E3E;
+  --ps-grafite-fundo:#2B2E2E;
+  --ps-painel:linear-gradient(155deg,#6F7373 0%,#4C5050 45%,#2B2E2E 100%);
+  --ps-amarelo:#FDC300;
+  --ps-sobre-amarelo:#1A1A1A;
+  --ps-superficie:#FFFFFF;
+  --ps-texto:#232626;
+  --ps-texto-mudo:#585C5C;
+  --ps-fio:#E4E4E0;
+  /* sidebar: plano, seção 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro:linear-gradient(180deg,rgba(78,82,82,.66),rgba(36,39,39,.78));
+  --ps-sb-desfoque:blur(18px) saturate(140%);
+  --ps-sb-solido:#34383A;
+  --ps-sb-texto:#DCDCD8;
+  --ps-sb-texto-forte:#FFFFFF;
+  --ps-sb-rotulo:rgba(255,255,255,.80);
+  --ps-sb-contador:#BF0000;
+  --ps-sb-ok:#5BD66B;
+  --ps-sb-ativo-fundo:#FDC300;
+  --ps-sb-ativo-texto:#1A1A1A;
+  /* apoio: valores literais da maquete, SEM token no plano (o dev decide: classe .ps-sb… em marca.css ou --ps-sb-*, só acréscimo) */
+  --ps-sb-brasa:radial-gradient(42% 60% at 6% 100%,rgba(184,64,30,.45),rgba(184,64,30,0) 70%);
+  --ps-sb-borda:rgba(255,255,255,.11);
+  --ps-sb-sombra:inset 0 1px 0 rgba(255,255,255,.09),0 18px 40px rgba(0,0,0,.35);
+  --ps-sb-fio:rgba(255,255,255,.09);
+  --ps-sb-realce:rgba(255,255,255,.06);
+  --ps-sb-realce-hover:rgba(255,255,255,.08);
+  --ps-sb-btn-borda:rgba(255,255,255,.13);
+  --ps-sb-btn-hover:rgba(255,255,255,.13);
+  --ps-sb-btn-icone:#E9E9E6;
+  --ps-sb-marca-fundo:rgba(0,0,0,.28);
+  --ps-sb-marca-borda:rgba(255,255,255,.10);
+  --ps-sb-campo-fundo:rgba(0,0,0,.24);
+  --ps-sb-campo-texto:rgba(255,255,255,.60);
+  --ps-sb-campo-hover:rgba(255,255,255,.20);
+  --ps-sb-kbd-borda:rgba(255,255,255,.20);
+  --ps-sb-kbd-texto:rgba(255,255,255,.62);
+  --ps-sb-traco:rgba(255,255,255,.16);
+  --ps-sb-rolagem:rgba(255,255,255,.20);
+  --ps-sb-borda-botao:#F4F4F2;
+  --ps-sb-borda-botao-sombra:0 2px 8px rgba(0,0,0,.35);
+  --ps-conteudo-fundo:#F7F7F5;
+  --ps-conteudo-sombra:0 18px 40px rgba(0,0,0,.25);
+}
+
+body{background:var(--ps-grafite-fundo);color:var(--ps-texto);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button{font:inherit}
+.ps-sr,
+[data-estado="recolhida"] .ps-sb__texto,
+[data-estado="recolhida"] .ps-sb__busca-texto,
+[data-estado="recolhida"] .ps-sb__nome,
+[data-estado="recolhida"] .ps-sb__info{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* ---------- a tela: o shell solto (sb-07 = flutua) ---------- */
+.ps-palco{position:relative;height:100vh;min-height:600px;overflow:hidden}
+.ps-shell{position:absolute;inset:0;display:flex;background:var(--ps-painel)}
+.ps-shell::before{content:"";position:absolute;inset:0;background:var(--ps-sb-brasa);pointer-events:none}
+
+/* ---------- a sidebar: painel de vidro grafite, solto da borda ---------- */
+.ps-sb{position:relative;z-index:2;flex-shrink:0;width:236px;min-height:0;margin:12px 0 12px 12px;display:flex;flex-direction:column;
+  color:var(--ps-sb-texto);background:var(--ps-sb-vidro);border:1px solid var(--ps-sb-borda);border-radius:18px;box-shadow:var(--ps-sb-sombra);
+  -webkit-backdrop-filter:var(--ps-sb-desfoque);backdrop-filter:var(--ps-sb-desfoque);transition:width .18s ease}
+.ps-sb[data-estado="recolhida"]{width:74px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.ps-sb{background:var(--ps-sb-solido)}}
+@media (prefers-reduced-motion:reduce){.ps-sb{transition:none}}
+.ps-sb :focus-visible{outline:2px solid var(--ps-amarelo);outline-offset:2px}
+
+/* botão de recolher/expandir, redondo, na borda (o ÚNICO botão com esse nome) */
+.ps-sb__borda{position:absolute;top:22px;right:-12px;z-index:3;width:24px;height:24px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;
+  background:var(--ps-sb-borda-botao);color:var(--ps-texto);box-shadow:var(--ps-sb-borda-botao-sombra);cursor:pointer}
+.ps-sb__borda:hover{background:var(--ps-amarelo)}
+/* aberta: a área de 44 px da borda termina na borda do cartão (x 216..260); o sino fica 14 px à esquerda para caber (decisão do dono, 28/11) */
+.ps-sb__borda::before{content:"";position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(calc(-50% - 9px),-50%)}
+/* recolhida: a área de 44 px da borda sobe 4 px e fica do lado de dentro do cartão (x 54..98), sem encostar na do sino */
+[data-estado="recolhida"] .ps-sb__borda::before{transform:translate(calc(-50% - 9px),calc(-50% - 4px))}
+/* foco da borda: filete escuro dos dois lados do anel amarelo, que cruza a sidebar e o cartão claro */
+.ps-sb__borda:focus-visible{box-shadow:0 0 0 6px var(--ps-sobre-amarelo),var(--ps-sb-borda-botao-sombra)}
+.ps-sb__chev-e,.ps-sb__chev-d{display:block;line-height:0}
+.ps-sb__chev-d,[data-estado="recolhida"] .ps-sb__chev-e{display:none}
+[data-estado="recolhida"] .ps-sb__chev-d{display:block}
+
+/* topo: marca + nome da organização + sino */
+.ps-sb__topo{display:flex;align-items:center;gap:10px;padding:14px 38px 10px 12px}
+[data-estado="recolhida"] .ps-sb__topo{flex-direction:column;gap:8px;padding:14px 0 6px}
+.ps-sb__marca{flex-shrink:0;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:var(--ps-sb-marca-fundo);border:1px solid var(--ps-sb-marca-borda)}
+.ps-sb__marca img{display:block;width:32px;height:32px;object-fit:contain}
+.ps-sb__nome{flex:1;min-width:0;line-height:1.15}
+.ps-sb__nome b{display:block;font-size:15px;font-weight:800;letter-spacing:-.01em;color:var(--ps-sb-texto-forte)}
+.ps-sb__org{display:block;margin-top:2px;font-size:11px;font-weight:600;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn{position:relative;flex-shrink:0;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:10px;
+  border:1px solid var(--ps-sb-btn-borda);background:var(--ps-sb-realce);color:var(--ps-sb-btn-icone);cursor:pointer;text-decoration:none}
+.ps-sb__btn:hover{background:var(--ps-sb-btn-hover)}
+.ps-alvo::before{content:"";position:absolute;left:50%;top:50%;width:max(44px,100%);height:max(44px,100%);transform:translate(-50%,-50%)}
+/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before{z-index:2}
+.ps-sb__busca::before{z-index:1}
+.ps-sb__bolha{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:10px;font-weight:800;line-height:1;border:2px solid var(--ps-sb-solido)}
+
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+.ps-sb__usuario{display:flex;align-items:center;gap:10px;min-width:0;margin:2px 10px 10px;padding:9px 10px;border-radius:13px;background:var(--ps-sb-realce);border:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__usuario{flex-direction:column;gap:12px;margin:2px auto 10px;padding:0;background:none;border:0}
+.ps-sb__avatar{position:relative;flex-shrink:0;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--ps-amarelo);color:var(--ps-sobre-amarelo);font-size:12.5px;font-weight:800}
+.ps-sb__avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ps-sb-ok);border:2px solid var(--ps-grafite)}
+.ps-sb__info{flex:1;min-width:0;line-height:1.2}
+.ps-sb__info b{display:block;font-size:13px;color:var(--ps-sb-texto-forte);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__info small{display:block;font-size:11px;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* busca: abre a paleta de comandos (Ctrl+K continua) */
+.ps-sb__busca{position:relative;flex-shrink:0;display:flex;align-items:center;gap:8px;width:calc(100% - 20px);height:36px;margin:0 10px 6px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--ps-sb-fio);background:var(--ps-sb-campo-fundo);color:var(--ps-sb-campo-texto);font-size:12.5px;text-align:left;cursor:pointer}
+.ps-sb__busca:hover{border-color:var(--ps-sb-campo-hover)}
+.ps-sb__busca svg{flex-shrink:0}
+.ps-sb__busca-texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__kbd{flex-shrink:0;margin-left:auto;padding:2px 5px;border-radius:5px;border:1px solid var(--ps-sb-kbd-borda);color:var(--ps-sb-kbd-texto);font:600 10px/1.2 var(--font-mono)}
+[data-estado="recolhida"] .ps-sb__busca{width:44px;margin:0 auto 4px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__kbd{display:none}
+
+/* o menu: um único nav, "Menu principal"; rola por dentro */
+.ps-sb__menu{flex:1;min-height:0;overflow-y:auto;padding:0 10px 10px;scrollbar-width:thin;scrollbar-color:var(--ps-sb-rolagem) transparent}
+/* o Tab traz o item à vista com folga para o anel de foco inteiro (contorno de 2 px + afastamento de 2 px) */
+.ps-sb__menu{scroll-padding-block:4px}
+[data-estado="recolhida"] .ps-sb__menu{padding:0 0 10px}
+.ps-sb__grupo{margin-top:12px}
+.ps-sb__rotulo{margin:0;padding:2px 10px 6px;font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap;color:var(--ps-sb-rotulo)}
+[data-estado="recolhida"] .ps-sb__rotulo{width:30px;height:1px;margin:4px auto 8px;padding:0;font-size:0;letter-spacing:0;overflow:hidden;background:var(--ps-sb-traco)}
+.ps-sb__lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+[data-estado="recolhida"] .ps-sb__lista{align-items:center}
+
+/* item: link de 44 px; ativo em faixa amarela cheia (sb-03) */
+.ps-sb__item{position:relative;display:flex;align-items:center;gap:11px;width:100%;height:44px;padding:0 10px;border:0;border-radius:10px;
+  background:transparent;color:var(--ps-sb-texto);font:500 13.5px/1.2 var(--font-sans);text-align:left;text-decoration:none;cursor:pointer}
+.ps-sb__item svg{flex-shrink:0}
+.ps-sb__item:hover{background:var(--ps-sb-realce-hover);color:var(--ps-sb-texto-forte)}
+.ps-sb__texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__cont{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:11px;font-weight:800;line-height:1}
+.ps-sb__item[aria-current="page"],.ps-amostra .ps-sb__item[data-ativo]{background:var(--ps-sb-ativo-fundo);color:var(--ps-sb-ativo-texto);font-weight:700}
+.ps-sb__item[aria-current="page"] .ps-sb__cont,.ps-amostra .ps-sb__item[data-ativo] .ps-sb__cont{background:var(--ps-sb-ativo-texto);color:var(--ps-sb-ativo-fundo)}
+[data-estado="recolhida"] .ps-sb__item{width:44px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__cont{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;font-size:9.5px;border:2px solid var(--ps-sb-solido)}
+
+/* Sair: por último, à parte, fora das listas e fora da área que rola */
+.ps-sb__fim{flex-shrink:0;padding:8px 10px 10px;border-top:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__fim{display:flex;justify-content:center;padding:8px 0 10px}
+
+/* ---------- o conteúdo: cartão claro, solto (ilustrativo; a S1 não muda as telas) ---------- */
+.ps-conteudo{position:relative;z-index:1;flex:1;min-width:0;margin:12px;border-radius:18px;background:var(--ps-conteudo-fundo);box-shadow:var(--ps-conteudo-sombra);overflow:hidden}
+.ps-ilustra{display:grid;gap:14px;padding:22px 26px}
+.ps-ilustra i{display:block;border-radius:7px;background:var(--ps-fio)}
+.ps-ilustra__cab{display:flex;align-items:center;gap:12px;min-height:52px}
+.ps-ilustra__tit{display:grid;gap:8px;flex:1}
+.ps-ilustra__tit i:first-child{width:220px;height:18px}
+.ps-ilustra__tit i:last-child{width:340px;height:10px}
+.ps-ilustra__acao{width:120px;height:36px;border-radius:10px;border:1px solid var(--ps-fio);background:var(--ps-superficie)}
+.ps-ilustra__kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ps-ilustra__grade{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px}
+.ps-ilustra__card{background:var(--ps-superficie);border:1px solid var(--ps-fio);border-radius:14px;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.ps-ilustra__kpis .ps-ilustra__card{height:96px}
+.ps-ilustra__grade .ps-ilustra__card{height:300px}
+.ps-ilustra__card i{height:10px}
+.ps-ilustra__card i:nth-child(1){width:46%}
+.ps-ilustra__card i:nth-child(2){width:30%;height:22px}
+.ps-ilustra__card i:nth-child(3){width:64%}
+
+/* ---------- camada de revisão (fora da tela) ---------- */
+.ps-revisao{--rev-fundo:#ECEBE6;--rev-cartao:#FFFFFF;--rev-linha:#D6D4CD;--rev-codigo:#F4F3EF;--rev-fio:#EFEFEB;
+  background:var(--rev-fundo);color:var(--ps-texto);border-top:4px solid var(--ps-amarelo);padding:32px 16px 56px}
+.ps-revisao__wrap{max-width:1180px;margin:0 auto;display:grid;gap:16px}
+.ps-revisao h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em}
+.ps-revisao h3{margin:0 0 8px;font-size:15px;font-weight:800}
+.ps-revisao p{margin:0;max-width:92ch;font-size:13.5px}
+.ps-revisao__cartao{background:var(--rev-cartao);border:1px solid var(--rev-linha);border-radius:16px;padding:16px 18px;min-width:0}
+.ps-revisao ul,.ps-revisao ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:13.5px}
+.ps-revisao code{font:600 12px var(--font-mono);background:var(--rev-codigo);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.ps-motivo{color:var(--ps-texto-mudo)}
+.ps-rolagem-x{overflow-x:auto}
+.ps-tabela{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
+.ps-tabela th,.ps-tabela td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rev-fio);vertical-align:top}
+.ps-tabela th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-texto-mudo)}
+.ps-cor{display:inline-block;width:14px;height:14px;margin-right:6px;border-radius:4px;vertical-align:-2px;border:1px solid var(--rev-linha)}
+.ps-amostra{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.ps-amostra figure{margin:0}
+.ps-amostra figcaption{max-width:236px;margin-top:6px;font-size:12px;color:var(--ps-texto-mudo)}
+.ps-amostra__painel{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:18px;background:var(--ps-sb-solido);color:var(--ps-sb-texto)}
+.ps-amostra__painel[data-estado="aberta"]{width:236px}
+.ps-amostra__painel[data-estado="recolhida"]{width:74px;align-items:center}
+.ps-amostra__sinos{flex-direction:row;gap:18px;padding:16px 14px 12px}
+@media (max-width:720px){.ps-revisao{padding-inline:16px}}
+/* ─── classes reais e janela fixa do dossiê (patios-3opcoes.reference.html) ─── */
+/* ─── TOKENS DO REPOSITÓRIO (frontend/src/styles/tokens/tokens.css) ─── */
+:root{
+  --color-core-primary:#12385c;--color-core-primary-strong:#0b263f;--color-core-accent:#0f8fbf;
+  --color-neutral-100:#dde6ee;--color-neutral-900:#121a22;
+  --color-status-success:#1f8a5b;--color-status-warning:#a96b00;--color-status-danger:#DC2626;
+  --color-status-info:#206bc4;--color-status-pending:#7652b7;--color-status-audit:#475569;
+  --surface-page:#e8edf2;--surface-panel:#ffffff;--surface-panel-muted:#f8fafc;
+  --border-subtle:#d8e1ea;--border-strong:#9fb0bf;--border-critical:#dc6a60;
+  --text-primary:#17212c;--text-secondary:#526273;--text-muted:#718196;--text-inverse:#f8fafc;
+  --space-4:.25rem;--space-6:.375rem;--space-8:.5rem;--space-10:.625rem;--space-12:.75rem;--space-16:1rem;--space-24:1.5rem;
+  --radius-4:4px;--radius-6:6px;--radius-8:8px;
+  --shadow-surface:0 1px 2px rgb(18 26 34 / 8%);--shadow-overlay:0 16px 40px rgb(18 26 34 / 22%);
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono","Roboto Mono","SFMono-Regular",Consolas,monospace;
+  --text-xs:.75rem;--text-sm:.875rem;--text-lg:1.125rem;--text-title:1.5rem;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+button{font-family:inherit}
+
+.browser-banner{background:#0f172a;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+
+/* ─── CLASSES REAIS DO PADRÃO (.pat-*) — app.css:3017-4140 ─── */
+.pat-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.pat-page-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid #e2e8f0}
+.pat-page-header__lead{min-width:320px;flex:1 1 320px}
+.pat-page-header__kicker{font-size:11px;font-weight:800;letter-spacing:.09em;color:#2563eb;margin-bottom:6px;text-transform:uppercase}
+.pat-page-header__title{font-size:22px;font-weight:800;letter-spacing:-.4px;line-height:1.1;color:#0f172a}
+.pat-page-header__subtitle{margin:5px 0 0;font-size:13px;color:#64748b;font-weight:500}
+.pat-page-header__actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.pat-btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;font-size:12.5px;font-weight:700;color:#475569;cursor:pointer}
+.pat-btn:hover{border-color:#2563eb;color:#2563eb}
+.pat-btn--primary{padding:9px 16px;background:#2563eb;border-color:#2563eb;color:#fff}
+.pat-btn--primary:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.pat-link{padding:0;border:0;background:none;font-size:12px;font-weight:700;color:#2563eb;cursor:pointer;text-decoration:none}
+.pat-link:hover{color:#1d4ed8;text-decoration:underline}
+.pat-kpi{display:block;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:15px 16px;text-align:left;color:#0f172a}
+.pat-kpi--clickable{cursor:pointer}
+.pat-kpi--clickable:hover{border-color:#93c5fd}
+.pat-kpi--clickable[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.pat-kpi__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.pat-kpi__tile{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center}
+.pat-kpi__tag{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.pat-kpi__value{font-size:27px;font-weight:800;letter-spacing:-.8px;line-height:1;font-variant-numeric:tabular-nums}
+.pat-kpi__label{font-size:12.5px;font-weight:600;color:#334155;margin-top:6px}
+.pat-kpi__hint{font-size:11px;color:#94a3b8;margin-top:2px}
+.pat-pill{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;line-height:1.3}
+.pat-pill__dot{width:6px;height:6px;border-radius:50%}
+.pat-table{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
+.pat-table__topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}
+.pat-table__count{font-size:11.5px;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-table__sort{border:none;background:none;padding:0;font:inherit;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;cursor:pointer}
+.pat-table__sort:hover{color:#2563eb}
+.pat-table__empty{padding:48px 18px;text-align:center}
+.pat-table__empty-title{font-size:14px;font-weight:700;color:#0f172a}
+.pat-table__empty-detail{font-size:12.5px;color:#64748b;margin-top:4px}
+.pat-os-tabs{display:flex;gap:4px;background:#f1f5f9;padding:3px;border-radius:9px;flex-wrap:wrap}
+.pat-os-tab{padding:6px 13px;border:none;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;background:transparent;color:#64748b}
+.pat-os-tab--active{background:#fff;color:#2563eb}
+.pat-header-search{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;width:250px;color:#94a3b8}
+.pat-header-search:focus-within{border-color:#2563eb}
+.pat-header-search input{border:none;outline:none;background:transparent;font-size:12.5px;color:#0f172a;width:100%;font-family:inherit}
+.pat-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:12.5px;font-weight:600}
+.pat-banner--warning{background:#fffbeb;border:1px solid #fde68a;color:#92400e}
+.pat-skel{background:#f1f5f9;border-radius:6px;display:inline-block}
+.pat-patio-tile{width:28px;height:28px;border-radius:8px;background:#eff6ff;color:#2563eb;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle}
+.pat-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;flex-wrap:wrap;border-top:1px solid #f1f5f9}
+.pat-pager__size{display:flex;align-items:center;gap:9px;font-size:12px;color:#64748b;font-weight:600}
+.pat-pager__size select{padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:600;color:#334155;background:#fff;font-family:inherit}
+.pat-pager__nav{display:flex;align-items:center;gap:10px}
+.pat-pager__range{font-size:12px;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-pager__btn{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:700;color:#475569;cursor:pointer}
+.pat-pager__btn:disabled{color:#cbd5e1;cursor:not-allowed}
+.pat-btn:focus-visible,.pat-link:focus-visible,.pat-kpi--clickable:focus-visible,.pat-os-tab:focus-visible,.pat-table__sort:focus-visible,.pat-pager__btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+
+/* ─── Padrão aprovado: linha de 1 linha + detalhe embaixo (financeiro-ab.reference.html) ─── */
+.pat-filtro-chip-bar{padding:10px 18px 4px;display:flex;align-items:center}
+.pat-filtro-chip{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:99px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11.5px;font-weight:700}
+.pat-filtro-chip button{background:none;border:none;color:#1d4ed8;font-weight:800;cursor:pointer;padding:2px 5px;border-radius:50%;font-size:11px;line-height:1}
+.pat-filtro-chip button:hover{background:#dbeafe}
+.pat-ab-table{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}
+.pat-ab-table thead th{padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;text-align:left;white-space:nowrap;overflow:hidden}
+.pat-ab-row{height:40px;cursor:pointer;border-bottom:1px solid #f1f5f9;outline:none}
+.pat-ab-row:hover{background:#f8fafc}
+.pat-ab-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.pat-ab-row[aria-expanded="true"]{background:#eff6ff;border-bottom-color:#bfdbfe}
+.pat-ab-row td{padding:0 12px;height:40px;max-height:40px;line-height:40px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;color:#475569}
+.pat-ab-row td:last-child{padding:0 8px;text-overflow:clip}
+.pat-chevron-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;color:#94a3b8;transition:transform .2s ease;vertical-align:middle}
+.pat-ab-row[aria-expanded="true"] .pat-chevron-icon{transform:rotate(180deg);color:#2563eb}
+.pat-ab-detail-row{background:#f8fafc;border-bottom:2px solid #e2e8f0}
+.pat-ab-detail-cell{padding:16px 20px;line-height:1.5}
+.pat-ab-detail-content{display:flex;flex-direction:column;gap:12px}
+.pat-ab-detail-grid{display:grid;grid-template-columns:1.4fr 1.1fr 1fr;gap:16px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+.pat-ab-detail-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pat-ab-detail-field{font-size:12px;color:#334155;display:flex;align-items:baseline;gap:6px;line-height:1.4}
+.pat-ab-detail-label{font-weight:700;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.04em;flex-shrink:0}
+.pat-ab-detail-val{color:#0f172a}
+.pat-ab-detail-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nome-patio{font-size:13px;font-weight:700;color:#0f172a;text-decoration:none}
+.nome-patio:hover{color:#2563eb;text-decoration:underline}
+.nome-patio:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:3px}
+.occ-inline{display:inline-flex;align-items:center;gap:8px;line-height:1.2;vertical-align:middle;width:100%}
+.occ-inline__txt{font-size:12px;font-weight:700;color:#334155;white-space:nowrap}
+.occ-inline__bar{flex:1;min-width:40px;height:6px;background:#f1f5f9;border-radius:99px;overflow:hidden}
+.occ-inline__bar i{display:block;height:100%;border-radius:99px}
+.occ-inline__pct{font-size:12px;font-weight:800;min-width:34px;text-align:right}
+
+/* ─── Componentes ui-* (app.css:390-805) ─── */
+.ui-button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-8);min-height:38px;border:1px solid transparent;border-radius:var(--radius-6);padding:0 .875rem;cursor:pointer;font-weight:800;white-space:nowrap;font-size:13px}
+.ui-button:disabled{cursor:not-allowed;opacity:.55}
+.ui-button--primary{background:var(--color-core-primary);color:var(--text-inverse)}
+.ui-button--secondary{background:var(--surface-panel);color:var(--color-core-primary);border-color:var(--border-strong)}
+.ui-button--ghost{background:transparent;color:var(--color-core-primary)}
+.ui-button--danger{background:var(--color-status-danger);color:var(--text-inverse)}
+.ui-button--sm{min-height:32px;padding:0 var(--space-10);font-size:var(--text-sm)}
+.ui-button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.ui-badge,.ui-chip{display:inline-flex;align-items:center;gap:4px;width:fit-content;min-height:24px;border:1px solid var(--border-subtle);border-radius:var(--radius-4);padding:0 var(--space-8);font-size:var(--text-xs);font-weight:900;text-transform:uppercase;background:var(--surface-panel-muted);color:var(--text-secondary);vertical-align:middle;white-space:nowrap}
+.ui-chip{border-radius:999px;text-transform:none}
+.ui-tone-success{background:#e8f7ef;color:var(--color-status-success);border-color:#b7e2ca}
+.ui-tone-warning{background:#fff3d8;color:var(--color-status-warning);border-color:#f4d38b}
+.ui-tone-danger{background:#fff0ef;color:var(--color-status-danger);border-color:#f0b6b0}
+.ui-tone-info{background:#e9f5fb;color:var(--color-status-info);border-color:#b6dcee}
+.ui-tone-pending{background:#f1ebff;color:var(--color-status-pending);border-color:#d8c6ff}
+.ui-card{background:var(--surface-panel);border:1px solid var(--border-subtle);border-radius:var(--radius-8);box-shadow:var(--shadow-surface);padding:var(--space-16);min-width:0}
+.ui-card__header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:var(--space-12)}
+.ui-card__header h2{font-size:var(--text-lg)}
+.ui-alert{display:flex;gap:var(--space-10);padding:var(--space-12);border:1px solid #f4d38b;border-radius:var(--radius-6);background:#fff8e9;color:var(--color-status-warning)}
+.ui-state{border:1px dashed var(--border-strong);border-radius:var(--radius-8);padding:var(--space-24);background:var(--surface-panel);color:var(--text-secondary)}
+.ui-state strong{display:block;color:var(--text-primary);margin-bottom:4px}
+.ui-state p{font-size:var(--text-sm)}
+.ui-table-wrap{overflow-x:auto}
+.ui-table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
+.ui-table th,.ui-table td{padding:var(--space-10);border-bottom:1px solid var(--border-subtle);text-align:left;vertical-align:middle}
+.ui-table th{color:var(--text-secondary);font-size:var(--text-xs);text-transform:uppercase;background:var(--surface-panel-muted)}
+.ui-table tbody tr:hover{background:#f6fbfd}
+.ui-tabs{display:inline-flex;padding:var(--space-4);border:1px solid var(--border-subtle);border-radius:var(--radius-6);background:var(--surface-panel-muted)}
+.ui-tabs button{border:0;border-radius:var(--radius-4);padding:var(--space-8) var(--space-10);background:transparent;cursor:pointer;font-size:13.5px;color:var(--text-primary);white-space:nowrap}
+.ui-tabs button.is-active{background:var(--surface-panel);color:var(--color-core-primary);font-weight:900}
+.ui-tabs button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.ui-field{display:grid;gap:var(--space-6);font-size:13px;font-weight:700;color:#334155}
+.ui-input{border:1px solid var(--border-strong);border-radius:var(--radius-6);padding:8px 10px;font:inherit;font-weight:400;resize:vertical}
+.ui-overlay{position:fixed;inset:0;z-index:60;background:rgb(18 26 34 / 42%);display:flex}
+.ui-overlay--center{align-items:center;justify-content:center}
+.ui-modal{background:var(--surface-panel);box-shadow:var(--shadow-overlay);padding:var(--space-16);border-radius:var(--radius-8)}
+.ui-modal header{display:flex;align-items:center;justify-content:space-between}
+.ui-modal header h2{font-size:var(--text-lg)}
+.ui-modal--lg header button{width:44px;height:44px;border:0;background:transparent;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center}
+.ui-modal--lg header button:hover{background:#f1f5f9}
+.ui-modal--lg header button:focus-visible{outline:2px solid #7cc4e6;outline-offset:2px}
+
+/* ─── Opção A/B: grade de KPIs ─── */
+.kpi-grid{display:grid;gap:12px;margin-bottom:14px}
+.kpi-grid--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi-grid--5{grid-template-columns:repeat(5,minmax(0,1fr))}
+
+/* ─── Opção B: faixa analítica ─── */
+.analitico{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:12px;margin-bottom:14px}
+.an-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.an-card__title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:800;color:#0f172a;margin-bottom:10px}
+.an-card__title small{font-size:11px;font-weight:600;color:#94a3b8}
+.donut-wrap{display:flex;align-items:center;gap:14px}
+.lg-list{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#475569}
+.lg-list div{display:flex;align-items:center;gap:7px}
+.lg-list b{color:#0f172a;margin-left:auto;font-variant-numeric:tabular-nums}
+.lg-sw{width:9px;height:9px;border-radius:3px;flex-shrink:0}
+.bars-svg g[role="button"]{cursor:pointer}
+.bars-svg g[role="button"]:hover rect.bar-bg{fill:#e2e8f0}
+.bars-svg g[role="button"]:focus{outline:none}
+.bars-svg g[role="button"]:focus-visible rect.bar-bg{stroke:#2563eb;stroke-width:1.5}
+.fase-bar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#f1f5f9;margin:4px 0 12px}
+.minimapa{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px}
+.minimapa__titulo{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:#0f172a}
+.minimapa__linha{display:flex;align-items:center;gap:8px}
+.minimapa__area{width:84px;flex-shrink:0;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minimapa__quadros{display:flex;flex-wrap:wrap;gap:3px}
+.mini{width:13px;height:13px;border-radius:3px;border:1px solid}
+.mini--livre{background:#F0FDF4;border-color:#86efac}
+.mini--ocupada{background:#fde68a;border-color:#f59e0b;cursor:pointer}
+.mini--ocupada:hover{background:#f59e0b;transform:scale(1.25)}
+.mini--bloqueada{background:#fecaca;border-color:#f87171}
+.b-detalhe{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+.b-props{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+
+/* ─── Opção C: mesa de pátio (lista + vagas lado a lado) ─── */
+.blocos-c{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.bloco-c{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;cursor:pointer;text-align:left}
+.bloco-c:hover{border-color:#93c5fd}
+.bloco-c[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.bloco-c:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.bloco-c b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.bloco-c span{font-size:12px;font-weight:600;color:#334155;line-height:1.3}
+.mesa{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:14px;align-items:start}
+.board{position:sticky;top:12px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.board__head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.board__title{font-size:14.5px;font-weight:800;color:#0f172a}
+.board__sub{font-size:11.5px;color:#94a3b8;margin-top:2px}
+.board__tabs{margin-bottom:10px}
+.c-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px}
+.vaga-c{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid;border-radius:9px;padding:6px 8px;min-height:46px;cursor:pointer;text-align:left;font-size:11px}
+.vaga-c b{font-size:12px;color:#0f172a}
+.vaga-c span{font-family:var(--font-mono);font-size:11px;font-weight:700;white-space:nowrap}
+.vaga-c--livre{background:#F0FDF4;border-color:#BBF7D0;color:#15803d}
+.vaga-c--ocupada{background:#FFFBEB;border-color:#FDE68A;color:#2563eb}
+.vaga-c--ocupada:hover{border-color:#f59e0b}
+.vaga-c--bloqueada{background:#FEF2F2;border-color:#FECACA;color:#b91c1c}
+.vaga-c:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.pat-ab-row[aria-current="true"] td:first-child{box-shadow:inset 3px 0 0 #2563eb}
+.board__hint{font-size:11.5px;color:#64748b;margin-top:10px}
+
+/* ─── DOSSIÊ — janela FIXA (proposta sobre .ui-modal--lg, app.css:632-646) ─── */
+.dossie-fixo{width:min(1180px,96vw);height:min(780px,92vh);display:flex;flex-direction:column;position:relative;overflow:hidden}
+.dossie-fixo > header{flex:none}
+.dossie-cabeca{flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
+.dossie-cabeca h3{font-size:18px;font-weight:800;color:#0F172A;font-family:var(--font-mono);letter-spacing:.02em}
+.dossie-abas{flex:none;max-width:100%;overflow-x:auto;margin-bottom:12px}
+.dossie-corpo{flex:1;min-height:0;overflow-y:auto;padding-right:4px}
+.painel{display:flex;flex-direction:column;gap:14px}
+.info-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.info{display:flex;flex-direction:column;gap:2px}
+.info span{font-size:11px;color:#64748B;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.info b{font-size:14px;color:#0F172A;font-weight:400}
+.acao-box{border:1px solid #E2E8F0;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.hint-ambar{font-size:12px;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:6px 10px}
+.req-row{display:flex;align-items:center;gap:6px;font-size:13px;color:#334155}
+/* Fotos em LINHA com quebra — uma faixa única (flex-wrap), nunca uma foto por linha */
+.galeria{display:flex;flex-wrap:wrap;gap:10px}
+.foto{width:120px;border:0;background:none;padding:0;cursor:zoom-in;text-align:left}
+.foto__img{width:120px;height:90px;border-radius:8px;border:1px solid #E2E8F0;overflow:hidden;display:block}
+.foto__img svg{display:block;width:100%;height:100%}
+.foto__cap{display:block;font-size:12px;font-weight:700;color:#0f172a;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foto__set{display:block;font-size:11px;color:#64748b}
+.foto:focus-visible .foto__img{outline:2px solid #2563eb;outline-offset:2px}
+.lightbox{position:absolute;inset:0;background:rgb(15 23 42 / 92%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:5;border-radius:8px}
+.lightbox__img{width:min(720px,80%);aspect-ratio:4/3;border-radius:10px;overflow:hidden}
+.lightbox__img svg{width:100%;height:100%;display:block}
+.lightbox__bar{display:flex;align-items:center;gap:12px;color:#e2e8f0;font-size:14px;font-weight:700}
+.lightbox__bar button{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:8px 12px;cursor:pointer;font-weight:700}
+.lightbox__bar button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.timeline{list-style:none;position:relative}
+.timeline li{position:relative;padding-left:26px;padding-bottom:18px;border-left:2px solid #E2E8F0;margin-left:6px}
+.timeline .dot{position:absolute;left:-7px;top:2px;width:12px;height:12px;border-radius:50%;background:#2563EB;border:2px solid #fff}
+.timeline .seq{display:inline-flex;min-width:22px;height:22px;align-items:center;justify-content:center;border-radius:6px;background:#EFF6FF;color:#1D4ED8;font-size:11px;font-weight:800;margin-right:8px}
+.timeline .data{font-size:12px;color:var(--text-secondary)}
+.timeline .payload{font-size:13px;color:#334155;margin-top:4px}
+.timeline .hash{font-family:var(--font-mono);font-size:11px;color:#94A3B8;margin-top:3px}
+.selo{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid #BBF7D0;background:#F0FDF4;color:#166534}
+.selo small{display:block;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary);margin-top:2px}
+.legend-txt{font-size:11px;color:#64748B}
+.totais{margin-top:12px}
+.totais div{display:flex;justify-content:space-between;font-size:13px;color:#334155;padding:4px 0}
+.totais .total{border-top:1px solid #E2E8F0;margin-top:4px;font-size:16px;font-weight:700;color:#0F172A}
+.cap-box{margin-top:12px;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;background:#F8FAFC}
+.cap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:8px}
+.realce{outline:2px solid #2563EB;outline-offset:-2px}
+
+/* ─── seletor e quadro de notas (molde patios-3opcoes) ─── */
+.seletor-opcoes{position:fixed;right:20px;bottom:20px;z-index:80;display:flex;gap:6px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.seletor-opcoes button{border:0;border-radius:8px;padding:9px 13px;font-size:12.5px;font-weight:800;cursor:pointer;background:transparent;color:#cbd5e1}
+.seletor-opcoes button[aria-pressed="true"]{background:#2563eb;color:#fff}
+.seletor-opcoes button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.review-layer{max-width:1440px;margin:32px auto 0;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:24px 30px;color:#e2e8f0}
+.review-layer__top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.review-layer__badge{display:inline-flex;padding:4px 10px;border-radius:99px;background:#1e293b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px;border:1px solid #38bdf840}
+.review-layer h2{font-size:19px;font-weight:800;color:#fff;margin-bottom:6px}
+.review-layer p.desc{font-size:13px;color:#94a3b8;line-height:1.55;margin-bottom:18px}
+.review-layer button.rv-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+.review-layer button.rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.review-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.review-grid--2{grid-template-columns:1.2fr 1fr}
+.review-box{background:#1e293b;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:16px 18px}
+.review-box h3{font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:10px}
+.review-list{list-style:none;font-size:12.5px;line-height:1.55;color:#cbd5e1}
+.review-list li{margin-bottom:8px;padding-left:14px;position:relative}
+.review-list li::before{content:"•";position:absolute;left:0;color:#38bdf8;font-weight:bold}
+.review-list strong{color:#f1f5f9}
+.review-list code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc}
+.estados-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#cbd5e1;margin-bottom:16px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:90;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:640px}
+/* ─── MOLDURA DA MAQUETE (fora do produto): faixa do navegador + shell do tamanho da janela + quadro abaixo ─── */
+html,body{background:#090e17}
+body{padding:0 0 110px;font-family:var(--font-sans);color:#0f172a}
+.moldura{max-width:1440px;margin:0 auto;overflow:clip;box-shadow:0 25px 60px -15px rgba(0,0,0,.6)}
+.browser-banner{height:37px;background:#0f172a;padding:0 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+.ps-palco{height:calc(100vh - 37px);min-height:760px}
+.ps-conteudo__rolagem{height:100%;overflow-y:auto;padding:22px 26px 28px;scrollbar-width:thin}
+body.captura .seletor-opcoes,body.captura .toast{display:none!important}
+.review-layer{margin-top:28px}
+.review-layer code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc;overflow-wrap:anywhere}
+.review-box--pergunta{border-color:#2563eb;background:#172554}
+.estados-bar .rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.rv-tabela{width:100%;border-collapse:collapse;font-size:12px;color:#cbd5e1}
+.rv-tabela th,.rv-tabela td{padding:7px 8px;border-bottom:1px solid #334155;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.rv-tabela th{color:#f1f5f9;font-size:11.5px}
+/* StatePanel (StatePanel.tsx) */
+.sp{background:#fff;border:1px solid #E2E8F0;border-radius:13px;padding:50px 32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.sp__c{width:60px;height:60px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.sp__t{font-size:16px;font-weight:800;color:#334155}
+.sp__d{font-size:13px;color:#94A3B8;max-width:340px;line-height:1.5}
+.sp .pat-btn{margin-top:4px}
+/* faixa de dados desatualizados (StaleDataBanner.tsx = .pat-banner--warning) */
+.pat-banner .pat-link{margin-left:auto}
+/* esqueleto */
+.sk{background:linear-gradient(90deg,#E2E8F0 0%,#F1F5F9 50%,#E2E8F0 100%);background-size:200% 100%;border-radius:6px;animation:sk 1.4s ease-in-out infinite;display:block}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+
+/* ─── Correção de vistoria (B-LEG-M02-10d): o que a tela soma às classes reais ─── */
+.moldura{position:relative}
+.dossie-ov,.dlg-ov{position:absolute!important;top:37px;left:0;right:0;bottom:0}
+.dossie-ov{z-index:60}
+.dlg-ov{z-index:70;background:rgb(18 26 34 / 34%)}
+.dlg-ov[hidden]{display:none}
+.dossie-fixo{width:min(1180px,calc(100% - 48px));height:calc(100% - 40px);max-height:820px}
+.dossie-fixo > header h2{font-size:16px;font-weight:800;color:#0f172a}
+.vc-view{display:flex;flex-direction:column;flex:1;min-height:0}
+.vc-view[hidden]{display:none}
+.dossie-cabeca .ps-dir{margin-left:auto;display:flex;gap:8px}
+.dossie-abas .ui-tabs button{font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.painel-vc{display:flex;flex-direction:column;gap:12px;padding-bottom:6px}
+.pat-btn--sm{padding:6px 10px;font-size:12px}
+.pat-btn:disabled{opacity:.5;cursor:not-allowed}
+.pat-btn:disabled:hover{border-color:#e2e8f0;color:#475569}
+.pat-btn--primary:disabled:hover{background:#2563eb;border-color:#2563eb;color:#fff}
+.mono{font-family:var(--font-mono)}
+.leg{font-size:12px;color:#64748B;line-height:1.5}
+.ui-tone-default{background:#f1f5f9;color:#475569;border-color:#e2e8f0}
+.ui-chip{font-size:11.5px}
+
+/* fundo (Processos) — fica atrás do dossiê, escurecido */
+.fundo .pat-page-header{margin-bottom:14px}
+.fundo-lista{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
+.fundo .pat-ab-row{cursor:default}
+
+/* cartões do dossiê */
+.fcard{border-radius:12px;border-color:#e2e8f0;box-shadow:none;padding:14px 16px}
+.fcard .ui-card__header{margin-bottom:10px;flex-wrap:wrap}
+.fcard .ui-card__header h2{display:flex;align-items:center;gap:8px;font-size:14.5px;font-weight:800;color:#0f172a;margin-right:auto}
+.fcard .ui-card__header h2 svg{color:#64748b}
+.cab-acoes{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+
+
+
+/* laudo (vistoria de recepção) */
+.laudo-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 16px}
+.info{display:flex;flex-direction:column;gap:2px;min-width:0}
+.info span{font-size:10.5px;color:#64748B;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.info b{font-size:13.5px;color:#0F172A;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info--mudou b{background:#fef3c7;border-radius:4px;padding:0 4px;margin-left:-4px;width:fit-content;max-width:100%}
+.info small{font-size:11px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info small s{color:#b45309}
+.tag-corr{display:inline-flex;margin-left:6px;font-size:9.5px;font-weight:800;letter-spacing:.02em;text-transform:none;color:#b45309;background:#fef3c7;border-radius:5px;padding:0 5px;vertical-align:1px}
+.versoes-lista{list-style:none;display:flex;flex-direction:column;border-top:1px solid #f1f5f9;margin-top:4px}
+.versoes-lista li{display:flex;align-items:center;gap:10px;min-height:40px;border-bottom:1px solid #f1f5f9;font-size:12.5px;color:#334155}
+.versoes-lista li b{color:#0f172a;white-space:nowrap}
+.versoes-lista li .m{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#64748b}
+
+/* indicadores e blocos */
+.kpi-grid{margin-bottom:0}
+.pat-kpi{padding:11px 14px}
+.pat-kpi__head{margin-bottom:6px}
+.pat-kpi__value{font-size:24px}
+.pat-kpi__hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blocos-c{margin-bottom:0}
+.bloco-c{min-width:0}
+.bloco-c__t{display:flex;flex-direction:column;gap:3px;min-width:0}
+.bloco-c__t span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* B: linha das versões (raias por vistoria) */
+.raias{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px}
+.raias__t{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:800;color:#0f172a;margin-bottom:6px}
+.raias__t small{font-size:11px;font-weight:600;color:#94a3b8}
+.raias svg{display:block;width:100%;height:auto}
+.raias svg g[role="button"]{cursor:pointer}
+.raias svg g[role="button"]:focus{outline:none}
+.raias svg g[role="button"]:focus-visible circle.alvo{stroke:#2563eb;stroke-width:2.5}
+.raias svg g[role="button"]:hover circle.alvo{stroke:#93c5fd;stroke-width:2.5}
+.raias__leg{display:flex;gap:14px;font-size:11.5px;color:#64748b;margin-top:2px;flex-wrap:wrap}
+.raias__leg span{display:inline-flex;align-items:center;gap:6px}
+.raias__leg i{width:9px;height:9px;border-radius:50%;display:inline-block}
+
+.compara{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.compara__cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.compara__cab h3{font-size:14px;font-weight:800;color:#0f172a;margin-right:auto}
+.diff{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.diff th{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;text-align:left;padding:6px 8px;background:#f8fafc;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.diff td{padding:6px 8px;border-bottom:1px solid #f1f5f9;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.diff td:first-child{color:#64748b;font-weight:700;font-size:12px}
+.diff tr.mudou td{background:#fffbeb}
+.diff tr.mudou td.antes{color:#b45309;text-decoration:line-through}
+.diff tr.mudou td.depois{color:#15803d;font-weight:700}
+.compara__rodape{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.compara__rodape .leg{margin-right:auto}
+
+/* C: lista + lado */
+.c-mesa{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
+.c-lista{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+.c-lista .pat-filtro-chip-bar{padding:8px 12px 0}
+.c-lista .pat-ab-table thead th{font-size:10px}
+.pat-ab-row td b{color:#0f172a;font-weight:700}
+.pat-ab-row--velha td{color:#94a3b8}
+.pat-ab-row--velha td b{color:#64748b;font-weight:600}
+.pat-ab-row td .ui-chip{line-height:1.4;vertical-align:middle;min-height:20px;font-size:11px;padding:0 7px}
+.c-lista .pat-ab-row td{padding:0 10px}
+.c-lista .pat-ab-table thead th{padding:8px 10px}
+.pat-ab-detail-grid--2{grid-template-columns:1.3fr 1fr}
+.pat-ab-detail-cell{padding:12px 14px}
+.c-lado{display:flex;flex-direction:column;gap:10px}
+.tend > svg{display:block;width:100%;height:70px}
+.tend > svg g[role="button"]{cursor:pointer}
+.tend svg g[role="button"]:focus{outline:none}
+.tend svg g[role="button"]:focus-visible rect.fundo-b{stroke:#2563eb;stroke-width:1.5}
+.tend svg g[role="button"]:hover rect.fundo-b{fill:#e2e8f0}
+.tend__leg{font-size:11px;color:#64748b;margin-top:4px}
+
+/* diálogo (Modal) — motivo e correção */
+.dlg{width:min(560px,92vw);display:flex;flex-direction:column;gap:12px;max-height:calc(100% - 40px);overflow:auto}
+.dlg--lg{width:min(860px,94vw)}
+.dlg header{display:flex;align-items:center;justify-content:space-between}
+.dlg h2{font-size:16px;font-weight:800;color:#0f172a}
+.dlg p.t{font-size:13px;color:#475569;line-height:1.5}
+.dlg .rodape{display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.dlg .rodape .leg{margin-right:auto}
+.ui-field{display:grid;gap:5px;font-size:12px;font-weight:700;color:#334155}
+.ui-field small{font-weight:500;color:#64748b;font-size:11.5px}
+.ui-input{border:1px solid var(--border-strong);border-radius:var(--radius-6);padding:8px 10px;font:inherit;font-weight:400;font-size:13px;width:100%;background:#fff;color:#0f172a}
+.ui-input:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+textarea.ui-input{min-height:68px;resize:vertical}
+.conta{display:flex;justify-content:space-between;font-size:11.5px;color:#64748b;font-weight:500}
+.conta .falta{color:#b45309;font-weight:700}
+.conta .ok{color:#15803d;font-weight:700}
+.form-corr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}
+.form-corr .larga{grid-column:1 / -1}
+.form-corr .mudou .ui-input{border-color:#f59e0b;background:#fffbeb}
+.form-corr .trava .ui-input{background:#f8fafc;color:#64748b}
+.erro-faixa{padding:10px 13px;background:#FEF2F2;border:1px solid #FECACA;border-radius:9px;font-size:12.5px;color:#B91C1C;line-height:1.45}
+
+/* estados */
+.sp{padding:40px 28px}
+.ps-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pat-banner{margin-bottom:0}
+
+/* Biblioteca do sistema (origin/main, frontend/src/styles/app.css e components/ui + erp):
+   Alert por tom (.ui-alert--info/--warning/--danger), linha de KPIs (.pat-kpi-row), linha do tempo (TimelineRow = .erp-timeline-row).
+   Nenhuma classe nova de componente nesta maquete. */
+.ui-alert{align-items:flex-start;font-size:12.5px;line-height:1.45}
+.ui-alert > svg{flex-shrink:0;margin-top:1px}
+.ui-alert > div{flex:1;min-width:0}
+.ui-alert strong,.ui-alert p{margin:0}
+.ui-alert strong{font-weight:800}
+.ui-alert p{color:var(--text-secondary);font-size:12.5px}
+.ui-alert .pat-link{white-space:nowrap;align-self:center}
+.ui-alert--danger{border-color:var(--border-critical);background:#fff0ef;color:var(--color-status-danger)}
+.ui-alert--warning{border-color:#f4d38b;background:#fff8e9;color:var(--color-status-warning)}
+.ui-alert--info{border-color:#b6dcee;background:#eef8fc;color:var(--color-status-info)}
+.pat-kpi-row{display:grid;gap:12px;margin-bottom:0}
+.pat-kpi-row--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pat-kpi-row.pat-kpi-row--patios{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.erp-timeline{display:grid;gap:var(--space-10)}
+.erp-timeline-row{display:grid;grid-template-columns:14px 1fr;gap:var(--space-10)}
+.erp-timeline-row > span{width:10px;height:10px;margin-top:var(--space-6);border:2px solid var(--color-core-accent);border-radius:999px}
+.erp-timeline-row strong{font-size:12.5px;color:var(--text-primary)}
+.erp-timeline-row p,.erp-timeline-row small{margin:var(--space-4) 0 0;color:var(--text-secondary);font-size:12px}
+
+</style>
+</head>
+<body>
+<div class="moldura">
+  <div class="browser-banner">
+    <div class="browser-banner__dots"><span class="browser-banner__dot" style="background:#ef4444"></span><span class="browser-banner__dot" style="background:#f59e0b"></span><span class="browser-banner__dot" style="background:#10b981"></span></div>
+    <div class="browser-banner__pill">Pátio Sul &nbsp;·&nbsp; Organização: <strong>Organização Exemplo</strong></div>
+    <div class="browser-banner__tag" id="banner-tag">Correção de vistoria · Opção A</div>
+  </div>
+  <div class="ps-palco">
+    <div class="ps-shell">
+    <aside class="ps-sb" id="ps-sb" data-estado="aberta">
+      <button type="button" class="ps-sb__borda" aria-controls="ps-sb" aria-expanded="true" aria-label="Recolher menu" title="Recolher menu"><span class="ps-sb__chev-e"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"></path></svg></span><span class="ps-sb__chev-d"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"></path></svg></span></button>
+      <div class="ps-sb__topo">
+        <span class="ps-sb__marca"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA4RpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNS1jMDIxIDc5LjE1NTc3MiwgMjAxNC8wMS8xMy0xOTo0NDowMCAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDphNTlkNjRjMS0zNjAwLWEwNGQtYmVkMS0yOTE0Njg3ODk5YWMiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6RDlBODgxQkUxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6RDlBODgxQkQxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENDIDIwMTQgKFdpbmRvd3MpIj4gPHhtcE1NOkRlcml2ZWRGcm9tIHN0UmVmOmluc3RhbmNlSUQ9InhtcC5paWQ6NzI1YTZiNGEtMDdkMS1iZjQ0LWJiZTgtMmRmMTFkMTc4YWI3IiBzdFJlZjpkb2N1bWVudElEPSJhZG9iZTpkb2NpZDpwaG90b3Nob3A6MzIyZTg5MWEtMTE4Ny0xMWVjLWI0MWMtZDhlMDM1MjA3MzBiIi8+IDwvcmRmOkRlc2NyaXB0aW9uPiA8L3JkZjpSREY+IDwveDp4bXBtZXRhPiA8P3hwYWNrZXQgZW5kPSJyIj8+T551zAAAEqJJREFUeNrsXQmUHEUZ/peEm4DDIY9LZBIEURCZKARwDTIrh4BybBB40YRjgy+IXLILXuFFcAcUHgJC9gGK8kR3gBgISsiIGG7Y4YaAIYMXl2iGoJwhjPXTNaTTO91dfXd1f997/0t2pqa6uur/qv6q+uuvrlarRQCQV6yBKgBAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAAABAAAEAAAQAABAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAEghxiZegkVdaAUDBSEly2e1zL91dyvjBFjUxY06qJi6KaQuRbXx+4T0uuQ5IKTRQeHmyH/9oCpkyCWfdhonpe+TUrRJUzfl01QkEtdHWebZiVQNU77mPJ3aakD+RqX+zO/tJc9MjgBlKaroNSluRYpTY89RyLMhK5ssjd0b8N2GFPIZcqiXYQUClqT0C+lxUZg+qWwFl/Zog+tuilRYt7YqW56t+t5e8sQcwKLcgy4KXvZAwjShpKj81vpY2KFHNyu/nxGtiElwutEnez87RVJVuEKK3mnYZ3kK8rd2nYUf1EGA9KM/hJ69nCJCB+l1izIPq9lYAAGyS4BCB3uz4GEEII9poyZA2Hn4fbem4sQ6s0h6GbRGq1Z7ii7KUQzYo5c7PHvAQ+88RKuvJPlZoiy6KOuAadLf72DWtE26poIdPyTzbVo6jhKNXhkDARIgQMXSI/UrEsBOkao2qxNWpSEavcJUdlCmKgVfly+5mCIVS9l6HX5TplWrN2513LTUcY3ysMegoQlUC2EEqDn0bEnPA5x66qriZ53yarjMnwpQdb3nAOTB/q87TOxKKX6npuJnndBwGXWWhjT3AAFSgrKLKVFP6QhQ9qjEDcW8qgodxhwQIf0E6FVUkJKLCVV3mTxmDQ1y3jE3m01MhIWU8w2wtEyCyxblVCVA2ScBvEwedUNFvltJsd5HyN21AiNADAQYlOLml1NTGAEaJtu5oeE8IOgcoscDud1cK0CAlA3xdQU7umaZC6RxHhA1CaZIaSiSYBAESD8GFHvwZUJaUnpTOA+ouyijymcqefEoMF7IDAUilPM8H9CBADMsw3oYPXhSo0DTZYKq8plKXm0MSSIMpLQ+QACXXmwijfanD6OxSikkQMljOb348Kicq3BD0QM5tUGafIHMk9daxD1VUj2ek9nSdnuom5S/V3G+w+iX9VftQI6C4js3XcrXdgdx89tS9TEq0qKusm1ddbeaeSBAxUP6sHruTn5BcRGg4dB7jpgU223TzLos3J7MzrH5nhQUtuEySiz0sGihgj4HIlXlZD7TBEiy5y5RMg5hQ+S88lJWzMOpYyh6NFHqpg6pGcIiQRj1GstCxRoZIsDGQrosUknhPED1cLuTmTIUoj1udfOuhKD82myurZER5W/YKFXDZ35RT4QHAvx+oMO7FkMsy1AABQ76biCAzx677mMoTnLpb8inoswg5zArXnvq8R3I1N5R9mrGNEhD14o4CNAIYbLktELRXvmwy7/mIb+6Q9qGx9GHXJSh4kHRajKtnfL3yAljRUEBq5JIPS512s6z6mKy1WR+E22e3fBp8sUyP+tqtZKNzIXIcB+YMKUOpkyDRp/o8pKn9dBMkCOQ1jMYQfMzkHBkuOQJAACYAwBAMohnHyBcM+cYIROEPCHkBjRhxhGxiaTbRtjnhBwtbdunhCwR8hi0BMgDAfbiscT0945CDhPyLSE/RVMCWZ4DrCnkZpvvLhZyIxk7wQCQSQJcT86+IYcKeVrIIWhSIGsEOE5RsTcTMk/IhWhWICsE2E7IlR5/c6qQB4XsjOYFdCfAJT5/x9vyvDp0MpoY0JUAawnZJ2AePEGeK+RDaGpAxxEgjB20r5CxZ3AQmhvQiQDvCLkrpLy2IGMZFRNkYPUeNhZnOP+uEB8T8kzIpeEJ8nQhT2redl8WsqGQFSGNlFGgZTJnG746tIhdIdJOAMZkIX+KoFQzhfxMx05LyHwhB2pY9iuEfCNNBNBhH+AOMg5nhI3LyHCm020HeYKmys84Uci+mAN4Bx8KOSCCfA+TE+QDNFKidTQ33U4CAfzhViEHC3k95Hw3F/J7IedrUg8rNScAt+E4EMAf5ksiRIFvC3lAyE4azAF0xhiKIeBVVgnAeDvCvD9DxurQzBS/fxbOsE5LS0HGalh5cZT5UjJ2oY8V8hplAzXZebQiJid77e7tko6/572ZF0GA9OJwIZMkCRZkoMe9JsbnnSHkApc0fLT1xzCB0o0t5ZzjR5q/xz0xP48V+1WXNMdjDqAPOIrbfRpMkO2wWQLPvMnl+x2EfAoECA+LI85/dyGPkxEFTTcksXKkErFjKggQHr5H0e+Qcn3xdv6vyfDDAeyxgNxX7I4GAcLDR4T8QchZMTzrKDJ2kHs0qZskRoC3yX3PhleCPg8ChIN2jzwoR4OosZWQ24Scp0HdJLV3cL1CmuNAgHBgdhH4oZBzYnruWXKCvAOsnlHgMxjvuaQ5QsjaIED4mCVkdkzP2l2aRCdC51fDclo9mFknrEvGqT0QIAJ8n4Jf+eOlLi8XMixkI+j+B6gqpJkOAkQHXsOP8yhkrxwN9oXuv4+5Cmn2E7IpCBAdTicjQkRc4B1k9r05F/r/vr/PfQrpjgEBosUp5D/OkF+cTcY52KQnyEm7UKusBk0DAaIHB8q6MuZn7iVNohNgBjliVyHbgwDRgxXx6gTqmS+4u1bIejmsc44IoeKq8nUQIB7w5stvEnjuMVIRenJY5ypm0FQQID57lt0ZqgmUn102bsvhBPkGxbqZBALEBz6bOj+hZ/ME+W4ybrrJAx4V8te0TYZxHsCIUnBrQs/ek4zL/o7LSV2rmEFTKMZVKxDAAMcFSurYI0dJ4JUpdrFeP6JnpOUgvYoZxJG8vwQCxI/9pW2eFNou1lneQeYNsZcV0h0PAiQD3pL/c4LP50lg1neQf6eQhkeADUCAZDBZyJ0Jl+FsRUXRESpmEEcr+WrWCcAbUrPIcB5LG7pJzX8lSnD48/4MEoAjfS9XSDc9ywTgSuCd0R+Q4T58VQobildoHki4DHzaLAzX6jRFk3tXcXTbU5qEmSPAydLMMIODT/WkrDH5OezH83CCysLtc2QGRwHVedaULBJgP5vPVVc/7I7YRbF2zL3VHpTsbTK7hZBH2gLqvuBhFM4cAVYGLMtGMb8L31XGRx6fTkhZxmRwBFAl5MezSAC7deCJir+3SxdlENvXJQmWpajD0HkEUNW7TbJIgKdsPt9HgfEcSMkuzN+jEZebCTaNgDQSRSsCOF14N9dhyP+okDk233EQprtiKDuH+XgCehkb3ssiAR4R8pzNd3x08DFa/Yb4NcnYK6iT/e7gLdJWjwNDGipS2u44+G9aCpLU/QCDDr05R2C+XcizZByoLpIRhc0JlRjLvkhDAnwY5UkXAbgX5e3+bR3STJDiBo4HGueG1StyaNbJjeSXQq4T8qYst9ukuEXRLStzIKypeScA41AhDwXM4w2KyWfEohwrNSMAB6E9DVOKdMwB2uAd1qBur+UE7FuVHhQAAZTAPkB+IgHwejw7rN2LJgR0JkDbPt1F2vIquFZOlO9E8wE6zwHM4KuH+HaXyWQ4QE2Sdus60s7nuDJ3CPmtTAsAmSJAG3dIIan8HDf+LYr2cmwABEgl3pKSd7RQBdmeA+iGuFeAxoAQIECa8M+YldC6zPsimkBfE4gvQdiaVjk56baezhtgW8bccWxHxqoXt9UKisFHHgSIBrwTOUvIOFS7JxwmBdCYABx06ieobiCvc4BTUdVAngmwHqoayDMBsJ4P5JoAAAACAEBeCQD/eQAjAADklQDwXwEwAgAA5gAAAAIAQL4I8B6qGsAcAABgAgEACAAAuSJA2vYB+Jjhq4T9CT/11szSnC5PBBgR8k0hO5NxLHMbMo4bHkHGTZVAZ/DFI6cLKVnqjU+p/Ur3l+tqtWLQzUVdC8mI45kEOCLxTHKP6/9ZMkK27wqd/wCnCLnYJQ2fUeYQl5MieP4r1N2KNJR6XCNAUqtNfLfXbqR2qQWHWP80Od9gkxdwr/gFBeVnLCbjNscbdHzRrJtAfPXq4z5+szTnBPiij46ATcmHQID0EOBcIff7LOvBOVb+K4TUfP72ABAgHeAVnu8G+P3inE6M+Z61MwL8/l9CLgMBRmOtmN/rqhDyuCiHBBiW86YguDDE8ozNCgHejbkhbwkhDzaf/pMzAswLIQ8OZf+XkMqTmWtSr4ixEdmGXxJSPg/ljACLQ8qnHlI+V2aFAFUywiLGcZcv2///Dimvl3Ok/CukDR8GwsiHb7UciPql44wNeo5k9LYdhjaVVSK+JKNHyPkKE7mwTC6VctUkucekWLF5F/cSBXMjTlOVd+ZPodGXDvLF6HwV7WNxFCLu6NDPSwmikG4E2ERIQVZiUGyskIYb6u6U9+5LFQiwtnzfZgjPKyikWZKGetNtGXQtRVIXQ3reLgpp3tGg3lRDU+4c0vNU3ElSES1QNwJwT7ZSId2BITyL3SK2UUj3nAb19rzivOigEJ61tWLH8RwI4B3LSM1N4YQQnnWSYjodVopWKNbbkRT87MYMnepNx53gBxTS8BWrJwd4Bt8Cc6xCuuVCHtGk3u5TSLMBGS4kfsGXn5ypmPZ+EMAfVP1U2JNxO5/PmK+Yjh3G3tWk3m5WTHcWGR60flBVnKeNUHhL1bkjwFwPSne3tEm9YFja/yq4XqN6u92D0jGxd/SY/6VC9lNMe11aKkVHArzmQfHYFOJlykMU0o4X8kchvYp5v0l6+cDzEvLPFdNuSMZJsK8pmovcHjM9lOVqECAYzvOQltek50kTgI/xbWr6bn0he0tz6RkyDoGoYpD0u/jDyz1tbMpcI0eDaUK2Mn23rpA9hFxAxnr+4R7y5TxfTUuFxHUkMopc5yn27Fa8IeQFMpZTN7EQQhWs+BuRHnsAVlwu5EQfv+OVpH/Id+c683tUcStZ/2roboEANthcyEsJKdF0Ib/QdPTkUe8V2YvHDXaHmeXpFxETQOcDMeyoNiOB596psfIz2N//qASe+5Rn5cccwBV82P3aGJ/HfjIHkf5g8zHOAz+8YNCTxorIwpHIqWQs8UUNtoE5+sFrlA2cJuTGmJ61rye7HwTwVcELIsz/f2SsejxN2QKv3kS9l8ERJu5NawVk6VD8/hTNgeyHhXySsns6jPc9zosg32fJ8ApdmOaXz1pUiJNkr/a3kPLjde7dQswvrfiO7ECeDCk/jrD3CTI20wgEiBds125Phk+L38M3vFnDvvFnUn6wQI50fErLb2CwudJU5H0GLfZIdN4HUME6ZEQsYx8Vjl3JB2U6FYZ9ZB6USnAT6eHjH6leyHrjUaFbyASbdMulicj1xm4hS0IvCTbCQiPCRDIcvJgEG8hG5pWdv5MRyoPdrF8iwIwxsuPYiYyz3OPkZ+yM+IK080ciNREzQQAASCnG5r4GnEcnHi3a3qEc66aWuffvzncHiEvynMEEGJRS8vA7PlPAy3/9qEKMADqAlbsdysPcy/P/e0wjgJUcRdN35nAi5jMFFRtiFeXco+FStoKUhunvInWOvmb3Hl7TYATIiflTkJO4Edljs7QsytL+vM/0Oa9zLzV9x4f12zfg9FkUvd+izMOm37b/NcfR6ZdlaMm07UAAw6ZnjdDq0atLps/NZeq1PNvpXTECeFQebui9Uv5+jwgb18npq9fFtCnY9N59LnlaTaiKiRzmOUVJEofTzHDJq9em7O3Rp9Ch7JxvVfFddW7nZ0U7z47bBJpMybjVegEfibxIUcEHbMyVTgRog5VriuX7umk0aFpMFbPyT5QK2k/296cNyDL22/zdLn9Dmmptk2ZEKnsx4Lvq0s5cn74IEMQE0sF8ciuj2QYelKZGWeE3TZNCL7OYOQOWhumxmCptEi00EaLo0LBNh7/Nyt0ry9+y6en9vGtW2jmSl3tbg4pxPrPb3arLHrxhUUy30Irm3rZtavR5KFdBKl9YIRz7pBRlz96wIdPod13UVcx8O0dEgM01qJgtFNKwIo+39NxukSHaJkePy28KFiWvm0wjDkTbJWXjgO9ZNr3LgMPKkp931aGdt/b7wyBzAI65My7lFXOPywSvTJ3ddd0iJC+zIYX59wVpiiylVf5HVVq1DDkif8N/D1GwWPgNExHs7mT2+646tPMT8RPAmHXPJr1hZytXHZSjZKOA5ruIK9IssqJimsQWFUygpuLfQyaTqiD/7rOkd3vXLLezLeALZOwFlEyK3FD8pd1Kj9n8KTlMXMsdJqdRY/S75twVAgQAcg34AgEgAACAAAAAAgAACAAAIAAAgAAAAAIAAAgAACAAAIAAAAACAAAIAAAgAADojP8LMAAuRt6gbqPEeQAAAABJRU5ErkJggg==" alt="" width="32" height="32"></span>
+        <div class="ps-sb__nome"><b>Pátio Sul</b><small class="ps-sb__org" title="Organização Exemplo">Organização Exemplo</small></div>
+        <a class="ps-sb__btn ps-sb__sino ps-alvo" href="/notifications" title="Notificações"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha" aria-hidden="true">7</span><span class="ps-sr">Notificações, 7 não lidas</span></a>
+      </div>
+      <div class="ps-sb__usuario">
+        <span class="ps-sb__avatar" aria-hidden="true">UE</span>
+        <div class="ps-sb__info"><b>Usuário Exemplo</b><small>Administrador</small></div>
+        <button type="button" class="ps-sb__btn ps-alvo" aria-label="Aparência das telas" title="Aparência das telas" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+      </div>
+      <button type="button" class="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><span class="ps-sb__busca-texto">Buscar ou ir para…</span><kbd class="ps-sb__kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <nav class="ps-sb__menu" aria-label="Menu principal">
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g1">
+          <p class="ps-sb__rotulo" id="ps-g1" aria-hidden="true">VISÃO GERAL</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/dashboard" data-icone="LayoutDashboard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></svg><span class="ps-sb__texto">Dashboard</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g2">
+          <p class="ps-sb__rotulo" id="ps-g2" aria-hidden="true">OPERAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/work-orders" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Ordens de Serviço</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/dispatches" data-icone="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></svg><span class="ps-sb__texto">Despachos</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/map" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Mapa Operacional</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/quotes" data-icone="Calculator"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg><span class="ps-sb__texto">Orçamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/approvals" data-icone="CheckCircle" aria-label="Aprovações, 120 pendentes"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont" aria-hidden="true">99+</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/checklists" data-icone="ListChecks"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path><path d="M13 6h8"></path><path d="M13 12h8"></path><path d="M13 18h8"></path></svg><span class="ps-sb__texto">Checklists</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g3">
+          <p class="ps-sb__rotulo" id="ps-g3" aria-hidden="true">FROTA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/viaturas" data-icone="Truck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M15 18H9"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></svg><span class="ps-sb__texto">Viaturas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fuel" data-icone="Fuel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="3" x2="15" y1="22" y2="22"></line><line x1="4" x2="14" y1="9" y2="9"></line><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"></path><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"></path></svg><span class="ps-sb__texto">Abastecimento</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/maintenance" data-icone="Wrench"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg><span class="ps-sb__texto">Manutenção</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fines" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Multas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/insurance" data-icone="ShieldCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg><span class="ps-sb__texto">Seguros</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/damages" data-icone="AlertTriangle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span class="ps-sb__texto">Danos</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/statement" data-icone="BookUser"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 13a3 3 0 1 0-6 0"></path><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"></path><circle cx="12" cy="8" r="2"></circle></svg><span class="ps-sb__texto">Extrato do Profissional</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g4">
+          <p class="ps-sb__rotulo" id="ps-g4" aria-hidden="true">GESTÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/clientes" data-icone="Contact"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 2v2"></path><path d="M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"></path><path d="M8 2v2"></path><circle cx="12" cy="11" r="3"></circle><rect x="3" y="4" width="18" height="18" rx="2"></rect></svg><span class="ps-sb__texto">Clientes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/filiais" data-icone="Building2"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"></path><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"></path><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"></path><path d="M10 6h4"></path><path d="M10 10h4"></path><path d="M10 14h4"></path><path d="M10 18h4"></path></svg><span class="ps-sb__texto">Filiais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/fornecedores" data-icone="Factory"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16h.01"></path><path d="M16 16h.01"></path><path d="M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Fornecedores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/equipes" data-icone="UsersRound"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span class="ps-sb__texto">Equipes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/profissionais" data-icone="IdCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 10h2"></path><path d="M16 14h2"></path><path d="M6.17 15a3 3 0 0 1 5.66 0"></path><circle cx="9" cy="11" r="2"></circle><rect x="2" y="5" width="20" height="14" rx="2"></rect></svg><span class="ps-sb__texto">Profissionais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/servicos" data-icone="ConciergeBell"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z"></path><path d="M20 16a8 8 0 1 0-16 0"></path><path d="M12 4v4"></path><path d="M10 4h4"></path></svg><span class="ps-sb__texto">Serviços</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tabelas-valores" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tarifas" data-icone="Tags"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"></path><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tarifas</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tags" data-icone="Tag"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tags</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/pontos-interesse" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Pontos de Interesse</span></a></li>
+            <li><a class="ps-sb__item" href="/inventory" data-icone="Package"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><path d="m7.5 4.27 9 5.15"></path></svg><span class="ps-sb__texto">Estoque</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/commissions" data-icone="Wallet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"></path><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"></path></svg><span class="ps-sb__texto">Remunerações</span></a></li>
+            <li><a class="ps-sb__item" href="/finance" data-icone="Receipt"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 17.5v-11"></path></svg><span class="ps-sb__texto">Financeiro</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=rec" data-icone="HandCoins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"></path><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"></path><path d="m2 16 6 6"></path><circle cx="16" cy="9" r="2.9"></circle><circle cx="6" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Cobranças</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=pag" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Pagamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/cheques" data-icone="Banknote"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="12" x="2" y="6" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg><span class="ps-sb__texto">Cheques</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/fechamento" data-icone="CalendarCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path><path d="m9 16 2 2 4-4"></path></svg><span class="ps-sb__texto">Fechamento do mês</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g5">
+          <p class="ps-sb__rotulo" id="ps-g5" aria-hidden="true">PÁTIOS</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/patios/painel" data-icone="LayoutPanelTop"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect></svg><span class="ps-sb__texto">Painel</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/patios" data-icone="Warehouse"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"></path><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"></path><path d="M6 13h12"></path><path d="M6 17h12"></path></svg><span class="ps-sb__texto">Pátios</span></a></li>
+            <li><a class="ps-sb__item" aria-current="page" href="/patios/processos" data-icone="FileStack"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 7h-3a2 2 0 0 1-2-2V2"></path><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"></path><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"></path><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"></path></svg><span class="ps-sb__texto">Processos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/liberacoes" data-icone="Unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg><span class="ps-sb__texto">Liberações</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/leiloes" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Leilões</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/perfis" data-icone="Scale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="M7 21h10"></path><path d="M12 3v18"></path><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"></path></svg><span class="ps-sb__texto">Perfis Normativos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/tarifas" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g6">
+          <p class="ps-sb__rotulo" id="ps-g6" aria-hidden="true">TELEMETRIA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/telemetria/quilometragem" data-icone="Gauge"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></svg><span class="ps-sb__texto">Quilometragem</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/acessos" data-icone="Smartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/recusas" data-icone="Ban"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="m4.9 4.9 14.2 14.2"></path></svg><span class="ps-sb__texto">Recusas</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/dispositivos" data-icone="Tablet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"></rect><line x1="12" x2="12.01" y1="18" y2="18"></line></svg><span class="ps-sb__texto">Dispositivos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/rastreamento" data-icone="Route"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Rastreamento</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g7">
+          <p class="ps-sb__rotulo" id="ps-g7" aria-hidden="true">ADMINISTRAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/users" data-icone="Users"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg><span class="ps-sb__texto">Usuários</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/acessos" data-icone="LogIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 17 5-5-5-5"></path><path d="M15 12H3"></path><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/sessoes" data-icone="MonitorSmartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"></path><path d="M10 19v-3.96 3.15"></path><path d="M7 19h5"></path><rect width="6" height="10" x="16" y="12" rx="2"></rect></svg><span class="ps-sb__texto">Sessões</span></a></li>
+            <li><a class="ps-sb__item" href="/notifications" data-icone="Bell" aria-label="Notificações, 7 não lidas"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__texto">Notificações</span><span class="ps-sb__cont" aria-hidden="true">7</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/notificacoes" data-icone="BellRing"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M22 8c0-2.3-.8-4.3-2-6"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path><path d="M4 2C2.8 3.7 2 5.7 2 8"></path></svg><span class="ps-sb__texto">Central de Notificações</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/checklists" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Modelos de Checklist</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/settings" data-icone="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span class="ps-sb__texto">Configurações</span></a></li>
+            <li><a class="ps-sb__item" href="/audit" data-icone="ScrollText"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg><span class="ps-sb__texto">Auditoria</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/subscription" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Minha assinatura</span></a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="ps-sb__fim">
+        <button type="button" class="ps-sb__item ps-sb__sair"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg><span class="ps-sb__texto">Sair</span></button>
+      </div>
+    </aside>
+      <main class="ps-conteudo" aria-label="Conteúdo da página">
+        <div class="ps-conteudo__rolagem" id="rolagem" aria-hidden="true">
+<div class="fundo">
+  <header class="pat-page-header"><div class="pat-page-header__lead"><div class="pat-page-header__kicker">PÁTIOS</div><h1 class="pat-page-header__title">Processos</h1><p class="pat-page-header__subtitle">Veículos sob custódia, da recepção à liberação.</p></div><div class="pat-page-header__actions"><button type="button" class="pat-btn" tabindex="-1">Filtrar</button><button type="button" class="pat-btn" tabindex="-1">Exportar</button><button type="button" class="pat-btn pat-btn--primary" tabindex="-1">Nova recepção</button></div></header>
+  <div class="kpi-grid kpi-grid--4">
+    <div class="pat-kpi"><div class="pat-kpi__value">128</div><div class="pat-kpi__label">Em custódia</div></div>
+    <div class="pat-kpi"><div class="pat-kpi__value">9</div><div class="pat-kpi__label">Em recepção</div></div>
+    <div class="pat-kpi"><div class="pat-kpi__value">3</div><div class="pat-kpi__label">Vistorias em correção</div></div>
+    <div class="pat-kpi"><div class="pat-kpi__value">14</div><div class="pat-kpi__label">Liberações hoje</div></div>
+  </div>
+  <div class="fundo-lista">
+    <table class="pat-ab-table"><thead><tr><th>Veículo</th><th>Situação</th><th>Entrada</th><th>Pátio</th><th>Vaga</th></tr></thead><tbody>
+      <tr class="pat-ab-row"><td class="mono">EXM2B45</td><td>Custódia ativa</td><td>03/12/2026 09:40</td><td>Pátio Central</td><td>B-14</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM7C12</td><td>Custódia ativa</td><td>02/12/2026 16:05</td><td>Pátio Central</td><td>A-03</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM4D88</td><td>Em recepção</td><td>11/12/2026 08:12</td><td>Pátio Norte</td><td>—</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM1E30</td><td>Liberação em andamento</td><td>28/11/2026 10:44</td><td>Pátio Central</td><td>C-07</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM9F57</td><td>Custódia ativa</td><td>25/11/2026 14:20</td><td>Pátio Norte</td><td>D-02</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM3G04</td><td>Custódia ativa</td><td>21/11/2026 11:02</td><td>Pátio Central</td><td>B-09</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM6H71</td><td>Apto a leilão</td><td>14/09/2026 09:15</td><td>Pátio Central</td><td>E-11</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM8J26</td><td>Custódia ativa</td><td>10/11/2026 17:30</td><td>Pátio Norte</td><td>A-15</td></tr>
+      <tr class="pat-ab-row"><td class="mono">EXM5K93</td><td>Custódia ativa</td><td>08/11/2026 08:51</td><td>Pátio Central</td><td>B-01</td></tr>
+    </tbody></table>
+  </div>
+</div>
+
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="ui-overlay ui-overlay--center dossie-ov">
+    <section class="ui-modal ui-modal--lg dossie-fixo" role="dialog" aria-modal="true" aria-labelledby="dossie-tit">
+      <header><h2 id="dossie-tit">Dossiê do veículo</h2><button type="button" aria-label="Fechar o dossiê" data-fechar-dossie><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></header>
+      <div class="vc-view" data-view="a"></div>
+      <div class="vc-view" data-view="b" hidden></div>
+      <div class="vc-view" data-view="c" hidden></div>
+    </section>
+  </div>
+  <div class="ui-overlay ui-overlay--center dlg-ov" id="dlg-ov" hidden><section class="ui-modal dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-tit" id="dlg"></section></div>
+</div>
+
+<section class="review-layer" aria-label="Quadro de notas da maquete">
+  <div class="review-layer__top">
+    <div>
+      <div class="review-layer__badge">Quadro de notas · para o dono aprovar</div>
+      <h2 id="rv-titulo">Opção A — Nas abas de hoje, ação no cartão</h2>
+    </div>
+    <button type="button" class="rv-btn" id="rv-recolher" aria-expanded="true" aria-controls="rv-corpo">Recolher notas</button>
+  </div>
+  <div id="rv-corpo">
+    <p class="desc"><strong>Maquete do Claude (designer, subagente da sessão; <code>D-DESIGN-SO-CLAUDE</code>) para o bloco <code>B-LEG-M02-10</code>, fatia 10d: corrigir uma vistoria concluída pela web.</strong> Parte da tela-modelo que está no ar: o dossiê do veículo (<code>frontend/src/modules/patios/processes/components/VehicleDossieModal.tsx</code>, janela fixa aprovada em <code>patios-3opcoes</code>), o painel <code>ChecklistRunsPanel.tsx</code> (hoje só leitura, com "Ver versão anterior" e "Versão substituída") e a aba <code>InspectionSection.tsx</code>. Shell e sidebar de produção, com PÁTIOS › Processos ativo e a lista de processos atrás do dossiê. Regra já decidida pelo dono (Q5 = A e Q6 = A, 05/12): <strong>a gestão reabre no dossiê web; o guincheiro recebe a tarefa no aplicativo e nunca reabre.</strong> Dados de exemplo: placa fictícia, nenhum nome de pessoa (quem fez aparece pelo papel: "Gestão do pátio", "Operação do pátio", "Guincheiro"), nenhum valor em dinheiro.</p>
+    <div class="estados-bar">Estado da tela:
+      <button type="button" class="rv-btn" data-estado="normal" aria-pressed="true">Com dados</button>
+      <button type="button" class="rv-btn" data-estado="carregando" aria-pressed="false">Carregando</button>
+      <button type="button" class="rv-btn" data-estado="vazio" aria-pressed="false">Vazio (nada concluído)</button>
+      <button type="button" class="rv-btn" data-estado="erro" aria-pressed="false">Erro</button>
+      <button type="button" class="rv-btn" data-estado="acesso" aria-pressed="false">Acesso não permitido</button>
+      <button type="button" class="rv-btn" data-estado="soleitura" aria-pressed="false">Perfil sem permissão de corrigir</button>
+      <button type="button" class="rv-btn" data-estado="desatualizado" aria-pressed="false">Dados desatualizados</button>
+      <button type="button" class="rv-btn" data-estado="conflito" aria-pressed="false">Conflito ao corrigir</button>
+    </div>
+    <div class="review-grid review-grid--2">
+      <div class="review-box"><h3>O que vale para as três opções</h3><ul class="review-list">
+        <li><strong>Duas correções diferentes, com o mesmo princípio</strong> (a versão anterior nunca é apagada nem editada; a nova leva motivo, autor e data):
+          (1) <strong>Checklist do guincho:</strong> "Reabrir para correção" pede o motivo (5 a 500 caracteres), cria a versão nova e o guincheiro recebe a tarefa no aplicativo (10a, na <code>main</code>, #807).
+          (2) <strong>Vistoria de recepção:</strong> "Corrigir vistoria" abre o laudo para editar; salvar grava a versão nova com motivo (10b, PR #824, ainda aberto).</li>
+        <li><strong>Ação só para quem pode:</strong> "Reabrir" aparece com <code>checklist_runs:reopen</code>; "Corrigir" com <code>impound:inspect</code> (gestão e admins). Sem elas a ação some e uma faixa explica quem corrige (estado "Perfil sem permissão de corrigir"). O servidor confere de novo.</li>
+        <li><strong>Bloqueio explicado:</strong> checklist já em correção não reabre de novo (o botão desabilita e diz por quê); com dados desatualizados, corrigir trava até atualizar; se outra pessoa corrigiu antes, o diálogo avisa e nada é gravado (estado "Conflito ao corrigir", resposta <code>409 inspection_version_stale</code>).</li>
+        <li><strong>Versão anterior acessível:</strong> "Ver versão anterior" e "Ver versão N" levam à versão antiga, que abre só para leitura; os campos corrigidos mostram o "antes".</li>
+        <li><strong>Cores do estado:</strong> "Aguardando o guincheiro" sai em âmbar (atenção) nas três opções: chip, indicador, ponto e traço da linha das versões e selo da aba. Correção concluída sai em verde. Roxo fica só para receita (§11.5).</li>
+        <li><strong>Só componentes da biblioteca:</strong> <code>Alert</code> (<code>ui-alert</code> por tom) nas faixas, <code>Chip</code> (<code>ui-chip</code>) nos selos de versão e de aba, <code>KpiStatCard</code> (<code>pat-kpi</code> em <code>pat-kpi-row</code>) nos indicadores, <code>Card</code> (<code>ui-card</code>) nos cartões, <code>TimelineRow</code> (<code>erp-timeline-row</code>) nos passos e o padrão <code>pat-ab-*</code> nas listas. Nenhuma classe nova de componente.</li>
+        <li><strong>Textos calculados, nada fixo:</strong> "recepção e N checklists" (contagem das vigentes), "última em …" (data da correção concluída mais recente), "pedida há N dias" e "aguardando o guincheiro há N dias" (data de hoje menos o <code>startedAt</code> da versão reaberta). A maquete usa hoje = 11/12/2026 10:42.</li>
+        <li><strong>Quem fez:</strong> a coluna diz o papel e o que ele fez ("Preencheu", "Reabriu", "Corrigiu"); no detalhe da versão reaberta aparecem "Reaberta por" (gestão do pátio) e "Quem preenche" (guincheiro).</li>
+        <li><strong>Estados §7</strong> no seletor acima, com <code>StatePanel</code>, esqueleto e a faixa de dados desatualizados. Sem termo técnico e sem código de registro visível.</li>
+      </ul></div>
+      <div class="review-box review-box--pergunta"><h3>Pontos para o dono decidir</h3><ul class="review-list">
+        <li><strong>Preencher a nova versão do checklist pela web?</strong> Q6 = A diz que o guincheiro recebe a tarefa, então a maquete só deixa a web <em>abrir para leitura</em> e acompanhar. Se a gestão também puder preencher pela web (a tela de checklist da web existe), entra um botão "Preencher pela web" no detalhe.</li>
+        <li><strong>B e C juntam as abas</strong> "Vistoria de Recepção" e "Checklist do Guincho" numa só, "Vistorias e correções". A mantém as duas abas de hoje. A impressão do dossiê segue com as duas seções.</li>
+        <li><strong>Quantas aparências sobem (§A2, registrado, não resolvido aqui):</strong> <code>docs/padrao-de-telas.md</code> P2 (uma aparência por lote) × <code>D-TELAS-SAEM-COM-TRES</code> (as 3 no seletor pessoal). A maquete serve às duas leituras.</li>
+      </ul></div>
+    </div>
+
+    <div class="nota" data-nota="a">
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Lista de checklists do dossiê:</strong> <code>GET /impound-processes/:id/checklist-runs</code> devolve <code>templateName</code>, <code>templateVersion</code>, <code>status</code>, <code>startedAt</code>, <code>completedAt</code>, <code>reopenedFromRunId</code>, <code>supersededByRunId</code> e <code>currentRunId</code> (<code>src/modules/impound/impound.checklist-link.dto.ts</code>). Dá a tabela, "Versão substituída" e "Ver versão anterior/vigente" de hoje.</li>
+          <li><strong>Reabrir:</strong> <code>POST /mobile/checklist-runs/:runId/reopen</code> com <code>reason</code> e <code>client_action_id</code> (contrato <code>checklist_run_reopen@2026-12-08.b-leg-m02-10a</code>, <code>API_CONTRACTS.md</code> §3.6.3).</li>
+          <li><strong>Vistoria de recepção:</strong> <code>GET</code> e <code>POST /impound-processes/:id/inspection/versions</code> (PR #824): <code>currentVersion</code>, <code>items[]</code> com <code>version</code>, <code>stateLabel</code>, <code>reason</code>, <code>createdAt</code> e o laudo de cada versão; o "antes" dos campos sai da comparação entre duas versões, no front.</li>
+          <li><strong>Indicadores</strong> (Versões, Aguardando o guincheiro, Versões anteriores): <code>KpiStatCard</code> clicável, contagem da própria lista, no front. O filtro aparece num chip acima da lista e sai com um clique.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li><strong>Motivo, autor e data da reabertura na lista do dossiê:</strong> a lista acima não traz <code>reopenReason</code> (ele existe só no detalhe da vistoria, <code>src/modules/checklists/checklist.dto.ts</code>) nem quem reabriu. A coluna "Motivo da correção" e a faixa amarela precisam desses campos no <code>toChecklistRunSummaryListDto</code>. É <code>src/</code>, fora do escopo da 10d: pede emenda ou uma fatia de servidor.</li>
+          <li><strong>Quem fez, sem código:</strong> a versão da recepção traz <code>authorId</code>; mostrar "Gestão do pátio" exige um rótulo do autor (papel ou nome de exibição) no retorno.</li>
+          <li><strong>"7 de 18 itens":</strong> o andamento do preenchimento não está na lista; sem ele, a faixa diz só "ainda não concluiu".</li>
+          <li><strong>A 10b precisa estar na <code>main</code></strong> (PR #824) antes da parte da recepção.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> a menor mudança: as duas abas de hoje ganham a ação no cabeçalho do cartão, uma coluna de motivo e a lista de versões. Quem já usa o dossiê acha tudo no mesmo lugar.</li>
+          <li><strong>Pró:</strong> nenhuma aba nova; a impressão do dossiê não muda de ordem.</li>
+          <li><strong>Contra:</strong> o que está em correção fica dividido entre duas abas; para ver as duas vistorias é preciso trocar de aba.</li>
+          <li><strong>Pró:</strong> a tabela vira linha de uma altura, sem botão, que abre embaixo as propriedades e os links para a versão anterior e a vigente (<code>D-PADRAO-BLOCOS-CLICAVEIS</code>).</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="b" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Indicadores</strong> (vigentes, correções concluídas, aguardando, anteriores; a reaberta que ainda espera o guincheiro não conta como correção concluída): contados no front a partir das duas listas (<code>checklist-runs</code> e <code>inspection/versions</code>). Clicar filtra a lista de versões; clicar de novo tira o filtro.</li>
+          <li><strong>Linha das versões:</strong> datas de cada versão (<code>startedAt</code>/<code>completedAt</code> das vistorias do guincho; <code>createdAt</code> das versões da recepção) e o vínculo entre elas (<code>reopenedFromRunId</code>, <code>previousVersionId</code>). Cada ponto é um botão que abre a versão na lista, com a comparação embaixo.</li>
+          <li><strong>Lista de versões:</strong> linha de uma altura, sem botão; clique, Enter ou Espaço abrem embaixo a comparação com a anterior e as ações; Escape fecha.</li>
+          <li><strong>Comparação campo a campo da recepção:</strong> as duas versões vêm inteiras no <code>GET …/inspection/versions</code> (PR #824); a diferença é calculada no front.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li>Os mesmos três pontos da opção A: motivo e autor da reabertura na lista do dossiê, rótulo do autor da versão da recepção e o andamento do preenchimento.</li>
+          <li><strong>Comparação item a item do checklist do guincho:</strong> a tela de checklist da web já tem uma comparação (<code>comparison</code> em <code>ChecklistRuntimePage.tsx</code>), mas não medi se ela compara duas versões da mesma vistoria. Até confirmar, a maquete mostra só os dados da versão e leva às respostas, só para leitura.</li>
+          <li><strong>Aba nova "Vistorias e correções":</strong> só front (<code>dossieTabsFor</code>), mas muda a ordem das abas; pede emenda no plano.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> o BI que o dono gosta: indicadores que filtram e a linha do tempo das versões, que mostra a correção parada ("aguardando o guincheiro há 7 dias").</li>
+          <li><strong>Pró:</strong> a comparação campo a campo responde "o que mudou?" logo abaixo da versão aberta.</li>
+          <li><strong>Contra:</strong> a mais densa; numa tela baixa, a comparação aberta fica abaixo da dobra.</li>
+          <li><strong>Contra:</strong> o checklist do guincho não tem comparação item a item até o servidor oferecer.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="nota" data-nota="c" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado no servidor</h3><ul class="review-list">
+          <li><strong>Blocos clicáveis</strong> que filtram a lista, com o filtro num chip acima dela que sai com um clique (padrão do Financeiro, <code>financeiro-ab.reference.html</code>).</li>
+          <li><strong>Lista de versões</strong> de todas as vistorias numa só: linha de uma altura, sem botão; texto longo corta e mostra inteiro ao passar o mouse; clique, Enter ou Espaço abrem o detalhe embaixo, com as propriedades e as ações; Escape fecha.</li>
+          <li><strong>"Correção em andamento"</strong> (linha do tempo, <code>TimelineRow</code>): sai do <code>status</code> da versão nova e das datas que já existem.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no backend</h3><ul class="review-list">
+          <li>Os mesmos três pontos da opção A (motivo e autor na lista do dossiê, rótulo do autor da recepção, andamento do preenchimento).</li>
+          <li><strong>"Correções de vistoria no pátio, 8 semanas":</strong> não existe leitura agregada por semana; precisa de uma consulta nova no servidor (contagem por organização e pátio, sem dado de pessoa). Sem ela, o cartão sai da tela. Os números do cartão são de exemplo, e o cartão diz isso na própria tela (selo "Exemplo"). A barra leva a Processos filtrado, o que também pede um filtro novo na lista de processos.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Pró:</strong> segue o padrão aprovado de blocos clicáveis e linhas que abrem (<code>D-PADRAO-BLOCOS-CLICAVEIS</code>); recepção e guincho numa lista só.</li>
+          <li><strong>Pró:</strong> a tendência do pátio mostra se as correções estão crescendo, um sinal de qualidade das vistorias.</li>
+          <li><strong>Contra:</strong> só um detalhe aberto por vez; comparar duas versões exige abrir e fechar.</li>
+          <li><strong>Contra:</strong> a tendência precisa de servidor novo; é a opção com mais trabalho fora da 10d.</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<div class="seletor-opcoes" id="seletor-opcoes" role="group" aria-label="Trocar a opção da maquete">
+  <button type="button" data-opcao="a" aria-pressed="true">A · Nas abas de hoje, ação no cartão</button>
+  <button type="button" data-opcao="b" aria-pressed="false">B · Indicadores, linha das versões e comparação</button>
+  <button type="button" data-opcao="c" aria-pressed="false">C · Blocos clicáveis e linhas que abrem</button>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(function () {
+  var sb = document.getElementById('ps-sb');
+  var borda = sb.querySelector('.ps-sb__borda');
+  var comTitulo = sb.querySelectorAll('.ps-sb__menu .ps-sb__item, .ps-sb__sair, .ps-sb__busca');
+  function nome(el) { var t = el.querySelector('.ps-sb__texto, .ps-sb__busca-texto'); return t && t.firstChild ? t.firstChild.textContent.trim() : ''; }
+  function aplica(recolhida) {
+    var rotulo = recolhida ? 'Expandir menu' : 'Recolher menu';
+    sb.setAttribute('data-estado', recolhida ? 'recolhida' : 'aberta');
+    borda.setAttribute('aria-expanded', recolhida ? 'false' : 'true');
+    borda.setAttribute('aria-label', rotulo);
+    borda.setAttribute('title', rotulo);
+    Array.prototype.forEach.call(comTitulo, function (el) {
+      if (recolhida) el.setAttribute('title', nome(el)); else el.removeAttribute('title');
+    });
+  }
+  aplica(window.location.hash === '#recolhida');
+  borda.addEventListener('click', function () { aplica(sb.getAttribute('data-estado') !== 'recolhida'); });
+  window.addEventListener('hashchange', function () { aplica(window.location.hash === '#recolhida'); });
+  // Referência: os links não navegam; clicar num item do menu só move o destaque (aria-current).
+  sb.addEventListener('click', function (ev) {
+    var a = ev.target.closest('a');
+    if (!a) return;
+    ev.preventDefault();
+    if (!a.closest('.ps-sb__menu')) return;
+    var atual = sb.querySelector('.ps-sb__menu [aria-current="page"]');
+    if (atual) atual.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page');
+  });
+})();
+(function () {
+  var menu = document.querySelector('.ps-sb__menu'), at = menu && menu.querySelector('[aria-current="page"]');
+  if (at) { var r = at.getBoundingClientRect(), mr = menu.getBoundingClientRect(); menu.scrollTop += (r.top - mr.top) - mr.height / 2 + r.height / 2; }
+})();
+/* ─── utilidades da maquete (fora do produto) ─── */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.prototype.slice.call(r.querySelectorAll(s));
+const P = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  chevD: '<path d="m6 9 6 6 6-6"/>',
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
+  arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  truck: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  stack: '<path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+  circle: '<circle cx="12" cy="12" r="10"/>',
+  mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  move: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  landmark: '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  cloudUp: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  sign: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  fuel: '<line x1="3" x2="15" y1="22" y2="22"/><line x1="4" x2="14" y1="9" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  warehouse: '<path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"/><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"/><path d="M6 13h12"/><path d="M6 17h12"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  gavel: '<path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/>',
+  battery: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect width="9" height="6" x="4" y="9" rx="1" fill="currentColor" stroke="none"/>'
+};
+function ic(n, s, extra) { s = s || 16; return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"' + (extra ? ' ' + extra : '') + '>' + (P[n] || '') + '</svg>'; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+/* estado da maquete pela URL: #opcao=b&estado=vazio&captura=1 */
+const M = (function () {
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+  return { opcao: (q.get('opcao') || 'a').toLowerCase(), estado: q.get('estado') || 'normal', captura: q.get('captura') === '1' };
+})();
+function gravaHash() {
+  const q = new URLSearchParams();
+  q.set('opcao', M.opcao); if (M.estado !== 'normal') q.set('estado', M.estado); if (M.captura) q.set('captura', '1');
+  history.replaceState(null, '', '#' + q.toString());
+}
+function toast(msg) {
+  const t = $('#toast'); if (!t || M.captura) return;
+  t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600);
+}
+
+/* StatePanel (frontend/src/components/patterns/StatePanel.tsx): card branco, círculo 60, título 16/800, detalhe 13 */
+function statePanel(tone, title, detail, action) {
+  const T = {
+    error: { b: '#FECACA', c: '#FEF2F2', i: '#DC2626', ic: 'alert' },
+    forbidden: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'shield' },
+    empty: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'clipboard' }
+  }[tone];
+  return '<div class="sp" data-state="' + tone + '"' + (tone === 'error' ? ' role="alert"' : '') + ' style="border-color:' + T.b + '">' +
+    '<span class="sp__c" style="background:' + T.c + ';color:' + T.i + '">' + ic(T.ic, 28) + '</span>' +
+    '<b class="sp__t">' + esc(title) + '</b><p class="sp__d">' + detail + '</p>' +
+    (action ? '<button type="button" class="pat-btn pat-btn--primary" data-acao-estado>' + action + '</button>' : '') + '</div>';
+}
+
+/* liga seletor A/B/C, seletor de estados e quadro de notas; a página define ROT e render() */
+function liga(ROT, render) {
+  const corpo = document.body;
+  if (M.captura) corpo.classList.add('captura');
+  const sel = $('#seletor-opcoes');
+  function aplicaOpcao() {
+    $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== M.opcao; });
+    $$('#seletor-opcoes button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opcao === M.opcao)); });
+    $$('.nota').forEach(function (n) { n.hidden = n.getAttribute('data-nota') !== M.opcao; });
+    const tag = $('#banner-tag'); if (tag) tag.textContent = ROT.tag + ' · Opção ' + M.opcao.toUpperCase();
+    const tit = $('#rv-titulo'); if (tit) tit.textContent = 'Opção ' + M.opcao.toUpperCase() + ' — ' + ROT[M.opcao];
+    $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === M.estado)); });
+    render(); gravaHash();
+  }
+  sel.addEventListener('click', function (e) { const b = e.target.closest('button[data-opcao]'); if (!b) return; M.opcao = b.dataset.opcao; aplicaOpcao(); });
+  $$('[data-estado]').forEach(function (b) { b.addEventListener('click', function () { M.estado = b.dataset.estado; aplicaOpcao(); }); });
+  const rec = $('#rv-recolher');
+  if (rec) rec.addEventListener('click', function () { const c = $('#rv-corpo'); const ab = !c.hidden; c.hidden = ab; rec.setAttribute('aria-expanded', String(!ab)); rec.textContent = ab ? 'Abrir notas' : 'Recolher notas'; });
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest('input,textarea,select')) return;
+    if (/^[abc]$/i.test(e.key) && e.altKey) { M.opcao = e.key.toLowerCase(); aplicaOpcao(); }
+  });
+  aplicaOpcao();
+}
+
+/* ─── Correção de vistoria no dossiê · dados de exemplo (fictícios: placa EXM, nenhuma pessoa, nenhum valor) ─── */
+const ROT = { tag: 'Correção de vistoria', a: 'Nas abas de hoje, ação no cartão', b: 'Indicadores, linha das versões e comparação', c: 'Blocos clicáveis e linhas que abrem' };
+const HOJE = '11/12/2026 10:42';
+
+/* Vistoria de recepção (versões da 10b) */
+const CAMPOS = [
+  ['inspectedAt', 'Vistoriado em'], ['odometer', 'Hodômetro'], ['bodywork', 'Carroceria'], ['paint', 'Pintura'], ['tires', 'Pneus'],
+  ['objects', 'Objetos internos'], ['missing', 'Equipamentos faltando'], ['signature', 'Assinatura'], ['notes', 'Observações']
+];
+const LAUDO1 = { inspectedAt: '03/12/2026 09:40', odometer: '4.821 km', bodywork: 'Risco na porta traseira esquerda', paint: 'Desgaste no capô', tires: 'Bons', objects: 'Estepe e macaco', missing: 'Triângulo', signature: 'Colhida na entrega', notes: 'Sem chave reserva.' };
+const D = {
+  insp: [
+    { id: 'i1', ver: 1, estado: 'Original', em: '03/12/2026 09:40', por: 'Operação do pátio', motivo: '', laudo: LAUDO1 },
+    { id: 'i2', ver: 2, estado: 'Correção', em: '05/12/2026 14:12', por: 'Gestão do pátio', motivo: 'Hodômetro digitado errado: o painel mostra 48.210 km. Faltou o para-choque traseiro amassado.',
+      laudo: Object.assign({}, LAUDO1, { odometer: '48.210 km', bodywork: 'Risco na porta traseira esquerda; para-choque traseiro amassado' }) }
+  ],
+  /* Checklists do guincho (cadeia de versões da 10a) */
+  runs: [
+    { id: 'g2', cadeia: 'rem', nome: 'Checklist de remoção — veículo leve', form: 4, ver: 2, st: 'aguardando', ini: '04/12/2026 10:05', fim: null, de: 'g1', por: 'Gestão do pátio', preenche: 'Guincheiro (aplicativo)', motivo: 'Avaria no para-choque traseiro não foi marcada e a foto do painel saiu ilegível.', preench: '7 de 18 itens' },
+    { id: 'g1', cadeia: 'rem', nome: 'Checklist de remoção — veículo leve', form: 4, ver: 1, st: 'avarias', ini: '03/12/2026 08:40', fim: '03/12/2026 09:05', sub: 'g2', por: 'Guincheiro (aplicativo)' },
+    { id: 'e1', cadeia: 'ent', nome: 'Checklist de entrega no pátio', form: 2, ver: 1, st: 'concluido', ini: '03/12/2026 09:12', fim: '03/12/2026 09:30', por: 'Guincheiro (aplicativo)' }
+  ]
+};
+const ST = { aguardando: ['warning', 'Aguardando o guincheiro'], avarias: ['warning', 'Concluído com avarias'], concluido: ['success', 'Concluído'] };
+const F = { a: { aba: 'checklist', filtro: null, realce: null, versaoInsp: null, aberto: 'g2' }, b: { sel: 'i2', filtro: null, todos: false }, c: { aberto: 'g2', filtro: null } };
+
+const est = function (e) { return M.estado === e; };
+const podeReabrir = function () { return !est('soleitura'); };
+const podeCorrigir = function () { return !est('soleitura'); };
+const travado = function () { return est('desatualizado'); };
+function chip(t, s) { return '<span class="ui-chip ui-tone-' + t + '">' + s + '</span>'; }
+function runSt(r) { return r.sub ? chip('default', 'Versão substituída') : chip(ST[r.st][0], ST[r.st][1]); }
+function byId(id) { return D.runs.find(function (r) { return r.id === id; }) || D.insp.find(function (v) { return v.id === id; }); }
+function inspVig() { return D.insp[D.insp.length - 1]; }
+function runsVig() { return D.runs.filter(function (r) { return !r.sub; }); }
+function reabriveis() { return D.runs.filter(function (r) { return !r.sub && r.st !== 'aguardando'; }); }
+function aguardando() { return D.runs.filter(function (r) { return !r.sub && r.st === 'aguardando'; }); }
+function correcoes() { return D.runs.filter(function (r) { return r.de && r.st !== 'aguardando'; }).length + D.insp.filter(function (v) { return v.ver > 1; }).length; }
+/* achado 8: textos de apoio calculados (data de hoje da maquete × datas das versões), nada fixo */
+function diaHora(t) { return new Date(+t.slice(6, 10), +t.slice(3, 5) - 1, +t.slice(0, 2), +t.slice(11, 13) || 0, +t.slice(14, 16) || 0); }
+function haDias(t) { const n = Math.floor((diaHora(HOJE) - diaHora(t)) / 864e5); return n <= 0 ? 'hoje' : n === 1 ? 'há 1 dia' : 'há ' + n + ' dias'; }
+function ultimaCorrecao() {
+  const L = D.insp.filter(function (v) { return v.ver > 1; }).map(function (v) { return v.em; })
+    .concat(D.runs.filter(function (r) { return r.de && r.st !== 'aguardando'; }).map(function (r) { return r.fim || r.ini; }));
+  L.sort(function (a, b) { return diaHora(b) - diaHora(a); });
+  return L[0] || null;
+}
+function curta(t) { return t.slice(0, 5) + ' ' + t.slice(11); }
+function verChip(x) { return chip(x.vig ? 'info' : 'default', 'v' + x.ver + (x.vig ? ' · vigente' : '')); }
+function anteriores() { return D.runs.filter(function (r) { return r.sub; }).length + D.insp.length - 1; }
+function mudou(campo, v) { const ant = D.insp[v.ver - 2]; return ant && ant.laudo[campo] !== v.laudo[campo] ? ant.laudo[campo] : null; }
+function nMudou(v) { return CAMPOS.filter(function (c) { return mudou(c[0], v) !== null; }).length; }
+function semAcaoTitulo() { return travado() ? ' disabled title="Atualize o dossiê antes de corrigir: a tela está com dados de 10:42."' : ''; }
+
+/* ─── cabeça e abas do dossiê (VehicleDossieModal) ─── */
+function cabeca() {
+  const andamento = aguardando().length && !est('vazio') ? chip('warning', 'Vistoria em correção') : '';
+  return '<div class="dossie-cabeca"><h3>EXM2B45</h3><span class="pat-pill" style="background:#EFF6FF;color:#1D4ED8"><span class="pat-pill__dot" style="background:#2563EB"></span>Custódia ativa</span>' + andamento +
+    '<div class="ps-dir"><button type="button" class="pat-btn pat-btn--sm" aria-label="Imprimir ou salvar o dossiê">' + ic('printer', 14) + 'Imprimir / Salvar</button></div></div>';
+}
+function abas(op, ativa) {
+  const vaz = est('vazio') || est('acesso') || est('erro');
+  const T = op === 'a'
+    ? [['overview', 'Visão Geral'], ['inspection', 'Vistoria de Recepção' + (vaz ? '' : ' <span class="ui-chip ui-tone-default">v' + inspVig().ver + '</span>')], ['checklist', 'Checklist do Guincho' + (aguardando().length && !vaz ? ' <span class="ui-chip ui-tone-warning">' + aguardando().length + ' em correção</span>' : '')], ['photos', 'Fotos'], ['timeline', 'Linha do Tempo'], ['history', 'Histórico de Custódias'], ['charges', 'Débitos'], ['release', 'Liberação'], ['auction', 'Leilão/Liquidação']]
+    : [['overview', 'Visão Geral'], ['vistorias', 'Vistorias e correções' + (aguardando().length && !vaz ? ' <span class="ui-chip ui-tone-warning">' + aguardando().length + ' em correção</span>' : '')], ['photos', 'Fotos'], ['timeline', 'Linha do Tempo'], ['history', 'Histórico de Custódias'], ['charges', 'Débitos'], ['release', 'Liberação'], ['auction', 'Leilão/Liquidação']];
+  return '<div class="dossie-abas"><div class="ui-tabs" role="tablist" aria-label="Seções do dossiê">' + T.map(function (t) {
+    return '<button type="button" role="tab" data-aba="' + t[0] + '" aria-selected="' + (t[0] === ativa) + '" class="' + (t[0] === ativa ? 'is-active' : '') + '">' + t[1] + '</button>';
+  }).join('') + '</div></div>';
+}
+function desat() { return est('desatualizado') ? '<div class="pat-banner pat-banner--warning" role="status">' + ic('clock', 15) + 'Mostrando as vistorias como estavam às 10:42. Não foi possível atualizar agora; a correção fica travada até atualizar.<button type="button" class="pat-link" data-atualizar>Atualizar</button></div>' : ''; }
+function semPermissao() { return est('soleitura') ? '<section class="ui-alert ui-alert--info" role="status">' + ic('lock', 16) + '<div><strong>Só consulta</strong><p>Você pode consultar as vistorias e as versões anteriores. Reabrir e corrigir uma vistoria concluída é da gestão do pátio.</p></div></section>' : ''; }
+function outraAba() { return '<section class="ui-card fcard"><p class="leg">Esta aba segue como está no ar; nada muda nela nesta entrega.</p></section>'; }
+
+/* estados §7 do painel (VehicleDossieView + ChecklistRunsPanel) */
+function especial(op, ativa) {
+  if (est('carregando')) return '<div class="dossie-cabeca"><span class="sk" style="width:120px;height:22px"></span><span class="sk" style="width:110px;height:20px;border-radius:99px"></span></div>' +
+    '<div class="dossie-abas"><span class="sk" style="width:720px;max-width:100%;height:38px"></span></div><div class="dossie-corpo"><div class="painel-vc">' +
+    [70, 180, 140].map(function (h) { return '<div class="ui-card fcard" aria-busy="true"><span class="sk" style="width:200px;height:14px"></span><span class="sk" style="height:' + h + 'px;margin-top:14px"></span></div>'; }).join('') +
+    '<span class="ps-sr" role="status">Carregando as vistorias…</span></div></div>';
+  let corpo = null;
+  if (est('erro')) corpo = statePanel('error', 'Não foi possível carregar as vistorias', 'A conexão falhou ao buscar as vistorias deste processo. O restante do dossiê continua disponível.', ic('refresh', 14) + 'Tentar novamente');
+  if (est('acesso')) corpo = statePanel('forbidden', 'Sem acesso às vistorias', 'O seu perfil não tem permissão para consultar as vistorias deste processo de custódia. Peça acesso ao administrador da organização.', null);
+  if (est('vazio')) corpo = statePanel('empty', 'Nenhuma vistoria concluída ainda', 'A correção só existe para vistoria concluída. Quando o pátio concluir a vistoria de recepção ou o guincheiro concluir um checklist no aplicativo, as versões aparecem aqui.', null);
+  if (!corpo) return null;
+  return cabeca() + abas(op, ativa) + '<div class="dossie-corpo"><div class="painel-vc">' + corpo + '</div></div>';
+}
+
+/* ─── laudo da vistoria de recepção ─── */
+function laudo(v, destacar) {
+  return '<div class="laudo-grid">' + CAMPOS.map(function (c) {
+    const ant = destacar ? mudou(c[0], v) : null;
+    return '<div class="info' + (ant !== null ? ' info--mudou' : '') + '"><span>' + c[1] + (ant !== null ? '<em class="tag-corr">corrigido</em>' : '') + '</span><b title="' + esc(v.laudo[c[0]]) + '">' + esc(v.laudo[c[0]]) + '</b>' +
+      (ant !== null ? '<small title="' + esc(ant) + '">antes: <s>' + esc(ant) + '</s></small>' : '') + '</div>';
+  }).join('') + '<div class="info"><span>Placa e lacre</span><b class="mono">EXM2B45 · L-004588</b><small>não se corrigem aqui</small></div></div>';
+}
+
+/* ─── OPÇÃO A: abas de hoje; ação no cabeçalho do cartão; tabela de hoje com motivo ─── */
+function aChecklist() {
+  const f = F.a;
+  const vig = aguardando()[0];
+  const nAnt = D.runs.filter(function (r) { return r.sub; }).length;
+  const K = [['todas', D.runs.length, D.runs.length === 1 ? 'Versão' : 'Versões', '#EFF6FF', '#2563EB', 'clipboard', 'todas as versões dos checklists'],
+    ['aguardando', aguardando().length, 'Aguardando o guincheiro', '#FFFBEB', '#D97706', 'clock', vig ? 'pedida ' + haDias(vig.ini) : 'nenhuma em aberto'],
+    ['anteriores', nAnt, nAnt === 1 ? 'Versão anterior' : 'Versões anteriores', '#F1F5F9', '#64748B', 'history', 'preservadas, só consulta']];
+  const kpis = '<div class="pat-kpi-row pat-kpi-row--patios" role="group" aria-label="Filtrar a lista de checklists">' + K.map(function (k) {
+    return '<button type="button" class="pat-kpi pat-kpi--clickable" data-filtro-a="' + k[0] + '" aria-pressed="' + ((f.filtro || 'todas') === k[0]) + '" aria-label="' + k[2] + ': ' + k[1] + ' — filtrar a lista"><div class="pat-kpi__head"><span class="pat-kpi__tile" style="background:' + k[3] + ';color:' + k[4] + '">' + ic(k[5], 16) + '</span></div><div class="pat-kpi__value">' + k[1] + '</div><div class="pat-kpi__label">' + k[2] + '</div><div class="pat-kpi__hint">' + k[6] + '</div></button>';
+  }).join('') + '</div>';
+  const faixa = vig ? '<section class="ui-alert ui-alert--warning" role="status">' + ic('alert', 16) + '<div><strong>Correção pedida em ' + vig.ini + ' pela ' + vig.por.toLowerCase() + '.</strong><p>O guincheiro recebeu a tarefa no aplicativo e ainda não concluiu (' + vig.preench + ').</p><p>Motivo: “' + esc(vig.motivo) + '”</p></div><a class="pat-link" href="#vistoria-' + vig.de + '" data-ir="' + vig.de + '">Ver versão anterior</a></section>' : '';
+  const lista = D.runs.filter(function (r) { return !f.filtro || f.filtro === 'todas' || (f.filtro === 'aguardando' ? (!r.sub && r.st === 'aguardando') : r.sub); });
+  const linhas = lista.map(function (r) {
+    const ab = f.aberto === r.id;
+    const row = '<tr id="vistoria-' + r.id + '" class="pat-ab-row' + (r.sub ? ' pat-ab-row--velha' : '') + '" role="button" tabindex="0" data-linha-a="' + r.id + '" aria-expanded="' + ab + '"' + (f.realce === r.id ? ' style="outline:2px solid #2563EB;outline-offset:-2px"' : '') + '>' +
+      '<td title="' + esc(r.nome) + '"><b>' + r.nome + '</b></td><td>' + verChip({ vig: !r.sub, ver: r.ver }) + '</td><td>' + runSt(r) + '</td>' +
+      '<td title="' + r.ini + '">' + curta(r.ini) + '</td><td' + (r.fim ? ' title="' + r.fim + '">' + curta(r.fim) : '>—') + '</td>' +
+      '<td title="' + esc(r.motivo || '') + '">' + (r.de ? esc(r.motivo) : '—') + '</td><td><span class="pat-chevron-icon">' + ic('chevD', 16) + '</span></td></tr>';
+    if (!ab) return row;
+    const vigente = r.sub ? byId(r.sub) : null, ant = r.de ? byId(r.de) : null;
+    const props = '<div class="pat-ab-detail-col">' + campo('Formulário', 'v' + r.form + ' · versão ' + r.ver) + campo('Iniciado em', r.ini) + campo('Concluído em', r.fim || 'ainda não concluído') + campo('Preenchimento', r.st === 'aguardando' && !r.sub ? r.preench + ' preenchidos' : 'completo') + '</div>' +
+      '<div class="pat-ab-detail-col">' + (r.sub ? campo('Situação na época', ST[r.st][1]) + campo('Substituída por', 'v' + vigente.ver + ', iniciada em ' + vigente.ini) : campo('Situação', ST[r.st][1])) +
+      (r.de ? campo('Reaberta por', r.por + ' · ' + r.ini) + campo('Quem preenche', r.preenche) + campo('Motivo', esc(r.motivo)) : campo('Preenchida por', r.por)) + '</div>';
+    const acoes = (ant ? '<button type="button" class="pat-btn pat-btn--sm" data-ir="' + ant.id + '">' + ic('history', 14) + 'Ver versão anterior (v' + ant.ver + ')</button>' : '') +
+      (vigente ? '<button type="button" class="pat-btn pat-btn--sm" data-ir="' + vigente.id + '">' + ic('clipboard', 14) + 'Ver versão vigente (v' + vigente.ver + ')</button>' : '') +
+      '<button type="button" class="pat-btn pat-btn--sm" data-abrir-run="' + r.id + '">' + ic('file', 14) + (r.st === 'aguardando' && !r.sub ? 'Acompanhar o preenchimento' : 'Abrir respostas (só leitura)') + '</button>';
+    return row + '<tr class="pat-ab-detail-row"><td colspan="7" class="pat-ab-detail-cell"><div class="pat-ab-detail-content"><div class="pat-ab-detail-grid pat-ab-detail-grid--2">' + props + '</div><div class="pat-ab-detail-actions">' + acoes + '</div></div></td></tr>';
+  }).join('');
+  const acao = podeReabrir() ? '<button type="button" class="pat-btn pat-btn--primary pat-btn--sm" data-reabrir' + (reabriveis().length ? semAcaoTitulo() : ' disabled title="Nenhum checklist concluído para reabrir: os que existem já estão em correção."') + '>' + ic('refresh', 14) + 'Reabrir para correção</button>' : '';
+  return '<div class="painel-vc">' + desat() + semPermissao() + faixa + kpis +
+    '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('clipboard', 16) + 'Checklist do guincho</h2><div class="cab-acoes">' + acao + '</div></div>' +
+    '<p class="leg" style="margin-bottom:10px">Preenchido em campo pelo guincheiro (aplicativo). A gestão do pátio pode reabrir um checklist concluído: a versão atual fica preservada como substituída, e o guincheiro recebe a tarefa de corrigir no aplicativo. Clique numa linha para ver as propriedades e as versões.</p>' +
+    '<div class="c-lista">' + chipFiltro(f.filtro, 'a') + '<table class="pat-ab-table"><colgroup><col style="width:25%"><col style="width:11%"><col style="width:18%"><col style="width:10%"><col style="width:10%"><col><col style="width:32px"></colgroup>' +
+    '<thead><tr><th>Checklist</th><th>Versão</th><th>Situação</th><th>Iniciado</th><th>Concluído</th><th>Motivo da correção</th><th><span class="ps-sr">Abrir</span></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="7" class="pat-table__empty"><div class="pat-table__empty-title">Nenhum checklist neste filtro</div></td></tr>') + '</tbody></table></div></section></div>';
+}
+function aInspection() {
+  const f = F.a;
+  const vig = inspVig();
+  const v = f.versaoInsp ? byId(f.versaoInsp) : vig;
+  const velha = v !== vig;
+  const acao = podeCorrigir() && !velha ? '<button type="button" class="pat-btn pat-btn--primary pat-btn--sm" data-corrigir' + semAcaoTitulo() + '>' + ic('pencil', 14) + 'Corrigir vistoria</button>' : '';
+  const faixaVelha = velha ? '<section class="ui-alert ui-alert--info" role="status">' + ic('history', 16) + '<div><strong>Você está vendo a versão ' + v.ver + ' (' + v.estado.toLowerCase() + '), de ' + v.em + '.</strong><p>Ela foi substituída e fica só para consulta.</p></div><button type="button" class="pat-link" data-versao-insp="">Voltar à versão vigente</button></section>' : '';
+  const vers = '<ul class="versoes-lista">' + D.insp.slice().reverse().map(function (x) {
+    const atual = x === vig;
+    return '<li>' + chip(atual ? 'info' : 'default', 'Versão ' + x.ver) + '<b>' + x.estado + '</b><span class="nw">' + x.em + ' · ' + x.por + '</span><span class="m" title="' + esc(x.motivo) + '">' + (x.motivo ? '“' + esc(x.motivo) + '”' : 'Laudo como foi concluído na recepção') + '</span>' +
+      (x === v ? '<span class="leg">aberta</span>' : '<button type="button" class="pat-link" data-versao-insp="' + (atual ? '' : x.id) + '">' + (atual ? 'Ver vigente' : 'Abrir') + '</button>') + '</li>';
+  }).join('') + '</ul>';
+  return '<div class="painel-vc">' + desat() + semPermissao() + faixaVelha +
+    '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('car', 16) + 'Vistoria de recepção</h2><div class="cab-acoes">' + chip(velha ? 'default' : 'info', 'Versão ' + v.ver + ' · ' + v.estado) + acao + '</div></div>' +
+    (v.motivo ? '<section class="ui-alert ui-alert--info" style="margin-bottom:12px">' + ic('pencil', 16) + '<div><strong>Corrigida em ' + v.em + ' pela ' + v.por.toLowerCase() + '. ' + nMudou(v) + ' campos mudaram.</strong><p>Motivo: “' + esc(v.motivo) + '”</p></div></section>' : '') +
+    laudo(v, true) + '</section>' +
+    '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('history', 16) + 'Versões desta vistoria</h2><span class="leg">A anterior nunca é apagada nem editada.</span></div>' + vers + '</section></div>';
+}
+function opA() {
+  const e = especial('a', F.a.aba); if (e) return e;
+  const corpo = F.a.aba === 'checklist' ? aChecklist() : F.a.aba === 'inspection' ? aInspection() : outraAba();
+  return cabeca() + abas('a', F.a.aba) + '<div class="dossie-corpo" id="corpo-a">' + corpo + '</div>';
+}
+
+/* ─── indicadores comuns de B e C ─── */
+function indicadores() {
+  const nRuns = runsVig().length, ult = ultimaCorrecao(), ag = aguardando()[0];
+  return [
+    ['vigentes', 'clipboard', '#2563EB', '#EFF6FF', String(nRuns + 1), 'Vistorias vigentes', 'recepção e ' + nRuns + (nRuns === 1 ? ' checklist' : ' checklists')],
+    ['correcoes', 'checkCircle', '#059669', '#ECFDF5', String(correcoes()), 'Correções concluídas', ult ? 'última em ' + ult.slice(0, 10) : 'nenhuma ainda'],
+    ['aguardando', 'clock', '#D97706', '#FFFBEB', String(aguardando().length), 'Aguardando o guincheiro', ag ? 'pedida ' + haDias(ag.ini) : 'nenhuma em aberto'],
+    ['anteriores', 'history', '#64748B', '#F1F5F9', String(anteriores()), 'Versões anteriores', 'preservadas, só consulta']
+  ];
+}
+function todasVersoes() {
+  const L = [];
+  D.insp.slice().reverse().forEach(function (v) { L.push({ id: v.id, tipo: 'insp', nome: 'Vistoria de recepção', ver: v.ver, vig: v === inspVig(), corr: v.ver > 1, ag: false, quando: v.em, quem: v.por, quemTxt: (v.ver > 1 ? 'Corrigiu: ' : 'Preencheu: ') + v.por, quemTit: (v.ver > 1 ? 'Corrigida por ' : 'Preenchida por ') + v.por, motivo: v.motivo, st: v === inspVig() ? chip('success', v.ver > 1 ? 'Corrigida' : 'Concluída') : chip('default', 'Versão substituída') }); });
+  D.runs.forEach(function (r) { L.push({ id: r.id, tipo: 'run', nome: r.nome, ver: r.ver, vig: !r.sub, corr: !!r.de, ag: !r.sub && r.st === 'aguardando', quando: r.de ? r.ini : (r.fim || r.ini), quem: r.por, quemTxt: r.de ? 'Reabriu: ' + r.por : 'Preencheu: ' + r.por.replace(' (aplicativo)', ''), quemTit: r.de ? 'Reaberta por ' + r.por + '; quem preenche a nova versão: ' + r.preenche : 'Preenchida por ' + r.por, motivo: r.motivo || '', st: runSt(r) }); });
+  return L;
+}
+function passaFiltro(x, f) { return !f || (f === 'vigentes' ? x.vig : f === 'correcoes' ? (x.corr && !x.ag) : f === 'aguardando' ? x.ag : !x.vig); }
+const NOME_FILTRO = { vigentes: 'vistorias vigentes', correcoes: 'correções concluídas', aguardando: 'aguardando o guincheiro', anteriores: 'versões anteriores' };
+function chipFiltro(f, op) { return f ? '<div class="pat-filtro-chip-bar"><span class="pat-filtro-chip" data-filtro-ativo>Filtro: ' + NOME_FILTRO[f] + '<button type="button" aria-label="Limpar filtro" data-limpa="' + op + '">' + ic('x', 11) + '</button></span></div>' : ''; }
+
+/* detalhe/ações de uma versão (usado em B e C) */
+function acoesVersao(x) {
+  const out = [];
+  if (x.tipo === 'insp' && x.vig && podeCorrigir()) out.push('<button type="button" class="pat-btn pat-btn--primary pat-btn--sm" data-corrigir' + semAcaoTitulo() + '>' + ic('pencil', 14) + (x.corr ? 'Corrigir de novo' : 'Corrigir vistoria') + '</button>');
+  if (x.tipo === 'run' && x.vig && !x.ag && podeReabrir()) out.push('<button type="button" class="pat-btn pat-btn--primary pat-btn--sm" data-reabrir="' + x.id + '"' + semAcaoTitulo() + '>' + ic('refresh', 14) + 'Reabrir para correção</button>');
+  if (x.tipo === 'run') out.push('<button type="button" class="pat-btn pat-btn--sm" data-abrir-run="' + x.id + '">' + ic('file', 14) + (x.ag ? 'Acompanhar o preenchimento' : 'Abrir respostas (só leitura)') + '</button>');
+  const ant = x.tipo === 'insp' ? D.insp.find(function (v) { return v.ver === x.ver - 1; }) : x.corr ? byId(byId(x.id).de) : null;
+  if (ant) out.push('<button type="button" class="pat-btn pat-btn--sm" data-ir-versao="' + ant.id + '">' + ic('history', 14) + 'Ver versão ' + ant.ver + '</button>');
+  return out.join('');
+}
+
+/* ─── OPÇÃO B: indicadores + linha das versões + comparação ─── */
+function raias() {
+  const X0 = 190, X1 = 1080, dias = 9;
+  const x = function (s) { const d = parseInt(s.slice(0, 2), 10) - 3, h = parseInt(s.slice(11, 13), 10) + parseInt(s.slice(14, 16), 10) / 60; return X0 + ((d + h / 24) / dias) * (X1 - X0); };
+  const xh = x(HOJE);
+  const LANES = [['insp', 'Vistoria de recepção', 22], ['rem', 'Checklist de remoção', 54], ['ent', 'Checklist de entrega', 86]];
+  let s = '';
+  for (let d = 0; d <= dias; d++) { const xx = X0 + (d / dias) * (X1 - X0); s += '<line x1="' + xx + '" x2="' + xx + '" y1="8" y2="100" stroke="#f1f5f9"/>' + (d < dias ? '<text x="' + (xx + 4) + '" y="114" font-size="10.5" fill="#94a3b8">' + String(3 + d).padStart(2, '0') + '/12</text>' : ''); }
+  s += '<line x1="' + xh + '" x2="' + xh + '" y1="6" y2="102" stroke="#2563eb" stroke-dasharray="3 3"/><text x="' + (xh + 4) + '" y="12" font-size="10.5" font-weight="700" fill="#2563eb">hoje</text>';
+  LANES.forEach(function (L) {
+    s += '<text x="0" y="' + (L[2] + 4) + '" font-size="12" font-weight="700" fill="#334155">' + L[1] + '</text><line x1="' + X0 + '" x2="' + X1 + '" y1="' + L[2] + '" y2="' + L[2] + '" stroke="#e2e8f0"/>';
+    const nos = L[0] === 'insp' ? D.insp.map(function (v) { return { id: v.id, t: v.em, ver: v.ver, k: v.ver > 1 ? 'corr' : 'orig', vig: v === inspVig() }; })
+      : D.runs.filter(function (r) { return r.cadeia === L[0]; }).slice().reverse().map(function (r) { return { id: r.id, t: r.de ? r.ini : (r.fim || r.ini), ver: r.ver, k: r.st === 'aguardando' && !r.sub ? 'ag' : r.de ? 'corr' : 'orig', vig: !r.sub }; });
+    for (let i = 1; i < nos.length; i++) s += '<line x1="' + x(nos[i - 1].t) + '" x2="' + x(nos[i].t) + '" y1="' + L[2] + '" y2="' + L[2] + '" stroke="#94a3b8" stroke-width="2"/>';
+    nos.forEach(function (n) {
+      const cx = x(n.t), cor = n.k === 'corr' ? '#059669' : n.k === 'ag' ? '#d97706' : '#64748b';
+      if (n.k === 'ag') s += '<line x1="' + cx + '" x2="' + xh + '" y1="' + L[2] + '" y2="' + L[2] + '" stroke="#d97706" stroke-width="2" stroke-dasharray="5 4"/><text x="' + ((cx + xh) / 2) + '" y="' + (L[2] - 8) + '" font-size="10.5" font-weight="700" fill="#b45309" text-anchor="middle">aguardando o guincheiro ' + haDias(n.t) + '</text>';
+      const sel = F.b.sel === n.id;
+      s += '<g role="button" tabindex="0" data-sel="' + n.id + '" aria-pressed="' + sel + '" aria-label="' + L[1] + ', versão ' + n.ver + (n.vig ? ' (vigente)' : '') + ': abrir na comparação">' +
+        '<circle class="alvo" cx="' + cx + '" cy="' + L[2] + '" r="' + (sel ? 10 : 8) + '" fill="' + (n.k === 'ag' ? '#fff' : cor) + '" stroke="' + (sel ? '#2563eb' : cor) + '" stroke-width="' + (sel ? 3 : 2) + '"/>' +
+        '<text x="' + cx + '" y="' + (L[2] + 3.5) + '" font-size="9.5" font-weight="800" fill="' + (n.k === 'ag' ? '#b45309' : '#fff') + '" text-anchor="middle">' + n.ver + '</text></g>';
+    });
+  });
+  return '<div class="raias"><div class="raias__t">Linha das versões<small>clique numa versão para comparar com a anterior</small></div>' +
+    '<svg viewBox="0 0 1090 120" preserveAspectRatio="xMinYMid meet" role="group" aria-label="Versões de cada vistoria ao longo do tempo">' + s + '</svg>' +
+    '<div class="raias__leg"><span><i style="background:#64748b"></i>Original</span><span><i style="background:#059669"></i>Correção concluída</span><span><i style="background:#fff;border:2px solid #d97706"></i>Aguardando o guincheiro</span><span>O número é a versão</span></div></div>';
+}
+function comparaB(x) {
+  if (!x) return '<div class="compara"><p class="leg">Nenhuma versão neste filtro.</p></div>';
+  let corpo = '';
+  if (x.tipo === 'insp') {
+    const v = byId(x.id), ant = D.insp.find(function (y) { return y.ver === v.ver - 1; });
+    if (ant) {
+      const linhas = CAMPOS.filter(function (c) { return F.b.todos || ant.laudo[c[0]] !== v.laudo[c[0]]; });
+      corpo = '<table class="diff"><colgroup><col style="width:22%"><col style="width:39%"><col style="width:39%"></colgroup><thead><tr><th>Campo</th><th>Versão ' + ant.ver + ' · ' + ant.estado.toLowerCase() + '</th><th>Versão ' + v.ver + (x.vig ? ' · vigente' : '') + '</th></tr></thead><tbody>' +
+        linhas.map(function (c) { const m = ant.laudo[c[0]] !== v.laudo[c[0]]; return '<tr class="' + (m ? 'mudou' : '') + '"><td>' + c[1] + '</td><td class="antes" title="' + esc(ant.laudo[c[0]]) + '">' + esc(ant.laudo[c[0]]) + '</td><td class="depois" title="' + esc(v.laudo[c[0]]) + '">' + esc(v.laudo[c[0]]) + '</td></tr>'; }).join('') + '</tbody></table>' +
+        '<button type="button" class="pat-link" data-todos>' + (F.b.todos ? 'Mostrar só o que mudou' : 'Mostrar os ' + CAMPOS.length + ' campos') + '</button>';
+    } else corpo = laudo(v, false);
+  } else {
+    const r = byId(x.id), ant = r.de ? byId(r.de) : null;
+    corpo = '<div class="laudo-grid"><div class="info"><span>Formulário</span><b>v' + r.form + '</b></div><div class="info"><span>' + (r.de ? 'Reaberta em' : 'Concluída em') + '</span><b>' + (r.de ? r.ini : r.fim) + '</b></div><div class="info"><span>' + (r.de ? 'Reaberta por' : 'Preenchida por') + '</span><b>' + r.por + '</b></div>' + (r.de ? '<div class="info"><span>Quem preenche</span><b>' + r.preenche + '</b></div>' : '') + '<div class="info"><span>Preenchimento</span><b>' + (r.st === 'aguardando' && !r.sub ? r.preench : 'completo') + '</b></div></div>' +
+      (ant ? '<section class="ui-alert ui-alert--info">' + ic('history', 16) + '<div><p>Versão anterior: <b>v' + ant.ver + '</b>, concluída em ' + ant.fim + ' (' + ST[ant.st][1].toLowerCase() + '). As respostas dela ficam intactas e abrem só para leitura.</p></div></section>' : '') +
+      (r.st === 'aguardando' && !r.sub ? '<p class="leg">A comparação item a item aparece quando o guincheiro concluir a nova versão.</p>' : '');
+  }
+  return '<div class="compara"><div class="compara__cab"><h3>' + x.nome + ' · versão ' + x.ver + '</h3>' + x.st + '</div>' +
+    (x.motivo ? '<section class="ui-alert ui-alert--' + (x.ag ? 'warning' : 'info') + '">' + ic(x.ag ? 'alert' : 'pencil', 16) + '<div><strong>' + (x.tipo === 'insp' ? 'Corrigida' : 'Reaberta') + ' em ' + x.quando + ' pela ' + x.quem.toLowerCase() + '.</strong><p>Motivo: “' + esc(x.motivo) + '”</p></div></section>' : '') +
+    corpo + '<div class="compara__rodape"><span class="leg">A versão anterior nunca é apagada nem editada.</span>' + acoesVersao(x) + '</div></div>';
+}
+function opB() {
+  const e = especial('b', 'vistorias'); if (e) return e;
+  const f = F.b;
+  const kp = '<div class="pat-kpi-row pat-kpi-row--4">' + indicadores().map(function (k) {
+    return '<button type="button" class="pat-kpi pat-kpi--clickable" data-filtro-b="' + k[0] + '" aria-pressed="' + (f.filtro === k[0]) + '" aria-label="' + k[5] + ': ' + k[4] + ' — filtrar a lista"><div class="pat-kpi__head"><span class="pat-kpi__tile" style="background:' + k[3] + ';color:' + k[2] + '">' + ic(k[1], 16) + '</span></div><div class="pat-kpi__value">' + k[4] + '</div><div class="pat-kpi__label">' + k[5] + '</div><div class="pat-kpi__hint">' + k[6] + '</div></button>';
+  }).join('') + '</div>';
+  const L = todasVersoes().filter(function (x) { return passaFiltro(x, f.filtro); });
+  if (f.sel && !L.some(function (x) { return x.id === f.sel; })) f.sel = L.length ? L[0].id : null;
+  const linhas = L.map(function (x) {
+    const ab = f.sel === x.id;
+    const row = '<tr class="pat-ab-row' + (x.vig ? '' : ' pat-ab-row--velha') + '" role="button" tabindex="0" data-sel-linha="' + x.id + '" aria-expanded="' + ab + '">' +
+      '<td title="' + esc(x.nome) + '"><b>' + x.nome + '</b></td><td>' + verChip(x) + '</td><td>' + x.st + '</td><td title="' + x.quando + '">' + curta(x.quando) + '</td>' +
+      '<td title="' + esc(x.quemTit) + '">' + x.quemTxt + '</td><td><span class="pat-chevron-icon">' + ic('chevD', 16) + '</span></td></tr>';
+    return ab ? row + '<tr class="pat-ab-detail-row"><td colspan="6" class="pat-ab-detail-cell">' + comparaB(x) + '</td></tr>' : row;
+  }).join('');
+  const tabela = '<div class="c-lista">' + chipFiltro(f.filtro, 'b') + '<table class="pat-ab-table"><colgroup><col style="width:30%"><col style="width:14%"><col style="width:22%"><col style="width:12%"><col><col style="width:32px"></colgroup>' +
+    '<thead><tr><th>Vistoria</th><th>Versão</th><th>Situação</th><th>Quando</th><th>Quem fez</th><th><span class="ps-sr">Abrir</span></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="6" class="pat-table__empty"><div class="pat-table__empty-title">Nenhuma versão neste filtro</div></td></tr>') + '</tbody></table></div>';
+  return cabeca() + abas('b', 'vistorias') + '<div class="dossie-corpo"><div class="painel-vc">' + desat() + semPermissao() + kp + raias() + tabela + '</div></div>';
+}
+
+/* ─── OPÇÃO C: blocos clicáveis + linhas que abrem embaixo (padrão do Financeiro) ─── */
+function tendencia() {
+  const S = [['16/10', 1], ['23/10', 0], ['30/10', 2], ['06/11', 1], ['13/11', 3], ['20/11', 1], ['27/11', 2], ['04/12', 3]];
+  const total = S.reduce(function (a, s) { return a + s[1]; }, 0);
+  const max = 3, w = 250, bw = 22, gap = (w - S.length * bw) / (S.length - 1);
+  const barras = S.map(function (s, i) {
+    const h = s[1] ? Math.max(4, (s[1] / max) * 44) : 2, x = i * (bw + gap);
+    return '<g role="button" tabindex="0" data-semana="' + s[0] + '" aria-label="Semana de ' + s[0] + ': ' + s[1] + ' correções (número de exemplo) — abrir os processos"><rect class="fundo-b" x="' + x + '" y="2" width="' + bw + '" height="48" rx="4" fill="#f8fafc"/>' +
+      '<rect x="' + x + '" y="' + (50 - h) + '" width="' + bw + '" height="' + h + '" rx="3" fill="' + (i === S.length - 1 ? '#64748b' : '#cbd5e1') + '"/>' +
+      '<text x="' + (x + bw / 2) + '" y="64" font-size="9" fill="#94a3b8" text-anchor="middle">' + s[0] + '</text></g>';
+  }).join('');
+  return '<section class="ui-card fcard tend"><div class="ui-card__header"><h2>' + ic('trend', 16) + 'Correções no pátio</h2>' + chip('default', 'Exemplo') + '</div>' +
+    '<p class="leg">Últimas 8 semanas, todos os processos do pátio.</p><svg viewBox="0 0 250 68" role="group" aria-label="Correções de vistoria por semana, números de exemplo">' + barras + '</svg>' +
+    '<p class="tend__leg">' + total + ' no período · números de exemplo, sem servidor ainda · a barra abre os processos daquela semana</p></section>';
+}
+function passos() {
+  const ag = aguardando()[0];
+  if (!ag) return '';
+  const P = [['#059669', true, 'Reaberta pela ' + ag.por.toLowerCase(), ag.ini], ['#059669', true, 'Tarefa entregue no aplicativo', 'quem preenche: ' + ag.preenche.toLowerCase()], ['#D97706', false, 'Guincheiro corrigindo', ag.preench + ' · pedida ' + haDias(ag.ini)], ['#CBD5E1', false, 'Nova versão vira a vigente', 'quando o guincheiro concluir']];
+  return '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('clock', 16) + 'Correção em andamento</h2><span class="leg">remoção</span></div><div class="erp-timeline">' +
+    P.map(function (p) { return '<article class="erp-timeline-row"><span style="border-color:' + p[0] + (p[1] ? ';background:' + p[0] : '') + '"></span><div><strong>' + p[2] + '</strong><p>' + p[3] + '</p></div></article>'; }).join('') + '</div></section>';
+}
+function opC() {
+  const e = especial('c', 'vistorias'); if (e) return e;
+  const f = F.c;
+  const blocos = '<div class="blocos-c">' + indicadores().map(function (k) {
+    return '<button type="button" class="bloco-c" data-filtro-c="' + k[0] + '" aria-pressed="' + (f.filtro === k[0]) + '" aria-label="' + k[5] + ': ' + k[4] + ' — filtrar a lista"><span class="pat-kpi__tile" style="background:' + k[3] + ';color:' + k[2] + '">' + ic(k[1], 16) + '</span><span class="bloco-c__t"><b>' + k[4] + '</b><span>' + k[5] + '</span></span></button>';
+  }).join('') + '</div>';
+  const L = todasVersoes().filter(function (x) { return passaFiltro(x, f.filtro); });
+  const linhas = L.map(function (x) {
+    const ab = f.aberto === x.id;
+    const row = '<tr class="pat-ab-row' + (x.vig ? '' : ' pat-ab-row--velha') + '" role="button" tabindex="0" data-linha="' + x.id + '" aria-expanded="' + ab + '">' +
+      '<td title="' + esc(x.nome) + '"><b>' + x.nome + '</b></td><td>' + verChip(x) + '</td><td>' + x.st + '</td><td title="' + x.quando + '">' + x.quando.slice(0, 5) + ' ' + x.quando.slice(11) + '</td><td title="' + esc(x.quemTit) + '">' + x.quemTxt + '</td>' +
+      '<td title="' + esc(x.motivo) + '">' + (x.motivo ? esc(x.motivo) : '—') + '</td><td><span class="pat-chevron-icon">' + ic('chevD', 16) + '</span></td></tr>';
+    if (!ab) return row;
+    let props = '';
+    if (x.tipo === 'insp') {
+      const v = byId(x.id);
+      props = '<div class="pat-ab-detail-col">' + campo('Versão', v.ver + ' · ' + v.estado) + campo(v.ver > 1 ? 'Corrigida em' : 'Concluída em', v.em) + campo(v.ver > 1 ? 'Corrigida por' : 'Preenchida por', v.por) + (v.motivo ? campo('Motivo', esc(v.motivo)) : '') + '</div>' +
+        '<div class="pat-ab-detail-col">' + (v.ver > 1 ? CAMPOS.filter(function (c) { return mudou(c[0], v) !== null; }).map(function (c) { return campo(c[1], '<s style="color:#b45309">' + esc(mudou(c[0], v)) + '</s> → <b style="color:#15803d">' + esc(v.laudo[c[0]]) + '</b>'); }).join('') : campo('Hodômetro', v.laudo.odometer) + campo('Carroceria', esc(v.laudo.bodywork))) + '</div>';
+    } else {
+      const r = byId(x.id);
+      props = '<div class="pat-ab-detail-col">' + campo('Formulário', 'v' + r.form + ' · versão ' + r.ver) + campo(r.de ? 'Reaberta em' : 'Concluída em', r.de ? r.ini : r.fim) + campo(r.de ? 'Reaberta por' : 'Preenchida por', r.por) + (r.de ? campo('Quem preenche', r.preenche) : '') + (r.motivo ? campo('Motivo', esc(r.motivo)) : '') + '</div>' +
+        '<div class="pat-ab-detail-col">' + campo('Situação', r.sub ? 'Substituída · na época: ' + ST[r.st][1] : ST[r.st][1]) + campo('Preenchimento', r.st === 'aguardando' && !r.sub ? r.preench : 'completo') + (r.de ? campo('Versão anterior', 'v' + byId(r.de).ver + ', concluída em ' + byId(r.de).fim) : '') + (r.sub ? campo('Substituída por', 'v' + byId(r.sub).ver + ' em ' + byId(r.sub).ini) : '') + '</div>';
+    }
+    return row + '<tr class="pat-ab-detail-row"><td colspan="7" class="pat-ab-detail-cell"><div class="pat-ab-detail-content"><div class="pat-ab-detail-grid pat-ab-detail-grid--2">' + props + '</div><div class="pat-ab-detail-actions">' + acoesVersao(x) + '</div></div></td></tr>';
+  }).join('');
+  const tabela = '<div class="c-lista">' + chipFiltro(f.filtro, 'c') + '<table class="pat-ab-table"><colgroup><col style="width:17%"><col style="width:12.5%"><col style="width:21%"><col style="width:10%"><col style="width:17%"><col><col style="width:32px"></colgroup>' +
+    '<thead><tr><th>Vistoria</th><th>Versão</th><th>Situação</th><th>Quando</th><th>Quem fez</th><th>Motivo</th><th><span class="ps-sr">Abrir</span></th></tr></thead><tbody>' +
+    (linhas || '<tr><td colspan="7" class="pat-table__empty"><div class="pat-table__empty-title">Nenhuma versão neste filtro</div></td></tr>') + '</tbody></table></div>';
+  return cabeca() + abas('c', 'vistorias') + '<div class="dossie-corpo"><div class="painel-vc">' + desat() + semPermissao() + blocos +
+    '<div class="c-mesa">' + tabela + '<aside class="c-lado">' + passos() + tendencia() + '</aside></div></div></div>';
+}
+function campo(l, v) { return '<div class="pat-ab-detail-field"><span class="pat-ab-detail-label">' + l + '</span><span class="pat-ab-detail-val">' + v + '</span></div>'; }
+
+/* ─── diálogos: reabrir (10a) e corrigir a recepção (10b) ─── */
+let dlgOrigem = null, dlgAtual = null;
+function abrirDlg(html, cls) { dlgOrigem = document.activeElement; const d = $('#dlg'); d.className = 'ui-modal dlg' + (cls ? ' ' + cls : ''); d.innerHTML = html; $('#dlg-ov').hidden = false; const f = $('#dlg textarea, #dlg input:not([readonly]), #dlg button'); if (f) f.focus(); }
+function fecharDlg() { $('#dlg-ov').hidden = true; dlgAtual = null; if (dlgOrigem && document.contains(dlgOrigem)) dlgOrigem.focus(); }
+function motivoCampo(ph) {
+  return '<label class="ui-field">Motivo da correção *<textarea class="ui-input" maxlength="500" data-motivo placeholder="' + ph + '"></textarea>' +
+    '<span class="conta"><span data-conta-msg>Mínimo de 5 caracteres.</span><span data-conta>0 de 500</span></span><small>Fica no histórico da vistoria e aparece no dossiê para quem pode consultá-lo.</small></label>';
+}
+function dlgReabrir(id) {
+  const alvo = id ? byId(id) : reabriveis()[0];
+  dlgAtual = { tipo: 'reabrir', id: alvo.id };
+  abrirDlg('<header><h2 id="dlg-tit">Reabrir checklist para correção</h2><button type="button" class="pat-btn pat-btn--sm" data-dlg-fechar aria-label="Fechar">' + ic('x', 14) + '</button></header>' +
+    '<p class="t"><b>' + alvo.nome + '</b> · versão ' + alvo.ver + ', concluída em ' + alvo.fim + '.</p>' +
+    '<p class="t">A versão atual fica preservada e passa a aparecer como substituída. Uma nova versão é criada, e o guincheiro recebe a tarefa de corrigir no aplicativo. Reabrir não muda cobrança nem valores.</p>' +
+    motivoCampo('Ex.: a avaria do para-choque não foi marcada') + '<div data-dlg-erro></div>' +
+    '<div class="rodape"><button type="button" class="pat-btn" data-dlg-fechar>Voltar</button><button type="button" class="pat-btn pat-btn--primary" data-dlg-ok>Reabrir para correção</button></div>');
+}
+const EDITAVEIS = [['inspectedAt', 'Vistoriado em'], ['odometer', 'Hodômetro'], ['tires', 'Pneus'], ['bodywork', 'Carroceria', 1], ['paint', 'Pintura'], ['objects', 'Objetos internos'], ['missing', 'Equipamentos faltando'], ['notes', 'Observações', 1]];
+function dlgCorrigir() {
+  const v = inspVig();
+  dlgAtual = { tipo: 'corrigir', base: v.ver };
+  const conflito = est('conflito') ? '<div class="erro-faixa" role="alert"><b>Esta vistoria foi corrigida por outra pessoa enquanto você editava.</b> Agora ela está na versão ' + (v.ver + 1) + '. Nada foi gravado. <button type="button" class="pat-link" data-dlg-recarregar>Recarregar a vistoria</button> e refaça a correção sobre a versão nova.</div>' : '';
+  abrirDlg('<header><h2 id="dlg-tit">Corrigir a vistoria de recepção</h2><button type="button" class="pat-btn pat-btn--sm" data-dlg-fechar aria-label="Fechar">' + ic('x', 14) + '</button></header>' + conflito +
+    '<p class="t">Você está corrigindo a <b>versão ' + v.ver + '</b> (vigente). Ela continua consultável depois da correção, e a nova versão leva o seu motivo. Placa e lacre não se corrigem aqui.</p>' +
+    '<div class="form-corr">' + EDITAVEIS.map(function (c) {
+      return '<label class="ui-field' + (c[2] ? ' larga' : '') + '">' + c[1] + '<input class="ui-input" data-campo="' + c[0] + '" value="' + esc(v.laudo[c[0]]) + '" data-orig="' + esc(v.laudo[c[0]]) + '"></label>';
+    }).join('') + '<label class="ui-field trava">Placa<input class="ui-input mono" value="EXM2B45" readonly aria-readonly="true"></label><label class="ui-field trava">Lacre<input class="ui-input mono" value="L-004588" readonly aria-readonly="true"></label></div>' +
+    motivoCampo('Ex.: hodômetro digitado errado') + '<div data-dlg-erro></div>' +
+    '<div class="rodape"><span class="leg" data-mudados>Nenhum campo alterado ainda.</span><button type="button" class="pat-btn" data-dlg-fechar>Voltar</button><button type="button" class="pat-btn pat-btn--primary" data-dlg-ok' + (est('conflito') ? ' disabled' : '') + '>Salvar como versão ' + (v.ver + 1) + '</button></div>', 'dlg--lg');
+}
+function confirmaDlg() {
+  const mot = $('#dlg [data-motivo]'), txt = mot.value.trim(), erro = $('#dlg [data-dlg-erro]');
+  if (txt.length < 5) { erro.innerHTML = '<div class="erro-faixa" role="alert">Escreva o motivo da correção, com pelo menos 5 caracteres.</div>'; mot.focus(); return; }
+  if (dlgAtual.tipo === 'reabrir') {
+    const r = byId(dlgAtual.id), novo = { id: r.id + 'n', cadeia: r.cadeia, nome: r.nome, form: r.form, ver: r.ver + 1, st: 'aguardando', ini: HOJE, fim: null, de: r.id, por: 'Gestão do pátio', preenche: 'Guincheiro (aplicativo)', motivo: txt, preench: '0 de 12 itens' };
+    r.sub = novo.id; D.runs.unshift(novo); F.a.aberto = novo.id; F.b.sel = novo.id; F.c.aberto = novo.id;
+    fecharDlg(); render(); toast('Checklist reaberto como versão ' + novo.ver + '. O guincheiro recebeu a tarefa no aplicativo.');
+    return;
+  }
+  const v = inspVig(), laudoN = Object.assign({}, v.laudo); let n = 0;
+  $$('#dlg [data-campo]').forEach(function (i) { if (i.value !== i.dataset.orig) { laudoN[i.dataset.campo] = i.value; n++; } });
+  if (!n) { erro.innerHTML = '<div class="erro-faixa" role="alert">Nenhum campo foi alterado. Mude ao menos um campo do laudo para salvar a correção.</div>'; return; }
+  D.insp.push({ id: 'i' + (v.ver + 1), ver: v.ver + 1, estado: 'Correção', em: HOJE, por: 'Gestão do pátio', motivo: txt, laudo: laudoN });
+  F.b.sel = 'i' + (v.ver + 1); F.c.aberto = 'i' + (v.ver + 1); F.a.versaoInsp = null;
+  fecharDlg(); render(); toast('Vistoria corrigida: versão ' + (v.ver + 1) + ' gravada. A versão ' + v.ver + ' continua no histórico.');
+}
+
+function render() {
+  const alvo = $('[data-view="' + M.opcao + '"]');
+  const rolagem = alvo.querySelector('.dossie-corpo'), topo = rolagem ? rolagem.scrollTop : 0;
+  alvo.innerHTML = { a: opA, b: opB, c: opC }[M.opcao]();
+  const nr = alvo.querySelector('.dossie-corpo'); if (nr) nr.scrollTop = topo;
+  if (!$('#dlg-ov').hidden && !est('conflito')) fecharDlg();
+  if (est('conflito') && $('#dlg-ov').hidden) dlgCorrigir();
+}
+function realca(id) {
+  if (M.opcao === 'a') { F.a.aba = 'checklist'; F.a.filtro = null; F.a.aberto = id; F.a.realce = id; render(); const t = $('#vistoria-' + id); if (t) { t.scrollIntoView({ block: 'center' }); t.focus({ preventScroll: true }); } setTimeout(function () { F.a.realce = null; const t2 = $('#vistoria-' + id); if (t2) t2.style.outline = ''; }, 1600); }
+}
+document.addEventListener('click', function (e) {
+  const t = e.target;
+  const ir = t.closest('[data-ir]'); if (ir) { e.preventDefault(); realca(ir.dataset.ir); return; }
+  const aba = t.closest('.dossie-abas [data-aba]'); if (aba) { if (M.opcao === 'a') { F.a.aba = aba.dataset.aba; } else if (aba.dataset.aba !== 'vistorias') { toast('Esta aba segue como está no ar.'); } render(); return; }
+  const la = t.closest('[data-linha-a]'); if (la) { const id = la.dataset.linhaA; F.a.aberto = F.a.aberto === id ? null : id; render(); const n = $('[data-linha-a="' + id + '"]'); if (n) n.focus(); return; }
+  const lb = t.closest('[data-sel-linha]'); if (lb) { const id = lb.dataset.selLinha; F.b.sel = F.b.sel === id ? null : id; render(); const n = $('[data-sel-linha="' + id + '"]'); if (n) n.focus(); return; }
+  const fa = t.closest('[data-filtro-a]'); if (fa) { F.a.filtro = fa.dataset.filtroA === 'todas' || F.a.filtro === fa.dataset.filtroA ? null : fa.dataset.filtroA; render(); return; }
+  const fb = t.closest('[data-filtro-b]'); if (fb) { F.b.filtro = F.b.filtro === fb.dataset.filtroB ? null : fb.dataset.filtroB; render(); return; }
+  const fc = t.closest('[data-filtro-c]'); if (fc) { F.c.filtro = F.c.filtro === fc.dataset.filtroC ? null : fc.dataset.filtroC; render(); return; }
+  const lp = t.closest('[data-limpa]'); if (lp) { F[lp.dataset.limpa].filtro = null; render(); return; }
+  const sl = t.closest('[data-sel]'); if (sl && M.opcao === 'b') { F.b.sel = sl.dataset.sel; const it = todasVersoes().find(function (x) { return x.id === F.b.sel; }); if (it && !passaFiltro(it, F.b.filtro)) F.b.filtro = null; render(); return; }
+  const td = t.closest('[data-todos]'); if (td) { F.b.todos = !F.b.todos; render(); return; }
+  const ln = t.closest('[data-linha]'); if (ln) { F.c.aberto = F.c.aberto === ln.dataset.linha ? null : ln.dataset.linha; render(); const n = $('[data-linha="' + ln.dataset.linha + '"]'); if (n) n.focus(); return; }
+  const vi = t.closest('[data-versao-insp]'); if (vi) { F.a.versaoInsp = vi.dataset.versaoInsp || null; render(); return; }
+  const iv = t.closest('[data-ir-versao]'); if (iv) { const id = iv.dataset.irVersao; if (M.opcao === 'b') { F.b.sel = id; F.b.filtro = null; } else { F.c.aberto = id; F.c.filtro = null; } render(); return; }
+  if (t.closest('[data-reabrir]')) { const b = t.closest('[data-reabrir]'); if (!b.disabled) dlgReabrir(b.dataset.reabrir || null); return; }
+  if (t.closest('[data-corrigir]')) { if (!t.closest('[data-corrigir]').disabled) dlgCorrigir(); return; }
+  const ar = t.closest('[data-abrir-run]'); if (ar) { toast('Abre a vistoria na tela de checklist, só para leitura, com a faixa "versão ' + byId(ar.dataset.abrirRun).ver + '" e o motivo da reabertura.'); return; }
+  const sm = t.closest('[data-semana]'); if (sm) { toast('Abre Processos filtrado pelas vistorias corrigidas na semana de ' + sm.dataset.semana + '.'); return; }
+  if (t.closest('[data-dlg-fechar]')) { fecharDlg(); return; }
+  if (t.closest('[data-dlg-ok]')) { confirmaDlg(); return; }
+  if (t.closest('[data-dlg-recarregar]') || t.closest('[data-atualizar]') || t.closest('[data-acao-estado]')) { M.estado = 'normal'; $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === 'normal')); }); fecharDlg(); render(); gravaHash(); return; }
+  if (t.closest('[data-fechar-dossie]')) { toast('Fechar volta à lista de processos (na maquete, o dossiê fica aberto).'); }
+});
+document.addEventListener('input', function (e) {
+  const m = e.target.closest('[data-motivo]');
+  if (m) { const n = m.value.trim().length; $('#dlg [data-conta]').textContent = m.value.length + ' de 500'; const msg = $('#dlg [data-conta-msg]'); msg.className = n >= 5 ? 'ok' : 'falta'; msg.textContent = n >= 5 ? 'Motivo suficiente.' : 'Faltam ' + (5 - n) + ' caracteres.'; }
+  const c = e.target.closest('[data-campo]');
+  if (c) { c.parentElement.classList.toggle('mudou', c.value !== c.dataset.orig); const n = $$('#dlg [data-campo]').filter(function (i) { return i.value !== i.dataset.orig; }).length; $('#dlg [data-mudados]').textContent = n ? n + (n === 1 ? ' campo alterado.' : ' campos alterados.') : 'Nenhum campo alterado ainda.'; }
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' && !$('#dlg-ov').hidden) { fecharDlg(); return; }
+  const r = e.target.closest && e.target.closest('[data-linha], [data-linha-a], [data-sel-linha], .raias g[role="button"], .tend g[role="button"]');
+  if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); r.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  if (e.key === 'Escape') {
+    const K = { a: ['aberto', 'data-linha-a'], b: ['sel', 'data-sel-linha'], c: ['aberto', 'data-linha'] }[M.opcao];
+    const p = F[M.opcao][K[0]];
+    if (p) { F[M.opcao][K[0]] = null; render(); const n = $('[' + K[1] + '="' + p + '"]'); if (n) n.focus(); }
+  }
+});
+liga(ROT, render);
+
+</script>
+</body>
+</html>

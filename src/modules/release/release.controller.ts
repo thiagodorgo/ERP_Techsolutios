@@ -7,10 +7,41 @@ import {
   toImpoundReleaseDto,
   toReleaseRequirementCheckDto,
   toReleaseViewDto,
+  toReleaseTermDto,
 } from "./release.dto.js";
+import { LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
+import type { LegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
 import type { ReleaseService } from "./release.service.js";
 
 export type ReleaseServiceResolver = () => Promise<ReleaseService>;
+export type LegacyCheckServiceResolver = () => Promise<LegacyBilledPeriodCheckService>;
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F2). A auditoria do registro é gravada pelo repositório, na mesma transação.
+export class LegacyBilledPeriodCheckController {
+  constructor(private readonly resolveService: LegacyCheckServiceResolver) {}
+
+  async register(request: Request) {
+    const service = await this.resolveService();
+    try {
+      const data = await service.register(requireTenantContext(request), readRouteParam(request.params.processId), request.body);
+      return { status: 201, body: { data } };
+    } catch (error) {
+      if (!(error instanceof LegacyDaysSettledError)) throw error;
+      const { code, reason, message, days, nextStep } = error;
+      return { status: error.statusCode, body: { error: { code, reason, message, days, next_step: nextStep } } };
+    }
+  }
+
+  async review(request: Request) {
+    const service = await this.resolveService();
+    return { body: { data: await service.review(requireTenantContext(request), readRouteParam(request.params.processId), request.query.through) } };
+  }
+
+  async queue(request: Request) {
+    const service = await this.resolveService();
+    return { body: await service.queue(requireTenantContext(request), request.query) };
+  }
+}
 
 export class ReleaseController {
   constructor(private readonly resolveService: ReleaseServiceResolver) {}
@@ -18,7 +49,28 @@ export class ReleaseController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
+  }
+
+  async getTerm(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const term = await service.getTerm(actor, readRouteParam(request.params.processId));
+    return { body: { data: toReleaseTermDto(term) } };
+  }
+
+  async getLegacyBilledPeriod(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.getLegacyBilledPeriod(actor, readRouteParam(request.params.processId));
+    return {
+      body: {
+        data: {
+          applies: result.applies,
+          status: result.status,
+          checkedAt: result.checkedAt?.toISOString() ?? null,
+          legacyBilledThrough: result.legacyBilledThrough?.toISOString().slice(0, 10) ?? null,
+        },
+      },
+    };
   }
 
   async start(request: Request) {
@@ -33,7 +85,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: view.release.kind, status: view.release.status },
     });
-    return { status: 201, body: toReleaseViewDto(view) };
+    return { status: 201, body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
   }
 
   async setRecipient(request: Request) {
@@ -47,7 +99,31 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: release.status },
     });
-    return { body: { data: toImpoundReleaseDto(release) } };
+    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
+  }
+
+  // POST …/release/transport — B-LEG-M01-06a. §2.8: SÓ id/status no audit — a placa do
+  // transportador NUNCA entra em metadados de auditoria.
+  async setTransport(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { release, carrierCheck } = await service.setTransport(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "release.transport_set",
+      resourceType: "impound_release",
+      resourceId: release.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: release.status },
+    });
+    return { body: { data: { ...toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)), carrierCheck } } };
+  }
+
+  // GET …/release/carrier-check — B-LEG-M01-06a. Leitura: SEM auditoria — a placa consultada nunca
+  // entra em log (§2.8).
+  async carrierCheck(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.carrierCheck(actor, readRouteParam(request.params.processId), request.query as Record<string, unknown>);
+    return { body: { data: view } };
   }
 
   async setRequirement(request: Request) {
@@ -76,9 +152,23 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: release.status },
     });
-    return { body: { data: toImpoundReleaseDto(release) } };
+    return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
+  async revert(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.revert(actor, readRouteParam(request.params.processId), request.body ?? {});
+    // §2.8: só id/status no audit — revogação é ATO JURÍDICO, motivo/referência nunca vazam para log.
+    await recordRequestAuditBestEffort(request, {
+      action: "release.authority_revoked",
+      resourceType: "impound_release",
+      resourceId: view.release.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: view.release.status },
+    });
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
+  }
   async consume(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.consume(actor, readRouteParam(request.params.processId));
@@ -90,7 +180,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { status: view.release.status },
     });
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
   }
 
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). 1ª chamada (sem dossiê ativo) MONTA (201); 2ª (dossiê pronto)
@@ -106,7 +196,7 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: result.view.release.kind, status: result.view.release.status, transitioned: result.transitioned },
     });
-    return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view) };
+    return { status: result.transitioned ? 200 : 201, body: toReleaseViewDto(result.view, this.actorHasPersonalDataRead(actor)) };
   }
 
   // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). §2.8: só id/kind/status.
@@ -121,7 +211,11 @@ export class ReleaseController {
       severity: "info",
       metadata: { kind: view.release.kind, status: view.release.status },
     });
-    return { body: toReleaseViewDto(view) };
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
+  }
+
+  private actorHasPersonalDataRead(actor: { permissions: readonly string[] }): boolean {
+    return actor.permissions.includes("parties:read_personal");
   }
 
   private async resolveServiceWithActor(request: Request) {

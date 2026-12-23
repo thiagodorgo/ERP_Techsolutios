@@ -68,9 +68,11 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     const current = await this.findById(input.tenantId, input.maintenanceOrderId);
     if (!current) return undefined;
 
+    const { supplierId, ...rest } = input;
     const updated: MaintenanceOrder = {
       ...current,
-      ...definedFields(input),
+      ...definedFields(rest),
+      ...(supplierId !== undefined ? { supplierId: supplierId ?? undefined } : {}),
       updatedAt: new Date(),
     };
     this.orders.set(updated.id, updated);
@@ -99,9 +101,10 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
         order.isActive &&
         order.type === "preventiva" &&
         order.status === "agendada" &&
-        order.scheduledFor !== undefined &&
-        order.scheduledFor.getTime() >= now.getTime() &&
-        order.scheduledFor.getTime() <= until.getTime(),
+        ((order.scheduledFor !== undefined &&
+          order.scheduledFor.getTime() >= now.getTime() &&
+          order.scheduledFor.getTime() <= until.getTime()) ||
+          order.nextDueOdometer !== undefined),
     );
   }
 

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "z-users-concessao-painel-rbac",
+  "reason": "B-USERS-CONCESSAO-PAINEL: a chave de dar e tirar a Visão da organização nasce só para o Admin da organização e o gestor; o papel adicional organization_view não tem chave nenhuma.",
+  "decisionRef": "decisoes-dono.md:1216",
+  "operations": [
+    {"kind": "catalog-only", "key": "users:grant_organization_view", "after": "users:read"},
+    {"kind": "grant", "role": "tenant_admin", "permission": "users:grant_organization_view", "after": "users:read"},
+    {"kind": "grant", "role": "manager", "permission": "users:grant_organization_view", "after": "users.read"},
+    {"kind": "add-role", "role": "organization_view", "authority": "tenant", "after": "legacy_complement_management_reports", "authorityAfter": "legacy_complement_management_reports", "permissions": [], "withoutPermissions": true}
+  ]
+}

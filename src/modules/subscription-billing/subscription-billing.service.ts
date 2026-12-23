@@ -2,6 +2,7 @@
 // Prisma quando CORE_SAAS_PERSISTENCE=prisma (chega na F4).
 
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
 import { InMemoryPlansRepository, type PlansRepository } from "./plans/plans.repository.js";
 import { PlansService } from "./plans/plans.service.js";
 import {
@@ -118,7 +119,11 @@ async function createPrismaPlansService(): Promise<PlansService> {
   return new PlansService(
     plans,
     undefined,
-    new synchronizerModule.TenantModulesSynchronizer(subscriptions, plans, writer),
+    // B-GRAVE-ASS-ADDON-ATOMICO: a ressincronização da versão que entra hoje grava todas as
+    // organizações assinantes num ato só (N linhas de `tenants.modules`, nenhuma tabela do mapa 08b).
+    new synchronizerModule.TenantModulesSynchronizer(subscriptions, plans, writer, (work) =>
+      prisma.$transaction(work),
+    ),
     // B-ASS-05b: a trilha vai para platform_audit_logs, com o bootstrap gravado uma vez só no banco.
     new trailModule.BootstrapTrailOnceWriter(prisma),
   );
@@ -138,5 +143,7 @@ async function createPrismaSubscriptionsService(): Promise<SubscriptionsService>
     new plansModule.PrismaPlansRepository(prisma),
     new tenantModule.PrismaTenantLookup(prisma),
     new modulesWriterModule.PrismaTenantModulesWriter(prisma),
+    undefined,
+    (tenantId, work) => withTenantRls(prisma, tenantId, work),
   );
 }

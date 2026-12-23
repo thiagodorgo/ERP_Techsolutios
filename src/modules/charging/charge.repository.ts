@@ -1,58 +1,157 @@
 import { randomUUID } from "node:crypto";
 
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
-import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
+import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   ChargeError,
+  ManualSettlementDuplicateActionError,
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
-  type AccrualRunStatus,
+  type ChargeActorReadUnitRunner,
+  type CreateChargeWithItemInput,
   type CreateManualChargeInput,
+  type CreateRemovalChargeInput,
   type DailyAccrualRun,
+  type EntryCompositionReceipt,
+  type InsertManualSettlementInput,
   type ListChargesInput,
+  type ManualSettlementStore,
   type ProcessCharge,
+  type RegisterEntryCompositionInput,
+  type RegisterEntryCompositionResult,
+  type RemovalUnitContext,
+  type RemovalUnitRunner,
+  type ReverseDailyChargesInput,
+  type SettlementChargePort,
+  type ChargeLockedYardScope,
+  type SettlementProcessRef,
+  type SettlementReceiptListItem,
+  type SettlementReceiptSources,
+  type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
+  type StoredManualCharge,
+  type StoredManualSettlement,
 } from "./charge.types.js";
+import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
+import { decideLegacyChargeBasis } from "../release/release-legacy-billed-period.js";
 
-export type StartRunInput = {
+// B-GRV-VARREDURA-DIARIA-500 — a volta de diárias de UMA organização. A reserva (`token`, `leaseMs`) diz quem está com
+// a volta; quem a perdeu para de gravar.
+export type ClaimRunInput = {
   readonly tenantId: string;
   readonly runDate: string; // "YYYY-MM-DD"
+  readonly token: string;
+  readonly leaseMs: number;
+  // Volta completa há menos que isto não se repete (0 = sempre pode).
+  readonly minIntervalMs: number;
 };
 
-export type FinishRunInput = {
-  readonly tenantId: string;
+export type ClaimedRun = {
+  readonly kind: "claimed";
   readonly runId: string;
-  readonly status: Exclude<AccrualRunStatus, "running">;
+  readonly cursorProcessId?: string;
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
 };
 
+export type ClaimRunResult = ClaimedRun | { readonly kind: "busy" } | { readonly kind: "not_due" };
+
+export type CheckpointRunInput = {
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly token: string;
+  // `running` renova a reserva; `partial` e `completed` a soltam.
+  readonly status: "running" | "partial" | "completed";
+  readonly leaseMs: number;
+  readonly cursorProcessId?: string;
+  readonly processedCount: number;
+  readonly accruedCount: number;
+  readonly errorCount: number;
+  readonly remainingCount?: number;
+};
+
+export type ReconcileRemovalExitInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly occurredAt: Date;
+  readonly actorId?: string;
+  readonly readOnly?: boolean;
+};
+
+export type RemovalExitTarget = {
+  readonly amount: string;
+  readonly tariffId: string;
+  readonly currency: string;
+};
+
+export type ReconcileRemovalExitResult = {
+  readonly deltaCents: number;
+  readonly charge?: ProcessCharge;
+};
+
+export type RemovalExitTargetResolver = (
+  removal: ProcessCharge,
+  context: AccrualContext,
+) => Promise<RemovalExitTarget | undefined>;
+
 export interface ChargeRepository {
+  // B-LEG-M03-03r — unidade de leitura de dinheiro de um ator (Prisma: travas e recorte na transação). Ausente na
+  // memória (single-thread, sem recorte de pátio): o serviço lê o próprio repositório.
+  readonly actorReadUnit?: ChargeActorReadUnitRunner;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   // Maior period_seq de DAILY já acumulado (0 se nenhum) — as diárias são contíguas 1..k (catch-up a partir de k+1).
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
-  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT + append do CustodyEvent na MESMA tx.
+  // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  // B-GRV-COBRANCA-MANUAL-REENVIO: a cobrança que já ocupa a chave do lançamento à mão, na organização inteira.
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
+  reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult>;
+  // B-LEG-M03-03b: lançamento COM item do catálogo — sob a trava do processo, lê a base do teto e aplica R-1 a R-3
+  // (applyItemTerms) na MESMA transação em que grava a linha e o CustodyEvent.
+  createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
+  registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult>;
+  getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação por ESTORNO numa ÚNICA operação (FOR UPDATE no repo):
   // estorna as DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only) + carimba settled_* nas exigíveis
   // (NUNCA amount) + emite 1 CustodyEvent SETTLEMENT. Idempotente (não estorna 2×; re-run sem exigível pendente
   // não emite evento). process_charges NÃO tem trigger append-only ⇒ UPDATE de settled_* é permitido.
   settleProcess(input: SettleProcessInput): Promise<SettleResult>;
-  // Acumula UMA diária faltante (motor): idempotente pelo period_seq sob lock do processo; +CustodyEvent CHARGE_ACCRUAL.
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
+  // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
+  reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number>;
+  // Acumula UMA diária faltante (motor): idempotente pela COBERTURA do período devido sob lock do processo;
+  // +CustodyEvent CHARGE_ACCRUAL.
   accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult>;
   // Contexto de acumulação (impound_processes + jurisdiction_profiles + yards.timezone). undefined = processo inexistente.
   loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
   // Candidatos do SWEEP: processos com t0 (entered_at) e AINDA acumulando (frozen_at NULL). Prisma-only (o sweep
   // é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam accrueProcess direto).
-  listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
-  // Bookkeeping do sweep.
-  startRun(input: StartRunInput): Promise<DailyAccrualRun>;
-  finishRun(input: FinishRunInput): Promise<void>;
+  // Página por cursor: ordem por `id` (imutável) e só `id > afterId`.
+  listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]>;
+  countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number>;
+  // Toma a volta aberta (ou abre uma): uma por vez em cada organização.
+  claimRun(input: ClaimRunInput): Promise<ClaimRunResult>;
+  // Grava o ponto da volta. `false` = a reserva não é mais de quem chamou: nada foi gravado.
+  checkpointRun(input: CheckpointRunInput): Promise<boolean>;
+  // Último avanço registrado da organização (ordem de justiça da passada).
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined>;
   reset?(): void;
 }
 
@@ -101,16 +200,152 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
   let cents = 0;
   for (const line of lines) {
     if (line.id === dailyChargeId) cents += moneyToCents(line.totalAmount);
-    else if (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
+    else if (line.kind === "ADJUSTMENT" && line.clientActionId === undefined && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
   }
   return cents;
 }
+
+// B-FECHA-BALCAO-QUITACAO-TELA (Emenda 2) — os textos que o PRÓPRIO SISTEMA grava ao estornar uma diária inteira. O texto é
+// o único dado que separa "estornada pelo sistema" (o dia pode ser relançado) de "dispensada por pessoa" (o dia nunca volta
+// a ser cobrado).
+// ESTA LISTA SÓ CRESCE. Nunca edite nem retire um texto: as linhas já gravadas com o texto antigo passariam a contar como
+// dispensa de pessoa e o dia deixaria de ser cobrado. Texto novo entra como item novo, e o antigo fica.
+export const SETTLEMENT_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (reconciliação de liberação)";
+export const ENTRY_CORRECTION_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (correção da data de entrada)";
+export const SYSTEM_DAILY_REVERSAL_TEXTS: readonly string[] = [
+  SETTLEMENT_DAILY_REVERSAL_TEXT,
+  ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
+  // Gravado pela conferência do sistema antigo (src/modules/release/legacy-billed-period-check-prisma.repository.ts).
+  "Estorno: diária já cobrada pelo sistema antigo",
+];
+
+export function isSystemDailyReversalText(text: string | null | undefined): boolean {
+  return typeof text === "string" && SYSTEM_DAILY_REVERSAL_TEXTS.includes(text.trim());
+}
+
+// Estorno automático com texto fora da lista seria lido como dispensa de pessoa: quebra aqui, antes de gravar.
+export function assertSystemDailyReversalText(text: string): void {
+  if (!isSystemDailyReversalText(text)) {
+    throw new Error("charging: automatic daily reversal text is not in SYSTEM_DAILY_REVERSAL_TEXTS");
+  }
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — diária desfeita por estorno: tem ajuste apontando para ela e líquido zero. Diária de
+// valor zero SEM ajuste continua contando (é diária lançada, só que grátis).
+export function isFullyReversedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return line.kind === "DAILY"
+    && lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id)
+    && dailyNetCents(line.id, lines) === 0;
+}
+
+// Diária dispensada INTEIRA por pessoa: zerada por ajuste, e nenhum dos ajustes é estorno do sistema.
+export function isWaivedDaily(line: ProcessCharge, lines: readonly ProcessCharge[]): boolean {
+  return isFullyReversedDaily(line, lines)
+    && !lines.some((other) => other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id
+      && isSystemDailyReversalText(other.description));
+}
+
+// Quem ocupa vaga na fila das diárias devidas: a não zerada sempre; a estornada pelo sistema nunca (contada, empurraria uma
+// diária boa para "a mais"); a dispensada por pessoa só quando o dia dela está entre os devidos (`dueDates`, as datas de
+// computeDuePeriods no mesmo instante da conta).
+export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): boolean {
+  if (line.kind !== "DAILY") return false;
+  if (!isFullyReversedDaily(line, lines)) return true;
+  return isWaivedDaily(line, lines) && line.refDate !== undefined && dueDates.has(line.refDate); // WAIVED_ONLY_INSIDE_PERIOD
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
+export function legacyHoldUnderLockError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before daily charges are posted.");
+}
+
+// Só cabe uma linha de reboque por processo, mesmo estornada. Estornada, ela não se relança nem se aponta: o caminho é
+// lançar como adicional.
+export function removalAlreadyChargedError(reversed: boolean): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", reversed
+    ? "O reboque deste processo foi estornado. Lance de novo como adicional, com a descrição \"Reboque\"."
+    : "A removal charge already exists for this process.");
+}
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — a chave do envio já foi usada: por outro pedido, outra pessoa ou outro processo. Sem
+// detalhes de propósito: a cobrança pode ser de um processo que a pessoa não vê.
+export function clientActionConflictError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "client_action_conflict", "This client action was already used by another charge request.");
+}
+
+export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
+  return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
+}
+
+// A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
+// LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
+// cobre o dia dela para sempre; líquido NEGATIVO é estado
+// financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
+export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
+  const coverage = new Map<string, number>();
+  for (const line of lines) {
+    if (line.kind !== "DAILY" || line.refDate === undefined) continue;
+    const netCents = dailyNetCents(line.id, lines);
+    if (netCents < 0) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
+    }
+    if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
+    coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
+  }
+  return coverage;
+}
+
+export function dailyOrphanCount(lines: readonly ProcessCharge[], horizonRefDates: ReadonlySet<string>): number {
+  let orphans = 0;
+  for (const line of lines) {
+    if (line.kind !== "DAILY" || line.refDate === undefined || horizonRefDates.has(line.refDate)) continue;
+    if (dailyNetCents(line.id, lines) > 0) orphans += 1;
+  }
+  return orphans;
+}
+
+// R3 — resolve a cobertura do horizonte como E/U/O, sem confundir ordinal lógico com period_seq físico:
+// E cobre as ocorrências exatas por refDate; U preserva a ordem das ocorrências ainda descobertas; O (DAILYs
+// positivas fora do horizonte) cobre o prefixo de U. Só o restante de U pode gerar nova cobrança.
+export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], periods: readonly DuePeriod[]): ReadonlySet<number> {
+  const exactCoverage = dailyCoverageByRefDate(lines);
+  const occurrences = new Map<string, number>();
+  const uncovered: number[] = [];
+
+  for (const period of periods) {
+    const occurrence = (occurrences.get(period.refDate) ?? 0) + 1;
+    occurrences.set(period.refDate, occurrence);
+    if ((exactCoverage.get(period.refDate) ?? 0) < occurrence) uncovered.push(period.periodSeq);
+  }
+
+  const horizonRefDates = new Set(periods.map((period) => period.refDate));
+  const orphanCount = dailyOrphanCount(lines, horizonRefDates);
+  return new Set(uncovered.slice(orphanCount));
+}
+
+type LegacyConferenceForTests = {
+  readonly legacyMapped: boolean;
+  readonly latest: Parameters<typeof decideLegacyChargeBasis>[1];
+};
 
 type StoredProfile = {
   readonly scope: ProfileScope;
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
+  // B-LEG-M03-03a (R-6) — a memória imita o gatilho do banco: guarda aqui os termos que o retrato congela
+  // (no Postgres, as regras vêm do perfil e F/C do serviço-catálogo apontado por daily_service_catalog_id).
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null;
+  readonly dailyItemCap?: number | null;
+};
+
+type MemoryAccrualRun = DailyAccrualRun & {
+  readonly cursorProcessId?: string;
+  readonly leaseToken?: string;
+  readonly leaseUntil?: number;
+  readonly lastProgressAt?: Date;
 };
 
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
@@ -118,12 +353,18 @@ type StoredProfile = {
 // existente (reusa impound.appendEvent — NÃO duplica a lógica probatória). Perfis/timezone são injetados por teste.
 export class InMemoryChargeRepository implements ChargeRepository {
   private readonly charges: ProcessCharge[] = [];
-  private readonly runs: DailyAccrualRun[] = [];
+  private readonly runs: MemoryAccrualRun[] = [];
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
+  private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
+  // Chave do lançamento à mão → cobrança (o par das colunas manual_action_id/manual_request_hash).
+  private readonly manualActions = new Map<string, { readonly chargeId: string; readonly manualRequestHash: string }>();
+  private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
 
-  constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById">) {}
+  constructor(
+    private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
+  ) {}
 
   async listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]> {
     return this.charges
@@ -137,11 +378,56 @@ export class InMemoryChargeRepository implements ChargeRepository {
       .reduce((max, c) => Math.max(max, c.periodSeq ?? 0), 0);
   }
 
+  async getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined> {
+    const scope = { where: { tenantId_processId: { tenantId, processId } }, // M03-03c receipt tenant filter
+    };
+    return this.entryReceipts.get(`${scope.where.tenantId_processId.tenantId}:${scope.where.tenantId_processId.processId}`);
+  }
+
+  async registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const existing = [...this.entryReceipts.values()].find((receipt) =>
+      receipt.tenantId === input.tenantId
+      && receipt.actorUserId === input.actorUserId
+      && receipt.clientActionId === input.clientActionId);
+    if (existing) {
+      if (existing.requestHash !== input.requestHash || existing.processId !== input.processId) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+      }
+      return { receipt: existing, charges: this.charges.filter((charge) => existing.chargeIds.includes(charge.id)), idempotentReplay: true };
+    }
+    if (await this.getEntryComposition(input.tenantId, input.processId)) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+    if (input.charges.filter((charge) => charge.kind === "REMOVAL").length > 1) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "Only one removal charge is allowed in an entry composition.");
+    }
+    const before = this.charges.length;
+    try {
+      const charges: ProcessCharge[] = [];
+      for (const draft of input.charges) charges.push(await this.createChargeWithItem(draft));
+      const receipt: EntryCompositionReceipt = {
+        tenantId: input.tenantId, actorUserId: input.actorUserId, clientActionId: input.clientActionId,
+        processId: input.processId, requestHash: input.requestHash, exempt: input.exemptionReason !== undefined,
+        exemptionReason: input.exemptionReason, chargeIds: charges.map((charge) => charge.id), createdAt: new Date(),
+      };
+      this.entryReceipts.set(`${input.tenantId}:${input.processId}`, receipt);
+      return { receipt, charges, idempotentReplay: false };
+    } catch (error) {
+      this.charges.splice(before);
+      throw error;
+    }
+  }
+
   async createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -162,11 +448,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
     // REMOVAL só 1 por processo (espelha o partial-unique process_charges_removal_once_key).
     if (charge.kind === "REMOVAL") {
-      const clash = this.charges.some((c) => c.tenantId === charge.tenantId && c.processId === charge.processId && c.kind === "REMOVAL");
+      const lines = this.charges.filter((c) => c.tenantId === charge.tenantId && c.processId === charge.processId);
+      const clash = lines.find((c) => c.kind === "REMOVAL");
       if (clash) {
-        throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+        throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
       }
     }
+    this.claimManualAction(input, charge.id);
     this.charges.push(charge);
     await this.impound.appendEvent({
       tenantId: input.tenantId,
@@ -176,11 +464,172 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return charge;
   }
 
+  async findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined> {
+    const claimed = this.manualActions.get(`${tenantId}:${manualActionId}`);
+    const charge = claimed && this.charges.find((line) => line.tenantId === tenantId && line.id === claimed.chargeId);
+    return claimed && charge
+      ? { charge, createdBy: charge.createdBy, manualRequestHash: claimed.manualRequestHash }
+      : undefined;
+  }
+
+  // Espelha o unique parcial (organização, chave): recusa ANTES da linha e do evento.
+  private claimManualAction(input: Pick<CreateManualChargeInput, "tenantId" | "manualActionId" | "manualRequestHash">, chargeId: string): void {
+    if (input.manualActionId === undefined || input.manualRequestHash === undefined) return;
+    const claim = `${input.tenantId}:${input.manualActionId}`;
+    if (this.manualActions.has(claim)) throw clientActionConflictError();
+    this.manualActions.set(claim, { chargeId, manualRequestHash: input.manualRequestHash });
+  }
+
+  async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.charges.find(
+      (charge) => charge.tenantId === tenantId && charge.kind === "REMOVAL" && charge.clientActionId === clientActionId,
+    );
+  }
+
+  async createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
+    const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
+    if (existingAction) {
+      if (existingAction.processId === input.processId) return existingAction;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (this.charges.some((charge) => charge.tenantId === input.tenantId && charge.processId === input.processId && charge.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "REMOVAL",
+      quantity: "1.00",
+      unitAmount: input.unitAmount,
+      totalAmount: input.unitAmount,
+      currency: input.currency,
+      tariffId: input.tariffId,
+      serviceCatalogId: input.serviceCatalogId,
+      clientActionId: input.clientActionId,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: chargeEventType(charge.kind),
+        payload: buildChargeEventPayload(charge),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
+    });
+    return charge;
+  }
+
+  async reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const removal = this.charges.find((line) => line.tenantId === input.tenantId && line.processId === input.processId && line.kind === "REMOVAL");
+    if (!removal) return { deltaCents: 0 };
+    const context = await this.loadAccrualContext(input.tenantId, input.processId);
+    if (!context) return { deltaCents: 0 };
+    const target = await resolveTarget(removal, context);
+    if (!target) return { deltaCents: 0 };
+    const currentCents = this.charges
+      .filter((line) => line.tenantId === input.tenantId && line.processId === input.processId && (line.id === removal.id || (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === removal.id && line.clientActionId != null)))
+      .reduce((sum, line) => sum + moneyToCents(line.totalAmount), 0);
+    const deltaCents = Math.max(0, moneyToCents(target.amount) - currentCents);
+    if (deltaCents === 0 || input.readOnly) return { deltaCents };
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId, kind: "ADJUSTMENT",
+      description: "Reajuste de remoção pela tarifa vigente na saída", quantity: "1.00",
+      unitAmount: centsToMoney(deltaCents), totalAmount: centsToMoney(deltaCents), currency: target.currency,
+      tariffId: target.tariffId, serviceCatalogId: removal.serviceCatalogId,
+      clientActionId: input.releaseId, adjustmentOfChargeId: removal.id,
+      createdBy: input.actorId, updatedBy: input.actorId, createdAt: now, updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: "ADJUSTMENT", payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return { deltaCents, charge };
+  }
+
+
+  // B-LEG-M03-03b — createChargeWithItem (InMemory): espelha o Prisma — confere o processo, a remoção única, LÊ a
+  // base do teto (R-2) e aplica R-1 a R-3 por applyItemTerms, tudo no mesmo passo síncrono (o laço de eventos não
+  // intercala entre a leitura da base e o push, como a trava FOR UPDATE do Postgres).
+  async createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const processLines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
+    if (input.kind === "REMOVAL" && processLines.some((c) => c.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const terms = applyItemTerms({
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchise: input.franchise,
+      itemCap: input.itemCap,
+      unitAmount: input.unitAmount,
+      capBase: capBaseFor(processLines, input.serviceCatalogId),
+    });
+    // M03-03c exact decimal total
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: input.kind,
+      refDate: input.refDate,
+      description: input.description,
+      quantity: terms.chargedQuantity,
+      unitAmount: input.unitAmount,
+      totalAmount: terms.totalAmount,
+      currency: input.currency,
+      tariffId: input.tariffId,
+      serviceCatalogId: input.serviceCatalogId,
+      billingMode: input.billingMode,
+      informedQuantity: input.informedQuantity,
+      franchiseApplied: terms.franchiseApplied,
+      capApplied: terms.capApplied,
+      capBaseQuantity: terms.capBaseQuantity,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.claimManualAction(input, charge.id);
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return { ...charge, capReached: terms.capReached };
+  }
+
   async settleProcess(input: SettleProcessInput): Promise<SettleResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    assertSettlementBeforeAuctionList(process.status);
     // (1) RECONCILIAÇÃO POR VALOR (M1): p/ cada DAILY sobre-acumulada posta o RESÍDUO que zera o LÍQUIDO
     // (=−líquido, computado do ledger ATUAL). Idempotente POR VALOR: líquido já 0 ⇒ nada a postar (nunca estorna
     // 2×); um −0,01 pré-existente ⇒ posta só o que falta; nunca sobre/sub-estorna. Estorna só as sobre-acumuladas.
@@ -189,11 +638,12 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
       const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
       if (residualCents === 0) continue;
+      assertSystemDailyReversalText(SETTLEMENT_DAILY_REVERSAL_TEXT);
       await this.createManualCharge({
         tenantId: input.tenantId,
         processId: input.processId,
         kind: "ADJUSTMENT",
-        description: "Estorno de diária sobre-acumulada (reconciliação de liberação)",
+        description: SETTLEMENT_DAILY_REVERSAL_TEXT,
         quantity: "1.00",
         unitAmount: centsToMoney(Math.abs(residualCents)), // magnitude (CHECK unit_amount >= 0)
         totalAmount: centsToMoney(residualCents), // delta ASSINADO (append-only, cai na cadeia)
@@ -209,7 +659,9 @@ export class InMemoryChargeRepository implements ChargeRepository {
     for (let index = 0; index < this.charges.length; index += 1) {
       const charge = this.charges[index];
       if (charge.tenantId !== input.tenantId || charge.processId !== input.processId) continue;
-      if (charge.kind === "ADJUSTMENT" || charge.settledAt !== undefined) continue;
+      if ((charge.kind === "ADJUSTMENT" && charge.clientActionId === undefined) || charge.settledAt !== undefined) continue;
+      // B-LEG-M03-04a — alocação parcial EXPLÍCITA: fora da seleção, a linha NÃO é carimbada.
+      if (input.onlyChargeIds !== undefined && !input.onlyChargeIds.includes(charge.id)) continue;
       this.charges[index] = {
         ...charge,
         settledAt: input.occurredAt,
@@ -239,29 +691,65 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
   }
 
+  // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only)
+  // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
+  async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    let reversed = 0;
+    for (const estorno of input.estornos) {
+      const lines = this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId);
+      const residualCents = -dailyNetCents(estorno.dailyChargeId, lines);
+      if (residualCents === 0) continue;
+      assertSystemDailyReversalText(input.description);
+      await this.createManualCharge({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        kind: "ADJUSTMENT",
+        description: input.description,
+        quantity: "1.00",
+        unitAmount: centsToMoney(Math.abs(residualCents)),
+        totalAmount: centsToMoney(residualCents),
+        currency: estorno.currency,
+        adjustmentOfChargeId: estorno.dailyChargeId,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      });
+      reversed += 1;
+    }
+    return reversed;
+  }
+
   async accrueDailyCharge(input: AccrueDailyChargeInput): Promise<AccrueDailyChargeResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    // Idempotência pelo period_seq (espelha o partial-unique WHERE kind='DAILY') — 2ª acumulação = no-op.
-    const exists = this.charges.some(
-      (c) => c.tenantId === input.tenantId && c.processId === input.processId && c.kind === "DAILY" && c.periodSeq === input.periodSeq,
-    );
-    if (exists) return { created: false };
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma.
+    if (process.status === "CANCELLED") return { created: false };
+    const periodSeq =
+      input.duePeriodSeq === undefined
+        ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+    if (periodSeq === undefined) return { created: false };
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
       tenantId: input.tenantId,
       processId: input.processId,
       kind: "DAILY",
-      periodSeq: input.periodSeq,
+      periodSeq,
       refDate: input.refDate,
       quantity: "1.00",
       unitAmount: input.unitAmount,
       totalAmount: input.unitAmount, // quantity=1 ⇒ total = unit
       currency: input.currency,
       tariffId: input.tariffId,
+      // B-LEG-M03-03b (A-15): a diária nova grava o item do catálogo e a modalidade; a quantidade segue 1.
+      serviceCatalogId: input.serviceCatalogId,
+      billingMode: "DAILY",
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -276,6 +764,53 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return { created: true, charge };
   }
 
+  // Via histórica (chamada direta ao repo): idempotência pelo period_seq, que espelha o partial-unique WHERE
+  // kind='DAILY'. undefined ⇒ já acumulada (no-op).
+  private async legacyDailyPeriodSeq(tenantId: string, processId: string, periodSeq: number, occurredAt: Date): Promise<number | undefined> {
+    const exists = this.charges.some(
+      (c) => c.tenantId === tenantId && c.processId === processId && c.kind === "DAILY" && c.periodSeq === periodSeq,
+    );
+    if (exists) return undefined;
+    const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (memoryCtx?.legacyHold) throw legacyHoldUnderLockError();
+    if (memoryCtx?.enteredAt) {
+      const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+      const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
+      if (periodSeq > memoryDueCount) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+      }
+    }
+    return periodSeq;
+  }
+
+  // A-01 — autoridade da idempotência: sob a trava do processo, reconfirma que o período é DEVIDO no horizonte
+  // vigente e que a ocorrência ainda não tem cobertura líquida. Devolve o próximo period_seq FÍSICO (max+1) ou
+  // undefined quando a ocorrência já está coberta.
+  private async dueDailyPeriodSeq(
+    tenantId: string,
+    processId: string,
+    duePeriodSeq: number,
+    refDate: string,
+    refDateOccurrence: number,
+    occurredAt: Date,
+  ): Promise<number | undefined> {
+    const memoryCtx = await this.loadAccrualContext(tenantId, processId);
+    if (!memoryCtx?.enteredAt) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    if (memoryCtx.legacyHold) throw legacyHoldUnderLockError();
+    const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+    const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
+    const due = periods[duePeriodSeq - 1];
+    const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
+    if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+    }
+    const lines = await this.listCharges({ tenantId, processId });
+    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
+    return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
+  }
+
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process) return undefined;
@@ -285,17 +820,32 @@ export class InMemoryChargeRepository implements ChargeRepository {
       cap: "SIX_MONTHS" as DailyCap,
     };
     const regime = this.captureRegime(`${tenantId}:${processId}`, profile);
+    const branchId = process.yardId
+      ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
+      : undefined;
+    // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
+    const conference = this.legacyConference.get(`${tenantId}:${processId}`);
+    const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped ? 1 : 0, conference?.latest ?? null);
     return {
       tenantId,
       processId,
+      ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
+      processStatus: process.status,
       enteredAt: process.enteredAt,
-      frozenAt: process.frozenAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
+      frozenAt: process.frozenAt ?? process.voidedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
       cap: regime.cap,
-      // B-O6R-12 (A1): ponteiro ausente no retrato cai no ponteiro atual do perfil (catch-up); cópia não nula vence.
-      dailyServiceCatalogId: regime.dailyServiceCatalogId ?? profile.dailyServiceCatalogId,
+      dailyServiceCatalogId: regime.dailyServiceCatalogId,
+      dailyDateMidnightRule: regime.dailyDateMidnightRule ?? false,
+      dailyDateOvernightRule: regime.dailyDateOvernightRule ?? false,
+      dailyFreeAllowance: regime.dailyFreeAllowance ?? null,
+      dailyItemCap: regime.dailyItemCap ?? null,
+      branchId: branchId || undefined,
+      vehicleCategory: process.vehicleCategory,
+      suspensions: await this.impound.listDailySuspensions(tenantId, processId),
     };
   }
 
@@ -313,9 +863,36 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return [];
   }
 
-  async startRun(input: StartRunInput): Promise<DailyAccrualRun> {
+  async countAccrualCandidatesAfter(): Promise<number> {
+    return 0;
+  }
+
+  async claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
     const now = new Date();
-    const run: DailyAccrualRun = {
+    const lease = { leaseToken: input.token, leaseUntil: now.getTime() + input.leaseMs, lastProgressAt: now };
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && (run.status === "running" || run.status === "partial"));
+    if (index >= 0) {
+      const open = this.runs[index];
+      if (open.leaseUntil !== undefined && open.leaseUntil > now.getTime()) return { kind: "busy" };
+      this.runs[index] = { ...open, ...lease, status: "running", remainingCount: undefined, sliceCount: open.sliceCount + 1 };
+      return {
+        kind: "claimed",
+        runId: open.id,
+        cursorProcessId: open.cursorProcessId,
+        processedCount: open.processedCount,
+        accruedCount: open.accruedCount,
+        errorCount: open.errorCount,
+      };
+    }
+    const tooRecent = this.runs.some(
+      (run) =>
+        run.tenantId === input.tenantId &&
+        run.status === "completed" &&
+        run.finishedAt !== undefined &&
+        run.finishedAt.getTime() > now.getTime() - input.minIntervalMs,
+    );
+    if (tooRecent) return { kind: "not_due" };
+    const run: MemoryAccrualRun = {
       id: randomUUID(),
       tenantId: input.tenantId,
       runDate: input.runDate,
@@ -323,24 +900,39 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processedCount: 0,
       accruedCount: 0,
       errorCount: 0,
+      sliceCount: 1,
       startedAt: now,
       createdAt: now,
+      ...lease,
     };
     this.runs.push(run);
-    return run;
+    return { kind: "claimed", runId: run.id, processedCount: 0, accruedCount: 0, errorCount: 0 };
   }
 
-  async finishRun(input: FinishRunInput): Promise<void> {
-    const index = this.runs.findIndex((r) => r.tenantId === input.tenantId && r.id === input.runId);
-    if (index < 0) return;
+  async checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    const index = this.runs.findIndex((run) => run.tenantId === input.tenantId && run.id === input.runId && run.leaseToken === input.token);
+    if (index < 0) return false;
+    const now = new Date();
+    const open = input.status === "running";
     this.runs[index] = {
       ...this.runs[index],
       status: input.status,
+      cursorProcessId: input.cursorProcessId,
       processedCount: input.processedCount,
       accruedCount: input.accruedCount,
       errorCount: input.errorCount,
-      finishedAt: new Date(),
+      remainingCount: input.remainingCount,
+      lastProgressAt: now,
+      leaseToken: open ? input.token : undefined,
+      leaseUntil: open ? now.getTime() + input.leaseMs : undefined,
+      finishedAt: input.status === "completed" ? now : undefined,
     };
+    return true;
+  }
+
+  async lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    const progress = this.runs.flatMap((run) => (run.tenantId === tenantId && run.lastProgressAt ? [run.lastProgressAt.getTime()] : []));
+    return progress.length > 0 ? new Date(Math.max(...progress)) : undefined;
   }
 
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────
@@ -352,8 +944,26 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.timezones.set(`${tenantId}:${processId}`, timezone);
   }
 
+  // Conferência do sistema antigo: legacyMapped=false cobre o processo comum e o SÓ promovido do arquivo.
+  setLegacyConferenceForTests(tenantId: string, processId: string, conference: LegacyConferenceForTests): void {
+    this.legacyConference.set(`${tenantId}:${processId}`, conference);
+  }
+
   getRunsForTests(): readonly DailyAccrualRun[] {
     return [...this.runs];
+  }
+
+  // VOLTA conf-pr676-seg-7-559 (AT-01) — captura o ledger de UM processo para a unidade de trabalho da correção da
+  // entrada (impound.repository.ts). A função devolvida repõe exatamente as linhas desse processo como estavam
+  // (descarta as acrescentadas, devolve as alteradas), sem tocar linha de outro processo.
+  captureProcessCharges(tenantId: string, processId: string): () => void {
+    const belongs = (charge: ProcessCharge): boolean => charge.tenantId === tenantId && charge.processId === processId;
+    const saved = this.charges.filter(belongs);
+    return () => {
+      const others = this.charges.filter((charge) => !belongs(charge));
+      this.charges.length = 0;
+      this.charges.push(...others, ...saved);
+    };
   }
 
   reset(): void {
@@ -362,6 +972,22 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.profiles.clear();
     this.regimeByProcess.clear();
     this.timezones.clear();
+    this.entryReceipts.clear();
+    this.legacyConference.clear();
+  }
+}
+
+export class InMemoryRemovalUnitRunner implements RemovalUnitRunner {
+  constructor(private readonly context: RemovalUnitContext) {}
+
+  run<T>(_tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T> {
+    // B-LEG-M03-03r — memória é single-thread e sem recorte de pátio (o impound de memória é organização inteira):
+    // a trava/guarda do ato é nula aqui, salvo se o contexto injetado trouxer a sua.
+    return work({ lockProcessAndAssertScope: async () => undefined, ...this.context });
+  }
+
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.context.charges.findRemovalByClientAction(tenantId, clientActionId);
   }
 }
 
@@ -371,4 +997,194 @@ function sortCharge(left: ProcessCharge, right: ProcessCharge): number {
   if (KIND_ORDER[left.kind] !== KIND_ORDER[right.kind]) return KIND_ORDER[left.kind] - KIND_ORDER[right.kind];
   if (left.kind === "DAILY" && right.kind === "DAILY") return (left.periodSeq ?? 0) - (right.periodSeq ?? 0);
   return left.createdAt.getTime() - right.createdAt.getTime();
+}
+
+// ── B-LEG-M03-04a — depósito e unidade do ATO de quitação manual, versão MEMÓRIA ────────────────────────────
+// Dublê honesto (mesmo contrato do Prisma): a prova REAL de atomicidade/RLS é a suíte -db; aqui as três
+// unicidades da migration são simuladas para o replay/409 do serviço ser exercitável em memória.
+
+export class InMemoryManualSettlementStore implements ManualSettlementStore {
+  private readonly rows: StoredManualSettlement[] = [];
+
+  async insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement> {
+    if (
+      this.rows.some(
+        (row) => row.tenantId === input.tenantId && row.actorUserId === input.actorUserId && row.clientActionId === input.clientActionId,
+      )
+    ) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlements_actor_action_key");
+    }
+    if (this.rows.some((row) => row.tenantId === input.tenantId && row.entryId === input.entryId)) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlements_entry_key");
+    }
+    const settledLines = new Set(
+      this.rows.filter((row) => row.tenantId === input.tenantId).flatMap((row) => row.lines.map((line) => line.chargeId)),
+    );
+    if (input.lines.some((line) => settledLines.has(line.chargeId))) {
+      throw new ManualSettlementDuplicateActionError("impound_manual_settlement_lines_charge_key");
+    }
+    const stored: StoredManualSettlement = {
+      id: input.id,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      actorUserId: input.actorUserId,
+      clientActionId: input.clientActionId,
+      requestFingerprint: input.requestFingerprint,
+      titleId: input.titleId,
+      entryId: input.entryId,
+      accountId: input.accountId,
+      paymentMethod: input.paymentMethod,
+      amount: input.amount,
+      paidAt: input.paidAt,
+      receipt: input.receipt,
+      lines: input.lines,
+      createdAt: input.createdAt ?? new Date(),
+    };
+    this.rows.push(stored);
+    return stored;
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.actorUserId === actorUserId && row.clientActionId === clientActionId,
+    );
+  }
+
+  async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === settlementId);
+  }
+
+  async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId)
+      .sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime() || (a.id < b.id ? 1 : -1))
+      .map((row) => ({
+        id: row.id,
+        paidAt: row.paidAt,
+        amount: row.amount,
+        currency: row.receipt.currency,
+        paymentMethod: row.paymentMethod,
+      }));
+  }
+
+  // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
+  hasEntry(tenantId: string, entryId: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+}
+
+const memoryManualSettlementStore = new InMemoryManualSettlementStore();
+
+export function getMemoryManualSettlementStoreForTests(): InMemoryManualSettlementStore {
+  return memoryManualSettlementStore;
+}
+
+// Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
+// ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
+// single-thread; corrida real só no Postgres).
+export function createMemorySettlementUnitRunner(
+  charges: SettlementChargePort,
+  impound: Pick<ImpoundRepository, "findProcessById">,
+  settlements: ManualSettlementStore = memoryManualSettlementStore,
+  // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
+  yards?: Pick<YardRepository, "findYardById">,
+): SettlementUnitRunner {
+  return {
+    async run(tenantId, work) {
+      const uow = await createDefaultFinancialUnitOfWork();
+      return uow.run(tenantId, async (fin) =>
+        work({
+          fin,
+          charges,
+          settlements,
+          async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
+            const process = await impound.findProcessById(tenant, processId);
+            if (!process) return undefined;
+            return {
+              status: process.status,
+              ownerName: process.ownerName,
+              driverName: process.driverName,
+              vehiclePlate: process.vehiclePlate,
+              yardId: process.yardId ?? null,
+              profileId: process.profileId,
+            };
+          },
+          // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
+          // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
+          async assertActorScopeAfterProcessLock(_actor, process): Promise<ChargeLockedYardScope> {
+            const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
+            return { yardFinancialAccountId: yard?.financialAccountId ?? null };
+          },
+          assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
+          loadReceiptSources: (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId),
+          // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
+          async retainReceiptLogo(tenant, attachmentId): Promise<boolean> {
+            const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+            return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
+          },
+        }),
+      );
+    },
+    peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+    findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
+    listSettlementsByProcess: (tenantId, processId) => settlements.listByProcess(tenantId, processId),
+  };
+}
+
+// F2b — fotografia do recibo em memória: processo do impound de memória, filial pelo pátio registrado no
+// repositório de filiais de memória e pagador pelo repositório de papéis de memória (PAYER → OWNER).
+async function loadMemoryReceiptSources(
+  impound: Pick<ImpoundRepository, "findProcessById">,
+  tenantId: string,
+  processId: string,
+): Promise<SettlementReceiptSources> {
+  const process = await impound.findProcessById(tenantId, processId);
+  if (!process) {
+    throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const branches = getMemoryBranchRepositoryForTests();
+  const branchId = process.yardId ? await branches.findYardBranchId(tenantId, process.yardId) : undefined;
+  const branch = branchId ? await branches.findById(tenantId, branchId) : undefined;
+  const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../parties/process-party.service.js");
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  const payerRole = (await roles.findActiveByRole(tenantId, processId, "PAYER"))[0];
+  const ownerRole = payerRole ? undefined : (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const chosen = payerRole ?? ownerRole;
+  return {
+    process: {
+      enteredAt: process.enteredAt ?? null,
+      originAuthority: process.originAuthority,
+      removalDocumentNumber: process.removalDocumentNumber ?? null,
+      vehicleTypeName: null,
+      vehicleCategory: process.vehicleCategory ?? null,
+      vehiclePlate: process.vehiclePlate ?? null,
+      vehicleBrand: process.vehicleBrand ?? null,
+      vehicleModel: process.vehicleModel ?? null,
+      vehicleColor: process.vehicleColor ?? null,
+      vehicleChassis: process.vehicleChassis ?? null,
+      vehicleRenavam: process.vehicleRenavam ?? null,
+    },
+    yardTimezone: null,
+    branch: branch
+      ? {
+          branchId: branch.id,
+          logoAttachmentId: branch.logoAttachmentId,
+          legalName: branch.name,
+          street: branch.street,
+          number: branch.number,
+          district: branch.district,
+          city: branch.city,
+          state: branch.state,
+          phone: branch.phone,
+          email: branch.companyEmail,
+          cnpj: branch.cnpj,
+        }
+      : null,
+    payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
+    catalogQuantityCaps: {},
+  };
 }

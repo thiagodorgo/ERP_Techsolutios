@@ -9,6 +9,8 @@ export function toSupplierDto(supplier: Supplier) {
     phone: supplier.phone ?? null,
     address: supplier.address ?? null,
     category: supplier.category ?? null,
+    isWorkshop: supplier.isWorkshop,
+    workshopSpecialties: [...supplier.workshopSpecialties],
     notes: supplier.notes ?? null,
     status: supplier.status,
     isActive: supplier.isActive,
@@ -16,6 +18,7 @@ export function toSupplierDto(supplier: Supplier) {
     updatedBy: supplier.updatedBy ?? null,
     createdAt: supplier.createdAt.toISOString(),
     updatedAt: supplier.updatedAt.toISOString(),
+    accessScopes: (supplier.accessScopes ?? []).map((item) => ({ type: item.type, resourceId: item.resourceId })),
   };
 }
 
@@ -28,6 +31,8 @@ export function toSupplierListDto(result: ListSupplierResult) {
       email: supplier.email ?? null,
       phone: supplier.phone ?? null,
       category: supplier.category ?? null,
+      isWorkshop: supplier.isWorkshop,
+      workshopSpecialties: [...supplier.workshopSpecialties],
       status: supplier.status,
       isActive: supplier.isActive,
       createdAt: supplier.createdAt.toISOString(),

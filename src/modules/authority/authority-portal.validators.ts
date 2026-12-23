@@ -31,3 +31,43 @@ export function parseLoginRequest(body: Record<string, unknown>): LoginRequest {
     solution: readString(body, "solution", 64),
   };
 }
+
+// ── B-LEG-M09-02 (aditivo) — paginação das filas (limit 1..100 default 20; offset ≥0 default 0) ───────────────
+export type QueuePagination = {
+  readonly limit: number;
+  readonly offset: number;
+};
+
+function parseNonNegativeInt(value: unknown, max: number | undefined, fallback: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const raw = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(raw) || raw < 0 || (max !== undefined && raw > max)) {
+    throw new AuthorityPortalBadRequestError();
+  }
+  return raw;
+}
+
+export function parseQueuePagination(query: Record<string, unknown>): QueuePagination {
+  const limit = parseNonNegativeInt(query.limit, 100, 20);
+  if (limit < 1) throw new AuthorityPortalBadRequestError();
+  const offset = parseNonNegativeInt(query.offset, undefined, 0);
+  return { limit, offset };
+}
+
+// ── B-GRAVE-LOC-GATE-AUTORIDADE (aditivo) — corpo DO ACEITE do aviso de localização. Corpo EXATO {version: string}
+// (chave única, não-vazia após trim). Extra/malformado ⇒ 400 — independe da sessão (não é oráculo).
+export type LocationNoticeAcceptRequest = {
+  readonly version: string;
+};
+
+export function parseLocationNoticeAcceptRequest(body: Record<string, unknown>): LocationNoticeAcceptRequest {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new AuthorityPortalBadRequestError();
+  }
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "version") {
+    throw new AuthorityPortalBadRequestError();
+  }
+  const version = readString(body, "version", 128);
+  return { version };
+}

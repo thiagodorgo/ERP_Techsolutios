@@ -25,12 +25,13 @@ const SCOPE_OPTIONS: readonly { value: ProfileScope; label: string }[] = [
 const DAILY_MODEL_OPTIONS: readonly { value: DailyModel; label: string }[] = [
   { value: "ROLLING_24H", label: "24 horas corridas" },
   { value: "CALENDAR", label: "Dia-calendário" },
+  { value: "DATE_BASED", label: "Por data" },
 ];
 
 const DAILY_CAP_OPTIONS: readonly { value: DailyCap; label: string }[] = [
-  { value: "SIX_MONTHS", label: "6 meses (art. 271 §10)" },
+  { value: "SIX_MONTHS", label: "180 diárias (art. 271 §10)" },
   { value: "THIRTY_DAYS_LEGACY", label: "30 diárias (Tema 124)" },
-  { value: "UNLIMITED", label: "Ilimitado (contratual)" },
+  { value: "UNLIMITED", label: "180 diárias (contrato particular)" },
 ];
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
@@ -61,7 +62,11 @@ export function PerfilFormModal({
   const [auctionEligibleDay, setAuctionEligibleDay] = useState(String(profile?.auctionEligibleDay ?? initialDefaults.auctionEligibleDay));
   const [auctionEdictBusinessDays, setAuctionEdictBusinessDays] = useState(String(profile?.auctionEdictBusinessDays ?? initialDefaults.auctionEdictBusinessDays));
   const [dailyModel, setDailyModel] = useState<DailyModel>(profile?.dailyModel ?? initialDefaults.dailyModel);
+  const [dailyDateRule, setDailyDateRule] = useState<"none" | "midnight" | "overnight">(
+    profile?.dailyDateMidnightRule ? "midnight" : profile?.dailyDateOvernightRule ? "overnight" : "none",
+  );
   const [dailyCap, setDailyCap] = useState<DailyCap>(profile?.dailyCap ?? initialDefaults.dailyCap);
+  const [entryCompositionRequired, setEntryCompositionRequired] = useState(profile?.entryCompositionRequired === true); // M03-03e-b P6
   const [requirements, setRequirements] = useState<ReleaseRequirement[]>(profile?.releaseRequirements ?? []);
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [active, setActive] = useState(profile?.active ?? true);
@@ -79,6 +84,7 @@ export function PerfilFormModal({
     setAuctionEligibleDay(String(defaults.auctionEligibleDay));
     setAuctionEdictBusinessDays(String(defaults.auctionEdictBusinessDays));
     setDailyModel(defaults.dailyModel);
+    setDailyDateRule("none");
     setDailyCap(defaults.dailyCap);
   }
 
@@ -117,7 +123,10 @@ export function PerfilFormModal({
         auctionEligibleDay: toInt(auctionEligibleDay),
         auctionEdictBusinessDays: toInt(auctionEdictBusinessDays),
         dailyModel,
+        dailyDateMidnightRule: dailyModel === "DATE_BASED" && dailyDateRule === "midnight",
+        dailyDateOvernightRule: dailyModel === "DATE_BASED" && dailyDateRule === "overnight",
         dailyCap,
+        entryCompositionRequired,
         releaseRequirements: cleanRequirements(),
         notes: notes.trim() || undefined,
       };
@@ -175,13 +184,19 @@ export function PerfilFormModal({
             ))}
           </Select>
 
-          <Select id="perfil-field-daily-model" label="Modelo de diária" value={dailyModel} onChange={(event) => setDailyModel(event.target.value as DailyModel)}>
+          <Select id="perfil-field-daily-model" label="Modelo de diária" value={dailyModel} onChange={(event) => { setDailyModel(event.target.value as DailyModel); if (event.target.value !== "DATE_BASED") setDailyDateRule("none"); }}>
             {DAILY_MODEL_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
           </Select>
+
+          {dailyModel === "DATE_BASED" ? <Select id="perfil-field-daily-date-rule" label="Regra da diária por data" value={dailyDateRule} onChange={(event) => setDailyDateRule(event.target.value as "none" | "midnight" | "overnight")}>
+            <option value="none">Sem regra adicional</option>
+            <option value="midnight">Virada da meia-noite</option>
+            <option value="overnight">Pernoite</option>
+          </Select> : null}
 
           <Select id="perfil-field-daily-cap" label="Teto de estada" value={dailyCap} onChange={(event) => setDailyCap(event.target.value as DailyCap)}>
             {DAILY_CAP_OPTIONS.map((option) => (
@@ -201,6 +216,13 @@ export function PerfilFormModal({
         </div>
 
         <p style={sectionTitleStyle}>Exigências de liberação</p>
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Checkbox
+            label="Exigir os itens da entrada antes de ativar a custódia"
+            checked={entryCompositionRequired}
+            onChange={(event) => setEntryCompositionRequired(event.target.checked)}
+          />
+        </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           <Button type="button" size="sm" variant="secondary" onClick={() => setRequirements([...FEDERAL_RELEASE_REQUIREMENTS])}>
             Usar baseline federal

@@ -1,10 +1,13 @@
 import type { CSSProperties } from "react";
 
 import { Card } from "../../../../components/ui";
+import { BranchLetterhead } from "../../../registry/branches/components/BranchLetterhead";
+import type { IssuingBranchState, IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { formatDateTime, getVehicleLabel } from "../processes.adapter";
-import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, VerifyResult } from "../processes.types";
+import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "../processes.types";
+import type { IssuingLetterheadState } from "../useIssuingLetterhead";
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { InspectionSection } from "./InspectionSection";
@@ -25,11 +28,19 @@ const metaLine: CSSProperties = { fontSize: 12, color: "#475569", margin: "2px 0
 const stack: CSSProperties = { display: "flex", flexDirection: "column", gap: 12 };
 
 export type DossiePrintDocumentProps = {
+  readonly context?: ProcessesApiContext;
   readonly process: ProcessDetail;
   // Ω-VID PR-10 (junta) — carimbo de EMISSÃO (o documento é temporal: status e diárias mudam) + organização emissora
   // (white-label, §allowlist: rótulo `tenantName`, nunca tenant_id). Passados pela casca (issuedAt = hora do print).
   readonly issuedAt: string;
   readonly orgName: string | null;
+  // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — marca da filial do pátio (logo; sem logo, o nome), resolvida
+  // pela casca com `useIssuingBranch`. Ausente/indisponível → o nome da organização, como antes.
+  readonly issuingBranch?: IssuingBranchState;
+  readonly issuingLetterhead?: IssuingLetterheadState;
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — logo do pátio carregado à parte do cadastro (todo membro da organização vê a
+  // imagem). Pronto, entra no cabeçalho mesmo sem o cadastro da filial.
+  readonly printLogo?: IssuingLogoState;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
   readonly inspection: InspectionView;
@@ -44,9 +55,13 @@ export type DossiePrintDocumentProps = {
 const noop = () => {};
 
 export function DossiePrintDocument({
+  context,
   process,
   issuedAt,
   orgName,
+  issuingBranch,
+  issuingLetterhead,
+  printLogo,
   yardName,
   currentSpot,
   inspection,
@@ -57,10 +72,16 @@ export function DossiePrintDocument({
   checklistRuns,
   historyItems,
 }: DossiePrintDocumentProps) {
+  const branchState = issuingBranch ?? { status: "unavailable" as const };
+  const letterhead = issuingLetterhead?.status === "ready" ? issuingLetterhead.letterhead : null;
   return (
     <article className="dossie-print__doc">
       <header className="dossie-print__head">
-        {orgName ? <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p> : null}
+        {letterhead || issuingBranch?.status === "ready" || printLogo?.status === "ready" ? (
+          <BranchLetterhead state={branchState} letterhead={letterhead} printLogo={printLogo} fallbackName={orgName} />
+        ) : orgName ? (
+          <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p>
+        ) : null}
         <div style={titleRow}>
           <h1 style={h1}>{`Dossiê do veículo · ${getVehicleLabel(process)}`}</h1>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />
@@ -80,7 +101,7 @@ export function DossiePrintDocument({
         <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
 
         <Card title="Vistoria de recepção">
-          <InspectionSection view={inspection} />
+          <InspectionSection view={inspection} context={context} />
         </Card>
 
         <Card title="Integridade do registro">

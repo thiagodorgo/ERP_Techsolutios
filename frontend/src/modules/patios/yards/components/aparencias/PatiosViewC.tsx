@@ -9,6 +9,7 @@ import {
   ACTIVE_TONE,
   ActiveFilterChip,
   DetailField,
+  FiscalFilterError,
   INACTIVE_TONE,
   OccupancyInline,
   PatiosHeaderActions,
@@ -29,7 +30,7 @@ import { YardSpotBoardPanel } from "./YardSpotBoard";
 // O quadro busca as vagas SÓ do pátio escolhido (as mesmas chamadas da página do pátio).
 
 type Situation = "todos" | "ativos" | "inativos";
-type Target = "criticos" | "bloqueadas" | "inativos";
+type Target = "criticos" | "bloqueadas" | "inativos" | "sem-dado-fiscal";
 
 const SITUATION_TABS: readonly { value: Situation; label: string }[] = [
   { value: "todos", label: "Todos" },
@@ -41,6 +42,7 @@ const TARGET_LABEL: Readonly<Record<Target, string>> = {
   criticos: "Ocupação crítica (acima de 85%)",
   bloqueadas: "Com vagas bloqueadas",
   inativos: "Pátios inativos",
+  "sem-dado-fiscal": "Pátios sem dado fiscal",
 };
 
 function applyFilters(rows: readonly YardRow[], situation: Situation, target: Target | null): YardRow[] {
@@ -84,8 +86,8 @@ function SummaryBlock({
   );
 }
 
-export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summary, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
-  const rows = useMemo(() => buildYardRows(items, summary), [items, summary]);
+export function PatiosViewC({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, serverTotal, loading, error, onRetry, summary, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+  const rows = useMemo(() => buildYardRows(missingOnly ? missingFiscalItems : items, summary), [items, missingFiscalItems, missingOnly, summary]);
   const [situation, setSituation] = useState<Situation>("todos");
   const [target, setTarget] = useState<Target | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -99,12 +101,22 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
     criticos: rows.filter((row) => row.band === "critica").length,
     bloqueadas: rows.filter((row) => (row.occupancy?.blockedSpots ?? 0) > 0).length,
     inativos: rows.filter((row) => !row.yard.active).length,
+    "sem-dado-fiscal": missingFiscalTotal,
   };
   const show = (value: number) => (hasData ? value : "—");
+  const fiscalOnly = missingOnly && missingFiscalError;
 
   // Quadro: o pátio escolhido; sem escolha, o primeiro da lista visível (referência: começa num pátio).
   const selected = rows.find((row) => row.yard.id === selectedId)?.yard ?? list.visible[0]?.yard ?? null;
   const pickTarget = (next: Target | null) => {
+    if (next === "sem-dado-fiscal") {
+      onToggleMissingOnly();
+      setTarget(null);
+      list.setOpenId(null);
+      return;
+    }
+    // V8/achado 6 — trocar de bloco (inclusive "Todos os pátios") limpa o filtro fiscal.
+    if (missingOnly) onToggleMissingOnly();
     setTarget((current) => (next === null || current === next ? null : next));
     list.setOpenId(null);
   };
@@ -130,13 +142,14 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
 
       <div className="pat-blocos-c" aria-live="polite">
         {loading && items.length === 0 ? (
-          Array.from({ length: 4 }).map((_, index) => <div key={index} className="pat-skel" style={{ height: 58, borderRadius: 12 }} aria-hidden="true" />)
+          Array.from({ length: 5 }).map((_, index) => <div key={index} className="pat-skel" style={{ height: 58, borderRadius: 12 }} aria-hidden="true" />)
         ) : (
           <>
-            <SummaryBlock icon={Warehouse} color="#2563EB" bg="#EFF6FF" value={show(counts.todos)} label="Todos os pátios" pressed={target === null} onClick={() => pickTarget(null)} />
+            <SummaryBlock icon={Warehouse} color="#2563EB" bg="#EFF6FF" value={show(counts.todos)} label="Todos os pátios" pressed={target === null && !missingOnly} onClick={() => pickTarget(null)} />
             <SummaryBlock icon={AlertTriangle} color="#B91C1C" bg="#FEF2F2" value={show(counts.criticos)} label="Ocupação crítica (>85%)" pressed={target === "criticos"} onClick={() => pickTarget("criticos")} />
             <SummaryBlock icon={Ban} color="#B45309" bg="#FFFBEB" value={show(counts.bloqueadas)} label="Com vagas bloqueadas" pressed={target === "bloqueadas"} onClick={() => pickTarget("bloqueadas")} />
             <SummaryBlock icon={Ban} color="#64748B" bg="#F1F5F9" value={show(counts.inativos)} label="Pátios inativos" pressed={target === "inativos"} onClick={() => pickTarget("inativos")} />
+            <SummaryBlock icon={AlertTriangle} color="#B45309" bg="#FFFBEB" value={missingFiscalError ? "—" : show(counts["sem-dado-fiscal"])} label="Sem dado fiscal" pressed={missingOnly} onClick={() => pickTarget("sem-dado-fiscal")} />
           </>
         )}
       </div>
@@ -172,7 +185,7 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
               )}
             </span>
           </div>
-          <ActiveFilterChip label={target ? TARGET_LABEL[target] : null} onClear={() => pickTarget(null)} />
+          <ActiveFilterChip label={target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={() => (target ? pickTarget(null) : onToggleMissingOnly())} />
 
           <table className="pat-ab-table">
             <colgroup>
@@ -226,7 +239,14 @@ export function PatiosViewC({ items, serverTotal, loading, error, onRetry, summa
                   </td>
                 </tr>
               ) : null}
-              {!loading && !error && list.total === 0 ? (
+              {fiscalOnly && !loading ? (
+                <tr>
+                  <td colSpan={4}>
+                    <FiscalFilterError onRetry={onRetryMissingFiscal} />
+                  </td>
+                </tr>
+              ) : null}
+              {!loading && !error && list.total === 0 && !fiscalOnly ? (
                 <tr>
                   <td colSpan={4}>
                     <div className="pat-table__empty">

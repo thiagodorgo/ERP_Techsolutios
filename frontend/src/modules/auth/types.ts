@@ -57,3 +57,17 @@ export type LoginCredentials = {
   email: string;
   password: string;
 };
+
+export type SecondFactorPurpose = "verify" | "enroll";
+
+export type SecondFactorChallenge = {
+  challengeToken: string;
+  purpose: SecondFactorPurpose;
+  expiresIn: number;
+  methods: readonly ("totp" | "recovery_code")[];
+};
+
+export type SecondFactorEnrollment = {
+  secret: string;
+  otpauthUri: string;
+};

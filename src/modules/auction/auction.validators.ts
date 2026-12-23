@@ -30,6 +30,17 @@ export function parseRoundNumber(value: unknown): number {
   return numeric;
 }
 
+export function parseCustodySeq(value: unknown): number {
+  if (value === undefined || value === null || value === "") {
+    throw new AuctionError(422, "AUCTION_INVALID", "custody_seq_required", "custody_seq is required.");
+  }
+  const numeric = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(numeric) || numeric < 0) {
+    throw new AuctionError(422, "AUCTION_INVALID", "custody_seq_invalid", "custody_seq must be a non-negative integer.");
+  }
+  return numeric;
+}
+
 // notes = texto de domínio OPCIONAL (§2.8: sem PII; NUNCA entra no payload da cadeia — só na tabela de domínio RLS'd).
 export function parseNotes(value: unknown): string | undefined {
   const normalized = typeof value === "string" ? value.trim() : "";
@@ -72,6 +83,25 @@ export function parseClassification(value: unknown): AuctionClassification | und
     throw new AuctionError(422, "AUCTION_INVALID", "classification_invalid", "classification must be one of CONSERVED, SCRAP or UNRECOVERABLE.");
   }
   return normalized as AuctionClassification;
+}
+
+// B-LEG-M06-01 (E6; D5 na recomendação): mapa dos 5 rótulos de classe do sistema antigo para as 3 classes canônicas.
+// VAZIO até o mapa nome a nome ser aprovado (exige leitura autorizada do dump). Rótulo sem correspondência fica em
+// espera: classe null e rótulo preservado verbatim. Nunca adivinhar classe.
+const APPROVED_LEGACY_AUCTION_CLASSIFICATIONS: ReadonlyMap<string, AuctionClassification> = new Map();
+
+export function mapLegacyAuctionClassification(label: string | null): AuctionClassification | null {
+  if (!label) return null;
+  return APPROVED_LEGACY_AUCTION_CLASSIFICATIONS.get(label.trim().toUpperCase()) ?? null;
+}
+
+// Rótulo de classe do sistema antigo: preservado verbatim (sem trim), opcional, com teto defensivo.
+export function parseLegacyClassificationLabel(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > 200) {
+    throw new AuctionError(422, "AUCTION_INVALID", "legacy_label_invalid", "legacy_classification_label must be text up to 200 characters.");
+  }
+  return value;
 }
 
 // business_days = prazo do edital em dias úteis. OPCIONAL; inteiro >= 1 quando presente (o PISO >=15 da venda é 13b).

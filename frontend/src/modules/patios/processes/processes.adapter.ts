@@ -1,4 +1,12 @@
 import type {
+  ActiveHold,
+  ExitAggregateBucket,
+  ExitAggregates,
+  ExitMonthlyPoint,
+  ProcessExitAct,
+  ProcessExitDestinationType,
+  ProcessExitKind,
+  ProcessExitSummary,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   CustodyEventItem,
@@ -6,17 +14,49 @@ import type {
   CustodyEventType,
   ImpoundStatus,
   InspectionData,
+  InspectionDraftResult,
+  InspectionPhotoHistoryItem,
   InspectionPhotoItem,
+  InspectionPhotoStage,
+  InspectionPhotoStageDescriptor,
+  InspectionPhotoPositionDescriptor,
   InspectionView,
+  LegalRestriction,
+  OperationalProfile,
+  EntryChargePreview,
+  EntryChargePreviewDaily,
+  EntryChargePreviewItem,
+  ProcessBranchOption,
+  ProcessBranchOptions,
+  ProcessChargeItemInput,
+  ProcessCreateField,
   ProcessCreateFieldError,
+  ProcessCreateResult,
+  ProcessCreateWarning,
   ProcessCreatePayload,
   ProcessDetail,
+  ProcessOwnerAddress,
   ProcessesData,
   ProcessesFilters,
   ProcessesPagination,
   ProcessListItem,
+  InspectionCorrectionResult,
+  InspectionLaudo,
+  InspectionVersionItem,
+  InspectionVersionsData,
+  InspectionVersionState,
+  RepairPresentationPage,
+  RestrictionAlert,
   SignatureStatus,
   VerifyResult,
+  VehicleLookupApplication,
+  VehicleLookupAvailability,
+  VehicleLookupField,
+  VehicleLookupItem,
+  VehicleLookupQuota,
+  VehicleLookupRestriction,
+  VehicleLookupStatus,
+  VehicleLookupVehicle,
 } from "./processes.types";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
@@ -28,7 +68,7 @@ const REASON_MAX = 400;
 const STATUSES: readonly ImpoundStatus[] = [
   "IN_REMOVAL", "RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", "RELEASED",
   "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED", "DIRECT_RECYCLING",
-  "JUDICIAL_HOLD", "CLOSED",
+  "JUDICIAL_HOLD", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
 ];
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
@@ -54,7 +94,12 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   AUCTION_CLOSED: "Leilão encerrado",
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
+  TRANSFERRED_OUT: "Transferido",
+  // B-LEG-M01-01b — saída por ordem judicial (EM-1).
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  // B-LEG-M01-05 (05c) — anulado (05a): registro e trilha continuam consultáveis.
+  CANCELLED: "Anulado",
 };
 
 const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
@@ -91,7 +136,10 @@ const STATUS_TONES: Record<ImpoundStatus, ChipTone> = {
   AUCTION_CLOSED: "default",
   DIRECT_RECYCLING: "danger",
   JUDICIAL_HOLD: "danger",
+  TRANSFERRED_OUT: "default",
+  RELEASED_BY_COURT: "default",
   CLOSED: "default",
+  CANCELLED: "audit",
 };
 
 const SIGNATURE_LABELS: Record<SignatureStatus, string> = {
@@ -218,6 +266,38 @@ export function adaptProcessDetailResponse(response: unknown): ProcessDetail | n
   return adaptDetail(readRecord(payload?.data) ?? response);
 }
 
+// B-LEG-M12-12b — a criação devolve o processo e os avisos (ex.: NO_CURRENT_TARIFF, "sem tarifa vigente").
+export function adaptProcessCreateResponse(response: unknown): ProcessCreateResult {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const warnings = (readArray(data?.warnings) ?? [])
+    .map((item) => readRecord(item))
+    .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
+    .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
+  return { process: adaptProcessDetailResponse(response), warnings, replayed: payload?.replayed === true };
+}
+
+// B-LEG-M12-12b — setores e UOPs do recorte (GET /impound-processes/branch-options). Linha sem id ou nome cai fora.
+export function adaptBranchOptionsResponse(response: unknown): ProcessBranchOptions {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const options = (value: unknown): ProcessBranchOption[] =>
+    (readArray(value) ?? [])
+      .map((item) => readRecord(item))
+      .map((item) => ({ id: readString(item, ["id"]) ?? "", name: readString(item, ["name"]) ?? "" }))
+      .filter((item) => Boolean(item.id && item.name));
+  const sectors = options(data?.sectors);
+  const uops = options(data?.uops);
+  const defaultBranchId = readString(data, ["defaultBranchId", "default_branch_id"]) ?? null;
+  const defaultUopId = readString(data, ["defaultUopId", "default_uop_id"]) ?? null;
+  return {
+    sectors,
+    uops,
+    defaultBranchId: defaultBranchId && sectors.some((item) => item.id === defaultBranchId) ? defaultBranchId : null,
+    defaultUopId: defaultUopId && uops.some((item) => item.id === defaultUopId) ? defaultUopId : null,
+  };
+}
+
 export function adaptEventsResponse(response: unknown): CustodyEventItem[] {
   const payload = readRecord(response);
   const dataRecord = readRecord(payload?.data);
@@ -254,7 +334,50 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
   const requiredSets = (readArray(record?.requiredSets) ?? readArray(record?.required_sets) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
-  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false };
+  const stages = (readArray(record?.stages) ?? []).map(adaptPhotoStageDescriptor).filter((item): item is InspectionPhotoStageDescriptor => item !== null);
+  const positions = (readArray(record?.positions) ?? []).map(adaptPhotoPositionDescriptor).filter((item): item is InspectionPhotoPositionDescriptor => item !== null);
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions, ...(draftRevision ? { draftRevision } : {}) };
+}
+
+/** B-FECHA-RECEPCAO-TELA — resposta do salvamento e da conclusão da vistoria (`{ data: vistoria }`). */
+export function adaptInspectionDraftResponse(response: unknown): InspectionDraftResult | null {
+  const payload = readRecord(response);
+  const record = readRecord(payload?.data) ?? payload;
+  const inspection = record ? adaptInspection(record) : null;
+  if (!inspection) return null;
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, ...(draftRevision ? { draftRevision } : {}) };
+}
+
+export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {
+  const payload = readRecord(response);
+  return adaptPhoto(payload?.data ?? response);
+}
+
+export function adaptInspectionPhotoHistoryResponse(response: unknown): InspectionPhotoHistoryItem[] {
+  const payload = readRecord(response);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? [];
+  return items.map(adaptPhotoHistoryItem).filter((item): item is InspectionPhotoHistoryItem => item !== null);
+}
+
+export function adaptRepairPresentationPage(response: unknown): RepairPresentationPage {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data);
+  const items = readArray(response) ?? readArray(payload?.data) ?? readArray(payload?.items) ?? readArray(data?.items) ?? [];
+  const rows = items.flatMap((item) => {
+    const row = readRecord(item);
+    const id = readString(row, ["id"]);
+    const processId = readString(row, ["processId", "process_id"]);
+    if (!id || !processId) return [];
+    return [{
+      id,
+      processId,
+      open: readString(row, ["presentedAt", "presented_at"]) === undefined
+        && readString(row, ["voidedAt", "voided_at"]) === undefined,
+    }];
+  });
+  return { items: rows, total: readNumber(data, ["total"]) ?? readNumber(payload, ["total"]) ?? rows.length };
 }
 
 // Agrupa as fotos por conjunto (set) — galeria por conjunto exigido (art. 9º I / art. 14).
@@ -279,7 +402,7 @@ export function filterProcesses(items: readonly ProcessListItem[], filters: { pl
   });
 }
 
-export function validateProcessCreate(input: ProcessCreatePayload): ProcessCreateFieldError[] {
+export function validateProcessCreate(input: ProcessCreatePayload, now: Date = new Date()): ProcessCreateFieldError[] {
   const errors: ProcessCreateFieldError[] = [];
 
   if (!input.profileId?.trim()) errors.push({ field: "profileId", message: "Perfil normativo é obrigatório." });
@@ -303,7 +426,273 @@ export function validateProcessCreate(input: ProcessCreatePayload): ProcessCreat
     errors.push({ field: "unidentifiedReason", message: `Máximo de ${REASON_MAX} caracteres.` });
   }
 
+  // B-LEG-M12-12b — o mínimo da entrada manual (RN-PP-016) que o servidor também exige (B-LEG-M12-12).
+  for (const field of ["vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
+    if (!(input[field] ?? "").trim()) errors.push({ field, message: PROCESS_CREATE_REQUIRED_MESSAGES[field] });
+  }
+  for (const field of ["removalCalledTime", "removalArrivalTime"] as const) {
+    const value = (input[field] ?? "").trim();
+    if (value && !CLOCK_PATTERN.test(value)) errors.push({ field, message: "Use o formato hh:mm (ex.: 09:40)." });
+  }
+  const distance = (input.removalDistanceKm ?? "").trim();
+  if (distance && !DISTANCE_PATTERN.test(distance.replace(",", "."))) {
+    errors.push({ field: "removalDistanceKm", message: "Informe só números, sem sinal (ex.: 18,5)." });
+  }
+
+  // B-LEG-M12-12C — a data de entrada: válida, nunca no futuro (o minuto corrente vale) e, de outro dia, com motivo.
+  // O servidor confere de novo (e exige a autorização diária para outro dia); aqui só se evita a ida e volta.
+  if (input.enteredAt !== undefined) {
+    const entered = new Date(input.enteredAt);
+    if (Number.isNaN(entered.getTime())) {
+      errors.push({ field: "enteredAt", message: "Informe a data e a hora da entrada." });
+    } else if (Math.floor(entered.getTime() / MINUTE_MS) > Math.floor(now.getTime() / MINUTE_MS)) {
+      errors.push({ field: "enteredAt", message: "A data de entrada não pode ser no futuro." });
+    } else if (!sameLocalDay(entered, now) && !(input.entryDateReason ?? "").trim()) {
+      errors.push({ field: "entryDateReason", message: "Informe o motivo do lançamento com data de outro dia." });
+    }
+  }
+
   return errors;
+}
+
+const MINUTE_MS = 60_000;
+
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Valor do campo "Entrada (data e hora)" (datetime-local, hora deste navegador), truncado no minuto. */
+export function entryDateInputValue(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** O valor do campo vira o instante ISO enviado ao servidor; vazio ou inválido = não informado. */
+export function entryDateToIso(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toISOString();
+}
+
+/** A data informada é de outro dia (pede o motivo e, no servidor, a autorização diária). */
+export function entryDateIsAnotherDay(value: string, now: Date = new Date()): boolean {
+  const parsed = new Date(value.trim());
+  return !Number.isNaN(parsed.getTime()) && !sameLocalDay(parsed, now);
+}
+
+const CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const DISTANCE_PATTERN = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/;
+
+const PROCESS_CREATE_REQUIRED_MESSAGES = {
+  vehicleBrand: "Informe o fabricante.",
+  vehicleModel: "Informe o modelo.",
+  vehicleColor: "Informe a cor.",
+  removalDocumentNumber: "Informe o documento de remoção.",
+  yardId: "Escolha o pátio.",
+} as const;
+
+// B-LEG-M12-12b — mensagem de quando o SERVIDOR recusa um campo (o erro traz `field`): diz o que falta, em PT-BR.
+const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
+  profileId: "Falta o perfil normativo.",
+  originAuthority: "Falta a autoridade solicitante.",
+  vehiclePlate: "Falta a identificação do veículo.",
+  unidentifiedReason: "Falta a justificativa do bem não identificado.",
+  vehicleBrand: "Falta o fabricante do veículo.",
+  vehicleModel: "Falta o modelo do veículo.",
+  vehicleColor: "Falta a cor do veículo.",
+  removalDocumentNumber: "Falta o documento de remoção.",
+  yardId: "Falta o pátio.",
+  branchId: "O setor escolhido não vale para este lançamento.",
+  uopId: "A UOP escolhida não vale para este pátio.",
+  removalCalledTime: "A hora do chamado está em formato inválido.",
+  removalArrivalTime: "A hora da chegada está em formato inválido.",
+  removalDistanceKm: "O km percorrido está inválido.",
+  enteredAt: "A data de entrada não foi aceita.",
+  entryDateReason: "Falta o motivo do lançamento com data de outro dia.",
+  chargeItems: "Confirme o item de remoção sugerido pelo perfil.",
+};
+
+// B-LEG-M12-12C — recusas do servidor com mensagem própria (o motivo vence a mensagem genérica do campo).
+const SERVER_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  entry_date_in_future: "A data de entrada não pode ser no futuro.",
+  invalid_date: "A data de entrada está em formato inválido.",
+  late_entry_grant_required:
+    "Lançar com data de outro dia exige a autorização diária de lançamento fora do prazo. Peça a autorização ao gestor e tente de novo.",
+  entry_charge_items_required: "Confirme o item de remoção sugerido pelo perfil.",
+  entry_charge_preview_stale: "O valor de um item mudou desde a prévia. A prévia foi atualizada: confira os itens e salve de novo.",
+  entry_charge_tariff_not_applicable: "Um item não vale mais para este perfil, pátio e tipo de veículo. A prévia foi atualizada: confira os itens.",
+  charge_item_source_mismatch: "Um item não corresponde à tarifa que a prévia mostrou. A prévia foi atualizada: confira os itens.",
+  charge_item_duplicated: "Há item de cobrança repetido. Confira os itens.",
+  removal_duplicated: "Só pode haver um item de remoção por processo. Confira os itens.",
+  charge_items_forbidden: "Seu acesso não lança itens de cobrança. Desmarque os itens ou peça a um gestor.",
+};
+
+// Recusas que pedem uma prévia nova (o preço ou a tarifa mudaram).
+const PREVIEW_REFRESH_REASONS = new Set(["entry_charge_preview_stale", "entry_charge_tariff_not_applicable", "charge_item_source_mismatch"]);
+
+export type ProcessCreateFailure = {
+  readonly field: ProcessCreateField | null;
+  readonly step: 0 | 1 | 2 | null;
+  readonly message: string;
+  readonly refreshPreview: boolean;
+};
+
+/**
+ * O que a tela faz com a recusa do servidor: o campo a marcar, o passo a voltar e a mensagem. Sempre diz que nada foi
+ * gravado (a criação é atômica). Erro sem campo nem motivo conhecido cai na mensagem por situação.
+ */
+export function describeProcessCreateFailure(error: { readonly status: number; readonly reason?: string; readonly field?: string }): ProcessCreateFailure {
+  const field = processCreateServerField(error.field);
+  const reasonMessage = error.reason ? SERVER_REASON_MESSAGES[error.reason] : undefined;
+  const refreshPreview = Boolean(error.reason && PREVIEW_REFRESH_REASONS.has(error.reason));
+  if (field) {
+    const step = processCreateFieldStep(field);
+    const message = reasonMessage ?? processCreateServerMessage(field);
+    return { field, step, message: `${message} Volte ao passo ${step + 1}: o campo com problema fica marcado. Nada foi gravado.`, refreshPreview };
+  }
+  if (reasonMessage) return { field: null, step: null, message: `${reasonMessage} Nada foi gravado.`, refreshPreview };
+  if (error.status === 409) return { field: null, step: null, message: "Já existe um processo com estes dados nesta organização.", refreshPreview };
+  if (error.status === 404) return { field: null, step: null, message: "O pátio, o setor ou a UOP escolhidos não estão no seu acesso. Revise o passo 2.", refreshPreview };
+  if (error.status === 403) return { field: null, step: null, message: "Seu perfil não pode registrar este processo. Nada foi gravado.", refreshPreview };
+  return { field: null, step: null, message: "Dados do processo inválidos. Revise os campos e tente novamente.", refreshPreview };
+}
+
+/** Campo do formulário que o servidor apontou no erro; campo desconhecido = nenhum (a tela mostra a mensagem geral). */
+export function processCreateServerField(field: string | undefined): ProcessCreateField | null {
+  return field && Object.prototype.hasOwnProperty.call(SERVER_FIELD_MESSAGES, field) ? (field as ProcessCreateField) : null;
+}
+
+export function processCreateServerMessage(field: ProcessCreateField): string {
+  return SERVER_FIELD_MESSAGES[field];
+}
+
+// Passo do modal onde cada campo mora: 0 = Veículo e proprietário, 1 = Origem e remoção, 2 = Conferir e salvar.
+const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
+  vehiclePlate: 0,
+  unidentifiedReason: 0,
+  vehicleBrand: 0,
+  vehicleModel: 0,
+  vehicleColor: 0,
+  profileId: 1,
+  originAuthority: 1,
+  removalDocumentNumber: 1,
+  yardId: 1,
+  branchId: 1,
+  uopId: 1,
+  removalCalledTime: 1,
+  removalArrivalTime: 1,
+  removalDistanceKm: 1,
+  enteredAt: 1,
+  entryDateReason: 1,
+  chargeItems: 2,
+};
+
+export function processCreateFieldStep(field: ProcessCreateField): 0 | 1 | 2 {
+  return STEP_BY_FIELD[field];
+}
+
+/** O primeiro passo com erro (para a tela voltar a ele); sem erro, null. */
+export function firstStepWithError(errors: readonly ProcessCreateFieldError[]): 0 | 1 | 2 | null {
+  if (errors.length === 0) return null;
+  return errors.reduce<0 | 1 | 2>((first, error) => (STEP_BY_FIELD[error.field] < first ? STEP_BY_FIELD[error.field] : first), 2);
+}
+
+// ─────────────────────── B-LEG-M12-12C — prévia dos itens de cobrança da entrada ───────────────────────
+const MONEY_PATTERN = /^-?\d+(?:\.\d{1,2})?$/;
+
+function readMoney(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  const value = readString(record, keys);
+  return value && MONEY_PATTERN.test(value) ? value : undefined;
+}
+
+function adaptPreviewItem(input: unknown): EntryChargePreviewItem | null {
+  const record = readRecord(input);
+  const tariffId = readString(record, ["tariffId"]);
+  const serviceCatalogId = readString(record, ["serviceCatalogId"]);
+  const unitAmount = readMoney(record, ["unitAmount"]);
+  const totalAmount = readMoney(record, ["totalAmount"]);
+  const quantity = readString(record, ["quantity"]);
+  if (readString(record, ["kind"]) !== "REMOVAL" || !tariffId || !serviceCatalogId || !unitAmount || !totalAmount || !quantity) return null;
+  return {
+    source: "PROFILE_REMOVAL",
+    kind: "REMOVAL",
+    tariffId,
+    serviceCatalogId,
+    serviceCatalogName: readString(record, ["serviceCatalogName"]) ?? "Remoção",
+    kindLabel: readString(record, ["kindLabel"]) ?? "Remoção",
+    billingModeLabel: readString(record, ["billingModeLabel"]) ?? "Por valor",
+    quantity,
+    unitAmount,
+    totalAmount,
+  };
+}
+
+function adaptPreviewDaily(input: unknown, currency: string): EntryChargePreviewDaily | null {
+  const record = readRecord(input);
+  const unitAmount = readMoney(record, ["unitAmount"]);
+  if (!record || !unitAmount) return null;
+  return {
+    serviceCatalogName: readString(record, ["serviceCatalogName"]) ?? "Diária",
+    billingModeLabel: readString(record, ["billingModeLabel"]) ?? "Por dia",
+    quantity: readString(record, ["quantity"]) ?? "1",
+    unitAmount,
+    currency: readString(record, ["currency"]) ?? currency,
+  };
+}
+
+/** Resposta da prévia → só o que a tela mostra (nada de id de organização; ids de tarifa ficam para o envio). */
+export function adaptEntryChargePreviewResponse(response: unknown): EntryChargePreview {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const currency = readString(data, ["currency"]) ?? "BRL";
+  const warnings = (readArray(data?.warnings) ?? [])
+    .map((item) => readRecord(item))
+    .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
+    .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
+  return {
+    currency,
+    items: (readArray(data?.items) ?? []).map(adaptPreviewItem).filter((item): item is EntryChargePreviewItem => item !== null),
+    daily: adaptPreviewDaily(data?.daily, currency),
+    warnings,
+  };
+}
+
+/** O item da prévia como a criação o recebe: a mesma tarifa, o mesmo serviço e o mesmo valor que a tela mostrou. */
+export function chargeItemFromPreview(item: EntryChargePreviewItem, currency: string): ProcessChargeItemInput {
+  return {
+    source: item.source,
+    kind: item.kind,
+    tariffId: item.tariffId,
+    serviceCatalogId: item.serviceCatalogId,
+    quantity: item.quantity,
+    unitAmount: item.unitAmount,
+    currency,
+  };
+}
+
+/**
+ * Itens confirmados depois de uma prévia nova: sem a pessoa ter mexido, todos os sugeridos; depois de mexer, só os
+ * que ela manteve e que a prévia ainda sugere (com o valor da prévia nova, nunca o guardado).
+ */
+export function selectEntryChargeItems(
+  preview: EntryChargePreview,
+  current: readonly ProcessChargeItemInput[],
+  touched: boolean,
+): ProcessChargeItemInput[] {
+  const kept = new Set(current.map((item) => item.tariffId));
+  return preview.items.filter((item) => !touched || kept.has(item.tariffId)).map((item) => chargeItemFromPreview(item, preview.currency));
+}
+
+/** Aviso (não bloqueia): a chegada ao local antes do chamado, no mesmo dia. A remoção pode atravessar a meia-noite. */
+export function removalTimesWarning(calledTime: string | undefined, arrivalTime: string | undefined): string | null {
+  const called = (calledTime ?? "").trim();
+  const arrival = (arrivalTime ?? "").trim();
+  if (!CLOCK_PATTERN.test(called) || !CLOCK_PATTERN.test(arrival)) return null;
+  return arrival < called ? "A chegada está antes do chamado. Confira as horas (se a remoção passou da meia-noite, está certo)." : null;
 }
 
 export function formatDate(value: string | null | undefined): string {
@@ -329,16 +718,155 @@ function adaptListItem(input: unknown): ProcessListItem | null {
   return {
     id,
     vehiclePlate: readString(item, ["vehiclePlate", "vehicle_plate"]) ?? null,
+    vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
+    vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,
+    vehicleModel: readString(item, ["vehicleModel", "vehicle_model"]) ?? null,
+    vehicleColor: readString(item, ["vehicleColor", "vehicle_color"]) ?? null,
+    vehicleTypeId: readString(item, ["vehicleTypeId", "vehicle_type_id"]) ?? null,
+    removalDocumentNumber: readString(item, ["removalDocumentNumber", "removal_document_number"]) ?? null,
+    ownerDisplayName: readString(item, ["ownerDisplayName", "owner_display_name"]) ?? null,
+    financialInstitutionId: readString(item, ["financialInstitutionId", "financial_institution_id"]) ?? null,
+    financialInstitutionName: readString(item, ["financialInstitutionName", "financial_institution_name"]) ?? null,
     vehicleUnidentified: readBoolean(item, ["vehicleUnidentified", "vehicle_unidentified"]) ?? false,
     yardId: readString(item, ["yardId", "yard_id"]) ?? null,
+    branchId: readString(item, ["branchId", "branch_id"]) ?? null,
+    branchName: readString(item, ["branchName", "branch_name"]) ?? null,
+    uopId: readString(item, ["uopId", "uop_id"]) ?? null,
+    uopName: readString(item, ["uopName", "uop_name"]) ?? null,
+    sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
+    restrictionAlerts: adaptRestrictionAlerts(item),
     profileId: readString(item, ["profileId", "profile_id"]) ?? "",
     status,
     statusLabel: readString(item, ["statusLabel"]) ?? getStatusLabel(status),
     enteredAt: readString(item, ["enteredAt", "entered_at"]) ?? null,
+    releasedAt: readString(item, ["releasedAt", "released_at"]) ?? null,
+    entryCount: readNumber(item, ["entryCount", "entry_count"]) ?? null,
     frozenAt: readString(item, ["frozenAt", "frozen_at"]) ?? null,
     originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
     custodySeqHead: readNumber(item, ["custodySeqHead", "custody_seq_head"]) ?? 0,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    exit: adaptExitSummary(readRecord(item.exit)),
+    termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
+    originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
+  };
+}
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída (R/O) e o ato de saída ───────────────
+
+const EXIT_KINDS: readonly ProcessExitKind[] = ["OTHER_DESTINATION", "JUDICIAL"];
+const EXIT_DESTINATION_TYPES: readonly ProcessExitDestinationType[] = ["AUTHORITY", "SAME_TENANT_YARD", "REPAIR", "THEFT_REPORT", "OTHER"];
+
+function readExitKind(value: string | undefined): ProcessExitKind | null {
+  return value && EXIT_KINDS.includes(value as ProcessExitKind) ? (value as ProcessExitKind) : null;
+}
+
+function readDestinationType(value: string | undefined): ProcessExitDestinationType | null {
+  return value && EXIT_DESTINATION_TYPES.includes(value as ProcessExitDestinationType) ? (value as ProcessExitDestinationType) : null;
+}
+
+/** Resumo do ato na linha da fila. Sem tipo ou data válidos → null (a linha não inventa saída). */
+function adaptExitSummary(input: Record<string, unknown> | undefined): ProcessExitSummary | null {
+  if (!input) return null;
+  const kind = readExitKind(readString(input, ["kind"]));
+  const exitAt = readString(input, ["exitAt", "exit_at"]);
+  if (!kind || !exitAt) return null;
+  return {
+    kind,
+    destinationType: readDestinationType(readString(input, ["destinationType", "destination_type"])),
+    destinationLabel: readString(input, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    exitAt,
+    reason: readString(input, ["reason"]) ?? null,
+    courtCaseNumber: readString(input, ["courtCaseNumber", "court_case_number"]) ?? null,
+  };
+}
+
+function adaptBuckets(value: unknown): ExitAggregateBucket[] | null {
+  const items = readArray(value);
+  if (!items) return null;
+  const buckets: ExitAggregateBucket[] = [];
+  for (const raw of items) {
+    const item = readRecord(raw);
+    const key = readString(item, ["key"]);
+    const count = readNumber(item, ["count"]);
+    if (!key || count === undefined || count < 0) return null;
+    buckets.push({ key, label: readString(item, ["label"]) ?? key, count });
+  }
+  return buckets;
+}
+
+/** GET /impound-processes/exit-aggregates. Carga fora do contrato → null (a tela mostra erro, nunca número inventado). */
+export function adaptExitAggregatesResponse(response: unknown): ExitAggregates | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const total = readNumber(data, ["total"]);
+  const byDestination = adaptBuckets(data.byDestination);
+  const byYardDays = adaptBuckets(data.byYardDays);
+  const byCourt = adaptBuckets(data.byCourt);
+  const byYard = adaptBuckets(data.byYard);
+  const series = readArray(data.monthlySeries);
+  const trendRecord = readRecord(data.trend);
+  const periodStart = readString(data, ["periodStart"]);
+  const periodEnd = readString(data, ["periodEnd"]);
+  if (total === undefined || !byDestination || !byYardDays || !byCourt || !byYard || !series || !trendRecord || !periodStart || !periodEnd) return null;
+  const monthlySeries: ExitMonthlyPoint[] = [];
+  for (const raw of series) {
+    const point = readRecord(raw);
+    const month = readString(point, ["month"]);
+    const otherDestinations = readNumber(point, ["otherDestinations"]);
+    const judicial = readNumber(point, ["judicial"]);
+    if (!month || otherDestinations === undefined || judicial === undefined) return null;
+    monthlySeries.push({ month, otherDestinations, judicial });
+  }
+  const direction = readString(trendRecord, ["direction"]);
+  return {
+    total,
+    monthlySeries,
+    byDestination,
+    byYardDays,
+    byCourt,
+    byYard,
+    trend: {
+      current: readNumber(trendRecord, ["current"]) ?? 0,
+      previous: readNumber(trendRecord, ["previous"]) ?? 0,
+      delta: readNumber(trendRecord, ["delta"]) ?? 0,
+      direction: direction === "up" || direction === "down" ? direction : "stable",
+    },
+    periodStart,
+    periodEnd,
+  };
+}
+
+/**
+ * Resposta do POST de saída (toProcessExitDto). O débito em aberto é o TEXTO que o servidor devolveu: a tela não soma,
+ * não recalcula e não altera dinheiro (E-01C-06).
+ */
+export function adaptProcessExitActResponse(response: unknown): ProcessExitAct | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const id = readString(data, ["id"]);
+  const processId = readString(data, ["processId", "process_id"]);
+  const kind = readExitKind(readString(data, ["kind"]));
+  const exitAt = readString(data, ["exitAt", "exit_at"]);
+  if (!id || !processId || !kind || !exitAt) return null;
+  return {
+    id,
+    processId,
+    kind,
+    destinationType: readDestinationType(readString(data, ["destinationType", "destination_type"])),
+    destinationLabel: readString(data, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    destinationRef: readString(data, ["destinationRef", "destination_ref"]) ?? null,
+    destinationYardId: readString(data, ["destinationYardId", "destination_yard_id"]) ?? null,
+    exitAt,
+    recordedAt: readString(data, ["recordedAt", "recorded_at"]) ?? exitAt,
+    reason: readString(data, ["reason"]) ?? null,
+    courtCaseNumber: readString(data, ["courtCaseNumber", "court_case_number"]) ?? null,
+    courtName: readString(data, ["courtName", "court_name"]) ?? null,
+    officerName: readString(data, ["officerName", "officer_name"]) ?? null,
+    orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
+    debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
+    termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
   };
 }
 
@@ -362,6 +890,65 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     serviceOrderId: readString(item, ["serviceOrderId", "service_order_id"]) ?? null,
     custodyHashHead: readString(item, ["custodyHashHead", "custody_hash_head"]) ?? null,
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
+    engineNumber: readString(item, ["engineNumber", "engine_number"]) ?? null,
+    driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    removalCalledTime: readString(item, ["removalCalledTime", "removal_called_time"]) ?? null,
+    removalArrivalTime: readString(item, ["removalArrivalTime", "removal_arrival_time"]) ?? null,
+    removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,
+    removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
+    removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
+    declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
+    ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
+    ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
+    legalRestrictions: (readArray(item.legalRestrictions) ?? readArray(item.legal_restrictions) ?? [])
+      .map(adaptLegalRestriction)
+      .filter((restriction): restriction is LegalRestriction => restriction !== null),
+    operationalProfile: adaptOperationalProfile(readRecord(item.operationalProfile) ?? readRecord(item.operational_profile)),
+    regimeEntryCompositionRequired: readBoolean(item, ["regimeEntryCompositionRequired"]) === true, // M03-03e-b F-4
+  };
+}
+
+// B-LEG-M01-04 (04b, passo 3 do C3) — motivos em texto da linha. O vetor do servidor passa como veio: vazio continua
+// vazio (a tela diz "Nada registrado", T-03); item sem motivo é descartado (nunca alerta mudo, só de cor).
+function adaptRestrictionAlerts(item: Record<string, unknown>): RestrictionAlert[] {
+  return (readArray(item.restrictionAlerts) ?? readArray(item.restriction_alerts) ?? [])
+    .map((entry) => {
+      const record = readRecord(entry);
+      const type = readString(record, ["type"]);
+      const reason = readString(record, ["reason"]);
+      if (!type || !reason) return null;
+      return { type, typeLabel: readString(record, ["typeLabel", "type_label"]) ?? type, reason };
+    })
+    .filter((alert): alert is RestrictionAlert => alert !== null);
+}
+
+function adaptLegalRestriction(input: unknown): LegalRestriction | null {
+  const item = readRecord(input);
+  const id = readString(item, ["id"]);
+  const type = readString(item, ["type"]);
+  const validFrom = readString(item, ["validFrom", "valid_from"]);
+  if (!item || !id || !type || !validFrom) return null;
+  const origin = readString(item, ["origin"]) ?? "";
+  return {
+    id,
+    type,
+    typeLabel: readString(item, ["typeLabel", "type_label"]) ?? type,
+    reason: readString(item, ["reason"]) ?? "",
+    origin,
+    originLabel: readString(item, ["originLabel", "origin_label"]) ?? origin,
+    validFrom,
+    validTo: readString(item, ["validTo", "valid_to"]) ?? null,
+    caseNumber: readString(item, ["caseNumber", "case_number"]) ?? null,
+  };
+}
+
+function adaptOperationalProfile(input: Record<string, unknown> | undefined): OperationalProfile | null {
+  if (!input) return null;
+  return {
+    removalKm: readString(input, ["removalKm", "removal_km"]) ?? null,
+    removalPlatformType: readString(input, ["removalPlatformType", "removal_platform_type"]) ?? null,
+    declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null,
+    updatedAt: readString(input, ["updatedAt", "updated_at"]) ?? null,
   };
 }
 
@@ -414,15 +1001,62 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
   const item = readRecord(input);
   if (!item) return null;
   const id = readString(item, ["id"]);
-  const fileUrl = readString(item, ["fileUrl", "file_url"]);
+  const fileUrl = readString(item, ["downloadPath", "download_path", "fileUrl", "file_url"]);
   if (!id || !fileUrl) return null;
+  const stage = readString(item, ["stage"]);
+  const position = readString(item, ["position"]);
   return {
     id,
-    set: readString(item, ["set"]) ?? "GERAL",
+    stage: coercePhotoStage(stage),
+    position: position ?? null,
+    set: position ?? stage ?? readString(item, ["set"]) ?? "GERAL",
     fileUrl,
     status: readString(item, ["status"]) ?? "stored",
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    uploadedByName: readString(item, ["uploadedByName", "uploaded_by_name"]) ?? null,
+    duplicate: readBoolean(item, ["duplicate"]) ?? false,
   };
+}
+
+function adaptPhotoHistoryItem(input: unknown): InspectionPhotoHistoryItem | null {
+  const photo = adaptPhoto(input);
+  const item = readRecord(input);
+  if (!photo || !item) return null;
+  return {
+    ...photo,
+    invalidatedReason: readString(item, ["invalidatedReason", "invalidated_reason"]) ?? null,
+    invalidatedBy: readString(item, ["invalidatedBy", "invalidated_by"]) ?? null,
+    invalidatedByName: readString(item, ["invalidatedByName", "invalidated_by_name"]) ?? null,
+    invalidatedAt: readString(item, ["invalidatedAt", "invalidated_at"]) ?? null,
+  };
+}
+
+function adaptPhotoStageDescriptor(input: unknown): InspectionPhotoStageDescriptor | null {
+  const item = readRecord(input);
+  const code = coercePhotoStage(readString(item, ["code"]));
+  const label = readString(item, ["label"]);
+  return code && label ? { code, label } : null;
+}
+
+function adaptPhotoPositionDescriptor(input: unknown): InspectionPhotoPositionDescriptor | null {
+  const item = readRecord(input);
+  const stage = coercePhotoStage(readString(item, ["stage"]));
+  const code = readString(item, ["code"]);
+  const label = readString(item, ["label"]);
+  const howTo = readString(item, ["howTo", "how_to"]);
+  if (!stage || !code || !label || !howTo) return null;
+  return {
+    stage,
+    code,
+    label,
+    howTo,
+    recommended: readBoolean(item, ["recommended"]) ?? false,
+    compareKey: readString(item, ["compareKey", "compare_key"]) ?? null,
+  };
+}
+
+function coercePhotoStage(value: string | undefined): InspectionPhotoStage | null {
+  return value === "ENTRY" || value === "EXIT" || value === "DOCUMENTS" || value === "REPAIRS" ? value : null;
 }
 
 function adaptPagination(
@@ -440,6 +1074,22 @@ function adaptPagination(
 
 function coerceStatus(value: string | undefined): ImpoundStatus {
   return value && STATUSES.includes(value as ImpoundStatus) ? (value as ImpoundStatus) : "IN_REMOVAL";
+}
+
+// B-LEG-M01-05 (05c, D2) — bloqueio ativo derivado dos eventos (o servidor grava `payload.action` "HOLD" ou
+// "HOLD_RELEASE" e devolve todos os eventos em ordem de `seq`). Do último para o primeiro: o primeiro marcador achado
+// decide. O bloqueio judicial da FSM antiga não traz `action` e não conta (o caminho judicial da FSM segue igual).
+export function deriveActiveHold(events: readonly CustodyEventItem[]): ActiveHold | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const item = events[index];
+    const action = typeof item?.payload?.action === "string" ? item.payload.action : null;
+    if (action === "HOLD_RELEASE") return null;
+    if (action === "HOLD" && item) {
+      const from = item.payload?.from;
+      return { originStatus: coerceStatus(typeof from === "string" ? from : undefined), since: item.occurredAt };
+    }
+  }
+  return null;
 }
 
 function coerceEventType(value: string | undefined): CustodyEventType {
@@ -486,6 +1136,20 @@ function readBoolean(input: Record<string, unknown> | undefined, keys: readonly 
     if (value === "false") return false;
   }
   return undefined;
+}
+
+function adaptOwnerAddress(input: Record<string, unknown> | undefined): ProcessOwnerAddress | null {
+  if (!input) return null;
+  return {
+    postalCode: readString(input, ["postalCode", "postal_code"]) ?? undefined,
+    street: readString(input, ["street"]) ?? undefined,
+    number: readString(input, ["number"]) ?? undefined,
+    complement: readString(input, ["complement"]) ?? undefined,
+    neighborhood: readString(input, ["neighborhood"]) ?? undefined,
+    city: readString(input, ["city"]) ?? undefined,
+    state: readString(input, ["state"]) ?? undefined,
+    ibge: readString(input, ["ibge"]) ?? undefined,
+  };
 }
 
 function normalize(value: string): string {
@@ -557,6 +1221,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     templateId,
     templateName: readString(record, ["templateName", "template_name"]) ?? null,
     templateVersion: readNumber(record, ["templateVersion", "template_version"]) ?? 1,
+    role: readString(record, ["role"]) ?? null,
     status,
     relatedEntityType: readString(record, ["relatedEntityType", "related_entity_type"]) ?? null,
     relatedEntityId: readString(record, ["relatedEntityId", "related_entity_id"]) ?? null,
@@ -575,6 +1240,84 @@ export function adaptChecklistRunsResponse(response: unknown): ChecklistRunSumma
   const runs = itemsSource.map((item) => adaptChecklistRun(item)).filter((item): item is ChecklistRunSummaryItem => Boolean(item));
   // Mais recentes primeiro (startedAt desc) — o guincheiro/operador vê o último preenchimento no topo.
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+// ─────────────── B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (EMENDA 10d-AP, item 4) ───────────────
+// Molde: `adaptChecklistRunsResponse` + `ChecklistRunContractError`. A versão é PROVA: chave obrigatória ausente ou
+// valor inválido não vira padrão silencioso — a resposta inteira é recusada (o hook mostra o estado de erro), porque um
+// item sem `version`/`state`/`createdAt` seria renderizado ERRADO (ex.: a correção passaria por original). Allowlist: só
+// o laudo e os metadados; `authorId`, `completedBy`, `tenantId` e os ids de anexo das fotos são descartados aqui.
+export class InspectionVersionContractError extends Error {
+  name = "InspectionVersionContractError";
+}
+
+const INSPECTION_VERSION_STATES: readonly InspectionVersionState[] = ["ORIGINAL", "CORRECTION"];
+
+function requireVersionString(record: Record<string, unknown>, keys: readonly string[]): string {
+  const value = readString(record, keys);
+  if (value === undefined) throw new InspectionVersionContractError(`campo da versão ausente: ${keys[0]}`);
+  return value;
+}
+
+function adaptInspectionLaudo(input: unknown): InspectionLaudo {
+  const record = readRecord(input);
+  if (!record) throw new InspectionVersionContractError("laudo da versão ausente");
+  return {
+    inspectedAt: requireVersionString(record, ["inspectedAt", "inspected_at"]),
+    agentName: readString(record, ["agentName", "agent_name"]) ?? null,
+    bodyworkState: readString(record, ["bodyworkState", "bodywork_state"]) ?? null,
+    paintState: readString(record, ["paintState", "paint_state"]) ?? null,
+    tiresState: readString(record, ["tiresState", "tires_state"]) ?? null,
+    internalObjects: readString(record, ["internalObjects", "internal_objects"]) ?? null,
+    missingEquipment: readString(record, ["missingEquipment", "missing_equipment"]) ?? null,
+    odometerKm: readString(record, ["odometerKm", "odometer_km"]) ?? null,
+    observations: readString(record, ["observations"]) ?? null,
+    signerName: readString(record, ["signerName", "signer_name"]) ?? null,
+    signatureStatus: coerceSignature(readString(record, ["signatureStatus", "signature_status"])),
+    signedAt: readString(record, ["signedAt", "signed_at"]) ?? null,
+    completedAt: readString(record, ["completedAt", "completed_at"]) ?? null,
+  };
+}
+
+function adaptInspectionVersion(input: unknown): InspectionVersionItem {
+  const record = readRecord(input);
+  if (!record) throw new InspectionVersionContractError("versão da vistoria inválida");
+  const version = readNumber(record, ["version"]);
+  if (version === undefined || !Number.isInteger(version) || version < 1) throw new InspectionVersionContractError("número da versão inválido");
+  const rawState = readString(record, ["state"]);
+  if (!rawState || !(INSPECTION_VERSION_STATES as readonly string[]).includes(rawState)) throw new InspectionVersionContractError("estado da versão inválido");
+  const state = rawState as InspectionVersionState;
+  return {
+    id: requireVersionString(record, ["id"]),
+    version,
+    state,
+    stateLabel: readString(record, ["stateLabel", "state_label"]) ?? (state === "CORRECTION" ? "Correção" : "Original"),
+    reason: readString(record, ["reason"]) ?? null,
+    previousVersionId: readString(record, ["previousVersionId", "previous_version_id"]) ?? null,
+    createdAt: requireVersionString(record, ["createdAt", "created_at"]),
+    laudo: adaptInspectionLaudo(record.inspection),
+  };
+}
+
+/** GET …/inspection/versions → `{ currentVersion, items }`, itens em ordem crescente de versão. */
+export function adaptInspectionVersionsResponse(response: unknown): InspectionVersionsData {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const currentVersion = readNumber(data, ["currentVersion", "current_version"]);
+  if (currentVersion === undefined || !Number.isInteger(currentVersion) || currentVersion < 1) {
+    throw new InspectionVersionContractError("versão vigente ausente");
+  }
+  const itemsSource = readArray(data?.items);
+  if (!itemsSource) throw new InspectionVersionContractError("lista de versões ausente");
+  const items = itemsSource.map(adaptInspectionVersion).sort((a, b) => a.version - b.version);
+  return { currentVersion, items };
+}
+
+/** POST …/inspection/versions (201) → a versão nova e a corrigida. */
+export function adaptInspectionCorrectionResponse(response: unknown): InspectionCorrectionResult {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  return { version: adaptInspectionVersion(data?.version), previous: adaptInspectionVersion(data?.previous) };
 }
 
 // ─────────────────────── Ω-VID PR-09 — Histórico de Custódias (aba do dossiê) ───────────────────────
@@ -599,4 +1342,97 @@ export function adaptCustodyHistoryResponse(response: unknown): CustodyHistoryIt
   const dataRecord = readRecord(payload?.data);
   const itemsSource = Array.isArray(response) ? response : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? [];
   return itemsSource.map((item) => adaptCustodyHistoryItem(item)).filter((item): item is CustodyHistoryItem => Boolean(item));
+}
+
+// B-LEG-M01-04 (04b): textos e formato comuns à lista e à ficha. Ficam aqui, e não em processes.list.ts, para a ficha
+// não importar a configuração de colunas da lista (o censo B-PADRAO-00 acusaria "ações na linha" na rota da ficha).
+
+/** Texto honesto para o que o servidor não devolve (E-M.3): sem zero e sem traço que pareça valor. */
+export const NO_SERVER_DATA = "Sem dado do servidor";
+
+/** Linha sem restrição registrada: neutro, nunca "sem restrição" (T-03; lista vazia não prova ausência). */
+export const NO_RESTRICTION_TEXT = "Nada registrado";
+
+/** Contagem do servidor para a tela: carregando → "…"; sem resposta → "—" (nunca zero inventado). */
+export function formatCount(value: number | null | undefined): string {
+  if (value === undefined) return "…";
+  if (value === null) return "—";
+  return value.toLocaleString("pt-BR");
+}
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo. Allowlist: só as chaves do §3.7 do plano entram no tipo da
+// tela; chave desconhecida (inclusive custo, moeda, organização ou reserva) é descartada aqui e nunca chega ao DOM.
+const VEHICLE_LOOKUP_STATUSES: readonly VehicleLookupStatus[] = ["FOUND", "NOT_FOUND", "FAILED"];
+const VEHICLE_LOOKUP_APPLICATIONS: readonly VehicleLookupApplication[] = ["FILLED", "NO_EMPTY_FIELD", "NOT_APPLIED"];
+const VEHICLE_LOOKUP_FIELDS: readonly VehicleLookupField[] = ["vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleChassis", "vehicleRenavam"];
+const VEHICLE_LOOKUP_AVAILABILITIES: readonly VehicleLookupAvailability[] = ["AVAILABLE", "PROVIDER_UNAVAILABLE", "NO_DAILY_LIMIT", "LIMIT_REACHED"];
+
+function adaptLookupVehicle(input: unknown): VehicleLookupVehicle | null {
+  const record = readRecord(input);
+  if (!record) return null;
+  return {
+    brand: readString(record, ["brand"]) ?? null,
+    model: readString(record, ["model"]) ?? null,
+    color: readString(record, ["color"]) ?? null,
+    year: readNumber(record, ["year"]) ?? null,
+    chassis: readString(record, ["chassis"]) ?? null,
+    renavam: readString(record, ["renavam"]) ?? null,
+  };
+}
+
+function adaptLookupRestrictions(input: unknown): VehicleLookupRestriction[] | null {
+  const list = readArray(input);
+  if (!list) return null;
+  return list
+    .map((entry) => readString(readRecord(entry), ["code"]))
+    .filter((code): code is string => Boolean(code))
+    .slice(0, 50)
+    .map((code) => ({ code }));
+}
+
+function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
+  const record = readRecord(input);
+  const id = readString(record, ["id"]);
+  const occurredAt = readString(record, ["occurredAt"]);
+  const status = readString(record, ["status"]) as VehicleLookupStatus | undefined;
+  if (!record || !id || !occurredAt || !status || !VEHICLE_LOOKUP_STATUSES.includes(status)) return null;
+  const application = readString(record, ["vehicleApplication"]) as VehicleLookupApplication | undefined;
+  const fields = (readArray(record.filledFields) ?? []).filter((field): field is VehicleLookupField => typeof field === "string" && VEHICLE_LOOKUP_FIELDS.includes(field as VehicleLookupField));
+  const found = status === "FOUND";
+  return {
+    id,
+    occurredAt,
+    status,
+    failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
+    vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
+    filledFields: found ? fields : [],
+    vehicle: found ? adaptLookupVehicle(record.vehicle) : null,
+    restrictions: found ? adaptLookupRestrictions(record.restrictions) : null,
+    observedAt: found ? (readString(record, ["observedAt"]) ?? null) : null,
+    performedByName: readString(readRecord(record.performedBy), ["name"]) ?? null,
+  };
+}
+
+export function adaptVehicleLookupPage(response: unknown): { readonly items: VehicleLookupItem[]; readonly nextCursor: string | null } {
+  const data = readRecord(readRecord(response)?.data);
+  const items = (readArray(data?.items) ?? []).map(adaptVehicleLookupItem).filter((item): item is VehicleLookupItem => Boolean(item));
+  return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
+}
+
+/** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */
+export function adaptVehicleLookupResult(response: unknown): VehicleLookupItem | null {
+  return adaptVehicleLookupItem(readRecord(response)?.data);
+}
+
+export function adaptVehicleLookupQuota(response: unknown): VehicleLookupQuota | null {
+  const data = readRecord(readRecord(response)?.data);
+  const availability = readString(data, ["availability"]) as VehicleLookupAvailability | undefined;
+  if (!data || !availability || !VEHICLE_LOOKUP_AVAILABILITIES.includes(availability)) return null;
+  return {
+    availability,
+    dailyLimit: readNumber(data, ["dailyLimit"]) ?? null,
+    usedToday: readNumber(data, ["usedToday"]) ?? 0,
+    remainingToday: readNumber(data, ["remainingToday"]) ?? null,
+    resetsAt: readString(data, ["resetsAt"]) ?? null,
+  };
 }

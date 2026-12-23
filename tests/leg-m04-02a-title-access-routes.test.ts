@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+
+// B-LEG-M04-02a — as rotas de título cobram a chave de EXCLUIR (T-A1), a matriz de perfis do catálogo
+// real (T-A2), o lado do título (T-A4), o recorte da lista por lado (T-A5) e o 404 de outra organização
+// ANTES do 403 de lado (T-A7). T-A9 prende o comportamento declarado de N-7: "retirar" o lançamento de
+// frota continua com financial_titles:update (caminho interno, deleteUnchecked).
+
+const PAYABLE_KEYS = [
+  "financial_payables:read",
+  "financial_payables:create",
+  "financial_payables:update",
+  "financial_payables:delete",
+] as const satisfies readonly Permission[];
+
+const RECEIVABLE_KEYS = [
+  "financial_receivables:read",
+  "financial_receivables:create",
+  "financial_receivables:update",
+  "financial_receivables:delete",
+] as const satisfies readonly Permission[];
+
+test("T-A1: DELETE exige financial_titles:delete; só com financial_titles:update devolve 403", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    const created = await createTitle(baseUrl, tenantA, "receivable");
+
+    const withUpdate = await requestJson(baseUrl, `/api/v1/financial-titles/${created}`, {
+      method: "DELETE",
+      headers: permissionHeaders(tenantA, "tenant_admin", ["financial_titles:update"]),
+    });
+    assert.equal(withUpdate.status, 403);
+    assert.equal(withUpdate.body.error.reason, "permission_required");
+
+    const withDelete = await requestJson(baseUrl, `/api/v1/financial-titles/${created}`, {
+      method: "DELETE",
+      headers: permissionHeaders(tenantA, "tenant_admin", ["financial_titles:delete"]),
+    });
+    assert.equal(withDelete.status, 200);
+    assert.equal(withDelete.body.data.active, false);
+  });
+});
+
+const PROFILE_MATRIX = [
+  { role: "finance", read: true, create: true, update: true, remove: true },
+  { role: "legacy_finance", read: true, create: true, update: true, remove: true },
+  { role: "legacy_complement_manage_financial_titles", read: true, create: true, update: true, remove: false },
+  { role: "manager", read: true, create: false, update: false, remove: false },
+  { role: "auditor", read: true, create: false, update: false, remove: false },
+  { role: "viewer", read: true, create: false, update: false, remove: false },
+  { role: "operator", read: false, create: false, update: false, remove: false },
+] as const;
+
+test("T-A2 (catálogo): a matriz perfil × ação do catálogo real — finance e legado excluem; complemento não", async () => {
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+  for (const expected of PROFILE_MATRIX) {
+    const permissions: readonly string[] = ROLE_PERMISSIONS[expected.role];
+    assert.equal(permissions.includes("financial_titles:read"), expected.read, `read de ${expected.role}`);
+    assert.equal(permissions.includes("financial_titles:create"), expected.create, `create de ${expected.role}`);
+    assert.equal(permissions.includes("financial_titles:update"), expected.update, `update de ${expected.role}`);
+    assert.equal(permissions.includes("financial_titles:delete"), expected.remove, `delete de ${expected.role}`);
+  }
+});
+
+test("T-A2 (HTTP): a mesma matriz nas rotas reais, papel a papel", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    // Papéis sem camada de tela + o perfil legado Financeiro (que TEM as telas do Financeiro: o portão
+    // de tela do `requireAnyPermission` exige o cabeçalho `x-screen-path` para GET/POST desta rota).
+    const httpRows = PROFILE_MATRIX.filter((row) => row.role !== "legacy_complement_manage_financial_titles");
+    for (const expected of httpRows) {
+      const base = roleHeaders(tenantA, expected.role);
+      const headers = expected.role.startsWith("legacy_") ? { ...base, "x-screen-path": "/finance" } : base;
+      const titleId = await createTitle(baseUrl, tenantA, "payable");
+
+      const list = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+      assert.equal(list.status, expected.read ? 200 : 403, `GET lista como ${expected.role}`);
+
+      const detail = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { headers });
+      assert.equal(detail.status, expected.read ? 200 : 403, `GET detalhe como ${expected.role}`);
+
+      const post = await requestJson(baseUrl, "/api/v1/financial-titles", {
+        method: "POST",
+        headers,
+        body: titleBody("payable"),
+      });
+      assert.equal(post.status, expected.create ? 201 : 403, `POST como ${expected.role}`);
+
+      const patch = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, {
+        method: "PATCH",
+        headers,
+        body: { amount: 150 },
+      });
+      assert.equal(patch.status, expected.update ? 200 : 403, `PATCH como ${expected.role}`);
+
+      const status = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}/status`, {
+        method: "PATCH",
+        headers,
+        body: { status: "scheduled" },
+      });
+      assert.equal(status.status, expected.update ? 200 : 403, `PATCH status como ${expected.role}`);
+
+      const removed = await requestJson(baseUrl, `/api/v1/financial-titles/${titleId}`, { method: "DELETE", headers });
+      assert.equal(removed.status, expected.remove ? 200 : 403, `DELETE como ${expected.role}`);
+    }
+
+    // O complemento "lançar títulos" não carrega tela nenhuma: GET/POST desta rota já passam pelo portão
+    // de tela. PATCH e DELETE NÃO estão em `relatedEndpoints`, então são a sonda limpa da chave de ação:
+    // editar continua, excluir passa a ser recusado.
+    const complement = roleHeaders(tenantA, "legacy_complement_manage_financial_titles");
+    const complementTitle = await createTitle(baseUrl, tenantA, "payable");
+    const complementPatch = await requestJson(baseUrl, `/api/v1/financial-titles/${complementTitle}`, {
+      method: "PATCH",
+      headers: complement,
+      body: { amount: 120 },
+    });
+    assert.equal(complementPatch.status, 200, "o complemento continua editando");
+    const complementDelete = await requestJson(baseUrl, `/api/v1/financial-titles/${complementTitle}`, {
+      method: "DELETE",
+      headers: complement,
+    });
+    assert.equal(complementDelete.status, 403, "o complemento NÃO exclui");
+  });
+});
+
+test("T-A4: só com as chaves de um lado, o outro lado devolve 403 direction_forbidden (e o espelho)", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    for (const side of [
+      { keys: PAYABLE_KEYS, allowed: "payable", blocked: "receivable" },
+      { keys: RECEIVABLE_KEYS, allowed: "receivable", blocked: "payable" },
+    ] as const) {
+      const headers = permissionHeaders(tenantA, "tenant_admin", side.keys);
+      const blockedId = await createTitle(baseUrl, tenantA, side.blocked);
+      const allowedId = await createTitle(baseUrl, tenantA, side.allowed);
+
+      const post = await requestJson(baseUrl, "/api/v1/financial-titles", {
+        method: "POST",
+        headers,
+        body: titleBody(side.blocked),
+      });
+      assert.equal(post.status, 403, `POST ${side.blocked}`);
+      assert.equal(post.body.error.code, "FINANCIAL_TITLE_FORBIDDEN");
+      assert.equal(post.body.error.reason, "direction_forbidden");
+
+      const detail = await requestJson(baseUrl, `/api/v1/financial-titles/${blockedId}`, { headers });
+      assert.equal(detail.status, 403, `GET ${side.blocked}`);
+      assert.equal(detail.body.error.reason, "direction_forbidden");
+
+      const patch = await requestJson(baseUrl, `/api/v1/financial-titles/${blockedId}`, {
+        method: "PATCH",
+        headers,
+        body: { amount: 90 },
+      });
+      assert.equal(patch.status, 403, `PATCH ${side.blocked}`);
+      assert.equal(patch.body.error.reason, "direction_forbidden");
+
+      const cancel = await requestJson(baseUrl, `/api/v1/financial-titles/${blockedId}/status`, {
+        method: "PATCH",
+        headers,
+        body: { status: "cancelled" },
+      });
+      assert.equal(cancel.status, 403, `PATCH status ${side.blocked}`);
+      assert.equal(cancel.body.error.reason, "direction_forbidden");
+
+      const remove = await requestJson(baseUrl, `/api/v1/financial-titles/${blockedId}`, { method: "DELETE", headers });
+      assert.equal(remove.status, 403, `DELETE ${side.blocked}`);
+      assert.equal(remove.body.error.reason, "direction_forbidden");
+
+      const ownPost = await requestJson(baseUrl, "/api/v1/financial-titles", {
+        method: "POST",
+        headers,
+        body: titleBody(side.allowed),
+      });
+      assert.equal(ownPost.status, 201, `POST ${side.allowed}`);
+      assert.equal((await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}`, { headers })).status, 200);
+      assert.equal(
+        (await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}`, { method: "PATCH", headers, body: { amount: 90 } })).status,
+        200,
+      );
+      assert.equal(
+        (await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}/status`, { method: "PATCH", headers, body: { status: "scheduled" } })).status,
+        200,
+      );
+      assert.equal((await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}`, { method: "DELETE", headers })).status, 200);
+    }
+  });
+});
+
+test("T-A5: a lista de quem só tem um lado traz só aquele lado, nos itens E no total", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA }) => {
+    await createTitle(baseUrl, tenantA, "receivable");
+    await createTitle(baseUrl, tenantA, "payable");
+    await createTitle(baseUrl, tenantA, "payable");
+
+    for (const side of [
+      { keys: ["financial_payables:read"] as const, direction: "payable", total: 2, other: "receivable" },
+      { keys: ["financial_receivables:read"] as const, direction: "receivable", total: 1, other: "payable" },
+    ] as const) {
+      const headers = permissionHeaders(tenantA, "tenant_admin", side.keys);
+      const list = await requestJson(baseUrl, "/api/v1/financial-titles", { headers });
+      assert.equal(list.status, 200);
+      assert.equal(list.body.pagination.total, side.total);
+      assert.deepEqual([...new Set(list.body.items.map((item: { direction: string }) => item.direction))], [side.direction]);
+
+      const filtered = await requestJson(baseUrl, `/api/v1/financial-titles?direction=${side.direction}`, { headers });
+      assert.equal(filtered.status, 200);
+      assert.equal(filtered.body.pagination.total, side.total);
+
+      const forbidden = await requestJson(baseUrl, `/api/v1/financial-titles?direction=${side.other}`, { headers });
+      assert.equal(forbidden.status, 403);
+      assert.equal(forbidden.body.error.reason, "direction_forbidden");
+    }
+  });
+});
+
+test("T-A7: título de outra organização devolve 404 ANTES do 403 de lado", async () => {
+  await withTitleApi(async ({ baseUrl, tenantA, tenantB }) => {
+    const receivableId = await createTitle(baseUrl, tenantA, "receivable");
+    const headers = permissionHeaders(tenantB, "tenant_admin", PAYABLE_KEYS);
+
+    for (const attempt of [
+      { method: "GET", path: `/api/v1/financial-titles/${receivableId}` },
+      { method: "PATCH", path: `/api/v1/financial-titles/${receivableId}`, body: { amount: 10 } },
+      { method: "PATCH", path: `/api/v1/financial-titles/${receivableId}/status`, body: { status: "cancelled" } },
+      { method: "DELETE", path: `/api/v1/financial-titles/${receivableId}` },
+    ]) {
+      const response = await requestJson(baseUrl, attempt.path, { method: attempt.method, headers, body: attempt.body });
+      assert.equal(response.status, 404, `${attempt.method} cross-tenant`);
+      assert.equal(response.body.error.reason, "title_not_found");
+    }
+  });
+});
+
+test("T-A9 (N-7 declarado): retirar o lançamento de frota segue com financial_titles:update; excluir direto exige a chave própria", async () => {
+  const { createMemoryFinancialTitleService, resetFinancialTitleRuntimeForTests } = await import(
+    "../src/modules/financial-titles/index.js"
+  );
+  resetFinancialTitleRuntimeForTests();
+  const service = createMemoryFinancialTitleService();
+  const tenantId = randomUUID();
+  const actor = {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["finance" as const],
+    permissions: ["financial_titles:read", "financial_titles:create", "financial_titles:update"] as Permission[],
+  };
+  const sourceId = randomUUID();
+  const launched = await service.createForSource(actor, {
+    direction: "payable",
+    partyType: "supplier",
+    partyName: "Posto Central",
+    amount: 100,
+    currency: "BRL",
+    dueDate: new Date("2027-02-10T00:00:00.000Z"),
+    sourceType: "fuel_log",
+    sourceId,
+  });
+
+  await assert.rejects(
+    () => service.delete(actor, launched.id),
+    (error: unknown) => (error as { reason?: string }).reason === "permission_required" || (error as { statusCode?: number }).statusCode === 403,
+  );
+
+  const removed = await service.removeForSource(actor, "fuel_log", sourceId);
+  assert.equal(removed.id, launched.id);
+  assert.equal(removed.deletedAt instanceof Date, true);
+  resetFinancialTitleRuntimeForTests();
+});
+
+// ---------- harness (molde de tests/financial-titles-routes.test.ts) ----------
+
+type TitleApiContext = {
+  readonly baseUrl: string;
+  readonly tenantA: Tenant;
+  readonly tenantB: Tenant;
+};
+
+async function withTitleApi(callback: (context: TitleApiContext) => Promise<void>): Promise<void> {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+
+  const [
+    { createApp },
+    { resetFinancialTitleRuntimeForTests },
+    { CoreSaasRegistry },
+    { MemoryCoreSaasAdapter },
+    { InMemoryCoreSaasStore },
+  ] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/financial-titles/index.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+
+  resetFinancialTitleRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenantA = core.createTenant({ name: "Organização M04 02a A", modules: ["dashboard", "finance"] });
+  const tenantB = core.createTenant({ name: "Organização M04 02a B", modules: ["dashboard", "finance"] });
+  const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
+
+  try {
+    await callback({ baseUrl: await getBaseUrl(server), tenantA, tenantB });
+  } finally {
+    await closeServer(server);
+    resetFinancialTitleRuntimeForTests();
+  }
+}
+
+function titleBody(direction: "receivable" | "payable") {
+  return {
+    direction,
+    party_type: direction === "receivable" ? "customer" : "supplier",
+    party_name: direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a",
+    amount: 100,
+    due_date: "2027-03-10",
+    issue_date: "2027-01-10",
+  };
+}
+
+async function createTitle(baseUrl: string, tenant: Tenant, direction: "receivable" | "payable"): Promise<string> {
+  const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+    method: "POST",
+    headers: roleHeaders(tenant, "finance"),
+    body: titleBody(direction),
+  });
+  assert.equal(created.status, 201, `criação do título falhou: ${JSON.stringify(created.body)}`);
+  return created.body.data.id as string;
+}
+
+function roleHeaders(tenant: Tenant, role: string): Record<string, string> {
+  return { "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role };
+}
+
+function permissionHeaders(tenant: Tenant, role: string, permissions: readonly Permission[]): Record<string, string> {
+  return { ...roleHeaders(tenant, role), "x-permissions": permissions.join(",") };
+}
+
+async function requestJson(
+  baseUrl: string,
+  path: string,
+  options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
+) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: options.method ?? "GET",
+    headers: { "content-type": "application/json", ...options.headers },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+async function getBaseUrl(server: Server): Promise<string> {
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  assert.notEqual(address, null);
+  assert.notEqual(typeof address, "string");
+  return `http://127.0.0.1:${(address as AddressInfo).port}`;
+}
+
+async function closeServer(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-08-financial-classifications-rbac",
+  "reason": "Une os grants aprovados dos cadastros de classificação financeira (centro de custo e origem/histórico) ao contrato derivado: FIN/GEST leem, criam e editam, preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M12-08-PR-695",
+  "operations": [
+    { "kind": "grant", "role": "manager", "permission": "cost_centers:read", "after": "checklist_runs:reopen" },
+    { "kind": "grant", "role": "manager", "permission": "cost_centers:create", "after": "cost_centers:read" },
+    { "kind": "grant", "role": "manager", "permission": "cost_centers:update", "after": "cost_centers:create" },
+    { "kind": "grant", "role": "manager", "permission": "financial_categories:read", "after": "cost_centers:update" },
+    { "kind": "grant", "role": "manager", "permission": "financial_categories:create", "after": "financial_categories:read" },
+    { "kind": "grant", "role": "manager", "permission": "financial_categories:update", "after": "financial_categories:create" },
+    { "kind": "grant", "role": "finance", "permission": "cost_centers:read", "after": "cheques:update" },
+    { "kind": "grant", "role": "finance", "permission": "cost_centers:create", "after": "cost_centers:read" },
+    { "kind": "grant", "role": "finance", "permission": "cost_centers:update", "after": "cost_centers:create" },
+    { "kind": "grant", "role": "finance", "permission": "financial_categories:read", "after": "cost_centers:update" },
+    { "kind": "grant", "role": "finance", "permission": "financial_categories:create", "after": "financial_categories:read" },
+    { "kind": "grant", "role": "finance", "permission": "financial_categories:update", "after": "financial_categories:create" }
+  ]
+}

@@ -57,7 +57,7 @@ function actor(tenantId = randomUUID()): FinancialEntryActorContext {
     // B-SAN3-12a (§4.4) — desfazer conciliação passou a exigir `financial_entries:unreconcile` (ou a política da
     // organização). As provas deste arquivo são da SEMÂNTICA da conciliação, não do RBAC (que vive em
     // tests/b-san3-12a-unreconcile-policy.test.ts): o ator daqui carrega a permissão explicitamente.
-    permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile"],
+    permissions: ["financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:unreconcile", "financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete"],
   };
 }
 
@@ -1330,15 +1330,16 @@ test("[rota] idempotência da liquidação via API: replay mesmo client_action_i
     const account = await createAccount(baseUrl, seed.tenantA);
     const title = await createTitle(baseUrl, seed.tenantA, { amount: 500 });
     const cid = randomUUID();
+    const headers = authHeaders(seed.tenantA, "finance");
     const first = await requestJson(baseUrl, `/api/v1/financial-titles/${title.id}/pay`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, "finance"),
+      headers,
       body: { amount: 200, account_id: account.id, payment_method: "pix", client_action_id: cid },
     });
     assert.equal(first.status, 201);
     const replay = await requestJson(baseUrl, `/api/v1/financial-titles/${title.id}/pay`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, "finance"),
+      headers,
       body: { amount: 200, account_id: account.id, payment_method: "pix", client_action_id: cid },
     });
     assert.equal(replay.status, 409);

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M14-12-legacy-retention",
+  "reason": "B-LEG-M14-12: registra os dois acessos injetados ao repositório de ordens de retenção.",
+  "decisionRef": "prisma/migrations/20261202230000_add_legacy_retention/migration.sql",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/retention.service.ts\tPrismaLegacyRetentionOrderRepository.createPlanned\tthis.tx.legacyRetentionOrder\tlegacyRetentionOrder.create\tlegacy_retention_orders\tINJETADO\t×1",
+      "reason": "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/retention.service.ts\tPrismaLegacyRetentionOrderRepository.markExecuted\tthis.tx.legacyRetentionOrder\tlegacyRetentionOrder.updateMany\tlegacy_retention_orders\tINJETADO\t×1",
+      "reason": "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global."
+    }
+  ]
+}

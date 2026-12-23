@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { CHECKLIST_APPLICABILITY_ROLES } from "../src/modules/checklists/applicability/checklist-applicability.types.js";
+
 // CHECKLIST P1 PR-04a — GUARD ESTRUTURAL da tabela de regras de aplicabilidade, contra o PostgreSQL REAL.
 //
 // Por que este arquivo existe: a resolução em JS (tests/checklist-applicability-resolution.test.ts) prova a
@@ -100,19 +102,16 @@ if (!connectionString) {
     });
   });
 
-  test("etapa: o CHECK aceita exatamente as três fases do domínio e recusa o resto", async () => {
+  test("etapa: o CHECK aceita exatamente as fases do domínio e recusa o resto", async () => {
     await comCenario(connection, async ({ client, tenantId, templateId }) => {
-      for (const role of ["collection", "delivery", "generic"]) {
+      for (const role of CHECKLIST_APPLICABILITY_ROLES) {
         await client.query("SAVEPOINT fase");
         await inserirRegra(client, { tenantId, templateId, role });
         await client.query("ROLLBACK TO SAVEPOINT fase");
       }
 
-      // `custody_yard` é o caso concreto: a decisão do dono deixa em aberto se a custódia de pátio é um valor
-      // de etapa ou um discriminador próprio. Enquanto não houver decisão, o banco recusa — é melhor recusar
-      // do que aceitar um valor que metade do sistema não entende.
       await assert.rejects(
-        inserirRegra(client, { tenantId, templateId, role: "custody_yard" }),
+        inserirRegra(client, { tenantId, templateId, role: "custody_unknown" }),
         (error: unknown) => {
           assert.match(mensagem(error), /role_chk/);
           return true;

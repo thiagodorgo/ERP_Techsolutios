@@ -25,12 +25,31 @@ export type AppearanceScreen = {
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
   {
+    key: "credenciais-autoridade",
+    label: "Credenciais da autoridade",
+    options: [
+      { value: "A", label: "Blocos e lista" },
+      { value: "B", label: "Indicadores e gráficos" },
+      { value: "C", label: "Por pátio e painel do lado" },
+    ],
+  },
+  {
     key: "patios",
     label: "Pátios",
     options: [
       { value: "A", label: "Padrão" },
       { value: "B", label: "Analítica" },
       { value: "C", label: "Mesa de pátio" },
+    ],
+  },
+  // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
+  {
+    key: "usuarios",
+    label: "Usuários",
+    options: [
+      { value: "A", label: "Padrão fiel com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Saúde do acesso" },
     ],
   },
   // B-SAN3-22 — editor de modelo de checklist (referência `screen-refs/checklist-editor-estados-3opcoes.reference.html`).
@@ -74,6 +93,17 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Central de prioridades" },
     ],
   },
+  // B-NFSE-TELA (F2) — Documentos fiscais (`/finance/documentos-fiscais`; referência `screen-refs/nfse-3opcoes.reference.html`).
+  // Na ficha do processo, o painel "Notas fiscais de serviço" segue a aparência da ficha (`processo-dossie`).
+  {
+    key: "documentos-fiscais",
+    label: "Documentos fiscais",
+    options: [
+      { value: "A", label: "Painel na ficha e janela como a do sistema anterior" },
+      { value: "B", label: "Indicadores, andamento de cada nota e emissão em passos" },
+      { value: "C", label: "Fila fiscal e emissão dentro da ficha" },
+    ],
+  },
   // B-SAN3-24 (24a) — Cheques (referência `screen-refs/cheques-3opcoes.reference.html`, aprovada com as 3 opções em 11/11).
   {
     key: "cheques",
@@ -111,12 +141,24 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
   // "aprovo as telas de custos", 14/11, `D-DONO-1411-T5-TRES-OPCOES`); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
     key: "platform-cloud-billing",
-    label: "Cloud Billing",
+    label: "Custo da nuvem",
     scope: "platform",
     options: [
       { value: "A", label: "Fiel à referência" },
       { value: "B", label: "Analítica" },
       { value: "C", label: "Fechamento e grupos" },
+    ],
+  },
+  // B-ASS-10c-OPERACAO — Cobrança, no console da plataforma (maquete `cob-op-3opcoes.reference.html`, aprovada pelo dono em
+  // 20/11: "3 completo"); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
+  {
+    key: "platform-billing",
+    label: "Cobrança",
+    scope: "platform",
+    options: [
+      { value: "A", label: "Fiel ao console" },
+      { value: "B", label: "Mesa de revisão" },
+      { value: "C", label: "Por organização" },
     ],
   },
   // B-ASS-11 — Minha assinatura, a tela do cliente (referência `screen-refs/minha-assinatura-3opcoes.reference.html`,
@@ -139,6 +181,104 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "A", label: "Na ficha da OS" },
       { value: "B", label: "Duas vagas" },
       { value: "C", label: "Como o app vai ver" },
+    ],
+  },
+  // B-LEG-M08-05 (fatia 05b) — Notificações e AR (referência `screen-refs/notificacoes-ar-3opcoes.reference.html`, aprovada
+  // com as 3 opções em 11/12, D-CLAUDE-APROVA-MAQUETES-LOTE1-1112). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
+  {
+    key: "notificacoes-ar",
+    label: "Notificações e AR",
+    options: [
+      { value: "A", label: "Lista de hoje, com os envios no detalhe" },
+      { value: "B", label: "Painel analítico das cartas" },
+      { value: "C", label: "Fila de trabalho pelo próximo passo" },
+    ],
+  },
+  // B-LEG-M02-10 (fatia 10d, EMENDA 10d-AP) — Correção de vistoria no dossiê do veículo (referência
+  // `screen-refs/vistoria-correcao-3opcoes.reference.html`, D-CLAUDE-APROVA-MAQUETES-LOTE2-1112). Padrão A, sem entrada em
+  // SCREEN_DEFAULT_APPEARANCE. Contêiner: `VehicleDossieModal.tsx`.
+  {
+    key: "vistoria-correcao",
+    label: "Correção de vistoria",
+    options: [
+      { value: "A", label: "Nas abas de hoje, ação no cartão" },
+      { value: "B", label: "Indicadores, linha das versões e comparação" },
+      { value: "C", label: "Blocos clicáveis e linhas que abrem" },
+    ],
+  },
+  // B-LEG-M01-04 (fatia 04b) — Processos (lista) e Ficha do processo (referências `screen-refs/processos-3opcoes.reference.html`
+  // e `screen-refs/processo-dossie-3opcoes.reference.html`). Padrão A. Contêineres: `ProcessosPage.tsx` e
+  // `ProcessoDossiePage.tsx`.
+  {
+    key: "processos",
+    label: "Processos",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila de trabalho por etapa" },
+    ],
+  },
+  {
+    key: "processo-dossie",
+    label: "Ficha do processo",
+    options: [
+      { value: "A", label: "Página padrão, seções empilhadas" },
+      { value: "B", label: "Indicadores no topo e abas" },
+      { value: "C", label: "Resumo em blocos e seções que abrem" },
+    ],
+  },
+  // B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
+  // SCREEN_DEFAULT_APPEARANCE. Contêiner: `LeiloesPage.tsx`.
+  {
+    key: "leiloes",
+    label: "Leilões",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Agenda do leilão" },
+    ],
+  },
+  // B-LEG-M01-01 (fatia 01c) — Outros destinos e Ordens judiciais (referência
+  // `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, um seletor para as duas filas). Padrão A, sem
+  // entrada em SCREEN_DEFAULT_APPEARANCE. Contêineres: `OtherDestinationsPage.tsx` e `JudicialRemovalsPage.tsx`.
+  {
+    key: "outros-destinos",
+    label: "Outros destinos",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila do que falta depois da saída" },
+    ],
+  },
+  {
+    key: "ordens-judiciais",
+    label: "Ordens judiciais",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila do que falta depois da saída" },
+    ],
+  },
+  // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
+  {
+    key: "acervo-legado",
+    label: "Acervo do sistema velho",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Conferência da migração" },
+    ],
+  },
+  // B-LEG-M13-08 (fatia 08b) — Estoque (referência `screen-refs/estoque-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/inventory/pages/EstoquePage.tsx`.
+  {
+    key: "estoque",
+    label: "Estoque",
+    options: [
+      { value: "A", label: "Padrão fiel com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Mapa de custódia" },
     ],
   },
 ];

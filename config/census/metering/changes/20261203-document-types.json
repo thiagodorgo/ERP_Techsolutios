@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M12-03-document-types",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M12-03 (formas de pagamento).",
+  "decisionRef": "prisma/migrations/20261202000000_add_document_types/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "document_types"
+    }
+  ]
+}

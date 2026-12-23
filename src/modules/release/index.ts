@@ -1,3 +1,4 @@
+export * from "./legacy-billed-period-check.service.js";
 export * from "./release.controller.js";
 export * from "./release.dto.js";
 export * from "./release.repository.js";

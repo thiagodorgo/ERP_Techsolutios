@@ -47,8 +47,8 @@ class VehicleAssetHelper {
     MobileChecklistFieldOption(value: 'sedan', label: 'Sedan'),
     MobileChecklistFieldOption(value: 'pickup', label: 'Picape'),
     MobileChecklistFieldOption(value: 'van', label: 'Van'),
-    MobileChecklistFieldOption(value: 'truck', label: 'Caminhao'),
+    MobileChecklistFieldOption(value: 'truck', label: 'Caminhão'),
     MobileChecklistFieldOption(value: 'motorcycle', label: 'Motocicleta'),
-    MobileChecklistFieldOption(value: 'bus', label: 'Onibus'),
+    MobileChecklistFieldOption(value: 'bus', label: 'Ônibus'),
   ];
 }

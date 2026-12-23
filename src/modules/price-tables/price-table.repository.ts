@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { canReadBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import type {
   PriceTable,
   CreatePriceTableInput,
@@ -13,7 +14,9 @@ export interface PriceTableRepository {
   create(input: CreatePriceTableInput): Promise<PriceTable>;
   list(input: ListPriceTableInput): Promise<ListPriceTableResult>;
   findById(tenantId: string, priceTableId: string): Promise<PriceTable | undefined>;
-  update(input: UpdatePriceTableInput): Promise<PriceTable | undefined>;
+  // B-SEG-RECORTE-PATIO (F02) — `expectedBranchId` é a filial em que o alcance de escrita foi conferido: se a tabela
+  // mudou de filial nesse meio-tempo, nada é gravado e o retorno é `undefined`.
+  update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined>;
   // Ω5P PR-03 (F4) — busca SERVIDOR-SIDE das tabelas PUBLICADAS+ativas do BUCKET EXATO (scope/vehicle_category,
   // NULL casa NULL) cuja janela [valid_from, valid_to] SE SOBREPÕE a [from, to] (NULL = aberto ±∞). SEM teto de
   // página: o invariante de cobrança (resolveTariff + RN-TAR-01) NÃO pode depender do limit:100. Para "cobre a
@@ -26,6 +29,7 @@ export type FindPublishedInBucketInput = {
   readonly tenantId: string;
   readonly scope: string | null;
   readonly vehicleCategory: string | null;
+  readonly branchId?: string | null;
   readonly from: Date | null;
   readonly to: Date | null;
 };
@@ -62,6 +66,7 @@ export class InMemoryPriceTableRepository implements PriceTableRepository {
   async list(input: ListPriceTableInput): Promise<ListPriceTableResult> {
     const filtered = this.sorted()
       .filter((table) => table.tenantId === input.tenantId)
+      .filter((table) => input.readable === undefined || canReadBranchResource(input.readable, table.branchId ?? null))
       .filter((table) => input.isActive === undefined || table.isActive === input.isActive)
       .filter((table) => input.status === undefined || table.status === input.status)
       .filter((table) => matchesSearch(table, input.search));
@@ -88,13 +93,14 @@ export class InMemoryPriceTableRepository implements PriceTableRepository {
         table.isActive &&
         (table.scope ?? null) === input.scope &&
         (table.vehicleCategory ?? null) === input.vehicleCategory &&
+        (table.branchId ?? null) === (input.branchId ?? null) &&
         rangesOverlap(table.validFrom ?? null, table.validTo ?? null, input.from, input.to),
     );
   }
 
-  async update(input: UpdatePriceTableInput): Promise<PriceTable | undefined> {
+  async update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
     const current = await this.findById(input.tenantId, input.priceTableId);
-    if (!current) return undefined;
+    if (!current || (current.branchId ?? null) !== expectedBranchId) return undefined;
 
     if (input.name !== undefined && input.name !== current.name && this.hasName(input.tenantId, input.name)) {
       throw new PriceTableError(409, "PRICE_TABLE_CONFLICT", "duplicate_name", "A price table with this name already exists.");

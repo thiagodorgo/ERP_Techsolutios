@@ -10,17 +10,20 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
+import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
+import { EditTitleForm } from "../entries/components/EditTitleForm";
+import { LancamentoAvulsoForm } from "../entries/components/LancamentoAvulsoForm";
 import { financeErrorMessage, financeErrorReason } from "../entries/finance-errors";
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
-import { reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
+import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles } from "../titles/useFinancialTitles";
-import { entriesFiltersFor, financeStateSearch, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
@@ -54,17 +57,27 @@ export function FinanceiroPage() {
     readTitles: can("financial_titles:read"),
     readAccounts: can("financial_accounts:read"),
     pay: can("financial_entries:create"),
+    createEntry: can("financial_entries:create"),
     reconcile: can("financial_entries:update"),
     createAccount: can("financial_accounts:create"),
     unlinkCheque: can("cheques:unlink_title"),
     // E2/R5: cancelar o cheque já desvinculado — o gate exato da rota POST /cheques/:id/cancel.
     cancelCheque: can("cheques:update"),
+    // B-J4-FINANCEIRO-DIA: estorno segue a permissão efetiva `financial_entries:reverse` (nunca o nome do papel).
+    // super_admin/platform_admin ficam sem ela (catálogo em modo memória + DELETE migration + censo).
+    reverse: can("financial_entries:reverse"),
+    deleteEntry: can("financial_entries:update"),
+    updateTitle: can("financial_titles:update"),
+    deleteTitle: can("financial_titles:delete"),
   };
 
   const summary = useFinancialSummary();
   const accounts = useFinancialAccounts({ enabled: access.readAccounts });
-  const receivables = useFinancialTitles("receivable");
-  const payables = useFinancialTitles("payable");
+  // B-LEG-M04-10 — `?filtro=titulo:<UUID>` (o recebimento da quitação do pátio): a lista da aba lê também esse título.
+  const focusTitleId = focusedTitleId(state);
+  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null });
+  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null });
+  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
     const requested = accounts.items.find((account) => account.id === state.accountId);
@@ -147,8 +160,10 @@ export function FinanceiroPage() {
   const [payInitialAccountId, setPayInitialAccountId] = useState<string | null>(null);
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<{ entryId: string; text: string } | null>(null);
+  const [editTitle, setEditTitle] = useState<FinancialTitle | null>(null);
 
   const refreshSummary = summary.refresh;
   const refreshAccounts = accounts.refresh;
@@ -203,6 +218,59 @@ export function FinanceiroPage() {
     }
   }
 
+  async function reverseOne(entry: FinancialEntry) {
+    setEntryBusyId(entry.id);
+    setEntryMessage(null);
+    try {
+      // O estorno GERA o contra-lançamento em vez de editar o original: recarrega o extrato + agregados.
+      await actions.reverseEntry(entry.id);
+      void Promise.all([refreshEntries(true), refreshAggregates(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+    } finally {
+      setEntryBusyId(null);
+    }
+  }
+
+  async function deleteOneEntry(entry: FinancialEntry) {
+    setEntryBusyId(entry.id);
+    setEntryMessage(null);
+    try {
+      await actions.deleteEntry(entry.id);
+      void Promise.all([refreshEntries(true), refreshAggregates(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+    } finally {
+      setEntryBusyId(null);
+    }
+  }
+
+  async function deleteOneTitle(title: FinancialTitle) {
+    try {
+      await actions.deleteTitle(title.id);
+      setEditTitle((current) => (current?.id === title.id ? null : current));
+      void Promise.all([refreshReceivables(true), refreshPayables(true), refreshSummary(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: `title:${title.id}`, text: financeErrorMessage(error) });
+    }
+  }
+
+  const closeEditTitle = () => setEditTitle(null);
+  const editTitleForm = editTitle ? (
+    <EditTitleForm
+      key={editTitle.id}
+      title={editTitle}
+      accounts={accounts.items}
+      updateTitle={actions.updateTitle}
+      onDone={() => {
+        setEditTitle(null);
+        // O título atualizado continua na mesma lista (direction é imutável): recarrega receber + pagar + resumo.
+        void Promise.all([refreshReceivables(true), refreshPayables(true), refreshSummary(true)]);
+      }}
+      onClose={closeEditTitle}
+    />
+  ) : null;
+
   const summaryFailed = !summary.loading && summary.data.source === "fallback" && !summaryView.stale;
   const accountsFailed = access.readAccounts && !accounts.loading && accounts.source === "fallback";
   const stale = summaryView.stale || receivablesView.stale || payablesView.stale || accounts.stale || entries.stale;
@@ -220,6 +288,7 @@ export function FinanceiroPage() {
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
       actions={actions}
+      history={historyCategories}
       onDone={() => void refreshAll(true)}
       onClose={closePay}
     />
@@ -255,7 +324,8 @@ export function FinanceiroPage() {
     receivables: {
       items: receivablesView.value,
       loading: receivables.loading && !receivablesView.stale,
-      failed: !receivables.loading && receivables.source === "fallback" && !receivablesView.stale,
+      // A leitura pontual do título indicado que falha é ERRO da aba, mesmo com dado bom antigo (nunca "nada para este filtro").
+      failed: !receivables.loading && ((receivables.source === "fallback" && !receivablesView.stale) || receivables.focusFailed),
       total: receivables.total,
       hasMore: receivables.hasMore,
       loadingMore: receivables.loadingMore,
@@ -264,7 +334,7 @@ export function FinanceiroPage() {
     payables: {
       items: payablesView.value,
       loading: payables.loading && !payablesView.stale,
-      failed: !payables.loading && payables.source === "fallback" && !payablesView.stale,
+      failed: !payables.loading && ((payables.source === "fallback" && !payablesView.stale) || payables.focusFailed),
       total: payables.total,
       hasMore: payables.hasMore,
       loadingMore: payables.loadingMore,
@@ -281,6 +351,7 @@ export function FinanceiroPage() {
     entryMessage,
     onRetry: () => void refreshAll(false),
     onNewAccount: () => setNewAccountOpen(true),
+    onNewEntry: () => setNewEntryOpen(true),
     onPay: (title, initialAccountId) => {
       setPayTitle(title);
       setPayInitialAccountId(initialAccountId ?? null);
@@ -290,6 +361,11 @@ export function FinanceiroPage() {
     onCloseReconcile: () => setReconcileOp(null),
     reconcilePanel: reconcileEntry && reconcileInline ? { entryId: reconcileEntry.id, node: reconcileForm } : null,
     onUnreconcile: (entry) => void unreconcile(entry),
+    onReverse: (entry) => void reverseOne(entry),
+    onDeleteEntry: (entry) => void deleteOneEntry(entry),
+    onUpdateTitle: (title) => setEditTitle(title),
+    onDeleteTitle: (title) => void deleteOneTitle(title),
+    editTitlePanel: editTitle ? { titleId: editTitle.id, node: editTitleForm } : null,
   };
 
   const receivable = payTitle?.direction !== "payable";
@@ -307,6 +383,19 @@ export function FinanceiroPage() {
         <Modal title="Conciliar com o extrato do banco" open onClose={() => setReconcileOp(null)}>
           {reconcileForm}
         </Modal>
+      ) : null}
+
+      {newEntryOpen ? (
+        <LancamentoAvulsoForm
+          accounts={accounts.items}
+          history={historyCategories}
+          onCreate={actions.createEntry}
+          onCreated={() => {
+            setNewEntryOpen(false);
+            void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
+          }}
+          onClose={() => setNewEntryOpen(false)}
+        />
       ) : null}
 
       {newAccountOpen ? (

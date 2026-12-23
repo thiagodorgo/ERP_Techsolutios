@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-07-financial-institutions-rbac",
+  "reason": "Une os grants aprovados do cadastro de financeiras da main ao contrato derivado, preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M12-07-PR-687",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "financial_institutions:read", "after": "service_catalog:read" },
+    { "kind": "grant", "role": "super_admin", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "financial_institutions:read", "after": "service_catalog:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "manager", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "manager", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "technician", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "field_dispatcher", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "field_dispatcher", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "viewer", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "financial_institutions:read", "after": "service_catalog:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "operator", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "operator", "permission": "financial_institutions:manage", "after": "financial_institutions:read" },
+    { "kind": "grant", "role": "field_technician", "permission": "financial_institutions:read", "after": "suppliers:read" },
+    { "kind": "grant", "role": "auditor", "permission": "financial_institutions:read", "after": "suppliers:read" }
+  ]
+}

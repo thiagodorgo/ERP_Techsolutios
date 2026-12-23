@@ -15,6 +15,8 @@ import {
 import {
   ImpoundPaymentService,
   ONLINE_PAYMENT_TTL_MS,
+  ORGANIZATION_SCOPE_READER,
+  type ImpoundProcessScopePort,
   createMemoryImpoundPaymentService,
   getMemoryImpoundPaymentRepositoryForTests,
   resetImpoundPaymentRuntimeForTests,
@@ -37,6 +39,9 @@ const MS_PER_DAY = 86_400_000;
 const CPF = "529.982.247-25";
 const BODY = { payerName: "Maria da Silva", payerDocument: CPF };
 const OPEN = { isEnabled: async () => true };
+// B-SEG-RECORTE-PATIO F01 (EMENDA-READER): leitor ORGANIZATION explícito da fatia e o processo do cenário na organização do
+// ator (quem diz se ele existe continua sendo o repositório falso). Sem leitor o serviço responde 503 (falha fechada).
+const ORG_PROCESS: ImpoundProcessScopePort = { get: async () => ({}) };
 
 function actor(tenantId: string): ImpoundPaymentActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] };
@@ -78,6 +83,15 @@ async function activeProcess(tenantId: string, t0: Date, cap: DailyCap): Promise
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: process.id,
     expectedFrom: "RECEPTION",
@@ -109,18 +123,43 @@ async function addRemoval(tenantId: string, processId: string, amount: string): 
   });
 }
 
+function memoryChargeLists(): { charges: Array<Record<string, unknown>> } {
+  return getMemoryChargeRepositoryForTests() as unknown as { charges: Array<Record<string, unknown>> };
+}
+
 async function accrueDailies(tenantId: string, processId: string, count: number, unit: string): Promise<void> {
   const repo = getMemoryChargeRepositoryForTests();
+  const context = await repo.loadAccrualContext(tenantId, processId);
+  const capCount = context?.cap === "THIRTY_DAYS_LEGACY" ? 30 : 180;
+  const now = new Date();
   for (let seq = 1; seq <= count; seq += 1) {
-    await repo.accrueDailyCharge({
-      tenantId,
-      processId,
-      periodSeq: seq,
-      refDate: `2024-01-${String((seq % 28) + 1).padStart(2, "0")}`,
-      unitAmount: unit,
-      currency: "BRL",
-      occurredAt: new Date(),
-    });
+    const refDate = `2024-01-${String((seq % 28) + 1).padStart(2, "0")}`;
+    if (seq <= capCount) {
+      await repo.accrueDailyCharge({
+        tenantId,
+        processId,
+        periodSeq: seq,
+        refDate,
+        unitAmount: unit,
+        currency: "BRL",
+        occurredAt: now,
+      });
+    } else {
+      memoryChargeLists().charges.push({
+        id: randomUUID(),
+        tenantId,
+        processId,
+        kind: "DAILY",
+        periodSeq: seq,
+        refDate,
+        quantity: "1.00",
+        unitAmount: unit,
+        totalAmount: unit,
+        currency: "BRL",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
   }
 }
 
@@ -181,7 +220,7 @@ test("T-DOM-7 · (a) canal desligado por PADRÃO → 422 channel_disabled; nada 
   resetAll();
   const tenantId = randomUUID();
   const repository = fakeRepository(IN_RELEASE);
-  const service = new ImpoundPaymentService(repository, orgPort());
+  const service = new ImpoundPaymentService(repository, orgPort(), undefined, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   assert.equal(await reasonOf(service.create(actor(tenantId), randomUUID(), BODY)), "channel_disabled");
   assert.equal(repository.allIntentsForTests().length, 0);
   assert.equal(repository.outboxForTests().length, 0);
@@ -190,7 +229,7 @@ test("T-DOM-7 · (a) canal desligado por PADRÃO → 422 channel_disabled; nada 
 test("T-DOM-8 · (b) cada recusa do resolvedor vira 422 com o motivo, sem gravar nada", async () => {
   for (const refusal of PAYMENT_RESOLVER_REASONS) {
     const repository = fakeRepository(IN_RELEASE);
-    const service = new ImpoundPaymentService(repository, { resolve: async () => ({ ok: false, reason: refusal }) }, OPEN);
+    const service = new ImpoundPaymentService(repository, { resolve: async () => ({ ok: false, reason: refusal }) }, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
     assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), refusal);
     assert.equal(repository.allIntentsForTests().length, 0, `${refusal} gravou intenção`);
   }
@@ -198,17 +237,17 @@ test("T-DOM-8 · (b) cada recusa do resolvedor vira 422 com o motivo, sem gravar
 
 test("T-DOM-9 · P-REC-11b: a porta de conexão PADRÃO recusa com payment_mode_unset (sem modo, só baixa manual)", async () => {
   const repository = fakeRepository(IN_RELEASE);
-  const service = new ImpoundPaymentService(repository, undefined, OPEN);
+  const service = new ImpoundPaymentService(repository, undefined, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "payment_mode_unset");
   assert.equal(repository.allIntentsForTests().length, 0);
 });
 
 test("T-DOM-10 · (c) só com o processo em liberação STANDARD; processo de outra organização ou inexistente → 404", async () => {
   for (const state of [{ processStatus: "ACTIVE_CUSTODY" }, { processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "FOR_REPAIR" as const }, { processStatus: "RELEASE_IN_PROGRESS" }]) {
-    const service = new ImpoundPaymentService(fakeRepository(state), orgPort(), OPEN);
+    const service = new ImpoundPaymentService(fakeRepository(state), orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
     assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "release_not_started", JSON.stringify(state));
   }
-  const service = new ImpoundPaymentService(fakeRepository(undefined), orgPort(), OPEN);
+  const service = new ImpoundPaymentService(fakeRepository(undefined), orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "process_not_found");
 });
 
@@ -228,27 +267,27 @@ test("T-DOM-11 · (e) intenção viva: link aberto → 409 payment_already_pendi
     const processId = randomUUID();
     const repository = fakeRepository(IN_RELEASE);
     repository.seedIntentForTests(intentFixture(tenantId, processId, status));
-    const service = new ImpoundPaymentService(repository, orgPort(), OPEN);
+    const service = new ImpoundPaymentService(repository, orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
     assert.equal(await reasonOf(service.create(actor(tenantId), processId, BODY)), outcome, `irmã em ${status}`);
   }
 });
 
 test("T-DOM-12 · (f) conta sem os três meios → 422 payment_methods_insufficient", async () => {
   const repository = fakeRepository(IN_RELEASE);
-  const service = new ImpoundPaymentService(repository, orgPort(["pix", "credit_card"]), OPEN);
+  const service = new ImpoundPaymentService(repository, orgPort(["pix", "credit_card"]), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "payment_methods_insufficient");
   assert.equal(repository.allIntentsForTests().length, 0);
 });
 
 test("T-DOM-12b · (d) nada devido → 422 nothing_due", async () => {
-  const service = new ImpoundPaymentService(fakeRepository(IN_RELEASE, 0), orgPort(), OPEN);
+  const service = new ImpoundPaymentService(fakeRepository(IN_RELEASE, 0), orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "nothing_due");
 });
 
 test("T-DOM-12c · (g)/(h) com o runtime de memória: intenção pending no valor devido, referência open e linha de fila patio:<id> sem split", async () => {
   resetAll();
   const tenantId = randomUUID();
-  const processId = await activeProcess(tenantId, new Date(Date.now() - 10 * MS_PER_DAY), "SIX_MONTHS");
+  const processId = await activeProcess(tenantId, new Date(Date.now() - (5 * MS_PER_DAY + 60 * 60 * 1000)), "SIX_MONTHS");
   await addRemoval(tenantId, processId, "150.00");
   await accrueDailies(tenantId, processId, 5, "10.00");
   await createMemoryReleaseService().start(actor(tenantId), processId, { recipient_name: "R" });
@@ -297,7 +336,7 @@ test("T-DOM-28 · K1: conexão de OUTRA organização → 422 payment_connection
   const port: PaymentConnectionPort = {
     resolve: async () => ({ ok: true, account: { scope: "organization", connectionId: randomUUID(), ownerTenantId: foreign }, provider: "asaas", methods: PAYMENT_METHODS }),
   };
-  const service = new ImpoundPaymentService(repository, port, OPEN);
+  const service = new ImpoundPaymentService(repository, port, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   const outcome = await reasonOf(service.create(actor(tenantId), randomUUID(), BODY));
   assert.equal(outcome, "payment_connection_not_owned", `expected payment_connection_not_owned, got ${outcome}`);
   assert.equal(repository.allIntentsForTests().length, 0, "intenção nasceu na conta de outra organização");
@@ -315,7 +354,7 @@ test("T-DOM-29 · K1: escopo de GRUPO → 422 group_scope_unavailable até o REC
       methods: PAYMENT_METHODS,
     }),
   };
-  const service = new ImpoundPaymentService(repository, port, OPEN);
+  const service = new ImpoundPaymentService(repository, port, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   const outcome = await reasonOf(service.create(actor(tenantId), randomUUID(), BODY));
   assert.equal(outcome, "group_scope_unavailable", `expected group_scope_unavailable, got ${outcome}`);
   assert.equal(repository.allIntentsForTests().length, 0);
@@ -324,7 +363,7 @@ test("T-DOM-29 · K1: escopo de GRUPO → 422 group_scope_unavailable até o REC
 test("T-DOM-30 · K1: conexão da PRÓPRIA organização → a intenção nasce, com a conta da organização", async () => {
   const tenantId = randomUUID();
   const repository = fakeRepository(IN_RELEASE);
-  const service = new ImpoundPaymentService(repository, orgPort(), OPEN);
+  const service = new ImpoundPaymentService(repository, orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   const intent = await service.create(actor(tenantId), randomUUID(), BODY);
   assert.equal(intent.status, "pending");
   assert.equal(intent.account.scope, "organization");
@@ -340,11 +379,13 @@ test("T-ISO-1 · R-ISO: o serviço lança TenantRowsLeakError quando o repositó
     findById: async () => undefined,
     listByProcess: async () => [rowOfB],
     findLiveByProcess: async () => undefined,
+    findByClientAction: async () => undefined,
     withProcessLock: async (_tenantId, _processId, work) =>
       work({
         loadReleaseState: async () => IN_RELEASE,
         settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
         listByProcess: async () => [rowOfB],
+        findByClientAction: async () => undefined,
         insertIntent: async () => {
           throw new Error("não deveria gravar");
         },
@@ -352,7 +393,7 @@ test("T-ISO-1 · R-ISO: o serviço lança TenantRowsLeakError quando o repositó
         enqueue: async () => undefined,
       }),
   };
-  const service = new ImpoundPaymentService(leaking, orgPort(), OPEN);
+  const service = new ImpoundPaymentService(leaking, orgPort(), OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   await assert.rejects(service.list(actor(tenantA), processId), TenantRowsLeakError, "list devolveu a linha de B");
   await assert.rejects(service.getLive(actor(tenantA), processId), TenantRowsLeakError, "getLive devolveu a linha de B");
   await assert.rejects(service.create(actor(tenantA), processId, BODY), TenantRowsLeakError, "create leu a irmã de B");

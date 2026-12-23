@@ -48,14 +48,15 @@ type RawRecord = Record<string, unknown>;
 
 const editableStatuses = new Set(["draft", "returned"]);
 const expenseCategories: ExpenseCategory[] = [
-  { key: "fuel", label: "Combustivel", receiptRequired: true, defaultLimit: 300 },
-  { key: "meal", label: "Alimentacao", receiptRequired: true, defaultLimit: 150 },
+  { key: "fuel", label: "Combustível", receiptRequired: true, defaultLimit: 300 },
+  { key: "meal", label: "Alimentação", receiptRequired: true, defaultLimit: 150 },
   { key: "hotel", label: "Hotel", receiptRequired: true, defaultLimit: 800 },
-  { key: "toll", label: "Pedagio", receiptRequired: true },
+  { key: "toll", label: "Pedágio", receiptRequired: true },
   { key: "parking", label: "Estacionamento", receiptRequired: true },
   { key: "transport", label: "Transporte", receiptRequired: true },
   { key: "materials", label: "Materiais emergenciais", receiptRequired: true },
   { key: "other", label: "Outros", receiptRequired: false },
+  { key: "damage", label: "Dano", receiptRequired: true },
 ];
 
 type SyncEffect = {
@@ -136,10 +137,11 @@ export class ExpenseManagementService {
   }
 
   async addItem(actor: ExpenseActorContext, reportId: string, body: RawRecord) {
-    await this.loadReportReceivingItems(this.repository, actor, reportId);
-    const input = parseCreateItemCommand(actor.tenantId, reportId, body);
-
-    return this.insertItem(this.repository, actor, input);
+    const input = parseCreateItemCommand(actor.tenantId, reportId, body, actor.userId);
+    return this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+      await this.loadReportReceivingItems(repository, actor, reportId);
+      return this.insertItem(repository, actor, input);
+    });
   }
 
   async submitReport(actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {

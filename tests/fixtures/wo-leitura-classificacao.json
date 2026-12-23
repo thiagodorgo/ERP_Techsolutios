@@ -15,6 +15,24 @@
     "classe": "SEM-DADO-DE-OS",
     "nota": "permissão no serviço; work_order não registrado em attachment-entity-resolver"
   },
+  "GET /api/v1/auction-events": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/:eventId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/:eventId/eligible": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/:eventId/lot-dispatches": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/:eventId/lots": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/summary": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -24,6 +42,12 @@
   "GET /api/v1/authority-credentials": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-units": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/authority-units/:unitId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/billing/subscription": {
     "classe": "NAO-ALCANCADA"
   },
@@ -31,6 +55,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/branches/:branchId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/branches/:branchId/logo": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/cheques": {
@@ -48,7 +78,28 @@
   "GET /api/v1/commissions/calculations/mine": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/commissions/mine/overview": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/commissions/overview": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/commissions/payees": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/commissions/payees/:userId/overview": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/commissions/policies": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/commissions/rates": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/commissions/rates/mine": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/commissions/rates/payees/:userId/history": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/commissions/statements": {
@@ -58,6 +109,15 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/commissions/statements/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/cost-centers": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/cost-centers/:costCenterId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/cost-centers/usage": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/customers": {
@@ -73,24 +133,26 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId/attachments": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId/attachments/:attachmentId/download": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/dashboard/summary": {
     "classe": "AGREGADO·ESCOPO",
     "marcador": "canario:TITCANX"
+  },
+  "GET /api/v1/document-types": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/document-types/:documentTypeId": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/expense-categories": {
     "classe": "SEM-DADO-DE-OS"
@@ -114,6 +176,12 @@
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
   },
+  "GET /api/v1/faq": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/faq/:faqId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/field-locations/history": {
     "classe": "NAO-ALCANCADA"
   },
@@ -129,6 +197,21 @@
   "GET /api/v1/financial-accounts/:financialAccountId/balance": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-accounts/:financialAccountId/statement": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories/:financialCategoryId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories/origin-usage": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-categories/suggestion": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-entries": {
     "classe": "NAO-ALCANCADA"
   },
@@ -141,10 +224,19 @@
   "GET /api/v1/financial-entries/reconciliation-policy": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-institutions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/financial-institutions/:financialInstitutionId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/financial-periods": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-periods/:period": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-settlements": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/financial-summary": {
@@ -156,24 +248,55 @@
   "GET /api/v1/financial-titles/:financialTitleId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-titles/:financialTitleId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/financial-titles/next-document": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fines": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines/:fineId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/configuration": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/documents": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/documents/:documentId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/process-summaries": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:fuelLogId": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:id/payable": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/geo/cep/:cep": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/geographic-codes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/geographic-codes/:codeId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/group-panel/scope": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/group-panel/summary": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/health": {
@@ -185,6 +308,24 @@
   },
   "GET /api/v1/health/worker": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/holidays": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/holidays/:holidayId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-inspection-review": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-notifications": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-notifications/to-notify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-presentations": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
@@ -198,11 +339,20 @@
   "GET /api/v1/impound-processes/:processId/auction/settlement": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/charge-comments": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/checklist-runs": {
     "classe": "SEM-DADO-DE-OS"
@@ -210,25 +360,133 @@
   "GET /api/v1/impound-processes/:processId/custody-history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/documents/:documentId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/documents/:documentId/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/entry-charge-options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/entry-charges": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/exit-documents/:documentType": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/exit-documents/prints": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/fiscal-documents": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/inspection": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/inspection/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/issuing-letterhead": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/impound-processes/:processId/online-payment": {
+  "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/online-payment": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/online-payments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/parties": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/parties/insights": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/qr-label": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/received-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/carrier-check": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/release/legacy-billed-period/review": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/release/term": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/settlement-receipts": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/verify": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/auction-funnel": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/branch-options": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/entry-charge-preview": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/entry-charge-suggestion": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/entry-options": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/exit-aggregates": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/legacy-billed-periods/queue": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-qr/:code": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/insurance-policies": {
@@ -249,6 +507,9 @@
   "GET /api/v1/inventory-items/:itemId/custody-summary": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/inventory-items/consumption-ranking": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/jurisdiction-defaults": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -258,20 +519,56 @@
   "GET /api/v1/jurisdiction-profiles/:profileId": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/maintenance-orders": {
+  "GET /api/v1/legacy-archive/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId/attachments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/issues": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/media-uploads/:uploadId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/letter-cadastros/auctioneers": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/letter-cadastros/authority-seals": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/letter-cadastros/signatories": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/maintenance-orders": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:maintenanceOrderId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:maintenanceOrderId/items": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/odometer-suggestion": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me": {
     "classe": "SEM-DADO-DE-OS"
@@ -301,6 +598,12 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/technician/stock": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-checklists/:processId/available": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/mobile/yard-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/navigation/menu": {
@@ -352,6 +655,54 @@
   "GET /api/v1/operator-profiles/:profileId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/parties": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/:partyId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/:partyId/bank-accounts": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/:partyId/personal-data": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/authorized-transporters": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/bank-accounts/:accountId/events": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/duplicates": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/limits": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/external-lookups/me": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/branches/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/organization": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/legal-entities/yards/:targetId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/merges": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/process-filters/preferences": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/parties/registry": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/parties/registry/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -365,6 +716,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/economic-groups/:groupId/history": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/economic-groups/:groupId/managers": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/fx-rates": {
@@ -395,6 +749,15 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/providers/:provider": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/providers/:provider/tariffs": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/reconciliations": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/reconciliations/:id": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/statements": {
@@ -478,10 +841,82 @@
   "GET /api/v1/price-tables/:priceTableId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/price-tables/yard-sheets": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/price-tables/yard-sheets/:sheetId/items": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/professional-statements": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/professional-statements/:groupId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-vehicles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-vehicles/:vehicleId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-orders": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-orders/:purchaseOrderId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-quotes": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/purchase-quotes/:quoteId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reference-documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reference-documents/:documentId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/financial-titles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/financial-titles/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/notification-edicts": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/notification-edicts/print": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/process-movements": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/process-movements/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/process-movements/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/removals/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/scopes": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/stock": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/roles": {
@@ -491,10 +926,10 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-catalog": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-catalog/:serviceId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/service-quotes": {
     "classe": "SEM-DADO-DE-OS",
@@ -533,10 +968,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/tariffs": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/tariffs/:tariffId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/teams": {
     "classe": "SEM-DADO-DE-OS"
@@ -583,10 +1018,22 @@
   "GET /api/v1/tenants/:tenantId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/tow-drivers": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/tow-drivers/:driverId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/users": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/users/:userId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/users/:userId/access-scope": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/users/:userId/permission-grants": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/vehicle-identities": {
@@ -595,11 +1042,17 @@
   "GET /api/v1/vehicle-identities/:identityId": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/vehicles": {
+  "GET /api/v1/vehicle-types": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/vehicles/:vehicleId": {
+  "GET /api/v1/vehicle-types/:vehicleTypeId": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/vehicles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/vehicles/:vehicleId": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/work-orders": {
     "classe": "LISTA·FILTRO-SERVIDOR",
@@ -625,6 +1078,14 @@
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:COMCANX"
   },
+  "GET /api/v1/work-orders/:workOrderId/evidences": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "canario:EVIDCANX"
+  },
+  "GET /api/v1/work-orders/:workOrderId/evidences/:evidenceId/download": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "binario:png-semente"
+  },
   "GET /api/v1/work-orders/:workOrderId/financial-items": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:ITEMCANX"
@@ -632,6 +1093,10 @@
   "GET /api/v1/work-orders/:workOrderId/map-start-points": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:ENDCANX"
+  },
+  "GET /api/v1/work-orders/:workOrderId/route": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:os"
   },
   "GET /api/v1/work-orders/:workOrderId/timeline": {
     "classe": "OS·LEITURA-ESCOPO",
@@ -678,6 +1143,14 @@
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
+  "MIDDLEWARE /api/v1/group-panel · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/impound-processes · domainErrorHandler": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
   "MIDDLEWARE /api/v1/me · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
@@ -686,11 +1159,19 @@
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
+  "MIDDLEWARE /api/v1/mobile · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
   "MIDDLEWARE /api/v1/navigation · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/navigation · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/parties · domainErrorHandler": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

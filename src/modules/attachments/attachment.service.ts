@@ -16,7 +16,17 @@ import {
   type AttachmentUpload,
 } from "./attachment.storage.js";
 import type { Attachment, AttachmentActorContext } from "./attachment.types.js";
-import { AttachmentError } from "./attachment.types.js";
+import {
+  AttachmentError,
+  CUSTODY_DOCUMENT_ENTITY_TYPE,
+  CUSTODY_DOCUMENT_TYPES,
+  USER_TERM_IDENTITY_DOCUMENT_TYPES,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
+  OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
+  OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
+  isCustodyDocumentType,
+  isUserTermIdentityDocumentType,
+} from "./attachment.types.js";
 import { parseRequiredEntityType, parseRequiredUuid } from "./attachment.validators.js";
 
 export class AttachmentService {
@@ -33,7 +43,7 @@ export class AttachmentService {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
     const descriptor = this.requireDescriptor(entityType);
-    this.requirePermission(actor, descriptor.permRead);
+    this.requireReadPermissions(actor, descriptor);
     await this.assertOwnership(actor, descriptor, entityId);
     return this.repository.listAttachments(actor.tenantId, entityType, entityId);
   }
@@ -49,12 +59,23 @@ export class AttachmentService {
     entityTypeRaw: string,
     entityIdRaw: string,
     upload: AttachmentUpload,
+    // B-LEG-M12-11b — só o logo da filial pede SVG seguro (decisão de código, nunca do env nem da rota genérica).
+    options: { readonly allowSafeSvg?: boolean } = {},
   ): Promise<Attachment> {
     const entityType = parseRequiredEntityType(entityTypeRaw);
     const entityId = parseRequiredUuid(entityIdRaw, "entityId");
     const descriptor = this.requireDescriptor(entityType);
     this.requirePermission(actor, descriptor.permCreate);
     await this.assertOwnership(actor, descriptor, entityId);
+    await this.assertWritable(actor, descriptor, entityId);
+
+    if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE && !upload.file.mimeType.toLowerCase().startsWith("image/")) {
+      throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "identity_image_required", "User term identity attachments must be images.");
+    }
+    if ((entityType === OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE || entityType === OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE) && !isPngOrJpeg(upload.file.mimeType)) {
+      throw new AttachmentError(415, "ATTACHMENT_UNSUPPORTED_MEDIA_TYPE", "official_artifact_image_required", "Official letter artifacts must be PNG or JPG images.");
+    }
+    const publicMetadata = this.buildAttachmentMetadata(entityType, upload);
 
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id → 409,
     // ANTES de escanear/armazenar.
@@ -74,6 +95,7 @@ export class AttachmentService {
       buffer: upload.file.buffer,
       declaredMimeType: upload.file.mimeType,
       allowedMimeTypes: readChecklistStorageConfig().allowedMimeTypes,
+      allowSafeSvg: options.allowSafeSvg === true,
       scan: {
         tenantId: actor.tenantId,
         evidenceId: entityId,
@@ -106,7 +128,7 @@ export class AttachmentService {
         storageKey: stored.storageKey,
         status: "stored",
         clientActionId: upload.clientActionId,
-        metadata: upload.description ? { description: upload.description } : {},
+        metadata: publicMetadata,
         uploadedBy: actor.userId,
         createdBy: actor.userId,
       });
@@ -122,7 +144,7 @@ export class AttachmentService {
   }
 
   async getAttachmentDownload(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<AttachmentDownload> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (descriptor) => descriptor.permRead);
+    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireReadPermissions(a, descriptor));
     // Gate de download (RN-ANEXO-04, forward-compat AV-assíncrono): só 'stored' pode ser baixado.
     if (attachment.status !== "stored") {
       throw new AttachmentError(409, "ATTACHMENT_NOT_READY", "attachment_not_ready", "Attachment is not ready for download.");
@@ -130,8 +152,38 @@ export class AttachmentService {
     return resolveAttachmentDownload(attachment);
   }
 
+  /** Narrow binary read for the branch logo. Authorization to use this path belongs to BranchService. */
+  async getBranchLogoDownload(tenantId: string, branchId: string, attachmentId: string): Promise<AttachmentDownload> {
+    const attachment = await this.repository.findById(tenantId, attachmentId);
+    if (!attachment) {
+      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    }
+    if (attachment.entityType !== "branch" || attachment.entityId !== branchId) {
+      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    }
+    if (attachment.status !== "stored") {
+      throw new AttachmentError(409, "ATTACHMENT_NOT_READY", "attachment_not_ready", "Attachment is not ready for download.");
+    }
+    return resolveAttachmentDownload(attachment);
+  }
+
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (descriptor) => descriptor.permUpdate);
+    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requirePermission(a, descriptor.permUpdate));
+    // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
+    // anexo marcado (pela PK já carregada, sem consultar receipt_snapshot) nunca sofre exclusão lógica nem física.
+    // Troca/remoção do logo da filial segue desvinculando-o da filial; linha e blob ficam para a reimpressão.
+    if (attachment.metadata.retainedForManualSettlementReceipt === true) {
+      throw new AttachmentError(
+        409,
+        "ATTACHMENT_RETAINED",
+        "attachment_retained_by_receipt",
+        "Attachment is retained by a settlement receipt and cannot be deleted.",
+      );
+    }
+    const descriptor = this.resolver.descriptorFor(attachment.entityType);
+    if (descriptor) {
+      await this.assertWritable(actor, descriptor, attachment.entityId);
+    }
     const removed = await this.repository.deleteAttachment(actor.tenantId, attachment.id);
     if (!removed) {
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
@@ -147,7 +199,7 @@ export class AttachmentService {
   private async loadOwnedAttachment(
     actor: AttachmentActorContext,
     attachmentIdRaw: string,
-    permissionOf: (descriptor: AttachmentEntityDescriptor) => Permission,
+    authorize: (actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor) => void,
   ): Promise<Attachment> {
     const attachmentId = parseRequiredUuid(attachmentIdRaw, "attachmentId");
     const attachment = await this.repository.findById(actor.tenantId, attachmentId);
@@ -159,11 +211,37 @@ export class AttachmentService {
       // Integridade: row gravada com um entity_type fora da allow-list vigente.
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
-    this.requirePermission(actor, permissionOf(descriptor));
+    authorize(actor, descriptor);
     await this.assertOwnership(actor, descriptor, attachment.entityId);
     return attachment;
   }
 
+  // B-LEG-M02-07 — metadados do documento de custódia: nome (description) + tipo (documentType, enum aditivo).
+  // documentType é metadado SÓ de custody_document; valor fora do enum é recusado (422) — nunca gravado. Para outras entidades o campo é ignorado (mesmo padrão de stage/position).
+  private buildAttachmentMetadata(entityType: string, upload: AttachmentUpload): Record<string, unknown> {
+    const metadata: Record<string, unknown> = {};
+    if (upload.description) {
+      metadata.description = upload.description;
+    }
+    if (upload.documentType && entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
+      if (!isCustodyDocumentType(upload.documentType)) {
+        throw new AttachmentError(422, "ATTACHMENT_INVALID", "invalid_document_type", `document_type must be one of: ${CUSTODY_DOCUMENT_TYPES.join(", ")}.`);
+      }
+      metadata.documentType = upload.documentType;
+    }
+    if (entityType === USER_TERM_IDENTITY_ENTITY_TYPE) {
+      if (!upload.documentType || !isUserTermIdentityDocumentType(upload.documentType)) {
+        throw new AttachmentError(
+          422,
+          "ATTACHMENT_INVALID",
+          "invalid_document_type",
+          `document_type must be one of: ${USER_TERM_IDENTITY_DOCUMENT_TYPES.join(", ")}.`,
+        );
+      }
+      metadata.documentType = upload.documentType;
+    }
+    return metadata;
+  }
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {
     const descriptor = this.resolver.descriptorFor(entityType);
     if (!descriptor) {
@@ -178,6 +256,15 @@ export class AttachmentService {
     }
   }
 
+  // Conjunção de leitura (listar/baixar): exige permRead E cada permissão adicional do descriptor.
+  // Nunca `some`/OR: a falta de qualquer chave → 403.
+  private requireReadPermissions(actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor): void {
+    this.requirePermission(actor, descriptor.permRead);
+    for (const permission of descriptor.additionalReadPermissions ?? []) {
+      this.requirePermission(actor, permission);
+    }
+  }
+
   private async assertOwnership(
     actor: AttachmentActorContext,
     descriptor: AttachmentEntityDescriptor,
@@ -188,9 +275,26 @@ export class AttachmentService {
       throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
     }
   }
+
+  private async assertWritable(
+    actor: AttachmentActorContext,
+    descriptor: AttachmentEntityDescriptor,
+    entityId: string,
+  ): Promise<void> {
+    if (descriptor.assertWritable) {
+      await descriptor.assertWritable(actor, entityId);
+    }
+  }
 }
 
-const memoryRepository = new InMemoryAttachmentRepository();
+function isPngOrJpeg(mimeType: string): boolean {
+  return mimeType.toLowerCase() === "image/png" || mimeType.toLowerCase() === "image/jpeg";
+}
+
+const memoryRepository = new InMemoryAttachmentRepository(async (mutation) => {
+  const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+  await getMemoryReleaseRepositoryForTests().syncCustodyDocumentRequirementForTests(mutation);
+});
 let defaultServicePromise: Promise<AttachmentService> | undefined;
 
 export function createMemoryAttachmentService(resolver: AttachmentEntityResolver = createDefaultAttachmentEntityResolver()): AttachmentService {
@@ -225,7 +329,7 @@ async function createPrismaAttachmentService(): Promise<AttachmentService> {
  * 422/503 já existiam e ficam idênticos (contrato vigente, afirmado por `attachments-crud.test.ts`); o
  * 415 é a família nova do sniff, com o `reason` dizendo QUAL das três recusas de conteúdo ocorreu.
  */
-function toAttachmentGateError(error: unknown): unknown {
+export function toAttachmentGateError(error: unknown): unknown {
   if (!(error instanceof UploadGateError)) return error;
   const status = uploadGateStatus(error.kind);
   if (status === 422) {

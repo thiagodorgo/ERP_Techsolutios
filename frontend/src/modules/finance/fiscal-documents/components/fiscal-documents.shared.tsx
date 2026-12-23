@@ -1,0 +1,466 @@
+import { AlertTriangle, CheckCircle2, Clock, FileText, Hourglass, ReceiptText, XCircle } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+
+import { DenseTable } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list/types";
+import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
+import { FISCAL_SITUATION, RECIPIENT_LABEL, formatBrl, formatDateTime, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
+import { FISCAL_DOCUMENT_STATUSES, type FiscalDocument, type FiscalDocumentDetail, type FiscalDocumentDetailWithCapabilities, type FiscalDocumentStatus } from "../fiscal-documents.types";
+import type { FiscalDocumentsState } from "../useFiscalDocuments";
+import { FiscalDocumentActions, type FiscalActionsHost, type FiscalNotice } from "./FiscalDocumentActions";
+
+// B-NFSE-TELA (F2) — peças das 3 aparências da tela "Documentos fiscais" (`/finance/documentos-fiscais`), no padrão
+// `D-PADRAO-BLOCOS-CLICAVEIS` (referências `nfse-3opcoes.reference.html` e `financeiro-ab.reference.html`; tela-modelo
+// `WorkOrdersPage` e a irmã `ChequesPage`): indicadores e blocos que FILTRAM a lista (o filtro aparece no chip e sai
+// com um clique), linha de UMA altura sem botão, clique/Enter/Espaço abre o detalhe logo abaixo (um por vez). Só
+// composição: os números vêm do resumo do SERVIDOR (nunca somados aqui) e "Parada na prefeitura" é o `isStuck` dele.
+
+export type FiscalFilter = { readonly status: FiscalDocumentStatus | null; readonly yardId: string | null; readonly archived: boolean };
+export const EMPTY_FISCAL_FILTER: FiscalFilter = { status: null, yardId: null, archived: false };
+
+export type FiscalDetailState = { readonly loading: boolean; readonly detail: FiscalDocumentDetail | null; readonly failed: boolean };
+
+export type FiscalDocumentsViewModel = FiscalActionsHost & {
+  readonly list: FiscalDocumentsState;
+  readonly filter: FiscalFilter;
+  readonly onFilter: (next: FiscalFilter) => void;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly onPage: (page: number) => void;
+  readonly yards: readonly { readonly id: string; readonly name: string }[];
+  readonly details: Readonly<Record<string, FiscalDetailState>>;
+  readonly onOpen: (document: FiscalDocument) => void;
+  readonly onRetry: () => void;
+  // F5 — o aviso da página: leva o resultado de uma ação quando a linha já saiu da lista. As ações vêm de `FiscalActionsHost`.
+  readonly notice: FiscalNotice | null;
+};
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function yardNameOf(model: FiscalDocumentsViewModel, yardId: string): string {
+  return model.yards.find((yard) => yard.id === yardId)?.name ?? "—";
+}
+
+export function SituationPill({ situation }: { readonly situation: FiscalSituation }) {
+  const tone = FISCAL_SITUATION[situation];
+  return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
+}
+
+export function FiscalHeader() {
+  return (
+    <PageHeader
+      kicker="FINANCEIRO"
+      title="Documentos fiscais"
+      subtitle="As notas fiscais de serviço dos pátios: o que está emitido, o que espera a prefeitura e o que voltou com recusa. A nota é emitida na ficha do processo."
+      actions={
+        <Link className="pat-btn" to="/patios/processos?aba=liberados">
+          <FileText size={15} aria-hidden="true" />
+          Ir aos processos liberados
+        </Link>
+      }
+    />
+  );
+}
+
+/** Faixa de desatualizado (§7): o dado anterior fica na tela. */
+export function FiscalStates({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  return (
+    <>
+      {model.notice ? (
+        <div className={model.notice.tone === "warning" ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--info"} role="status" data-aviso-fiscal="">
+          <span style={{ flex: 1 }}>{model.notice.text}</span>
+          <button type="button" className="pat-link" onClick={() => model.onNotice(null)}>
+            Dispensar
+          </button>
+        </div>
+      ) : null}
+      {model.list.stale ? <StaleDataBanner lastUpdatedAt={model.list.lastUpdatedAt} onRetry={model.onRetry} /> : null}
+    </>
+  );
+}
+
+/** Erro sem dado e acesso não permitido (§7): substituem o corpo da tela. */
+export function FiscalBlocking({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  if (model.list.forbidden) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não consulta as notas fiscais desta organização. Fale com o administrador da sua organização." />;
+  }
+  if (model.list.failed) {
+    return (
+      <StatePanel
+        tone="error"
+        title="Não foi possível carregar as notas fiscais"
+        detail="A consulta ao servidor falhou. Nenhuma nota foi enviada ou alterada. Tente de novo em instantes."
+        actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />}
+      />
+    );
+  }
+  return null;
+}
+
+export function isBlocking(model: FiscalDocumentsViewModel): boolean {
+  return model.list.forbidden || (model.list.failed && !model.list.stale);
+}
+
+function KpiSkeleton() {
+  return (
+    <div className="pat-kpi" aria-hidden="true" data-state="loading">
+      <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
+      <div className="pat-skel" style={{ width: "70%", height: 22, marginTop: 12 }} />
+      <div className="pat-skel" style={{ width: "50%", height: 10, marginTop: 8 }} />
+    </div>
+  );
+}
+
+export function CountSkeleton({ width = 18 }: { readonly width?: number }) {
+  return <span className="pat-skel" aria-hidden="true" data-state="loading" style={{ display: "inline-block", width, height: 11, verticalAlign: "middle" }} />;
+}
+
+/** Indicadores do SERVIDOR (resumo do escopo do usuário). Cada um filtra a lista. */
+export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocumentsViewModel; readonly columns?: 4 | 5 }) {
+  const summary = model.list.data?.summary ?? null;
+  const loading = model.list.loading && summary === null;
+  if (loading) {
+    return (
+      <div className={`pat-kpi-row pat-kpi-row--${columns}`} aria-busy="true">
+        {Array.from({ length: columns }).map((_, index) => (
+          <KpiSkeleton key={index} />
+        ))}
+      </div>
+    );
+  }
+  const go = (status: FiscalDocumentStatus | null) => model.onFilter({ ...model.filter, status: model.filter.status === status ? null : status });
+  const count = (status: FiscalDocumentStatus) => summary?.byStatus[status] ?? 0;
+  return (
+    <div className={`pat-kpi-row pat-kpi-row--${columns}`}>
+      <KpiStatCard
+        icon={ReceiptText}
+        iconColor="var(--color-status-info)"
+        iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
+        value={summary ? summary.total : "Indisponível"}
+        label="Notas fiscais"
+        hint={summary ? `${formatBrl(summary.totalAmount)} em notas` : "o servidor não respondeu"}
+        pressed={model.filter.status === null}
+        onClick={() => model.onFilter({ ...model.filter, status: null })}
+        ariaLabel={`Notas fiscais: ${summary?.total ?? "indisponível"} — mostrar todas`}
+      />
+      <KpiStatCard
+        icon={CheckCircle2}
+        iconColor="var(--color-status-success)"
+        iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))"
+        value={count("CONFIRMED")}
+        label="Emitidas"
+        hint="confirmadas pela prefeitura"
+        pressed={model.filter.status === "CONFIRMED"}
+        onClick={() => go("CONFIRMED")}
+        ariaLabel={`Emitidas: ${count("CONFIRMED")} — filtrar a lista`}
+      />
+      <KpiStatCard
+        icon={Hourglass}
+        iconColor="var(--color-status-service)"
+        iconBg="color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))"
+        value={count("PROCESSING")}
+        label="Em processamento"
+        hint={summary && summary.stuck > 0 ? `${plural(summary.stuck, "parada", "paradas")} na prefeitura há 2 dias ou mais` : "nenhuma parada na prefeitura"}
+        tag={summary && summary.stuck > 0 ? { label: "trava o cálculo do pátio", bg: "color-mix(in srgb, var(--color-status-service) 12%, var(--surface-panel))", fg: "var(--color-status-service)" } : undefined}
+        border={summary && summary.stuck > 0 ? "color-mix(in srgb, var(--color-status-service) 40%, var(--surface-panel))" : undefined}
+        pressed={model.filter.status === "PROCESSING"}
+        onClick={() => go("PROCESSING")}
+        ariaLabel={`Em processamento: ${count("PROCESSING")}, ${summary?.stuck ?? 0} paradas — filtrar a lista`}
+      />
+      {columns === 5 ? (
+        <KpiStatCard
+          icon={Clock}
+          iconColor="var(--color-neutral-700)"
+          iconBg="var(--color-neutral-50)"
+          value={count("UNKNOWN")}
+          label="Sem confirmação"
+          hint="o envio saiu e a resposta não veio"
+          pressed={model.filter.status === "UNKNOWN"}
+          onClick={() => go("UNKNOWN")}
+          ariaLabel={`Sem confirmação: ${count("UNKNOWN")} — filtrar a lista`}
+        />
+      ) : null}
+      <KpiStatCard
+        icon={XCircle}
+        iconColor="var(--color-status-danger)"
+        iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))"
+        value={count("REJECTED")}
+        label="Rejeitadas"
+        hint="a prefeitura recusou"
+        border={count("REJECTED") > 0 ? "color-mix(in srgb, var(--color-status-danger) 40%, var(--surface-panel))" : undefined}
+        pressed={model.filter.status === "REJECTED"}
+        onClick={() => go("REJECTED")}
+        ariaLabel={`Rejeitadas: ${count("REJECTED")} — filtrar a lista`}
+      />
+    </div>
+  );
+}
+
+/** Blocos por situação (contagem do servidor), que filtram a lista. */
+export function StatusBlocks({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  const summary = model.list.data?.summary ?? null;
+  return (
+    <div className="financeiro-bc__blocks" role="group" aria-label="Situação da nota">
+      {FISCAL_DOCUMENT_STATUSES.map((status) => {
+        const pressed = model.filter.status === status;
+        const count = summary?.byStatus[status];
+        return (
+          <button
+            key={status}
+            type="button"
+            className="financeiro-bc__block"
+            aria-pressed={pressed}
+            aria-label={`${FISCAL_SITUATION[status].label}: ${count ?? "carregando"} — filtrar a lista`}
+            onClick={() => model.onFilter({ ...model.filter, status: pressed ? null : status })}
+          >
+            {FISCAL_SITUATION[status].label}
+            {count === undefined ? <CountSkeleton /> : <b>{count}</b>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function YardSelect({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  if (model.yards.length === 0) return null;
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center" }}>
+      <span className="sr-only">Pátio</span>
+      <select className="pat-select" value={model.filter.yardId ?? ""} onChange={(event) => model.onFilter({ ...model.filter, yardId: event.currentTarget.value || null })}>
+        <option value="">Todos os pátios</option>
+        {model.yards.map((yard) => (
+          <option key={yard.id} value={yard.id}>
+            {yard.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). Ao lado do pátio; o chip sai num clique. */
+export function ArchivedToggle({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  const pressed = model.filter.archived;
+  return (
+    <button
+      type="button"
+      className="financeiro-bc__block"
+      aria-pressed={pressed}
+      aria-label={pressed ? "Arquivadas — mostrar as notas da lista normal" : "Arquivadas — mostrar só as notas arquivadas"}
+      onClick={() => model.onFilter({ ...model.filter, archived: !pressed })}
+    >
+      Arquivadas
+    </button>
+  );
+}
+
+export function filterLabel(model: FiscalDocumentsViewModel): string | null {
+  const parts: string[] = [];
+  if (model.filter.archived) parts.push("arquivadas");
+  if (model.filter.status) parts.push(FISCAL_SITUATION[model.filter.status].label.toLocaleLowerCase("pt-BR"));
+  if (model.filter.yardId) parts.push(yardNameOf(model, model.filter.yardId));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+export function FilterChipBar({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  const label = filterLabel(model);
+  if (!label) return null;
+  return (
+    <div className="pat-filtro-chip-bar" style={{ padding: "10px 18px 0" }}>
+      <span className="pat-filtro-chip">
+        {`Filtro: ${label}`}
+        <button type="button" onClick={() => model.onFilter(EMPTY_FISCAL_FILTER)} aria-label="Limpar o filtro da lista">
+          ✕
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}</span>
+      <span className="pat-ab-detail-val">{children}</span>
+    </div>
+  );
+}
+
+/** O detalhe de uma nota: as propriedades e o caminho para a ficha do processo (onde a nota é emitida). */
+export function FiscalDetail({ model, document, withProgress }: { readonly model: FiscalDocumentsViewModel; readonly document: FiscalDocument; readonly withProgress: boolean }) {
+  const state = model.details[document.id];
+  const detail = state?.detail ?? null;
+  const situation = situationOf(document);
+  const pending = state?.loading ? "carregando…" : "—";
+  // A situação do detalhe (relida do servidor) vale mais que a da linha, que pode estar uma leitura atrás.
+  const shownStatus = detail?.status ?? document.status;
+  // F5 — os botões de ação só nascem com as `capabilities` do SERVIDOR, lidas do detalhe (sem o campo, nenhum aparece).
+  const actionsDetail: FiscalDocumentDetailWithCapabilities | null = detail && detail.capabilities ? { ...detail, capabilities: detail.capabilities } : null;
+  const ficha = (
+    <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(document.processId)}`}>
+      Abrir a ficha do processo
+    </Link>
+  );
+  return (
+    <div className="pat-ab-detail-content" data-detalhe-de={document.id}>
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <Prop label="Número">{document.number ? `nº ${document.number}` : "ainda sem número"}</Prop>
+          <Prop label="Valor">{formatBrl(document.totalAmount)}</Prop>
+          <Prop label="Emitida para">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</Prop>
+          <Prop label="Pátio">{yardNameOf(model, document.yardId)}</Prop>
+        </div>
+        <div className="pat-ab-detail-col">
+          <Prop label="Situação">
+            <SituationPill situation={situation} />
+          </Prop>
+          <Prop label="Enviada à prefeitura">{formatDateTime(document.issuedAt)}</Prop>
+          {withProgress || document.status === "CONFIRMED" ? <Prop label="Confirmada em">{detail ? formatDateTime(detail.confirmedAt) : pending}</Prop> : null}
+          {document.status === "CANCELLED" ? <Prop label="Cancelada em">{detail ? formatDateTime(detail.cancelledAt) : pending}</Prop> : null}
+          {document.status === "REJECTED" ? <Prop label="Motivo da recusa">{detail ? (detail.rejectionMessage ?? "a prefeitura não informou") : pending}</Prop> : null}
+          {(shownStatus === "CANCELLED" || shownStatus === "CANCELLING") && detail?.cancelReason ? <Prop label="Motivo do cancelamento">{detail.cancelReason}</Prop> : null}
+          {detail?.archivedAt ? <Prop label="Arquivada em">{formatDateTime(detail.archivedAt)}</Prop> : null}
+        </div>
+      </div>
+      {situation === "STUCK" ? (
+        <p role="note" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--color-status-service)", margin: "8px 0 0" }}>
+          <AlertTriangle size={13} aria-hidden="true" />
+          Em processamento há 2 dias ou mais: o cálculo de débitos do pátio fica travado até a prefeitura responder.
+        </p>
+      ) : null}
+      {document.status === "UNKNOWN" ? (
+        <p role="note" style={{ fontSize: 12, color: "var(--color-neutral-700)", margin: "8px 0 0" }}>
+          O envio saiu, mas a prefeitura não confirmou. O sistema consulta a prefeitura antes de qualquer novo envio: a nota não sai duas vezes.
+        </p>
+      ) : null}
+      {shownStatus === "CONFIRMED" && detail?.cancelReason ? (
+        <p role="note" style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--color-status-warning)", margin: "8px 0 0" }}>
+          <AlertTriangle size={13} aria-hidden="true" />
+          Há um pedido de cancelamento sem confirmação da prefeitura. Confira antes de usar esta nota.
+        </p>
+      ) : null}
+      {state?.failed ? (
+        <p role="alert" style={{ fontSize: 12, color: "var(--color-status-danger)", margin: "8px 0 0" }}>
+          Não foi possível carregar o detalhe desta nota. Os dados da linha seguem valendo.
+        </p>
+      ) : null}
+      {actionsDetail ? (
+        <FiscalDocumentActions host={model} document={document} detail={actionsDetail}>
+          {ficha}
+        </FiscalDocumentActions>
+      ) : (
+        <div className="pat-ab-detail-actions">{ficha}</div>
+      )}
+    </div>
+  );
+}
+
+/** A lista de uma linha por nota; clicar (ou Enter/Espaço) abre o detalhe logo abaixo, um por vez. */
+export function FiscalTable({ model, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly withProgress?: boolean }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const rows = model.list.data?.items ?? [];
+  const toggle = (document: FiscalDocument) => {
+    setOpenKey((current) => (current === document.id ? null : document.id));
+    if (openKey !== document.id) model.onOpen(document);
+  };
+  const columns: DenseColumn<FiscalDocument>[] = [
+    {
+      key: "number",
+      header: "NÚMERO",
+      width: "14%",
+      render: (d) => (d.number ? <b style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>{`nº ${d.number}`}</b> : <span className="pat-cell-muted">sem número</span>),
+    },
+    { key: "yard", header: "PÁTIO", render: (d) => yardNameOf(model, d.yardId) },
+    { key: "recipient", header: "EMITIDA PARA", width: "15%", render: (d) => (d.recipientRole ? RECIPIENT_LABEL[d.recipientRole] : "—") },
+    { key: "amount", header: "VALOR", width: "13%", align: "right", tabular: true, render: (d) => <b>{formatBrl(d.totalAmount)}</b> },
+    { key: "status", header: "SITUAÇÃO", width: "19%", render: (d) => <SituationPill situation={situationOf(d)} /> },
+    { key: "issued", header: "ENVIADA EM", width: "16%", render: (d) => <span className="pat-cell-muted">{formatDateTime(d.issuedAt)}</span> },
+  ];
+  return (
+    <DenseTable
+      columns={columns}
+      rows={rows}
+      keyForRow={(d) => d.id}
+      sort={null}
+      onSort={() => undefined}
+      onRowClick={toggle}
+      expandedKey={openKey}
+      renderDetail={(d) => <FiscalDetail model={model} document={d} withProgress={withProgress} />}
+      cellTitle={(d, key) => (key === "yard" ? yardNameOf(model, d.yardId) : key === "status" ? FISCAL_SITUATION[situationOf(d)].label : undefined)}
+    />
+  );
+}
+
+export function FiscalListStates({ model, children }: { readonly model: FiscalDocumentsViewModel; readonly children: ReactNode }) {
+  if (model.list.loading) {
+    return (
+      <div aria-busy="true" aria-label="Carregando as notas fiscais">
+        {Array.from({ length: 6 }).map((_, row) => (
+          <div key={row} style={{ display: "flex", gap: 14, padding: "12px 18px", borderBottom: "1px solid var(--color-neutral-50)" }}>
+            {Array.from({ length: 6 }).map((__, col) => (
+              <span key={col} className="pat-skel" style={{ width: col === 1 ? "30%" : "12%", height: 12 }} />
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if ((model.list.data?.items.length ?? 0) === 0) {
+    return filterLabel(model) ? (
+      <StatePanel embedded tone="empty" title="Nenhuma nota com este filtro" detail="Tire o filtro acima para ver todas as notas." />
+    ) : (
+      <StatePanel embedded tone="empty" title="Nenhuma nota fiscal ainda" detail="As notas saem da ficha de cada processo, depois da liberação." />
+    );
+  }
+  return <>{children}</>;
+}
+
+/** Paginação do SERVIDOR (`page`/`pageSize`), com a biblioteca (`TablePager`). */
+export function FiscalPager({ model }: { readonly model: FiscalDocumentsViewModel }) {
+  const pagination = model.list.data?.pagination;
+  if (!pagination || model.list.loading || pagination.totalItems === 0) return null;
+  const start = (pagination.page - 1) * model.pageSize + 1;
+  const end = start + (model.list.data?.items.length ?? 0) - 1;
+  return (
+    <TablePager
+      pageSize={model.pageSize}
+      onPageSize={() => model.onPage(1)}
+      pageSizeOptions={[model.pageSize]}
+      rangeLabel={`${start}–${end} de ${plural(pagination.totalItems, "nota", "notas")}`}
+      onPrev={() => model.onPage(Math.max(1, pagination.page - 1))}
+      onNext={() => model.onPage(pagination.page + 1)}
+      canPrev={pagination.page > 1}
+      canNext={pagination.page < pagination.totalPages}
+    />
+  );
+}
+
+export function FiscalListPanel({ model, title, withBlocks = true, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly title?: string; readonly withBlocks?: boolean; readonly withProgress?: boolean }) {
+  const total = model.list.data?.pagination.totalItems;
+  return (
+    <section className="financeiro-bc__panel" aria-label={title ?? "Lista de notas fiscais"}>
+      <div className="financeiro-bc__toolbar">
+        {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
+        <YardSelect model={model} />
+        <ArchivedToggle model={model} />
+        <span className="pat-os-count" style={{ marginLeft: "auto" }} aria-busy={model.list.loading ? true : undefined}>
+          {model.list.loading || total === undefined ? <CountSkeleton width={64} /> : plural(total, "nota", "notas")}
+        </span>
+      </div>
+      {withBlocks ? <StatusBlocks model={model} /> : null}
+      <FilterChipBar model={model} />
+      <div style={{ marginTop: 10 }}>
+        <FiscalListStates model={model}>
+          <FiscalTable model={model} withProgress={withProgress} />
+        </FiscalListStates>
+      </div>
+      <FiscalPager model={model} />
+    </section>
+  );
+}

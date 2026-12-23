@@ -166,6 +166,13 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       if (tenantId) {
+        // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+        // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+        await client.$transaction([
+          client.$executeRawUnsafe("ALTER TABLE financial_title_changes DISABLE TRIGGER financial_title_changes_block_mutation"),
+          client.$executeRawUnsafe("DELETE FROM financial_title_changes WHERE tenant_id = $1::uuid", tenantId),
+          client.$executeRawUnsafe("ALTER TABLE financial_title_changes ENABLE TRIGGER financial_title_changes_block_mutation"),
+        ]);
         for (const table of ["financial_entries", "financial_titles", "financial_accounts", "financial_period_closes", "tenant_settings", "audit_logs", "user_role_assignments"]) {
           await client.$executeRawUnsafe(`delete from ${table} where tenant_id = $1::uuid`, tenantId);
         }

@@ -1,13 +1,18 @@
+import '../../../shared/theme/ps_cores.dart';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/network/api_error.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
-import '../domain/signature_strokes.dart';
+import '../domain/checklist_signature_answer.dart';
+import '../domain/signature_image.dart';
 import 'signature_pad.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -56,7 +61,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     await repo.load();
     final schema = await repo.getSchema(widget.checklistId);
     if (schema == null) {
-      throw Exception('Schema nao encontrado: ${widget.checklistId}');
+      throw Exception('Schema não encontrado: ${widget.checklistId}');
     }
     // D-CHK-DISPATCH-CREATE — o guincheiro BAIXA a run pré-criada pelo despacho;
     // não a cria. Lista vazia = aguardando despacho.
@@ -89,7 +94,50 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         _controllers[e.key] = ctrl;
       }
     }
-    return _RunData(schema: schema, runId: run.localId);
+    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
+    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
+    // conflito e a marca de trabalho guardado no aparelho.
+    YardCorrectionInfo? correction;
+    String? blockedNotice;
+    var awaitingSend = false;
+    if (widget.kind == MobileChecklistRunKind.yardEntry) {
+      correction = await repo.yardCorrectionInfo(run.localId);
+      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
+      awaitingSend = (await repo.localRunIdsWithPendingActions(
+        widget.workOrderId,
+      )).contains(run.localId);
+    }
+    return _RunData(
+      schema: schema,
+      runId: run.localId,
+      offline: resolution.offline,
+      correction: correction,
+      blockedNotice: blockedNotice,
+      awaitingSend: awaitingSend,
+    );
+  }
+
+  /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
+  /// ficou preso na vistoria anterior volta para a fila endereçado à sucessora.
+  Future<void> _reattachCorrectionWork(ChecklistRepository repo) async {
+    final reenviados = await repo.reattachConflictedWorkToCorrection(
+      widget.workOrderId,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          reenviados > 0
+              ? '$reenviados registro(s) da vistoria anterior voltaram para a '
+                    'fila de envio.'
+              : 'Nada pendente da vistoria anterior.',
+        ),
+      ),
+    );
+    setState(() {
+      _lastRepo = null;
+      _runFuture = null;
+    });
   }
 
   void _onAnswer(
@@ -120,7 +168,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       if (mounted) {
         context.pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Checklist concluido com sucesso.')),
+          const SnackBar(content: Text('Checklist concluído com sucesso.')),
         );
       }
     } catch (e) {
@@ -156,6 +204,21 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     );
   }
 
+  Future<MobileChecklistAttachmentMetadata> _attachSignature(
+    ChecklistRepository repo,
+    String runId,
+    String fieldId,
+    Uint8List bytes,
+  ) => repo.addAttachment(
+    runId: runId,
+    fieldId: fieldId,
+    fileName: 'assinatura.png',
+    mimeType: 'image/png',
+    sizeBytes: bytes.length,
+    captureSource: 'signature_pad',
+    bytes: bytes,
+  );
+
   TextEditingController _ctrl(String fieldId) =>
       _controllers.putIfAbsent(fieldId, () => TextEditingController());
 
@@ -176,6 +239,14 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       future: _ensureFuture(repo),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
+          // A-09: sem termo técnico nem UUID visível — mensagem segura em
+          // PT-BR por tipo de erro (acesso negado tem a frase do campo).
+          final mensagem = switch (snapshot.error) {
+            ApiUnauthorizedError() =>
+              'Acesso não permitido. Fale com o responsável pelo pátio.',
+            ApiError(:final safeMessage) => safeMessage,
+            _ => 'Não foi possível abrir a vistoria agora. Tente novamente.',
+          };
           return ErpScaffold(
             showAppBar: false,
             body: Column(
@@ -184,9 +255,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   title: 'Checklist',
                   onBack: () => Navigator.of(context).maybePop(),
                 ),
-                Expanded(
-                  child: Center(child: Text(snapshot.error!.toString())),
-                ),
+                Expanded(child: Center(child: Text(mensagem))),
               ],
             ),
           );
@@ -234,7 +303,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               MobileScreenHeader(
                 title: schema.title,
                 subtitle: totalRequired > 0
-                    ? 'Obrigatorios: $answeredRequired/$totalRequired'
+                    ? 'Obrigatórios: $answeredRequired/$totalRequired'
                     : null,
                 onBack: () => Navigator.of(context).maybePop(),
                 trailing: MobilePill(
@@ -245,7 +314,89 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               if (totalRequired > 0)
                 LinearProgressIndicator(
                   value: answeredRequired / totalRequired,
-                  semanticsLabel: 'Progresso dos campos obrigatorios',
+                  semanticsLabel: 'Progresso dos campos obrigatórios',
+                ),
+              // B-LEG-M02-10c — estados da correção e do offline (pátio):
+              // motivo/versões em PT-BR, aviso honesto de conflito e a marca
+              // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
+              // Só na vistoria de pátio: o layout das fases de OS não muda.
+              if (widget.kind == MobileChecklistRunKind.yardEntry &&
+                  (data.correction != null ||
+                      data.blockedNotice != null ||
+                      data.awaitingSend ||
+                      data.offline))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (data.correction != null)
+                        _CorrectionBanner(
+                          info: data.correction!,
+                          onReattach: () => _reattachCorrectionWork(repo),
+                        ),
+                      if (data.blockedNotice != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 20,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onErrorContainer,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    data.blockedNotice!,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (data.awaitingSend || data.offline)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.cloud_off,
+                                size: 16,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  data.offline
+                                      ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
+                                      : 'Trabalho salvo no aparelho — aguardando envio.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               Expanded(
                 child: ListView.separated(
@@ -280,6 +431,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                       onAnswer: (answer) => _onAnswer(repo, runId, answer),
                       pickAndAttach: (fieldId, source) =>
                           _doPickAndAttach(repo, runId, fieldId, source),
+                      attachSignature: (fieldId, bytes) =>
+                          _attachSignature(repo, runId, fieldId, bytes),
                     );
                   },
                 ),
@@ -301,6 +454,10 @@ class _RunData {
     required this.schema,
     required this.runId,
     this.deliveryUnverified = false,
+    this.offline = false,
+    this.correction,
+    this.blockedNotice,
+    this.awaitingSend = false,
   });
 
   final MobileChecklistSchema schema;
@@ -310,6 +467,81 @@ class _RunData {
 
   /// B-SAN3-14 — sem sinal, a entrega que o servidor nunca confirmou.
   final bool deliveryUnverified;
+
+  /// B-LEG-M02-10c — dados desatualizados/offline e estados da correção.
+  final bool offline;
+  final YardCorrectionInfo? correction;
+  final String? blockedNotice;
+  final bool awaitingSend;
+}
+
+/// B-LEG-M02-10c — a vistoria corrigida (Q6=A: a gestão reabre, o campo
+/// recebe a tarefa). Mostra o motivo declarado pela gestão quando o recibo do
+/// replay já o trouxe, e deixa claro que a versão anterior permanece guardada.
+/// Nunca promete "correção concluída": a tarefa está em andamento, e o que
+/// estava preso na vistoria anterior só reenvia por escolha do campo.
+class _CorrectionBanner extends StatelessWidget {
+  const _CorrectionBanner({required this.info, required this.onReattach});
+
+  final YardCorrectionInfo info;
+  final VoidCallback onReattach;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.fact_check_outlined,
+                size: 20,
+                color: colors.onSecondaryContainer,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Vistoria em correção',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            info.reopenReason != null
+                ? 'Motivo informado pela gestão: ${info.reopenReason}'
+                : 'A gestão reabriu esta vistoria. O motivo aparece após a '
+                      'sincronização.',
+            style: TextStyle(color: colors.onSecondaryContainer),
+          ),
+          if (info.hasPreviousVersion) ...[
+            const SizedBox(height: 4),
+            Text(
+              'A versão anterior permanece guardada para consulta.',
+              style: TextStyle(color: colors.onSecondaryContainer),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onReattach,
+              icon: const Icon(Icons.replay, size: 18),
+              label: const Text('Reenviar trabalho da vistoria anterior'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +557,7 @@ class _FieldCard extends StatelessWidget {
     required this.kind,
     required this.onAnswer,
     required this.pickAndAttach,
+    required this.attachSignature,
     this.answer,
     this.vehicleType,
   });
@@ -342,6 +575,11 @@ class _FieldCard extends StatelessWidget {
     EvidenceCaptureSource source,
   )
   pickAndAttach;
+  final Future<MobileChecklistAttachmentMetadata> Function(
+    String fieldId,
+    Uint8List bytes,
+  )
+  attachSignature;
 
   @override
   Widget build(BuildContext context) {
@@ -361,7 +599,7 @@ class _FieldCard extends StatelessWidget {
                   ),
                 ),
                 if (field.required)
-                  const Text(' *', style: TextStyle(color: Colors.red)),
+                  Text(' *', style: TextStyle(color: context.psCores.erro)),
               ],
             ),
             if (field.description != null) ...[
@@ -399,7 +637,7 @@ class _FieldCard extends StatelessWidget {
         controller: ctrl,
         decoration: const InputDecoration(
           border: OutlineInputBorder(),
-          hintText: 'Digite o numero',
+          hintText: 'Digite o número',
         ),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         onChanged: (v) => onAnswer(
@@ -411,7 +649,7 @@ class _FieldCard extends StatelessWidget {
         ),
       ),
       MobileChecklistFieldType.boolean => SwitchListTile(
-        title: Text(answer?.boolValue == true ? 'Sim' : 'Nao'),
+        title: Text(answer?.boolValue == true ? 'Sim' : 'Não'),
         value: answer?.boolValue ?? false,
         contentPadding: EdgeInsets.zero,
         onChanged: (v) => onAnswer(
@@ -469,7 +707,7 @@ class _FieldCard extends StatelessWidget {
         controller: ctrl,
         decoration: const InputDecoration(
           border: OutlineInputBorder(),
-          hintText: 'Adicione observacoes',
+          hintText: 'Adicione observações',
         ),
         maxLines: 4,
         onChanged: (v) => onAnswer(
@@ -498,12 +736,13 @@ class _FieldCard extends StatelessWidget {
           '/checklists/$checklistId/run/acknowledgement?runId=$runId',
         ),
         icon: const Icon(Icons.verified_user_outlined),
-        label: const Text('Registrar ciencia'),
+        label: const Text('Registrar ciência'),
       ),
       MobileChecklistFieldType.signature => _SignatureField(
         field: field,
         answer: answer,
         onAnswer: onAnswer,
+        attachSignature: attachSignature,
         deliveryMode: kind == MobileChecklistRunKind.delivery,
       ),
       _ => Container(
@@ -585,7 +824,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
       children: [
         InputDecorator(
           decoration: const InputDecoration(
-            labelText: 'Tipo de veiculo',
+            labelText: 'Tipo de veículo',
             border: OutlineInputBorder(),
             contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           ),
@@ -616,7 +855,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         ),
         const SizedBox(height: 12),
         Text(
-          'Vista do veiculo',
+          'Vista do veículo',
           style: Theme.of(
             context,
           ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
@@ -635,7 +874,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                   border: Border.all(
                     color: selected
                         ? Theme.of(context).colorScheme.primary
-                        : Colors.grey.shade300,
+                        : context.psCores.borda,
                     width: selected ? 2 : 1,
                   ),
                   borderRadius: BorderRadius.circular(8),
@@ -650,7 +889,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) => Icon(
                           Icons.directions_car_outlined,
-                          color: Colors.grey.shade400,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                     ),
@@ -661,7 +900,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                         fontSize: 10,
                         color: selected
                             ? Theme.of(context).colorScheme.primary
-                            : Colors.grey.shade600,
+                            : context.psCores.textoMudo,
                         fontWeight: selected
                             ? FontWeight.w700
                             : FontWeight.normal,
@@ -771,13 +1010,13 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
             children: [
               Icon(
                 Icons.check_circle_outline,
-                color: Colors.green.shade600,
+                color: context.psCores.sucesso,
                 size: 16,
               ),
               const SizedBox(width: 4),
               Text(
                 'Evidencia registrada',
-                style: TextStyle(color: Colors.green.shade600, fontSize: 13),
+                style: TextStyle(color: context.psCores.sucesso, fontSize: 13),
               ),
               const SizedBox(width: 8),
               const Chip(label: Text('Pendente sync')),
@@ -906,6 +1145,7 @@ class _SignatureField extends StatelessWidget {
   const _SignatureField({
     required this.field,
     required this.onAnswer,
+    required this.attachSignature,
     this.answer,
     this.deliveryMode = false,
   });
@@ -913,22 +1153,92 @@ class _SignatureField extends StatelessWidget {
   final MobileChecklistField field;
   final MobileChecklistAnswer? answer;
   final void Function(MobileChecklistAnswer) onAnswer;
+  final Future<MobileChecklistAttachmentMetadata> Function(
+    String fieldId,
+    Uint8List bytes,
+  )
+  attachSignature;
   final bool deliveryMode;
 
   String get _title =>
       deliveryMode ? 'Assinatura de quem recebeu' : field.label;
 
-  Future<void> _capture(BuildContext context) async {
-    final encoded = await showSignatureCaptureSheet(
-      context,
-      title: _title,
-      initial: answer?.textValue,
+  String get _role =>
+      field.metadata?['signatureRole'] ??
+      (deliveryMode ? 'responsible' : 'inspector');
+
+  MobileChecklistSignatureAnswer? get _signature =>
+      MobileChecklistSignatureAnswer.tryDecode(answer?.textValue);
+
+  Future<String?> _askName(BuildContext context) async {
+    var name = _signature?.name ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Identificação de quem assina'),
+        content: TextFormField(
+          key: const Key('signature-name'),
+          initialValue: name,
+          autofocus: true,
+          onChanged: (value) => name = value,
+          decoration: const InputDecoration(
+            labelText: 'Nome completo',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('signature-name-confirm'),
+            onPressed: () {
+              final normalizedName = name.trim();
+              if (normalizedName.isNotEmpty) {
+                Navigator.of(dialogContext).pop(normalizedName);
+              }
+            },
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
     );
+  }
+
+  Future<void> _capture(BuildContext context) async {
+    final name = await _askName(context);
+    if (name == null || !context.mounted) return;
+    final encoded = await showSignatureCaptureSheet(context, title: _title);
     if (encoded == null) return;
+    final bytes = await SignatureImage.renderPng(encoded);
+    if (bytes.isEmpty) return;
+    final attachment = await attachSignature(field.id, bytes);
     onAnswer(
       MobileChecklistAnswer(
         fieldId: field.id,
-        textValue: encoded.isEmpty ? null : encoded,
+        textValue: MobileChecklistSignatureAnswer(
+          status: 'signed',
+          role: _role,
+          name: name,
+          attachmentId: attachment.localId,
+        ).encode(),
+        answeredAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _refuse(BuildContext context) async {
+    final name = await _askName(context);
+    if (name == null) return;
+    onAnswer(
+      MobileChecklistAnswer(
+        fieldId: field.id,
+        textValue: MobileChecklistSignatureAnswer(
+          status: 'refused',
+          role: _role,
+          name: name,
+        ).encode(),
         answeredAt: DateTime.now(),
       ),
     );
@@ -936,7 +1246,9 @@ class _SignatureField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasInk = SignatureStrokes.hasInk(answer?.textValue);
+    final signature = _signature;
+    final hasSignature = signature?.isSigned == true;
+    final refused = signature?.isRefused == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -949,35 +1261,45 @@ class _SignatureField extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (hasInk) ...[
-          SignaturePad(
-            key: const Key('signature-preview'),
-            controller: SignaturePadController(initial: answer!.textValue),
-            height: 120,
-            readOnly: true,
-          ),
-          const SizedBox(height: 8),
+        if (hasSignature || refused) ...[
           Row(
             children: [
               Icon(
                 Icons.check_circle_outline,
-                color: Colors.green.shade600,
+                color: refused
+                    ? context.psCores.atencao
+                    : context.psCores.sucesso,
                 size: 16,
               ),
               const SizedBox(width: 4),
               Text(
-                'Assinatura registrada',
-                style: TextStyle(color: Colors.green.shade600, fontSize: 13),
+                refused ? 'Recusa registrada' : 'Assinatura registrada',
+                style: TextStyle(
+                  color: refused
+                      ? context.psCores.atencao
+                      : context.psCores.sucesso,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 8),
         ],
-        OutlinedButton.icon(
-          key: const Key('signature-open'),
-          onPressed: () => _capture(context),
-          icon: const Icon(Icons.draw_outlined),
-          label: Text(hasInk ? 'Refazer assinatura' : 'Assinar'),
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('signature-open'),
+              onPressed: () => _capture(context),
+              icon: const Icon(Icons.draw_outlined),
+              label: Text(hasSignature ? 'Refazer assinatura' : 'Assinar'),
+            ),
+            TextButton(
+              key: const Key('signature-refuse'),
+              onPressed: () => _refuse(context),
+              child: const Text('Registrar recusa'),
+            ),
+          ],
         ),
       ],
     );
@@ -1005,19 +1327,23 @@ class _PhotoRow extends StatelessWidget {
           width: 56,
           height: 48,
           decoration: BoxDecoration(
-            color: hasAttachment ? Colors.green.shade50 : Colors.grey.shade100,
+            color: hasAttachment
+                ? context.psCores.sucessoFundo
+                : context.psCores.superficie2,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: hasAttachment
-                  ? Colors.green.shade300
-                  : Colors.grey.shade300,
+                  ? context.psCores.sucesso
+                  : context.psCores.borda,
             ),
           ),
           child: Icon(
             hasAttachment
                 ? Icons.check_circle_outline
                 : Icons.add_a_photo_outlined,
-            color: hasAttachment ? Colors.green.shade600 : Colors.grey,
+            color: hasAttachment
+                ? context.psCores.sucesso
+                : context.psCores.textoMudo,
             size: 24,
           ),
         ),
@@ -1030,7 +1356,9 @@ class _PhotoRow extends StatelessWidget {
               Text(
                 hasAttachment ? 'Evidencia registrada' : 'Sem evidencia',
                 style: TextStyle(
-                  color: hasAttachment ? Colors.green.shade600 : Colors.grey,
+                  color: hasAttachment
+                      ? context.psCores.sucesso
+                      : context.psCores.textoMudo,
                   fontSize: 12,
                 ),
               ),

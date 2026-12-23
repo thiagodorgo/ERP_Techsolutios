@@ -32,9 +32,13 @@ export type MaintenanceOrder = {
   readonly completedAt?: Date;
   readonly cost?: number;
   readonly supplier?: string;
+  // B-FROTA-COMPRAS fatia (a) — fornecedor TIPADO (FK composta tenant-first). `supplier` segue como rótulo legado.
+  readonly supplierId?: string;
   readonly odometer?: number;
   // Ω4C PR-06 — data prevista da PRÓXIMA manutenção, por TEMPO (D-Ω4C-MANUT-NEXTDUE-NOTIF).
   readonly nextDueAt?: Date;
+  /** B-FROTA-TRACCAR-KM — limiar da preventiva por km, independente do alerta por data. */
+  readonly nextDueOdometer?: number;
   readonly description: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -81,6 +85,7 @@ export type UpdateMaintenanceOrderInput = Partial<
     | "supplier"
     | "odometer"
     | "nextDueAt"
+    | "nextDueOdometer"
     | "description"
     | "isActive"
     | "updatedBy"
@@ -88,6 +93,8 @@ export type UpdateMaintenanceOrderInput = Partial<
 > & {
   readonly tenantId: string;
   readonly maintenanceOrderId: string;
+  // `null` desfaz o vínculo tipado; ausente = não mexe.
+  readonly supplierId?: string | null;
 };
 
 export class MaintenanceOrderError extends Error {

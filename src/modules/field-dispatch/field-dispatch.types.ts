@@ -28,6 +28,29 @@ export const FIELD_DISPATCH_EVENTS = [
   "field_dispatch_checklist_run_failed",
 ] as const;
 
+// B-APP-ACEITE-DESPACHO — as chaves INTERNAS do recibo durável da decisão do técnico (gravadas no metadado do evento da
+// transição, na mesma transação). São autoridade de idempotência, não dado público: `toFieldDispatchEventDto` projeta só
+// `FIELD_DISPATCH_PUBLIC_EVENT_METADATA_KEYS`, e estas nunca entram lá.
+export const FIELD_DISPATCH_SYNC_RECEIPT_KEYS = {
+  clientActionId: "sync_client_action_id",
+  actorUserId: "sync_actor_user_id",
+  payloadFingerprint: "sync_payload_fingerprint",
+} as const;
+
+// O que um evento de despacho pode mostrar fora do servidor (allowlist). Cada chave é a que algum produtor grava hoje:
+// `reason`/`observation` (status), `operatorUserId`/`previousOperatorUserId` (criação e reatribuição), `checklistId`
+// (auditoria da vistoria que falhou) e `reason_code`/`reason_text` (recusa do técnico pelo app). Chave nova de
+// metadado só aparece se entrar aqui, de propósito.
+export const FIELD_DISPATCH_PUBLIC_EVENT_METADATA_KEYS = [
+  "reason",
+  "observation",
+  "operatorUserId",
+  "previousOperatorUserId",
+  "checklistId",
+  "reason_code",
+  "reason_text",
+] as const;
+
 export type FieldDispatchStatus = (typeof FIELD_DISPATCH_STATUSES)[number];
 export type FieldDispatchEventType = (typeof FIELD_DISPATCH_EVENTS)[number];
 export type JsonRecord = Record<string, unknown>;
@@ -50,6 +73,7 @@ export type FieldDispatch = {
   readonly tenantId: string;
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId: string | null;
   readonly status: FieldDispatchStatus;
   readonly observation?: string;
   readonly reason?: string;
@@ -105,6 +129,7 @@ export type CreateFieldDispatchInput = {
   readonly tenantId: string;
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly status: FieldDispatchStatus;
   readonly observation?: string;
   readonly reason?: string;
@@ -126,6 +151,7 @@ export type ReassignFieldDispatchInput = {
   readonly tenantId: string;
   readonly dispatchId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly observation?: string;
   readonly reason?: string;
   readonly actorUserId?: string;
@@ -191,6 +217,7 @@ export type FieldDispatchTransitionPatch =
   | {
       readonly kind: "reassign";
       readonly operatorUserId: string;
+      readonly towVehicleId?: string;
       readonly reason?: string;
       readonly observation?: string;
       readonly actorUserId?: string;
@@ -217,6 +244,7 @@ export type FieldDispatchTransitionResult =
 export type FieldDispatchCreateRequest = {
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly status: FieldDispatchStatus;
 };
 

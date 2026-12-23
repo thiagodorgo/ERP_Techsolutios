@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-10b-intake-inspection-versions",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M02-10b (versões da vistoria de recepção, correção com motivo).",
+  "decisionRef": "prisma/migrations/20261211134500_add_intake_inspection_versions/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "impound_intake_inspection_versions"
+    }
+  ]
+}

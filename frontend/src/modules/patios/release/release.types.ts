@@ -14,7 +14,37 @@ export type ReleaseKind = "STANDARD" | "FOR_REPAIR";
 // consumada (RELEASED, sink I9). RETURNED = retorno do reparo.
 export type ReleaseStatus = "IN_PROGRESS" | "AUTHORIZED" | "COMPLETED" | "RETURNED";
 
-export type RecipientRelationship = "OWNER" | "ATTORNEY" | "THIRD_PARTY";
+export type RecipientRelationship = "OWNER" | "ATTORNEY" | "DRIVER" | "THIRD_PARTY";
+export type InvoiceRecipientRole = "OWNER" | "ATTORNEY" | "DRIVER";
+
+// B-LEG-M01-06b — como o veículo sai. null = liberação aberta antes desta regra: a forma não foi informada.
+export type TransportMode = "CONVENIADO" | "THIRD_PARTY";
+export type CarrierDenial = "not_registered" | "authorization_missing" | "authorization_expired";
+
+// GET …/release/carrier-check → { data }. A situação do reboque é sempre a que o servidor respondeu.
+export type CarrierCheckDto = {
+  readonly registered: boolean;
+  readonly authorized: boolean;
+  readonly authorizedUntil: string | null;
+  readonly reason: CarrierDenial | null;
+};
+
+// Situação do reboque na tela. Só "authorized" libera; "unverified" é consulta que falhou e nunca conta como autorizado.
+export type CarrierState = "none" | "checking" | "authorized" | "unverified" | CarrierDenial;
+
+export type TransportInput = { readonly transportMode: TransportMode; readonly carrierPlate?: string };
+
+export type RecipientContactKey =
+  | "recipientPhone"
+  | "recipientPostalCode"
+  | "recipientStreet"
+  | "recipientNumber"
+  | "recipientComplement"
+  | "recipientNeighborhood"
+  | "recipientCity"
+  | "recipientState"
+  | "releaseDateInformed";
+export type RecipientContactInput = { readonly [K in RecipientContactKey]?: string };
 
 // ReleaseDto — espelha src/modules/release/release.dto.ts toImpoundReleaseDto (NÃO inventar campo). Datas ISO
 // string | null; settledTotal string canônica | null; repairOverdue é o boolean do SERVIDOR (art. 23 §1º).
@@ -33,6 +63,23 @@ export type ReleaseDto = {
   readonly recipientDocument: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly recipientRelationship: RecipientRelationship | null;
   readonly recipientRelationshipLabel: string | null;
+  readonly recipientPartyId: string | null;
+  readonly invoiceRecipientRole: InvoiceRecipientRole | null;
+  readonly invoiceRecipientRoleLabel: string | null;
+  // B-LEG-M01-06b — transporte e contato de quem retira. Sem permissão de dado pessoal o servidor manda telefone e rua
+  // mascarados: a tela só usa a presença deles, nunca os repete em campo editável.
+  readonly transportMode: TransportMode | null;
+  readonly transportModeLabel: string | null;
+  readonly carrierPlate: string | null;
+  readonly releaseDateInformed: string | null;
+  readonly recipientPhone: string | null;
+  readonly recipientPostalCode: string | null;
+  readonly recipientStreet: string | null;
+  readonly recipientNumber: string | null;
+  readonly recipientComplement: string | null;
+  readonly recipientNeighborhood: string | null;
+  readonly recipientCity: string | null;
+  readonly recipientState: string | null;
   readonly releasedAt: string | null;
   readonly repairDeadline: string | null;
   readonly repairOverdue: boolean; // servidor: now > repair_deadline (art. 23 §1º) — NÃO muda o estado
@@ -71,13 +118,19 @@ export type SettleResult = {
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: string[];
+  // B-LEG-M04-10 — o recebimento (título a receber) que a quitação criou, de `data.settlement.titleId`. `null` na
+  // conciliação (devido zero, `settlement: null`) e na resposta antiga: aí não há recebimento a abrir.
+  readonly titleId: string | null;
 };
 
 // Entrada do "quem retira" (release:process) — nome + documento + relação. Documento é §2.8 (só comprovante).
-export type RecipientInput = {
+export type RecipientInput = RecipientContactInput & {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipient?: InvoiceRecipientRole;
+  readonly recipientAuthorization?: string;
 };
 
 // Entrada do ato da autoridade (release:approve) — idempotente. Referência/nota são opcionais (§2.8: só comprovante).
@@ -86,21 +139,36 @@ export type ApproveInput = {
   readonly authorityNote?: string;
 };
 
+// B-LEG-M09-05 — revogação do ato da autoridade (release:revert + impound:transition). Motivo e referência do ato são
+// OBRIGATÓRIOS (espelho de parseRevertReason/parseRevertReference do backend: 500 e 120 caracteres).
+export type RevertInput = {
+  readonly reason: string;
+  readonly reference: string;
+  // B-LEG-M01-05 (05c, D6) — idempotência do servidor: UUID criado uma vez por cartão e repetido em todo reenvio.
+  readonly clientActionId: string;
+};
+
 // Entrada da saída para reparo (impound:transition) — deadline ≤60d (art. 23 §1º) + quem transporta (recipient).
 export type ForRepairInput = RecipientInput & {
   readonly repairDeadline?: string; // ISO — validado no backend (400 ausente/malformado, 422 >60d)
 };
 
-// As 5 pré-condições do gate I5 (ESPELHO client-side de guardReleaseGate — a UI é hint, o backend enforça).
+// As pré-condições do gate I5 (ESPELHO client-side de guardReleaseGate — a UI é hint, o backend enforça).
 export type ReleaseGateKey =
   | "reconciliation_pending"
   | "debts_unsettled"
   | "requirement_unmet"
   | "authority_missing"
-  | "recipient_missing";
+  | "recipient_missing"
+  | "recipient_contact_missing"
+  | "carrier_not_authorized";
+
+// Seções do painel para onde os cartões e as linhas levam.
+export type ReleaseSection = "pre-condicoes" | "quem-retira" | "requisitos" | "transporte" | "quitacao" | "autoridade";
 
 export type ReleaseGatePrecondition = {
   readonly key: ReleaseGateKey;
+  readonly section: ReleaseSection;
   readonly label: string;
   readonly detail: string;
   readonly satisfied: boolean;
@@ -112,4 +180,76 @@ export type ReleaseApiContext = {
   readonly branchId?: string;
   readonly role?: string;
   readonly permissions?: string[];
+};
+
+// B-LEG-IMPRESSOS-F2b — GET /impound-processes/:id/release/term (F2a): o termo de liberação no molde do sistema velho.
+// Espelha `toReleaseTermDto` (src/modules/release/release.dto.ts) — allowlist fechada, sem id de anexo, caminho,
+// chave de armazenamento nem tenant_id. Os dados pessoais (documento do proprietário, telefone de quem retira) já vêm
+// mascarados do servidor quando o perfil não tem permissão; a UI nunca desmascara.
+export type ReleaseTermIssuer = { readonly legalName: string; readonly document: string; readonly configured: boolean };
+export type ReleaseTermLetterhead = {
+  readonly source: "BRANCH" | "YARD";
+  readonly branchId: string | null;
+  readonly hasLogo: boolean;
+  readonly address: string;
+  readonly phone: string;
+  readonly email: string;
+};
+export type ReleaseTermVehicle = {
+  readonly enteredDate: string;
+  readonly enteredTime: string;
+  readonly origin: string;
+  readonly removalDocumentNumber: string;
+  readonly typeName: string;
+  readonly plate: string;
+  readonly brand: string;
+  readonly model: string;
+  readonly color: string;
+  readonly chassis: string;
+  readonly renavam: string;
+  readonly ownerName: string;
+  readonly ownerDocument: string;
+};
+export type ReleaseTermRecipient = {
+  readonly name: string;
+  readonly document: string;
+  readonly documentKind: "CPF_CNPJ" | "FOREIGN";
+  readonly phone: string;
+};
+export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+/** receivedTotal = string canônica "0.00" ("" sem quitação); paidAt/releasedAt = instantes ISO ou null. */
+export type ReleaseTermAmount = { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+
+export type TermChargeItem = {
+  readonly name: string;
+  readonly billingModeLabel: string;
+  readonly quantity: string;
+  readonly maxQuantity: string | null;
+  readonly unitAmount: string;
+  readonly total: string;
+  readonly periodText: string | null;
+};
+
+export type TermCharges = {
+  readonly items: readonly TermChargeItem[];
+  readonly showMaxQuantity: boolean;
+  readonly showPeriod: boolean;
+  readonly total: string;
+  readonly currency: string;
+  readonly observation: string;
+};
+
+export type ReleaseTerm = {
+  readonly kind: ReleaseKind;
+  /** "DEFAULT" | "PRF" no contrato; valor desconhecido é preservado e a folha cai no título comum. */
+  readonly titleVariant: string;
+  readonly issuer: ReleaseTermIssuer;
+  readonly letterhead: ReleaseTermLetterhead;
+  readonly vehicle: ReleaseTermVehicle;
+  readonly recipient: ReleaseTermRecipient;
+  readonly yard: ReleaseTermYard;
+  readonly amount: ReleaseTermAmount;
+  /** Itens cobrados já projetados pelo servidor; null é aceito defensivamente para respostas antigas/retidas. */
+  readonly charges: TermCharges | null;
+  readonly personalDataMasked: boolean;
 };

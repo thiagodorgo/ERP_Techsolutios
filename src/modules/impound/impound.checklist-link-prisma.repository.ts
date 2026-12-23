@@ -1,7 +1,22 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { resolveCurrentRunId, type ImpoundChecklistLinkRepository } from "./impound.checklist-link.repository.js";
+import {
+  resolveYardVehicleInspectionType,
+  YARD_VEHICLE_INSPECTION_TYPES,
+  type YardChecklistRole,
+  type YardVehicleInspectionType,
+} from "../checklists/yard-checklist.types.js";
+import type { ChecklistTransactionToken } from "../checklists/checklist.repository.js";
+import {
+  resolveCurrentRunId,
+  type ImpoundChecklistLinkRepository,
+  type YardChecklistProcessContext,
+  type YardProcessLocation,
+  type YardProcessPage,
+  type YardProcessQuery,
+  type YardProcessSummary,
+} from "./impound.checklist-link.repository.js";
 import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -12,6 +27,39 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true } });
     return process !== null;
+  }
+
+  async getYardChecklistProcessContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardChecklistProcessContext | undefined> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { vehicle_type: { select: { name: true, category: true } } },
+    });
+    if (!process?.vehicle_type) return undefined;
+    const vehicleInspectionType = resolveYardVehicleInspectionType(process.vehicle_type);
+    return vehicleInspectionType ? { vehicleInspectionType } : undefined;
+  }
+
+  async findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined> {
+    const rule = await this.client.checklistApplicabilityRule.findFirst({
+      where: {
+        tenant_id: tenantId,
+        vehicle_inspection_type: vehicleInspectionType,
+        role,
+        is_active: true,
+        deleted_at: null,
+        template: { status: "published" },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      select: { template_id: true },
+    });
+    return rule?.template_id;
   }
 
   async findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {
@@ -40,6 +88,390 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       update: {},
     });
     return mapLink(created);
+  }
+
+  // ── B-LEG-M02-03a · lista estreita de custódias para o app de campo ─────────────────────────────────────
+  // `select` fechado: só o que o app usa para escolher a custódia. Proprietário, motorista, chassi, RENAVAM,
+  // auto de infração e documento ficam FORA — o campo não ganha leitura ampla de dossiê (§2.7 do plano).
+  async listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
+    const where = buildYardProcessWhere(tenantId, query);
+    const entryInspectionStatuses = query.entryInspectionStatuses;
+
+    // Sem filtro de situação: a página e o total saem do banco como antes; a situação e os nomes enriquecem
+    // SÓ a página. Com filtro: o banco resolve as runs correntes e devolve os ids que satisfazem a situação
+    // dentro do MESMO recorte. O findMany e o count recebem o mesmo where filtrado; só o findMany pagina.
+    if (!entryInspectionStatuses) {
+      const [rows, total] = await Promise.all([
+        this.client.impoundProcess.findMany({
+          where,
+          select: {
+            id: true,
+            status: true,
+            vehicle_plate: true,
+            entered_at: true,
+            branch_id: true,
+            uop_id: true,
+            yard_id: true,
+            profile_id: true,
+            service_order_id: true,
+            vehicle_type: { select: { name: true, category: true } },
+          },
+          orderBy: [{ created_at: "desc" }, { id: "asc" }],
+          take: query.limit,
+          skip: query.offset,
+        }),
+        this.client.impoundProcess.count({ where }),
+      ]);
+      const summaries = rows.map(mapYardProcess);
+      const situations = await this.loadYardEntrySituations(tenantId, summaries);
+      const items = await this.withYardLocationNames(
+        tenantId,
+        summaries.map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) })),
+      );
+      return { items, total };
+    }
+
+    const matchingIds = await this.findYardProcessIdsByEntryInspectionStatus(
+      tenantId,
+      query,
+      entryInspectionStatuses,
+    );
+    const filteredWhere: Prisma.ImpoundProcessWhereInput =
+      matchingIds === undefined ? where : { AND: [where, { id: { in: [...matchingIds] } }] };
+    const [rows, total] = await Promise.all([
+      this.client.impoundProcess.findMany({
+        where: filteredWhere,
+        select: {
+          id: true,
+          status: true,
+          vehicle_plate: true,
+          entered_at: true,
+          branch_id: true,
+          uop_id: true,
+          yard_id: true,
+          profile_id: true,
+          service_order_id: true,
+          vehicle_type: { select: { name: true, category: true } },
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        take: query.limit,
+        skip: query.offset,
+      }),
+      this.client.impoundProcess.count({ where: filteredWhere }),
+    ]);
+    const summaries = rows.map(mapYardProcess);
+    const situations = await this.loadYardEntrySituations(tenantId, summaries);
+    const items = await this.withYardLocationNames(
+      tenantId,
+      summaries.map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) })),
+    );
+    return { items, total };
+  }
+
+  /**
+   * Resolve o predicado de situação NO PostgreSQL. A CTE preserva a regra existente: último vínculo
+   * compatível com papel+modelo e, a partir dele, a sucessora corrente da cadeia de reaberturas. O caminho
+   * visitado fecha ciclos corrompidos com a mesma semântica defensiva de `resolveCurrentRunId`.
+   *
+   * `undefined` significa que não existe modelo aplicável e o filtro pediu `none`: nesse caso TODO processo
+   * do where-base casa e não é preciso materializar uma lista de ids. Os demais casos devolvem apenas ids.
+   */
+  private async findYardProcessIdsByEntryInspectionStatus(
+    tenantId: string,
+    query: YardProcessQuery,
+    entryInspectionStatuses: readonly string[],
+  ): Promise<readonly string[] | undefined> {
+    const [vehicleTypes, rules] = await Promise.all([
+      this.client.vehicleType.findMany({
+        where: { tenant_id: tenantId },
+        select: { id: true, name: true, category: true },
+      }),
+      this.client.checklistApplicabilityRule.findMany({
+        where: {
+          tenant_id: tenantId,
+          role: "custody_yard",
+          is_active: true,
+          deleted_at: null,
+          vehicle_inspection_type: { in: [...YARD_VEHICLE_INSPECTION_TYPES] },
+          template: { status: "published" },
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        select: { vehicle_inspection_type: true, template_id: true },
+      }),
+    ]);
+
+    const templateByType = new Map<string, string>();
+    for (const rule of rules) {
+      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
+        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
+      }
+    }
+    const applicable = vehicleTypes.flatMap((vehicleType) => {
+      const inspectionType = resolveYardVehicleInspectionType(vehicleType);
+      const templateId = inspectionType ? templateByType.get(inspectionType) : undefined;
+      return templateId ? [{ vehicleTypeId: vehicleType.id, templateId }] : [];
+    });
+
+    const includeNone = entryInspectionStatuses.includes("none");
+    const runStatuses = entryInspectionStatuses.filter((status) => status !== "none");
+    if (applicable.length === 0) return includeNone ? undefined : [];
+
+    const basePredicates: Prisma.Sql[] = [Prisma.sql`process.tenant_id = ${tenantId}::uuid`];
+    if (query.statuses && query.statuses.length > 0) {
+      basePredicates.push(Prisma.sql`process.status = ANY(${[...query.statuses]}::text[])`);
+    }
+    if (query.branchId) basePredicates.push(Prisma.sql`process.branch_id = ${query.branchId}::uuid`);
+    if (query.uopId) basePredicates.push(Prisma.sql`process.uop_id = ${query.uopId}::uuid`);
+    if (query.yardId) basePredicates.push(Prisma.sql`process.yard_id = ${query.yardId}::uuid`);
+    if (query.search) basePredicates.push(Prisma.sql`process.vehicle_plate ILIKE ${`%${query.search}%`}`);
+    if (query.scope) {
+      basePredicates.push(Prisma.sql`(
+        process.branch_id = ANY(${[...query.scope.branchIds]}::uuid[])
+        OR process.uop_id = ANY(${[...query.scope.branchIds]}::uuid[])
+        OR process.yard_id = ANY(${[...query.scope.yardIds]}::uuid[])
+        OR process.profile_id = ANY(${[...query.scope.authorityIds]}::uuid[])
+      )`);
+    }
+
+    const statusPredicates: Prisma.Sql[] = [];
+    if (includeNone) statusPredicates.push(Prisma.sql`current_runs.current_run_id IS NULL`);
+    if (runStatuses.length > 0) {
+      statusPredicates.push(Prisma.sql`current_run.status = ANY(${runStatuses}::text[])`);
+    }
+
+    const applicableValues = applicable.map(({ vehicleTypeId, templateId }) =>
+      Prisma.sql`(${vehicleTypeId}::uuid, ${templateId}::uuid)`,
+    );
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      WITH RECURSIVE applicable(vehicle_type_id, template_id) AS (
+        VALUES ${Prisma.join(applicableValues)}
+      ),
+      roots AS (
+        SELECT DISTINCT ON (link.process_id)
+          link.process_id,
+          run.id AS root_run_id
+        FROM impound_process_checklist_links AS link
+        JOIN impound_processes AS linked_process
+          ON linked_process.tenant_id = link.tenant_id
+         AND linked_process.id = link.process_id
+        JOIN applicable
+          ON applicable.vehicle_type_id = linked_process.vehicle_type_id
+        JOIN checklist_runs AS run
+          ON run.tenant_id = link.tenant_id
+         AND run.id = link.checklist_run_id
+         AND run.role = 'custody_yard'
+         AND run.template_id = applicable.template_id
+        WHERE link.tenant_id = ${tenantId}::uuid
+        ORDER BY link.process_id, link.created_at DESC
+      ),
+      run_chain(process_id, current_run_id, path) AS (
+        SELECT roots.process_id, roots.root_run_id, ARRAY[roots.root_run_id]
+        FROM roots
+        UNION ALL
+        SELECT run_chain.process_id, successor.id, run_chain.path || successor.id
+        FROM run_chain
+        JOIN checklist_runs AS successor
+          ON successor.tenant_id = ${tenantId}::uuid
+         AND successor.reopened_from_run_id = run_chain.current_run_id
+        WHERE NOT successor.id = ANY(run_chain.path)
+      ),
+      current_runs AS (
+        SELECT DISTINCT ON (process_id) process_id, current_run_id
+        FROM run_chain
+        ORDER BY process_id, cardinality(path) DESC
+      )
+      SELECT process.id
+      FROM impound_processes AS process
+      LEFT JOIN current_runs ON current_runs.process_id = process.id
+      LEFT JOIN checklist_runs AS current_run
+        ON current_run.tenant_id = process.tenant_id
+       AND current_run.id = current_runs.current_run_id
+      WHERE ${Prisma.join(basePredicates, " AND ")}
+        AND (${Prisma.join(statusPredicates, " OR ")})
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * B-LEG-M02-03c-0 — a situação da vistoria de ENTRADA por processo, com a MESMA regra de
+   * `findCurrentYardRun` do serviço: modelo publicado do tipo (`custody_yard`) → raiz vinculada por
+   * papel+modelo (ordem de `listChecklistRunsForProcess`: vínculo mais recente primeiro) → cadeia de
+   * reaberturas (`loadSupersessionChain` + `resolveCurrentRunId`) → status FRESCO de `checklist_runs`.
+   * Tudo por organização, em leituras de página; sem tipo/modelo/raiz/run o processo fica sem situação.
+   */
+  private async loadYardEntrySituations(
+    tenantId: string,
+    processes: readonly YardProcessSummary[],
+  ): Promise<Map<string, Pick<YardProcessSummary, "entryInspectionRunId" | "entryInspectionStatus">>> {
+    const situations = new Map<string, Pick<YardProcessSummary, "entryInspectionRunId" | "entryInspectionStatus">>();
+    const types = [
+      ...new Set(
+        processes
+          .map((process) => process.vehicleInspectionType)
+          .filter((type): type is YardVehicleInspectionType => type !== undefined),
+      ),
+    ];
+    if (processes.length === 0 || types.length === 0) return situations;
+
+    const rules = await this.client.checklistApplicabilityRule.findMany({
+      where: {
+        tenant_id: tenantId,
+        role: "custody_yard",
+        is_active: true,
+        deleted_at: null,
+        vehicle_inspection_type: { in: types },
+        template: { status: "published" },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "asc" }],
+      select: { vehicle_inspection_type: true, template_id: true },
+    });
+    const templateByType = new Map<string, string>();
+    for (const rule of rules) {
+      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
+        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
+      }
+    }
+    if (templateByType.size === 0) return situations;
+
+    const processById = new Map(processes.map((process) => [process.id, process]));
+    const links = await this.client.impoundProcessChecklistLink.findMany({
+      where: { tenant_id: tenantId, process_id: { in: processes.map((process) => process.id) } },
+      orderBy: { created_at: "desc" },
+      select: { process_id: true, run: { select: { id: true, role: true, template_id: true } } },
+    });
+    const rootByProcess = new Map<string, string>();
+    for (const link of links) {
+      if (rootByProcess.has(link.process_id)) continue;
+      const process = processById.get(link.process_id);
+      const templateId = process?.vehicleInspectionType ? templateByType.get(process.vehicleInspectionType) : undefined;
+      if (templateId && link.run.role === "custody_yard" && link.run.template_id === templateId) {
+        rootByProcess.set(link.process_id, link.run.id);
+      }
+    }
+    if (rootByProcess.size === 0) return situations;
+
+    const supersededBy = await this.loadSupersessionChain(tenantId, [...rootByProcess.values()]);
+    const currentByProcess = new Map<string, string>();
+    for (const [processId, rootId] of rootByProcess) {
+      currentByProcess.set(processId, resolveCurrentRunId(supersededBy, rootId) ?? rootId);
+    }
+
+    const currentRuns = await this.client.checklistRun.findMany({
+      where: { tenant_id: tenantId, id: { in: [...new Set(currentByProcess.values())] } },
+      select: { id: true, status: true },
+    });
+    const statusById = new Map(currentRuns.map((run) => [run.id, run.status]));
+    for (const [processId, currentId] of currentByProcess) {
+      const status = statusById.get(currentId);
+      if (status !== undefined) {
+        situations.set(processId, { entryInspectionRunId: currentId, entryInspectionStatus: status });
+      }
+    }
+    return situations;
+  }
+
+  /**
+   * Nomes de setor/UOP (`Branch`) e pátio (`Yard`) em UMA leitura por página, com `tenant_id` e `id in (...)`
+   * — o molde de `withEntryBranchNamesMany`: nome de outra organização nunca aparece; sem cadastro, ausente.
+   */
+  private async withYardLocationNames(
+    tenantId: string,
+    items: readonly YardProcessSummary[],
+  ): Promise<YardProcessSummary[]> {
+    const branchIds = new Set<string>();
+    const yardIds = new Set<string>();
+    for (const item of items) {
+      if (item.branchId) branchIds.add(item.branchId);
+      if (item.uopId) branchIds.add(item.uopId);
+      if (item.yardId) yardIds.add(item.yardId);
+    }
+    const [branches, yards] = await Promise.all([
+      branchIds.size === 0
+        ? []
+        : this.client.branch.findMany({ where: { tenant_id: tenantId, id: { in: [...branchIds] } }, select: { id: true, name: true } }),
+      yardIds.size === 0
+        ? []
+        : this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: [...yardIds] } }, select: { id: true, name: true } }),
+    ]);
+    const branchNameById = new Map(branches.map((branch) => [branch.id, branch.name]));
+    const yardNameById = new Map(yards.map((yard) => [yard.id, yard.name]));
+    return items.map((item) => {
+      const branchName = item.branchId ? branchNameById.get(item.branchId) : undefined;
+      const uopName = item.uopId ? branchNameById.get(item.uopId) : undefined;
+      const yardName = item.yardId ? yardNameById.get(item.yardId) : undefined;
+      return {
+        ...item,
+        ...(branchName === undefined ? {} : { branchName }),
+        ...(uopName === undefined ? {} : { uopName }),
+        ...(yardName === undefined ? {} : { yardName }),
+      };
+    });
+  }
+
+  async getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
+    const row = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { branch_id: true, uop_id: true, yard_id: true, profile_id: true },
+    });
+    if (!row) return undefined;
+
+    return {
+      profileId: row.profile_id,
+      ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
+      ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+      ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
+    };
+  }
+
+  async getYardExitRecipientContext(tenantId: string, processId: string) {
+    const release = await this.client.impoundRelease.findFirst({
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        kind: "STANDARD",
+        status: { in: ["IN_PROGRESS", "AUTHORIZED"] },
+      },
+      orderBy: { created_at: "desc" },
+      select: { recipient_party_id: true },
+    });
+    return release
+      ? { ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}) }
+      : undefined;
+  }
+
+  async listYardInspectionTypesWithTemplate(
+    tenantId: string,
+    role: YardChecklistRole,
+  ): Promise<readonly YardVehicleInspectionType[]> {
+    const rules = await this.client.checklistApplicabilityRule.findMany({
+      where: {
+        tenant_id: tenantId,
+        role,
+        is_active: true,
+        deleted_at: null,
+        vehicle_inspection_type: { not: null },
+        template: { status: "published" },
+      },
+      distinct: ["vehicle_inspection_type"],
+      select: { vehicle_inspection_type: true },
+    });
+
+    // O vocabulário do banco é app-validado (sem CHECK de enum): só entra na resposta o que está na fonte
+    // única `YARD_VEHICLE_INSPECTION_TYPES`. Valor desconhecido SOME (D-007 — dado corrompido não vira
+    // dado inventado, e o app simplesmente não oferece a entrada para aquele processo).
+    return rules
+      .map((rule) => rule.vehicle_inspection_type)
+      .filter(
+        (type): type is YardVehicleInspectionType =>
+          type !== null && (YARD_VEHICLE_INSPECTION_TYPES as readonly string[]).includes(type),
+      );
+  }
+
+  createLinkInTransaction(
+    transaction: ChecklistTransactionToken,
+    input: CreateChecklistLinkInput,
+  ): Promise<ImpoundProcessChecklistLink> {
+    return linkInChecklistTransaction(transaction, input);
   }
 
   async listChecklistRunsForProcess(tenantId: string, processId: string): Promise<readonly ChecklistRunSummary[]> {
@@ -126,6 +558,29 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).processExists(tenantId, processId));
   }
 
+  getYardChecklistProcessContext(
+    tenantId: string,
+    processId: string,
+  ): Promise<YardChecklistProcessContext | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardChecklistProcessContext(tenantId, processId),
+    );
+  }
+
+  findYardChecklistTemplate(
+    tenantId: string,
+    vehicleInspectionType: YardVehicleInspectionType,
+    role: YardChecklistRole,
+  ): Promise<string | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).findYardChecklistTemplate(
+        tenantId,
+        vehicleInspectionType,
+        role,
+      ),
+    );
+  }
+
   findChecklistRun(tenantId: string, checklistRunId: string): Promise<ChecklistRunSummary | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).findChecklistRun(tenantId, checklistRunId));
   }
@@ -139,6 +594,115 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
       new PrismaImpoundChecklistLinkRepository(tx).listChecklistRunsForProcess(tenantId, processId),
     );
   }
+
+  // ── B-LEG-M02-03a ──────────────────────────────────────────────────────────────────────────────────────
+  listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).listYardProcesses(tenantId, query),
+    );
+  }
+
+  getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardProcessLocation(tenantId, processId),
+    );
+  }
+
+  getYardExitRecipientContext(tenantId: string, processId: string) {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardExitRecipientContext(tenantId, processId),
+    );
+  }
+
+  listYardInspectionTypesWithTemplate(
+    tenantId: string,
+    role: YardChecklistRole,
+  ): Promise<readonly YardVehicleInspectionType[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).listYardInspectionTypesWithTemplate(tenantId, role),
+    );
+  }
+
+  // Não abre transação nova: a alça JÁ É a transação que inseriu a run, aberta pelo módulo checklists sob o
+  // mesmo GUC de tenant. Abrir outra aqui é exatamente o defeito que o §2.3 do plano manda evitar (M-06).
+  createLinkInTransaction(
+    transaction: ChecklistTransactionToken,
+    input: CreateChecklistLinkInput,
+  ): Promise<ImpoundProcessChecklistLink> {
+    return linkInChecklistTransaction(transaction, input);
+  }
+}
+
+/**
+ * Grava o vínculo pela transação que o módulo checklists abriu para inserir a run — é o que torna
+ * run + vínculo AUTO UMA unidade atômica (A-03). Se a alça não carregar uma transação, o erro é explícito:
+ * um vínculo commitado fora da transação da run é precisamente a prova órfã que isto existe para impedir.
+ */
+function linkInChecklistTransaction(
+  transaction: ChecklistTransactionToken,
+  input: CreateChecklistLinkInput,
+): Promise<ImpoundProcessChecklistLink> {
+  const handle = transaction.checklistTransaction;
+  if (typeof handle !== "object" || handle === null) {
+    throw new Error("checklist_transaction_handle_required");
+  }
+
+  return new PrismaImpoundChecklistLinkRepository(handle as Prisma.TransactionClient).createLink(input);
+}
+
+/**
+ * Filtro da lista estreita de pátio. O recorte do ator entra em OU nas mesmas dimensões que o módulo impound
+ * já usa na lista do console (`allowedBranchIds`/`allowedYardIds`/`allowedProfileIds`), mais a UOP — que
+ * também é uma filial (`Branch` de outra natureza). Sem concessão ORGANIZATION os conjuntos podem vir vazios:
+ * `IN ()` não casa nada, e é esse mesmo o resultado correto para quem não tem grant (falha fechada).
+ */
+function buildYardProcessWhere(tenantId: string, query: YardProcessQuery): Prisma.ImpoundProcessWhereInput {
+  return {
+    tenant_id: tenantId,
+    ...(query.statuses && query.statuses.length > 0 ? { status: { in: [...query.statuses] } } : {}),
+    ...(query.branchId ? { branch_id: query.branchId } : {}),
+    ...(query.uopId ? { uop_id: query.uopId } : {}),
+    ...(query.yardId ? { yard_id: query.yardId } : {}),
+    ...(query.search ? { vehicle_plate: { contains: query.search, mode: "insensitive" } } : {}),
+    ...(query.scope
+      ? {
+          OR: [
+            { branch_id: { in: [...query.scope.branchIds] } },
+            { uop_id: { in: [...query.scope.branchIds] } },
+            { yard_id: { in: [...query.scope.yardIds] } },
+            { profile_id: { in: [...query.scope.authorityIds] } },
+          ],
+        }
+      : {}),
+  };
+}
+
+function mapYardProcess(row: {
+  readonly id: string;
+  readonly status: string;
+  readonly vehicle_plate: string | null;
+  readonly entered_at: Date | null;
+  readonly branch_id: string | null;
+  readonly uop_id: string | null;
+  readonly yard_id: string | null;
+  readonly profile_id: string;
+  readonly service_order_id: string | null;
+  readonly vehicle_type: { readonly name: string; readonly category: string } | null;
+}): YardProcessSummary {
+  const vehicleInspectionType = row.vehicle_type ? resolveYardVehicleInspectionType(row.vehicle_type) : undefined;
+
+  return {
+    id: row.id,
+    status: row.status,
+    hasServiceOrder: row.service_order_id !== null,
+    profileId: row.profile_id,
+    enteredAt: row.entered_at ?? undefined,
+    ...(row.vehicle_plate === null ? {} : { vehiclePlate: row.vehicle_plate }),
+    ...(vehicleInspectionType ? { vehicleInspectionType } : {}),
+    ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
+    ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+    ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
+  };
 }
 
 export async function createPrismaImpoundChecklistLinkRepository(): Promise<RlsPrismaImpoundChecklistLinkRepository> {
@@ -178,6 +742,7 @@ function mapRun(
     readonly started_at: Date;
     readonly completed_at: Date | null;
     readonly reopened_from_run_id?: string | null;
+    readonly role?: string | null;
   },
   templateName?: string,
   supersededByRunId?: string,
@@ -189,6 +754,7 @@ function mapRun(
     templateId: record.template_id,
     templateName: templateName ?? undefined,
     templateVersion: record.template_version,
+    role: record.role ?? undefined,
     status: record.status,
     reopenedFromRunId: record.reopened_from_run_id ?? undefined,
     supersededByRunId,

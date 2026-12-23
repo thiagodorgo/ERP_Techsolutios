@@ -209,6 +209,8 @@ export async function waitForOwnBlockedOrSettled(
     readonly loser: Promise<unknown>;
     /** B-SAN3-16, Emenda 1.2: o pid de quem espera; quando vem, só essa sessão conta como bloqueada. */
     readonly loserPid?: number;
+    /** Restringe a sessão ao statement que materializa a fase causal esperada. */
+    readonly queryFragment?: string;
     readonly label: string;
     readonly timeoutMs?: number;
   },
@@ -224,6 +226,7 @@ export async function waitForOwnBlockedOrSettled(
   );
   const minBlocked = options.minBlocked ?? 1;
   const blockedBy = options.blockedBy ?? null;
+  const queryFragment = options.queryFragment ?? null;
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   for (;;) {
     const rows = (options.loserPid !== undefined
@@ -233,6 +236,7 @@ export async function waitForOwnBlockedOrSettled(
       WHERE a.pid <> pg_backend_pid()
         AND a.pid = ${options.loserPid}::int
         AND a.application_name = ${options.applicationName}
+        AND (${queryFragment}::text IS NULL OR a.query ILIKE ('%' || ${queryFragment}::text || '%'))
         AND a.state = 'active'
         AND a.wait_event_type = 'Lock'
         AND (
@@ -245,6 +249,7 @@ export async function waitForOwnBlockedOrSettled(
       FROM pg_stat_activity a
       WHERE a.pid <> pg_backend_pid()
         AND a.application_name = ${options.applicationName}
+        AND (${queryFragment}::text IS NULL OR a.query ILIKE ('%' || ${queryFragment}::text || '%'))
         AND a.state = 'active'
         AND a.wait_event_type = 'Lock'
         AND (
@@ -260,6 +265,76 @@ export async function waitForOwnBlockedOrSettled(
       assert.fail(
         `timeout esperando bloqueio da própria suíte para ${options.applicationName} — ${options.label} ` +
           `(bloqueados vistos: ${rows.length} de ${minBlocked}; bloqueador exigido: ${blockedBy ?? "qualquer"})`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+}
+
+// -----------------------------------------------------------------------------------------------
+// B-LEG-M12-03T · N2 — barreira por IDENTIDADE + ALVO + TIPO DE TRAVA.
+//
+// O defeito do `ate()` antigo: contava QUALQUER sessão do papel em `wait_event_type='Lock'`, sem saber
+// QUEM espera nem O QUÊ. Um DDL alheio (CREATE/DROP TRIGGER em local_auth_credentials, de outro arquivo)
+// segura trava de RELAÇÃO e prende a concessão/a troca ANTES da fase pretendida; `ate()` passava e o
+// teste culpava o produto por uma ordem que a coreografia não tinha garantido. Aqui a espera exige:
+//   · a sessão é do papel certo (`usename = roleName`, único por arnês);
+//   · `pg_blocking_pids(pid)` contém o bloqueador informado (identidade);
+//   · o `locktype` NÃO concedido da sessão é um dos aceitos (transactionid/tuple — nunca relation).
+// Enquanto a fase certa não chega, a espera repete; o prazo vira falha de COREOGRAFIA com o retrato,
+// nunca asserção de produto.
+// -----------------------------------------------------------------------------------------------
+
+export type RoleLockWaitSnapshot = {
+  readonly pid: number;
+  readonly query: string;
+  readonly locktypes: readonly string[];
+  readonly blockedBy: readonly number[];
+};
+
+/** Retrato das sessões do papel em espera de Lock — usado para o diagnóstico de coreografia não atingida. */
+export async function snapshotRoleLockWaiters(client: PgQueryClient, roleName: string): Promise<RoleLockWaitSnapshot[]> {
+  const rows = (await client.$queryRaw`
+    SELECT a.pid::int AS pid,
+           left(a.query, 200) AS query,
+           coalesce((SELECT array_agg(l.locktype::text ORDER BY l.locktype) FROM pg_locks l WHERE l.pid = a.pid AND NOT l.granted), '{}'::text[]) AS locktypes,
+           pg_blocking_pids(a.pid)::int[] AS blocked_by
+    FROM pg_stat_activity a
+    WHERE a.usename = ${roleName}
+      AND a.wait_event_type = 'Lock'
+      AND a.state = 'active'
+    ORDER BY a.pid
+  `) as Array<{ pid: number; query: string; locktypes: string[]; blocked_by: number[] }>;
+
+  return rows.map((row) => ({ pid: row.pid, query: row.query, locktypes: row.locktypes, blockedBy: row.blocked_by }));
+}
+
+/**
+ * Espera uma sessão do papel bloqueada PELO bloqueador informado, com trava de um dos tipos aceitos.
+ * Devolve o retrato da sessão casada (o pid vira o "quem" da próxima espera). No prazo, falha com
+ * `coreografia: fase não atingida` e o retrato completo — nunca com asserção de produto.
+ */
+export async function waitForRoleSessionBlockedBy(
+  client: PgQueryClient,
+  options: {
+    readonly roleName: string;
+    readonly blockedByPid: number;
+    readonly locktypes: readonly string[];
+    readonly label: string;
+    readonly timeoutMs?: number;
+  },
+): Promise<RoleLockWaitSnapshot> {
+  const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  for (;;) {
+    const rows = await snapshotRoleLockWaiters(client, options.roleName);
+    const match = rows.find(
+      (row) => row.blockedBy.includes(options.blockedByPid) && options.locktypes.some((lt) => row.locktypes.includes(lt)),
+    );
+    if (match) return match;
+    if (Date.now() > deadline) {
+      assert.fail(
+        `coreografia: fase não atingida (${options.label}) — nenhuma sessão do papel bloqueada por pid ${options.blockedByPid} ` +
+          `com trava ${options.locktypes.join("/")}. retrato: ${JSON.stringify(rows)}`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
@@ -293,21 +368,38 @@ export type HarnessDdlClient = {
   $transaction<T>(fn: (tx: { $executeRawUnsafe(sql: string, ...values: unknown[]): Promise<number> }) => Promise<T>): Promise<T>;
 };
 
-function isRetryableHarnessError(error: unknown): boolean {
+/** SQLSTATE entregue pelo driver de erro. O adapter-pg embrulha o erro do servidor em P2010, com o
+ * código original em `meta.driverAdapterError.cause.originalCode`; sem P2010, vale o `code` do erro. */
+export function sqlStateOf(error: unknown): string | null {
   const err = error as { code?: unknown; meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } } | undefined;
-  const code = err?.code;
-  const originalCode = code === "P2010" ? err?.meta?.driverAdapterError?.cause?.originalCode : undefined;
-  return code === "55P03" || originalCode === "55P03" || code === "40P01" || originalCode === "40P01";
+  if (typeof err?.code === "string" && err.code !== "P2010") return err.code;
+  if (err?.code === "P2010") {
+    const originalCode = err?.meta?.driverAdapterError?.cause?.originalCode;
+    if (typeof originalCode === "string") return originalCode;
+  }
+  return null;
 }
 
+function isRetryableHarnessError(error: unknown): boolean {
+  const code = sqlStateOf(error);
+  return code === "55P03" || code === "40P01";
+}
+
+export type HarnessDdlResult = { readonly attempts: number; readonly sqlstates: readonly (string | null)[] };
+
+/**
+ * `sqlstates[i]` é o SQLSTATE da tentativa i+1: `null` quando ela CONCLUIU, ou o código (55P03/40P01/…)
+ * que fez o arnês repeti-la. Uma tentativa que falha com código NÃO-retryável atravessa e não volta aqui.
+ */
 export async function runHarnessDdl(
   admin: HarnessDdlClient,
   sql: string,
   options?: { readonly maxTotalMs?: number },
-): Promise<{ readonly attempts: number }> {
+): Promise<HarnessDdlResult> {
   const maxTotalMs = options?.maxTotalMs ?? HARNESS_DDL_MAX_TOTAL_MS;
   const start = Date.now();
   let attempts = 0;
+  const sqlstates: Array<string | null> = [];
   for (;;) {
     attempts += 1;
     try {
@@ -315,14 +407,51 @@ export async function runHarnessDdl(
         await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${HARNESS_DDL_LOCK_TIMEOUT_MS}ms'`);
         await tx.$executeRawUnsafe(sql);
       });
-      return { attempts };
+      sqlstates.push(null);
+      return { attempts, sqlstates };
     } catch (error) {
+      const code = sqlStateOf(error);
+      sqlstates.push(code);
       if (!isRetryableHarnessError(error)) throw error;
     }
     const backoffMs = Math.min(25 * attempts, 250);
     const elapsed = Date.now() - start;
     if (attempts >= HARNESS_DDL_MAX_ATTEMPTS || elapsed + backoffMs + HARNESS_DDL_LOCK_TIMEOUT_MS > maxTotalMs) {
       throw new Error(`DDL do arnês não obteve a trava em ${attempts} tentativas (${elapsed} ms; teto ${maxTotalMs} ms): ${sql.slice(0, 120)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+  }
+}
+
+/**
+ * B-LEG-M01-09H — variante TRANSACIONAL de `runHarnessDdl` para corpos atômicos (DROP + replay + falha injetada).
+ * O drill da migração da apresentação precisa provar o rollback de TODO prefixo numa transação única: passar cada
+ * sentença ao `runHarnessDdl` commitaria o DROP no meio e quebraria a atomicidade. Aqui o arnês aplica o mesmo
+ * `SET LOCAL lock_timeout` (55P03 rápido em vez de fila de trava) e a mesma repetição em 55P03/40P01, mas retenta o
+ * corpo INTEIRO dentro de cada tentativa — o esgotamento lança, nunca vira skip.
+ */
+export async function runHarnessDdlTx<T>(
+  admin: HarnessDdlClient,
+  body: (tx: { $executeRawUnsafe(sql: string, ...values: unknown[]): Promise<number> }) => Promise<T>,
+  options?: { readonly maxTotalMs?: number },
+): Promise<T> {
+  const maxTotalMs = options?.maxTotalMs ?? HARNESS_DDL_MAX_TOTAL_MS;
+  const start = Date.now();
+  let attempts = 0;
+  for (;;) {
+    attempts += 1;
+    try {
+      return await admin.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${HARNESS_DDL_LOCK_TIMEOUT_MS}ms'`);
+        return body(tx);
+      });
+    } catch (error) {
+      if (!isRetryableHarnessError(error)) throw error;
+    }
+    const backoffMs = Math.min(25 * attempts, 250);
+    const elapsed = Date.now() - start;
+    if (attempts >= HARNESS_DDL_MAX_ATTEMPTS || elapsed + backoffMs + HARNESS_DDL_LOCK_TIMEOUT_MS > maxTotalMs) {
+      throw new Error(`DDL do arnês não obteve a trava em ${attempts} tentativas (${elapsed} ms; teto ${maxTotalMs} ms): transação`);
     }
     await new Promise((resolve) => setTimeout(resolve, backoffMs));
   }

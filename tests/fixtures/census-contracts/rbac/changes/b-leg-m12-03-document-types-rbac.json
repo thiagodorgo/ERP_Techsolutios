@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m12-03-document-types-rbac",
+  "reason": "Une os grants aprovados do cadastro de formas de pagamento (document_types) do B-LEG-M12-03 ao contrato derivado, preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M12-03-PR-697",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "document_types:read", "after": "vehicle_types:manage" },
+    { "kind": "grant", "role": "super_admin", "permission": "document_types:manage", "after": "document_types:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "document_types:read", "after": "vehicle_types:manage" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "document_types:manage", "after": "document_types:read" },
+    { "kind": "grant", "role": "platform_admin", "permission": "document_types:read", "after": "vehicle_types:manage" },
+    { "kind": "grant", "role": "platform_admin", "permission": "document_types:manage", "after": "document_types:read" },
+    { "kind": "grant", "role": "manager", "permission": "document_types:read", "after": "vehicle_types:read" },
+    { "kind": "grant", "role": "manager", "permission": "document_types:manage", "after": "vehicle_types:manage" },
+    { "kind": "grant", "role": "finance", "permission": "document_types:read", "after": "cheques:read" },
+    { "kind": "grant", "role": "finance", "permission": "document_types:manage", "after": "cheques:update" }
+  ]
+}

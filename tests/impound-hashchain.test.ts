@@ -18,6 +18,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const PROCESS = "22222222-2222-4222-8222-222222222222";
@@ -229,7 +230,17 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão X",
+    vehicle_plate: "ABC1D23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  });
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.custodySeqHead, 1); // evento de abertura
 
@@ -246,7 +257,7 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
     missing_equipment: "nenhum",
     signature_status: "SIGNED",
   });
-  await service.addInspectionPhoto(a, process.id, { set: "FRONT", file_url: "https://patio.example/front.jpg" });
+  await seedInspectionPhoto(a, process.id, "FRONT");
   await service.completeInspection(a, process.id);
   const active = await service.transition(a, process.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(active.status, "ACTIVE_CUSTODY");

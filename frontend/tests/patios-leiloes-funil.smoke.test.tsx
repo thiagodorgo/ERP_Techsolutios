@@ -65,7 +65,7 @@ function seedContext(permissions: readonly string[]) {
   );
 }
 
-async function renderLeiloes(permissions: readonly string[]): Promise<string> {
+async function renderLeiloes(permissions: readonly string[], entry = "/patios/leiloes"): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -79,7 +79,7 @@ async function renderLeiloes(permissions: readonly string[]): Promise<string> {
   seedContext(permissions);
 
   return renderToString(
-    <MemoryRouter initialEntries={["/patios/leiloes"]}>
+    <MemoryRouter initialEntries={[entry]}>
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
@@ -148,13 +148,13 @@ async function renderPanel(permissions: readonly string[]): Promise<string> {
   );
 }
 
-// ── Funil /patios/leiloes ────────────────────────────────────────────────────────────────────────────────────────
-test("leilões: cabeçalho + subtítulo + busca + os 6 cards do funil (§11 page-header, funil vivo)", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+// ── Leilões /patios/leiloes (B-LEG-M06-01 01c) — cabeçalho padrão + aba "Veículos no funil" ─────────────────────────
+test("leilões: cabeçalho + subtítulo + Filtrar + as 6 etapas do funil (PageHeader, funil vivo)", async () => {
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.match(html, /Leilões/);
-  assert.match(html, /Funil do leilão administrativo/);
-  assert.match(html, /Buscar por placa ou autoridade/);
-  // Os 6 selos semânticos do funil.
+  assert.match(html, /Os leilões da organização/);
+  assert.match(html, /Filtrar/);
+  // As 6 etapas do funil (estáticas; a contagem vem do servidor, "—" sem dado).
   assert.match(html, /Elegíveis/);
   assert.match(html, /Em preparação/);
   assert.match(html, /Loteados/);
@@ -164,13 +164,13 @@ test("leilões: cabeçalho + subtítulo + busca + os 6 cards do funil (§11 page
 });
 
 test("leilões: estado vazio honesto (D-007) — modo mock não fabrica processos em leilão", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.match(html, /Nenhum processo em leilão/);
   assert.doesNotMatch(html, /ABC-?1234|proc-1/);
 });
 
 test("leilões: white-label — nunca 'tenant' nem 'polícia'; §allowlist não vaza tenant_id/branchId", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.doesNotMatch(html, /\btenant\b/i);
   assert.doesNotMatch(html, /pol[íi]cia/i);
   assert.doesNotMatch(html, new RegExp(TENANT_ID));
@@ -190,4 +190,40 @@ test("painel: com impound:read em modo mock — empty honesto (D-007: não fabri
   assert.doesNotMatch(html, /\btenant\b/i);
   assert.doesNotMatch(html, /pol[íi]cia/i);
   assert.doesNotMatch(html, new RegExp(TENANT_ID));
+});
+
+test("LD11 · contrato visual do leilão sem lance usa serviço próprio e mensagens PT-BR seguras", async () => {
+  const service = await import("../src/modules/patios/auction/auction.service");
+  const { shouldShowDesertedAfterLot } = await import("../src/modules/patios/auction/components/AuctionPanel");
+  const { auctionActionErrorMessage, defaultRoundForStage } = await import("../src/modules/patios/auction/auction.adapter");
+  const view = {
+    status: "AUCTION_ELIGIBLE",
+    strikeCount: 1,
+    resalePending: false,
+    custodySeq: 5,
+    attempts: [{ roundNumber: 1, outcome: "DESERTED" }],
+    edicts: [{ roundNumber: 1, status: "CLOSED" }, { roundNumber: 2, status: "DESIGNATED" }],
+  } as Parameters<typeof defaultRoundForStage>[0];
+  assert.deepEqual(
+    {
+      servico: typeof (service as Record<string, unknown>).recordDesertedAfterLot,
+      corpo: service.buildDesertedAfterLotBody({ roundNumber: 3, custodySeq: 5, notes: "Sem lance" }),
+      exibe: [shouldShowDesertedAfterLot("lotted", true, { resalePending: false }), shouldShowDesertedAfterLot("lotted", true, { resalePending: true }), shouldShowDesertedAfterLot("lotted", false, { resalePending: false })],
+      rodada: defaultRoundForStage(view, "eligible"),
+      lote: auctionActionErrorMessage("deserted_round_not_lotted"),
+      resultado: auctionActionErrorMessage("deserted_round_has_result"),
+      preparo: auctionActionErrorMessage("prep_round_has_result"),
+      atraso: auctionActionErrorMessage("attempt_round_not_new"),
+    },
+    {
+      servico: "function",
+      corpo: { round_number: 3, custody_seq: 5, notes: "Sem lance" },
+      exibe: [true, false, false],
+      rodada: 2,
+      lote: "Esta rodada não é a que está em leilão. Atualize a página e confira.",
+      resultado: "Esta rodada já tem resultado registrado. Se o arrematante não pagou, registre o novo lote.",
+      preparo: "Esta rodada já foi a leilão. Registre o edital de uma rodada nova.",
+      atraso: "Já existe resultado numa rodada de número igual ou maior. Registre na rodada nova.",
+    },
+  );
 });

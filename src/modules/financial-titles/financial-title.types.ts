@@ -24,6 +24,27 @@ export const FINANCIAL_TITLE_STATUSES = [
 // montam a route-factory.
 export const FINANCIAL_TITLE_SOURCE_TYPES = ["fuel_log", "maintenance_order", "fine", "insurance_policy"] as const;
 
+// B-LEG-M04-03a (§5.1, R8/R9) — as VISTAS de lista do Financeiro: o lado em aberto. A vista decide o
+// predicado de situação (FINANCIAL_TITLE_OPEN_STATUSES), o período (vencimento, R9), a ordem e a
+// presença do aggregate no envelope. SEM `view`, a lista responde exatamente como antes.
+export const FINANCIAL_TITLE_LIST_VIEWS = ["receivable_open", "payable_open"] as const;
+
+// Aberto = situação que ainda circula (paridade financeiro-001/010). paid e cancelled ficam fora;
+// parcialmente pago continua em aberto enquanto houver saldo.
+export const FINANCIAL_TITLE_OPEN_STATUSES = ["open", "scheduled", "partially_paid", "in_dispute"] as const;
+
+export type FinancialTitleListView = (typeof FINANCIAL_TITLE_LIST_VIEWS)[number];
+
+// B-LEG-M04-03a (R8) — totais do RECORTE INTEIRO, somados no servidor antes de limit/offset e em
+// centavos (R1). balanceCents = amountCents - paidCents (o abatimento só entra na fatia 03d).
+export type FinancialTitleListAggregate = {
+  readonly count: number;
+  readonly amountCents: number;
+  readonly paidCents: number;
+  readonly abatementCents?: number;
+  readonly balanceCents: number;
+};
+
 export type FinancialTitleDirection = (typeof FINANCIAL_TITLE_DIRECTIONS)[number];
 export type FinancialTitlePartyType = (typeof FINANCIAL_TITLE_PARTY_TYPES)[number];
 export type FinancialTitleStatus = (typeof FINANCIAL_TITLE_STATUSES)[number];
@@ -34,6 +55,9 @@ export type FinancialTitleActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  // B-LEG-M04-02a (§3.1) — negações individuais VIGENTES do ator. Ausente = lista vazia (modo memória).
+  // Só a regra por lado lê este campo; a lista efetiva de `permissions` já vem sem as chaves negadas.
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialTitle = {
@@ -45,12 +69,15 @@ export type FinancialTitle = {
   readonly partyName: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount: number;
   readonly currency: string;
   readonly issueDate: Date;
   readonly dueDate: Date;
   readonly paidAmount: number;
+  readonly abatementAmount: number;
   readonly status: string;
   readonly competencia: string;
   readonly accountId?: string;
@@ -63,6 +90,13 @@ export type FinancialTitle = {
   // e direção (delta de itens lançados depois do 1º faturamento). Só o caminho de faturamento popula.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b (§3.2) — vínculo de parcela: os três juntos ou nenhum (CHECK financial_titles_installment_chk).
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  // B-LEG-M04-02b (§3.6) — origem da conta (categoria kind=ORIGEM) e forma de pagamento prevista (DocumentType).
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -81,6 +115,8 @@ export type CreateFinancialTitleInput = {
   readonly partyName: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount: number;
   readonly currency: string;
@@ -96,6 +132,12 @@ export type CreateFinancialTitleInput = {
   // B-SAN3-02 — só o faturamento (createForWorkOrderInUnit) popula; o create público NUNCA.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;
+  // B-LEG-M04-02b — só os caminhos de lançamento em parcelas (installments / create com chave) populam.
+  readonly launchId?: string;
+  readonly installmentNumber?: number;
+  readonly installmentTotal?: number;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
 };
@@ -139,13 +181,19 @@ export type CreateFinancialTitleForSourceInput = {
 export type UpdateFinancialTitleInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
+  readonly partyId?: string;
   readonly partyName?: string;
   readonly document?: string;
   readonly category?: string;
+  readonly costCenterId?: string;
+  readonly financialCategoryId?: string;
   readonly description?: string;
   readonly amount?: number;
   readonly dueDate?: Date;
   readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — PATCH: ausente = não muda (não há "limpar").
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly updatedBy?: string;
 };
 
@@ -155,7 +203,8 @@ export type UpdateFinancialTitleInput = {
 export type UpdateFinancialTitleResult =
   | { readonly outcome: "updated"; readonly title: FinancialTitle }
   | { readonly outcome: "not_found" }
-  | { readonly outcome: "amount_below_paid" };
+  | { readonly outcome: "amount_below_paid" }
+  | { readonly outcome: "title_has_active_abatement" };
 
 export type DeleteFinancialTitleResult =
   | { readonly outcome: "deleted"; readonly title: FinancialTitle }
@@ -180,18 +229,46 @@ export type GuardedTitlePaymentInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
   readonly amount: number;
+  readonly abatementAmount?: number;
   readonly updatedBy?: string;
 };
 
 export type ListFinancialTitleInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
+  // B-LEG-M04-03a (§5.1) — vista da lista. Ausente = o comportamento de sempre (sem aggregate, datas
+  // lenientes). Presente = predicado de aberto, ordem por vencimento e aggregate do recorte inteiro.
+  readonly view?: FinancialTitleListView;
+  // B-LEG-M04-03a (§5.1) — situações da vista (o predicado de aberto, R8). Vem do serviço, nunca do corpo.
+  readonly statuses?: readonly string[];
   readonly direction?: string;
+  // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
+  // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
+  readonly directions?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
+  readonly costCenterId?: string;
+  // B-LEG-M12-08b-a (§3, t2-14) — "sem centro de custo": cost_center_id IS NULL, nas linhas E no total. Com
+  // costCenterId explícito junto, o recorte fica vazio (os dois predicados valem).
+  readonly withoutCostCenter?: boolean;
+  readonly financialCategoryId?: string;
+  // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
+  readonly accountId?: string;
+  // B-LEG-M04-02b (§3.6) — filtros novos da lista.
+  readonly launchId?: string;
+  readonly originCategoryId?: string;
+  readonly documentTypeId?: string;
   readonly overdue?: boolean;
   readonly dueFrom?: Date;
   readonly dueTo?: Date;
+  // B-LEG-M04-03a (§5.1, R9) — filtros novos da lista: pessoa (id e busca normalizada por nome), busca
+  // livre (nome OU documento, normalizada) e o período CIVIL do vencimento — datas 'YYYY-MM-DD'
+  // inclusivas, no fuso do negócio, com a regra da meia-noite UTC (R9). Só valem com `view`.
+  readonly partyId?: string;
+  readonly partyName?: string;
+  readonly search?: string;
+  readonly dueCivilFrom?: string;
+  readonly dueCivilTo?: string;
   readonly limit: number;
   readonly offset: number;
 };
@@ -201,6 +278,8 @@ export type ListFinancialTitleResult = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+  // B-LEG-M04-03a (R8) — existe só quando a lista foi pedida com `view`.
+  readonly aggregate?: FinancialTitleListAggregate;
 };
 
 export class FinancialTitleError extends Error {
@@ -214,3 +293,32 @@ export class FinancialTitleError extends Error {
     this.name = "FinancialTitleError";
   }
 }
+
+// B-LEG-M04-01 — PONTE DETERMINÍSTICA pessoa→título (cadastro rápido no ato, financeiro-004). O título
+// referencia Customer/Supplier (snapshots financeiros) por party_type+party_id; a identidade multipapel
+// completa é do M08. Ambíguos NÃO são fundidos aqui (esperam o fluxo de mesclagem do M08).
+export type QuickPartyType = "customer" | "supplier";
+
+// Payload de cadastro rápido aceito em POST /financial-titles (campo `party`), subconjunto do cadastro
+// de cliente/fornecedor. name obrigatório; document habilita o reuso determinístico por documento EXATO.
+export type QuickPartyPayload = {
+  readonly name: string;
+  readonly document?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly address?: string;
+  readonly city?: string;
+  readonly state?: string;
+  readonly zipCode?: string;
+  readonly notes?: string;
+  readonly category?: string; // fornecedor
+};
+
+// Resultado da ponte: a pessoa vinculada ao título. created=true → cadastro novo; false → reuso por documento.
+export type PartyBridgeResult = {
+  readonly type: QuickPartyType;
+  readonly id: string;
+  readonly name: string;
+  readonly document?: string;
+  readonly created: boolean;
+};

@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { CreateLedgerInput, ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 
 // B-PATIO-REC-01 (plano v3 §4, emenda 1 §3.1/§6.2.2/§8.2.5) — domínio da intenção de pagamento on-line da taxa de pátio.
 // Sem rede: nada aqui chama provedor. O dinheiro mora nas COLUNAS (§4.1), não no estado: o estado diz o que a intenção
@@ -146,6 +147,7 @@ export type ImpoundPaymentIntent = {
   readonly reversedAt?: Date;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  readonly clientActionId?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -173,7 +175,32 @@ export type PatioOutboxLine = {
   readonly tenantId: string;
   readonly intentId: string;
   readonly reference: string;
+  // B-LEG-M03-05 (05b-1-R2, emenda 05b-R2-2112) — os retratos do livro que nascem no MESMO `tx` da intenção. Lista vazia =
+  // nenhum livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas): o caminho durável recusa como hoje.
+  readonly ledgers: readonly ImpoundPaymentLedgerSnapshot[];
 };
+
+// B-LEG-M03-05 (05b-1-R2, R2.4 item 1) — as entradas do livro de UM meio: regra de repasse do pátio, margem e tarifa. Vêm
+// do SERVIDOR (nunca do corpo do pedido). PADRÃO FAIL-CLOSED: `REFUSING_LEDGER_INPUTS_PORT` recusa com
+// `ledger_inputs_unset`; margem desconhecida nunca vira zero.
+export type ImpoundLedgerInputsRequest = {
+  readonly tenantId: string;
+  readonly yardId: string;
+  readonly processId: string;
+  readonly serviceDueCents: number;
+  readonly method: PaymentMethod;
+  readonly at: Date;
+};
+
+export type ImpoundLedgerInputs = Omit<CreateLedgerInput, "tenantId" | "intentId" | "operation" | "createdBy">;
+
+export type ImpoundLedgerInputsResolution =
+  | { readonly ok: true; readonly value: ImpoundLedgerInputs }
+  | { readonly ok: false; readonly reason: string };
+
+export interface ImpoundLedgerInputsPort {
+  resolve(input: ImpoundLedgerInputsRequest): Promise<ImpoundLedgerInputsResolution>;
+}
 
 export type NewIntentInput = {
   readonly tenantId: string;
@@ -187,6 +214,7 @@ export type NewIntentInput = {
   readonly account: IntentAccount;
   readonly expiresAt: Date;
   readonly actorId?: string;
+  readonly clientActionId?: string;
   readonly occurredAt: Date;
 };
 
@@ -201,7 +229,40 @@ export type SettleableDue = {
 export type ProcessReleaseState = {
   readonly processStatus: string;
   readonly activeReleaseKind?: "STANDARD" | "FOR_REPAIR";
+  // B-LEG-M03-05 (05b-1-R2) — o pátio do processo, lido SOB a trava (o livro grava `yard_id`). Ausente = sem pátio.
+  readonly yardId?: string;
 };
+
+// B-LEG-M03-06a — fatia 06a: o envelope CONFIÁVEL que o ingresso global de taxa de pátio entrega ao consumidor, DEPOIS da
+// reconsulta server-side (R-WH-4) e da resolução do vínculo interno. Não carrega segredo, header, corpo bruto nem tenant
+// vindo de payload: vem do nosso índice (`resolveImpoundPaymentReference`) + do resultado da reconsulta do provedor.
+export type TrustedImpoundPayment = {
+  readonly tenantId: string;
+  readonly intentId: string;
+  readonly provider: string;
+  readonly externalEventId: string;
+  readonly externalResourceId: string;
+  /** `undefined` = a reconsulta não confirmou pagamento (nunca vira zero, R4/E1). */
+  readonly paidCents?: number;
+  /** `undefined` = a tarifa do provedor ainda não veio (nunca vira zero, R4/E1). */
+  readonly providerFeeCents?: number;
+};
+
+// O resultado do consumidor de pátio. `pending_reconciliation` mantém o recibo global `received` retomável, sem efeito
+// financeiro; `applied`/`ignored`/`rejected` encerram o evento no orquestrador global.
+export type ImpoundReconcileOutcome = "pending_reconciliation" | "applied" | "ignored" | "rejected";
+
+// O vínculo interno único (organização + intenção) resolvido pela referência `patio:<intentId>`.
+export type ResolvedImpoundPayment = {
+  readonly intentId: string;
+  readonly tenantId: string;
+};
+
+// R3.4 — a porta canônica do consumidor, declarada do lado consumidor pela 06a e provada com dublê. A implementação
+// concreta (ledger/aplicador) é da 05b-1/05b-3. Nada aqui recebe segredo, header, raw body ou tenant externo.
+export interface ImpoundSettlementPort {
+  reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+}
 
 export class ImpoundPaymentError extends Error {
   constructor(

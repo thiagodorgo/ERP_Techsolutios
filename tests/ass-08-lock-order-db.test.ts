@@ -91,8 +91,17 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.applyMembershipChanges#forEachTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): só lê os vínculos da organização (`economic_group_members`); nenhuma tabela do mapa.
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.listMembershipsOfTenants#forEachTenantRls": "sem-tabela-do-mapa",
+  // B-GRUPO-GESTOR-1a: marca/listagem/revogação e leitura das contas do gestor tocam apenas
+  // economic_groups/managers, usuários, identidades e auditoria — nenhuma tabela do mapa financeiro 08b.
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.list#withTenantRls": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.grant#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.revoke#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.accountsForIdentity#forEachTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): a versão nova do câmbio sob `LOCK TABLE platform_fx_rates` (tabela global, sem RLS); nenhuma tabela do mapa.
   "src/modules/subscription-billing/fx-rates/fx-rates.prisma.ts#PrismaFxRatesRepository.appendVersion#.$transaction": "sem-tabela-do-mapa",
+  // B-LEG-M05-11 F2: a fila global de reconciliação não cita tabela do mapa de demonstrativos/outbox.
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.openOrUpdate#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.close#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/invoice-sequence.service.ts#nextDpsNumber#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaProviderConfigRepository.enableLocked#.$transaction": "cenario:providerConfig.enableLocked",
   "src/modules/subscription-billing/invoices/invoices.prisma.ts#PrismaStatementInvoiceRepository.beginIssue#withTenantRls": "cenario:invoices.beginIssue",
@@ -142,6 +151,9 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listActiveSubscriptions#forEachTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listAddons#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts#PrismaSubscriptionsRepository.listSubscriptions#withTenantRls": "sem-tabela-do-mapa",
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): a transação nova de writeModules grava `tenants.modules` e provisiona os modelos de
+  // vistoria de pátio (checklist_*, audit_logs); nenhuma tabela do mapa financeiro.
+  "src/modules/subscription-billing/plans/tenant-modules.prisma.ts#PrismaTenantModulesWriter.writeModules#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.applyReversal#.transaction": "cenario:settlement.applyReversal",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.markChargebackDisputed#.transaction": "cenario:settlement.markChargebackDisputed",
   "src/modules/subscription-billing/statements/statement-settlement.service.ts#StatementSettlementService.resolveChargeback#.transaction": "cenario:settlement.resolveChargeback",
@@ -174,6 +186,11 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.requestInvoiceIssue#.transaction": "cenario:service.requestInvoiceIssue",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.reverseManualPayment#.transaction": "cenario:service.reverseManualPayment",
   "src/modules/subscription-billing/statements/statement.service.ts#StatementService.writeOffCredit#.transaction": "cenario:service.writeOffCredit",
+  // B-GRAVE-ASS-ADDON-ATOMICO: costura da RESSINCRONIZAÇÃO de módulos da versão que entra hoje —
+  // N organizações num ato só; escreve `tenants.modules` (e os modelos de pátio, via writeModules),
+  // nenhuma tabela do mapa financeiro 08b. Mesma classe da abertura irmã do mesmo arquivo.
+  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaPlansService#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/subscription-billing.service.ts#createPrismaSubscriptionsService#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/subscription-billing.jobs.ts#runSubscriptionMeasureDaily#withTenantRlsBudget": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.replaceActive#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaCredentialRepository.revokeActive#.$transaction": "sem-tabela-do-mapa",

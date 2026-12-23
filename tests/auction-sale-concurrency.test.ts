@@ -30,7 +30,7 @@ if (!connectionString) {
           auction.recordSaleAtomic({
             tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1,
             winnerRef: `Arrematante ${i}`, soldAmount: "9500.00", saleNoteReference: "NOTA-1",
-            actorId: undefined, occurredAt: new Date(),
+            actorId: undefined, ...saleInstant(ctx),
           }),
         ),
       );
@@ -40,10 +40,11 @@ if (!connectionString) {
       assert.equal((await selectProcess(client, ctx.tenantId, ctx.processId)).status, "AUCTIONED", "estado final = arrematado");
       assert.equal(await countByOutcome(client, ctx.tenantId, ctx.processId, "SOLD"), 1, "exatamente 1 linha SOLD");
       assert.equal(await countSoldEvents(client, ctx.tenantId, ctx.processId), 1, "exatamente 1 AUCTION_SOLD na cadeia");
-      // sold_amount persistido (base de I7) e frozen_at setado (T_stop §5).
+      // sold_amount persistido (base de I7) e frozen_at setado NO arremate (B-LEG-M06-04 — KPI_PR-13b.json L3: o
+      // arremate CONGELA; o encerramento NÃO re-congela e a inadimplência NÃO descongela).
       const sold = await selectSold(client, ctx.tenantId, ctx.processId);
       assert.equal(Number(sold.sold_amount), 9500, "sold_amount persistido (base de I7)");
-      assert.ok(sold.frozen_at, "o arremate CONGELA (frozen_at)");
+      assert.ok(sold.frozen_at instanceof Date, "o arremate congela (frozen_at setado no arremate, não no encerramento)");
     } finally {
       await teardownTenant(client, ctx.tenantId);
       await client.$disconnect();
@@ -58,7 +59,7 @@ if (!connectionString) {
     try {
       await seedEdict(client, ctx.tenantId, ctx.processId, 1, "10000.00", "8000.00");
       await assert.rejects(
-        () => auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "X", soldAmount: "7000.00", saleNoteReference: "NOTA", actorId: undefined, occurredAt: new Date() }),
+        () => auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "X", soldAmount: "7000.00", saleNoteReference: "NOTA", actorId: undefined, ...saleInstant(ctx) }),
         (error: unknown) => (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "sale_below_min_bid",
       );
       assert.equal((await selectProcess(client, ctx.tenantId, ctx.processId)).status, "LOTTED", "permanece LOTTED");
@@ -79,11 +80,11 @@ if (!connectionString) {
       await seedEdict(client, ctx.tenantId, ctx.processId, 1, "10000.00", "8000.00"); // rodada 1 LOTADA (reserva 8000)
       await seedEdictDesignated(client, ctx.tenantId, ctx.processId, 2); // rodada 2 isca (DESIGNATED, incompleta, reserva 100)
       await assert.rejects(
-        () => auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 2, winnerRef: "X", soldAmount: "100.00", saleNoteReference: "N", actorId: undefined, occurredAt: new Date() }),
+        () => auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 2, winnerRef: "X", soldAmount: "100.00", saleNoteReference: "N", actorId: undefined, ...saleInstant(ctx) }),
         (error: unknown) => (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === "sale_round_not_lotted",
       );
       assert.equal(await countByOutcome(client, ctx.tenantId, ctx.processId, "SOLD"), 0, "nada vendido pela rodada isca");
-      const ok = await auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "9500.00", saleNoteReference: "NOTA", actorId: undefined, occurredAt: new Date() });
+      const ok = await auction.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "9500.00", saleNoteReference: "NOTA", actorId: undefined, ...saleInstant(ctx) });
       assert.equal(ok.attempt.outcome, "SOLD");
       assert.equal((await selectProcess(client, ctx.tenantId, ctx.processId)).status, "AUCTIONED");
     } finally {
@@ -100,9 +101,9 @@ if (!connectionString) {
     const other = await client.tenant.create({ data: { name: `Sale XT ${stamp()}`, slug: `sale-xt-${stamp()}` } });
     try {
       const is404 = (error: unknown) => (error as { statusCode?: number }).statusCode === 404 && (error as { reason?: string }).reason === "process_not_found";
-      await assert.rejects(() => auction.recordSaleAtomic({ tenantId: other.id, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "X", soldAmount: "9000.00", saleNoteReference: "N", actorId: undefined, occurredAt: new Date() }), is404);
+      await assert.rejects(() => auction.recordSaleAtomic({ tenantId: other.id, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "X", soldAmount: "9000.00", saleNoteReference: "N", actorId: undefined, ...saleInstant(ctx) }), is404);
       await assert.rejects(() => auction.defaultAuctionAtomic({ tenantId: other.id, processId: ctx.processId, expectedFrom: "AUCTIONED", roundNumber: 2, actorId: undefined, occurredAt: new Date() }), is404);
-      await assert.rejects(() => auction.reclaimAtomic({ tenantId: other.id, processId: ctx.processId, expectedFrom: "LOTTED", actorId: undefined, occurredAt: new Date() }), is404);
+  await assert.rejects(() => auction.reclaimAtomic({ tenantId: other.id, processId: ctx.processId, expectedFrom: "LOTTED", expectedCustodySeq: 0, actorId: undefined, occurredAt: new Date() }), is404);
     } finally {
       await teardownTenant(client, ctx.tenantId);
       await teardownTenant(client, other.id);
@@ -124,6 +125,13 @@ async function bootstrap(connection: string) {
   return { client, auction: new RlsPrismaAuctionRepository(client) };
 }
 
+// B-LEG-M03-CONFERENCIA-PERIODO: a venda relê o livro sob a trava. Entrada há 2 h = nenhuma diária devida, então a base é zero
+// e o livro vazio está em dia (só arranjo; nenhuma asserção muda).
+function saleInstant(ctx: { enteredAt: Date }) {
+  const occurredAt = new Date();
+  return { occurredAt, chargeBasis: { expectedDailyCount: 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt };
+}
+
 async function seedProcess(client: BootstrapClient, suffix: string, status: string) {
   const { withTenantRls } = await import("../src/database/rls.js");
   const tenant = await client.tenant.create({ data: { name: `Sale Conc ${suffix}`, slug: `sale-conc-${suffix}` } });
@@ -133,16 +141,16 @@ async function seedProcess(client: BootstrapClient, suffix: string, status: stri
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT') RETURNING id
     `;
-    const [proc] = await tx.$queryRaw<Array<{ id: string }>>`
+    const [proc] = await tx.$queryRaw<Array<{ id: string; entered_at: Date }>>`
       INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${status}, now() - interval '120 days', NULL, 1, ${custodyHash})
-      RETURNING id
+      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${status}, now() - interval '2 hours', NULL, 1, ${custodyHash})
+      RETURNING id, entered_at
     `;
     await tx.$queryRaw`
       INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)
       VALUES (${tenant.id}::uuid, ${proc.id}::uuid, 1, 'STATUS_CHANGE', ${'{"from":null,"to":"IN_REMOVAL"}'}::jsonb, now(), ${custodyPrev}, ${custodyHash})
     `;
-    return { profileId: profile.id, processId: proc.id };
+    return { profileId: profile.id, processId: proc.id, enteredAt: proc.entered_at };
   });
   return { tenantId: tenant.id, ...seeded };
 }

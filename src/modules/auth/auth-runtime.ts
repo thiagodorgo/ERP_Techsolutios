@@ -1,8 +1,21 @@
 import type { LocalAuthLoginService } from "./services/local-auth-login.service.js";
 import type { AuthSessionService } from "./services/auth-session.service.js";
+import type { SharedPasswordPair } from "./services/password-family.js";
+import type { AccountSecurityService } from "./services/account-security.service.js";
+
+import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../core-saas/permissions/catalog.js";
+
+// B-LEG-M11-05F (E4-1) — a MESMA resolução de permissões de papel do login e da renovação. Chave fora do
+// catálogo não entra no cálculo: o spread de `ROLE_PERMISSIONS[role]` lançaria TypeError e o catch
+// fail-closed da renovação revogaria quem NÃO é obrigado ao 2º fator. O filtro só REMOVE permissões.
+export function resolveKnownRolePermissions(roleKeys: readonly string[]): string[] {
+  const known = roleKeys.filter((key): key is Role => key in ROLE_PERMISSIONS);
+  return resolvePermissionsForRoles(known);
+}
 
 let localAuthLoginServicePromise: Promise<LocalAuthLoginService> | undefined;
 let authSessionServicePromise: Promise<AuthSessionService> | undefined;
+let accountSecurityServicePromise: Promise<AccountSecurityService> | undefined;
 
 export function getLocalAuthLoginService(): Promise<LocalAuthLoginService> {
   localAuthLoginServicePromise ??= createLocalAuthLoginService();
@@ -16,20 +29,49 @@ export function getAuthSessionService(): Promise<AuthSessionService> {
   return authSessionServicePromise;
 }
 
+export function getAccountSecurityService(): Promise<AccountSecurityService> {
+  accountSecurityServicePromise ??= createAccountSecurityService();
+  return accountSecurityServicePromise;
+}
+
 async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
   const [
     { prisma },
-    { withTenantRls },
+    { setTenantRlsContext, withTenantRls },
     { LocalAuthCredentialRepository },
     { AuditLogRepository, TenantRepository, UserRepository, UserRoleRepository },
     { LocalAuthLoginService },
+    { resolveIdentityIdForPair },
+    { readLoginPasswordPairs },
   ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
     import("./repositories/local-auth-credential.repository.js"),
     import("../core-saas/repositories/index.js"),
     import("./services/local-auth-login.service.js"),
+    import("./services/identity-resolver.js"),
+    import("./services/password-family.js"),
   ]);
+
+  // B-APP-ORG-2S (1.8.3.2 §1; 1.8.3.17 §2.2, C2-04) — a porta da senha compartilhada do LOGIN: a leitura E a escrita
+  // nos pares rodam na MESMA transação do login que as pediu (a `tx`), par a par, em ordem de pátio, com o GUC do
+  // par no começo de cada volta e o do pátio do login reposto no fim. O login usa UMA conexão; todos os pares mudam
+  // junto com o login ou nenhum muda. Nada de transação nova no cliente global de dentro da do login.
+  const acrossPairsInTx = async (
+    tx: Parameters<Parameters<typeof withTenantRls>[2]>[0],
+    restoreTenantId: string,
+    pairs: readonly SharedPasswordPair[],
+    work: (pair: SharedPasswordPair) => Promise<void>,
+  ): Promise<void> => {
+    try {
+      for (const pair of pairs) {
+        await setTenantRlsContext(tx, pair.tenantId);
+        await work(pair);
+      }
+    } finally {
+      await setTenantRlsContext(tx, restoreTenantId);
+    }
+  };
 
   const buildService = (tx: Parameters<Parameters<typeof withTenantRls>[2]>[0]) =>
     new LocalAuthLoginService(
@@ -38,9 +80,25 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
       new UserRepository(tx),
       new UserRoleRepository(tx),
       new AuditLogRepository(tx),
+      async (_tenantId, work) => work(),
+      (tenantId, userId) => resolveIdentityIdForPair(tx, tenantId, userId),
+      {
+        pairsOf: (tenantId, credentialId, email) => readLoginPasswordPairs(tx, tenantId, credentialId, email),
+        registerFailureAcrossPairs: (tenantId, pairs) =>
+          acrossPairsInTx(tx, tenantId, pairs, async (pair) => {
+            await buildService(tx).registerFailure(pair.credentialId, pair.tenantId);
+          }),
+        clearAcrossPairs: (tenantId, pairs, ownCredentialId) =>
+          acrossPairsInTx(tx, tenantId, pairs, async (pair) => {
+            const credentials = new LocalAuthCredentialRepository(tx);
+            await (pair.credentialId === ownCredentialId
+              ? credentials.markSuccessfulLogin(pair.credentialId, pair.tenantId)
+              : credentials.resetFailedAttempts(pair.credentialId, pair.tenantId));
+          }),
+      },
     );
 
-  return {
+  const service = {
     authenticateLocalCredential(input) {
       return withTenantRls(prisma, input.tenant_id, async (tx) =>
         buildService(tx).authenticateLocalCredential(input),
@@ -68,18 +126,100 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
       );
     },
   } as LocalAuthLoginService;
+
+  return service;
 }
 
 async function createAuthSessionService(): Promise<AuthSessionService> {
-  const [{ prisma }, { withTenantRls }, { AuditLogRepository }, { AuthSessionService }] = await Promise.all([
+  const [
+    { prisma },
+    { withTenantRls },
+    { AuditLogRepository },
+    { AuthSessionService },
+    { resolveSecondFactorRequirement },
+  ] = await Promise.all([
     import("../../database/prisma.js"),
     import("../../database/rls.js"),
     import("../core-saas/repositories/index.js"),
     import("./services/auth-session.service.js"),
+    import("./services/second-factor-policy.js"),
   ]);
 
   return new AuthSessionService(
     (tenantId, work) => withTenantRls(prisma, tenantId, work),
     (tx) => new AuditLogRepository(tx),
+    {
+      resolveSecondFactorRequirement: async (tx, input) => {
+        const [enrollment, grants] = await Promise.all([
+          tx.mfaEnrollment.findUnique({
+            where: { tenant_id_user_id: { tenant_id: input.tenantId, user_id: input.userId } },
+            select: { status: true },
+          }),
+          tx.userPermissionGrant.findMany({
+            where: {
+              tenant_id: input.tenantId,
+              user_id: input.userId,
+              effect: "allow",
+              revoked_at: null,
+              starts_at: { lte: new Date() },
+              OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
+            },
+            select: { permission: { select: { key: true } } },
+          }),
+        ]);
+        return resolveSecondFactorRequirement({
+          roles: input.roleKeys,
+          permissions: [
+            ...resolveKnownRolePermissions(input.roleKeys),
+            ...grants.map((grant) => grant.permission.key),
+          ],
+          enrollmentStatus: enrollment?.status === "active" || enrollment?.status === "pending" || enrollment?.status === "revoked"
+            ? enrollment.status
+            : null,
+        });
+      },
+    },
   );
 }
+
+async function createAccountSecurityService(): Promise<AccountSecurityService> {
+  const [{ prisma }, { accountSecurityRootSecretIsStretched, getAccountSecurityRootSecret }, { PrismaAccountSecurityRepository }, { AccountSecurityService }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../../config/env.js"),
+    import("./repositories/account-security.repository.js"),
+    import("./services/account-security.service.js"),
+  ]);
+
+  const rootSecret = getAccountSecurityRootSecret();
+  if (accountSecurityRootSecretIsStretched()) {
+    const { createLogger } = await import("../../infra/logging/logger.js");
+    createLogger().warn(
+      "JWT_SECRET com menos de 32 caracteres fora de produção: raiz da segurança de conta esticada por SHA-256 (valor não registrado).",
+    );
+  }
+
+  // B-EMAIL-SES — a entrega por e-mail sobre a porta única. Sem `EMAIL_DELIVERY_PROVIDER=ses` o remetente é o
+  // desligado: `isAvailable()` falso, convite 503 sem gravar e recuperação 202 sem envio, como antes do bloco.
+  const [{ env }, { createLogger }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }, { EmailAccountSecurityDelivery }] = await Promise.all([
+    import("../../config/env.js"),
+    import("../../infra/logging/logger.js"),
+    import("../../infra/email/create-email-sender.js"),
+    import("./services/email-account-security-delivery.js"),
+  ]);
+  const logger = createLogger();
+  return new AccountSecurityService(
+    new PrismaAccountSecurityRepository(prisma),
+    new EmailAccountSecurityDelivery({
+      sender: createTransactionalEmailSender(emailDeliveryConfigFromEnv(env)),
+      linkBaseUrl: env.EMAIL_LINK_BASE_URL,
+      // A chave do balde deriva da raiz da segurança de conta (já lida no ponto fechado de env.ts): este arquivo
+      // não lê o segredo do ERP direto (guarda A12/G2 de users-acesso-seg-portao-estatico).
+      bucketSecret: rootSecret,
+      logger,
+    }),
+    rootSecret,
+    () => new Date(),
+    logger,
+  );
+}
+

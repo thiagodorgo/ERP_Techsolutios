@@ -66,3 +66,27 @@ export class AttachmentError extends Error {
     this.name = "AttachmentError";
   }
 }
+
+// B-LEG-M02-07 — documentos do veículo anexados à custódia (T.R.V., CRLV, ofício, procuração, mandado).
+// entity_type polimórfico do anexo; o TIPO do documento é metadado (metadata.documentType), um enum aditivo
+// app-validado — sem CHECK de enum no banco, mesmo padrão dos demais enums. Nome = metadata.description.
+export const CUSTODY_DOCUMENT_ENTITY_TYPE = "custody_document";
+
+export const CUSTODY_DOCUMENT_TYPES = ["trv", "crlv", "oficio", "procuracao", "mandado"] as const;
+export type CustodyDocumentType = (typeof CUSTODY_DOCUMENT_TYPES)[number];
+
+export function isCustodyDocumentType(value: string): value is CustodyDocumentType {
+  return (CUSTODY_DOCUMENT_TYPES as readonly string[]).includes(value);
+}
+
+// B-LEG-M02-02 — assinatura e carteira funcional do usuário são anexos privados, não colunas/blob no
+// cadastro. O entity type usa o usuário tenant-scoped como posse; documentType é uma allowlist curta.
+export const USER_TERM_IDENTITY_ENTITY_TYPE = "user_term_identity";
+export const OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE = "official_signatory_signature";
+export const OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE = "official_authority_seal";
+export const USER_TERM_IDENTITY_DOCUMENT_TYPES = ["signature", "functional_card"] as const;
+export type UserTermIdentityDocumentType = (typeof USER_TERM_IDENTITY_DOCUMENT_TYPES)[number];
+
+export function isUserTermIdentityDocumentType(value: string): value is UserTermIdentityDocumentType {
+  return (USER_TERM_IDENTITY_DOCUMENT_TYPES as readonly string[]).includes(value);
+}

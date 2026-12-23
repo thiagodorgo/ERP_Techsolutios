@@ -51,12 +51,14 @@ async function check(input: SessionLivenessInput): Promise<SessionLivenessVerdic
     return "inactive";
   }
 
-  const [{ prisma }, { withTenantRlsBudget }] = await Promise.all([
+  const [{ prisma }, { withTenantRlsBudget }, { grantEndedByGroupExit }] = await Promise.all([
     import("../../../database/prisma.js"),
     import("../../../database/rls.js"),
+    import("../../core-saas/services/grant-group-guard.js"),
   ]);
 
   return withTenantRlsBudget(prisma, tenantId, SESSION_LIVENESS_BUDGET, async (tx): Promise<SessionLivenessVerdict> => {
+    if (await grantEndedByGroupExit(tx, { tenantId, userId })) return "inactive";
     if (sessionId !== undefined) {
       // A sessão DO TOKEN (`s.id`), do MESMO par, viva, e o usuário ativo. Uma linha por condição: cada uma é
       // âncora de mutação. O filtro por organização é redundante com a RLS (o GUC é o mesmo valor): defesa em
@@ -65,12 +67,14 @@ async function check(input: SessionLivenessInput): Promise<SessionLivenessVerdic
         SELECT 1 AS alive
         FROM auth_sessions s
         JOIN users u ON u.id = s.user_id AND u.tenant_id = s.tenant_id
+        JOIN tenants t ON t.id = s.tenant_id
         WHERE s.tenant_id = ${tenantId}::uuid
           AND s.id = ${sessionId}::uuid
           AND s.user_id = ${userId}::uuid
           AND s.revoked_at IS NULL
           AND s.expires_at > now()
           AND u.status = 'active'
+          AND t.status = 'active'
         LIMIT 1
       `;
 
@@ -78,6 +82,12 @@ async function check(input: SessionLivenessInput): Promise<SessionLivenessVerdic
     }
 
     // Via sem `sid` (transitória, P-SID-OBRIGATORIO): cobre o desativado, não a sessão encerrada.
+    const tenant = await tx.tenant.findFirst({
+      where: { id: tenantId, status: "active" },
+      select: { id: true },
+    });
+    if (!tenant) return "inactive";
+
     const user = await tx.user.findFirst({
       where: { id: userId, tenant_id: tenantId, status: "active" },
       select: { id: true },

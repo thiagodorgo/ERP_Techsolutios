@@ -1,4 +1,5 @@
-// B-APP-APARENCIA — o arnês das aparências e a captura em PNG (Emenda 2, R2-4).
+// B-APP-APARENCIA — o arnês das telas e a captura em PNG (Emenda 2, R2-4);
+// desde o B-APP-TEMAS, um layout só por tela e o tema pessoal do usuário.
 //
 // O arnês ("mundo") é o mesmo dos testes-dono e do teste de captura, para a
 // captura mostrar exatamente o estado que os testes prendem. A captura NÃO é
@@ -9,9 +10,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_store.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
@@ -31,6 +29,8 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_remote_api.dart';
@@ -57,7 +57,6 @@ import 'package:go_router/go_router.dart';
 
 const aparTenant = 'tenant-bapp-aparencia';
 const aparUser = 'user-bapp';
-const aparOwner = AppAppearanceOwner(tenantId: aparTenant, userId: aparUser);
 const _consentOwner = LocationConsentOwner(
   tenantId: aparTenant,
   userId: aparUser,
@@ -278,19 +277,12 @@ LocationConsentStatus consentState(String name) => switch (name) {
   _ => throw ArgumentError(name),
 };
 
-/// O mundo de um teste: o consentimento, a organização falsa, a escolha de
-/// aparência e o que mais a tela lê.
+/// O mundo de um teste: o consentimento, a organização falsa, a guarda do
+/// tema e o que mais a tela lê.
 class AparWorld {
-  AparWorld({
-    LocationConsentStore? consent,
-    AppAppearanceStore? appearanceStore,
-    Map<String, AppAppearance> prefs = const {},
-  }) : consentStore = consent ?? FixedConsentStore(consentState('nao-decidiu')),
-       appearanceStore = appearanceStore ?? InMemoryAppAppearanceStore() {
-    final store = this.appearanceStore;
-    if (store is InMemoryAppAppearanceStore && prefs.isNotEmpty) {
-      store.seed(aparOwner, prefs);
-    }
+  AparWorld({LocationConsentStore? consent, ThemeModeStore? themeStore})
+    : consentStore = consent ?? FixedConsentStore(consentState('nao-decidiu')),
+      themeStore = themeStore ?? InMemoryThemeModeStore() {
     sync = LocationConsentSync(
       store: consentStore,
       currentOwner: () => _consentOwner,
@@ -302,16 +294,13 @@ class AparWorld {
 
   /// O mundo com o registro em memória de verdade (as ações vão à organização
   /// falsa), para os testes de ação.
-  factory AparWorld.live({Map<String, AppAppearance> prefs = const {}}) =>
-      AparWorld(
-        consent: InMemoryLocationConsentStore(
-          ownerResolver: () => _consentOwner,
-        ),
-        prefs: prefs,
-      );
+  factory AparWorld.live({ThemeModeStore? themeStore}) => AparWorld(
+    consent: InMemoryLocationConsentStore(ownerResolver: () => _consentOwner),
+    themeStore: themeStore,
+  );
 
   final LocationConsentStore consentStore;
-  final AppAppearanceStore appearanceStore;
+  final ThemeModeStore themeStore;
   final api = AparFakeApi();
   final fieldStore = InMemoryFieldLocationStore();
   final telemetryStore = InMemoryTelemetryLocalStore();
@@ -332,7 +321,7 @@ class AparWorld {
     gpsAvailableProvider.overrideWith((_) async => gps),
     geolocatorLocationPortProvider.overrideWithValue(_Port()),
     fieldLocationStoreProvider.overrideWithValue(fieldStore),
-    appAppearanceStoreProvider.overrideWithValue(appearanceStore),
+    themeModeStoreProvider.overrideWithValue(themeStore),
     networkStatusProvider.overrideWith(_OnlineNetwork.new),
     workOrderLocalStoreProvider.overrideWithValue(
       InMemoryWorkOrderLocalStore(),
@@ -342,8 +331,8 @@ class AparWorld {
   ];
 }
 
-/// O app do teste: Início, Perfil e Localização, no tema claro, dentro do
-/// `RepaintBoundary` da captura.
+/// O app do teste: Início, Perfil e Localização, no [theme] dado (o Claro, se
+/// nenhum), dentro do `RepaintBoundary` da captura.
 Widget aparApp(
   AparWorld world, {
   String initial = '/location',
@@ -351,6 +340,7 @@ Widget aparApp(
   bool gps = true,
   bool authenticated = true,
   Future<BootstrapSession>? bootstrap,
+  ThemeData? theme,
 }) {
   final router = GoRouter(
     initialLocation: initial,
@@ -363,10 +353,6 @@ Widget aparApp(
       GoRoute(
         path: '/location',
         builder: (_, _) => const LocationConsentScreen(),
-      ),
-      GoRoute(
-        path: '/tenant-select',
-        builder: (_, _) => const Scaffold(body: Text('Organizações')),
       ),
     ],
   );
@@ -381,7 +367,8 @@ Widget aparApp(
       key: capturaKey,
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
-        theme: ErpMobileTheme.light(),
+        theme: theme ?? ErpMobileTheme.light(),
+        themeAnimationDuration: Duration.zero,
         routerConfig: router,
       ),
     ),
@@ -450,26 +437,33 @@ void fixarTela(WidgetTester t, Size size) {
   addTearDown(t.view.reset);
 }
 
-/// Um armazenamento que nunca responde (o `FlutterSecureStorage` no teste sem
-/// mock, medido pelo dev): a leitura fica pendente para sempre.
-class PendingAppAppearanceStore extends KeyValueAppAppearanceStore {
-  final _never = Completer<String?>();
+/// Uma guarda do tema que nunca responde (o `FlutterSecureStorage` no teste
+/// sem mock): a leitura fica pendente até o teto do store.
+class PendingThemeModeStore extends KeyValueThemeModeStore {
+  PendingThemeModeStore() : super(ioTimeout: const Duration(milliseconds: 200));
 
   @override
-  Future<String?> readRaw(String key) => _never.future;
+  Future<String?> readRaw(String key) => Completer<String?>().future;
 
   @override
   Future<void> writeRaw(String key, String value) => Completer<void>().future;
+
+  @override
+  Future<void> deleteRaw(String key) => Completer<void>().future;
 }
 
-/// Um armazenamento que recusa ler e gravar (o keystore que falha, R4).
-class RefusingAppAppearanceStore extends KeyValueAppAppearanceStore {
+/// Uma guarda do tema que recusa ler e gravar (o keystore que falha, R4).
+class RefusingThemeModeStore extends KeyValueThemeModeStore {
   @override
   Future<String?> readRaw(String key) async =>
       throw PlatformException(code: 'keystore');
 
   @override
   Future<void> writeRaw(String key, String value) async =>
+      throw PlatformException(code: 'keystore');
+
+  @override
+  Future<void> deleteRaw(String key) async =>
       throw PlatformException(code: 'keystore');
 }
 
@@ -820,12 +814,8 @@ class GuinchoCenario {
   final bool schemaCached;
 }
 
-/// O app da execução do guincho com a escolha [appearance] guardada.
-Future<Widget> guinchoApp(
-  GuinchoCenario c, {
-  AppAppearance? appearance,
-  AppAppearanceStore? store,
-}) async {
+/// O app da execução do guincho (o layout único), no [theme] dado.
+Future<Widget> guinchoApp(GuinchoCenario c, {ThemeData? theme}) async {
   final local = InMemoryChecklistLocalStore(
     schemas: c.schemaCached
         ? const [guinchoSchema, guinchoSchemaOutro]
@@ -848,12 +838,6 @@ Future<Widget> guinchoApp(
       c.orderMissing ? const [] : [c.order ?? guinchoOrder()],
     ),
   );
-  final appearanceStore = store ?? InMemoryAppAppearanceStore();
-  if (appearance != null && appearanceStore is InMemoryAppAppearanceStore) {
-    appearanceStore.seed(aparOwner, {
-      kExecucaoGuinchoAppearanceKey: appearance,
-    });
-  }
   final router = GoRouter(
     initialLocation: '/work-orders/$guinchoWo/execute',
     routes: [
@@ -884,7 +868,7 @@ Future<Widget> guinchoApp(
     overrides: [
       authStateProvider.overrideWith(AparFakeAuth.new),
       bootstrapSessionProvider.overrideWith((_) async => session),
-      appAppearanceStoreProvider.overrideWithValue(appearanceStore),
+      themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),
       workOrderRepositoryProvider.overrideWithValue(workOrders),
       checklistRepositoryProvider.overrideWithValue(checklists),
       networkStatusProvider.overrideWith(() => _GuinchoNetwork(c.offline)),
@@ -896,9 +880,17 @@ Future<Widget> guinchoApp(
       key: capturaKey,
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
-        theme: ErpMobileTheme.light(),
+        theme: theme ?? ErpMobileTheme.light(),
+        themeAnimationDuration: Duration.zero,
         routerConfig: router,
       ),
     ),
   );
 }
+
+/// O `ThemeData` de cada tema pessoal, como o `app.dart` monta.
+ThemeData temaDe(AppThemeMode mode) => switch (mode) {
+  AppThemeMode.light => ErpMobileTheme.light(),
+  AppThemeMode.dark => ErpMobileTheme.dark(),
+  AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
+};

@@ -444,3 +444,48 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+
+// B-GRAVE-M04-REPLAY-CHAVE-ALHEIA — rota: replay da chave de outro usuario cria titulo proprio com 201
+test('POST /financial-titles: replay da chave de outro usuario cria titulo proprio com 201, sem vazar o alheio', async () => {
+  await withFinancialTitleApi(async ({ baseUrl, seed }) => {
+    const key = randomUUID();
+    const u1Id = randomUUID();
+    const u2Id = randomUUID();
+
+    // U1 cria um titulo receivable com client_action_id (via rota)
+    const r1 = await requestJson(baseUrl, '/api/v1/financial-titles', {
+      method: 'POST',
+      headers: { 'x-tenant-id': seed.tenantA.id, 'x-user-id': u1Id, 'x-role': 'finance' },
+      body: {
+        direction: 'receivable',
+        party_type: 'customer',
+        party_name: 'SegredoU1',
+        amount: 500,
+        issue_date: '2026-07-10',
+        due_date: '2026-08-10',
+        client_action_id: key,
+      },
+    });
+    assert.equal(r1.status, 201, 'U1 cria titulo com 201');
+    const tituloU1Id = r1.body.data.id;
+
+    // U2 (outro usuario) reenvia a MESMA chave
+    const r2 = await requestJson(baseUrl, '/api/v1/financial-titles', {
+      method: 'POST',
+      headers: { 'x-tenant-id': seed.tenantA.id, 'x-user-id': u2Id, 'x-role': 'finance' },
+      body: {
+        direction: 'payable',
+        party_type: 'supplier',
+        party_name: 'FornecedorU2',
+        amount: 300,
+        issue_date: '2026-07-10',
+        due_date: '2026-08-10',
+        client_action_id: key,
+      },
+    });
+    assert.equal(r2.status, 201, 'U2 cria titulo proprio com 201 (nao recebe replay do alheio)');
+    assert.notEqual(r2.body.data.id, tituloU1Id, 'id diferente do titulo de U1');
+    assert.notEqual(r2.body.data.partyName, 'SegredoU1', 'partyName nao vaza o nome do titulo de U1');
+  });
+});

@@ -389,6 +389,8 @@ async function montarCenario(connection: string) {
         async () => {},
         fd.buildWorkOrderChecklistSetPort(ordensDoPapel),
         async () => false,
+        // B-MAPA-OPERADOR-ALOCA — autorizador de escopo de pátio (field_technician nunca é operator → sempre true).
+        async () => true,
       );
     },
     criarOs: async (): Promise<string> => (await ordens.create(gestao, { title: "OS B-O6R-09" })).id,

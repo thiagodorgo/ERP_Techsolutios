@@ -5,6 +5,9 @@ import type {
   CreateTenantInput,
   CreateUserInput,
   CreatedUser,
+  GrantedUserAccess,
+  GrantUserAccessInput,
+  LegacyUserSummary,
   ListTenantOptions,
   LoginCandidate,
   Tenant,
@@ -12,6 +15,8 @@ import type {
   SetOrganizationViewInput,
   UpdateUserInput,
   User,
+  UserPermissionGrant,
+  UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 // B-O6R-01 — o ator dos fluxos de IDENTIDADE é o do JWT (auth.types.ts), NUNCA o homônimo
 // deste módulo (request.tenantContext, forjável por header em dev/test). Import type-only,
@@ -26,11 +31,23 @@ export type ICoreSaasService = {
   // B-USERS-ACESSO-SEG (S2, UEM-01) — no modo Prisma, a criação devolve a senha PROVISÓRIA uma vez
   // (`temporaryPassword`); nenhuma leitura a devolve.
   createUser(input: CreateUserInput, actor?: AuthenticatedActor): Promise<CreatedUser>;
+  grantUserAccess(input: GrantUserAccessInput, actor: AuthenticatedActor): Promise<GrantedUserAccess>;
   updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): Promise<User>;
   // B-USERS-CONCESSAO-PAINEL (§2.3) — concede ou retira SÓ a "Visão da organização" (um vínculo), idempotente e auditado.
   setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
+  listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
+  // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem
+  // cadastro e um usuário de OUTRA organização produzem o MESMO erro (404 NOT_FOUND `user_not_found`,
+  // mesma forma de mensagem), nos DOIS modos (memória e Prisma), na forma do `updateUser`. Responder
+  // 403 `tenant_access_denied` para o alvo alheio é oráculo de existência entre organizações.
   getUserForTenant(userId: string, tenantId: string): Promise<User>;
+  listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]>;
+  upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant>;
+  revokeUserPermissionGrant(grantId: string, tenantId: string, actor: AuthenticatedActor): Promise<void>;
 
   listRoles(): Promise<RoleDefinition[]>;
   getRoleDefinition(role: string): Promise<RoleDefinition>;

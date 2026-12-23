@@ -1,5 +1,6 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
+import type { ReleaseChargeBasis } from "../release/release.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 
 export type AuctionActorContext = {
@@ -9,6 +10,132 @@ export type AuctionActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type AuctionEventRecord = {
+  id: string; tenantId: string; branchId: string | null; branchName?: string | null; name: string;
+  auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;
+  legacyClassificationLabel: string | null; status: "DRAFT" | "PUBLISHED" | "CANCELLED";
+  version: number; publishedAt: Date | null; cancelledAt: Date | null;
+  cancelledBy: string | null; cancelledReason: string | null;
+  createdBy: string; updatedBy: string; clientActionId: string;
+  createdAt: Date; updatedAt: Date;
+};
+
+export type AuctionEventChangeRecord = {
+  id: string; tenantId: string; eventId: string; version: number; actorId: string;
+  reason: string | null; before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null; createdAt: Date;
+};
+
+export type AuctionLotRecord = {
+  id: string; tenantId: string; eventId: string; processId: string;
+  classification: AuctionClassification | null; legacyClassificationLabel: string | null;
+status: "PLANNED" | "CANCELLED";
+  // B-LEG-M06-04 — resultado e retirada
+  lotNumber?: string; withdrawnAt?: Date; withdrawReason?: string; withdrawnBy?: string;
+  // B-LEG-M06-02 — fotografia do saldo na data do leilão (projection.balance do M03)
+  balanceSnapshot: string | null; balanceAsOf: string | null; balanceAsOfSource: string | null;
+  createdBy: string; updatedBy: string;
+  createdAt: Date; updatedAt: Date;
+};
+
+// B-LEG-M06-02 — item de processo apto para o leilão (GET /auction-events/:eventId/eligible)
+export type EligibleProcessItem = {
+  readonly process_id: string;
+  readonly vehicle_label: string | null;
+  readonly plate: string | null;
+  readonly brand_model: string | null;
+  readonly entered_at: string | null; // ISO
+  readonly days_in_yard: number;
+  // balance fields: só presentes para quem tem charging:project (P-EM749 = A)
+  readonly balance?: string;
+  readonly balance_as_of?: string;
+  readonly balance_restricted?: true;
+  readonly restriction_alerts: readonly { type: string; label: string }[];
+  readonly eligible: boolean;
+  readonly reasons: readonly string[];
+};
+
+export type EligibleListQuery = {
+  readonly plate?: string;
+  readonly vehicle_type_id?: string;
+  readonly process_id?: string; // single-process mode (shows eligible=false)
+  readonly offset: number;
+  readonly limit: number;
+};
+
+export type AddLotsBody = {
+  readonly process_ids: string[];
+};
+
+export type AddLotsResult = {
+  readonly items: Array<{ lot: AuctionLotRecord; created: boolean }>;
+  readonly created_count: number;
+  readonly skipped_count: number;
+};
+
+export type AuctionEventFields = Pick<AuctionEventRecord, "branchId" | "name" | "auctionOn" | "edictOn" | "classification" | "legacyClassificationLabel">;
+
+// Lista de eventos (A3): ordem pelos campos do cadastro antigo; desempate sempre por id ascendente.
+export const AUCTION_EVENT_SORT_FIELDS = ["auction_on", "edict_on", "name", "classification", "status", "id"] as const;
+
+export type AuctionEventListQuery = {
+  search: string; sort: (typeof AUCTION_EVENT_SORT_FIELDS)[number]; order: "asc" | "desc";
+  offset: number; limit: number; includeCancelled: boolean;
+  today: string;
+  situation?: AuctionEventSituation;
+  window?: AuctionEventWindow;
+  classification?: AuctionClassification | "none";
+  branchId?: string;
+  auctionOnFrom?: string;
+  auctionOnTo?: string;
+  onDate?: string;
+};
+
+
+export const AUCTION_EVENT_SITUATIONS = ["draft", "published", "passed", "cancelled"] as const;
+export type AuctionEventSituation = (typeof AUCTION_EVENT_SITUATIONS)[number];
+export const AUCTION_EVENT_WINDOWS = ["next_30"] as const;
+export type AuctionEventWindow = (typeof AUCTION_EVENT_WINDOWS)[number];
+
+export type AuctionLotProcessSnapshot = {
+  readonly yardId: string | null;
+  readonly profileId: string;
+  readonly plate: string | null;
+  readonly vehicleLabel: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly enteredAt: Date | null;
+  readonly restrictionAlerts: readonly { type: LegalRestrictionType; label: string }[];
+};
+
+export type AuctionLotListResult = {
+  readonly items: Array<{ readonly lot: AuctionLotRecord; readonly process: AuctionLotProcessSnapshot | null; readonly process_restricted: boolean }>;
+  readonly total: number;
+};
+
+export type AuctionEventSummary = {
+  readonly today: string;
+  readonly active: number;
+  readonly cancelled: number;
+  readonly draft: number;
+  readonly published: number;
+  readonly passed: number;
+  readonly next_30: number;
+  readonly next_7: number;
+  readonly no_classification: number;
+  readonly lots_upcoming: number;
+  readonly last_upcoming_month: number;
+  readonly created_last_30: number;
+  readonly published_last_7: number;
+  readonly by_month: { month: string; events: number; lots: number }[];
+  readonly by_classification: { classification: AuctionClassification | null; events: number }[];
+  readonly branches: { id: string | null; name: string | null; events: number }[];
+  readonly calendar: { month: string; days: { date: string; auctions: number; edicts: number }[] };
+  readonly next_event: {
+    id: string; name: string; auction_on: string; edict_on: string | null; published_at: string | null;
+    status: AuctionEventRecord["status"]; classification: AuctionClassification | null;
+    lot_count: number; restriction_alert_count: number;
+  } | null;
+};
 // Ω5P PR-12 — enums em INGLÊS validados na APP (SEM CHECK de enum no banco). Labels PT-BR ficam no DTO.
 // DESERTED   = rodada de leilão SEM arremate (deserta) — o único outcome que PR-12 GRAVA (regra dos 2-strikes I8).
 // SOLD       = arrematado (rodada com venda) — DECLARADO p/ o PR-13 USÁ-LO; PR-12 NÃO produz.
@@ -37,6 +164,7 @@ export type AuctionEdict = {
   readonly id: string;
   readonly tenantId: string;
   readonly processId: string;
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly classification?: AuctionClassification;
   readonly appraisalAmount?: string;
@@ -73,6 +201,12 @@ export type AuctionAttempt = {
   // I7 base determinístico p/ o PR-14 (a SOLD efetiva = a que atinge AUCTION_CLOSED OU a que NÃO é referenciada por
   // nenhum NO_PAYMENT.defaultedSaleRound). A linha SOLD original permanece IMUTÁVEL (I2/append-only).
   readonly defaultedSaleRound?: number;
+  // B-LEG-M06-04 — resultado do certame (origem, referência e fotografia da dívida no arremate)
+  readonly lotNumber?: string;
+  readonly origin?: string; // MANUAL|FILE_IMPORT|LEGACY_IMPORT
+  readonly externalRef?: string;
+  readonly debtSnapshotAmount?: string; // balance da dívida no instante do arremate (Decimal(12,2) string)
+  readonly debtSnapshotAt?: Date;
   readonly recordedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -87,6 +221,15 @@ export type AuctionView = {
   readonly strikeCount: number;
   readonly maxAttempts: number;
   readonly status: ImpoundStatus;
+  readonly resalePending: boolean;
+  // B-GRV-LEILAO-SEGREGACAO — por que QUEM ESTÁ LENDO não pode confirmar o pagamento (só o GET calcula). Não diz quem registrou.
+  readonly closeBlockedReason?: "self_confirmation_forbidden" | null;
+  readonly custodySeq?: number;
+  // B-LEG-M12-07 — financeira do veículo financiado (enriquecida no GET; as mutações devolvem id/name null).
+  readonly financialInstitutionId?: string;
+  readonly financialInstitutionName?: string;
+  // B-LEG-M06-05a — só o GET projeta a retirada (G-01); as demais rotas nunca recebem este campo.
+  readonly pickupState?: AuctionPickupState;
 };
 
 // Estado bruto lido/aplicado pelo repositório (status do processo + tentativas + editais). O serviço deriva o
@@ -95,6 +238,7 @@ export type AuctionStateSnapshot = {
   readonly status: ImpoundStatus;
   readonly attempts: readonly AuctionAttempt[];
   readonly edicts: readonly AuctionEdict[];
+  readonly custodySeqHead?: number;
 };
 
 // Subconjunto do JurisdictionProfile que o gate de elegibilidade lê (scope + os prazos t0-relativos). Injetado por DI
@@ -140,6 +284,7 @@ export type RecordAttemptInput = {
 export type RegisterEdictInput = {
   readonly tenantId: string;
   readonly processId: string;
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly classification?: AuctionClassification;
   readonly edictReference?: string;
@@ -168,6 +313,7 @@ export type ReclassifyScrapInput = {
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTION_ELIGIBLE
   readonly maxAttempts: number;
+  readonly chargeBasis: ReleaseChargeBasis;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -179,6 +325,7 @@ export type ReclassifyUnrecoverableInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY
+  readonly chargeBasis: ReleaseChargeBasis;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -227,14 +374,25 @@ export type LotAuctionInput = {
 // winner presente E sold_amount>=min_bid DESSA rodada E nota presente — o repo LÊ o edital da rodada sob o lock
 // (autoritativo; não confia no input). GRAVA a linha SOLD + AUCTION_SOLD na cadeia (§2.8 {event,round,soldAmount
 // (string),noteRef(masc),attemptId}). Idempotente por round_number.
+// B-LEG-M06-04: seta frozen_at e debt_snapshot no arremate (não no fechamento).
 export type RecordSaleInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
+  // B-GRV-LEILAO-SEGREGACAO — presente quando o resultado vem do evento: o lote ativo é relido sob a trava. A venda pela
+  // tela do processo não o informa e segue como antes.
+  readonly eventId?: string;
   readonly roundNumber: number;
   readonly winnerRef?: string;
   readonly soldAmount?: string; // string Decimal(12,2) canônica; undefined ⇒ trata como abaixo do mínimo
   readonly saleNoteReference?: string;
+  // B-LEG-M06-04 — origem, referência e congelamento no arremate
+  readonly lotNumber?: string;
+  readonly externalRef?: string;
+  readonly origin?: string; // MANUAL|FILE_IMPORT|LEGACY_IMPORT; default MANUAL
+  readonly chargeBasis: ReleaseChargeBasis; // base de cobrança congelada no arremate
+  readonly debtSnapshotAmount: string; // fotografia do saldo no arremate (Decimal(12,2) string)
+  readonly debtSnapshotAt: Date; // = saleOccurredAt
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -246,18 +404,19 @@ export type RecordSaleResult = {
   readonly status: ImpoundStatus;
 };
 
-// closeAuctionAtomic: AUCTIONED→AUCTION_CLOSED (já frozen). Guarda: pagamento confirmado (consumação ≤3d + nota).
+// closeAuctionAtomic: AUCTIONED→AUCTION_CLOSED (congela no encerramento). Guarda: pagamento confirmado (consumação ≤3d + nota).
 // AUCTION_CLOSED na cadeia (payload {event,round,outcome:"SOLD"}).
 export type CloseAuctionInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTIONED
   readonly roundNumber: number;
+  readonly chargeBasis: ReleaseChargeBasis;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
 
-// defaultAuctionAtomic: AUCTIONED→LOTTED (inadimplência art. 42). NÃO descongela (set-only; PD-Ω5P-AUC-FROZEN — a
+// defaultAuctionAtomic: AUCTIONED→LOTTED (inadimplência art. 42). Descongela o legado congelado (frozen_at vira período — a
 // diária permanece congelada; a penalidade recai sobre o arrematante). REGISTRA NO_PAYMENT (linha append-only nova
 // p/ a rodada de reintegração; a linha SOLD original permanece imutável I2) + STATUS_CHANGE default_reintegrated.
 export type DefaultAuctionInput = {
@@ -283,6 +442,30 @@ export type ReclaimAuctionInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
+  readonly expectedCustodySeq: number;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
+export type DesertAfterLotInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly expectedFrom: ImpoundStatus;
+  readonly roundNumber: number;
+  readonly expectedCustodySeq: number;
+  readonly notes?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+};
+
+export type WithdrawSettledInput = Omit<ReclaimAuctionInput, "expectedCustodySeq">;
+
+export type RelotForResaleInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly expectedFrom: "LOTTED";
+  readonly roundNumber: number;
+  readonly expectedCustodySeq: number;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
@@ -298,6 +481,125 @@ export type SetAppraisalInput = {
   readonly actorId?: string;
 };
 
+// B-LEG-M06-04 — resultado em lote (§2.4): POST /auction-events/:eventId/results
+export type BatchResultItem = {
+  readonly lotId?: string;
+  readonly processId?: string;
+  readonly roundNumber: number;
+  readonly outcome: "SOLD" | "DESERTED" | "NO_PAYMENT";
+  readonly soldAmount?: string;
+  readonly winnerRef?: string;
+  readonly saleNoteReference?: string;
+  readonly lotNumber?: string;
+  readonly externalRef?: string;
+};
+
+export type RecordResultsInput = {
+  readonly tenantId: string;
+  readonly actorId?: string;
+  readonly eventId: string;
+  readonly results: readonly BatchResultItem[];
+  readonly clientActionId?: string;
+};
+
+export type BatchResultRow = {
+  readonly row: number;
+  readonly lotId?: string;
+  readonly processId?: string;
+  readonly attempt?: AuctionAttempt;
+  readonly created: boolean;
+  readonly code?: string;
+  readonly reason?: string;
+};
+
+export type RecordResultsResult = {
+  readonly rows: readonly BatchResultRow[];
+  readonly appliedCount: number;
+  readonly failedCount: number;
+};
+
+// B-LEG-M06-04 — importação de arquivo CSV (§2.3): POST /auction-events/:eventId/result-import
+export type ImportResultsInput = {
+  readonly tenantId: string;
+  readonly actorId?: string;
+  readonly eventId: string;
+  readonly fileContent: string; // conteúdo CSV UTF-8
+  readonly fileName: string; // nome sem path
+  readonly fileSha256: string; // sha256 hex do arquivo
+};
+
+export type ImportResultRow = {
+  readonly row: number;
+  readonly status: AuctionResultImportRowStatus; // PENDING|APPLIED|REPLAYED|REJECTED|INTERRUPTED
+  readonly code?: string;
+  readonly reason?: string; // PT-BR, sem PII
+  readonly attempt_id?: string;
+};
+
+export type ImportResultsResult = {
+  readonly importId: string;
+  readonly fileSha256: string;
+  readonly rowCount: number;
+  readonly appliedCount: number;
+  readonly replayedCount: number;
+  readonly rejectedCount: number;
+  readonly status: AuctionResultImportStatus;
+  readonly rows: readonly ImportResultRow[];
+  readonly created: boolean;
+};
+
+// B-LEG-M06-04 — retirada do lote (§2.5): POST /auction-events/:eventId/lots/:lotId/withdraw
+export type WithdrawLotInput = {
+  readonly tenantId: string;
+  readonly actorId?: string;
+  readonly eventId: string;
+  readonly lotId: string;
+  readonly reason: string;
+  readonly custodySeq?: number;
+};
+
+export type WithdrawLotResult = {
+  readonly lot: AuctionLotRecord;
+  readonly processStatus?: ImpoundStatus;
+};
+
+// B-LEG-M06-04 — registro de import (R2-1886 G2; contagens derivadas dos recibos)
+export type AuctionResultImportStatus = "PROCESSING" | "COMPLETE" | "PARTIAL" | "INTERRUPTED";
+export type AuctionResultImportRowStatus = "PENDING" | "APPLIED" | "REPLAYED" | "REJECTED" | "INTERRUPTED";
+
+export type AuctionResultImportRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly eventId: string;
+  readonly fileSha256: string;
+  readonly fileName: string;
+  readonly rowCount: number;
+  readonly appliedCount: number;
+  readonly replayedCount: number;
+  readonly rejectedCount: number;
+  readonly status: AuctionResultImportStatus;
+  readonly createdBy?: string;
+  readonly createdAt: Date;
+  readonly updatedAt?: Date;
+};
+
+// Recibo por linha (espelha auction_result_import_rows; §2.8 sem PII)
+export type AuctionResultImportRowRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly importId: string;
+  readonly rowNumber: number;
+  readonly outcome?: string;
+  readonly externalRef?: string;
+  readonly processId?: string;
+  readonly attemptId?: string;
+  readonly status: AuctionResultImportRowStatus;
+  readonly errorCode?: string;
+  readonly errorReason?: string;
+  readonly createdAt: Date;
+  readonly completedAt?: Date;
+};
+
 export class AuctionError extends Error {
   constructor(
     readonly statusCode: number,
@@ -309,3 +611,98 @@ export class AuctionError extends Error {
     this.name = "AuctionError";
   }
 }
+
+// ── B-LEG-M06-05a — retirada física pelo arrematante (autorização imutável + ato de saída) ──
+// Versão do termo fotografada nos dois atos. O impresso (F2) lê esta versão; nunca muda depois de gravada.
+export const AUCTION_PICKUP_TERM_TEMPLATE_VERSION = "auction-pickup-v1";
+export const AUCTION_PICKUP_TRANSPORT_MODALITIES = ["DRIVEN", "TOWED", "CARRIER"] as const;
+export type AuctionPickupTransportModality = (typeof AUCTION_PICKUP_TRANSPORT_MODALITIES)[number];
+// Transporte allowlisted (§3.1): modalidade, placa e nome do transportador. Nada de arquivo, base64 ou caminho.
+export type AuctionPickupTransport = {
+  readonly modality: AuctionPickupTransportModality | null;
+  readonly plate: string | null;
+  readonly carrierName: string | null;
+};
+// Corpo normalizado da autorização (e da correção). Hora, autor e organização vêm do servidor/sessão.
+export type AuctionPickupAuthorizationFields = {
+  readonly winnerPartyId: string;
+  readonly collectorPartyId: string;
+  readonly collectorRelationship: string | null;
+  readonly authorizationDocumentReference: string | null;
+  readonly transport: AuctionPickupTransport;
+  readonly observation: string | null;
+};
+export type AuctionPickupRestrictionAlert = { readonly type: string; readonly label: string; readonly ref: string };
+export type AuctionPickupAuthorizationRecord = AuctionPickupAuthorizationFields & {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly soldRound: number;
+  readonly winnerRoleId: string;
+  readonly collectorRoleId: string;
+  readonly partySnapshot: unknown;
+  readonly restrictionAlerts: readonly AuctionPickupRestrictionAlert[];
+  readonly supersedesId: string | null;
+  readonly authorizedAt: Date;
+  readonly authorizedBy: string;
+  readonly termTemplateVersion: string;
+};
+export type AuctionPickupRevocationRecord = {
+  readonly id: string;
+  readonly revokedAuthorizationId: string;
+  readonly replacementAuthorizationId: string;
+  readonly reason: string;
+  readonly revokedBy: string;
+  readonly revokedAt: Date;
+};
+export type AuctionPickupRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly authorizationId: string;
+  readonly processExitId: string;
+  readonly pickedUpByPartyId: string;
+  readonly pickedUpAt: Date;
+  readonly recordedBy: string;
+  readonly termTemplateVersion: string;
+};
+// Escopo efetivo do ator já resolvido pelo serviço (memória) ou pelo leitor transacional (Prisma).
+export type AuctionPickupActorScope = import("../core-saas/access-scope/user-access-scope.js").EffectiveUserAccessScope;
+export type AuthorizeAuctionPickupInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly fields: AuctionPickupAuthorizationFields;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type AuthorizeAuctionPickupResult = { readonly authorization: AuctionPickupAuthorizationRecord; readonly created: boolean };
+export type RecordAuctionPickupInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type RecordAuctionPickupResult = { readonly pickup: AuctionPickupRecord; readonly created: boolean };
+export type ReplacePickupAuthorizationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly authorizationId: string;
+  readonly actorId: string;
+  readonly reason: string;
+  readonly fields: AuctionPickupAuthorizationFields;
+  readonly occurredAt: Date;
+  readonly scope?: AuctionPickupActorScope;
+};
+export type PickupReplacementResult = {
+  readonly authorization: AuctionPickupAuthorizationRecord;
+  readonly revocation: AuctionPickupRevocationRecord;
+  readonly created: boolean;
+};
+// Projeção só do GET (G-01): a versão vigente e a saída, nunca o histórico inteiro nem a PII integral.
+export type AuctionPickupState = {
+  readonly authorization?: AuctionPickupAuthorizationRecord;
+  readonly versionCount: number;
+  readonly pickup?: AuctionPickupRecord;
+};

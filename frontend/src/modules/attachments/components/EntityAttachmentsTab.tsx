@@ -1,4 +1,4 @@
-import { Download, FileText, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Eye, FileText, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { CSSProperties, RefObject } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 
@@ -10,6 +10,7 @@ import { contentTypeLabel, formatBytes } from "../attachments.adapter";
 import { deleteAttachment, downloadAttachment, revokeAttachmentUrl, uploadAttachment } from "../attachments.service";
 import type { AttachmentEntityType, AttachmentStatus, AttachmentView, AttachmentsApiContext } from "../attachments.types";
 import { useEntityAttachments } from "../useEntityAttachments";
+import { AttachmentPdfPreview, isPreviewablePdf } from "./AttachmentPdfPreview";
 
 // PR-01 Ω4C — aba "Arquivos" polimórfica: recria o COMPORTAMENTO do AutEM (bloco "Detalhes do
 // Registro" somente-leitura + seção "Arquivos" com toolbar e tabela Data e Hora | Extensão | Tipo)
@@ -168,6 +169,8 @@ export function EntityAttachmentsTab({
 
   return (
     <EntityAttachmentsView
+      key={`${entityType}:${entityId}`}
+      previewContext={entityType === "impound_received_document" ? context : undefined}
       summary={summary}
       items={visibleItems}
       loading={loading}
@@ -192,6 +195,7 @@ export function EntityAttachmentsTab({
 
 // ── Componente de apresentação (puro, SSR-testável com estados explícitos) ────
 export function EntityAttachmentsView({
+  previewContext,
   summary,
   items,
   loading,
@@ -211,6 +215,7 @@ export function EntityAttachmentsView({
   onDelete,
   fileInputRef,
 }: {
+  readonly previewContext?: AttachmentsApiContext;
   readonly summary?: readonly { label: string; value: string }[];
   readonly items: readonly AttachmentView[];
   readonly loading: boolean;
@@ -230,6 +235,10 @@ export function EntityAttachmentsView({
   readonly onDelete: (attachment: AttachmentView) => void;
   readonly fileInputRef?: RefObject<HTMLInputElement | null>;
 }) {
+  const [preview, setPreview] = useState<{ attachment: AttachmentView; context: AttachmentsApiContext } | null>(null);
+  const previewAttachment = preview?.context === previewContext
+    ? items.find((item) => item.id === preview?.attachment.id && isPreviewablePdf(item))
+    : undefined;
   return (
     <section style={sectionStyle}>
       {summary && summary.length > 0 ? (
@@ -319,6 +328,7 @@ export function EntityAttachmentsView({
                       busy={busy || busyId === attachment.id}
                       onDownload={() => onDownload(attachment)}
                       onDelete={() => onDelete(attachment)}
+                      onPreview={previewContext && isPreviewablePdf(attachment) ? () => setPreview({ attachment, context: previewContext }) : undefined}
                     />
                   ))}
                 </tbody>
@@ -326,6 +336,9 @@ export function EntityAttachmentsView({
             </div>
           )}
         </div>
+        {!forbidden && source === "api" && previewAttachment && previewContext ? (
+          <AttachmentPdfPreview key={previewAttachment.id} attachment={previewAttachment} context={previewContext} onClose={() => setPreview(null)} />
+        ) : null}
       </div>
     </section>
   );
@@ -338,12 +351,14 @@ export function AttachmentRow({
   busy,
   onDownload,
   onDelete,
+  onPreview,
 }: {
   readonly attachment: AttachmentView;
   readonly canDelete: boolean;
   readonly busy: boolean;
   readonly onDownload: () => void;
   readonly onDelete: () => void;
+  readonly onPreview?: () => void;
 }) {
   const meta = STATUS_META[attachment.status];
   const downloadable = attachment.status === "stored";
@@ -367,6 +382,11 @@ export function AttachmentRow({
       </td>
       <td>
         <div style={rowActionsStyle}>
+          {onPreview ? (
+            <Button type="button" size="sm" variant="secondary" disabled={busy || !downloadable} onClick={onPreview} aria-label={`Visualizar ${attachment.fileName}`}>
+              <Eye size={14} aria-hidden /> Visualizar PDF
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"

@@ -18,6 +18,9 @@ import type {
   ListWorkOrdersResult,
   UpdateWorkOrderGeocodeInput,
   FreezeChecklistSnapshotInput,
+  RunTowIntakeCompletionUnitInput,
+  RunTowIntakeCompletionUnitResult,
+  TowIntakeReceipt,
   UpdateWorkOrderInput,
   SystemRemovalWorkOrderInput,
   WorkOrder,
@@ -30,7 +33,7 @@ import type {
 } from "./work-order.types.js";
 import type { MemoryWorkOrderScope, WorkOrderWriteRepository } from "./work-order-scope.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
-import { hasInvoicedItemsError, matchesAssignedToActor, WorkOrderError } from "./work-order.types.js";
+import { hasInvoicedItemsError, matchesAssignedToActor, towIntakePayloadMismatch, WorkOrderError } from "./work-order.types.js";
 import { WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import {
   assertChecklistRemovalHasActor,
@@ -81,6 +84,18 @@ export interface WorkOrderRepository {
   updateDestinationGeocode(input: UpdateWorkOrderGeocodeInput): Promise<WorkOrder | undefined>;
   freezeChecklistSnapshot(input: FreezeChecklistSnapshotInput): Promise<WorkOrder | undefined>;
   changeStatus(input: ChangeWorkOrderStatusInput): Promise<WorkOrder | undefined>;
+  // B-LEG-M10-03 (G-1/R4.4) — o recibo durável da pré-entrada por (tenant, usuário, client_action_id). `undefined`
+  // quando nunca houve. O serviço usa no fast-path ANTES da unidade: mesmo hash → `already_applied`, hash diferente → 409.
+  findTowIntakeReceipt(
+    tenantId: string,
+    actorUserId: string,
+    clientActionId: string,
+  ): Promise<TowIntakeReceipt | undefined>;
+  // B-LEG-M10-03 (G-1/R4.4) — a conclusão com pré-entrada como UNIDADE: trava a OS, relê o recibo e a situação, e
+  // grava status + serviceDetails.tow_intake_v1 + completed_at + evento + aprovação + recibo num commit só. Replay
+  // sob a trava (mesmo hash) devolve `already_applied`; hash diferente conflita sem escrita. `undefined` quando a OS
+  // não existe na organização (o serviço traduz para 404).
+  runTowIntakeCompletionUnit(input: RunTowIntakeCompletionUnitInput): Promise<RunTowIntakeCompletionUnitResult | undefined>;
   // B-SAN3-23 (P-23.1) — o ÚNICO caminho do cancelamento: uma unidade sob a trava exclusiva da OS. `undefined` quando a
   // OS não existe na organização (o serviço traduz para 404).
   cancelWithFinancialDecision(
@@ -146,6 +161,8 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
   private readonly checklistLinks = new Map<string, WorkOrderChecklistLink>();
   // B-SAN3-16 (Emenda 1.3) — a fila do pedido de campo por OS (organização + OS): o último elo de cada uma.
   private readonly fieldRequestQueues = new Map<string, Promise<void>>();
+  // B-LEG-M10-03 (G-1/R4.4) — o recibo durável da pré-entrada em memória, chaveado por (tenant, usuário, ação).
+  private readonly towIntakeReceipts = new Map<string, TowIntakeReceipt>();
 
   async nextCode(tenantId: string): Promise<string> {
     let sequence = [...this.workOrders.values()].filter((workOrder) => workOrder.tenantId === tenantId).length + 1;
@@ -514,6 +531,88 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     return updated;
   }
 
+  // B-LEG-M10-03 (G-1/R4.4) — o recibo da pré-entrada, chaveado por (tenant, usuário, ação).
+  async findTowIntakeReceipt(
+    tenantId: string,
+    actorUserId: string,
+    clientActionId: string,
+  ): Promise<TowIntakeReceipt | undefined> {
+    return this.towIntakeReceipts.get(towIntakeReceiptKey(tenantId, actorUserId, clientActionId));
+  }
+
+  // B-LEG-M10-03 (G-1/R4.4) — o dublê de memória da unidade da conclusão com pré-entrada. A mesma ordem do
+  // Prisma: recibo ANTES da situação (hash diferente conflita sem escrita, mesmo hash é replay), a regra de
+  // transição do serviço sobre a situação viva, e então status + serviceDetails.tow_intake_v1 + completed_at + o
+  // pedido de aprovação (no mesmo tique da gravação, com rollback do status se o pedido falhar) + o evento + o
+  // recibo. A atomicidade de verdade é a suíte `-db`; a memória mantém a mesma ordem e o mesmo CAS de leitura.
+  async runTowIntakeCompletionUnit(input: RunTowIntakeCompletionUnitInput): Promise<RunTowIntakeCompletionUnitResult | undefined> {
+    const existing = await this.findTowIntakeReceipt(input.tenantId, input.actorUserId, input.clientActionId);
+    if (existing) {
+      if (existing.payloadHash !== input.payloadHash) throw towIntakePayloadMismatch();
+      const replayWorkOrder = this.liveWorkOrder(input.tenantId, input.workOrderId);
+      if (!replayWorkOrder) return undefined;
+      return { outcome: "already_applied", workOrder: replayWorkOrder, fromStatus: replayWorkOrder.status };
+    }
+    const current = this.liveWorkOrder(input.tenantId, input.workOrderId);
+    if (!current) return undefined;
+    const fromStatus = current.status;
+    input.assertCompletable(fromStatus);
+    const now = new Date();
+    const updated: WorkOrder = {
+      ...current,
+      status: "completed",
+      completedAt: now,
+      serviceDetails: {
+        ...(current.serviceDetails ?? {}),
+        tow_intake_v1: {
+          ...input.parsed,
+          source: "mobile_sync",
+          client_action_id: input.clientActionId,
+        },
+      },
+      updatedBy: input.actorUserId ?? current.updatedBy,
+      updatedAt: now,
+    };
+    // B-APROV:pedido-do-guincho-na-unidade — o pedido de validação da conclusão no MESMO tique do status (como no
+    // changeStatus): o corpo síncrono do `request` grava o pedido antes do primeiro `await`; se falhar, a OS volta.
+    let pedido: Promise<unknown> | undefined;
+    if (input.approvalRequest) {
+      pedido = this.approvals.request(
+        completionApprovalRequestInput({ tenantId: input.tenantId, workOrderId: input.workOrderId }, input.approvalRequest),
+      );
+    }
+    this.workOrders.set(updated.id, updated);
+    if (pedido) {
+      try {
+        await pedido;
+      } catch (error) {
+        this.workOrders.set(current.id, current);
+        throw error;
+      }
+    }
+    await this.createEvent({
+      tenantId: input.tenantId,
+      workOrderId: input.workOrderId,
+      eventType: "work_order_completed",
+      fromStatus,
+      toStatus: "completed",
+      actorUserId: input.actorUserId,
+      message: input.event.message,
+      metadata: input.event.metadata,
+    });
+    this.towIntakeReceipts.set(
+      towIntakeReceiptKey(input.tenantId, input.actorUserId, input.clientActionId),
+      {
+        tenantId: input.tenantId,
+        actorUserId: input.actorUserId,
+        clientActionId: input.clientActionId,
+        payloadHash: input.payloadHash,
+      },
+    );
+
+    return { outcome: "completed", workOrder: updated, fromStatus };
+  }
+
   // B-SAN3-23 (D-2, corrigido pela Emenda 1.1, EM1-04) — o dublê de memória da unidade. A memória não tem trava para
   // fazer "zerar + mudar a situação" de uma vez (a prova de atomicidade é a suíte `-db`), então a ordem aqui é a que a
   // mantém consistente em toda intercalação: transição sobre a situação viva → no `zero`, "há item faturado?" → a
@@ -739,6 +838,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     this.events.clear();
     this.assignments.clear();
     this.checklistLinks.clear();
+    this.towIntakeReceipts.clear();
   }
 
   // B-O6R-09 · fatia 6 (emenda 1.1 EM1-07) — o escopo de escrita da memória para a OS criada dentro da aprovação do
@@ -794,6 +894,12 @@ export function nextWorkOrderCursor(items: readonly WorkOrder[], limit: number):
 
 export function formatWorkOrderCode(sequence: number): string {
   return `OS-${String(sequence).padStart(6, "0")}`;
+}
+
+// B-LEG-M10-03 (G-1/R4.4) — chave composta do recibo: a mesma ação reenviada pelo MESMO usuário é replay; por
+// OUTRO usuário (ou tenant) é outra ação. Usa '\n' para não colidir com ids.
+function towIntakeReceiptKey(tenantId: string, actorUserId: string, clientActionId: string): string {
+  return `${tenantId}\n${actorUserId}\n${clientActionId}`;
 }
 
 /**
@@ -856,6 +962,21 @@ export function systemRemovalWorkOrderDescription(plate: string): string {
   return `Solicitação de remoção registrada para o veículo de placa ${plate}. A custódia é aberta apenas quando a ordem for concluída pela operação de campo.`;
 }
 
+// B-LEG-M09-04a — service_details da OS de remoção: placa (referência do check-in) + os campos do veículo
+// declarados no contrato E-204. Só tipo/marca/modelo/observação do BEM e a quantidade — nunca PII do proprietário.
+export function systemRemovalServiceDetails(input: SystemRemovalWorkOrderInput): Record<string, unknown> {
+  const details: Record<string, unknown> = { plate: input.plate };
+  if (input.vehicleDetail) {
+    const { kind, make, model, note } = input.vehicleDetail;
+    if (kind !== undefined) details.vehicleKind = kind;
+    if (make !== undefined) details.vehicleMake = make;
+    if (model !== undefined) details.vehicleModel = model;
+    if (note !== undefined) details.vehicleNote = note;
+  }
+  if (input.vehicleQuantity !== undefined) details.quantity = input.vehicleQuantity;
+  return details;
+}
+
 // Ω5P PR-18b — método SYSTEM-only (ator SISTEMA, SEM rota/controller, inalcançável por HTTP) que ORIGINA a OS de
 // remoção. Espelha o openFromRemoval do sweep: shape controlado, NÃO passa pelo create REST (nenhuma validação de
 // cliente/veículo/tarifa/destino). A OS nasce 'open' (SoD: a custódia só abre na CONCLUSÃO pelo operador de campo,
@@ -874,8 +995,18 @@ export async function originateSystemRemovalWorkOrder(
     description: systemRemovalWorkOrderDescription(input.plate),
     priority: "medium",
     serviceCatalogId: input.serviceCatalogId,
-    // B-SAN3-26 — a placa da solicitação é a referência do check-in do guincheiro (sem ela, a OS só andaria pela base).
-    serviceDetails: { plate: input.plate },
+    serviceAddress: input.serviceAddress,
+    serviceCity: input.serviceCity,
+    serviceState: input.serviceState,
+    serviceLatitude: input.serviceLatitude,
+    serviceLongitude: input.serviceLongitude,
+    occurrenceType: input.occurrenceType,
+    removalTowType: input.removalTowType,
+    removalRequestedAt: input.removalRequestedAt,
+    authorityUnitId: input.authorityUnitId ?? undefined,
+    // B-SAN3-26 — a placa da solicitação é a referência do check-in do guincheiro. B-LEG-M09-04a soma os
+    // campos do veículo do contrato E-204 (tipo/marca/modelo/observação/quantidade) à mesma chave JSON.
+    serviceDetails: systemRemovalServiceDetails(input),
     // Ator SISTEMA: created_by/updated_by ausentes (NULL). Veículo NÃO identificado: sem vehicleId/customer.
     status: "open",
   });

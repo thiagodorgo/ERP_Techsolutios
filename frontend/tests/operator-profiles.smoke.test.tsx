@@ -149,16 +149,31 @@ test("modal de criacao mantem o campo Usuario editavel, exibe o consentimento LG
   const html = renderToString(<OperatorProfileFormModal profile={null} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
 
   assert.match(html, /Novo profissional/);
-  // Nenhum input desabilitado na criação (userId é editável).
+  // Um único input desabilitado: o consentimento. O userId segue editável.
   const disabledInputs = (html.match(/<input[^>]*disabled[^>]*>/g) ?? []).length;
-  assert.equal(disabledInputs, 0);
+  assert.equal(disabledInputs, 1);
   assert.match(html, /ID do usuário na organização/);
   assert.match(html, /Número da CNH/);
   assert.match(html, /Categoria da CNH/);
   assert.match(html, /Validade da CNH/);
   // Consentimento LGPD explícito (registro do próprio operador).
   assert.match(html, /Operador consentiu com o rastreamento de localização/);
+  // O texto de apoio da criação ensina: só o titular liga, pelo app.
+  assert.match(html, /Só o profissional liga, pelo app\./);
   // Criação nasce ativa no backend — o toggle de situação só existe na edição.
   assert.doesNotMatch(html, /Profissional ativo/);
   assert.doesNotMatch(html, /\btenant\b/i);
+});
+
+test("modal de criacao deixa o consentimento desabilitado e desmarcado, userId editavel", async () => {
+  const { OperatorProfileFormModal } = await import("../src/modules/registry/operator-profiles/components/OperatorProfileFormModal");
+  const html = renderToString(<OperatorProfileFormModal profile={null} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
+
+  // O consentimento é o ÚNICO input com `disabled`; o campo Usuário continua editável.
+  const disabled = html.match(/<input[^>]*disabled[^>]*>/g) ?? [];
+  assert.equal(disabled.length, 1);
+  assert.match(disabled[0]!, /type="checkbox"/);
+  // Desmarcado na criação — o backend recusa true, e a tela não oferece a ação.
+  assert.doesNotMatch(disabled[0]!, /checked/);
+  assert.match(html, /Só o profissional liga, pelo app\./);
 });

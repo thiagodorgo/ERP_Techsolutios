@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
+import { PageHeader } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -18,8 +19,11 @@ import { listProcessesByYard } from "../../processes/processes.service";
 import type { ProcessListItem } from "../../processes/processes.types";
 import { YardAreaFormModal } from "../components/YardAreaFormModal";
 import { YardFormModal } from "../components/YardFormModal";
+import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
 import { YardSpotFormModal } from "../components/YardSpotFormModal";
-import { getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
+import { timezoneLabel } from "../components/aparencias/patiosAparencias.shared";
+import { linkLabel, useYardLinkOptions } from "../useYardLinkOptions";
+import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
 import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem } from "../yards.types";
 
@@ -134,6 +138,10 @@ export function PatioDetailPage() {
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
   const canAllocate = can("impound:allocate");
+  // B-LEG-M01-10 (achado 4) — a planilha de custos segue as permissões do módulo dono (price_tables:*).
+  const canReadSheet = can("price_tables:read");
+  const canCreateSheet = can("price_tables:create");
+  const canUpdateSheet = can("price_tables:update");
 
   const [yard, setYard] = useState<YardItem | null>(null);
   const [areas, setAreas] = useState<YardAreaItem[]>([]);
@@ -245,6 +253,7 @@ export function PatioDetailPage() {
 
   useAutoRefresh(loadYard, { enabled: Boolean(yardId && activeContext) });
 
+  const links = useYardLinkOptions(context, Boolean(yardId && activeContext));
   const tree = useMemo(() => toTree(areas), [areas]);
   const selectedArea = useMemo(() => areas.find((area) => area.id === selectedAreaId) ?? null, [areas, selectedAreaId]);
   const spotsView = spotsViewState({
@@ -291,24 +300,52 @@ export function PatioDetailPage() {
 
       {yard ? (
         <>
-          <header className="page-heading page-heading--row">
-            <div>
-              <span>Pátios</span>
-              <h1>
+          {/* V4 — cabeçalho padrão do sistema (PageHeader): título e subtítulo à esquerda, ações à direita. */}
+          <PageHeader
+            kicker="PÁTIOS"
+            title={
+              <>
                 {yard.name} <Chip tone={getYardActiveTone(yard.active)}>{getYardActiveLabel(yard.active)}</Chip>
-              </h1>
-              <p>
-                {yard.address} · Fuso horário: {yard.timezone}
-              </p>
+              </>
+            }
+            subtitle={`${yard.address} · Fuso horário: ${timezoneLabel(yard.timezone)}`}
+            actions={
+              canUpdate ? (
+                <button type="button" className="pat-btn pat-btn--primary" onClick={() => setYardModalOpen(true)}>
+                  <Pencil size={15} aria-hidden="true" /> Editar pátio
+                </button>
+              ) : null
+            }
+          />
+
+          <Card title="Dados do pátio">
+            <div style={summaryGridStyle}>
+              <DetailStat label="CPF/CNPJ" value={yard.document ? formatDocumentBr(yard.document) : "—"} />
+              <DetailStat label="Razão social" value={yard.legalName ?? "—"} />
+              <DetailStat label="Nome fantasia" value={yard.tradeName ?? "—"} />
+              <DetailStat label="Código IBGE" value={yard.cityIbgeCode ?? "—"} />
+              <DetailStat label="Logradouro" value={yard.street ?? "—"} />
+              <DetailStat label="Número" value={yard.addressNumber ?? "—"} />
+              <DetailStat label="Complemento" value={yard.addressComplement ?? "—"} />
+              <DetailStat label="Bairro" value={yard.addressNeighborhood ?? "—"} />
+              <DetailStat label="Cidade" value={yard.addressCity ?? "—"} />
+              <DetailStat label="UF" value={yard.addressState ?? "—"} />
+              <DetailStat label="CEP" value={yard.zipCode ? formatZipCodeBr(yard.zipCode) : "—"} />
+              <DetailStat label="Telefone" value={yard.phone ? formatPhoneBr(yard.phone) : "—"} />
+              <DetailStat label="E-mail" value={yard.email ?? "—"} />
+              <DetailStat label="Responsável" value={yard.managerName ?? "—"} />
+              <DetailStat label="CPF do responsável" value={yard.managerDocument ? formatDocumentBr(yard.managerDocument) : "—"} />
+              <DetailStat label="Delegacia de referência" value={linkLabel(yard.policeStationId, links.policeStations)} />
+              <DetailStat label="Caixa (conta financeira)" value={linkLabel(yard.financialAccountId, links.financialAccounts)} />
+              <DetailStat label="Banco" value={yard.bankCode ?? "—"} />
+              <DetailStat label="Agência" value={[yard.bankAgency, yard.bankAgencyDigit].filter(Boolean).join("-") || "—"} />
+              <DetailStat label="Conta" value={[yard.bankAccount, yard.bankAccountDigit].filter(Boolean).join("-") || "—"} />
+              <DetailStat label="Tipo de conta" value={yard.bankAccountType === "CONTA_POUPANCA" ? "Conta poupança" : yard.bankAccountType === "CONTA_CORRENTE" ? "Conta corrente" : "—"} />
+              <DetailStat label="Coordenadas" value={yard.latitude != null && yard.longitude != null ? `${yard.latitude}, ${yard.longitude}` : "—"} />
             </div>
-            <div className="work-orders-actions">
-              {canUpdate ? (
-                <Button type="button" variant="secondary" onClick={() => setYardModalOpen(true)}>
-                  <Pencil size={15} aria-hidden /> Editar pátio
-                </Button>
-              ) : null}
-            </div>
-          </header>
+          </Card>
+
+          <YardPriceSheetPanel yardId={yard.id} context={context} canRead={canReadSheet} canCreate={canCreateSheet} canUpdate={canUpdateSheet} />
 
           <Card title="Ocupação">
             {occupancy ? (
@@ -496,6 +533,15 @@ export function PatioDetailPage() {
           A presença do param dirige a abertura (refresh/link compartilhado reabrem o modal no processo certo). */}
       {dossieProcessId ? <VehicleDossieModal processId={dossieProcessId} onClose={closeDossie} /> : null}
     </section>
+  );
+}
+
+function DetailStat({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div style={{ background: "#fff", border: "1px solid #E2E8F0", borderRadius: 12, padding: 12 }}>
+      <div style={{ fontSize: 12, color: "#64748B" }}>{label}</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", wordBreak: "break-word" }}>{value}</div>
+    </div>
   );
 }
 

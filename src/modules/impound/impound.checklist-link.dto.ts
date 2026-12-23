@@ -19,6 +19,7 @@ export function toChecklistRunSummaryListDto(runs: readonly ChecklistRunSummary[
       templateId: run.templateId,
       templateName: run.templateName ?? null,
       templateVersion: run.templateVersion,
+      role: run.role ?? null,
       status: run.status,
       relatedEntityType: run.relatedEntityType ?? null,
       relatedEntityId: run.relatedEntityId ?? null,

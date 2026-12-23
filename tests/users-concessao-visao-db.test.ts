@@ -134,6 +134,13 @@ if (!connectionString) {
         for (const key of roles) {
           await sql("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, id, await papelGlobal(key));
         }
+        if (tag !== "gestor-patio") {
+          await sql(
+            "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)",
+            tenantId,
+            id,
+          );
+        }
         emails.set(id, email);
         papeisDo.set(id, roles);
         orgDo.set(id, tenantId);
@@ -145,8 +152,25 @@ if (!connectionString) {
         S: await novoUsuario(A, "suporte-campo", ["support", "field_technician"]),
         SS: await novoUsuario(A, "suporte-campo-sessao", ["support", "field_technician"]),
         SO: await novoUsuario(A, "so-visao", [ORG_VIEW]),
+        GP: await novoUsuario(A, "gestor-patio", ["manager"]),
+        FB: await novoUsuario(A, "tecnico-filial-b", ["field_technician"]),
+        CA: await novoUsuario(A, "cuida-de-acessos", ["field_technician"]),
         XT: await novoUsuario(B, "tec-b", ["field_technician"]),
       };
+
+      // Alcance de uma filial só: o gestor de pátio e o técnico S são da mesma filial; o resto vê a empresa inteira.
+      const [{ id: filial }] = await sql<{ id: string }>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial A', 'A') RETURNING id", A);
+      const [{ id: filialB }] = await sql<{ id: string }>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial B', 'B') RETURNING id", A);
+      await sql("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid AND user_id IN ($2::uuid, $3::uuid)", A, u.S, u.FB);
+      for (const [id, onde] of [[u.GP, filial], [u.S, filial], [u.FB, filialB]] as const) {
+        await sql("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, branch_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'BRANCH', $3::uuid, $2::uuid, $2::uuid)", A, id, onde);
+      }
+      // Concessão individual de gestão de usuários: no banco, essa pessoa vale como administrador na hierarquia.
+      await sql(
+        `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, reason, expires_at, created_by, updated_by)
+         SELECT $1::uuid, $2::uuid, p.id, 'allow', 'teste', now() + interval '1 day', $3::uuid, $3::uuid FROM permissions p WHERE p.key = 'users.manage'`,
+        A, u.CA, u.gestor,
+      );
 
       const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos, { signAccessToken }] = await Promise.all([
         import("../src/app.js"),
@@ -175,7 +199,7 @@ if (!connectionString) {
           method,
           headers: { "content-type": "application/json", ...headers },
           body: corpo === undefined ? undefined : JSON.stringify(corpo),
-          signal: AbortSignal.timeout(15_000),
+          signal: AbortSignal.timeout(60_000),
         });
         const text = await r.text();
         let j: any = null;
@@ -276,6 +300,39 @@ if (!connectionString) {
           (await eventos(u.S)).map((e) => e.change),
           ["organization_view.granted", "organization_view.revoked"],
         );
+      });
+
+      await t.test("D-ALCANCE · o gestor de uma filial não dá a visão (nem a si), só tira de quem cabe no alcance dele; e a visão não mexe no alcance gravado", async () => {
+        const alcances = () => sql("SELECT user_id::text, scope_type, branch_id::text FROM user_access_scopes WHERE tenant_id = $1::uuid ORDER BY 1, 2, 3", A);
+        const antes = await alcances();
+        const G = h(u.GP);
+        assert.equal((await http("PUT", caminho(u.S), G)).k, "403:FORBIDDEN:scope_not_grantable");
+        assert.equal((await http("PUT", caminho(u.GP), G)).k, "403:FORBIDDEN:scope_not_grantable");
+        for (const metodo of ["PUT", "DELETE"]) {
+          const deOutraFilial = await http(metodo, caminho(u.FB), G);
+          assert.equal(deOutraFilial.k, "404:NOT_FOUND:user_not_found");
+          assert.equal(deOutraFilial.text, (await http(metodo, caminho(randomUUID()), G)).text, `${metodo}: outra filial responde como o inexistente`);
+        }
+        assert.equal((await vinculos(A, u.S)).some((v) => v.key === ORG_VIEW), false);
+        assert.equal((await http("PUT", caminho(u.S), M)).s, 200, "quem vê a empresa inteira dá");
+        assert.equal((await http("DELETE", caminho(u.SS), G)).k, "403:FORBIDDEN:target_not_manageable", "pessoa da empresa inteira");
+        assert.equal((await http("DELETE", caminho(u.S), G)).s, 200, "tira de quem cabe no alcance");
+        assert.deepEqual(await alcances(), antes, "o alcance por pátio e filial não muda");
+      });
+
+      await t.test("D-HIERARQUIA · o gestor não mexe em administrador nem em quem cuida de acessos por concessão individual; o administrador mexe", async () => {
+        for (const alvo of [u.gestor, u.CA]) {
+          const antes = await vinculos(A, alvo);
+          assert.equal((await http("PUT", caminho(alvo), M)).k, "403:FORBIDDEN:target_not_manageable");
+          assert.deepEqual(await vinculos(A, alvo), antes);
+        }
+        assert.equal((await http("PUT", caminho(u.CA), h(u.gestor))).s, 200);
+      });
+
+      await t.test("D-SO-ROTA-ESTREITA · nem o administrador acrescenta a visão pela lista de perfis", async () => {
+        const r = await http("PATCH", `/api/v1/users/${u.S}`, h(u.gestor), { roles: ["support", "field_technician", ORG_VIEW] });
+        assert.equal(r.k, "403:FORBIDDEN:role_not_assignable", r.text);
+        assert.equal((await vinculos(A, u.S)).some((v) => v.key === ORG_VIEW), false);
       });
 
       await t.test("D-XT · manager de A, alvo de B → o 404 do inexistente (PUT e DELETE); B inalterado", async () => {

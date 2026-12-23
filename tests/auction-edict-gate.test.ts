@@ -17,6 +17,7 @@ import {
   resetAuctionRuntimeForTests,
 } from "../src/modules/auction/auction.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // Ω5P PR-13a — EDICT-GATE (fecha R-omega5p-pr12-ciclo1): um strike DESERTED só conta se houve um certame REAL
 // designado (edital registrado) para aquela rodada. Prova (InMemory): sem edital → 409 auction_edict_missing;
@@ -53,6 +54,15 @@ async function makeEligibleProcess(tenantId: string): Promise<Ctx> {
     actorId: undefined,
   });
   await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 90 * MS_PER_DAY), actorId: undefined },
+  });
+  await impound.applyTransition({
     tenantId,
     processId: process.id,
     expectedFrom: "RECEPTION",
@@ -87,6 +97,7 @@ test("recordAttempt sem edital da rodada ⇒ 409 auction_edict_missing; com edit
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 && (error as { reason?: string }).reason === "auction_edict_missing",
   );
   // Nenhum strike/AUCTION_CLOSED foi registrado.
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   let view = await auction.get(who, ctx.processId);
   assert.equal(view.strikeCount, 0);
   assert.equal(view.attempts.length, 0);

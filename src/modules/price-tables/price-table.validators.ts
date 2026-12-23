@@ -1,4 +1,5 @@
 import { PriceTableError, type PriceTableStatus, TARIFF_SCOPES, type TariffScope } from "./price-table.types.js";
+import { VEHICLE_CATEGORIES, type VehicleCategory } from "../vehicle-types/vehicle-types.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATUSES: readonly PriceTableStatus[] = ["draft", "published", "archived"];
@@ -79,19 +80,19 @@ export function parseOptionalScope(value: unknown): TariffScope | undefined {
   return normalized as TariffScope;
 }
 
-// Ω5P PR-03 (D-Ω5P-TAR-05) — vehicle_category é app-code parametrizado por perfil (o catálogo por
-// JurisdictionProfile é deferido, FASE0 §5e): validado app-level SEM hardcode/enum-CHECK. Normaliza para
-// app-code (letras/dígitos/_), máx. 40. Ausente = NULL (curinga vale-para-todas-as-categorias).
-export function parseOptionalVehicleCategory(value: unknown): string | undefined {
+// B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — vehicle_category deixa de ser string livre e passa a validar
+// contra as categorias FIXAS do ERP (MOTORCYCLE|CAR|TRUCK), a fonte única do domínio. Normaliza para o
+// app-code em maiúsculas; inválido → 400; ausente = NULL (curinga vale-para-todas-as-categorias).
+// Nota (conflito registrado no diário, não resolvido em silêncio): a D-Ω5P-TAR-05 (app-code SEM
+// hardcode/enum-CHECK) era o comportamento anterior; A+B é mais nova e específica da migração e prevalece
+// aqui por decisão do dono.
+export function parseOptionalVehicleCategory(value: unknown): VehicleCategory | undefined {
   const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
   if (!normalized) return undefined;
-  if (normalized.length > 40) {
-    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "invalid_vehicle_category", "vehicleCategory must be at most 40 characters.");
+  if (!(VEHICLE_CATEGORIES as readonly string[]).includes(normalized)) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "invalid_vehicle_category", `vehicleCategory must be one of: ${VEHICLE_CATEGORIES.join(", ")}.`);
   }
-  if (!/^[A-Z0-9_]+$/.test(normalized)) {
-    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "invalid_vehicle_category", "vehicleCategory must contain only letters, digits and underscore.");
-  }
-  return normalized;
+  return normalized as VehicleCategory;
 }
 
 export function readOptionalBoolean(value: unknown): boolean | undefined {

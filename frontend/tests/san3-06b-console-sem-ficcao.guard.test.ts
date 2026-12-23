@@ -13,6 +13,8 @@ import ts from "typescript";
 
 import { PlatformOverviewView } from "../src/modules/platform/pages/PlatformOverviewPage";
 import { PlatformTenantsView } from "../src/modules/platform/pages/PlatformTenantsPage";
+import { composePlatformOrganizations } from "../src/modules/platform/platform-organizations.state";
+import type { PlatformOrganization } from "../src/modules/platform/platform.types";
 import {
   customerOverviewMetrics,
   PLATFORM_SYSTEM_ORG_SLUG,
@@ -238,29 +240,36 @@ test("T35 censo de testes rejeita asserção de literal em cópia", () => {
   assert.match(mutated, /com asserção de literal \(match\/equal\) = 1/);
 });
 
-test("T36 inventário classifica todas as rotas e mantém só quatro ligadas no menu", () => {
+// B-ASS-10c-OPERACAO: a tela "Cobrança" (`/platform/billing`) entra LIGADA no menu PRINCIPAL; as contagens sobem 1.
+test("T36 inventário classifica todas as rotas e mantém só cinco ligadas no menu", () => {
   const output = run("san3-06b-telas-de-plataforma.mjs");
-  assert.match(output, /rotas \/platform em App\.tsx = 10/);
-  assert.match(output, /itens PLATFORM_NAV = 4/);
-  assert.match(output, /LIGADA = 6/);
+  assert.match(output, /rotas \/platform em App\.tsx = 11/);
+  assert.match(output, /itens PLATFORM_NAV = 5/);
+  assert.match(output, /LIGADA = 7/);
   assert.match(output, /PARADA-HONESTA = 4/);
   assert.match(output, /SEM-FONTE = 0/);
-  for (const route of ["overview", "tenants", "cloud-billing", "health"]) assert.match(output, new RegExp(`/platform/${route}[^\\n]+LIGADA`));
+  for (const route of ["overview", "tenants", "cloud-billing", "billing", "health"]) assert.match(output, new RegExp(`/platform/${route}[^\\n]+LIGADA`));
 });
 
 test("T37 inventário fica vermelho com parada no menu ou tela sem fonte", () => {
   const first = mkdtempSync(path.join(tmpdir(), "san3-06b-menu-"));
   cpSync(path.join(FRONTEND, "src"), path.join(first, "frontend/src"), { recursive: true });
-  const layout = path.join(first, "frontend/src/layouts/PlatformLayout.tsx");
-  writeFileSync(layout, readFileSync(layout, "utf8").replace("items: [", 'items: [\n      { label: "Auditoria Global", path: "/platform/audit", icon: Activity },'));
+  const navigation = path.join(first, "frontend/src/navigation/platformNavigation.ts");
+  const before = readFileSync(navigation, "utf8");
+  const after = before.replace(
+    /path: "\/platform\/audit",\r?\n    scope: "platform",\r?\n    mode: "platform",\r?\n    requiredPermissions: \["platform:audit:read"\],\r?\n    allowedRoles: \["Super Admin"\],\r?\n    status: "planned",/,
+    'path: "/platform/audit",\n    scope: "platform",\n    mode: "platform",\n    requiredPermissions: ["platform:audit:read"],\n    allowedRoles: ["Super Admin"],',
+  );
+  assert.notEqual(before, after);
+  writeFileSync(navigation, after);
   const menuMutation = run("san3-06b-telas-de-plataforma.mjs", [first]);
-  assert.match(menuMutation, /itens PLATFORM_NAV = 5/);
-  assert.match(menuMutation, /\/platform\/audit[^\n]+PARADA-HONESTA[^\n]+PRINCIPAL\/Auditoria Global/);
+  assert.match(menuMutation, /itens PLATFORM_NAV = 6/);
+  assert.match(menuMutation, /\/platform\/audit[^\n]+PARADA-HONESTA[^\n]+PLATAFORMA\/Auditoria Global/);
 
   const second = mkdtempSync(path.join(tmpdir(), "san3-06b-source-"));
   cpSync(path.join(FRONTEND, "src"), path.join(second, "frontend/src"), { recursive: true });
   const tenants = path.join(second, "frontend/src/modules/platform/pages/PlatformTenantsPage.tsx");
-  writeFileSync(tenants, readFileSync(tenants, "utf8").replace(/import \{ usePlatformOverview \} from "\.\.\/usePlatformOverview";\r?\n/, ""));
+  writeFileSync(tenants, readFileSync(tenants, "utf8").replace(/import \{ usePlatformOrganizations[^\n]+\r?\n/, ""));
   const sourceMutation = run("san3-06b-telas-de-plataforma.mjs", [second]);
   assert.match(sourceMutation, /SEM-FONTE = 1/);
   assert.match(sourceMutation, /\/platform\/tenants[^\n]+SEM-FONTE/);
@@ -269,17 +278,30 @@ test("T37 inventário fica vermelho com parada no menu ou tela sem fonte", () =>
 test("T41 organização de sistema aparece selada e não entra nos indicadores de clientes", () => {
   const current = platformData();
   const metrics = customerOverviewMetrics(current);
-  const html = renderToString(React.createElement(MemoryRouter, null, React.createElement(PlatformTenantsView, { data: current })));
+  const organizations: PlatformOrganization[] = current.orgs.map((org) => ({
+    id: org.id,
+    name: org.name,
+    slug: org.slug ?? org.id,
+    status: org.status === "suspended" ? "suspended" : "active",
+    statusReason: null,
+    system: org.slug === PLATFORM_SYSTEM_ORG_SLUG,
+    group: org.slug === PLATFORM_SYSTEM_ORG_SLUG ? null : { id: "group", name: "Grupo Cliente" },
+    createdAt: org.createdAt,
+    updatedAt: org.createdAt,
+    setup: { complete: true, missing: [] },
+  }));
+  const rows = composePlatformOrganizations(organizations, current);
+  const html = renderToString(React.createElement(MemoryRouter, null, React.createElement(PlatformTenantsView, { rows })));
   assert.equal(metrics.activeOrgs, 1);
   assert.equal(metrics.totalOrgs, 2);
   assert.equal(metrics.totalUsers, 15);
   assert.match(html, /Organização de sistema/);
   const text = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(text, /Todas \(2\)/);
   assert.match(text, / 1 Organizações ativas /);
   assert.match(text, / 1 Organizações suspensas /);
   assert.match(text, / 15 Usuários totais /);
-  assert.match(html, /Sistema/);
+  assert.match(html, /pat-ab-row pat-ab-row--static/);
+  assert.equal((html.match(/tabindex="0"/g) ?? []).length, 2);
 });
 
 test("T42 Visão Geral aplica a mesma exclusão da organização de sistema", () => {

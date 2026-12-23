@@ -1,4 +1,22 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
+import {
+  canReadBranchResource,
+  canWriteBranchResource,
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+  type ReadableBranchResourceScope,
+  type YardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { RlsPrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
+import { RlsPrismaPriceTableRepository } from "./price-table-prisma.repository.js";
 import {
   InMemoryPriceTableRepository,
   type PriceTableRepository,
@@ -28,9 +46,16 @@ import {
 } from "./price-table.validators.js";
 import { buildTariffOverlapChecker, type TariffOverlapChecker } from "./price-table-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
+import { isVehicleCategory } from "../vehicle-types/vehicle-types.types.js";
 
 type RawRecord = Record<string, unknown>;
 
+type PriceTableReach = { readonly scope: EffectiveUserAccessScope; readonly readable: ReadableBranchResourceScope };
+
+// B-SEG-RECORTE-PATIO (F02) — a tabela de preço é da filial (ou geral, sem filial). O ator restrito lê as da filial dos
+// seus pátios e as gerais; grava só nas filiais concedidas a ele, e a geral só com a organização inteira. Fora do
+// alcance de leitura: 404 igual ao de id desconhecido. Visível sem poder editar: 403, sem gravar nada. Sem o leitor de
+// escopo: 503 antes de qualquer consulta. Cobrança, tarifa e orçamento usam o repositório direto e seguem sem recorte.
 export class PriceTableService {
   // Ω5P PR-03 (RN-TAR-01) — o overlapChecker é OPCIONAL: `new PriceTableService(repo)` (usos de teste legados)
   // segue sem guarda; as factories (memory/prisma) injetam o checker → a guarda de não-sobreposição só dispara
@@ -38,11 +63,20 @@ export class PriceTableService {
   constructor(
     private readonly repository: PriceTableRepository,
     private readonly overlapChecker?: TariffOverlapChecker,
-  ) {}
+    accessScopes?: UserAccessScopeReader,
+    private readonly yardBranches?: YardBranchReader,
+  ) {
+    // Só o repositório em memória (sem banco nem concessões) nasce com o leitor explícito de organização inteira.
+    this.accessScopes = accessScopes ?? (repository instanceof InMemoryPriceTableRepository ? memoryOrganizationScopes : undefined);
+  }
+
+  private readonly accessScopes: UserAccessScopeReader | undefined;
 
   async list(actor: PriceTableActorContext, query: RawRecord): Promise<ListPriceTableResult> {
+    const { readable } = await this.resolveReach(actor);
     const input: ListPriceTableInput = {
       tenantId: actor.tenantId,
+      readable,
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       status: parseOptionalStatus(query.status),
       search: parseOptionalSearch(query.search),
@@ -53,6 +87,10 @@ export class PriceTableService {
   }
 
   async create(actor: PriceTableActorContext, body: RawRecord): Promise<PriceTable> {
+    const { scope } = await this.resolveReach(actor);
+    const branchId = parseOptionalBranchId(body);
+    const writable = canWriteBranchResource(scope, branchId ?? null); // segrecorte:F02:create predicate
+    if (!writable) throw branchWriteForbidden();
     return this.repository.create({
       tenantId: actor.tenantId,
       name: parseName(body.name),
@@ -64,6 +102,7 @@ export class PriceTableService {
       // Ω5P PR-03 — eixos NULLABLE app-validados (ausente = NULL = curinga).
       scope: parseOptionalScope(body.scope),
       vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
+      branchId,
       // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
       status: "draft",
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
@@ -73,15 +112,16 @@ export class PriceTableService {
   }
 
   async get(actor: PriceTableActorContext, priceTableId: string): Promise<PriceTable> {
-    const table = await this.repository.findById(actor.tenantId, parseRequiredUuid(priceTableId, "priceTableId"));
-    if (!table) {
-      throw new PriceTableError(404, "PRICE_TABLE_NOT_FOUND", "not_found", "Price table was not found.");
-    }
-    return table;
+    return (await this.findReadable(actor, priceTableId)).table;
   }
 
   async update(actor: PriceTableActorContext, priceTableId: string, body: RawRecord): Promise<PriceTable> {
-    const current = await this.get(actor, priceTableId);
+    const { table: current, scope } = await this.findReadable(actor, priceTableId);
+    const nextBranchId = parseOptionalBranchId(body);
+    // Mudar de filial exige poder editar a filial atual E a nova.
+    const targets = [current.branchId ?? null, nextBranchId ?? current.branchId ?? null];
+    const writable = targets.every((branchId) => canWriteBranchResource(scope, branchId)); // segrecorte:F02:update predicate
+    if (!writable) throw branchWriteForbidden();
 
     // RN-CAD-008 — máquina de estado: só transições permitidas; senão 422.
     const nextStatus = parseOptionalStatus(body.status);
@@ -97,7 +137,16 @@ export class PriceTableService {
     }
 
     const nextScope = parseOptionalScope(body.scope);
-    const nextVehicleCategory = parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory);
+    const rawVehicleCategory = body.vehicle_category ?? body.vehicleCategory;
+    // A3 (B-LEG-M12-06): valor gravado antes do PR com app-code livre (ex.: "MOTO") é preservado quando o
+    // PATCH reenvia a MESMA categoria (no-op) — não é escrita nova, não afrouxa o enum. Valor diferente ou
+    // novo segue validado contra MOTORCYCLE|CAR|TRUCK.
+    const nextVehicleCategory =
+      typeof rawVehicleCategory === "string" &&
+      rawVehicleCategory.trim().toUpperCase() === current.vehicleCategory &&
+      !isVehicleCategory(current.vehicleCategory)
+        ? undefined
+        : parseOptionalVehicleCategory(rawVehicleCategory);
     const nextValidFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom");
     const nextValidTo = parseOptionalDate(body.valid_to ?? body.validTo, "validTo");
 
@@ -117,6 +166,8 @@ export class PriceTableService {
       body.scope !== undefined ||
       body.vehicle_category !== undefined ||
       body.vehicleCategory !== undefined ||
+      body.branch_id !== undefined ||
+      body.branchId !== undefined ||
       body.valid_from !== undefined ||
       body.validFrom !== undefined ||
       body.valid_to !== undefined ||
@@ -132,6 +183,7 @@ export class PriceTableService {
         priceTableId: current.id,
         scope: (nextScope ?? current.scope) ?? null,
         vehicleCategory: (nextVehicleCategory ?? current.vehicleCategory) ?? null,
+        branchId: nextBranchId ?? current.branchId ?? null,
         validFrom: (nextValidFrom ?? current.validFrom) ?? null,
         validTo: (nextValidTo ?? current.validTo) ?? null,
       });
@@ -158,14 +210,63 @@ export class PriceTableService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       scope: nextScope,
       vehicleCategory: nextVehicleCategory,
+      branchId: nextBranchId,
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
-    if (!updated) {
-      throw new PriceTableError(404, "PRICE_TABLE_NOT_FOUND", "not_found", "Price table was not found.");
-    }
+    const updated = await this.repository.update(input, current.branchId ?? null);
+    if (!updated) throw priceTableNotFound();
     return updated;
   }
+
+  private async findReadable(
+    actor: PriceTableActorContext,
+    priceTableId: string,
+  ): Promise<PriceTableReach & { readonly table: PriceTable }> {
+    const reach = await this.resolveReach(actor);
+    const table = await this.repository.findById(actor.tenantId, parseRequiredUuid(priceTableId, "priceTableId"));
+    if (!table) throw priceTableNotFound();
+    const visible = canReadBranchResource(reach.readable, table.branchId ?? null); // segrecorte:F02:get predicate
+    if (!visible) throw priceTableNotFound();
+    return { ...reach, table };
+  }
+
+  private async resolveReach(actor: PriceTableActorContext): Promise<PriceTableReach> {
+    if (!this.accessScopes) throw scopeReaderUnavailable();
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    if (scope.organizationWide) {
+      return { scope, readable: { organizationWide: true, branchIds: new Set(), includesGlobal: true } };
+    }
+    if (!this.yardBranches) throw scopeReaderUnavailable();
+    return { scope, readable: await resolveReadableBranchResourceScope(scope, this.yardBranches, actor.tenantId) };
+  }
+}
+
+function parseOptionalBranchId(body: RawRecord): string | undefined {
+  if (body.branch_id === undefined && body.branchId === undefined) return undefined;
+  return parseRequiredUuid(body.branch_id ?? body.branchId, "branchId");
+}
+
+function priceTableNotFound(): PriceTableError {
+  return new PriceTableError(404, "PRICE_TABLE_NOT_FOUND", "not_found", "Price table was not found.");
+}
+
+function branchWriteForbidden(): PriceTableError {
+  return new PriceTableError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change price tables of this branch.");
+}
+
+function scopeReaderUnavailable(): PriceTableError {
+  return new PriceTableError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+}
+
+const memoryOrganizationScopes: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+
+export function buildPrismaPriceTableService(client: PrismaClient): PriceTableService {
+  const repository = new RlsPrismaPriceTableRepository(client);
+  const overlapChecker = buildTariffOverlapChecker(repository, new RlsPrismaTariffRepository(client));
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F02 wire
+  return new PriceTableService(repository, overlapChecker, scopeReader, new RlsYardBranchReader(client));
 }
 
 const memoryRepository = new InMemoryPriceTableRepository();
@@ -174,7 +275,7 @@ let defaultServicePromise: Promise<PriceTableService> | undefined;
 export function createMemoryPriceTableService(): PriceTableService {
   // RN-TAR-01 — no modo memória a guarda usa os MESMOS singletons dos módulos (paridade com o Prisma).
   const overlapChecker = buildTariffOverlapChecker(memoryRepository, getMemoryTariffRepositoryForTests());
-  return new PriceTableService(memoryRepository, overlapChecker);
+  return new PriceTableService(memoryRepository, overlapChecker, memoryOrganizationScopes);
 }
 
 export function getMemoryPriceTableRepositoryForTests(): InMemoryPriceTableRepository {
@@ -195,10 +296,6 @@ export function resetPriceTableRuntimeForTests(): void {
 }
 
 async function createPrismaPriceTableService(): Promise<PriceTableService> {
-  const { createPrismaPriceTableRepository } = await import("./price-table-prisma.repository.js");
-  const { createPrismaTariffRepository } = await import("../tariffs/tariff-prisma.repository.js");
-  const repository = await createPrismaPriceTableRepository();
-  const tariffRepository = await createPrismaTariffRepository();
-  const overlapChecker = buildTariffOverlapChecker(repository, tariffRepository);
-  return new PriceTableService(repository, overlapChecker);
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaPriceTableService(prisma);
 }

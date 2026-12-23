@@ -1,5 +1,15 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CanonicalValue, ImpoundStatus } from "../impound/impound.types.js";
+import type { Party } from "../parties/party.types.js";
+import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import type { YardRepository } from "../yard/yard.repository.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
+import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
+import type { PartyRepository } from "../parties/party.repository.js";
+import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ChargeTermItems, ChargeTermItemsReader } from "../charging/charge.term-items.js";
 
 export type ReleaseActorContext = {
   readonly tenantId: string;
@@ -16,11 +26,47 @@ export type ReleaseKind = (typeof RELEASE_KINDS)[number];
 
 // IN_PROGRESS = dossiê aberto (freeze T_stop feito). AUTHORIZED = ato da autoridade registrado. COMPLETED =
 // consumada (RELEASED, sink I9). RETURNED = retorno do reparo (PR-10b).
-export const RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED"] as const;
+export const RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED", "REVOKED"] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
-export const RECIPIENT_RELATIONSHIPS = ["OWNER", "ATTORNEY", "THIRD_PARTY"] as const;
+// B-LEG-M08-03 — DRIVER entra como relação de quem retira (o condutor das pessoas do processo; o velho guardava
+// condutor + CPF na liberação). Valor novo app-validado, sem enum no banco.
+export const RECIPIENT_RELATIONSHIPS = ["OWNER", "ATTORNEY", "DRIVER", "THIRD_PARTY"] as const;
 export type RecipientRelationship = (typeof RECIPIENT_RELATIONSHIPS)[number];
+
+// Quem recebe a nota (B-LEG-M08-03; o M07 consome): proprietário, procurador ou condutor, como no velho.
+export const INVOICE_RECIPIENT_ROLES = ["OWNER", "ATTORNEY", "DRIVER"] as const;
+export type InvoiceRecipientRole = (typeof INVOICE_RECIPIENT_ROLES)[number];
+
+// B-LEG-M01-06a — modo de transporte declarado (app-validado, CHECK no banco prende o predicado; a exigência
+// vive no SERVICE: THIRD_PARTY requer transportador autorizado, CONVENIADO/NULL passam). P-06-1=A: a mesma
+// trava vale na saída FOR_REPAIR.
+export const TRANSPORT_MODES = ["CONVENIADO", "THIRD_PARTY"] as const;
+export type TransportMode = (typeof TRANSPORT_MODES)[number];
+
+// B-LEG-M01-06a — resposta do GET …/release/carrier-check (T-02). vehicleId NÃO é exposto; reasons SEM o
+// prefixo carrier_ (contrato do plano): not_registered cobre placa inexistente E is_active=false;
+// authorization_missing quando registered=true e sem data; authorization_expired quando o dia passou no fuso do pátio.
+export type CarrierDenial = "not_registered" | "authorization_missing" | "authorization_expired";
+
+export type CarrierCheckView = {
+  readonly registered: boolean;
+  readonly authorized: boolean;
+  readonly authorizedUntil: string | null;
+  readonly reason: CarrierDenial | null;
+};
+
+// B-LEG-M01-06a — resolução do transportador autorizado (provider_vehicles por tenant + placa normalizada).
+// registered=false cobre placa inexistente E is_active=false (T-02); authorized só vale quando registered e a
+// validade, que é um DIA, existe e não passou no fuso do pátio; denial diz por que não vale. vehicleId e authorizedUntil
+// alimentam o retrato gravado no consume (E3(e)) — nunca o objeto resolvido pelo service.
+export type CarrierResolution = {
+  readonly registered: boolean;
+  readonly authorized: boolean;
+  readonly denial: CarrierDenial | null;
+  readonly vehicleId: string | null;
+  readonly authorizedUntil: Date | null;
+};
 
 // Item do checklist de liberação — SNAPSHOT do JurisdictionProfile.releaseRequirements no ATO (I9).
 export type ReleaseRequirementCheck = {
@@ -56,6 +102,28 @@ export type ImpoundRelease = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  // B-LEG-M08-03 — quem retira escolhido entre as pessoas do processo (os campos de texto acima continuam como retrato).
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a — transporte declarado + retrato do transportador (§2.8: placa e PII só na tabela de
+  // domínio; NUNCA no evento RELEASE, na cadeia hash, no audit ou em resposta de erro).
+  readonly transportMode?: TransportMode;
+  readonly carrierPlate?: string;
+  readonly carrierVehicleId?: string;
+  readonly carrierAuthorizedUntil?: Date;
+  // release_date_informed (P-06-2=A): dado declarativo, passada/hoje no fuso do pátio; released_at segue o
+  // instante real do servidor.
+  readonly releaseDateInformed?: Date;
+  // Contato do retirador (PII — §2.8). phone/street são re-checados sob lock no consume e na saída FOR_REPAIR
+  // (reason recipient_contact_missing — EM-M01-06a OPÇÃO A).
+  readonly recipientPhone?: string;
+  readonly recipientPostalCode?: string;
+  readonly recipientStreet?: string;
+  readonly recipientNumber?: string;
+  readonly recipientComplement?: string;
+  readonly recipientNeighborhood?: string;
+  readonly recipientCity?: string;
+  readonly recipientState?: string;
   readonly releasedAt?: Date;
   readonly repairDeadline?: Date;
   readonly settledTotal?: string;
@@ -70,11 +138,47 @@ export type ReleaseView = {
   readonly checks: readonly ReleaseRequirementCheck[];
 };
 
+export type YardExitProofPort = (
+  tenantId: string,
+  processId: string,
+) => Promise<boolean>;
+
+export type ReleaseTermReaders = {
+  readonly accessScopes: UserAccessScopeReader;
+  readonly yards: Pick<YardRepository, "findYardById">;
+  readonly branches: Pick<BranchRepository, "findById">;
+  readonly vehicleTypes: Pick<VehicleTypeRepository, "findById">;
+  readonly processParties: Pick<ProcessPartyRoleRepository, "listByProcess">;
+  readonly parties: Pick<PartyRepository, "findLegalParty" | "findById" | "logAccess">;
+  readonly events: Pick<ImpoundRepository, "listEvents">;
+  // B-LEG-IMPRESSOS-F2c-srv — os itens cobrados do termo (charge.term-items.ts). undefined = processo inexistente.
+  readonly chargeTermItems: ChargeTermItemsReader;
+};
+
+export type ReleaseTerm = {
+  readonly kind: ReleaseKind;
+  readonly issuer: { readonly legalName: string; readonly document: string; readonly configured: boolean };
+  readonly letterhead: { readonly source: "BRANCH" | "YARD"; readonly branchId: string | null; readonly hasLogo: boolean; readonly address: string; readonly phone: string; readonly email: string };
+  readonly vehicle: { readonly enteredDate: string; readonly enteredTime: string; readonly origin: string; readonly removalDocumentNumber: string; readonly typeName: string; readonly plate: string; readonly brand: string; readonly model: string; readonly color: string; readonly chassis: string; readonly renavam: string; readonly ownerName: string; readonly ownerDocument: string };
+  readonly recipient: { readonly name: string; readonly document: string; readonly documentKind: "CPF_CNPJ" | "FOREIGN"; readonly phone: string };
+  readonly yard: { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
+  readonly amount: { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+  // B-LEG-IMPRESSOS-F2c-srv, P-F2c-2 = A — todo papel que lê o termo recebe os itens cobrados.
+  readonly charges: ChargeTermItems;
+  readonly personalDataRead: boolean;
+};
+
 // Snapshot de UM requisito do perfil (o que o start congela na tabela-filha).
 export type RequirementSnapshot = {
   readonly code: string;
   readonly label: string;
   readonly required: boolean;
+};
+
+export type ReleaseChargeBasis = {
+  readonly expectedDailyCount: number;
+  readonly enteredAt: Date | null;
+  readonly frozenAt: Date | null;
 };
 
 // ── Inputs de repositório ─────────────────────────────────────────────────────────────────────────────────────
@@ -87,13 +191,16 @@ export type StartReleaseInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  readonly chargeBasis: ReleaseChargeBasis;
 };
 
 // Ω5P PR-10b — cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar o processo (montar). Sem checklist (o
 // FOR_REPAIR não exige requisitos — art. 271 §2º ≠ §1º). O partial-unique barra 2 liberações em curso.
-export type StartForRepairInput = {
+export type StartForRepairInput = RecipientContactFields & {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedStatus: ImpoundStatus; // ACTIVE_CUSTODY (defensivo, evita dossiê órfão)
@@ -101,6 +208,12 @@ export type StartForRepairInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a (§1 item 10): o dossiê de reparo aceita os MESMOS campos de contato, data e transporte.
+  readonly releaseDateInformed?: Date;
+  readonly transportMode?: TransportMode;
+  readonly carrierPlate?: string;
   readonly actorId?: string;
 };
 
@@ -125,12 +238,40 @@ export type ReturnFromRepairInput = {
   readonly occurredAt: Date;
 };
 
-export type SetRecipientInput = {
+// B-LEG-M01-06a — contato de quem retira (PII, §2.8). undefined = não muda; null = apaga (a pessoa escolhida mudou e
+// não tem esse contato no cadastro: o da pessoa anterior não pode ficar no retrato).
+export type RecipientContactFields = {
+  readonly recipientPhone?: string | null;
+  readonly recipientPostalCode?: string | null;
+  readonly recipientStreet?: string | null;
+  readonly recipientNumber?: string | null;
+  readonly recipientComplement?: string | null;
+  readonly recipientNeighborhood?: string | null;
+  readonly recipientCity?: string | null;
+  readonly recipientState?: string | null;
+};
+
+export type SetRecipientInput = RecipientContactFields & {
   readonly tenantId: string;
   readonly releaseId: string;
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipientRole?: InvoiceRecipientRole;
+  // B-LEG-M01-06a (§1 item 7) — contato do retirador e data informada (T-09/T-10).
+  readonly releaseDateInformed?: Date;
+  readonly actorId?: string;
+};
+
+// B-LEG-M01-06a (§1 item 3) — POST …/release/transport: SOBRESCREVE modo + placa normalizada do release ATIVO. Após o
+// consume → 409 release_completed (T-01). THIRD_PARTY sem placa → 422 carrier_plate_missing (service; o CHECK do
+// banco cobre o INSERT direto). carrierPlate null apaga a placa do terceiro (passou a conveniado).
+export type SetTransportInput = {
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly transportMode: TransportMode;
+  readonly carrierPlate: string | null;
   readonly actorId?: string;
 };
 
@@ -167,6 +308,50 @@ export type ConsumeReleaseInput = {
   readonly eventPayload: CanonicalValue; // snapshot RELEASE (§2.8: só refs/hashes/valores-string — construído no serviço)
   readonly actorId?: string;
   readonly occurredAt: Date;
+  readonly chargeBasis: ReleaseChargeBasis;
+  /** Somente a rota real ativa o fechamento; callers probatórios legados do repositório mantêm o snapshot. */
+  readonly closeDailiesInsideTransaction?: boolean;
+};
+
+// B-LEG-M09-05 — ato de revogação da liberação pela autoridade/console. O APPROVED original fica intacto;
+// esta linha nova aponta para ele via reverses_decision_id e guarda o revogador em forma exclusiva.
+export type ReleaseAuthorityReversal = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly reversesDecisionId: string;
+  readonly decision: "REVOKED";
+  readonly actorCredentialId?: string;
+  readonly actorUserId?: string;
+  readonly clientActionId?: string;
+  readonly requestHash?: string;
+  readonly reason: string;
+  readonly reference?: string;
+  readonly decidedAt: Date;
+  readonly createdAt: Date;
+};
+
+// Revogação PRÉ-SAÍDA (05a): devolve o processo à custódia sem tocar released_at nem quitação.
+export type RevertReleaseInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly expectedFrom: ImpoundStatus; // RELEASE_IN_PROGRESS
+  readonly reason: string;
+  readonly reference: string;
+  readonly actorUserId?: string;
+  readonly actorCredentialId?: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
+  readonly occurredAt: Date;
+};
+// B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no
+// construtor do serviço para não quebrar composições existentes; sem ele, o caminho por pessoa recusa.
+export type ReleasePartiesPort = {
+  findParty(tenantId: string, partyId: string): Promise<Party | undefined>;
+  activeRolesForParty(tenantId: string, processId: string, partyId: string): Promise<readonly ProcessPartyRole[]>;
+  hasActiveRole(tenantId: string, processId: string, role: string): Promise<boolean>;
+  registerRecipient(input: { tenantId: string; processId: string; partyId: string; snapshot: PartyRoleSnapshot; source: string; actorId?: string }): Promise<ProcessPartyRole>;
 };
 
 export class ReleaseError extends Error {

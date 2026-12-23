@@ -46,6 +46,7 @@ export type CloudBillingAction =
   | { readonly kind: "group-delete"; readonly groupId: string }
   | { readonly kind: "move"; readonly tenantId: string }
   | { readonly kind: "open-org"; readonly tenantId: string }
+  | { readonly kind: "open-statement"; readonly tenantId: string; readonly month: string }
   | { readonly kind: "retry" };
 
 export type CloudBillingViewProps = {
@@ -90,7 +91,7 @@ export function CloudBillingHeader({ model, access, onMonth, onAction }: Pick<Cl
     <div className="pat-page-header">
       <div className="pat-page-header__lead">
         <div className="pat-page-header__kicker">Plataforma · custo e margem</div>
-        <h1 className="pat-page-header__title">Cloud Billing</h1>
+        <h1 className="pat-page-header__title">Custo da nuvem</h1>
         <p className="pat-page-header__subtitle">
           Custo da nuvem e margem por organização · {monthLabel(model.month)} · {updated}
         </p>
@@ -694,6 +695,12 @@ export function TenantDetail({ model, line, access, onAction }: { readonly model
           <Building2 size={14} aria-hidden="true" />
           Abrir organização
         </button>
+        {line.subscriptionAmount !== null ? (
+          <button type="button" className="pat-btn" onClick={() => onAction({ kind: "open-statement", tenantId: line.tenantId, month: model.month })}>
+            <Receipt size={14} aria-hidden="true" />
+            Ver demonstrativo de {monthName(model.month)}
+          </button>
+        ) : null}
         {access.manageBilling ? (
           <button type="button" className="pat-btn" onClick={() => onAction({ kind: "move", tenantId: line.tenantId })}>
             <Users size={14} aria-hidden="true" />

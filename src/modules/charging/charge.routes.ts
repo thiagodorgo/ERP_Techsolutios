@@ -1,11 +1,15 @@
-import { Router, type Response } from "express";
+import { Router, type RequestHandler, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
+import { LOGO_MAX_BYTES } from "../branches/branch.service.js";
+import { sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
+import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -25,33 +29,103 @@ export const CHARGING_PERMISSIONS = {
   settle: "charging:settle",
 } as const;
 
-export function createChargeRouter(resolveService: ChargeServiceResolver = createDefaultChargeService): Router {
+// R-9: o portão da simulação só vale quando a query traz asOf (presente, mesmo vazio ou repetido).
+const requireProjection = requirePermission(M03_POWER_PERMISSIONS.project);
+const requireProjectionPermissionWhenAsOf: RequestHandler = (request, response, next) => {
+  if (request.query?.asOf === undefined) {
+    next();
+    return;
+  }
+  requireProjection(request, response, next).catch(next);
+};
+
+export function createChargeRouter(
+  resolveService: ChargeServiceResolver = createDefaultChargeService,
+  resolveUserName?: UserNameResolver,
+): Router {
   const router = Router();
-  const controller = new ChargeController(resolveService);
+  const controller = new ChargeController(resolveService, resolveUserName);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  router.get(
+    "/impound-processes/:processId/entry-charges",
+    requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getEntryComposition(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/entry-charges",
+    requirePermission(CHARGING_PERMISSIONS.create), // M03-03c entry create
+    requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03c entry screen
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.registerEntryComposition(request));
+    }),
+  );
+
+  router.get(
+    "/impound-processes/:processId/entry-charge-options",
+    requirePermission(CHARGING_PERMISSIONS.create), // M03-03e options create
+    requirePermission(M03_SCREEN_PERMISSIONS.charges), // M03-03e options screen
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.entryOptions(request));
+    }),
+  );
+
+  router.get(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listComments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/charge-comments",
+    requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createComment(request));
+    }),
+  );
 
   // Ledger de encargos (read-only via HTTP; DIÁRIA só pelo motor). Paths de 3 segmentos — sem colisão com o
   // router de impound (/impound-processes, /impound-processes/:id, .../events, .../verify, .../inspection, .../spot).
   router.get(
     "/impound-processes/:processId/charges",
     requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
   );
   // Memória de cálculo (RN-DIA-06) — a base fiel da guia PDF client-side (PR-08). Path de 4 segmentos.
+  // B-LEG-M03-03b (R-9): com ?asOf → simulação da retirada, que exige TAMBÉM charging:project (terceiro portão).
+  // Sem asOf, comportamento e portões de hoje.
   router.get(
     "/impound-processes/:processId/charges/statement",
     requirePermission(CHARGING_PERMISSIONS.read),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    requireProjectionPermissionWhenAsOf,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.statement(request));
     }),
   );
   router.post(
+    "/impound-processes/:processId/charges/removal",
+    requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createRemoval(request));
+    }),
+  );
+  router.post(
     "/impound-processes/:processId/charges",
     requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -61,8 +135,38 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
   router.post(
     "/impound-processes/:processId/charges/settle",
     requirePermission(CHARGING_PERMISSIONS.settle),
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.settle(request));
+    }),
+  );
+  // B-LEG-M03-04d — lista de recibos de quitação do processo: os MESMOS dois guards da leitura por id.
+  router.get(
+    "/impound-processes/:processId/settlement-receipts",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt), // SETTLEMENT_LIST_SCREEN
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listSettlementReceipts(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/settlement-receipt/:id",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getSettlementReceipt(request));
+    }),
+  );
+  // B-LEG-M03-04b (F2b) — logo CONGELADO do recibo: os mesmos dois guards de leitura, sem permissão nova; entrega
+  // pelo egresso endurecido do logo (stream verificado, sem URL assinada nem storage key).
+  router.get(
+    "/impound-processes/:processId/settlement-receipt/:id/logo",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
+    handleAsyncRoute(async (request, response) => {
+      const { file } = await controller.getSettlementReceiptLogo(request);
+      response.status(200);
+      void sendVerifiedLogoFile(response, file, LOGO_MAX_BYTES);
     }),
   );
 

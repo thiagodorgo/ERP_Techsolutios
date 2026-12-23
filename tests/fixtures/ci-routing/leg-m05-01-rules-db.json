@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-01-rules-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige PostgreSQL real, transações concorrentes e papel NOSUPERUSER NOBYPASSRLS para provar atomicidade, FKs e isolamento; o lock de catálogo compartilhado serializa somente a criação da role."
+}

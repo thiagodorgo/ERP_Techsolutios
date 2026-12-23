@@ -1,0 +1,523 @@
+// B-LEG-M08-06b — T-F3 a T-F8: a casca de impressão e o painel "Documentos de saída" do dossiê, montados de verdade
+// (React + mini-DOM) com a borda de rede (fetch) como único dublê, na receita de `leg-imp-release.test.tsx`. Prende: a
+// impressão só sai depois do POST 201 (409/422/rede não imprimem); o botão espera a carga e o logo; os estados §7 da
+// folha e do painel, com "tentar de novo"; a lista no padrão D-PADRAO-BLOCOS-CLICAVEIS (uma linha, sem botão, um detalhe
+// aberto por vez, teclado); tokens e texto de negócio; e quem emite (`release:process`), com o painel na seção de
+// liberação do dossiê, depois do painel de Liberação. Todos os dados são fictícios (repositório público).
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+
+let objectUrlSeq = 0;
+const urlStatics = URL as unknown as { createObjectURL: (blob: Blob) => string; revokeObjectURL: (url: string) => void };
+urlStatics.createObjectURL = () => {
+  objectUrlSeq += 1;
+  return `blob:logo-${objectUrlSeq}`;
+};
+urlStatics.revokeObjectURL = () => undefined;
+
+// Decodificação do logo sob controle do teste (sem relógio): com o portão fechado, `decode()` espera.
+type Gate = { promise: Promise<void>; open: () => void };
+let decodeGate: Gate | null = null;
+function holdDecode(): Gate {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  decodeGate = { promise, open };
+  return decodeGate;
+}
+class ControlledImage {
+  src = "";
+  decode(): Promise<void> {
+    return decodeGate ? decodeGate.promise : Promise.resolve();
+  }
+}
+(globalThis as unknown as { Image: unknown }).Image = ControlledImage;
+
+// Linha do tempo: cada chamada de rede e cada `window.print()`, na ordem em que aconteceram.
+let timeline: string[] = [];
+(dom.win as unknown as { print: () => void }).print = () => {
+  timeline.push("PRINT");
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { ExitDocumentPrint } = await import("../src/modules/patios/processes/components/documents/ExitDocumentPrint");
+const { ExitDocumentsPanel } = await import("../src/modules/patios/processes/components/ExitDocumentsPanel");
+
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const h = React.createElement;
+
+const settle = async () => {
+  for (let step = 0; step < 10; step += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+const FIX = JSON.parse(readFileSync(new URL("./fixtures/impressos/exit-documents.json", import.meta.url), "utf8")) as {
+  casos: { exemplo: { payload: Record<string, unknown> } };
+};
+
+// ================================================ Arnês ================================================
+
+const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
+const byAria = (root: MiniDomNode, label: string) => all(root, (el) => el.getAttribute("aria-label") === label)[0];
+const buttonByText = (root: MiniDomNode, label: string) => all(root, (el) => el.localName === "button" && text(el).trim() === label)[0];
+const isDisabled = (el: MiniDomElement) => Boolean(propsOf(el).disabled);
+const sheets = (root: MiniDomNode) => all(root, (el) => el.getAttribute("data-exit-folha") !== null);
+
+async function mount(node: React.ReactElement) {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(node);
+  });
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+async function press(el: MiniDomElement | undefined, what: string) {
+  assert.ok(el, `elemento para clicar não encontrado: ${what}`);
+  const onClick = propsOf(el).onClick as ((event: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em ${what}`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {} });
+  });
+  await settle();
+}
+
+async function key(el: MiniDomElement, name: string) {
+  const onKeyDown = propsOf(el).onKeyDown as ((event: unknown) => void) | undefined;
+  assert.equal(typeof onKeyDown, "function", "a linha responde ao teclado");
+  await act(async () => {
+    onKeyDown!({ key: name, preventDefault() {}, stopPropagation() {} });
+  });
+  await settle();
+}
+
+// Rede: só o dublê de fetch. Cada rota responde pelo que o caso configurou.
+const PID = "550e8400-e29b-41d4-a716-446655440000";
+const BRANCH = "770e8400-e29b-41d4-a716-446655440000";
+const BASE = `/impound-processes/${PID}/exit-documents`;
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const apiError = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
+
+type Reply = number | "network";
+type Server = {
+  document: Reply[];
+  print: Reply[];
+  list: Reply[];
+  listItems?: unknown[];
+  logo?: number;
+  payload?: Record<string, unknown>;
+};
+let networkGate: Promise<void> | null = null;
+function holdNetwork(): () => void {
+  let open!: () => void;
+  networkGate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return () => {
+    networkGate = null;
+    open();
+  };
+}
+
+function payloadFor(slug: string, server: Server) {
+  const data = JSON.parse(JSON.stringify(server.payload ?? FIX.casos.exemplo.payload)) as Record<string, unknown>;
+  data.documentType = { "transport-authorization": "TRANSPORT_AUTHORIZATION", "driver-term": "DRIVER_TERM", "repair-shop-term": "REPAIR_SHOP_TERM" }[slug];
+  return data;
+}
+
+function record(slug: string, id = "print-novo") {
+  const documentType = { "transport-authorization": "TRANSPORT_AUTHORIZATION", "driver-term": "DRIVER_TERM", "repair-shop-term": "REPAIR_SHOP_TERM" }[slug];
+  return { id, processId: PID, documentType, documentTypeLabel: "Autorização de transporte", withPersonalData: false, printedBy: "user-1", printedAt: "2026-12-12T15:00:00.000Z" };
+}
+
+/** A próxima resposta da fila; a última se repete. */
+const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
+
+function installFetch(server: Server) {
+  timeline = [];
+  networkGate = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const raw = String(input).replace(/^.*\/api\/v1/, "");
+    const path = new URL(`http://x${raw}`).pathname;
+    timeline.push(`${method} ${path}`);
+    if (networkGate) await networkGate;
+    if (method === "GET" && /^\/branches\/[^/]+\/logo$/.test(path)) {
+      if ((server.logo ?? 200) !== 200) return apiError(server.logo!, "logo_error");
+      return new Response(PNG_BYTES.slice() as BodyInit, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    if (method === "GET" && path === `${BASE}/prints`) {
+      const reply = next(server.list);
+      if (reply === "network") throw new TypeError("rede caiu");
+      return reply === 200 ? json(200, { data: server.listItems ?? [], meta: { nextBefore: null } }) : apiError(reply, "list_error");
+    }
+    const printMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)\/prints$/.exec(path);
+    if (method === "POST" && printMatch) {
+      const reply = next(server.print);
+      if (reply === "network") throw new TypeError("rede caiu");
+      if (reply === 201) return json(201, { data: record(printMatch[1]) });
+      return apiError(reply, reply === 409 ? "status_not_allowed" : "document_validation_error");
+    }
+    const docMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)$/.exec(path);
+    if (method === "GET" && docMatch) {
+      const reply = next(server.document);
+      if (reply === "network") throw new TypeError("rede caiu");
+      return reply === 200 ? json(200, { data: payloadFor(docMatch[1], server) }) : apiError(reply, "document_error");
+    }
+    return apiError(404, "rota_nao_prevista_no_teste");
+  }) as typeof fetch;
+}
+
+const printView = (documentType = "TRANSPORT_AUTHORIZATION", onPrinted?: (record: unknown) => void) =>
+  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, context: {}, onClose: () => undefined, onPrinted });
+
+function seed(permissions: readonly string[]) {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({
+      tenantId: "ten-org-saida",
+      tenantName: "Organização de Teste",
+      tenantStatus: "active",
+      role: "manager",
+      permissions,
+      enabledModules: ["dashboard", "work-orders"],
+      scope: "tenant",
+    }),
+  );
+}
+
+const panelView = () =>
+  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, context: {} })))));
+
+async function openPanel(view: { container: MiniDomNode }) {
+  await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
+}
+
+const PRINT_PATH = `POST ${BASE}/transport-authorization/prints`;
+
+// ================================================ T-F3 ================================================
+
+test("T-F3 impressão só depois do POST 201", async () => {
+  for (const failure of [409, 422, "network"] as const) {
+    decodeGate = null;
+    installFetch({ document: [200], print: [failure], list: [200] });
+    const printed: unknown[] = [];
+    const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
+    await settle();
+    const button = byAria(view.container, "Imprimir autorização de transporte");
+    assert.equal(isDisabled(button), false, `${failure}: pronto para imprimir`);
+    await press(button, "Imprimir");
+    assert.ok(timeline.includes(PRINT_PATH), `${failure}: tentou registrar`);
+    assert.equal(timeline.includes("PRINT"), false, `${failure}: sem registro, a folha NÃO vai para a impressora`);
+    assert.equal(printed.length, 0, `${failure}: nada registrado no painel`);
+    assert.match(text(view.container), /A impressão não foi registrada/, `${failure}: o aviso aparece`);
+    assert.match(text(view.container), /O documento não foi impresso\./, `${failure}: diz que não imprimiu`);
+    await view.unmount();
+  }
+
+  // 201: registra, e só então imprime.
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200] });
+  const printed: unknown[] = [];
+  const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
+  await settle();
+  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  const postAt = timeline.indexOf(PRINT_PATH);
+  const printAt = timeline.indexOf("PRINT");
+  assert.ok(postAt >= 0 && printAt > postAt, `o POST vem antes da impressão: ${timeline.join(" | ")}`);
+  assert.equal(timeline.filter((entry) => entry === "PRINT").length, 1, "imprime uma vez");
+  assert.equal(timeline.filter((entry) => entry === PRINT_PATH).length, 1, "registra uma vez");
+  assert.equal(printed.length, 1, "o painel recebe o registro");
+  assert.equal(/A impressão não foi registrada/.test(text(view.container)), false, "sem aviso de falha");
+  await view.unmount();
+});
+
+// ================================================ T-F4 ================================================
+
+test("T-F4 botão espera carga, pátio e logo decididos", async () => {
+  // Carga a caminho: o botão existe e está desabilitado.
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200] });
+  const release = holdNetwork();
+  const view = await mount(printView());
+  await settle();
+  const label = "Imprimir autorização de transporte";
+  assert.equal(isDisabled(byAria(view.container, label)), true, "sem carga: desabilitado");
+  assert.equal(sheets(view.container).length, 0, "sem carga: sem folha");
+
+  // Carga chegou, logo ainda decodificando: segue desabilitado.
+  const gate = holdDecode();
+  release();
+  await settle();
+  assert.equal(sheets(view.container).length, 1, "a folha chegou");
+  assert.equal(isDisabled(byAria(view.container, label)), true, "logo indeciso: desabilitado");
+
+  // Logo decidido: habilita.
+  gate.open();
+  await settle();
+  assert.equal(isDisabled(byAria(view.container, label)), false, "carga e logo decididos: habilitado");
+  assert.equal(timeline.includes("PRINT"), false, "nada impresso antes do clique");
+  await view.unmount();
+
+  // Logo que falha também decide (caixa vazia), e o botão habilita.
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200], logo: 500 });
+  const semLogo = await mount(printView());
+  await settle();
+  assert.equal(isDisabled(byAria(semLogo.container, label)), false, "logo indisponível decidido: habilitado");
+  await semLogo.unmount();
+
+  // Carga sem o pátio (fora do contrato): erro, nunca folha fabricada, e o botão segue desabilitado.
+  const semPatio = JSON.parse(JSON.stringify(FIX.casos.exemplo.payload)) as Record<string, any>;
+  delete semPatio.print.yard;
+  installFetch({ document: [200], print: [201], list: [200], payload: semPatio });
+  const quebrada = await mount(printView());
+  await settle();
+  assert.equal(sheets(quebrada.container).length, 0, "sem pátio: sem folha");
+  assert.equal(isDisabled(byAria(quebrada.container, label)), true, "sem pátio: desabilitado");
+  assert.match(text(quebrada.container), /Não foi possível carregar o documento/);
+  await quebrada.unmount();
+});
+
+// ================================================ T-F5 ================================================
+
+test("T-F5 estados da tela e retry", async () => {
+  decodeGate = null;
+  // Folha: carregando → erro → tentar de novo → pronta.
+  installFetch({ document: [500, 200], print: [201], list: [200] });
+  const release = holdNetwork();
+  const view = await mount(printView());
+  await settle();
+  assert.ok(byAria(view.container, "Carregando o documento"), "carregando");
+  release();
+  await settle();
+  assert.match(text(view.container), /Não foi possível carregar o documento/, "erro");
+  assert.equal(sheets(view.container).length, 0, "erro: sem folha");
+  await press(buttonByText(view.container, "Tentar de novo"), "Tentar de novo");
+  assert.equal(timeline.filter((entry) => entry === `GET ${BASE}/transport-authorization`).length, 2, "tentou de novo");
+  assert.equal(sheets(view.container).length, 1, "pronta depois do retry");
+  await view.unmount();
+
+  // Folha: 403 → acesso não permitido, sem folha e sem impressão.
+  installFetch({ document: [403], print: [201], list: [200] });
+  const forbidden = await mount(printView());
+  await settle();
+  assert.match(text(forbidden.container), /Acesso não permitido/, "403: acesso não permitido");
+  assert.equal(sheets(forbidden.container).length, 0, "403: sem folha");
+  assert.equal(isDisabled(byAria(forbidden.container, "Imprimir autorização de transporte")), true, "403: não imprime");
+  await forbidden.unmount();
+
+  // Painel: só carrega ao abrir; erro → tentar de novo → vazio; 403 → acesso não permitido.
+  seed(["impound:read"]);
+  installFetch({ document: [200], print: [201], list: [500, 200], listItems: [] });
+  const panel = await mount(panelView());
+  await settle();
+  assert.equal(timeline.some((entry) => entry.startsWith(`GET ${BASE}/prints`)), false, "fechado: não busca");
+  await openPanel(panel);
+  assert.match(text(panel.container), /Não foi possível carregar as impressões registradas/, "painel: erro");
+  await press(buttonByText(panel.container, "Tentar de novo"), "Tentar de novo (painel)");
+  assert.match(text(panel.container), /Nenhuma impressão registrada/, "painel: vazio depois do retry");
+  await panel.unmount();
+
+  installFetch({ document: [200], print: [201], list: [403] });
+  const panelForbidden = await mount(panelView());
+  await settle();
+  await openPanel(panelForbidden);
+  assert.match(text(panelForbidden.container), /Acesso não permitido/, "painel: 403");
+  await panelForbidden.unmount();
+
+  installFetch({ document: [200], print: [201], list: [200], listItems: [] });
+  const panelLoading = await mount(panelView());
+  await settle();
+  const hold = holdNetwork();
+  await press(buttonByText(panelLoading.container, "Abrir documentos"), "Abrir documentos (carregando)");
+  assert.ok(byAria(panelLoading.container, "Carregando as impressões registradas"), "painel: carregando");
+  hold();
+  await settle();
+  assert.match(text(panelLoading.container), /Nenhuma impressão registrada/, "painel: vazio");
+  await panelLoading.unmount();
+});
+
+// ================================================ T-F6 ================================================
+
+const ITEMS = [
+  { ...record("transport-authorization", "print-1"), documentTypeLabel: "Autorização de transporte", printedAt: "2026-12-12T15:00:00.000Z" },
+  { ...record("driver-term", "print-2"), documentTypeLabel: "Termo do condutor", printedBy: "user-2", printedAt: "2026-12-11T15:00:00.000Z" },
+  { ...record("repair-shop-term", "print-3"), documentTypeLabel: "Termo da oficina", printedAt: "2026-12-10T15:00:00.000Z" },
+];
+
+test("T-F6 linha da lista abre um detalhe", async () => {
+  seed(["impound:read", "release:process"]);
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const view = await mount(panelView());
+  await settle();
+  await openPanel(view);
+  const rows = () => all(view.container, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-ab-row"));
+  const details = () => all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-detail-row");
+  assert.equal(rows().length, 3, "uma linha por impressão");
+
+  // Linha de UMA altura (≤ 44 px na regra da classe), sem botão, com o texto inteiro no `title`.
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const rule = /\.pat-ab-row\s*\{[^}]*height:\s*(\d+)px/.exec(css);
+  assert.ok(rule && Number(rule[1]) <= 44, "a linha tem altura fixa de até 44 px");
+  for (const row of rows()) {
+    assert.equal(all(row, (el) => el.localName === "button").length, 0, "nenhum botão na linha");
+    const [first] = all(row, (el) => el.localName === "td");
+    assert.equal(first.getAttribute("title"), text(first), "o texto inteiro no title");
+  }
+  assert.equal(details().length, 0, "nada aberto");
+
+  await press(rows()[0], "linha 1");
+  assert.equal(details().length, 1, "clique abre um detalhe");
+  assert.match(text(details()[0]), /Autorização de transporte/);
+  assert.match(text(details()[0]), /Dados pessoais no papel/);
+  assert.match(text(details()[0]), /Você/, "quem imprimiu, em linguagem de negócio");
+  assert.ok(buttonByText(details()[0], "Imprimir de novo"), "a ação fica no detalhe");
+
+  await press(rows()[1], "linha 2");
+  assert.equal(details().length, 1, "um detalhe aberto por vez");
+  assert.match(text(details()[0]), /Termo do condutor/);
+  assert.match(text(details()[0]), /Outro usuário/);
+
+  await key(rows()[2], "Enter");
+  assert.equal(details().length, 1, "Enter troca o aberto");
+  assert.match(text(details()[0]), /Termo da oficina/);
+  await key(rows()[2], " ");
+  assert.equal(details().length, 0, "Espaço fecha");
+  await key(rows()[0], " ");
+  assert.equal(details().length, 1, "Espaço abre");
+  await key(rows()[0], "Escape");
+  assert.equal(details().length, 0, "Escape fecha");
+  await view.unmount();
+});
+
+// ================================================ T-F7 ================================================
+
+const HEX = /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi;
+const NEW_FILES = [
+  "../src/modules/patios/processes/components/documents/ExitDocumentPrint.tsx",
+  "../src/modules/patios/processes/components/documents/AutorizacaoTransporteDocument.tsx",
+  "../src/modules/patios/processes/components/documents/TermoCondutorDocument.tsx",
+  "../src/modules/patios/processes/components/documents/TermoOficinaDocument.tsx",
+  "../src/modules/patios/processes/components/ExitDocumentsPanel.tsx",
+  "../src/modules/patios/processes/exit-documents.adapter.ts",
+  "../src/modules/patios/processes/exit-documents.service.ts",
+  "../src/modules/patios/processes/exit-documents.types.ts",
+  "../src/modules/patios/processes/useExitDocuments.ts",
+];
+const MODEL_FILES = ["../src/modules/patios/release/components/ComprovanteLiberacao.tsx", "../src/modules/patios/release/components/TermoLiberacaoFolha.tsx"];
+const colors = (path: string) => new Set((readFileSync(new URL(path, import.meta.url), "utf8").match(HEX) ?? []).map((value) => value.toLowerCase().replace(/\s+/g, "")));
+const TECH_TERMS = /\b(tenant|party|payload|null|undefined|TRANSPORT_AUTHORIZATION|DRIVER_TERM|REPAIR_SHOP_TERM|release:process|impound:read|exit-documents|api\/v1|uuid|PLANNED|TODO|WIP)\b/i;
+
+test("T-F7 tokens e texto de negócio", async () => {
+  // Nenhuma cor nova: tudo o que os arquivos novos usam já está na tela-modelo (comprovante + folha do termo).
+  const allowed = new Set<string>();
+  for (const path of MODEL_FILES) for (const value of colors(path)) allowed.add(value);
+  for (const path of NEW_FILES) {
+    for (const value of colors(path)) assert.ok(allowed.has(value), `${path}: cor ${value} fora da tela-modelo`);
+  }
+  // As classes novas do app.css só usam token.
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const start = css.indexOf("/* B-LEG-M08-06b");
+  const end = css.indexOf("/* fim B-LEG-M08-06b */");
+  assert.ok(start >= 0 && end > start, "o bloco do 06b no app.css");
+  const block = css.slice(start, end);
+  assert.deepEqual(block.match(HEX) ?? [], [], "sem cor fixa no bloco");
+  for (const cls of ["exit-documents-hint", "exit-documents-detail", "exit-documents-props"]) assert.ok(block.includes(`.${cls}`), `${cls} definida`);
+  assert.ok((block.match(/var\(--/g) ?? []).length >= 5, "as regras usam tokens");
+
+  // Texto de negócio, sem termo técnico, na folha, nos estados e no painel.
+  decodeGate = null;
+  seed(["impound:read", "release:process"]);
+  installFetch({ document: [200], print: [409], list: [200], listItems: ITEMS });
+  const folha = await mount(printView());
+  await settle();
+  await press(byAria(folha.container, "Imprimir autorização de transporte"), "Imprimir");
+  assert.doesNotMatch(text(folha.container), TECH_TERMS, "folha e aviso sem termo técnico");
+  await folha.unmount();
+
+  const panel = await mount(panelView());
+  await settle();
+  assert.doesNotMatch(text(panel.container), TECH_TERMS, "painel fechado");
+  await openPanel(panel);
+  const [first] = all(panel.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+  await press(first, "linha 1");
+  assert.doesNotMatch(text(panel.container), TECH_TERMS, "painel aberto com detalhe");
+  assert.match(text(panel.container), /Documentos de saída/);
+  await panel.unmount();
+});
+
+// ================================================ T-F8 ================================================
+
+test("T-F8 painel no dossiê respeita permissão", async () => {
+  // O painel entra na seção de liberação do dossiê, depois do painel de Liberação (ERRATAS-CONF 3).
+  const page = readFileSync(new URL("../src/modules/patios/processes/pages/ProcessoDossiePage.tsx", import.meta.url), "utf8");
+  assert.equal((page.match(/<ExitDocumentsPanel\b/g) ?? []).length, 1, "um painel no dossiê");
+  const release = page.indexOf("release: (");
+  const auction = page.indexOf("auction: (", release);
+  assert.ok(release >= 0 && auction > release, "a seção de liberação existe");
+  const section = page.slice(release, auction);
+  const liberacao = section.indexOf("<LiberacaoPanel");
+  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} context={context} />");
+  assert.ok(liberacao >= 0 && saida > liberacao, "Documentos de saída vem depois da Liberação, na mesma seção");
+
+  const emitir = ["Emitir autorização de transporte", "Emitir termo do condutor", "Emitir termo da oficina"];
+
+  // Sem release:process: vê a lista, não emite.
+  seed(["impound:read"]);
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const without = await mount(panelView());
+  await settle();
+  await openPanel(without);
+  for (const label of emitir) assert.equal(byAria(without.container, label), undefined, `sem release:process: sem "${label}"`);
+  const [row] = all(without.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+  await press(row, "linha sem permissão");
+  assert.equal(buttonByText(without.container, "Imprimir de novo"), undefined, "sem release:process: sem reimpressão");
+  assert.equal(timeline.some((entry) => /\/exit-documents\/[a-z-]+(\/prints)?$/.test(entry) && !entry.endsWith("/exit-documents/prints")), false, "nenhum documento pedido");
+  await without.unmount();
+
+  // Com release:process: emite, e a folha abre com a carga do servidor.
+  seed(["impound:read", "release:process"]);
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const withIt = await mount(panelView());
+  await settle();
+  await openPanel(withIt);
+  for (const label of emitir) assert.ok(byAria(withIt.container, label), `com release:process: "${label}"`);
+  await press(byAria(withIt.container, "Emitir termo do condutor"), "Emitir termo do condutor");
+  assert.ok(timeline.includes(`GET ${BASE}/driver-term`), "pediu o termo do condutor");
+  assert.equal(sheets(withIt.container).length, 1, "a folha abriu");
+  assert.equal(sheets(withIt.container)[0].getAttribute("data-exit-folha"), "termo-condutor");
+  const before = timeline.filter((entry) => entry === `GET ${BASE}/prints`).length;
+  await press(byAria(withIt.container, "Imprimir termo do condutor"), "Imprimir termo do condutor");
+  assert.ok(timeline.includes(`POST ${BASE}/driver-term/prints`), "registrou");
+  assert.ok(timeline.filter((entry) => entry === `GET ${BASE}/prints`).length > before, "a lista é relida depois do registro");
+  await withIt.unmount();
+});

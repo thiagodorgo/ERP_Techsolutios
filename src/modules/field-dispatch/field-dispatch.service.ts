@@ -14,6 +14,7 @@ import { WORK_ORDER_STATUS_TRANSITIONS } from "../work-orders/work-order.validat
 import {
   createDefaultWorkOrderService,
   createMemoryWorkOrderService,
+  getMemoryWorkOrderRepositoryForTests,
   type WorkOrderService,
 } from "../work-orders/work-order.service.js";
 import {
@@ -31,6 +32,13 @@ import {
   type FieldDispatchRepository,
 } from "./field-dispatch.repository.js";
 import type { ChecklistRunRole } from "../checklists/checklist.types.js";
+import {
+  buildFieldDispatchAllocationScopeAuthorizer,
+  buildPrismaFieldDispatchWorkOrderScopeResolver,
+  type FieldDispatchAllocationScopeAuthorizer,
+} from "./field-dispatch-allocation-scope.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { checklistRoleRank, type WorkOrderChecklistLink } from "../work-orders/work-order-checklists.types.js";
 import type {
   DispatchChecklistLine,
@@ -65,6 +73,22 @@ import {
 } from "./field-dispatch.validators.js";
 
 type RawRecord = Record<string, unknown>;
+
+// B-APP-ACEITE-DESPACHO — a entrada e o desfecho da decisão do técnico (ver `decideAsTechnician`).
+export type TechnicianDispatchDecisionInput = {
+  readonly dispatchId: string;
+  readonly expectedStatus: FieldDispatchStatus;
+  readonly nextStatus: "accepted" | "failed";
+  readonly reason?: string;
+  readonly message: string;
+  readonly eventMetadata: Record<string, unknown>;
+};
+
+export type TechnicianDispatchDecisionOutcome =
+  | { readonly kind: "applied"; readonly dispatch: FieldDispatch }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "not_assigned"; readonly wasPreviouslyAssigned: boolean }
+  | { readonly kind: "changed" };
 
 // B-O6R-07c-b1 — os status em que um despacho ainda é "o trabalho em curso" de alguém (a devolução da
 // atribuição ao despacho que sobrou, crítica ajuste 4). `draft` não conta: rascunho não atribui.
@@ -242,6 +266,11 @@ export class FieldDispatchService {
     // que ele tem na mão não foi enviada; `async () => true` calaria a vistoria que de fato sumiu. Não existe
     // default honesto para "esta vistoria foi ao campo?", então compor sem a leitura é erro de compilação.
     private readonly hasChecklistRun: ChecklistRunLookup,
+    // B-MAPA-OPERADOR-ALOCA — autorizador de escopo do `operator` (opção A). OBRIGATÓRIO pela mesma razão do
+    // `hasChecklistRun`: não existe default honesto para "este operador pode alocar esta OS?". `async () => true`
+    // devolveria a qualquer operador o poder de alocar em qualquer OS do tenant (o furo que o bloco fecha);
+    // `async () => false` bloquearia toda criação e ativação. Compor sem o autorizador é erro de compilação.
+    private readonly allocationScopeAuthorizer: FieldDispatchAllocationScopeAuthorizer,
   ) {}
 
   async list(actor: FieldDispatchActorContext, query: RawRecord): Promise<ListFieldDispatchesResult> {
@@ -276,17 +305,19 @@ export class FieldDispatchService {
   async createOrReplay(actor: FieldDispatchActorContext, body: RawRecord): Promise<FieldDispatchCreateResult> {
     const workOrderId = parseRequiredUuid(body.workOrderId, "workOrderId");
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
+    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId");
     const status = parseInitialFieldDispatchStatus(body.status);
     const idempotencyKey = parseOptionalIdempotencyKey(body.idempotencyKey);
 
     // P3 — a pré-consulta vem antes de qualquer leitura de negócio e de qualquer escrita (freeze, vistoria): a repetição
     // de um pedido que já deu certo não depende do estado de hoje da OS.
     if (idempotencyKey !== undefined) {
-      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, status });
+      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
       if (replay) return replay;
     }
 
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
+    await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
     // B-O6R-07c-b1 (crítica, ajuste 3) — o despacho que nasce `assigned` atribui a OS: OS encerrada é recusada
     // ANTES de qualquer escrita (freeze, vistoria, despacho). O rascunho não atribui e passa.
@@ -496,6 +527,7 @@ export class FieldDispatchService {
             tenantId: actor.tenantId,
             workOrderId,
             operatorUserId,
+            towVehicleId,
             status,
             observation: optionalString(body.observation),
             reason: optionalString(body.reason),
@@ -510,6 +542,7 @@ export class FieldDispatchService {
             message: "Despacho operacional criado.",
             metadata: {
               operatorUserId,
+              towVehicleId,
             },
           },
           idempotencyKey,
@@ -534,7 +567,7 @@ export class FieldDispatchService {
       ));
     } catch (error) {
       if (idempotencyKey !== undefined && error instanceof FieldDispatchIdempotencyKeyTakenError) {
-        return await this.replayCreate(actor, idempotencyKey, { workOrderId, operatorUserId, status });
+        return await this.replayCreate(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
       }
       throw error;
     }
@@ -634,10 +667,15 @@ export class FieldDispatchService {
   ): Promise<FieldDispatchCreateResult | undefined> {
     const found = await this.repository.findByIdempotencyKey({ tenantId: actor.tenantId, createdBy: actor.userId, idempotencyKey });
     if (!found) return undefined;
-    const { workOrderId, operatorUserId, status } = request;
+    const { workOrderId, operatorUserId, towVehicleId, status } = request;
     const { dispatch: existing, original } = found;
     if (!original) throw idempotencyRetryError();
-    if (original.workOrderId !== workOrderId || original.operatorUserId !== operatorUserId || original.status !== status) {
+    if (
+      original.workOrderId !== workOrderId ||
+      original.operatorUserId !== operatorUserId ||
+      original.towVehicleId !== towVehicleId ||
+      original.status !== status
+    ) {
       throw new FieldDispatchError(
         422,
         "FIELD_DISPATCH_IDEMPOTENCY_KEY_REUSED",
@@ -758,6 +796,7 @@ export class FieldDispatchService {
     if (current.status === "draft" && nextStatus === "assigned") {
       this.assertMayActivateDraft(actor);
       const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
+      await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:ativar
       this.assertWorkOrderNotTerminal(workOrder);
       // P-TRAVA (ciclo 2) — a mesma trava, antes de o rascunho sair de `draft`.
       await this.workOrderService.assertTechnicianChangeAllowed(actor, workOrder, {
@@ -841,6 +880,7 @@ export class FieldDispatchService {
     assertStatusTransition(current.status, "reassigned");
 
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
+    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId") ?? current.towVehicleId ?? undefined;
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
     // B-O6R-07c-b1 — reatribuir o despacho reatribui a OS (`D1-07c` = (c)); OS encerrada é recusada antes.
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
@@ -848,7 +888,7 @@ export class FieldDispatchService {
     // B-O6R-07c-b1 ciclo 2 (P-TRAVA, corolário) — reatribuir à MESMA pessoa não troca ninguém e NÃO ESCREVE nada:
     // nem `repository.reassign` (que mudaria o status para `reassigned` e apagaria a marca de "No local" — a via X1
     // do ciclo 1), nem evento, nem atribuição da OS. Devolve o despacho como está.
-    if (operatorUserId === current.operatorUserId) {
+    if (operatorUserId === current.operatorUserId && towVehicleId === (current.towVehicleId ?? undefined)) {
       return current;
     }
     // `D-07CB1-TRAVA-ATE-B2` — pré-checagem pela trava ÚNICA da OS, antes de mexer no despacho.
@@ -873,6 +913,7 @@ export class FieldDispatchService {
         patch: {
           kind: "reassign",
           operatorUserId,
+          towVehicleId,
           reason: optionalString(body.reason),
           observation: optionalString(body.observation),
           actorUserId: actor.userId,
@@ -886,6 +927,7 @@ export class FieldDispatchService {
           metadata: {
             previousOperatorUserId: current.operatorUserId,
             operatorUserId,
+            towVehicleId,
             reason: optionalString(body.reason),
           },
         },
@@ -934,6 +976,85 @@ export class FieldDispatchService {
     const dispatch = await this.get(actor, dispatchId);
 
     return this.repository.listTimeline(actor.tenantId, dispatch.id);
+  }
+
+  /**
+   * B-APP-ACEITE-DESPACHO — o recibo durável de uma decisão enviada pelo app (organização + ator + `client_action_id`),
+   * com o despacho como ele está agora. Só o próprio ator acha o próprio recibo.
+   */
+  async findTechnicianDecisionReceipt(
+    actor: FieldDispatchActorContext,
+    clientActionId: string,
+  ): Promise<{ readonly event: FieldDispatchEvent; readonly dispatch: FieldDispatch | undefined } | undefined> {
+    const event = await this.repository.findSyncReceipt(actor.tenantId, actor.userId, clientActionId);
+    if (!event) return undefined;
+    return { event, dispatch: await this.repository.findById(actor.tenantId, event.dispatchId) };
+  }
+
+  /**
+   * B-APP-ACEITE-DESPACHO — a decisão do PRÓPRIO técnico sobre o despacho que é dele: aceitar (`accepted`) ou recusar
+   * (`failed`). Não lança por escopo: devolve o desfecho para o lote do app decidir o balde, sem revelar nada de quem
+   * não é o ator. A transição e o evento (com o recibo interno no metadado) vão numa transação só, condicionada ao
+   * status e ao técnico lidos aqui (o CAS do repositório); o perdedor de uma corrida volta como `changed`, sem escrita.
+   *
+   * - despacho inexistente ou de outra organização → `not_found`;
+   * - o despacho não é do ator → `not_assigned`, com `wasPreviouslyAssigned` quando ele já foi o técnico (o evento de
+   *   reatribuição que o tirou) — a regra `D2-07c` dos outros lotes do app;
+   * - status diferente do que o app viu, ou a OS já não está com o ator → `changed`.
+   */
+  async decideAsTechnician(
+    actor: FieldDispatchActorContext,
+    input: TechnicianDispatchDecisionInput,
+  ): Promise<TechnicianDispatchDecisionOutcome> {
+    const current = await this.repository.findById(actor.tenantId, input.dispatchId);
+    if (!current) return { kind: "not_found" };
+    if (current.operatorUserId !== actor.userId) {
+      const timeline = await this.repository.listTimeline(actor.tenantId, current.id);
+      const wasPreviouslyAssigned = timeline.some(
+        (event) => event.eventType === "field_dispatch_reassigned" && event.metadata.previousOperatorUserId === actor.userId,
+      );
+      return { kind: "not_assigned", wasPreviouslyAssigned };
+    }
+    if (current.status !== input.expectedStatus) return { kind: "changed" };
+    if (!(await this.workOrderStillAssigned(actor, current.workOrderId))) return { kind: "changed" };
+    assertStatusTransition(current.status, input.nextStatus);
+
+    const result = await this.repository.transitionWithEvent({
+      tenantId: actor.tenantId,
+      dispatchId: current.id,
+      expected: { status: current.status, operatorUserId: actor.userId },
+      patch: { kind: "status", status: input.nextStatus, reason: input.reason, actorUserId: actor.userId },
+      event: {
+        eventType: statusEventType(input.nextStatus),
+        fromStatus: current.status,
+        toStatus: input.nextStatus,
+        actorUserId: actor.userId,
+        message: input.message,
+        metadata: input.eventMetadata,
+      },
+    });
+    if (result.kind === "not_found") return { kind: "not_found" };
+    if (result.kind === "conflict") return { kind: "changed" };
+    const updated = result.dispatch;
+
+    if (input.nextStatus === "failed") {
+      await this.moveAssignmentToRemainingDispatch(actor, updated, current.status);
+    }
+
+    await publishDomainEvent(
+      "field_dispatch.status_changed",
+      {
+        entity_type: "field_dispatch",
+        entity_id: updated.id,
+        work_order_id: updated.workOrderId,
+        operator_user_id: updated.operatorUserId,
+        from_status: current.status,
+        to_status: input.nextStatus,
+      },
+      { tenantId: actor.tenantId, actorId: actor.userId },
+    );
+
+    return { kind: "applied", dispatch: updated };
   }
 
   // D-CHK-DISPATCH-CREATE — provisão IDEMPOTENTE da run a partir de um despacho já existente (usada pelo
@@ -1321,6 +1442,16 @@ export class FieldDispatchService {
     }
   }
 
+  // B-MAPA-OPERADOR-ALOCA — o autorizador restringe o `operator` ao pátio que a OS exige (opção A). Falso vira o
+  // MESMO 404 uniforme da OS inexistente (não revela a existência de OS fora do escopo do operador).
+  private async assertAllocationScope(
+    actor: FieldDispatchActorContext,
+    workOrder: { id: string },
+  ): Promise<void> {
+    if (await this.allocationScopeAuthorizer(actor, workOrder)) return;
+    throw new FieldDispatchError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+  }
+
   // D1/D3 — valida que o ALVO (operatorUserId) existe no tenant (404) E é técnico de campo (422).
   // Existência é checada ANTES do papel (404 não é mascarado por 422). Guard único → cobre create E
   // reassign. Checa o CONJUNTO `roles` (plural), não só o primeiro (D1.a).
@@ -1587,6 +1718,17 @@ export function createMemoryFieldDispatchService(
     checklistService.snapshotPublishedTemplate(tenantId, checklistId);
   const provisionChecklistRun = buildChecklistRunProvisioner(checklistService);
   const notifyChecklistRunFailure = buildChecklistRunFailureNotifier(createMemoryNotificationService());
+  // B-MAPA-OPERADOR-ALOCA — o autorizador de escopo do `operator` em memória usa o store canônico em memória e a
+  // dimensão `teamId` da própria OS (plano linha 95): em memória não há resolução de pátio/ramo (isso é camada do
+  // Prisma, exercida nos testes `-db`); `yardId`/`branchId` ficam `null`, então a opção A só passa quando o escopo
+  // é ORGANIZATION — exatamente o "ORGANIZATION explícito" que os testes de rota sem intenção de recorte semeiam.
+  const allocationScopeAuthorizer = buildFieldDispatchAllocationScopeAuthorizer({
+    reader: getMemoryUserAccessScopeStoreForTests(),
+    resolveResource: async (tenantId, workOrderId) => {
+      const workOrder = await getMemoryWorkOrderRepositoryForTests().findById(tenantId, workOrderId);
+      return { yardId: null, branchId: null, teamId: workOrder?.teamId ?? null };
+    },
+  });
   return new FieldDispatchService(
     memoryRepository,
     workOrderService,
@@ -1598,6 +1740,7 @@ export function createMemoryFieldDispatchService(
     // A LEITURA sai do MESMO `checklistService` que o provisionador — se viessem de serviços diferentes, a
     // pergunta "esta vistoria foi ao campo?" seria feita a um repositório e respondida por outro.
     buildChecklistRunLookup(checklistService),
+    allocationScopeAuthorizer,
   );
 }
 
@@ -1622,6 +1765,7 @@ export function resetFieldDispatchRuntimeForTests(): void {
 
 async function createPrismaFieldDispatchService(coreService: ICoreSaasService): Promise<FieldDispatchService> {
   const { createPrismaFieldDispatchRepository } = await import("./field-dispatch-prisma.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaFieldDispatchRepository();
   const workOrderService = await createDefaultWorkOrderService();
   const checklistService = await createDefaultChecklistService();
@@ -1629,6 +1773,13 @@ async function createPrismaFieldDispatchService(coreService: ICoreSaasService): 
     checklistService.snapshotPublishedTemplate(tenantId, checklistId);
   const provisionChecklistRun = buildChecklistRunProvisioner(checklistService);
   const notifyChecklistRunFailure = buildChecklistRunFailureNotifier(await createDefaultNotificationService());
+  // B-MAPA-OPERADOR-ALOCA — a RAIZ DE PRODUÇÃO do autorizador de escopo (opção A): leitor de escopo RLS por RLS
+  // (`RlsUserAccessScopeRepository`) e resolver Prisma que só seleciona ids e mantém `tenant_id: tenantId`
+  // (M-05). O resolver resolve pátio/ramo tenant-first e cai no 404 uniforme via `assertAllocationScope`.
+  const allocationScopeAuthorizer = buildFieldDispatchAllocationScopeAuthorizer({
+    reader: new RlsUserAccessScopeRepository(prisma),
+    resolveResource: buildPrismaFieldDispatchWorkOrderScopeResolver(prisma),
+  });
 
   return new FieldDispatchService(
     repository,
@@ -1642,6 +1793,7 @@ async function createPrismaFieldDispatchService(coreService: ICoreSaasService): 
     // nunca sobrescreve — proveniência errada, permanente, em cima de prova.
     buildWorkOrderChecklistSetPort(workOrderService),
     buildChecklistRunLookup(checklistService),
+    allocationScopeAuthorizer,
   );
 }
 

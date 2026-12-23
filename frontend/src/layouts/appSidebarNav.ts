@@ -1,5 +1,7 @@
 import {
+  KeyRound,
   AlertTriangle,
+  Archive,
   Ban,
   Banknote,
   Bell,
@@ -8,7 +10,9 @@ import {
   Building2,
   Calculator,
   CalendarCheck,
+  Car,
   CheckCircle,
+  CircleUserRound,
   ClipboardList,
   Coins,
   ConciergeBell,
@@ -16,6 +20,7 @@ import {
   CreditCard,
   Factory,
   FileStack,
+  ImageUp,
   Fuel,
   Gauge,
   Gavel,
@@ -23,10 +28,12 @@ import {
   IdCard,
   LayoutDashboard,
   LayoutPanelTop,
+  Landmark,
   ListChecks,
   LogIn,
   MapPin,
   MonitorSmartphone,
+  Network,
   Package,
   Receipt,
   Route,
@@ -34,6 +41,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  ShoppingCart,
   ShieldCheck,
   Smartphone,
   Tablet,
@@ -58,6 +66,10 @@ export type RoleKind = "finance" | "dispatcher" | "admin" | "gestor" | "support"
 
 // ── Itens canônicos (rótulo → rota) — F11 sidebar-ia.md (IA aprovada) ──
 const DASHBOARD: NavItem = { label: "Dashboard", path: "/dashboard", icon: LayoutDashboard };
+// B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — Painel do grupo. O item só aparece com 2 ou mais pátios no `GET /group-panel/scope`
+// (ver `groupPanelNavVisible`); a porta real é o servidor (403 `not_group_manager`) e o `PermissionGuard` da rota.
+export const GROUP_PANEL_PATH = "/group";
+const PAINEL_GRUPO: NavItem = { label: "Painel do grupo", path: "/group", icon: Network };
 
 const OS: NavItem = { label: "Ordens de Serviço", path: "/work-orders", icon: ClipboardList };
 const DESPACHOS: NavItem = { label: "Despachos", path: "/operations/dispatches", icon: Send };
@@ -71,15 +83,20 @@ const MODELOS_CHECKLIST: NavItem = { label: "Modelos de Checklist", path: "/admi
 const ORCAMENTOS: NavItem = { label: "Orçamentos", path: "/operations/quotes", icon: Calculator };
 
 const VIATURAS: NavItem = { label: "Viaturas", path: "/cadastros/viaturas", icon: Truck };
+const REBOQUES: NavItem = { label: "Reboques", path: "/cadastros/reboques", icon: Truck };
 const ABASTECIMENTO: NavItem = { label: "Abastecimento", path: "/fleet/fuel", icon: Fuel };
 const MANUTENCAO: NavItem = { label: "Manutenção", path: "/fleet/maintenance", icon: Wrench };
+const PEDIDOS_COMPRA: NavItem = { label: "Pedidos de compra", path: "/fleet/purchase-orders", icon: ShoppingCart };
 const MULTAS: NavItem = { label: "Multas", path: "/fleet/fines", icon: Gavel };
 const SEGUROS: NavItem = { label: "Seguros", path: "/fleet/insurance", icon: ShieldCheck };
 const DANOS: NavItem = { label: "Danos", path: "/fleet/damages", icon: AlertTriangle };
 const EXTRATO_PROFISSIONAL: NavItem = { label: "Extrato do Profissional", path: "/fleet/statement", icon: BookUser };
 
 const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon: Contact };
+const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
+const FINANCEIRAS: NavItem = { label: "Financeiras", path: "/cadastros/financeiras", icon: Landmark };
+const CREDENCIAIS_AUTORIDADE: NavItem = { label: "Credenciais da autoridade", path: "/cadastros/credenciais-autoridade", icon: KeyRound };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
 const PROFISSIONAIS: NavItem = { label: "Profissionais", path: "/cadastros/profissionais", icon: IdCard };
@@ -87,7 +104,12 @@ const SERVICOS: NavItem = { label: "Serviços", path: "/cadastros/servicos", ico
 const TABELAS_VALORES: NavItem = { label: "Tabela de Valores", path: "/cadastros/tabelas-valores", icon: Coins };
 const TARIFAS: NavItem = { label: "Tarifas", path: "/cadastros/tarifas", icon: Tags };
 const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
+const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
+const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatorios/entradas-saidas", icon: ClipboardList };
+const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
+const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
+const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
 const ESTOQUE: NavItem = { label: "Estoque", path: "/inventory", icon: Package };
 const REMUNERACOES: NavItem = { label: "Remunerações", path: "/finance/commissions", icon: Wallet };
 const FINANCEIRO: NavItem = { label: "Financeiro", path: "/finance", icon: Receipt };
@@ -100,12 +122,16 @@ const CHEQUES: NavItem = { label: "Cheques", path: "/finance/cheques", icon: Ban
 const FECHAMENTO: NavItem = { label: "Fechamento do mês", path: "/finance/fechamento", icon: CalendarCheck };
 
 const USUARIOS: NavItem = { label: "Usuários", path: "/users", icon: Users };
+const PERFIS_ACESSO: NavItem = { label: "Perfis de acesso", path: "/controle/usuarios/perfis", icon: KeyRound };
 const NOTIFICACOES: NavItem = { label: "Notificações", path: "/notifications", icon: Bell };
 // Ω4C PR-20 — Central de Notificações (tenant-wide, gestão). Distinta do inbox (Notificações/Bell):
 // governada por notifications:create; o esconde-fino (governed path) a oculta de quem não tem a permissão.
 const CENTRAL_NOTIFICACOES: NavItem = { label: "Central de Notificações", path: "/controle/notificacoes", icon: BellRing };
 const CONFIGURACOES: NavItem = { label: "Configurações", path: "/administrator/settings", icon: Settings };
 const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollText };
+// B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
+// as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
+const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
 // B-ASS-11 — Minha assinatura (item 62): a organização vê o plano, o uso da franquia e a situação. Gate billing:read na rota
 // e no registro de navegação do servidor (`tenant.billing`); fica no FIM de ADMINISTRAÇÃO dos perfis que cobrem os papéis
 // com a permissão (admin, gestor — e o auditor, que usa o menu do gestor —, financeiro e suporte).
@@ -131,36 +157,50 @@ const TELE_RASTREAMENTO: NavItem = { label: "Rastreamento", path: "/telemetria/r
 const PATIOS: NavItem = { label: "Pátios", path: "/patios/patios", icon: Warehouse };
 // Ω5P PR-08a — console de operação: Processos de custódia (governado por impound:read; esconde-fino no registry).
 const PROCESSOS_CUSTODIA: NavItem = { label: "Processos", path: "/patios/processos", icon: FileStack };
+// B-LEG-M02-09 — Conferência de vistorias e fotos (modo F da Análise de Veículos em Pátio do sistema anterior).
+const CONFERENCIA_VISTORIAS: NavItem = { label: "Conferência de vistorias", path: "/patios/conferencia-vistorias", icon: ImageUp };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
-// Ω5P PR-15a — Leilões (funil do leilão administrativo; governado por impound:read; ESPELHA Liberações).
+// B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
+// impound:read, ESPELHA Liberações; registrar emissão/dispensa exige impound:notify, o backend é a autoridade).
+const NOTIFICACOES_PATIO: NavItem = { label: "Notificações ao proprietário", path: "/patios/notificacoes", icon: BellRing };
+// Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões; a visibilidade usa o predicado ÚNICO `canAccessLeiloes`
+// (D-DONO-1512-GESTOR-VE-LEILOES): papéis ERP entram por impound:read; perfis legacy_* exigem impound:read E
+// screen:patios.auctions. O esconde-fino retira o item da Sidebar quando o predicado falha.
 const LEILOES: NavItem = { label: "Leilões", path: "/patios/leiloes", icon: Gavel };
+// B-LEG-M01-01 (fatia 01c) — filas das saídas sem retirada pelo proprietário. A visibilidade usa o predicado único
+// `canAccessExitQueue` (E-01C-04): o mesmo da rota e da ação, igual ao do servidor (impound:read + a chave da fila; perfil
+// legacy_* também a chave de tela, `rbac.middleware.ts`). O esconde-fino retira o item quando qualquer parcela falta.
+const OUTROS_DESTINOS: NavItem = { label: "Outros destinos", path: "/patios/outros-destinos", icon: Truck };
+const ORDENS_JUDICIAIS: NavItem = { label: "Ordens judiciais", path: "/patios/ordens-judiciais", icon: Landmark };
 const PERFIS_NORMATIVOS: NavItem = { label: "Perfis Normativos", path: "/patios/perfis", icon: Scale };
 const TABELA_VALORES_PATIO: NavItem = { label: "Tabela de Valores", path: "/patios/tarifas", icon: Coins };
 // Ω5P PR-20 — Painel gerencial (dashboard consolidado dos Pátios; governado por impound:read, REUSADA).
 const PAINEL_PATIOS: NavItem = { label: "Painel", path: "/patios/painel", icon: LayoutPanelTop };
 
 const G_VISAO_GERAL: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD] };
+// Só nos perfis de menu que têm o Financeiro (admin, gestor, finance): o Painel é uma visão do grupo (Emenda 1b §2.3 item 1).
+const G_VISAO_GERAL_GRUPO: NavGroup = { label: "VISÃO GERAL", items: [DASHBOARD, PAINEL_GRUPO] };
 
 // Grupos completos (gestor/admin) — os demais papéis recebem subconjuntos.
 const G_OPERACAO_FULL: NavGroup = { label: "OPERAÇÃO", items: [OS, DESPACHOS, MAPA, ORCAMENTOS, APROVACOES, CHECKLISTS] };
 const G_FROTA_FULL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL],
 };
 // FROTA operacional (dispatcher/operador de campo): SEM "Extrato do Profissional" — a folha do profissional
 // é sensível e o operador não tem professional_statements:read (D-Ω4C-EXTRATO-RBAC). O backend é a autoridade.
 const G_FROTA_OPERACIONAL: NavGroup = {
   label: "FROTA",
-  items: [VIATURAS, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
+  items: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, PONTOS_INTERESSE, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, ACERVO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -171,7 +211,29 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, LIBERACOES, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA] };
+
+// B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
+// um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
+// A autoridade de acesso é sempre o backend (route guards + tenantNavigation RBAC).
+export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
+  painel: [DASHBOARD],
+  os: [OS, APROVACOES],
+  despacho: [DESPACHOS, MAPA],
+  orcamentos: [ORCAMENTOS],
+  vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
+  frota: [VIATURAS, REBOQUES, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
+  cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
+  estoque: [ESTOQUE],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
+  remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
+  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
+  telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
+};
+
+// B-USERS-ACESSO-POR-MODULO — prefixo de papéis de módulo (para classificar backendRoles).
+export const ACCESS_MODULE_ROLE_PREFIX = "module_";
 
 // Navegação por papel (5 grupos da IA aprovada). Distribuição por RoleKind
 // segundo a tabela "Visibilidade por papel" (sidebar-ia.md) + navigation-matrix.md.
@@ -179,32 +241,35 @@ const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PR
 // esta camada apenas molda o menu visível.
 export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
   // tenant_admin — menu completo.
-  admin: [G_VISAO_GERAL, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
+  admin: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_RELATORIOS, G_TELEMETRIA, G_ADMIN_FULL],
   // manager (+ fallback: platform_admin/auditor operam com leitura ampla).
-  gestor: [G_VISAO_GERAL, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
-  // operator / field_technician / field_dispatcher — operação + frota + cadastros (sem administração).
+  gestor: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_RELATORIOS, G_TELEMETRIA, G_ADMIN_FULL],
+  // operator / field_technician / field_dispatcher — operação + frota + cadastros (administração limitada).
   // TELEMETRIA para o field_dispatcher (tem telemetry:read); field_technician cai no 403 do backend.
   // PÁTIOS: papéis de campo têm yard/jurisdiction/price_tables:read → veem a leitura; ações gated na tela.
   dispatcher: [
     G_VISAO_GERAL,
     G_OPERACAO_FULL,
     G_FROTA_OPERACIONAL,
-    { label: "GESTÃO", items: [CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
     G_PATIOS,
+    G_RELATORIOS,
     G_TELEMETRIA,
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CENTRAL_NOTIFICACOES] },
+    // G-01 (B-LEG-M11-08b) — o servidor só devolve o Acervo sob o mesmo predicado da rota; o esconde-fino o
+    // remove dos demais operadores. Assim a concessão individual fica descobrível sem ampliar autorização local.
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CENTRAL_NOTIFICACOES, ACERVO] },
   ],
   // finance — recupera o grupo (multas/seguros/remunerações/financeiro/relatórios/aprovações).
   finance: [
-    G_VISAO_GERAL,
+    G_VISAO_GERAL_GRUPO,
     // Ω3-a — finance tem service_quotes:read/create/update (matriz RBAC): vê "Orçamentos" (veto V2).
     // B-SAN3-04a (P1/P2 + item 15 — D-SAN3-PLANO-OPCAO-B): o Financeiro lê OS (work_orders:read), Clientes e Serviços
     // (customers:read / service_catalog:read — monta orçamento) e Checklists (checklist_runs:read / tenant_checklists:read).
     // AUDITORIA sai: o guard da rota é audit:read, que a matriz (l.56, "scoped") não concede sem recorte — o item só
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
-    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
+    { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -219,7 +284,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST] },
   ],
   // support — apenas administração limitada (nunca Frota/Cadastros/Operação).
-  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, AUDITORIA, MINHA_ASSINATURA] }],
+  support: [{ label: "ADMINISTRAÇÃO", items: [USUARIOS, NOTIFICACOES, PERFIS_ACESSO, AUDITORIA, MINHA_ASSINATURA] }],
 };
 
 export const ROLE_SUBTITLE: Record<RoleKind, string> = {
@@ -236,6 +301,7 @@ export const ROLE_SUBTITLE: Record<RoleKind, string> = {
 // renderizam. B-SAN3-06a: Pedidos e Relatórios saíram (sem tela real).
 export const MVP_NAV_PATHS = new Set<string>([
   "/dashboard",
+  "/group",
   "/work-orders",
   "/operations/dispatches",
   "/operations/map",
@@ -243,25 +309,39 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/operations/checklists",
   "/approvals",
   "/cadastros/clientes",
+  "/cadastros/pessoas",
   "/cadastros/filiais",
+  "/cadastros/financeiras",
+  "/cadastros/credenciais-autoridade",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
+  "/cadastros/reboques",
   "/cadastros/equipes",
   "/cadastros/profissionais",
   "/cadastros/servicos",
   "/cadastros/tabelas-valores",
   "/cadastros/tarifas",
   "/cadastros/tags",
+  "/cadastros/classificacoes-financeiras",
+  "/relatorios/entradas-saidas",
+  "/relatorios/remocoes",
+  "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
+  "/cadastros/cidades",
   "/patios/painel",
   "/patios/patios",
   "/patios/processos",
+  "/patios/conferencia-vistorias",
   "/patios/liberacoes",
+  "/patios/outros-destinos",
+  "/patios/ordens-judiciais",
+  "/patios/notificacoes",
   "/patios/leiloes",
   "/patios/perfis",
   "/patios/tarifas",
   "/fleet/fuel",
   "/fleet/maintenance",
+  "/fleet/purchase-orders",
   "/fleet/fines",
   "/fleet/insurance",
   "/fleet/damages",
@@ -277,6 +357,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/audit",
   "/controle/usuarios/acessos",
   "/controle/usuarios/sessoes",
+  "/controle/usuarios/perfis",
   "/telemetria/quilometragem",
   "/telemetria/acessos",
   "/telemetria/recusas",
@@ -287,6 +368,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/checklists",
   "/administrator/settings",
   "/administrator/subscription",
+  "/legacy-archive",
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por
@@ -302,34 +384,169 @@ export function roleKindFor(roles: readonly string[]): RoleKind {
   return "gestor";
 }
 
+/**
+ * B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — o item Painel do grupo só aparece quando o `GET /group-panel/scope` respondeu com
+ * sucesso e 2 ou mais pátios. `null` (sem resposta ainda, erro, 403, resposta inválida) esconde: fail-closed.
+ */
+export function groupPanelNavVisible(organizationsInScope: number | null): boolean {
+  return organizationsInScope !== null && organizationsInScope >= 2;
+}
+
 // Monta a navegação visível (grupos não vazios) para um conjunto de papéis,
 // aplicando a allowlist MVP e escondendo itens marcados "planned" no menu backend.
+// `groupPanelOrganizations` é o número de pátios do `/group-panel/scope` (o AppShell guarda a leitura); ausente = escondido,
+// por isso a paleta de comandos, que não recebe o número, nunca mostra o Painel do grupo.
+// `grantedModules` (B-USERS-ACESSO-POR-MODULO V4) — chaves de módulos concedidos ao usuário (ex.: ["os", "frota"]);
+// os itens correspondentes do MODULE_NAV são adicionados ao menu, sem duplicar os que já existem pelo papel.
 export function buildSidebarNav(
   roles: readonly string[],
   plannedPaths: ReadonlySet<string> = new Set<string>(),
+  groupPanelOrganizations: number | null = null,
+  grantedModules: readonly string[] = [],
 ): NavGroup[] {
-  return NAV_BY_ROLE[roleKindFor(roles)]
+  const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
+  const baseGroups = NAV_BY_ROLE[roleKindFor(roles)]
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !plannedPaths.has(item.path)),
+      items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)),
     }))
     .filter((group) => group.items.length > 0);
+
+  if (grantedModules.length === 0) return baseGroups;
+
+  const existingPaths = new Set<string>();
+  for (const group of baseGroups) {
+    for (const item of group.items) existingPaths.add(item.path);
+  }
+
+  const extraItems: NavItem[] = [];
+  for (const moduleKey of grantedModules) {
+    if (!Object.hasOwn(MODULE_NAV, moduleKey)) continue;
+    const items = MODULE_NAV[moduleKey];
+    for (const item of items) {
+      if (!existingPaths.has(item.path) && MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)) {
+        extraItems.push(item);
+        existingPaths.add(item.path);
+      }
+    }
+  }
+
+  if (extraItems.length === 0) return baseGroups;
+
+  return [...baseGroups, { label: "ACESSOS EXTRAS", items: extraItems }];
 }
 
 /**
  * Ω-ACESSO — paths a esconder do sidebar: os itens "planned" do menu backend MAIS o gating dinâmico por
  * provisionamento — um path GOVERNADO pelo backend que NÃO veio no menu do tenant (módulo/feature não
- * provisionado ou papel sem permissão) é escondido. No fallback (backend indisponível) `governedPaths` é
- * vazio, então nada extra é escondido (o sidebar volta ao comportamento por papel).
+ * provisionado ou papel sem permissão) é escondido. No fallback (backend indisponível), as permissões da
+ * sessão ainda fecham entradas com predicado cumulativo, para que uma falha de catálogo nunca amplie acesso.
  */
+/**
+ * B-LEG-M06-01 01c-R — predicado canônico único de Leilões (D-DONO-1512-GESTOR-VE-LEILOES):
+ *
+ * ```text
+ * temLeitura = permissions inclui impound:read
+ * perfilLegado = algum backendRole técnico começa com legacy_
+ * temTela = permissions inclui screen:patios.auctions
+ * podeEntrarEmLeiloes = temLeitura && (!perfilLegado || temTela)
+ * ```
+ *
+ * Papéis ERP entram por `impound:read`; perfis `legacy_*` exigem `impound:read` E `screen:patios.auctions`.
+ * Alimentado pelos papéis TÉCNICOS da sessão (`backendRoles`), nunca pelos rótulos de UI. O MESMO helper
+ * governa a rota (`App.tsx` → `LeiloesRouteGuard`), a Sidebar e o fallback.
+ */
+export function canAccessLeiloes(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
+  const temLeitura = permissions.includes("impound:read");
+  const perfilLegado = (backendRoles ?? []).some((role) => role.startsWith("legacy_"));
+  const temTela = permissions.includes("screen:patios.auctions");
+  return temLeitura && (!perfilLegado || temTela);
+}
+
+/** B-LEG-M12-08b-b — leitura de uma das coleções E chave nominal da tela. */
+export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
+  const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
+  return hasRead && permissions.includes("screen:registry.financialClassifications");
+}
+
+export type ProcessReportKey = "movements" | "removals";
+export const PROCESS_REPORT_ACCESS: Readonly<Record<ProcessReportKey, { readonly path: string; readonly read: readonly string[]; readonly screen: string }>> = {
+  movements: { path: ENTRADAS_SAIDAS.path, read: ["reports:read", "reports:yard_in_out"], screen: "screen:reports.processMovements" },
+  removals: { path: REMOCOES_GUARDA.path, read: ["reports:read", "reports:yard_removals"], screen: "screen:reports.removals" },
+};
+
+export function canAccessProcessReport(permissions: readonly string[], report: ProcessReportKey): boolean {
+  const access = PROCESS_REPORT_ACCESS[report];
+  return access.read.some((key) => permissions.includes(key)) && permissions.includes(access.screen);
+}
+
+/** B-LEG-M01-01 (fatia 01c, E-01C-04) — as duas filas de saída: caminho, permissões da fila e chave de tela. */
+export type ExitQueueKey = "otherDestinations" | "judicialRemovals";
+export const EXIT_QUEUE_ACCESS: Readonly<Record<ExitQueueKey, { readonly path: string; readonly permissions: readonly string[]; readonly screenPermission: string }>> = {
+  otherDestinations: {
+    path: OUTROS_DESTINOS.path,
+    permissions: ["impound:read", "impound:read_other_destinations"],
+    screenPermission: "screen:patios.otherDestinations",
+  },
+  judicialRemovals: {
+    path: ORDENS_JUDICIAIS.path,
+    permissions: ["impound:read", "impound:read_judicial_removals"],
+    screenPermission: "screen:patios.judicialRemovals",
+  },
+};
+
+/**
+ * B-LEG-M01-01 (fatia 01c, E-01C-04) — predicado único de uma fila de saída, o mesmo do servidor:
+ *
+ * ```text
+ * temFila = permissions inclui TODAS as permissões da fila (impound:read E a chave de operação da fila)
+ * perfilLegado = algum backendRole técnico começa com legacy_
+ * temTela = permissions inclui a chave de tela da fila
+ * podeEntrar = temFila && (!perfilLegado || temTela)
+ * ```
+ *
+ * É conjunção, nunca "qualquer uma" (o menu do servidor usa ANY nas requiredPermissions; aqui o front fecha). Governa a
+ * rota (`App.tsx` → `ExitQueueRouteGuard`), a Sidebar e o fallback; o 403 do servidor segue como rede de segurança.
+ */
+export function canAccessExitQueue(
+  permissions: readonly string[],
+  backendRoles: readonly string[] | undefined,
+  required: readonly string[],
+  screenPermission: string,
+): boolean {
+  const temFila = required.length > 0 && required.every((permission) => permissions.includes(permission));
+  const perfilLegado = (backendRoles ?? []).some((role) => role.startsWith("legacy_"));
+  const temTela = permissions.includes(screenPermission);
+  return temFila && (!perfilLegado || temTela);
+}
+
 export function computeHiddenNavPaths(
   menuItems: readonly { readonly path: string; readonly status?: string }[],
   governedPaths: readonly string[],
+  permissions?: readonly string[],
+  backendRoles?: readonly string[],
 ): Set<string> {
   const hidden = new Set<string>(menuItems.filter((item) => item.status === "planned").map((item) => item.path));
   const visible = new Set(menuItems.map((item) => item.path));
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
+  }
+  if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
+    hidden.add(LEILOES.path);
+  }
+  if (permissions && !canAccessFinancialClassifications(permissions)) {
+    hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
+  }
+  // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
+  // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).
+  if (permissions) {
+    for (const queue of Object.values(EXIT_QUEUE_ACCESS)) {
+      if (!canAccessExitQueue(permissions, backendRoles, queue.permissions, queue.screenPermission)) hidden.add(queue.path);
+    }
+    for (const key of Object.keys(PROCESS_REPORT_ACCESS) as ProcessReportKey[]) {
+      const access = PROCESS_REPORT_ACCESS[key];
+      if (!canAccessProcessReport(permissions, key)) hidden.add(access.path);
+    }
   }
   return hidden;
 }

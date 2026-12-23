@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-04b-entry-inspection-rbac",
+  "reason": "Registra a identidade impound:record_entry_inspection no catálogo RBAC aprovado, imediatamente após impound:inspect, SEM concedê-la por papel: super_admin, platform_admin e tenant_admin derivam o catálogo sem essa chave; apenas o administrador da organização concede por indivíduo, com motivo e vigência (decisão do dono 12/12 13:55 SP).",
+  "decisionRef": "B-LEG-M10-04b-DONO-12/12",
+  "operations": [
+    { "kind": "catalog-only", "key": "impound:record_entry_inspection", "after": "impound:inspect" }
+  ]
+}

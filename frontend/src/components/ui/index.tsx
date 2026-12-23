@@ -26,6 +26,55 @@ export function Input({ label, helper, ...props }: InputHTMLAttributes<HTMLInput
   );
 }
 
+type BrazilianMask = "document" | "postalCode";
+
+function onlyDigits(value: string): string {
+  return value.replace(/\D/g, "");
+}
+
+export function formatBrazilianDocument(value: string): string {
+  const digits = onlyDigits(value).slice(0, 14);
+  if (digits.length <= 11) {
+    return digits
+      .replace(/^(\d{3})(\d)/, "$1.$2")
+      .replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
+      .replace(/\.(\d{3})(\d)/, ".$1-$2");
+  }
+  return digits
+    .replace(/^(\d{2})(\d)/, "$1.$2")
+    .replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3")
+    .replace(/\.(\d{3})(\d)/, ".$1/$2")
+    .replace(/(\d{4})(\d)/, "$1-$2");
+}
+
+export function formatBrazilianPostalCode(value: string): string {
+  return onlyDigits(value).slice(0, 8).replace(/^(\d{5})(\d)/, "$1-$2");
+}
+
+export function MaskedInput({
+  label,
+  mask,
+  value,
+  onValueChange,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & {
+  readonly label: string;
+  readonly mask: BrazilianMask;
+  readonly value: string | null;
+  readonly onValueChange: (value: string) => void;
+}) {
+  const format = mask === "document" ? formatBrazilianDocument : formatBrazilianPostalCode;
+  return (
+    <Input
+      {...props}
+      label={label}
+      inputMode="numeric"
+      value={format(value ?? "")}
+      onChange={(event) => onValueChange(onlyDigits(event.currentTarget.value))}
+    />
+  );
+}
+
 export function PasswordInput({ label, ...props }: InputHTMLAttributes<HTMLInputElement> & { label?: string }) {
   const [visible, setVisible] = useState(false);
   return (

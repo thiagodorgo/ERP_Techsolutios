@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-07-fiscal-documents-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela de documentos fiscais para administradores e perfis principais do pátio, na mesma lista da migração 20261205150000, preservando a ordem do catálogo de telas.",
+  "decisionRef": "B-LEG-M07-07",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:finance.fiscalDocuments", "after": "screen:finance.invoices" }
+  ]
+}

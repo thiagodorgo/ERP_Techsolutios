@@ -7,9 +7,16 @@ import 'package:uuid/uuid.dart';
 
 import '../network/api_error.dart';
 import '../network/http_client.dart';
+import '../bootstrap/bootstrap_session.dart';
 import 'auth_token_storage.dart';
 import 'session_renewal.dart';
 import '../../features/auth/auth_models.dart';
+
+/// B-APP-ORG (70): a rota da troca de organização (decide pelo vínculo).
+const kActiveTenantPath = '/api/v1/auth/active-tenant';
+
+/// B-APP-ORG (70, plano §3.4): a troca sem rede.
+const kTenantSwitchOfflineMessage = 'Sem conexão. A troca precisa de internet.';
 
 /// B-APP-SESSAO-RENOVA (D11): o desfecho de um "Sair" no servidor.
 /// - `revoked`: 2xx; o servidor garante que o token não renova mais (S1);
@@ -24,6 +31,15 @@ abstract class AuthRepository {
     String? tenantId,
   });
 
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) {
+    throw const ApiIntegrationUnavailableError(
+      'A confirmação do segundo fator exige conexão com o servidor.',
+    );
+  }
+
   /// B-APP-SESSAO-RENOVA (D1): pede ao servidor a sessão renovada e a
   /// DEVOLVE, sem gravar nada. Só o notifier grava, dentro da trava
   /// ([commitRefreshed]). A recusa do servidor (400, 401, 403) e a falta de
@@ -33,6 +49,28 @@ abstract class AuthRepository {
 
   /// Guarda a sessão renovada. Só o notifier chama, dentro da trava.
   Future<void> commitRefreshed(AuthSession session);
+
+  /// B-APP-ORG (70): pede a troca para [tenantId] (`POST
+  /// /api/v1/auth/active-tenant`) pelo [client] de sessão (com a porta da
+  /// renovação) e DEVOLVE a sessão nova, sem gravar nada. O 403 vira
+  /// [TenantSwitchRefusedError]; sem rede, [ApiNetworkError] com
+  /// [kTenantSwitchOfflineMessage]; um 200 ilegível, [TenantSwitchMismatchError].
+  Future<AuthSession> switchTenant({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  });
+
+  /// B-APP-ORG (70): guarda a sessão da troca. Só o notifier chama, dentro da
+  /// trava. A sessão restrita (senha provisória) fica só em memória, como no
+  /// login.
+  Future<void> commitSwitched(AuthSession session);
+
+  Future<AuthSession> acquireListenSession({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  });
 
   /// O único `POST /auth/logout` do app: entrega ao servidor o token de
   /// renovação que deve morrer (o servidor revoga a sessão inteira). Nunca
@@ -53,6 +91,14 @@ abstract class AuthRepository {
     required String currentPassword,
     required String newPassword,
   });
+}
+
+class _ListenSessionResult {
+  const _ListenSessionResult(this.session);
+
+  final AuthSession session;
+  String get tenantId => session.user.tenantId;
+  String get refreshToken => session.tokens.refreshToken ?? '';
 }
 
 // ── B-USERS-ACESSO-SEG (T2): textos e mapa fixo da troca de senha ──────────────
@@ -87,6 +133,9 @@ enum PasswordChangeFailure {
   /// 403 `credential_unavailable`.
   credentialUnavailable,
 
+  /// 409 `temporary_password_expired`.
+  temporaryExpired,
+
   /// 423 `account_locked`.
   accountLocked,
 
@@ -107,6 +156,8 @@ String passwordChangeMessage(PasswordChangeFailure failure) {
       'Seu acesso está desativado. Fale com o administrador da sua organização.',
     PasswordChangeFailure.credentialUnavailable =>
       'Não foi possível trocar a senha por aqui. Fale com o administrador da sua organização.',
+    PasswordChangeFailure.temporaryExpired =>
+      'Sua senha provisória venceu. Peça uma nova ao seu pátio.',
     PasswordChangeFailure.accountLocked =>
       'Conta bloqueada por tentativas. Fale com o administrador da sua organização.',
     PasswordChangeFailure.unavailable =>
@@ -126,10 +177,17 @@ class PasswordChangeError implements Exception {
   /// formulário e deixa só "Sair".
   bool get locksForm =>
       failure == PasswordChangeFailure.accessDisabled ||
-      failure == PasswordChangeFailure.credentialUnavailable;
+      failure == PasswordChangeFailure.credentialUnavailable ||
+      failure == PasswordChangeFailure.temporaryExpired;
 
   @override
   String toString() => 'PasswordChangeError(${failure.name})';
+}
+
+class ListenTenantMismatchError implements Exception {
+  const ListenTenantMismatchError(this.refreshToken);
+
+  final String refreshToken;
 }
 
 /// Mapeia a resposta de `POST /api/v1/auth/password` por `status` e `reason`
@@ -157,10 +215,28 @@ PasswordChangeError mapPasswordChangeError(DioException e) {
     403 when reason == 'user_inactive' => PasswordChangeFailure.accessDisabled,
     403 when reason == 'credential_unavailable' =>
       PasswordChangeFailure.credentialUnavailable,
+    409 when reason == 'temporary_password_expired' =>
+      PasswordChangeFailure.temporaryExpired,
     423 when reason == 'account_locked' => PasswordChangeFailure.accountLocked,
     _ => PasswordChangeFailure.unavailable,
   };
   return PasswordChangeError(failure);
+}
+
+base class SecondFactorRequiredError extends ApiUnauthorizedError {
+  const SecondFactorRequiredError(this.challenge)
+    : super('Confirme o segundo fator para continuar.');
+
+  final SecondFactorChallenge challenge;
+}
+
+final class SecondFactorEnrollmentRequiredError
+    extends SecondFactorRequiredError {
+  const SecondFactorEnrollmentRequiredError(super.challenge);
+
+  @override
+  String get safeMessage =>
+      'Sua conta exige o segundo fator. Faça o cadastro pelo portal web e entre de novo aqui.';
 }
 
 // ── Local / dev implementation ────────────────────────────────────────────────
@@ -183,7 +259,7 @@ class LocalDevAuthRepository implements AuthRepository {
     String? tenantId,
   }) async {
     if (email.trim().isEmpty || password.isEmpty) {
-      throw const ApiNetworkError('Email e senha sao obrigatorios.');
+      throw const ApiNetworkError('E-mail e senha são obrigatórios.');
     }
 
     final session = _buildDevSession(
@@ -193,6 +269,16 @@ class LocalDevAuthRepository implements AuthRepository {
     _current = session;
     await _storage.saveSession(session);
     return session;
+  }
+
+  @override
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) async {
+    throw const ApiIntegrationUnavailableError(
+      'A confirmação do segundo fator exige conexão com o servidor.',
+    );
   }
 
   @override
@@ -213,6 +299,41 @@ class LocalDevAuthRepository implements AuthRepository {
 
   @override
   Future<void> commitRefreshed(AuthSession session) async {
+    _current = session;
+    await _storage.saveSession(session);
+  }
+
+  @override
+  Future<AuthSession> acquireListenSession({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  }) async {
+    // Sem servidor: a escuta só vale para as organizações da lista.
+    final known = devBootstrapSession.availableTenants.any(
+      (t) => t.tenantId == tenantId,
+    );
+    if (!known) throw const TenantSwitchRefusedError();
+    return _buildDevSession(email: current.user.email, tenantId: tenantId);
+  }
+
+  /// B-APP-ORG (70): no modo de desenvolvimento, a troca só vale para as
+  /// organizações da lista de desenvolvimento; fora dela, é recusada.
+  @override
+  Future<AuthSession> switchTenant({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  }) async {
+    final known = devBootstrapSession.availableTenants.any(
+      (t) => t.tenantId == tenantId,
+    );
+    if (!known) throw const TenantSwitchRefusedError();
+    return _buildDevSession(email: current.user.email, tenantId: tenantId);
+  }
+
+  @override
+  Future<void> commitSwitched(AuthSession session) async {
     _current = session;
     await _storage.saveSession(session);
   }
@@ -301,29 +422,66 @@ class LocalDevAuthRepository implements AuthRepository {
 
 // ── Dio / remote implementation ───────────────────────────────────────────────
 
+// B-APP-ORG (69): o 409 que não trouxe uma lista legível. Não inventa lista e
+// não promete escolha: a pessoa tenta de novo.
+const kTenantListMissingMessage =
+    'Sua senha vale em mais de uma organização, mas a lista de organizações '
+    'não chegou. Tente entrar de novo.';
+
+// B-APP-ORG (69), Emenda 1 §A2.2: o 400 (e-mail em mais organizações do que o
+// servidor lista). Sem lista, sem campo, sem "Selecione" e sem dizer quantas.
+const kTenantIdRequiredMessage =
+    'Este e-mail está ligado a muitas organizações, e o app ainda não consegue '
+    'listá-las aqui. Fale com o administrador da organização em que você quer '
+    'entrar.';
+
 // B-O6R-01 — mapeamento MÍNIMO dos códigos novos do login sem organização (§6.2 do plano):
 // 409 TENANT_SELECTION_REQUIRED (a senha vale em mais de uma organização — escolher uma),
-// 400 TENANT_ID_REQUIRED (e-mail em muitas organizações — informar a organização) e
+// 400 TENANT_ID_REQUIRED (e-mail em muitas organizações) e
 // 429 RATE_LIMITED (balde por e-mail estourou). Qualquer outro caso cai no mapDioError
 // existente, byte-idêntico. Cópia SEM termo técnico ("organização", nunca "tenant").
+// B-APP-ORG (69): o 409 passa a levar a lista que o servidor mandou
+// (`error.tenants`), e só ela.
 ApiError mapLoginError(DioException e) {
   final status = e.response?.statusCode;
   final data = e.response?.data;
-  final errorCode = data is Map<String, dynamic>
-      ? ((data['error'] as Map<String, dynamic>?)?['code'] as String?)
-      : null;
+  final error = data is Map ? data['error'] : null;
+  final errorCode = error is Map ? error['code'] : null;
+
+  if (status == 401 &&
+      (errorCode == 'MFA_REQUIRED' || errorCode == 'MFA_ENROLLMENT_REQUIRED')) {
+    final token = error is Map ? error['challenge_token'] : null;
+    final expires = error is Map ? error['challenge_expires_in'] : null;
+    if (token is! String || token.isEmpty || expires is! num) {
+      return const ApiServerError(
+        statusCode: 503,
+        safeMessage: 'Não foi possível confirmar agora. Tente de novo.',
+      );
+    }
+    final challenge = SecondFactorChallenge(
+      token: token,
+      purpose: errorCode == 'MFA_REQUIRED'
+          ? SecondFactorPurpose.verify
+          : SecondFactorPurpose.enroll,
+      expiresIn: Duration(seconds: expires.toInt()),
+    );
+    return errorCode == 'MFA_REQUIRED'
+        ? SecondFactorRequiredError(challenge)
+        : SecondFactorEnrollmentRequiredError(challenge);
+  }
 
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {
-    return const ApiConflictError(
-      'Sua senha vale em mais de uma organizacao. Selecione a organizacao para entrar.',
-    );
+    final tenants = _tenantChoicesFrom(error);
+    // dart format off
+    if (tenants.isEmpty) return const ApiConflictError(kTenantListMissingMessage); // 409 sem lista legível: nenhuma lista inventada
+    // dart format on
+    return TenantSelectionRequiredError(tenants);
   }
 
   if (status == 400 && errorCode == 'TENANT_ID_REQUIRED') {
     return const ApiServerError(
       statusCode: 400,
-      safeMessage:
-          'Este e-mail existe em mais de uma organizacao. Selecione a organizacao para entrar.',
+      safeMessage: kTenantIdRequiredMessage,
     );
   }
 
@@ -340,6 +498,26 @@ ApiError mapLoginError(DioException e) {
   // dart format on
 
   return mapDioError(e);
+}
+
+/// B-APP-ORG (69): as organizações de `error.tenants` do 409, na ordem do
+/// servidor. Só `id` e `name` em texto não vazio. Qualquer item fora disso, ou
+/// um `id` repetido, torna a lista inteira ilegível (vazia): nunca uma lista
+/// pela metade, nunca uma organização que o servidor não mandou.
+List<TenantChoice> _tenantChoicesFrom(Object? error) {
+  final raw = error is Map ? error['tenants'] : null;
+  if (raw is! List) return const <TenantChoice>[];
+  final choices = <TenantChoice>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    final id = item is Map ? item['id'] : null;
+    final name = item is Map ? item['name'] : null;
+    if (id is! String || id.trim().isEmpty) return const <TenantChoice>[];
+    if (name is! String || name.trim().isEmpty) return const <TenantChoice>[];
+    if (!seen.add(id)) return const <TenantChoice>[];
+    choices.add(TenantChoice(id, name));
+  }
+  return List.unmodifiable(choices);
 }
 
 // ── B-APP-SESSAO-RENOVA (D1b, D1c): o reenvio do mesmo token e a prova de posse ──
@@ -449,6 +627,50 @@ class DioAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<AuthSession> verifySecondFactor({
+    required String challengeToken,
+    required String code,
+  }) async {
+    try {
+      final response = await _client.post(
+        '/api/v1/auth/mfa/verify',
+        data: {'challengeToken': challengeToken, 'code': code},
+      );
+      final parsed = _sessionFromJson(response.data as Map<String, dynamic>);
+      final session = AuthSession(
+        tokens: parsed.tokens,
+        user: parsed.user,
+        sessionNonce: const Uuid().v4(),
+      );
+      _current = session;
+      await _storage.saveSession(session);
+      return session;
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      final data = error.response?.data;
+      final envelope = data is Map ? data['error'] : null;
+      final code = envelope is Map ? envelope['code'] : null;
+      final reason = envelope is Map ? envelope['reason'] : null;
+      if (status == 423) {
+        throw const ApiServerError(
+          statusCode: 423,
+          safeMessage: 'Muitas tentativas. Tente de novo em 15 minutos.',
+        );
+      }
+      if (status == 401 && code == 'invalid_or_expired_challenge') {
+        throw const ApiUnauthorizedError(
+          'O tempo para confirmar acabou. Entre de novo.',
+        );
+      }
+      if (status == 401 &&
+          (code == 'invalid_mfa_code' || reason == 'invalid_mfa_code')) {
+        throw const ApiUnauthorizedError('O código informado não confere.');
+      }
+      throw mapDioError(error);
+    }
+  }
+
+  @override
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,
@@ -532,6 +754,124 @@ class DioAuthRepository implements AuthRepository {
   Future<void> commitRefreshed(AuthSession session) async {
     _current = session;
     await _storage.saveSession(session);
+  }
+
+  @override
+  Future<AuthSession> switchTenant({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  }) async {
+    final Response<dynamic> response;
+    try {
+      response = await client.post(
+        kActiveTenantPath,
+        data: {'tenantId': tenantId},
+      );
+    } on DioException catch (e) {
+      throw _switchFailure(e);
+    }
+    try {
+      return _sessionFromActiveTenantJson(response.data, current);
+    } catch (_) {
+      // dart format off
+      throw const TenantSwitchMismatchError(); // 200 ilegível: fica na organização atual
+      // dart format on
+    }
+  }
+
+  @override
+  Future<void> commitSwitched(AuthSession session) async {
+    _current = session;
+    if (session.mustChangePassword) {
+      // Como no login: a sessão restrita nunca vai para o armazenamento.
+      await _storage.clearSession();
+      return;
+    }
+    await _storage.saveSession(session);
+  }
+
+  @override
+  Future<AuthSession> acquireListenSession({
+    required AuthSession current,
+    required String tenantId,
+    required Dio client,
+  }) async {
+    final Response<dynamic> response;
+    try {
+      response = await client.post(
+        kActiveTenantPath,
+        data: {'tenantId': tenantId},
+      );
+    } on DioException catch (e) {
+      throw _switchFailure(e);
+    }
+    return _listenSessionFromActiveTenantJson(response.data, tenantId);
+  }
+
+  /// O 403 é a recusa do vínculo; sem rede, a mensagem da troca; o resto, como
+  /// em qualquer pedido (inclusive o [ApiSessionChangedError] da T-b).
+  ApiError _switchFailure(DioException e) {
+    if (e.response?.statusCode == 403) return const TenantSwitchRefusedError();
+    final mapped = mapDioError(e);
+    if (mapped is ApiNetworkError || mapped is ApiTimeoutError) {
+      return const ApiNetworkError(kTenantSwitchOfflineMessage);
+    }
+    return mapped;
+  }
+
+  /// O corpo do 200 do `/auth/active-tenant` (`auth.routes.ts`): `tenant`,
+  /// `user` (sem `tenant_id`), `roles` em texto, `permissions`, os tokens e
+  /// `must_change_password`. Cada troca é uma sessão nova (`sessionNonce`).
+  AuthSession _sessionFromActiveTenantJson(Object? data, AuthSession? current) {
+    final json = data as Map<String, dynamic>;
+    final envelopeData = json['data'];
+    final body = envelopeData is Map<String, dynamic> ? envelopeData : json;
+    final tenantJson = body['tenant'] as Map<String, dynamic>;
+    final userJson = body['user'] as Map<String, dynamic>;
+    final roles = (body['roles'] as List<dynamic>? ?? const [])
+        .whereType<String>()
+        .where((r) => r.isNotEmpty)
+        .toList();
+    final expiresIn =
+        body['expiresIn'] as int? ?? body['expires_in'] as int? ?? 900;
+    return AuthSession(
+      tokens: AuthTokens(
+        accessToken: (body['accessToken'] ?? body['access_token']) as String,
+        refreshToken: (body['refreshToken'] ?? body['refresh_token']) as String,
+        expiresAt: DateTime.now().toUtc().add(Duration(seconds: expiresIn)),
+      ),
+      user: AuthUser(
+        sub: userJson['id'] as String,
+        email: userJson['email'] as String? ?? current?.user.email ?? '',
+        tenantId: tenantJson['id'] as String,
+        tenantRole: roles.isNotEmpty ? roles.first : 'tenant_member',
+        tenantRoles: roles,
+        permissions: (body['permissions'] as List<dynamic>? ?? const [])
+            .whereType<String>()
+            .toList(),
+        scope: 'tenant',
+      ),
+      mustChangePassword: body['must_change_password'] == true,
+      // dart format off
+      sessionNonce: const Uuid().v4(), // cada troca é uma sessão nova
+      // dart format on
+    );
+  }
+
+  /// B-APP-ORG-2 (A1): a resposta de outro pátio não vira sessão de escuta; o
+  /// token de renovação recebido sai no erro, para ser revogado (L9).
+  AuthSession _listenSessionFromActiveTenantJson(
+    Object? data,
+    String tenantId,
+  ) {
+    final parsed = _ListenSessionResult(
+      _sessionFromActiveTenantJson(data, null),
+    );
+    // dart format off
+    if (parsed.tenantId != tenantId) throw ListenTenantMismatchError(parsed.refreshToken);
+    // dart format on
+    return parsed.session;
   }
 
   @override

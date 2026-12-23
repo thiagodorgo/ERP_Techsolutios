@@ -1,0 +1,292 @@
+import { createHash } from "node:crypto";
+
+import type { LegacyImportIssue, Prisma } from "@prisma/client";
+
+import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import type {
+  LegacyImportIssueListFilters,
+  LegacyImportIssueRepository,
+  ResolveLegacyImportIssueInput,
+} from "./legacy-import-issues.repository.js";
+import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
+import type {
+  LegacyImportIssueDraft,
+  LegacyImportIssueDto,
+} from "./legacy-import-issues.types.js";
+import type { LegacyImportCounters } from "./legacy-import.types.js";
+
+// B-LEG-M05-05 F2a (EM-1130): a chave entra no catálogo na F3; até lá nenhum ator a tem e o portão fica fechado.
+const PAYOUTS_RECONCILE_PERMISSION = "payouts:reconcile";
+
+export type LegacyRowClassificationInput = {
+  readonly sourceTable: string;
+  readonly sourceKeyRef: string;
+  readonly businessDateValue: unknown;
+  readonly isTestRow: boolean;
+  readonly isClosedWithoutExit: boolean;
+  readonly isAmbiguousOpenState: boolean;
+};
+
+export type LegacyRowClassification = {
+  readonly businessDate: Date | null;
+  readonly recordClass: "historical" | "test";
+  readonly preserveRecord: true;
+  readonly issues: readonly LegacyImportIssueDraft[];
+};
+
+export class LegacyImportIssuesService {
+  constructor(private readonly repository: LegacyImportIssueRepository) {}
+
+  async list(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters): Promise<readonly LegacyImportIssueDto[]> {
+    requirePermission(actor, "legacy_import:read");
+    requirePermission(actor, "legacy_import:read_holds");
+    return (await this.repository.list(actor.tenantId, filters)).map(toLegacyImportIssueDto);
+  }
+
+  async resolve(
+    actor: AuthenticatedActor,
+    issueId: string,
+    input: Omit<ResolveLegacyImportIssueInput, "actorUserId" | "canReconcilePayouts">,
+  ): Promise<LegacyImportIssueDto> {
+    requirePermission(actor, "legacy_import:read");
+    requirePermission(actor, "legacy_import:read_holds");
+    requirePermission(actor, "legacy_import:hold_resolve");
+    if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");
+    if (!input.resolutionNote.trim()) throw new LegacyImportIssueError(400, "resolution_note_required");
+    try {
+      const resolved = await this.repository.resolveIssue(actor.tenantId, issueId, {
+        ...input,
+        resolutionNote: input.resolutionNote.trim(),
+        actorUserId: actor.userId,
+        canReconcilePayouts: actor.permissions.includes(PAYOUTS_RECONCILE_PERMISSION as never),
+      });
+      return toLegacyImportIssueDto(resolved);
+    } catch (error) {
+      if (error instanceof LegacyImportIssueRepositoryError) {
+        throw new LegacyImportIssueError(legacyImportIssueRepositoryStatus(error.reason), error.reason);
+      }
+      throw error;
+    }
+  }
+
+  async assertBatchCanClose(tenantId: string, batchId: string): Promise<void> {
+    const open = await this.repository.countOpenBlockingIssues(tenantId, batchId);
+    if (open > 0) throw new LegacyImportIssueError(409, "legacy_import_blocking_issues_open");
+  }
+}
+
+export function classifyLegacyImportRow(input: LegacyRowClassificationInput): LegacyRowClassification {
+  const issues: LegacyImportIssueDraft[] = [];
+  const parsedDate = parseBusinessDate(input.businessDateValue);
+  if (input.businessDateValue !== null && input.businessDateValue !== "" && parsedDate === null) {
+    issues.push(issue(input, "DATE_IMPOSSIBLE", "review", "Data inválida preservada para decisão humana."));
+  }
+  if (input.isTestRow) {
+    issues.push(issue(input, "TEST_ROW", "info", "Linha de teste preservada e excluída dos totais."));
+  }
+  if (input.isClosedWithoutExit) {
+    issues.push(issue(input, "NO_EXIT_DATE", "review", "Registro encerrado sem data de saída preservado para revisão."));
+  }
+  if (input.isAmbiguousOpenState) {
+    issues.push(issue(input, "AMBIGUOUS_OPEN_STATE", "review", "Situação de abertura ambígua preservada para revisão."));
+  }
+  return {
+    businessDate: parsedDate,
+    recordClass: input.isTestRow ? "test" : "historical",
+    preserveRecord: true,
+    issues,
+  };
+}
+
+export function legacyIssueKeyRef(sourceSystem: string, sourceTable: string, sourceKey: string): string {
+  return createHash("sha256").update(`${sourceSystem}\n${sourceTable}\n${sourceKey}`, "utf8").digest("hex");
+}
+
+/**
+ * B-GRV-LEGADO-CONTEUDO (E1-04): união estável das razões de uma pendência, pelo delimitador canônico `;`.
+ * Preserva a ordem de primeira aparição (a razão já gravada fica na frente), descarta parte vazia e não
+ * repete razão. Não normaliza caixa, acento nem espaço. Sem razão nova, devolve a gravada intacta. Pura.
+ */
+export function mergeLegacyImportIssueReasons(existing: string, incoming: string): string {
+  const existingParts = existing.split(";").filter((part) => part !== "");
+  const incomingParts = incoming.split(";").filter((part) => part !== "");
+  if (incomingParts.every((part) => existingParts.includes(part))) return existing;
+  return [...new Set([...existingParts, ...incomingParts])].join(";");
+}
+
+export const LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION = "legacy_import.issue.reason_after_decision";
+
+export type LegacyImportIssueUpsertInput = {
+  readonly tenantId: string;
+  readonly importBatchId: string;
+  readonly issue: LegacyImportIssueDraft;
+  readonly actorUserId?: string | null;
+};
+
+/**
+ * B-GRV-LEGADO-CONTEUDO (E1-02/E1-03/E1-04): grava a pendência de uma carga do legado sem perder razão.
+ * Roda dentro da transação já aberta pelo importador (sob `withTenantRls` da organização da carga).
+ * - ausente: cria;
+ * - aberta: incorpora a razão nova à gravada (`mergeLegacyImportIssueReasons`); sem razão nova, não escreve;
+ * - já decidida (resolved/accepted/promoted): NÃO é alterada; a razão nova fica só no histórico da pendência
+ *   (`audit_logs`, ação `legacy_import.issue.reason_after_decision`), para revisão — D-DONO-1812-RESPOSTAS-1045
+ *   item 2. O histórico não repete a mesma razão num replay.
+ * Prova de duas passagens SEQUENCIAIS: uma carga do legado por vez em cada organização
+ * (D-DONO-1812-RESPOSTAS-MANHA item 12); corrida simultânea é do B-GRV-LEGADO-IDEMPOTENCIA.
+ */
+export async function upsertLegacyImportIssuePreservingReasons(
+  tx: Prisma.TransactionClient,
+  input: LegacyImportIssueUpsertInput,
+): Promise<void> {
+  const { tenantId, importBatchId, issue } = input;
+  const actorUserId = input.actorUserId ?? null;
+  const existing = await tx.legacyImportIssue.findFirst({
+    where: {
+      tenant_id: tenantId,
+      import_batch_id: importBatchId,
+      source_table: issue.sourceTable,
+      source_key_ref: issue.sourceKeyRef,
+      issue_code: issue.issueCode,
+    },
+    select: { id: true, state: true, reason: true },
+  });
+  if (existing === null) {
+    await tx.legacyImportIssue.create({
+      data: {
+        tenant_id: tenantId,
+        import_batch_id: importBatchId,
+        source_table: issue.sourceTable,
+        source_key_ref: issue.sourceKeyRef,
+        issue_code: issue.issueCode,
+        severity: issue.severity,
+        reason: issue.reason,
+        created_by: actorUserId,
+        updated_by: actorUserId,
+      },
+    });
+    return;
+  }
+  const merged = mergeLegacyImportIssueReasons(existing.reason, issue.reason);
+  if (merged === existing.reason) return;
+  const changed = await tx.legacyImportIssue.updateMany({
+    where: { tenant_id: tenantId, id: existing.id, state: "open" },
+    data: { reason: merged, updated_by: actorUserId },
+  });
+  if (changed.count === 1) return;
+
+  // Pendência já decidida: a decisão humana fica intacta; a razão nova vai só para o histórico.
+  const recorded = new Set<string>(existing.reason.split(";"));
+  const previous = await tx.auditLog.findMany({
+    where: {
+      tenant_id: tenantId,
+      entity: "legacy_import_issue",
+      entity_id: existing.id,
+      action: LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION,
+    },
+    select: { metadata: true },
+  });
+  for (const entry of previous) {
+    const reasons = (entry.metadata as { readonly new_reasons?: unknown } | null)?.new_reasons;
+    if (Array.isArray(reasons)) for (const reason of reasons) if (typeof reason === "string") recorded.add(reason);
+  }
+  const newReasons = [...new Set(issue.reason.split(";").filter((part) => part !== "" && !recorded.has(part)))];
+  if (newReasons.length === 0) return;
+  await tx.auditLog.create({
+    data: {
+      tenant_id: tenantId,
+      actor_user_id: actorUserId,
+      action: LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION,
+      entity: "legacy_import_issue",
+      entity_id: existing.id,
+      metadata: { issue_code: issue.issueCode, state: existing.state, new_reasons: newReasons },
+    },
+  });
+}
+
+export function reconcileLegacyImportCounters(counters: LegacyImportCounters): { rowsRead: bigint; accounted: bigint } {
+  const accounted = counters.rowsWritten + counters.rowsHeld + counters.rowsSkippedStructureOnly;
+  if (counters.rowsRead !== accounted) {
+    throw new LegacyImportIssueError(409, "legacy_import_rows_not_reconciled");
+  }
+  return { rowsRead: counters.rowsRead, accounted };
+}
+
+export function sumLegacyMoneyCents(
+  rows: readonly { readonly recordClass: string; readonly cents: string | null }[],
+): { readonly includedCents: string; readonly excludedTestRows: number; readonly note: string } {
+  let total = 0n;
+  let excluded = 0;
+  for (const row of rows) {
+    if (row.recordClass === "test") {
+      excluded += 1;
+      continue;
+    }
+    if (row.cents !== null) total += BigInt(row.cents);
+  }
+  return {
+    includedCents: total.toString(),
+    excludedTestRows: excluded,
+    note: `${excluded} ${excluded === 1 ? "linha" : "linhas"} de teste ${excluded === 1 ? "preservada" : "preservadas"} e ${excluded === 1 ? "excluída" : "excluídas"} do total.`,
+  };
+}
+
+export class LegacyImportIssueError extends Error {
+  readonly code = "LEGACY_IMPORT_ISSUE_ERROR";
+  constructor(readonly statusCode: number, readonly reason: string) {
+    super(reason === "legacy_import_blocking_issues_open" ? "O lote possui pendência bloqueante aberta." : "A decisão da área de espera é inválida.");
+    this.name = "LegacyImportIssueError";
+  }
+}
+
+function issue(
+  input: Pick<LegacyRowClassificationInput, "sourceTable" | "sourceKeyRef">,
+  issueCode: LegacyImportIssueDraft["issueCode"],
+  severity: LegacyImportIssueDraft["severity"],
+  reason: string,
+): LegacyImportIssueDraft {
+  return { sourceTable: input.sourceTable, sourceKeyRef: input.sourceKeyRef, issueCode, severity, reason };
+}
+
+const MIN_PLAUSIBLE_BUSINESS_YEAR = 1900;
+const MAX_PLAUSIBLE_BUSINESS_YEAR = 2099;
+
+function parseBusinessDate(value: unknown): Date | null {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T12:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;
+  const year = parsed.getUTCFullYear();
+  if (year < MIN_PLAUSIBLE_BUSINESS_YEAR || year > MAX_PLAUSIBLE_BUSINESS_YEAR) return null;
+  return parsed;
+}
+
+function requirePermission(actor: AuthenticatedActor, permission: string): void {
+  if (!actor.permissions.includes(permission as never)) throw new LegacyImportIssueError(403, "permission_required");
+}
+
+function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIssueDto {
+  return {
+    id: issueRecord.id,
+    importBatchId: issueRecord.import_batch_id,
+    sourceTable: issueRecord.source_table,
+    sourceKeyRef: issueRecord.source_key_ref,
+    issueCode: issueRecord.issue_code as LegacyImportIssueDto["issueCode"],
+    severity: issueRecord.severity as LegacyImportIssueDto["severity"],
+    state: issueRecord.state as LegacyImportIssueDto["state"],
+    reason: issueRecord.reason,
+    resolutionNote: issueRecord.resolution_note,
+    resolvedBy: issueRecord.resolved_by,
+    resolvedAt: issueRecord.resolved_at?.toISOString() ?? null,
+    createdAt: issueRecord.created_at.toISOString(),
+  };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function legacyImportIssueRepositoryStatus(reason: LegacyImportIssueRepositoryError["reason"]): number {
+  if (reason === "issue_not_found") return 404;
+  if (reason === "payouts_reconcile_required") return 403;
+  return 409;
+}

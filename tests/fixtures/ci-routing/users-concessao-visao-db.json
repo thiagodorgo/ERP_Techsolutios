@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/users-concessao-visao-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-USERS-CONCESSAO-PAINEL: exige PostgreSQL (papel sem bypass de RLS e base descartável migrada)."
+}

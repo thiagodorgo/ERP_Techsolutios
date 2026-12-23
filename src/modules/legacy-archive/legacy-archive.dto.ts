@@ -1,0 +1,106 @@
+import {
+  assertLegacyArchiveProjection,
+  isLegacyArchiveSourceTable,
+  LEGACY_ARCHIVE_PAYLOAD_SCHEMAS,
+  LegacyArchiveProjectionError,
+  type LegacyArchiveJsonValue,
+  type LegacyArchiveSourceTable,
+  payloadSchemaVersion,
+} from "./legacy-archive.types.js";
+
+export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
+
+export type LegacyArchiveRecordDto = {
+  readonly id: string;
+  readonly sourceTable: LegacyArchiveSourceTable;
+  readonly recordClass: string;
+  readonly periodState: string;
+  readonly businessDate: string | null;
+  readonly payloadSchemaVersion: string;
+  readonly payload: Readonly<Record<string, LegacyArchiveJsonValue | typeof LEGACY_CREDENTIAL_REMOVED>>;
+  readonly importedAt: string;
+};
+
+export type LegacyArchiveRecordDtoSource = {
+  readonly id: unknown;
+  readonly source_table: unknown;
+  readonly record_class: unknown;
+  readonly period_state: unknown;
+  readonly business_date: unknown;
+  readonly payload: unknown;
+  readonly payload_schema_version: unknown;
+  readonly imported_at: unknown;
+};
+
+export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): LegacyArchiveRecordDto {
+  const id = requireNonBlankString(source.id, "id_invalid");
+  const sourceTable = requireSourceTable(source.source_table);
+  const recordClass = requireNonBlankString(source.record_class, "record_class_invalid");
+  const periodState = requireNonBlankString(source.period_state, "period_state_invalid");
+  const expectedVersion = payloadSchemaVersion(sourceTable);
+  if (source.payload_schema_version !== expectedVersion) {
+    throw new LegacyArchiveDtoError("payload_schema_version_mismatch");
+  }
+
+  try {
+    assertLegacyArchiveProjection(sourceTable, source.payload);
+  } catch (error) {
+    if (error instanceof LegacyArchiveProjectionError) {
+      throw new LegacyArchiveDtoError(`unsafe_payload:${error.reason}`);
+    }
+    throw error;
+  }
+
+  const payload: Record<string, LegacyArchiveJsonValue | typeof LEGACY_CREDENTIAL_REMOVED> = {
+    ...source.payload,
+  };
+  for (const field of LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[sourceTable].redactedFields) {
+    payload[field] = LEGACY_CREDENTIAL_REMOVED;
+  }
+
+  return {
+    id,
+    sourceTable,
+    recordClass,
+    periodState,
+    businessDate: requireNullableDate(source.business_date, "business_date_invalid"),
+    payloadSchemaVersion: expectedVersion,
+    payload,
+    importedAt: requireDate(source.imported_at, "imported_at_invalid").toISOString(),
+  };
+}
+
+export class LegacyArchiveDtoError extends Error {
+  readonly code = "invalid_legacy_archive_dto";
+
+  constructor(readonly reason: string) {
+    super(`invalid_legacy_archive_dto: ${reason}`);
+    this.name = "LegacyArchiveDtoError";
+  }
+}
+
+function requireSourceTable(value: unknown): LegacyArchiveSourceTable {
+  if (typeof value !== "string" || !isLegacyArchiveSourceTable(value)) {
+    throw new LegacyArchiveDtoError("source_table_invalid");
+  }
+  return value;
+}
+
+function requireNonBlankString(value: unknown, reason: string): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new LegacyArchiveDtoError(reason);
+  }
+  return value;
+}
+
+function requireDate(value: unknown, reason: string): Date {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    throw new LegacyArchiveDtoError(reason);
+  }
+  return value;
+}
+
+function requireNullableDate(value: unknown, reason: string): string | null {
+  if (value === null) return null;
+  return requireDate(value, reason).toISOString();
+}

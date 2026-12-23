@@ -52,6 +52,7 @@ export function sendRouteError(response: Response, error: unknown): void {
         code: error.code,
         reason: error.reason,
         message: publicText(error.message, UNEXPECTED_ERROR_MESSAGE),
+        ...(error.field ? { field: error.field } : {}),
       },
     });
     return;
@@ -128,6 +129,7 @@ function isRouteError(error: unknown): error is {
   readonly code: string;
   readonly reason: string;
   readonly message: string;
+  readonly field?: string;
 } {
   return (
     typeof error === "object" &&

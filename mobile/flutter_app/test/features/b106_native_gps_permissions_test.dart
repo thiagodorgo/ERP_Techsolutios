@@ -38,7 +38,7 @@ void main() {
       final result = await provider.currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('Servico de localizacao desligado'));
+      expect(result.safeMessage, contains('Serviço de localização desligado'));
       expect(port.currentPositionCalls, 0);
     });
 
@@ -78,7 +78,7 @@ void main() {
       final result = await _provider(port, accepted: true).currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('Permissao de localizacao negada'));
+      expect(result.safeMessage, contains('Permissão de localização negada'));
       expect(result.safeMessage, isNot(contains('-23.')));
     });
 
@@ -89,7 +89,7 @@ void main() {
       final result = await _provider(port, accepted: true).currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('configuracoes'));
+      expect(result.safeMessage, contains('configurações'));
       expect(port.requestPermissionCalls, 0);
       expect(port.currentPositionCalls, 0);
     });
@@ -169,28 +169,46 @@ void main() {
       await tester.pumpWidget(_cardApp(deviceProvider: provider));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Enviar localizacao agora'));
+      await tester.tap(find.text('Enviar localização agora'));
       await tester.pumpAndSettle();
 
       expect(provider.currentLocationCalls, 1);
     });
 
-    test('13. adapter nao referencia stream nem timer', () {
+    test('13. adapter nao referencia stream de posicao, timer nem segundo '
+        'plano; o unico stream e o do estado do servico (B-LOC-GATE-APP)', () {
       final source = File(
         'lib/core/location/geolocator_device_location_provider.dart',
       ).readAsStringSync();
       final forbidden = [
         'getPosition'
             'Stream',
-        'getServiceStatus'
-            'Stream',
         'Timer'
             '.periodic',
+        'Timer(',
+        'Background',
+        'background',
       ];
 
       for (final term in forbidden) {
         expect(source, isNot(contains(term)));
       }
+
+      // O portão (B-LOC-GATE-APP) escuta só o estado do serviço de
+      // localização: exatamente uma chamada, e ela é o corpo inteiro do
+      // método da porta.
+      final serviceStream = RegExp(
+        'getServiceStatus'
+        'Stream',
+      );
+      expect(serviceStream.allMatches(source).length, 1);
+      final body = RegExp(
+        r'Stream<geo\.ServiceStatus> serviceStatusStream\(\) \{\s*'
+        r'return geo\.Geolocator\.getServiceStatus'
+        r'Stream\(\);\s*\}',
+      );
+      expect(body.allMatches(source).length, 1);
+      expect(RegExp('Stream<').allMatches(source).length, 2);
     });
 
     test('14. AutoSyncCoordinator continua sem captura automatica', () async {
@@ -284,7 +302,7 @@ void main() {
 
         final result = await provider.currentLocation();
 
-        expect(result.safeMessage, contains('configuracoes'));
+        expect(result.safeMessage, contains('configurações'));
         expect(result.safeMessage, isNot(contains('-23.')));
         expect(result.safeMessage, isNot(contains('tenant')));
       },

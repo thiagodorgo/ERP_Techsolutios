@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M11-05F-mfa-login-challenges",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-LEG-M11-05F.",
+  "decisionRef": "prisma/migrations/20261204110000_add_mfa_login_challenge/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "mfa_login_challenges"
+    }
+  ]
+}

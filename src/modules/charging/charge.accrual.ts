@@ -34,6 +34,26 @@ export type AccrualParams = {
   readonly timezone: string; // yard.timezone
   readonly model: DailyModel;
   readonly cap: DailyCap;
+  readonly suspensions: readonly AccrualSuspension[];
+  // B-LEG-M03-03a (R-6) — termos da diária POR DATA, congelados no retrato do processo na abertura.
+  readonly dateRules?: DailyDateRules; // regras de meia-noite/pernoite (só DATE_BASED)
+  readonly dailyFreeAllowance?: number | null; // F — franquia da diária (parte inteira); null/0 = sem
+  readonly dailyItemCap?: number | null; // C — teto do item diária (parte inteira); null/0 = sem
+  // B-LEG-M03-CONFERENCIA-PERIODO — último dia ("AAAA-MM-DD", inclusive) já cobrado E recebido pelo sistema antigo.
+  // undefined = o processo não veio do antigo; null = o antigo não cobrou nada. Comparado como TEXTO, nunca por fuso.
+  readonly legacyBilledThrough?: string | null;
+};
+
+// As duas regras de data da R-6 (mutuamente exclusivas — a combinação é recusada no validador do perfil).
+export type DailyDateRules = {
+  readonly midnight: boolean; // meia-noite: nDue = D + 1
+  readonly overnight: boolean; // pernoite: nDue = D (mesmo dia = 0)
+};
+
+// Um intervalo em que a diária NÃO corre (leilão / legado congelado). `to` ausente = aberto até agora.
+export type AccrualSuspension = {
+  readonly from: Date;
+  readonly to?: Date;
 };
 
 // Um período de diária DEVIDO: ordinal (chave de idempotência DST-imune) + legenda de data local + o instante
@@ -47,7 +67,10 @@ export type DuePeriod = {
 export type AccrualSummary = {
   readonly nDue: number; // devidas pelo tempo decorrido (sem teto)
   readonly capCount: number | null; // teto em diárias (null = ilimitado)
-  readonly nAccrue: number; // min(nDue, cap) — o que efetivamente acumula
+  readonly nCharged: number; // max(0, nDue − F) — depois da franquia da diária (R-6)
+  readonly freeAllowanceCount: number; // períodos consumidos pela franquia (nDue − nCharged)
+  readonly nAccrue: number; // min(nCharged, C, cap do motor) − legacyCoveredCount — o que o ERP efetivamente acumula
+  readonly legacyCoveredCount: number; // diárias devidas que o sistema antigo já cobrou (contam no teto, não no ERP)
   readonly capReached: boolean;
 };
 
@@ -105,18 +128,6 @@ function zonedWallToUtc(w: LocalWallClock, timeZone: string): Date {
   return new Date(utc);
 }
 
-function daysInMonth(year: number, month1: number): number {
-  return new Date(Date.UTC(year, month1, 0)).getUTCDate();
-}
-
-// t0 + N meses de CALENDÁRIO (clamp do dia p/ meses curtos). 6 meses ≠ 180 dias.
-function addMonthsLocal(w: LocalWallClock, months: number): LocalWallClock {
-  const totalMonths = w.year * 12 + (w.month - 1) + months;
-  const year = Math.floor(totalMonths / 12);
-  const month = (totalMonths % 12) + 1;
-  return { year, month, day: Math.min(w.day, daysInMonth(year, month)), hour: w.hour, minute: w.minute, second: w.second };
-}
-
 // ── Aritmética de DATA-ONLY (proléptica, TZ-independente — sem DST) ─────────────────────────────────────────
 function dateStrToUtcMidnight(dateStr: string): number {
   const [year, month, day] = dateStr.split("-").map(Number);
@@ -137,43 +148,126 @@ function daysBetweenDateStr(from: string, to: string): number {
 }
 
 // ── Contagem por modelo ─────────────────────────────────────────────────────────────────────────────────────
-function rollingCount(t0: Date, asOf: Date): number {
-  const delta = asOf.getTime() - t0.getTime();
-  return delta <= 0 ? 0 : Math.floor(delta / MS_PER_DAY);
+// Soma da interseção de cada intervalo de suspensão com [t0, asOf] (ms). Intervalo aberto usa asOf como fim.
+function suspendedOverlapMs(suspensions: readonly AccrualSuspension[], t0: Date, asOf: Date): number {
+  let total = 0;
+  const start = t0.getTime();
+  const end = asOf.getTime();
+  for (const suspension of suspensions) {
+    const from = Math.max(suspension.from.getTime(), start);
+    const to = Math.min(suspension.to?.getTime() ?? end, end);
+    if (to > from) total += to - from;
+  }
+  return total;
 }
 
-function calendarCount(t0: Date, asOf: Date, timeZone: string): number {
-  if (asOf.getTime() <= t0.getTime()) return 0;
-  const start = localDateStr(t0, timeZone);
-  const end = localDateStr(asOf, timeZone);
-  return daysBetweenDateStr(start, end) + 1; // datas locais distintas em [t0, asOf], inclusivo
+function rollingCount(params: AccrualParams): number {
+  const delta = params.asOf.getTime() - params.t0.getTime();
+  if (delta <= 0) return 0;
+  const suspendedMs = suspendedOverlapMs(params.suspensions, params.t0, params.asOf);
+  const effective = delta - suspendedMs;
+  return effective <= 0 ? 0 : Math.floor(effective / MS_PER_DAY);
+}
+
+// Datas locais inteiramente suspensas (fechadas: estritamente entre from e to; abertas: todas depois de from).
+function suspendedLocalDates(params: AccrualParams): Set<string> {
+  const { suspensions, asOf, timezone } = params;
+  const start = localDateStr(params.t0, timezone);
+  const end = localDateStr(asOf, timezone);
+  const suspended = new Set<string>();
+  for (const suspension of suspensions) {
+    let fromDate = localDateStr(suspension.from, timezone);
+    if (fromDate < start) fromDate = start;
+    if (suspension.to) {
+      let toDate = localDateStr(suspension.to, timezone);
+      if (toDate > end) toDate = end;
+      const between = daysBetweenDateStr(fromDate, toDate) - 1; // estritamente entre: os dias de ida e volta cobram
+      for (let d = 1; d <= between; d += 1) suspended.add(addDaysToDateStr(fromDate, d));
+    } else {
+      const after = daysBetweenDateStr(fromDate, end); // todas depois do dia de ida (inclusive o fim do período)
+      for (let d = 1; d <= after; d += 1) suspended.add(addDaysToDateStr(fromDate, d));
+    }
+  }
+  return suspended;
+}
+
+function fullySuspendedDates(params: AccrualParams): number {
+  return suspendedLocalDates(params).size;
+}
+
+function calendarCount(params: AccrualParams): number {
+  if (params.asOf.getTime() <= params.t0.getTime()) return 0;
+  const start = localDateStr(params.t0, params.timezone);
+  const end = localDateStr(params.asOf, params.timezone);
+  const totalDates = daysBetweenDateStr(start, end) + 1; // datas locais distintas em [t0, asOf], inclusivo
+  const chargedDates = totalDates - fullySuspendedDates(params);
+  return chargedDates;
 }
 
 function countDue(params: AccrualParams): number {
-  return params.model === "ROLLING_24H"
-    ? rollingCount(params.t0, params.asOf)
-    : calendarCount(params.t0, params.asOf, params.timezone);
+  if (params.model === "ROLLING_24H") return rollingCount(params);
+  if (params.model === "DATE_BASED") return dateBasedCount(params);
+  return calendarCount(params);
 }
 
-// Teto em diárias pela DATA DE ENTRADA. null = ilimitado.
+// B-LEG-M03-03a (R-6) — DATE_BASED: D = diferença em dias entre a data LOCAL de entrada e a data local de
+// asOf, menos as datas inteiramente suspensas (mesma conta de suspensão do CALENDAR). asOf <= t0 → 0.
+// Contrato (tabela do plano): padrão max(1, D) · meia-noite D + 1 · pernoite D (mesmo dia = 0). A
+// combinação das duas regras não chega aqui (o validador do perfil recusa com 422).
+function dateBasedCount(params: AccrualParams): number {
+  if (params.asOf.getTime() <= params.t0.getTime()) return 0;
+  const start = localDateStr(params.t0, params.timezone);
+  const end = localDateStr(params.asOf, params.timezone);
+  const dayDiff = daysBetweenDateStr(start, end) - fullySuspendedDates(params);
+  if (params.dateRules?.midnight) return dayDiff + 1;
+  if (params.dateRules?.overnight) return dayDiff;
+  return Math.max(1, dayDiff);
+}
+
+// Teto em diárias pela DATA DE ENTRADA. 180 para tudo, exceto o legado de 30 (D-DONO-2311-DIARIA-AUDIO, P13 "para tudo").
+const DAILY_CAP_DAYS = 180;
+
 function capCountFor(params: AccrualParams): number | null {
-  if (params.cap === "UNLIMITED") return null;
   if (params.cap === "THIRTY_DAYS_LEGACY") return 30;
-  // SIX_MONTHS: capDate = t0 + 6 meses de calendário no TZ; conta as diárias ATÉ ele sob o MESMO modelo.
-  const capDate = zonedWallToUtc(addMonthsLocal(localWallClock(params.t0, params.timezone), 6), params.timezone);
-  return countDue({ ...params, asOf: capDate });
+  return DAILY_CAP_DAYS;
+}
+
+// Instante real em que o relógio fora-do-leilão marca outOfAuctionMs (soma as suspensões já atravessadas).
+function instantForRollingPeriod(outOfAuctionMs: number, params: AccrualParams): Date {
+  let instant = params.t0.getTime() + outOfAuctionMs;
+  for (const suspension of params.suspensions) {
+    const from = suspension.from.getTime();
+    if (from > instant) continue;
+    const to = suspension.to?.getTime() ?? params.asOf.getTime();
+    const duration = to - from;
+    if (duration > 0) instant += duration;
+  }
+  return new Date(instant);
 }
 
 // Instante/legenda representativos do período N.
 function periodFor(n: number, params: AccrualParams): DuePeriod {
   if (params.model === "ROLLING_24H") {
-    // Diária N cobre [t0+(N-1)·24h, t0+N·24h); legenda = data local do INÍCIO do bloco.
-    const refInstant = new Date(params.t0.getTime() + (n - 1) * MS_PER_DAY);
+    // Diária N nasce no instante em que o relógio fora-do-leilão marca (N-1)·24h; a suspensão empurra esse instante.
+    const refInstant = instantForRollingPeriod((n - 1) * MS_PER_DAY, params);
     return { periodSeq: n, refDate: localDateStr(refInstant, params.timezone), refInstant };
   }
-  // CALENDAR: N-ésima data local a partir da data de entrada; instante = meio-dia local (DST-inequívoco).
+  // CALENDAR: N-ésima data local COBRADA (pula as datas inteiramente suspensas); instante = meio-dia local.
+  // DATE_BASED (R-6): a legenda do período k é a (k + F)-ésima data local não suspensa a partir da entrada.
+  const suspended = suspendedLocalDates(params);
   const startStr = localDateStr(params.t0, params.timezone);
-  const refDate = addDaysToDateStr(startStr, n - 1);
+  const target = n + (params.model === "DATE_BASED" ? integerTerm(params.dailyFreeAllowance) : 0);
+  let refDate = startStr;
+  let charged = 0;
+  for (let cursor = startStr; ; cursor = addDaysToDateStr(cursor, 1)) {
+    if (!suspended.has(cursor)) {
+      charged += 1;
+      if (charged === target) {
+        refDate = cursor;
+        break;
+      }
+    }
+  }
   const [year, month, day] = refDate.split("-").map(Number);
   const refInstant = zonedWallToUtc({ year, month, day, hour: 12, minute: 0, second: 0 }, params.timezone);
   return { periodSeq: n, refDate, refInstant };
@@ -183,19 +277,94 @@ function periodFor(n: number, params: AccrualParams): DuePeriod {
 export function summarizeAccrual(params: AccrualParams): AccrualSummary {
   const nDue = countDue(params);
   const capCount = capCountFor(params);
-  const nAccrue = capCount === null ? nDue : Math.min(nDue, capCount);
-  return { nDue, capCount, nAccrue, capReached: capCount !== null && nDue >= capCount };
+  // R-6: franquia da diária (F) primeiro; depois o teto do ITEM (C); o teto do motor (180/30) por último e
+  // nunca afrouxado pelo teto do item. F e C são a parte inteira dos valores congelados no retrato.
+  const nCharged = Math.max(0, nDue - integerTerm(params.dailyFreeAllowance));
+  const itemCap = integerTerm(params.dailyItemCap);
+  const afterItemCap = itemCap > 0 ? Math.min(nCharged, itemCap) : nCharged;
+  const grossAccrue = capCount === null ? afterItemCap : Math.min(afterItemCap, capCount);
+  // O teto e a franquia contam da entrada original; os dias que o antigo já cobrou saem DEPOIS deles.
+  const legacyCoveredCount = countLegacyCovered(params, grossAccrue);
+  const nAccrue = grossAccrue - legacyCoveredCount;
+  return {
+    nDue,
+    capCount,
+    nCharged,
+    freeAllowanceCount: nDue - nCharged,
+    nAccrue,
+    legacyCoveredCount,
+    capReached: capCount !== null && nCharged >= capCount,
+  };
+}
+
+// B-LEG-M03-CONFERENCIA-PERIODO — quantas das diárias devidas (do primeiro período em diante) o sistema antigo já
+// cobrou: as que têm data até o último dia informado. Nos modelos de 24 horas e de calendário a etiqueta da diária não
+// pula os dias grátis, então a franquia desloca a busca; no modelo por data o periodFor já desloca.
+export function countLegacyCovered(params: AccrualParams, grossAccrue: number): number {
+  const through = params.legacyBilledThrough;
+  if (!through) return 0;
+  const shift = params.model === "DATE_BASED" ? 0 : integerTerm(params.dailyFreeAllowance);
+  let covered = 0;
+  while (covered < grossAccrue && periodFor(covered + 1 + shift, params).refDate <= through) covered += 1;
+  return covered;
 }
 
 // Lista ORDENADA dos períodos devidos [1..nAccrue] com legenda de data + instante de resolução de tarifa.
 // PURA e determinística: re-run com o mesmo asOf devolve o mesmo conjunto (idempotência à montante do repo).
 export function computeDuePeriods(params: AccrualParams): readonly DuePeriod[] {
-  const { nAccrue } = summarizeAccrual(params);
+  const { nAccrue, legacyCoveredCount } = summarizeAccrual(params);
+  // Com dias já cobrados no antigo, a etiqueta pula também os dias grátis (a MESMA busca de countLegacyCovered): sem
+  // isso uma diária do ERP sairia com a data de um dia que o recibo antigo já traz. Sem data do antigo, nada muda.
+  const labelShift = params.legacyBilledThrough && params.model !== "DATE_BASED" ? integerTerm(params.dailyFreeAllowance) : 0;
+  const skipped = legacyCoveredCount + labelShift;
   const periods: DuePeriod[] = [];
   for (let n = 1; n <= nAccrue; n += 1) {
-    periods.push(periodFor(n, params));
+    const period = periodFor(n + skipped, params);
+    periods.push(skipped === 0 ? period : { ...period, periodSeq: n });
   }
   return periods;
+}
+
+// "Parte inteira" dos termos congelados (R-6): DECIMAL(20,6) → nº inteiro de diárias. NULL/0/ausente = sem termo.
+function integerTerm(value: number | null | undefined): number {
+  if (value === null || value === undefined) return 0;
+  const asInteger = Math.trunc(Number(value));
+  return Number.isFinite(asInteger) && asInteger > 0 ? asInteger : 0;
+}
+
+// Contexto mínimo para montar os parâmetros do motor (compatível estruturalmente com o AccrualContext do
+// charging — que carrega as quatro colunas do retrato do processo).
+export type AccrualParamsSource = {
+  readonly enteredAt?: Date; // t0 (entered_at); ausente ⇒ nada acumula
+  readonly timezone: string;
+  readonly model: DailyModel;
+  readonly cap: DailyCap;
+  readonly suspensions: readonly AccrualSuspension[];
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null;
+  readonly dailyItemCap?: number | null;
+  readonly legacyBilledThrough?: string | null;
+};
+
+// B-LEG-M03-03a (R-6/A-06) — CONSTRUTOR ÚNICO dos parâmetros do motor: todo ponto que chama o motor monta
+// AccrualParams por aqui (guarda de fonte: tests/charging-accrual-params-guard.test.ts).
+export function buildAccrualParams(ctx: AccrualParamsSource, asOf: Date): AccrualParams {
+  if (!ctx.enteredAt) {
+    throw new Error("buildAccrualParams: context without enteredAt (t0)");
+  }
+  return {
+    t0: ctx.enteredAt,
+    asOf,
+    timezone: ctx.timezone,
+    model: ctx.model,
+    cap: ctx.cap,
+    suspensions: ctx.suspensions,
+    dateRules: { midnight: ctx.dailyDateMidnightRule === true, overnight: ctx.dailyDateOvernightRule === true },
+    dailyFreeAllowance: integerTerm(ctx.dailyFreeAllowance),
+    dailyItemCap: integerTerm(ctx.dailyItemCap),
+    ...(ctx.legacyBilledThrough === undefined ? {} : { legacyBilledThrough: ctx.legacyBilledThrough }),
+  };
 }
 
 function pad2(value: number): string {

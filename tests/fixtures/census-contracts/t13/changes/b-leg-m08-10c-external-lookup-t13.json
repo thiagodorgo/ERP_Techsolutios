@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-10c-external-lookup-t13",
+  "reason": "Registra no ratchet T13 derivado a chave do auxiliar de leitura da transição única da consulta externa (B-LEG-M08-10C, PR #741), com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M08-10C-PR-741",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/parties/external-lookup/external-lookup-prisma.repository.ts\t-.settledReservation\ttx\tRAW-SQL($queryRaw)\texternal_lookup_reservations\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada."
+    }
+  ]
+}

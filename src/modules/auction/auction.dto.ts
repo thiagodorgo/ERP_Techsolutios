@@ -1,6 +1,7 @@
 import {
   maskEdictReference,
 } from "./auction.validators.js";
+import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import type {
   AuctionAttempt,
   AuctionClassification,
@@ -12,6 +13,60 @@ import type {
   RecordSaleResult,
   RegisterEdictResult,
 } from "./auction.types.js";
+import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionPickupState, AuthorizeAuctionPickupResult, PickupReplacementResult, RecordAuctionPickupResult } from "./auction.types.js";
+
+export function toAuctionEventDto(event: AuctionEventRecord) {
+  return { id: event.id, branch_id: event.branchId,
+    ...(event.branchName === null ? {} : { branch_name: event.branchName }),
+    name: event.name,
+    auction_on: event.auctionOn.toISOString().slice(0, 10), edict_on: event.edictOn?.toISOString().slice(0, 10) ?? null,
+    classification: event.classification, legacy_classification_label: event.legacyClassificationLabel,
+    classification_pending: Boolean(event.legacyClassificationLabel && !event.classification),
+    status: event.status, version: event.version, published_at: event.publishedAt?.toISOString() ?? null,
+    cancelled_at: event.cancelledAt?.toISOString() ?? null, cancelled_reason: event.cancelledReason,
+    created_at: event.createdAt.toISOString(), updated_at: event.updatedAt.toISOString() };
+}
+
+export function toAuctionEventChangeDto(change: AuctionEventChangeRecord) {
+  return { id: change.id, version: change.version, actor_id: change.actorId, reason: change.reason,
+    before: change.before, after: change.after, created_at: change.createdAt.toISOString() };
+}
+
+export function toAuctionLotDto(lot: AuctionLotRecord) {
+  return { id: lot.id, event_id: lot.eventId, process_id: lot.processId, classification: lot.classification,
+    legacy_classification_label: lot.legacyClassificationLabel,
+    classification_pending: Boolean(lot.legacyClassificationLabel && !lot.classification), status: lot.status,
+    // B-LEG-M06-04: novos campos do lote (allowlist: sem tenant_id, sem PII)
+    lot_number: lot.lotNumber ?? null,
+    withdrawn_at: lot.withdrawnAt ? lot.withdrawnAt.toISOString() : null,
+    withdraw_reason: lot.withdrawReason ?? null,
+    created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
+}
+
+// G-02 (§2.8, P-EM749 = A): DTO público do lote em massa — allowlist; sem tenantId; saldo só com charging:project.
+export function toAuctionLotMassItemDto(lot: AuctionLotRecord, created: boolean, canProject: boolean) {
+  const base = toAuctionLotDto(lot);
+  const balance = canProject
+    ? { balance_snapshot: lot.balanceSnapshot, balance_as_of: lot.balanceAsOf, balance_as_of_source: lot.balanceAsOfSource }
+    : { balance_restricted: true as const };
+  return { lot: { ...base, ...balance }, created };
+}
+
+export function toAuctionLotWithProcessDto(
+  lot: AuctionLotRecord,
+  process: AuctionLotProcessSnapshot | null,
+  processRestricted: boolean,
+) {
+  return { ...toAuctionLotDto(lot),
+    process: process ? {
+      plate: process.plate,
+      vehicle_label: process.vehicleLabel,
+      vehicle_type_name: process.vehicleTypeName,
+      entered_at: process.enteredAt ? process.enteredAt.toISOString() : null,
+      restriction_alerts: process.restrictionAlerts,
+    } : null,
+    process_restricted: processRestricted };
+}
 
 // Labels PT-BR (neutralidade white-label: "leilão/arrematação/reciclagem/sucata/autoridade", NUNCA "polícia").
 const OUTCOME_LABELS: Record<AuctionOutcome, string> = {
@@ -61,6 +116,17 @@ export function toAuctionEdictDto(edict: AuctionEdict, canAppraise = false) {
   };
 }
 
+// E-DONO-180 (b) — resíduo de 1ª ordem: max(0, dívida congelada − valor arrematado), em centavos exatos (NUNCA float).
+// DERIVADO dos dois operandos JÁ persistidos e imutáveis na linha SOLD; não cria coluna. Herda a visibilidade de
+// debt_snapshot_amount (o campo só emerge onde o snapshot emerge). null quando não há fotografia (não é linha SOLD
+// com snapshot). "0.00" quando a venda cobre a dívida.
+function residualFromSale(debtSnapshotAmount: string | null | undefined, soldAmount: string | null | undefined): string | null {
+  if (debtSnapshotAmount === undefined || debtSnapshotAmount === null) return null;
+  const sold = soldAmount === undefined || soldAmount === null ? "0.00" : soldAmount;
+  const residualCents = moneyToCents(debtSnapshotAmount) - moneyToCents(sold);
+  return centsToMoney(Math.max(0, residualCents));
+}
+
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (impound:read/transition). notes é dado de domínio visível ao operador autorizado (RLS + permissão), mas JAMAIS
 // entra no payload da cadeia nem no audit.
@@ -91,6 +157,11 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false) {
       strikeCount: view.strikeCount,
       maxAttempts: view.maxAttempts,
       status: view.status,
+      resalePending: view.resalePending,
+      custodySeq: view.custodySeq ?? null,
+      closeBlockedReason: view.closeBlockedReason ?? null,
+      financialInstitutionId: view.financialInstitutionId ?? null,
+      financialInstitutionName: view.financialInstitutionName ?? null,
       // Elegível quando ainda não esgotou o teto de rodadas (visão HINT p/ a UI; o backend é a autoridade).
       strikesRemaining: Math.max(view.maxAttempts - view.strikeCount, 0),
     },
@@ -123,10 +194,21 @@ export function toRecordAttemptDto(result: RecordAttemptResult) {
 }
 
 // Ω5P PR-13b — registro do resultado (arremate SOLD / inadimplência NO_PAYMENT): a linha + created (idempotência).
+// B-LEG-M06-04: inclui debt_snapshot + frozen_at (allowlist: sem tenant_id, sem PII do arrematante)
 export function toRecordSaleDto(result: RecordSaleResult) {
+  const attempt = result.attempt as typeof result.attempt & { debtSnapshotAmount?: string | null; debtSnapshotAt?: Date | null; lotNumber?: string | null; externalRef?: string | null; origin?: string | null };
   return {
     data: {
-      attempt: toAuctionAttemptDto(result.attempt),
+      attempt: { ...toAuctionAttemptDto(result.attempt),
+        debt_snapshot_amount: attempt.debtSnapshotAmount ?? null,
+        debt_snapshot_at: attempt.debtSnapshotAt ? attempt.debtSnapshotAt.toISOString() : null,
+        // E-DONO-180 (b): o que a venda não cobrir fica ANOTADO (mesma visibilidade de debt_snapshot_amount).
+        saldo_devedor_residual: residualFromSale(attempt.debtSnapshotAmount, result.attempt.soldAmount),
+        lot_number: attempt.lotNumber ?? null,
+        external_ref: attempt.externalRef ?? null,
+        origin: attempt.origin ?? null,
+      },
+      frozen_at: (result as unknown as { frozenAt?: Date | null }).frozenAt ? (result as unknown as { frozenAt: Date }).frozenAt.toISOString() : null,
       created: result.created,
       status: result.status,
     },
@@ -136,4 +218,100 @@ export function toRecordSaleDto(result: RecordSaleResult) {
 // Ω5P PR-13b — registro da AVALIAÇÃO sigilosa (auction:appraise): o edital com os valores expostos (canAppraise=true).
 export function toSetAppraisalDto(edict: AuctionEdict) {
   return { data: { edict: toAuctionEdictDto(edict, true) } };
+}
+
+// B-LEG-M06-04 — resultado em lote (recordResults): 207 Multi-Status, lista de linhas por item
+// §2.8: sem tenant_id, sem PII de arrematante, sem path/base64, sold_amount/winner_ref só no attempt
+export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }) {
+  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows } };
+}
+
+// B-LEG-M06-04 — importação de arquivo (importResults): import_id, sha, contagens, linhas
+// §2.8: file_name sem path; sha+contagens; sem base64/bucket/key; linhas só com row/status/code/reason/attempt_id.
+export function toImportResultsDto(result: { readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly replayedCount?: number; readonly rejectedCount?: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }) {
+  return { data: { import_id: result.importId ?? null, file_sha256: result.fileSha256 ?? null,
+    row_count: result.rowCount, applied_count: result.appliedCount,
+    replayed_count: result.replayedCount ?? 0, rejected_count: result.rejectedCount ?? 0,
+    status: result.status, rows: result.rows, created: result.created } };
+}
+
+// B-LEG-M06-04 — retirada de lote (withdrawLot): lote atualizado
+// §2.8: sem tenant_id, sem PII, withdraw_reason (motivo público do ato)
+export function toWithdrawLotDto(result: unknown) {
+  if (!result || typeof result !== "object") return { data: null };
+  const lot = result as { lot?: unknown; processStatus?: string };
+  return { data: { lot: lot.lot ? toAuctionLotDto(lot.lot as AuctionLotRecord) : null, process_status: lot.processStatus ?? null } };
+}
+
+// ── B-LEG-M06-05a — retirada física pelo arrematante (allowlist §2.8) ──
+// Placa só com os 3 primeiros caracteres; nenhum nome, documento, contato, referência documental ou observação.
+function maskPickupPlate(plate: string | null): string | null {
+  if (!plate) return null;
+  return `${plate.slice(0, 3)}****`;
+}
+
+export function toAuctionPickupProjectionDto(state: AuctionPickupState | undefined) {
+  const authorization = state?.authorization;
+  const pickup = state?.pickup;
+  return {
+    pickupAuthorization: authorization
+      ? {
+          id: authorization.id,
+          soldRound: authorization.soldRound,
+          version: state?.versionCount ?? 1,
+          supersedesId: authorization.supersedesId,
+          collectorIsWinner: authorization.collectorPartyId === authorization.winnerPartyId,
+          collectorRelationship: authorization.collectorRelationship,
+          hasAuthorizationDocument: authorization.authorizationDocumentReference !== null,
+          transport: {
+            modality: authorization.transport.modality,
+            plate: maskPickupPlate(authorization.transport.plate),
+            hasCarrier: authorization.transport.carrierName !== null,
+          },
+          restrictionAlerts: authorization.restrictionAlerts.map((alert) => ({ type: alert.type, label: alert.label })),
+          authorizedAt: authorization.authorizedAt.toISOString(),
+          termTemplateVersion: authorization.termTemplateVersion,
+        }
+      : null,
+    pickup: pickup
+      ? { id: pickup.id, exitId: pickup.processExitId, authorizationId: pickup.authorizationId, pickedUpAt: pickup.pickedUpAt.toISOString(), termTemplateVersion: pickup.termTemplateVersion }
+      : null,
+  };
+}
+
+export function toAuthorizePickupDto(result: AuthorizeAuctionPickupResult) {
+  return {
+    data: {
+      authorizationId: result.authorization.id,
+      soldRound: result.authorization.soldRound,
+      authorizedAt: result.authorization.authorizedAt.toISOString(),
+      restrictionAlerts: result.authorization.restrictionAlerts.map((alert) => ({ type: alert.type, label: alert.label })),
+      created: result.created,
+    },
+  };
+}
+
+export function toRecordPickupDto(result: RecordAuctionPickupResult) {
+  return {
+    data: {
+      pickupId: result.pickup.id,
+      exitId: result.pickup.processExitId,
+      authorizationId: result.pickup.authorizationId,
+      pickedUpAt: result.pickup.pickedUpAt.toISOString(),
+      status: "TRANSFERRED_OUT",
+      created: result.created,
+    },
+  };
+}
+
+export function toReplacePickupDto(result: PickupReplacementResult) {
+  return {
+    data: {
+      authorizationId: result.authorization.id,
+      revokedAuthorizationId: result.revocation.revokedAuthorizationId,
+      revocationId: result.revocation.id,
+      authorizedAt: result.authorization.authorizedAt.toISOString(),
+      created: result.created,
+    },
+  };
 }

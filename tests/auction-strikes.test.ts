@@ -18,6 +18,7 @@ import {
   resetAuctionRuntimeForTests,
 } from "../src/modules/auction/auction.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -48,6 +49,15 @@ async function makeEligibleProcess(tenantId: string): Promise<Ctx> {
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: new Date(Date.now() - 90 * MS_PER_DAY),
     actorId: undefined,
+  });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date(Date.now() - 90 * MS_PER_DAY), actorId: undefined },
   });
   await impound.applyTransition({
     tenantId,
@@ -103,6 +113,7 @@ test("(3) 2 rodadas desertas ⇒ strikeCount=2 mas processo SEGUE AUCTION_ELIGIB
   assert.equal(process?.status, "AUCTION_ELIGIBLE", "2º strike NÃO sucateia em PR-12");
   assert.equal(process?.frozenAt, undefined, "NÃO congela (a sucata/T_stop é PR-13)");
 
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   const view = await auction.get(who, ctx.processId);
   assert.equal(view.strikeCount, 2);
   assert.equal(view.attempts.length, 2);
@@ -129,6 +140,7 @@ test("(4) idempotência: recordAttempt round_number=1 duas vezes ⇒ 1 strike, s
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "AUCTION_ELIGIBLE");
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }); // B-LEG-M06-05a: o GET aplica o alcance (G-01)
   const view = await auction.get(who, ctx.processId);
   assert.equal(view.attempts.length, 1, "exatamente 1 tentativa registrada");
   // Exatamente 1 AUCTION_CLOSED na cadeia (a 2ª chamada NÃO encadeia evento).

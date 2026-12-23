@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
 
@@ -32,7 +32,7 @@ class WorkOrderStepper extends StatelessWidget {
 
     return Semantics(
       container: true,
-      label: 'Progresso da execucao',
+      label: 'Progresso da execução',
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -66,9 +66,9 @@ class _StepCell extends StatelessWidget {
     final Color labelColor;
     switch (step.state) {
       case WorkOrderStepState.done:
-        circleBg = ErpMobileTheme.success;
+        circleBg = context.psCores.sucesso;
         circleFg = scheme.onTertiary;
-        labelColor = ErpMobileTheme.success;
+        labelColor = context.psCores.sucesso;
       case WorkOrderStepState.active:
         circleBg = scheme.primary;
         circleFg = scheme.onPrimary;

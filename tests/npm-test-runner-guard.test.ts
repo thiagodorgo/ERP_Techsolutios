@@ -122,13 +122,69 @@ test("expandTestFiles: a ordem vem do sort, NÃO da ordem do sistema de arquivos
   });
 });
 
-test("expandTestFiles: só arquivos — subdiretório terminado em .test.ts é ignorado", () => {
+test("expandTestFiles: só arquivos — subdiretório terminado em .test.ts nunca vira alvo", () => {
   withTempDir((dir) => {
     fs.mkdirSync(path.join(dir, "pasta.test.ts"));
     fs.writeFileSync(path.join(dir, "real.test.ts"), "");
 
     assert.deepEqual(expandTestFiles(dir), [path.join(dir, "real.test.ts")]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Guard 1b — subpasta de tests/ ENTRA na suíte (fecha `P-RUNNER-SUBPASTA-FORA-DA-SUITE`)
+// ---------------------------------------------------------------------------
+// MUTAÇÃO QUE ESTES CASOS MATAM: a expansão voltar a ler só o nível de cima. Foi assim que os 10
+// arquivos de `tests/parties/` e `tests/release/` (#708) ficaram fora do `npm test` e da CI, e o de
+// `tests/release/` apodreceu sem ninguém ver quando o #676 mudou a abertura do processo de custódia.
+
+test("expandTestFiles: desce em subpastas, em qualquer profundidade, e ordena pelo caminho relativo", () => {
+  withTempDir((dir) => {
+    fs.mkdirSync(path.join(dir, "parties", "fundo"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "parties", "fundo", "z.test.ts"), "");
+    fs.writeFileSync(path.join(dir, "parties", "a.test.ts"), "");
+    fs.writeFileSync(path.join(dir, "parties", "nao-sou-teste.ts"), "");
+    fs.writeFileSync(path.join(dir, "parties-b.test.ts"), "");
+    fs.writeFileSync(path.join(dir, "raiz.test.ts"), "");
+
+    assert.deepEqual(expandTestFiles(dir), [
+      path.join(dir, "parties-b.test.ts"),
+      path.join(dir, "parties", "a.test.ts"),
+      path.join(dir, "parties", "fundo", "z.test.ts"),
+      path.join(dir, "raiz.test.ts"),
+    ]);
+  });
+});
+
+test("expandTestFiles: diretório só com subpasta de testes NÃO é tratado como vazio", () => {
+  withTempDir((dir) => {
+    fs.mkdirSync(path.join(dir, "release"));
+    fs.writeFileSync(path.join(dir, "release", "unico.test.ts"), "");
+
+    assert.deepEqual(expandTestFiles(dir), [path.join(dir, "release", "unico.test.ts")]);
+  });
+});
+
+test("expandTestFiles: no tests/ real, todo *.test.ts de subpasta está na expansão (sem lista fixa)", () => {
+  const expanded = new Set(expandTestFiles(TESTS_DIR));
+
+  // Oráculo independente da função sob teste: o `readdirSync` recursivo do próprio Node.
+  const nested = (fs.readdirSync(TESTS_DIR, { recursive: true }) as string[])
+    .map((relative) => String(relative))
+    .filter((relative) => relative.endsWith(".test.ts") && /[\\/]/.test(relative))
+    .filter((relative) => fs.statSync(path.join(TESTS_DIR, relative)).isFile())
+    .map((relative) => path.join(TESTS_DIR, relative));
+
+  assert.ok(nested.length > 0, "o tests/ real tem arquivos em subpasta (tests/parties, tests/release); o oráculo não pode ser vazio");
+  assert.deepEqual(
+    nested.filter((file) => !expanded.has(file)),
+    [],
+    "arquivo de teste em subpasta fora da expansão = teste que existe e não roda",
+  );
+  assert.ok(
+    expanded.has(path.join(TESTS_DIR, "release", "release-recipient-party.test.ts")),
+    "o caso que motivou o conserto tem de estar na suíte",
+  );
 });
 
 // ---------------------------------------------------------------------------

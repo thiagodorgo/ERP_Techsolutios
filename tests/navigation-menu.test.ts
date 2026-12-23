@@ -5,19 +5,18 @@ import {
   filterNavigationByPermissions,
   filterNavigationByTenantModules,
   getMenuForCurrentUser,
+  NAVIGATION_REGISTRY,
   type NavigationItem,
 } from "../src/modules/navigation/index.js";
 
-test("Platform Admin com cost allocation recebe itens Platform", () => {
+test("ator de plataforma não recebe item de plataforma do servidor", () => {
   const menu = getMenuForCurrentUser({
     userId: "usr-platform",
     roles: ["super_admin"],
-    permissions: ["platform:tenants:read", "platform:cloud-cost-allocation:read"],
+    permissions: ["platform:dashboard:read", "platform:tenants:read", "platform:cloud-cost-allocation:read", "platform:audit:read"],
   });
 
-  assert.equal(menu.some((item) => item.id === "platform.tenants"), true);
-  assert.equal(menu.some((item) => item.id === "platform.cloudBilling"), true);
-  assert.equal(menu.every((item) => item.group === "platform"), true);
+  assert.equal(menu.some((item) => item.group === "platform"), false);
 });
 
 test("Tenant Admin nao recebe itens Platform", () => {
@@ -102,16 +101,17 @@ test("Children sem permissao sao removidos", () => {
 
 test("Ordenacao e estavel por order e id", () => {
   const menu = getMenuForCurrentUser({
-    userId: "usr-platform",
-    roles: ["super_admin"],
-    permissions: ["platform:audit:read", "platform:dashboard:read", "platform:tenants:read"],
+    userId: "usr-admin",
+    tenantId: "ten-a",
+    roles: ["tenant_admin"],
+    permissions: ["dashboard:read", "tenant_checklists:read"],
+    enabledModules: ["dashboard", "tenant_checklist"],
   });
 
-  assert.deepEqual(menu.map((item) => item.id), [
-    "platform.dashboard",
-    "platform.tenants",
-    "platform.audit",
-  ]);
+  assert.ok(menu.length >= 2);
+  assert.equal(menu.some((item) => item.group === "platform"), false);
+  const keys = menu.map((item) => `${String(item.order).padStart(8, "0")}:${item.id}`);
+  assert.deepEqual(keys, [...keys].sort());
 });
 
 test("Item planned/future pode aparecer com permissao e status correto", () => {
@@ -158,26 +158,31 @@ test("B-SAN3-24: finance.period_closes é implementado e só aparece com financi
   assert.equal(without.find((entry) => entry.id === "finance.period_closes"), undefined);
 });
 
-test("Cloud Billing aparece com cost allocation read", () => {
-  const menu = getMenuForCurrentUser({
-    userId: "usr-platform",
-    roles: ["super_admin"],
-    permissions: ["platform:cloud-cost-allocation:read"],
-  });
-  const cloudBilling = menu.find((item) => item.id === "platform.cloudBilling");
-
-  assert.ok(cloudBilling);
-  assert.equal(cloudBilling.relatedEndpoints?.some((endpoint) => /secret|token|password/i.test(endpoint)), false);
+// B-GRUPO-GESTOR-1b — Painel do grupo governado por `financial_entries:read` e pelo módulo `finance` (o mesmo gate do
+// PermissionGuard de /group no App.tsx). A porta real (a marca de gestor do grupo) é do servidor, no /group-panel/*.
+test("B-GRUPO-GESTOR-1b: group.panel é implementado, só aparece com financial_entries:read e com o módulo finance", () => {
+  const actor = { userId: "usr-manager", tenantId: "ten-a", roles: ["manager"], scope: "finance" } as const;
+  const item = getMenuForCurrentUser({ ...actor, permissions: ["financial_entries:read"], enabledModules: ["finance"] }).find((entry) => entry.id === "group.panel");
+  assert.equal(item?.status, "implemented");
+  assert.equal(item?.path, "/group");
+  assert.equal(item?.label, "Painel do grupo");
+  assert.deepEqual(item?.requiredPermissions, ["financial_entries:read"]);
+  assert.deepEqual(item?.requiredModules, ["finance"]);
+  assert.equal(item?.tenantOnly, true);
+  const semPermissao = getMenuForCurrentUser({ ...actor, permissions: ["financial_titles:read", "cheques:read"], enabledModules: ["finance"] });
+  assert.equal(semPermissao.find((entry) => entry.id === "group.panel"), undefined);
+  const semModulo = getMenuForCurrentUser({ ...actor, permissions: ["financial_entries:read"], enabledModules: ["field_operations"] });
+  assert.equal(semModulo.find((entry) => entry.id === "group.panel"), undefined);
 });
 
-test("Cloud Billing nao aparece somente com cloud charges read", () => {
-  const menu = getMenuForCurrentUser({
-    userId: "usr-platform",
-    roles: ["super_admin"],
-    permissions: ["platform:cloud-charges:read"],
-  });
-
-  assert.equal(menu.some((item) => item.id === "platform.cloudBilling"), false);
+test("nenhum relatedEndpoints do registro expõe rota sensível", () => {
+  // Nome de ação legado: a resposta gira a credencial, mas não devolve segredo.
+  const ENDPOINT_NAME_ALLOWLIST = ["POST /api/v1/authority-credentials/:credentialId/rotate-password"] as const;
+  const endpoints = NAVIGATION_REGISTRY.flatMap((item) => item.relatedEndpoints ?? []);
+  const sensitiveNames = endpoints.filter(
+    (endpoint) => /secret|token|password/i.test(endpoint) && !ENDPOINT_NAME_ALLOWLIST.includes(endpoint as (typeof ENDPOINT_NAME_ALLOWLIST)[number]),
+  );
+  assert.deepEqual(sensitiveNames, []);
 });
 
 test("Filtro de modulo remove item quando tenant nao possui modulo exigido", () => {

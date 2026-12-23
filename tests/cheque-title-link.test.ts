@@ -37,7 +37,7 @@ function actor(tenantId = randomUUID()): ChequeActorContext {
     roles: ["finance"],
     permissions: [
       "financial_accounts:read", "financial_accounts:create", "financial_accounts:update",
-      "financial_titles:read", "financial_titles:create", "financial_titles:update",
+      "financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete",
       "financial_entries:read", "financial_entries:create", "financial_entries:update",
       "cheques:read", "cheques:create", "cheques:update",
     ],

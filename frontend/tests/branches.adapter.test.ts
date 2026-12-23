@@ -74,7 +74,7 @@ test("branches rotula a situação em PT-BR FEMININO (Ativa/Inativa) a partir do
   assert.equal(formatBranchDate("data-invalida"), "—");
 });
 
-test("branches valida obrigatórios (nome/código) e limites; busca cobre nome e código", async () => {
+test("branches valida obrigatórios (nome/código/CNPJ) e limites; busca cobre nome e código", async () => {
   const { validateBranch, filterBranches } = await import("../src/modules/registry/branches/branches.adapter");
 
   const errors = validateBranch({ name: "", code: "" });
@@ -84,7 +84,9 @@ test("branches valida obrigatórios (nome/código) e limites; busca cobre nome e
 
   assert.ok(validateBranch({ name: "x".repeat(161), code: "OK" }).some((e) => e.field === "name"));
   assert.ok(validateBranch({ name: "Filial", code: "c".repeat(41) }).some((e) => e.field === "code"));
-  assert.equal(validateBranch({ name: "Filial Centro", code: "CTR-01" }).length, 0);
+  // B-LEG-M12-11b — CNPJ virou obrigatório no formulário (t3-01), com DV conferido já na UI.
+  assert.ok(validateBranch({ name: "Filial Centro", code: "CTR-01" }).some((e) => e.field === "cnpj"));
+  assert.equal(validateBranch({ name: "Filial Centro", code: "CTR-01", cnpj: "11222333000181" }).length, 0);
 
   const base = { createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" } as const;
   const items = [

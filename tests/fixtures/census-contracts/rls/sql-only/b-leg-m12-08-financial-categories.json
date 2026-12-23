@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "financial_categories",
+      "classification": "force-with-nullable-tenant",
+      "reason": "O cadastro de origem/histórico admite catálogo global (tenant_id NULL, a 'empresa 1' do velho) e linhas da organização; a policy FORCE lê ambos os escopos, mas só permite escrita no próprio tenant.",
+      "decisionRef": "prisma/migrations/20261202000000_add_financial_classifications/migration.sql"
+    }
+  ]
+}

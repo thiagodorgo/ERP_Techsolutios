@@ -14,7 +14,7 @@ import type {
 const NAME_MAX = 160;
 
 const SCOPES: readonly ProfileScope[] = ["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"];
-const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR"];
+const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const DAILY_CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
 // Rótulos PT-BR de fallback (o backend já devolve *Label; reusa quando presente). Neutralidade white-label.
@@ -25,11 +25,12 @@ const SCOPE_LABELS: Record<ProfileScope, string> = {
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
   ROLLING_24H: "24 horas corridas",
   CALENDAR: "Dia-calendário",
+  DATE_BASED: "Por data",
 };
 const DAILY_CAP_LABELS: Record<DailyCap, string> = {
-  SIX_MONTHS: "6 meses (art. 271 §10)",
+  SIX_MONTHS: "180 diárias (art. 271 §10)",
   THIRTY_DAYS_LEGACY: "30 diárias (Tema 124)",
-  UNLIMITED: "Ilimitado (contratual)",
+  UNLIMITED: "180 diárias (contrato particular)",
 };
 
 export function getScopeLabel(scope: ProfileScope | string | null | undefined): string {
@@ -45,7 +46,7 @@ export function getDailyModelLabel(model: DailyModel | string | null | undefined
 }
 
 export function getDailyCapLabel(cap: DailyCap | string | null | undefined): string {
-  return DAILY_CAP_LABELS[(cap ?? "SIX_MONTHS") as DailyCap] ?? "6 meses (art. 271 §10)";
+  return DAILY_CAP_LABELS[(cap ?? "SIX_MONTHS") as DailyCap] ?? "180 diárias (art. 271 §10)";
 }
 
 export function getProfileActiveLabel(active: boolean): string {
@@ -84,6 +85,9 @@ export function adaptProfileDetailResponse(response: unknown): ProfileDetail | n
     auctionEligibleDay: readNumber(item, ["auctionEligibleDay", "auction_eligible_day"]) ?? 60,
     auctionEdictBusinessDays: readNumber(item, ["auctionEdictBusinessDays", "auction_edict_business_days"]) ?? 15,
     dailyModelLabel: readString(item, ["dailyModelLabel"]) ?? getDailyModelLabel(dailyModel),
+    dailyDateMidnightRule: readBoolean(item, ["dailyDateMidnightRule", "daily_date_midnight_rule"]) ?? false,
+    dailyDateOvernightRule: readBoolean(item, ["dailyDateOvernightRule", "daily_date_overnight_rule"]) ?? false,
+    entryCompositionRequired: readBoolean(item, ["entryCompositionRequired", "entry_composition_required"]) ?? false,
     releaseRequirements: adaptReleaseRequirements(item.releaseRequirements ?? item.release_requirements),
     notes: readString(item, ["notes"]) ?? null,
   };
@@ -110,6 +114,8 @@ export function adaptProfileDefaultsResponse(response: unknown): ProfileDefaults
     auctionEdictBusinessDays: readNumber(item, ["auctionEdictBusinessDays", "auction_edict_business_days"]) ?? 15,
     dailyModel,
     dailyModelLabel: readString(item, ["dailyModelLabel"]) ?? getDailyModelLabel(dailyModel),
+    dailyDateMidnightRule: readBoolean(item, ["dailyDateMidnightRule", "daily_date_midnight_rule"]) ?? false,
+    dailyDateOvernightRule: readBoolean(item, ["dailyDateOvernightRule", "daily_date_overnight_rule"]) ?? false,
     dailyCap,
     dailyCapLabel: readString(item, ["dailyCapLabel"]) ?? getDailyCapLabel(dailyCap),
   };

@@ -8,6 +8,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import test, { after, before } from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 const storagePath = path.join(os.tmpdir(), `erp-damage-attachments-${process.pid}`);
 const DATA = "2026-06-01T00:00:00.000Z";
@@ -31,6 +34,7 @@ test("POST /damages cria dano (201) sem vazar tenant; GET /:id inclui galeria va
         gravidade: "moderada",
         descricao: "Risco na lateral direita",
         custo_estimado: 500.5,
+        in_garage: true,
       },
     });
 
@@ -171,12 +175,12 @@ test("[validação] gravidade/descricao/vehicle_id ausentes retornam 400", async
     const missingGravidade = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, data: DATA, descricao: "x" },
+      body: { vehicle_id: vehicleId, data: DATA, descricao: "x", in_garage: true },
     });
     const missingDescricao = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, data: DATA, gravidade: "leve" },
+      body: { vehicle_id: vehicleId, data: DATA, gravidade: "leve", in_garage: true },
     });
 
     assert.equal(missingVehicle.status, 400);
@@ -493,6 +497,9 @@ function damageBody(overrides: Record<string, unknown>): Record<string, unknown>
     data: DATA,
     gravidade: "moderada",
     descricao: "Dano de teste",
+    // B-FROTA-DANO-APROVACAO (CA-01) — create exige UMA escolha: motorista OU `in_garage`. Os testes de rota
+    // não cobrem desconto/responsável, então "em garagem, sem motorista" é o caminho neutro.
+    in_garage: true,
     ...overrides,
   };
 }

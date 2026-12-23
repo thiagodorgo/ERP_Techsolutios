@@ -2,8 +2,29 @@ import { randomUUID } from "node:crypto";
 
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import {
+  emptyTrailCounts,
+  normalizePlateQuery,
+  plateMatches,
+  type QueueVehicleSummary,
+  type ToNotifyCandidate,
+  type ToNotifySnapshot,
+  type TrailCounts,
+  type TrailPage,
+  type TrailQuery,
+} from "./impound.notification-queue.js";
+import {
+  buildDispatchEventPayload,
+  countDelivery,
+  matchesDeliveryFilter,
+  summarizeDeliveryByNotification,
+  type DeliveryCounts,
+} from "./impound.notification-dispatch.js";
+import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
+import type { NotificationDispatch } from "./impound.notification-dispatch.types.js";
+import type { ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import type { ImpoundRepository } from "./impound.repository.js";
-import type { CanonicalValue } from "./impound.types.js";
+import type { CanonicalValue, ImpoundProcess } from "./impound.types.js";
 import {
   NotificationError,
   type IssueNotificationInput,
@@ -11,7 +32,10 @@ import {
   type MarkDueInput,
   type MarkDueResult,
   type NotificationScheduleContext,
+  type ProcessLocation,
   type ProcessNotification,
+  type RegisterPerformedNotificationInput,
+  type RegisterPerformedOutcome,
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
@@ -46,14 +70,40 @@ export interface NotificationRepository {
   markDue(input: MarkDueInput): Promise<MarkDueResult>;
   // DUE→ISSUED (carimba issued_at/channel/recipient_ref) + append NOTIFICATION na MESMA tx.
   issue(input: IssueNotificationInput): Promise<ProcessNotification>;
+  // B-LEG-M05-06 F1 — registra uma OWNER_INITIAL EFETIVAMENTE REALIZADA antes do marco: cria ISSUED direto +
+  // Attachment + evento issued + outbox + 1º envio (POSTAL/SNE), tudo na MESMA tx. Linha existente ⇒ already_registered.
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome>;
+  // Localização mínima do processo (pátio/autoridade) para autorizar o ato ANTES de ler regime/datas (R1 C2).
+  loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined>;
   // DUE→WAIVED (fundamento) + append NOTIFICATION na MESMA tx.
   waive(input: WaiveNotificationInput): Promise<ProcessNotification>;
   // Contexto de agendamento (impound_processes + jurisdiction_profiles). undefined = processo inexistente.
   loadScheduleContext(tenantId: string, processId: string): Promise<NotificationScheduleContext | undefined>;
   // Candidatos do SWEEP: entered_at set, frozen_at NULL, status != JUDICIAL_HOLD, scope PUBLIC_AGREEMENT. Prisma-only
   // (o sweep é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam markDueProcess direto).
-  listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
+  // B-GRV-VARREDURA-DIARIA-500 — página por cursor: ordem por `id` (imutável) e só `id > afterId`, para a varredura
+  // alcançar todos os processos e não só os primeiros `limit`.
+  listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]>;
+  // B-SEG-RECORTE-PATIO F07a — `scope` é OBRIGATÓRIO nas cinco leituras abaixo: quem chama decide o alcance.
+  // `{}` = organização inteira; dimensões presentes e vazias = nenhuma linha.
+  // B-LEG-M01-08 — filas da organização, só leitura. O retrato dos processos que correm o rito + a trilha
+  // deles alimenta "Veículos a Notificar"; a trilha paginada no servidor alimenta "Notificações".
+  loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter): Promise<ToNotifySnapshot>;
+  listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter): Promise<TrailPage>;
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter): Promise<TrailCounts>;
+  // B-LEG-M08-05 (E4.5) — quantas notificações aguardam retorno e quantas voltaram sem entrega (tipo e placa).
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter): Promise<DeliveryCounts>;
+  preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter): Promise<ProcessNotification["channel"]>;
   reset?(): void;
+}
+
+// B-SEG-RECORTE-PATIO F07a — espelho em memória de `buildImpoundAccessScopeSql`: sem dimensão = organização inteira;
+// dimensões presentes e vazias = nenhum processo.
+function isProcessInScope(process: Pick<ImpoundProcess, "yardId" | "branchId" | "profileId">, scope: ImpoundAccessScopeFilter): boolean {
+  if (scope.allowedYardIds === undefined && scope.allowedBranchIds === undefined && scope.allowedProfileIds === undefined) return true;
+  return (process.yardId !== undefined && (scope.allowedYardIds ?? []).includes(process.yardId))
+    || (process.branchId !== undefined && (scope.allowedBranchIds ?? []).includes(process.branchId))
+    || (scope.allowedProfileIds ?? []).includes(process.profileId);
 }
 
 type StoredProfile = {
@@ -70,12 +120,94 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
 
-  constructor(private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById">) {}
+  // B-LEG-M08-05 (E1.5) — o repositório de envios em memória, para a emissão criar o envio nº 1 ANTES de marcar
+  // ISSUED: se o envio falhar, a notificação continua DUE (espelho da transação única do Prisma). E4.3: a linha
+  // nasce por `insertFirst` (sem evento) e o `dispatched` é encadeado aqui, logo depois do `issued`.
+  constructor(
+    private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById" | "listProcesses">,
+    private readonly dispatches?: Pick<NotificationDispatchRepository, "insertFirst"> & Partial<Pick<NotificationDispatchRepository, "listByNotifications">>,
+  ) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims (ID
+    // inexistente ou de outra organização) ⇒ 404 uniforme, mesmo com lista vazia. O recorte de pátio (F07a) é do serviço, antes daqui.
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const financialInstitutionName = process.financialInstitutionName;
     return this.notifications
       .filter((notification) => notification.tenantId === input.tenantId && notification.processId === input.processId)
-      .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime());
+      .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime())
+      .map((notification) => ({ ...notification, financialInstitutionName }));
+  }
+
+  async loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    const process = await this.impound.findProcessById(tenantId, processId);
+    if (!process) return undefined;
+    return { yardId: process.yardId, authorityId: process.profileId };
+  }
+
+  async registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    // Defesa em profundidade: o ato só registra OWNER_INITIAL (o serviço fixa o kind; o corpo nunca o fornece).
+    if (input.kind !== "OWNER_INITIAL") {
+      throw new NotificationError(400, "NOTIFICATION_INVALID", "kind_not_allowed", "Only OWNER_INITIAL can be registered as performed.");
+    }
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const existingPerformedRow = this.notifications.find(
+      (notification) => notification.tenantId === input.tenantId && notification.processId === input.processId && notification.kind === input.kind,
+    );
+    if (existingPerformedRow) return { outcome: "already_registered" } as const;
+    const now = new Date();
+    const performedStatus = "ISSUED" as const;
+    const notification: ProcessNotification = {
+      id: input.notificationId,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: input.kind,
+      status: performedStatus,
+      dueAt: input.dueAt,
+      issuedAt: input.issuedAt,
+      channel: input.channel,
+      recipientRef: input.recipientRef,
+      issueNote: input.issueNote,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    let firstDispatch: NotificationDispatch | undefined;
+    if (input.firstDispatch) {
+      if (!this.dispatches) {
+        throw new NotificationError(503, "NOTIFICATION_UNAVAILABLE", "dispatch_repository_unavailable", "Dispatch repository is unavailable.");
+      }
+      firstDispatch = await this.dispatches.insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        notificationKind: input.kind,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+    }
+    this.notifications.push(notification);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(notification, "issued"), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    if (firstDispatch) {
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: { type: "NOTIFICATION", payload: buildDispatchEventPayload(input.kind, firstDispatch, "dispatched"), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    }
+    return { outcome: "created", notification };
   }
 
   async findNotificationById(tenantId: string, notificationId: string): Promise<ProcessNotification | undefined> {
@@ -124,12 +256,28 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     if (this.notifications[index].status !== "DUE") {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued.");
     }
+    let firstDispatch: NotificationDispatch | undefined;
+    if (input.firstDispatch) {
+      if (!this.dispatches) {
+        throw new NotificationError(503, "NOTIFICATION_UNAVAILABLE", "dispatch_repository_unavailable", "Dispatch repository is unavailable.");
+      }
+      firstDispatch = await this.dispatches.insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        notificationKind: this.notifications[index].kind,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+    }
     const updated: ProcessNotification = {
       ...this.notifications[index],
       status: "ISSUED",
       issuedAt: input.issuedAt,
       channel: input.channel,
       recipientRef: input.recipientRef,
+      issueNote: input.issueNote,
       updatedBy: input.actorId,
       updatedAt: new Date(),
     };
@@ -139,6 +287,13 @@ export class InMemoryNotificationRepository implements NotificationRepository {
       processId: input.processId,
       event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(updated, "issued"), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    if (firstDispatch) {
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: { type: "NOTIFICATION", payload: buildDispatchEventPayload(updated.kind, firstDispatch, "dispatched"), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    }
     return updated;
   }
 
@@ -200,6 +355,98 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   async listNotificationCandidates(): Promise<readonly string[]> {
     // O sweep é PRISMA-only (gated por persistence=prisma); os testes InMemory exercitam markDueProcess direto.
     return [];
+  }
+
+  async loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
+    const { items } = await this.impound.listProcesses({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+    const candidates: ToNotifyCandidate[] = [];
+    for (const process of items) {
+      if (!isProcessInScope(process, scope)) continue;
+      if (!process.enteredAt || process.frozenAt || process.status === "JUDICIAL_HOLD") continue;
+      const context = await this.loadScheduleContext(tenantId, process.id);
+      if (!context || context.scope !== "PUBLIC_AGREEMENT") continue;
+      candidates.push({
+        processId: process.id,
+        plate: process.vehiclePlate,
+        brand: process.vehicleBrand,
+        model: process.vehicleModel,
+        color: process.vehicleColor,
+        enteredAt: process.enteredAt,
+        processStatus: process.status,
+        ownerNotifDays: context.ownerNotifDays,
+        noticeEdictDay: context.noticeEdictDay,
+      });
+    }
+    const ids = new Set(candidates.map((candidate) => candidate.processId));
+    return {
+      candidates,
+      notifications: this.notifications.filter((notification) => notification.tenantId === tenantId && ids.has(notification.processId)),
+    };
+  }
+
+  async listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    const matching = await this.matchTrail(tenantId, query, scope);
+    const byStatus = matching.filter((item) => (query.status ? item.notification.status === query.status : true));
+    const delivery = query.delivery ? await this.deliveryOf(tenantId, byStatus) : undefined;
+    const filtered = byStatus.filter((item) => {
+      const summary = delivery?.get(item.notification.id);
+      return query.delivery && summary ? matchesDeliveryFilter(summary, query.delivery) : true;
+    });
+    filtered.sort((left, right) => right.notification.dueAt.getTime() - left.notification.dueAt.getTime() || left.notification.id.localeCompare(right.notification.id));
+    const start = (query.page - 1) * query.pageSize;
+    return { items: filtered.slice(start, start + query.pageSize), total: filtered.length };
+  }
+
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
+    const counts = emptyTrailCounts();
+    for (const item of await this.matchTrail(tenantId, filter, scope)) counts[item.notification.status] += 1;
+    return counts;
+  }
+
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    return countDelivery((await this.deliveryOf(tenantId, await this.matchTrail(tenantId, filter, scope))).values());
+  }
+
+  // Resumo de entrega de cada notificação da lista, pela MESMA função pura do serviço (paridade com o SQL do Prisma).
+  private async deliveryOf(tenantId: string, items: readonly { readonly notification: ProcessNotification }[]) {
+    const ids = items.map((item) => item.notification.id);
+    const rows = (await this.dispatches?.listByNotifications?.(tenantId, ids)) ?? [];
+    return summarizeDeliveryByNotification(ids, rows);
+  }
+
+  async preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ProcessNotification["channel"]> {
+    const counts = new Map<NonNullable<ProcessNotification["channel"]>, number>();
+    for (const notification of this.notifications) {
+      if (notification.tenantId !== tenantId || notification.status !== "ISSUED" || !notification.channel) continue;
+      const process = await this.impound.findProcessById(tenantId, notification.processId);
+      if (!process || !isProcessInScope(process, scope)) continue;
+      counts.set(notification.channel, (counts.get(notification.channel) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0]?.[0];
+  }
+
+  private async matchTrail(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter) {
+    const plate = normalizePlateQuery(filter.plate);
+    const result: { notification: ProcessNotification; vehicle: QueueVehicleSummary }[] = [];
+    for (const notification of this.notifications) {
+      if (notification.tenantId !== tenantId) continue;
+      if (filter.kind && notification.kind !== filter.kind) continue;
+      const process = await this.impound.findProcessById(tenantId, notification.processId);
+      if (!process || !isProcessInScope(process, scope) || !plateMatches(process.vehiclePlate, plate)) continue;
+      result.push({
+        notification,
+        vehicle: {
+          processId: process.id,
+          plate: process.vehiclePlate,
+          brand: process.vehicleBrand,
+          model: process.vehicleModel,
+          color: process.vehicleColor,
+          enteredAt: process.enteredAt,
+          processStatus: process.status,
+        },
+      });
+    }
+    return result;
   }
 
   // ── setters de teste ──────────────────────────────────────────────────────────────────────────────────────

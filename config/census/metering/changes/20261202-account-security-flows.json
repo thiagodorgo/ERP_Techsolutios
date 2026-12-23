@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M11-05-account-security-flows",
+  "reason": "Inclui no rateio de uso as tabelas tenant-scoped com FORCE RLS criadas pelo B-LEG-M11-05 (convite, recuperação de senha e MFA).",
+  "decisionRef": "prisma/migrations/20261202020000_add_account_security_flows/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "mfa_enrollments"
+    },
+    {
+      "kind": "include",
+      "table": "mfa_recovery_codes"
+    },
+    {
+      "kind": "include",
+      "table": "password_recovery_challenges"
+    },
+    {
+      "kind": "include",
+      "table": "user_invitations"
+    }
+  ]
+}

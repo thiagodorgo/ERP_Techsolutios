@@ -11,6 +11,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import {
+  createMemoryNotificationService,
   getMemoryNotificationRepositoryForTests,
   resetNotificationRuntimeForTests,
 } from "../src/modules/impound/impound.notifications.service.js";
@@ -26,12 +27,30 @@ import {
   getMemoryAuctionRepositoryForTests,
   resetAuctionRuntimeForTests,
 } from "../src/modules/auction/auction.service.js";
+import {
+  getMemoryChargeRepositoryForTests,
+  resetChargeRuntimeForTests,
+} from "../src/modules/charging/charge.service.js";
+import {
+  getMemoryPriceTableRepositoryForTests,
+  resetPriceTableRuntimeForTests,
+} from "../src/modules/price-tables/price-table.service.js";
+import {
+  getMemoryTariffRepositoryForTests,
+  resetTariffRuntimeForTests,
+} from "../src/modules/tariffs/tariff.service.js";
+import {
+  getMemoryYardRepositoryForTests,
+  resetYardRuntimeForTests,
+} from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext, AuctionProfile } from "../src/modules/auction/auction.types.js";
 import type { ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 
 const MS_PER_DAY = 86_400_000;
+const HOUR = 3_600_000;
+const TARIFF = 40;
 
-type Ctx = { tenantId: string; processId: string; profileId: string };
+type Ctx = { tenantId: string; processId: string; profileId: string; dailyServiceCatalogId: string; enteredAt: Date };
 
 function actor(tenantId: string): AuctionActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
@@ -42,7 +61,77 @@ async function reset(): Promise<string> {
   resetNotificationRuntimeForTests();
   resetReleaseRuntimeForTests();
   resetAuctionRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetPriceTableRuntimeForTests();
+  resetTariffRuntimeForTests();
+  resetYardRuntimeForTests();
   return randomUUID();
+}
+
+async function seedTariff(tenantId: string, serviceCatalogId: string): Promise<void> {
+  const priceTable = await getMemoryPriceTableRepositoryForTests().create({
+    tenantId,
+    name: `Tabela ${randomUUID().slice(0, 6)}`,
+    currency: "BRL",
+    version: 1,
+    status: "published",
+  });
+  await getMemoryTariffRepositoryForTests().create({
+    tenantId,
+    priceTableId: priceTable.id,
+    serviceCatalogId,
+    name: "Diária",
+    unitPrice: TARIFF,
+    currency: "BRL",
+    origin: "test",
+    status: "active",
+  });
+}
+
+async function assignYard(tenantId: string, processId: string): Promise<void> {
+  const yard = getMemoryYardRepositoryForTests();
+  const created = await yard.createYard({ tenantId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+  const area = await yard.createArea({ tenantId, yardId: created.id, kind: "BLOCK", name: "Q1" });
+  const spot = await yard.createSpot({ tenantId, areaId: area.id, code: `S-${randomUUID().slice(0, 4)}` });
+  await getMemoryImpoundRepositoryForTests().assignSpotAtomic({ tenantId, processId, spotId: spot.id, occurredAt: new Date() });
+}
+
+async function completeInspection(tenantId: string, processId: string, inspectedAt: Date): Promise<void> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const inspection = await impound.upsertInspection({
+    tenantId,
+    processId,
+    inspectedAt,
+    bodyworkState: "Sem avarias",
+    paintState: "Original",
+    tiresState: "Bom",
+    internalObjects: "nenhum",
+    missingEquipment: "nenhum",
+    signatureStatus: "ABSENT",
+  } as never);
+  await impound.addInspectionPhoto({
+    tenantId,
+    processId,
+    inspectionId: inspection.id,
+    stage: "ENTRY",
+    position: "FRONT",
+    fileUrl: "https://arquivos.invalid/frente.jpg",
+    occurredAt: new Date(),
+  });
+  await impound.completeInspection({ tenantId, processId, occurredAt: new Date() });
+}
+
+async function addRemoval(tenantId: string, processId: string): Promise<void> {
+  await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId,
+    processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    occurredAt: new Date(),
+  });
 }
 
 // Cria um processo em ACTIVE_CUSTODY (openFromRemovalAtomic→RECEPTION [entered_at=t0] + transição direta) e injeta o
@@ -53,6 +142,7 @@ async function makeActiveProcess(
 ): Promise<Ctx> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
+  const dailyServiceCatalogId = randomUUID();
   const process = await impound.openFromRemovalAtomic({
     tenantId,
     serviceOrderId: randomUUID(),
@@ -61,6 +151,15 @@ async function makeActiveProcess(
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: options.t0,
     actorId: undefined,
+  });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: options.t0, actorId: undefined },
   });
   await impound.applyTransition({
     tenantId,
@@ -78,22 +177,52 @@ async function makeActiveProcess(
     auctionEligibleDay: options.auctionEligibleDay ?? 60,
   };
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, profile);
-  return { tenantId, processId: process.id, profileId };
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, {
+    scope: "PUBLIC_AGREEMENT",
+    model: "ROLLING_24H",
+    cap: "SIX_MONTHS",
+    dailyServiceCatalogId,
+  });
+  impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
+  await seedTariff(tenantId, dailyServiceCatalogId);
+  await assignYard(tenantId, process.id);
+  await completeInspection(tenantId, process.id, new Date(options.t0.getTime() + HOUR));
+  await addRemoval(tenantId, process.id);
+  return { tenantId, processId: process.id, profileId, dailyServiceCatalogId, enteredAt: options.t0 };
 }
 
 // Marca um marco DEVIDO (DUE) e, se issue=true, o carimba ISSUED — encadeando NOTIFICATION na cadeia (I2). Ambos os
 // caminhos são o que a trilha real produz (o sweep marca DUE; o operador emite ISSUED).
-async function addNotification(tenantId: string, processId: string, kind: NotificationKind, issue: boolean): Promise<void> {
+async function addNotification(tenantId: string, processId: string, kind: NotificationKind, issue: boolean, returnedAt?: Date): Promise<void> {
   const repo = getMemoryNotificationRepositoryForTests();
   const result = await repo.markDue({ tenantId, processId, kind, dueAt: new Date(), occurredAt: new Date() });
   if (issue && result.notification) {
-    await repo.issue({ tenantId, processId, notificationId: result.notification.id, channel: "POSTAL", issuedAt: new Date(), occurredAt: new Date() });
+    const issuedAt = returnedAt ? new Date(returnedAt.getTime() - 5 * MS_PER_DAY) : new Date();
+    await repo.issue({
+      tenantId,
+      processId,
+      notificationId: result.notification.id,
+      channel: "POSTAL",
+      issuedAt,
+      occurredAt: issuedAt,
+      ...(kind === "OWNER_INITIAL" && returnedAt
+        ? { firstDispatch: { arNumber: "AR1912", recipientLabel: "Destinatário sintético" } }
+        : {}),
+    });
+    if (kind === "OWNER_INITIAL" && returnedAt) {
+      const service = createMemoryNotificationService().dispatchService!;
+      const [dispatch] = await service.list(actor(tenantId), processId, result.notification.id);
+      await service.recordReturn(actor(tenantId), processId, result.notification.id, dispatch!.id, {
+        returned_at: returnedAt.toISOString(),
+        result: "REFUSED",
+      });
+    }
   }
 }
 
 // Trilha COMPLETA (OWNER_INITIAL + COMPLEMENTARY_EDICT ISSUED) — satisfaz I6 + o PISO OWNER_INITIAL.
-async function completeTrail(tenantId: string, processId: string): Promise<void> {
-  await addNotification(tenantId, processId, "OWNER_INITIAL", true);
+async function completeTrail(tenantId: string, processId: string, returnedAt = new Date(Date.now() - 90 * MS_PER_DAY)): Promise<void> {
+  await addNotification(tenantId, processId, "OWNER_INITIAL", true, returnedAt);
   await addNotification(tenantId, processId, "COMPLEMENTARY_EDICT", true);
 }
 
@@ -146,7 +275,7 @@ test("(2b) OWNER_INITIAL presente mas NÃO emitido (DUE) + trilha completa ⇒ a
 test("(2c) antes de D+60 (auctionEligibleDay=60) ⇒ auction_deadline_not_reached", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 60 });
-  await completeTrail(tenantId, ctx.processId);
+  await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
   await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
@@ -154,7 +283,7 @@ test("(2d) auctionEligibleDay=0 zerado ⇒ PISO 60 barra (auction_deadline_not_r
   const tenantId = await reset();
   // t0 = -30d. Sem PISO, auctionEligibleDay=0 ⇒ prazo=0 ⇒ elegível. COM o PISO 60d ⇒ deadline=t0+60d>now ⇒ barrado.
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 0 });
-  await completeTrail(tenantId, ctx.processId);
+  await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
   await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
@@ -182,6 +311,13 @@ test("(2f) cadeia quebrada ⇒ auction_chain_broken", async () => {
     (t, p) => getMemoryNotificationRepositoryForTests().listNotifications({ tenantId: t, processId: p }),
     async () => ({ processId: ctx.processId, valid: false, eventCount: 0, headHash: null, brokenAt: { seq: 1, reason: "hash_mismatch" }, checkedAt: new Date().toISOString() }),
     (t, p) => getMemoryReleaseRepositoryForTests().hasActiveRelease(t, p),
+    async () => ({ examined: true, accrued: 0, errors: 0 }),
+    async () => ({ dailyServiceConfigured: true, debtsSettled: false, reconciliationConsistent: true, settledTotal: "0.00", overAccruedDailyIds: [], persistedDailyCount: 0, nDueNow: 0, nAccrueAtFreeze: 0, dailyShortfall: 0, exigibleCount: 0 }),
+    async () => true,
+    async () => true,
+    async () => true,
+    undefined,
+    (t, p) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(t, p),
   );
   await expectReason(broken.markEligible(actor(tenantId), ctx.processId), "auction_chain_broken");
 });

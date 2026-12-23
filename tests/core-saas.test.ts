@@ -1,233 +1,48 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+
+import { buildRbacContract, contractPaths } from "../scripts/census-contracts.mjs";
 
 import {
   CoreSaasError,
   CoreSaasRegistry,
   DEFAULT_ROLES,
   PERMISSION_CATALOG,
-  ROLE_PERMISSIONS,
+  ROLE_PERMISSIONS as ROLE_PERMISSIONS_TYPED,
   STANDARD_ROLES,
   type Tenant,
   type User,
 } from "../src/core-saas.js";
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
+const ROLE_PERMISSIONS: Record<string, readonly string[]> = ROLE_PERMISSIONS_TYPED;
 
-const expectedPermissionCatalog = [
-  "platform:cloud-charge-rules:read",
-  "platform:cloud-charge-rules:write",
-  "platform:cloud-charges:read",
-  "platform:cloud-charges:calculate",
-  "platform:cloud-cost-allocation:read",
-  "platform:cloud-cost-allocation:run",
-  "platform:cloud-costs:read",
-  "platform:cloud-costs:import",
-  "platform:cloud-usage:read",
-  "platform:dashboard:read",
-  "platform:tenants:read",
-  "platform:audit:read",
-  "platform:billing:read",
-  "platform:billing:manage",
-  "platform:billing:settle",
-  "platform:billing-providers:manage",
-  "platform:tenants:create",
-  "platform:tenants:update",
-  "platform:tenants:suspend",
-  "platform:modules:manage",
-  "platform:users:create_admin",
-  "platform:health:read",
-  "tenant.manage",
-  "users.manage",
-  "users.read",
-  "users:read",
-  "users:grant_organization_view",
-  "roles.manage",
-  "audit.read",
-  "audit:read",
-  "dashboard:read",
-  "tenant_settings:read",
-  "tenant_settings:update",
-  "work_orders:read",
-  "work_orders:create",
-  "work_orders:update",
-  "work_orders:assign",
-  "work_orders:status",
-  "work_orders:cancel",
-  "work_orders:delete",
-  "work_orders:comment",
-  "work_orders:mileage_correct",
-  "work_orders:approve",
-  "customers:read",
-  "customers:create",
-  "customers:update",
-  "vehicles:read",
-  "vehicles:create",
-  "vehicles:update",
-  "teams:read",
-  "teams:create",
-  "teams:update",
-  "service_catalog:read",
-  "price_tables:read",
-  "branches:read",
-  "suppliers:read",
-  "operator_profiles:read",
-  "tags:read",
-  "pois:read",
-  "tariffs:read",
-  "yard:read",
-  "jurisdiction:read",
-  "impound:read",
-  "charging:read",
-  "service_quotes:read",
-  "work_order_financials:read",
-  "financial_accounts:read",
-  "financial_titles:read",
-  "professional_statements:read",
-  "financial_entries:read",
-  "cheques:read",
-  "service_catalog:create",
-  "price_tables:create",
-  "branches:create",
-  "suppliers:create",
-  "operator_profiles:create",
-  "tags:create",
-  "pois:create",
-  "tariffs:create",
-  "yard:create",
-  "jurisdiction:create",
-  "impound:create",
-  "charging:create",
-  "charging:settle",
-  "charging:online_payment",
-  "service_quotes:create",
-  "work_order_financials:create",
-  "financial_accounts:create",
-  "financial_titles:create",
-  "professional_statements:create",
-  "financial_entries:create",
-  "cheques:create",
-  "service_catalog:update",
-  "price_tables:update",
-  "branches:update",
-  "suppliers:update",
-  "operator_profiles:update",
-  "tags:update",
-  "pois:update",
-  "tariffs:update",
-  "yard:update",
-  "jurisdiction:update",
-  "impound:update",
-  "impound:transition",
-  "impound:inspect",
-  "impound:allocate",
-  "impound:notify",
-  "release:process",
-  "release:approve",
-  "auction:appraise",
-  "vehicle_identity:merge",
-  "service_quotes:update",
-  "service_quotes:approve",
-  "work_order_financials:update",
-  "financial_accounts:update",
-  "financial_titles:update",
-  "professional_statements:update",
-  "financial_entries:update",
-  "financial_entries:unreconcile",
-  "cheques:update",
-  "cheques:unlink_title",
-  "financial_period:read",
-  "financial_period:close",
-  "financial_period:reopen",
-  "fuel_logs:read",
-  "fuel_logs:create",
-  "fuel_logs:update",
-  "maintenance_orders:read",
-  "maintenance_orders:create",
-  "maintenance_orders:update",
-  "fines:read",
-  "fines:create",
-  "fines:update",
-  "insurance_policies:read",
-  "insurance_policies:create",
-  "insurance_policies:update",
-  "damages:read",
-  "damages:create",
-  "damages:update",
-  "inventory_items:read",
-  "inventory_items:create",
-  "inventory_items:update",
-  "stock_movements:read",
-  "stock_movements:create",
-  "cycle_counts:read",
-  "cycle_counts:create",
-  "purchase_orders:read",
-  "purchase_orders:create",
-  "field_location:read",
-  "field_location:send",
-  "field_location:history",
-  "field_operator:read",
-  "field_operator:action",
-  "field_dispatch:read",
-  "field_dispatch:create",
-  "field_dispatch:update",
-  "field_dispatch:cancel",
-  "field_dispatch:reassign",
-  "logistics:read",
-  "logistics_routes:read",
-  "billing:read",
-  "invoices:read",
-  "payments:read",
-  "reports:read",
-  "commissions:read",
-  "commissions:read_own",
-  "commissions:manage_policy",
-  "commissions:calculate",
-  "commissions:approve",
-  "commissions:adjust",
-  "commissions:settle",
-  "commissions:audit",
-  "expense_report:read",
-  "expense_report:read_own",
-  "expense_report:create",
-  "expense_report:update",
-  "expense_report:submit",
-  "expense_report:approve_manager",
-  "expense_report:approve_finance",
-  "expense_report:return",
-  "expense_report:reject",
-  "expense_report:pay",
-  "expense_policy:read",
-  "expense_policy:manage",
-  "expense_receipt:attach",
-  "expense_sync:write",
-  "expense_audit:read",
-  "os.manage",
-  "os.read",
-  "inventory.manage",
-  "inventory.read",
-  "finance.manage",
-  "finance.read",
-  "finance:read",
-  "notifications:read",
-  "notifications:update",
-  "notifications:create",
-  "sessions:read",
-  "sessions:revoke",
-  "tenant_checklists:read",
-  "tenant_checklists:create",
-  "tenant_checklists:update",
-  "tenant_checklists:publish",
-  "checklist_runs:read",
-  "checklist_runs:create",
-  "checklist_runs:update",
-  "checklist_runs:complete",
-  "checklist_runs:acknowledge",
-  "checklist_runs:reopen",
-  "telemetry:read",
-  "authority_credentials:manage",
-  "platform:vehicle-identity-unmerge:manage",
-] as const;
+test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", () => {
+  const blocked = ["impound:hold", "impound:void", "release:revert"];
+  for (const role of ["super_admin", "platform_admin", "tenant_admin"]) {
+    for (const key of blocked) {
+      assert.equal(ROLE_PERMISSIONS[role].includes(key), false, `${role} conserva ${key}`);
+      assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].includes(key), false, `censo ${role} conserva ${key}`);
+    }
+  }
+  for (const role of ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
+    assert.equal(ROLE_PERMISSIONS[role].at(-1), "impound:hold", `${role} deve terminar com hold`);
+    assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].at(-1), "impound:hold", `censo ${role} deve terminar com hold`);
+  }
+});
+
+test("censo RBAC M01-05a preserva predecessor historico e aplica revokes ao final", () => {
+  for (const role of ["super_admin", "platform_admin", "tenant_admin"]) {
+    const approved = RBAC_APROVADO.ROLE_PERMISSIONS[role];
+    assert.equal(approved.includes("impound_payments:cancel"), true, `${role} perdeu a concessao historica M03`);
+    assert.equal(approved.includes("impound:void"), false, `${role} conserva impound:void`);
+    assert.equal(approved.includes("release:revert"), false, `${role} conserva release:revert`);
+    assert.deepEqual(ROLE_PERMISSIONS[role], approved, `${role} diverge do censo RBAC`);
+  }
+});
 
 test("cria usuario vinculado a tenant ativo com papel validado", () => {
   const core = new CoreSaasRegistry();
@@ -267,9 +82,89 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
   assert.throws(() => core.validateRole("owner"), /Invalid role: owner/);
 });
 
+// B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
+const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
+// B-FROTA-SEG (CA-01): as 8 telas de Frota também nascem FORA da herança dos administradores (governo por
+// acesso nominal). Seguem catalogadas (catalog-only), mas super_admin/platform_admin/tenant_admin não as herdam.
+const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
+// B-LEG-M06-05a (DONO) — a chave individual da correção da autorização de retirada: cadastrada no catálogo, fora de TODO
+// papel (inclusive os três administradores) e fora do censo de grants; só concessão individual vigente a entrega.
+const CHAVE_INDIVIDUAL_RETIRADA = "auction:pickup_authorization_revoke";
+const CHAVES_ADMIN_BLOQUEADAS = [
+  ...CHAVES_DE_APRESENTACAO,
+  ...FLEET_SCREEN_PERMISSION_KEYS,
+  "impound:record_entry_inspection",
+  "legacy_import:write",
+  "legacy_import:run",
+  "financial_entries:reverse",
+  "screen:patios:termos:imprimir",
+  "fiscal_documents:cancel",
+  "fiscal_documents:refresh",
+  "fiscal_documents:archive_rejected",
+  ...CHAVES_M01,
+  "mobile:tow:intake",
+  "auction:send_lot",
+  // B-GRV-MIGRACAO-MIDIA — a chave do envio da virada nasce bloqueada para super_admin e platform_admin.
+  "legacy_import:media_upload",
+  "suppliers:workshop",
+  // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — a aprovação do desconto nasce bloqueada para os
+  // administradores herdados; só o tenant_admin a recebe por nome.
+  "damages:approve_discount",
+  // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas para os administradores.
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
+  CHAVE_INDIVIDUAL_RETIRADA,
+  // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — só o tenant_admin a recebe, por nome.
+  "users:grant_organization_view",
+  // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
+  // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
+];
+// Trem 20/12: no censo do trem a revogação de reverse vem do evento do B-J4 (#979), que mantém a chave na ordem
+// do catálogo (catalog-only); por isso ela não entra mais na lista "fora da ordem" que o #993 tinha posto.
+const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01, CHAVE_INDIVIDUAL_RETIRADA];
+const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
+  (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
+);
+
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, expectedPermissionCatalog);
+  assert.deepEqual(
+    PERMISSION_CATALOG.filter((permission) => !CHAVES_FORA_DA_ORDEM_CATALOGO.includes(permission)),
+    RBAC_APROVADO.CATALOG_ORDER,
+  );
+  assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
+    "damages:approve_discount",
+    "suppliers:workshop",
+    "purchase_quotes:read",
+    "purchase_quotes:create",
+    "purchase_quotes:approve",
+    "purchase_orders:update",
+    "purchase_orders:receive",
+    "purchase_orders:approve",
+    ...FLEET_SCREEN_PERMISSION_KEYS,
+    "financial_entries:reverse",
+    "auction:send_lot",
+    "mobile:tow:intake",
+    "impound:record_entry_inspection",
+    "legacy_import:write",
+    "legacy_import:media_upload",
+    "screen:patios:termos:imprimir",
+    "legacy_import:run",
+    "fiscal_documents:cancel",
+    "fiscal_documents:refresh",
+    "fiscal_documents:archive_rejected",
+    "users:grant_organization_view",
+  ]);
+  assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.equal(
+    PERMISSION_CATALOG.length - CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS.length,
+    CHAVES_ADMIN_BLOQUEADAS.length,
+  );
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
 });
 
 test("mantem roles padrao coerentes com o catalogo RBAC", () => {
@@ -282,7 +177,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     "viewer",
   ]);
 
-  const permissionCatalog = new Set(PERMISSION_CATALOG);
+  const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
 
   for (const role of DEFAULT_ROLES) {
     if (role === "organization_view") {
@@ -296,7 +191,12 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     }
   }
 
-  assert.deepEqual(ROLE_PERMISSIONS.super_admin, PERMISSION_CATALOG);
+  for (const role of Object.keys(ROLE_PERMISSIONS)) {
+    assert.deepEqual(ROLE_PERMISSIONS[role], RBAC_APROVADO.ROLE_PERMISSIONS[role]);
+  }
+  assert.equal(ROLE_PERMISSIONS.super_admin.includes("impound:record_entry_inspection"), false);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
+  assert.deepEqual(ROLE_PERMISSIONS.super_admin, CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:read"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:write"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charges:read"), false);
@@ -705,7 +605,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   // impound:transition — só o SIGILO da avaliação ganhou eixo próprio).
   assert.equal(PERMISSION_CATALOG.includes("auction:read" as (typeof PERMISSION_CATALOG)[number]), false);
   assert.equal(PERMISSION_CATALOG.includes("auction:transition" as (typeof PERMISSION_CATALOG)[number]), false);
-  assert.equal(PERMISSION_CATALOG.includes("auction:manage" as (typeof PERMISSION_CATALOG)[number]), false);
+  assert.equal(PERMISSION_CATALOG.includes("auction:manage"), true);
 
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de identidade de veículo de terceiro: `vehicle_identity:merge` =
   // SÓ manager+admins (mesmo padrão de release:approve/auction:appraise). `platform:vehicle-identity-unmerge:
@@ -941,8 +841,34 @@ test("bloqueia acesso cruzado entre tenants", async () => {
       },
     );
 
-    assert.equal(response.status, 403);
-    assert.equal(response.body.error.reason, "tenant_access_denied");
+    assert.equal(response.status, 404);
+    assert.equal(response.body.error.reason, "user_not_found");
+  });
+});
+
+test("B-GRAVE-M02-404: GET /users/:id devolve a mesma resposta para id sem cadastro e usuario de outra organizacao", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const unknownUserId = randomUUID();
+
+    const crossTenant = await requestJson(baseUrl, `/api/v1/users/${seed.userB.id}`, { headers });
+    const missing = await requestJson(baseUrl, `/api/v1/users/${unknownUserId}`, { headers });
+
+    // A resposta inteira tem de ser indistinguível, salvo o id que o próprio chamador forneceu:
+    // qualquer bit a mais (status, reason ou mensagem diversos) é oráculo de existência entre
+    // organizações. O id sem cadastro é o grupo de controle do usuário de outra organização.
+    assert.equal(crossTenant.status, 404);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(crossTenant.body.error, {
+      code: "NOT_FOUND",
+      reason: "user_not_found",
+      message: `User not found: ${seed.userB.id}`,
+    });
+    assert.deepEqual(missing.body.error, {
+      code: "NOT_FOUND",
+      reason: "user_not_found",
+      message: `User not found: ${unknownUserId}`,
+    });
   });
 });
 
@@ -1300,6 +1226,134 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
   });
 });
 
+test("permission grants: só tenant_admin concede, allow expira, usa tenant do ator e revoga logicamente", async () => {
+  await withApi(async ({ baseUrl, seed, service }) => {
+    const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
+    const denied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
+      body: { permission: "reports:billing", effect: "allow", reason: "operação" },
+    });
+    assert.equal(denied.status, 403);
+
+    const managerDenied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "legacy_unit_manager"),
+      body: {
+        permission: "financial_period:reopen",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        expiresAt: "2026-12-02T12:00:00.000Z",
+        reason: "sonda de autoridade",
+      },
+    });
+    assert.equal(managerDenied.status, 403);
+
+    const permanentAllowDenied = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        permission: "reports:billing",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        reason: "sem prazo final",
+      },
+    });
+    assert.equal(permanentAllowDenied.status, 400);
+    assert.equal(permanentAllowDenied.body.error.reason, "allow_expiration_required");
+
+    const created = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        tenantId: seed.tenantB.id,
+        permission: "reports:billing",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        expiresAt: "2026-12-02T12:00:00.000Z",
+        reason: "operação",
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.data.userId, seed.viewerA.id);
+    assert.equal("tenantId" in created.body.data, false);
+
+    const listed = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.data.length, 1);
+
+    const crossTenant = await requestJson(
+      baseUrl,
+      `/api/v1/users/${seed.userB.id}/permission-grants`,
+      { headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin") },
+    );
+    assert.equal(crossTenant.status, 404);
+    assert.equal(crossTenant.body.error.reason, "user_not_found");
+
+    const revoked = await requestJson(baseUrl, `${path}/${created.body.data.id}`, {
+      method: "DELETE",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: { reason: "restaurar padrão do perfil" },
+    });
+    assert.equal(revoked.status, 204);
+    const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
+    assert.ok(actions.includes("user_permission_grant.upserted"));
+    assert.ok(actions.includes("user_permission_grant.revoked"));
+  });
+});
+
+test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (ramo A, rota)", async () => {
+  await withApi(async ({ baseUrl, seed, service }) => {
+    const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
+
+    const created = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        permission: "mobile:tow:intake",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        reason: "liberação nominal do guincho",
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.data.effect, "allow");
+    assert.equal(created.body.data.expiresAt, null);
+    assert.equal(created.body.data.revokedAt, null);
+    const grantId = created.body.data.id;
+
+    const listed = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.data.length, 1);
+    assert.equal(listed.body.data[0].permission, "mobile:tow:intake");
+    assert.equal(listed.body.data[0].expiresAt, null);
+
+    const revoked = await requestJson(baseUrl, `${path}/${grantId}`, {
+      method: "DELETE",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: { reason: "revogação da liberação nominal do guincho" },
+    });
+    assert.equal(revoked.status, 204);
+
+    const afterRevoke = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(afterRevoke.status, 200);
+    // Revogação é lógica: o item é preservado, mas marcado como revogado (a permissão deixa de valer).
+    assert.equal(afterRevoke.body.data.length, 1);
+    assert.equal(afterRevoke.body.data[0].permission, "mobile:tow:intake");
+    assert.ok(afterRevoke.body.data[0].revokedAt);
+
+    const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
+    assert.ok(actions.includes("user_permission_grant.upserted"));
+    assert.ok(actions.includes("user_permission_grant.revoked"));
+  });
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;
@@ -1409,9 +1463,10 @@ async function requestJson(
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
 
+  const responseText = await response.text();
   return {
     status: response.status,
-    body: await response.json(),
+    body: responseText ? JSON.parse(responseText) : null,
   };
 }
 
@@ -1440,3 +1495,13 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+test("B-LEG-M06-05a — a chave individual da correção da retirada existe no catálogo e em nenhum papel", () => {
+  assert.equal(PERMISSION_CATALOG.filter((permission) => permission === CHAVE_INDIVIDUAL_RETIRADA).length, 1, "uma chave no catálogo");
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    assert.equal(permissions.includes(CHAVE_INDIVIDUAL_RETIRADA), false, `${role} não recebe a chave por padrão`);
+  }
+  for (const [role, permissions] of Object.entries(RBAC_APROVADO.ROLE_PERMISSIONS as Record<string, readonly string[]>)) {
+    assert.equal(permissions.includes(CHAVE_INDIVIDUAL_RETIRADA), false, `censo ${role} sem a chave`);
+  }
+});

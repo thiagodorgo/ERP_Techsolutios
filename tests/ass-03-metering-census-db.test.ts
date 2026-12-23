@@ -48,7 +48,7 @@ if (!connectionString) {
        ORDER BY c.relname`);
     const naive = rows.map((row) => row.name);
     const expected = naive.filter((name) => !EXCLUDED.has(name)).sort();
-    const actual = [...CENSORED_TENANT_TABLES].sort();
+    const actual: string[] = [...CENSORED_TENANT_TABLES].sort();
 
     const missing = expected.filter((name) => !actual.includes(name));
     const extra = actual.filter((name) => !expected.includes(name));

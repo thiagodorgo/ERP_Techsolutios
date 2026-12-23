@@ -16,12 +16,13 @@ const SCOPE_LABELS: Record<ProfileScope, string> = {
 const DAILY_MODEL_LABELS: Record<DailyModel, string> = {
   ROLLING_24H: "24 horas corridas",
   CALENDAR: "Dia-calendário",
+  DATE_BASED: "Por data",
 };
 
 const DAILY_CAP_LABELS: Record<DailyCap, string> = {
-  SIX_MONTHS: "6 meses (art. 271 §10)",
+  SIX_MONTHS: "180 diárias (art. 271 §10)",
   THIRTY_DAYS_LEGACY: "30 diárias (Tema 124)",
-  UNLIMITED: "Ilimitado (contratual)",
+  UNLIMITED: "180 diárias (contrato particular)",
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado).
@@ -39,6 +40,9 @@ export function toJurisdictionProfileDto(profile: JurisdictionProfile) {
     dailyModelLabel: DAILY_MODEL_LABELS[profile.dailyModel],
     dailyCap: profile.dailyCap,
     dailyCapLabel: DAILY_CAP_LABELS[profile.dailyCap],
+    dailyDateMidnightRule: profile.dailyDateMidnightRule,
+    dailyDateOvernightRule: profile.dailyDateOvernightRule,
+    entryCompositionRequired: profile.entryCompositionRequired,
     releaseRequirements: profile.releaseRequirements.map((requirement) => ({
       code: requirement.code,
       label: requirement.label,

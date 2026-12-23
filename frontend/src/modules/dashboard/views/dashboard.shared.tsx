@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { TrendChart } from "../../../components/charts";
 import { DenseExpandableRow, type DenseCell } from "../../../components/dense-list";
 import { InitialsAvatar, KpiStatCard, PageHeader, StatusPill, type KpiStatTag } from "../../../components/patterns";
-import { StaleDataBanner } from "../../work-orders/components/StaleDataBanner";
+import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import type { DispatchListItem } from "../../operations/dispatches/dispatches.types";
 import type { FieldLocationItem } from "../../operations/map/operations-map.types";
 import type { WorkOrderListItem } from "../../work-orders/work-orders.types";

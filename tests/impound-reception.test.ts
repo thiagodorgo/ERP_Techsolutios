@@ -10,7 +10,9 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
+import type { PhotoPosition } from "../src/modules/impound/impound.intake.types.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 // PR-06 — I3 REAL (F2): a guarda RECEPTION→ACTIVE_CUSTODY lê a VISTORIA de recepção REAL (dados mínimos +
 // completed_at + todos os conjuntos obrigatórios do PERFIL com ≥1 foto), NÃO um flag do cliente.
@@ -40,27 +42,40 @@ const MINIMUM_DATA = {
 };
 
 // Cria o processo, configura os conjuntos obrigatórios do perfil e o leva a RECEPÇÃO.
-async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorContext, requiredSets: readonly string[]) {
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
+async function openReception(service: ReturnType<typeof setup>, a: ImpoundActorContext, requiredSets: readonly PhotoPosition[]) {
+  const process = await service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão X",
+    vehicle_plate: "ABC1D23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  });
   getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(a.tenantId, process.profileId, [...requiredSets]);
   await service.transition(a, process.id, { to: "RECEPTION" });
   return process;
 }
 
-async function uploadSets(service: ReturnType<typeof setup>, a: ImpoundActorContext, processId: string, sets: readonly string[]) {
+async function uploadSets(service: ReturnType<typeof setup>, a: ImpoundActorContext, processId: string, sets: readonly PhotoPosition[]) {
+  void service;
   for (const set of sets) {
-    await service.addInspectionPhoto(a, processId, { set, file_url: `https://patio.example/${set}.jpg` });
+    await seedInspectionPhoto(a, processId, set);
   }
 }
 
 const isIncomplete = (e: unknown): boolean =>
   e instanceof ImpoundError && e.statusCode === 409 && e.reason === "reception_inspection_incomplete";
 
-test("sem vistoria registrada → guarda I3 bloqueia RECEPTION→ACTIVE_CUSTODY (409)", async () => {
+test("T-M02-14-05: ativação sem vistoria permanece recusada", async () => {
   const service = setup();
   const a = actor();
   const process = await openReception(service, a, ["FRONT"]);
   await assert.rejects(() => service.transition(a, process.id, { to: "ACTIVE_CUSTODY" }), isIncomplete);
+  const unchanged = await getMemoryImpoundRepositoryForTests().findProcessById(a.tenantId, process.id);
+  assert.equal(unchanged?.status, "RECEPTION");
 });
 
 test("vistoria com dados + fotos mas NÃO marcada completa → guarda bloqueia (completed_at ausente)", async () => {
@@ -106,7 +121,7 @@ test("body.inspection_complete=true FORJADO com vistoria REAL incompleta → AIN
   );
 });
 
-test("vistoria completa → transição OK + INSPECTION CustodyEvent na cadeia", async () => {
+test("T-M02-14-06: ativação com vistoria completa permanece aceita", async () => {
   const service = setup();
   const a = actor();
   const process = await openReception(service, a, ["FRONT"]);

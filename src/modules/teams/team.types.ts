@@ -7,6 +7,7 @@ export type TeamActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type TeamType = "operational" | "administrative";
 export type TeamMember = {
   readonly id: string;
   readonly tenantId: string;
@@ -23,6 +24,7 @@ export type Team = {
   readonly id: string;
   readonly tenantId: string;
   readonly name: string;
+  readonly type: TeamType;
   readonly leaderUserId?: string;
   readonly status: string;
   readonly notes?: string;
@@ -37,6 +39,7 @@ export type Team = {
 
 export type ListTeamsInput = {
   readonly tenantId: string;
+  readonly allowedTeamIds?: readonly string[];
   readonly isActive?: boolean;
   readonly search?: string;
   readonly limit: number;
@@ -53,6 +56,7 @@ export type ListTeamsResult = {
 export type CreateTeamInput = {
   readonly tenantId: string;
   readonly name: string;
+  readonly type: TeamType;
   readonly leaderUserId?: string;
   readonly status: string;
   readonly notes?: string;
@@ -65,6 +69,7 @@ export type UpdateTeamInput = {
   readonly tenantId: string;
   readonly teamId: string;
   readonly name?: string;
+  readonly type?: TeamType;
   readonly leaderUserId?: string;
   readonly status?: string;
   readonly notes?: string;

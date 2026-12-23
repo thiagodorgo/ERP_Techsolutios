@@ -1,5 +1,6 @@
 import { useRef } from "react";
 
+import { paymentMethodLabel } from "../entries/useFinanceActions";
 import type { FinancialEntriesFilters } from "../entries/financial-entries.types";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 
@@ -19,7 +20,14 @@ export type FinanceState = {
 };
 
 const TABS: readonly FinanceTab[] = ["rec", "pag", "ext", "conc"];
-const TARGET = /^(venc|hoje|sem7|parcial|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data))$/;
+// B-LEG-M13-08 (08a, R-1850.1) — `meio:<token>` filtra o extrato por MEIO DE PAGAMENTO; só os SEIS do allowlist são alvo
+// (o "Outro" não é clicável — P-R1850-1 parada).
+const TARGET = /^(venc|hoje|sem7|parcial|titulo:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data)|meio:(cash|pix|boleto|card|transfer|check))$/;
+// B-LEG-M04-10 — `titulo:<UUID>` foca UM título (o recebimento que a quitação do pátio criou). Só vale nas abas de títulos
+// (`rec`/`pag`); no extrato e na conciliação é ignorado (errata E4). O id nunca vira filtro do servidor: a página lê o título
+// pela rota de detalhe (que exige `financial_titles:read` e resolve a organização pelo ator) e a lista mostra só ele.
+const TITLE_FOCUS_PREFIX = "titulo:";
+const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 export function isFinanceTarget(value: string | null | undefined): value is string {
@@ -32,7 +40,26 @@ export function readFinanceState(search: string): FinanceState {
   const tab = TABS.includes(rawTab as FinanceTab) ? (rawTab as FinanceTab) : "rec";
   const conta = params.get("conta");
   const filtro = params.get("filtro");
-  return { tab, accountId: conta && conta.trim() !== "" ? conta : null, target: isFinanceTarget(filtro) ? filtro : null };
+  const target = isFinanceTarget(filtro) && (!isTitleFocusTarget(filtro) || tab === "rec" || tab === "pag") ? filtro : null;
+  return { tab, accountId: conta && conta.trim() !== "" ? conta : null, target };
+}
+
+/** O alvo foca um título só (`titulo:<UUID>`)? */
+export function isTitleFocusTarget(target: string | null | undefined): boolean {
+  return typeof target === "string" && target.startsWith(TITLE_FOCUS_PREFIX) && UUID.test(target.slice(TITLE_FOCUS_PREFIX.length));
+}
+
+/** O id do título focado pelo estado, só nas abas de títulos; senão `null`. */
+export function focusedTitleId(state: FinanceState): string | null {
+  const target = state.target;
+  if ((state.tab !== "rec" && state.tab !== "pag") || target === null || !isTitleFocusTarget(target)) return null;
+  return target.slice(TITLE_FOCUS_PREFIX.length);
+}
+
+/** O endereço que abre o Financeiro na aba A receber, reduzida ao título indicado. Id que não é UUID não vira link. */
+export function titleFocusHref(titleId: string | null | undefined): string | null {
+  if (typeof titleId !== "string" || !UUID.test(titleId)) return null;
+  return `/finance?aba=rec&filtro=${TITLE_FOCUS_PREFIX}${encodeURIComponent(titleId)}`;
 }
 
 export function financeStateSearch(state: FinanceState): string {
@@ -53,8 +80,10 @@ export function targetLabel(target: string): string {
   if (target === "hoje") return "Vencem hoje";
   if (target === "sem7") return "Vencem nos próximos 7 dias";
   if (target === "parcial") return "Recebidos ou pagos em parte";
+  if (isTitleFocusTarget(target)) return "Título indicado";
   if (target === "dir:in") return "Entradas";
   if (target === "dir:out") return "Saídas";
+  if (target.startsWith("meio:")) return paymentMethodLabel(target.slice(5));
   if (target.startsWith("dia:")) return `Lançamentos de ${target.slice(4).split("-").reverse().join("/")}`;
   if (target.startsWith("idade:")) {
     const age = target.slice(6);
@@ -133,6 +162,8 @@ export function entriesFiltersFor(state: FinanceState): FinancialEntriesFilters 
     filters.from = range.from;
     filters.to = range.to;
     filters.reconciled = false;
+  } else if (target?.startsWith("meio:")) {
+    filters.paymentMethod = target.slice(5);
   } else if (target === "dir:in" || target === "dir:out") {
     filters.direction = target === "dir:in" ? "in" : "out";
   } else if (target === "conc:pendente") {
@@ -172,6 +203,7 @@ export function titleMatchesTarget(title: FinancialTitle, target: string | null,
     return days > 0 && days <= 7;
   }
   if (target === "parcial") return title.status === "partially_paid";
+  if (target.startsWith(TITLE_FOCUS_PREFIX)) return title.id.toLowerCase() === target.slice(TITLE_FOCUS_PREFIX.length).toLowerCase();
   return true;
 }
 

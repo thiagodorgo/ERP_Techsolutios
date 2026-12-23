@@ -228,7 +228,7 @@ void main() {
         );
         expect(
           MobileChecklistRunKind.fromServerRole('custody_yard'),
-          MobileChecklistRunKind.unknown,
+          MobileChecklistRunKind.yardEntry,
         );
         // O estrito de antes não muda (protege o b123).
         expect(

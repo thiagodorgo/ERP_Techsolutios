@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-15a-t13",
+  "reason": "B-LEG-M02-15a: registra os 12 acessos do importador legacy M02 a tabelas FORCE RLS; todos recebem o Prisma.TransactionClient de withTenantRls(client, tenantId, ...) e filtram por tenant_id nos dados.",
+  "decisionRef": "prisma/migrations/20261206190000_historical_attachment_pending_vocabulary/migration.sql",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.checklistRun\tchecklistRun.create\tchecklist_runs\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do checklist run inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.checklistRunAnswer\tchecklistRunAnswer.createMany\tchecklist_run_answers\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); createMany inclui tenant_id em cada registro. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.create inclui tenant_id nos dados (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.findFirst filtra por tenant_id no where (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); impoundProcess.findFirst filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.impoundProcessChecklistLink\timpoundProcessChecklistLink.create\timpound_process_checklist_links\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do link de checklist inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); o upsert de issue inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyInspectionMap\tlegacyInspectionMap.create\tlegacy_inspection_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.create inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyInspectionMap\tlegacyInspectionMap.findMany\tlegacy_inspection_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyInspectionMap\tlegacyInspectionMap.update\tlegacy_inspection_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.update filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyRecordMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.archiveRow\ttx.historicalRecord\thistoricalRecord.upsert\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M02-15a: archiveRow recebe tx de withTenantRls(client, tenantId, ...) via applySlice; historicalRecord.upsert inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global."
+    }
+  ]
+}

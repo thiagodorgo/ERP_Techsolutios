@@ -106,6 +106,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-parties",
+    label: "Pessoas",
+    path: "/cadastros/pessoas",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["parties:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "CircleUserRound",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-customers",
     label: "Clientes",
     path: "/cadastros/clientes",
@@ -123,6 +134,17 @@ export const tenantNavigation: NavigationItem[] = [
     scope: "registry",
     mode: "operation",
     requiredPermissions: ["vehicles:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Truck",
+    status: "implemented",
+  },
+  {
+    id: "tenant-registry-provider-vehicles",
+    label: "Reboques",
+    path: "/cadastros/reboques",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["provider_vehicles:read"],
     allowedRoles: REGISTRY_READ_ROLES,
     icon: "Truck",
     status: "implemented",
@@ -202,6 +224,41 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-07b — cadastro de financeiras credoras, com permissão própria no servidor.
+    id: "tenant-registry-financial-institutions",
+    label: "Financeiras",
+    path: "/cadastros/financeiras",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["financial_institutions:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Landmark",
+    status: "implemented",
+  },
+  {
+    // Trem de 20/12: id próprio; "tenant-registry-financial-classifications" é da tela do #1001.
+    id: "tenant-registry-bank-histories",
+    label: "Históricos Bancários",
+    path: "/cadastros/historicos-bancarios",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["financial_categories:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Landmark",
+    moduleKey: "finance",
+    status: "implemented",
+  },
+  {
+    id: "tenant-registry-authority-credentials",
+    label: "Credenciais da autoridade",
+    path: "/cadastros/credenciais-autoridade",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["authority_credentials:manage"],
+    icon: "KeyRound",
+    status: "implemented",
+  },
+  {
     // Ω2-d — Tags/Etiquetas. Gate por permissão real (tags:read); sem requiredModules
     // (mesmo padrão dos demais Cadastros irmãos).
     id: "tenant-registry-tags",
@@ -212,6 +269,45 @@ export const tenantNavigation: NavigationItem[] = [
     requiredPermissions: ["tags:read"],
     allowedRoles: REGISTRY_READ_ROLES,
     icon: "Tags",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M12-08b-b — uma entrada para centros de custo e categorias financeiras. O predicado OR
+    // é o mesmo da rota: cada aba continua oculta quando falta sua leitura específica.
+    id: "tenant-registry-financial-classifications",
+    label: "Classificações do financeiro",
+    path: "/cadastros/classificacoes-financeiras",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read", "screen:registry.financialClassifications"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Tags",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — Tipos de Veículo. Gate por permissão real
+    // (vehicle_types:read); sem requiredModules (mesmo padrão dos Cadastros irmãos).
+    id: "tenant-registry-vehicle-types",
+    label: "Tipos de Veículo",
+    path: "/cadastros/tipos-veiculo",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["vehicle_types:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Car",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M12-01 — Cidades (catálogo geográfico). Gate por permissão real (geographic:read);
+    // a permissão é de TODOS os papéis logados, então SEM allowedRoles (a paleta mostra para
+    // quem tem a permissão; o backend é a autoridade).
+    id: "tenant-registry-cities",
+    label: "Cidades",
+    path: "/cadastros/cidades",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["geographic:read"],
+    icon: "MapPin",
     status: "implemented",
   },
   {
@@ -261,6 +357,16 @@ export const tenantNavigation: NavigationItem[] = [
     mode: "operation",
     requiredPermissions: ["maintenance_orders:read"],
     icon: "Wrench",
+    status: "implemented",
+  },
+  {
+    id: "tenant-fleet-purchase-orders",
+    label: "Pedidos de compra",
+    path: "/fleet/purchase-orders",
+    scope: "fleet",
+    mode: "operation",
+    requiredPermissions: ["purchase_orders:read"],
+    icon: "ShoppingCart",
     status: "implemented",
   },
   {

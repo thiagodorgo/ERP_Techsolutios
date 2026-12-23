@@ -5,7 +5,11 @@ import type {
   ReleaseRequirementCheck,
   ReleaseStatus,
   ReleaseView,
+  ReleaseTerm,
+  TransportMode,
 } from "./release.types.js";
+import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -18,18 +22,38 @@ const STATUS_LABELS: Record<ReleaseStatus, string> = {
   AUTHORIZED: "Autorizada",
   COMPLETED: "Concluída",
   RETURNED: "Retornada",
+  REVOKED: "Revogada",
 };
 
 const RELATIONSHIP_LABELS: Record<RecipientRelationship, string> = {
   OWNER: "Proprietário",
   ATTORNEY: "Procurador",
+  DRIVER: "Condutor",
   THIRD_PARTY: "Terceiro autorizado",
+};
+
+// B-LEG-M08-03 — quem recebe a nota (proprietário, procurador ou condutor; o M07 consome).
+const INVOICE_RECIPIENT_LABELS: Record<string, string> = {
+  OWNER: "Proprietário",
+  ATTORNEY: "Procurador",
+  DRIVER: "Condutor",
+};
+
+// B-LEG-M01-06a — rótulos PT-BR do transporte (linguagem de papel, nunca termo técnico na UI).
+const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
+  CONVENIADO: "Transporte conveniado",
+  THIRD_PARTY: "Transporte por terceiro",
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (release:process / impound:read) — recipient_* são dados de domínio visíveis ao operador autorizado (RLS +
 // permissão), mas JAMAIS entram no payload da cadeia nem no audit. O portal público (Fase 5) usará DTO minimizado.
-export function toImpoundReleaseDto(release: ImpoundRelease) {
+// B-LEG-M01-06a (§2.8): os campos de transporte/contato seguem a MESMA regra já documentada — sem
+// parties:read_personal, máscara pelo padrão dos contatos da Party (phone/postalCode → maskDocument;
+// street/city → maskText; number/complement/neighborhood → omitidos); carrierPlate é dado de veículo de
+// terceiro, visível ao operador autorizado (o velho exibia na lista do pátio). Nada disso entra em cadeia,
+// audit, log, telemetria ou resposta de erro.
+export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false) {
   return {
     id: release.id,
     processId: release.processId,
@@ -41,10 +65,28 @@ export function toImpoundReleaseDto(release: ImpoundRelease) {
     authorityApprovedAt: release.authorityApprovedAt ? release.authorityApprovedAt.toISOString() : null,
     authorityReference: release.authorityReference ?? null,
     authorityNote: release.authorityNote ?? null,
-    recipientName: release.recipientName ?? null,
-    recipientDocument: release.recipientDocument ?? null,
+    recipientName: personalDataRead ? release.recipientName ?? null : maskName(release.recipientName),
+    recipientDocument: personalDataRead ? release.recipientDocument ?? null : maskDocument(release.recipientDocument),
     recipientRelationship: release.recipientRelationship ?? null,
     recipientRelationshipLabel: release.recipientRelationship ? RELATIONSHIP_LABELS[release.recipientRelationship] : null,
+    recipientPartyId: release.recipientPartyId ?? null,
+    invoiceRecipientRole: release.invoiceRecipientRole ?? null,
+    invoiceRecipientRoleLabel: release.invoiceRecipientRole ? INVOICE_RECIPIENT_LABELS[release.invoiceRecipientRole] : null,
+    // B-LEG-M01-06a — transporte declarado + retrato do transportador + contato do retirador (§2.8; aditivo).
+    transportMode: release.transportMode ?? null,
+    transportModeLabel: release.transportMode ? TRANSPORT_MODE_LABELS[release.transportMode] : null,
+    carrierPlate: release.carrierPlate ?? null,
+    carrierAuthorizedUntil: release.carrierAuthorizedUntil ? authorizationUntilIso(release.carrierAuthorizedUntil) : null,
+    // P-06-2=A: data INFORMADA (yyyy-mm-dd); released_at segue sendo o instante real do servidor.
+    releaseDateInformed: release.releaseDateInformed ? release.releaseDateInformed.toISOString().slice(0, 10) : null,
+    recipientPhone: personalDataRead ? release.recipientPhone ?? null : maskDocument(release.recipientPhone),
+    recipientPostalCode: personalDataRead ? release.recipientPostalCode ?? null : maskDocument(release.recipientPostalCode),
+    recipientStreet: personalDataRead ? release.recipientStreet ?? null : maskText(release.recipientStreet),
+    recipientNumber: personalDataRead ? release.recipientNumber ?? null : null,
+    recipientComplement: personalDataRead ? release.recipientComplement ?? null : null,
+    recipientNeighborhood: personalDataRead ? release.recipientNeighborhood ?? null : null,
+    recipientCity: personalDataRead ? release.recipientCity ?? null : maskText(release.recipientCity),
+    recipientState: release.recipientState ?? null,
     releasedAt: release.releasedAt ? release.releasedAt.toISOString() : null,
     repairDeadline: release.repairDeadline ? release.repairDeadline.toISOString() : null,
     // Ω5P PR-10b — observabilidade do estouro do prazo (art. 23 §1º): now > repair_deadline. NÃO muda o estado
@@ -75,9 +117,61 @@ export function toReleaseRequirementCheckDto(check: ReleaseRequirementCheck) {
   };
 }
 
-export function toReleaseViewDto(view: ReleaseView) {
+export function toReleaseViewDto(view: ReleaseView, personalDataRead = false) {
   return {
-    data: toImpoundReleaseDto(view.release),
+    data: toImpoundReleaseDto(view.release, personalDataRead),
     checks: view.checks.map(toReleaseRequirementCheckDto),
+  };
+}
+
+export function toReleaseTermDto(term: ReleaseTerm) {
+  const ownerDocument = term.vehicle.ownerDocument;
+  const personalDataMasked = !term.personalDataRead;
+  return {
+    kind: term.kind,
+    titleVariant: "DEFAULT" as const,
+    issuer: term.issuer,
+    letterhead: term.letterhead,
+    vehicle: {
+      enteredDate: term.vehicle.enteredDate,
+      enteredTime: term.vehicle.enteredTime,
+      origin: term.vehicle.origin,
+      removalDocumentNumber: term.vehicle.removalDocumentNumber,
+      typeName: term.vehicle.typeName,
+      plate: term.vehicle.plate,
+      brand: term.vehicle.brand,
+      model: term.vehicle.model,
+      color: term.vehicle.color,
+      chassis: term.vehicle.chassis,
+      renavam: term.vehicle.renavam,
+      ownerName: term.vehicle.ownerName,
+      ownerDocument: term.personalDataRead ? ownerDocument : (maskDocument(ownerDocument) ?? ""),
+    },
+    recipient: {
+      name: term.recipient.name,
+      document: term.recipient.document,
+      documentKind: term.recipient.documentKind,
+      phone: term.personalDataRead ? term.recipient.phone : (maskDocument(term.recipient.phone) ?? ""),
+    },
+    yard: term.yard,
+    amount: term.amount,
+    // B-LEG-IMPRESSOS-F2c-srv — lista fechada de chaves, sem id nenhum (§2.8).
+    charges: {
+      items: term.charges.items.map((item) => ({
+        name: item.name,
+        billingModeLabel: item.billingModeLabel,
+        quantity: item.quantity,
+        maxQuantity: item.maxQuantity,
+        unitAmount: item.unitAmount,
+        total: item.total,
+        periodText: item.periodText,
+      })),
+      showMaxQuantity: term.charges.showMaxQuantity,
+      showPeriod: term.charges.showPeriod,
+      total: term.charges.total,
+      currency: term.charges.currency,
+      observation: term.charges.observation,
+    },
+    personalDataMasked, // release-term-allowlist
   };
 }

@@ -28,8 +28,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         completed_at: input.completedAt ?? null,
         cost: input.cost ?? null,
         supplier: input.supplier ?? null,
+        supplier_id: input.supplierId ?? null,
         odometer: input.odometer ?? null,
         next_due_at: input.nextDueAt ?? null,
+        next_due_odometer: input.nextDueOdometer ?? null,
         description: input.description,
         is_active: input.isActive ?? true,
         created_by: input.createdBy ?? null,
@@ -84,8 +86,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         completed_at: nullable(input.completedAt),
         cost: nullable(input.cost),
         supplier: nullable(input.supplier),
+        supplier_id: input.supplierId,
         odometer: nullable(input.odometer),
         next_due_at: nullable(input.nextDueAt),
+        next_due_odometer: nullable(input.nextDueOdometer),
         description: input.description,
         is_active: input.isActive,
         updated_by: nullable(input.updatedBy),
@@ -127,7 +131,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         type: "preventiva",
         status: "agendada",
         is_active: true,
-        scheduled_for: { gte: now, lte: until },
+        OR: [
+          { scheduled_for: { gte: now, lte: until } },
+          { next_due_odometer: { not: null } },
+        ],
       },
       orderBy: [{ scheduled_for: "asc" }, { created_at: "asc" }],
     });
@@ -221,8 +228,10 @@ function mapMaintenanceOrderRecord(record: {
   readonly completed_at: Date | null;
   readonly cost: unknown;
   readonly supplier: string | null;
+  readonly supplier_id: string | null;
   readonly odometer: number | null;
   readonly next_due_at: Date | null;
+  readonly next_due_odometer: number | null;
   readonly description: string;
   readonly is_active: boolean;
   readonly created_by: string | null;
@@ -240,8 +249,10 @@ function mapMaintenanceOrderRecord(record: {
     completedAt: record.completed_at ?? undefined,
     cost: record.cost === null || record.cost === undefined ? undefined : decimalToNumber(record.cost),
     supplier: record.supplier ?? undefined,
+    supplierId: record.supplier_id ?? undefined,
     odometer: record.odometer ?? undefined,
     nextDueAt: record.next_due_at ?? undefined,
+    nextDueOdometer: record.next_due_odometer ?? undefined,
     description: record.description,
     isActive: record.is_active,
     createdBy: record.created_by ?? undefined,

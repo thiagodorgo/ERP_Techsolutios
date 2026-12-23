@@ -470,6 +470,8 @@ async function seedTenant(h: Harness, tag: string) {
   // escrita em regime seeded) e so cria o que faltar, sem nunca sobrescrever catalogo.
   const permission = await ensurePermission(client, FINANCIAL_ENTRY_PERMISSIONS.create);
   await client.rolePermission.create({ data: { role_id: papel.id, permission_id: permission.id } });
+  const titleReadPermission = await ensurePermission(client, "financial_receivables:read");
+  await client.rolePermission.create({ data: { role_id: papel.id, permission_id: titleReadPermission.id } });
   const titlePermission = await ensurePermission(client, FINANCIAL_TITLE_PERMISSIONS.update);
   await client.rolePermission.create({ data: { role_id: papel.id, permission_id: titlePermission.id } });
   await client.userRoleAssignment.create({
@@ -522,7 +524,12 @@ async function seedTenant(h: Harness, tag: string) {
     roles: ["manager"],
   });
 
-  const actor = { tenantId: tenant.id, userId: user.id, roles: [], permissions: [] };
+  const actor = {
+    tenantId: tenant.id,
+    userId: user.id,
+    roles: [],
+    permissions: ["financial_receivables:read" as const],
+  };
 
   return {
     tenantId: tenant.id,
@@ -592,6 +599,13 @@ async function teardown(h: Harness): Promise<void> {
     }
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await client.$transaction([
+        client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        client.$executeRawUnsafe("delete from financial_title_changes where tenant_id = $1::uuid", tenantId),
+        client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await client.$executeRawUnsafe("delete from financial_titles where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from financial_period_closes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from financial_accounts where tenant_id = $1::uuid", tenantId);

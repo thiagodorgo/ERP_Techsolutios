@@ -1,0 +1,175 @@
+import { deriveBusinessDate } from "../../config/business-time.js";
+import { env } from "../../config/env.js";
+import {
+  InMemoryProviderVehicleRepository,
+  type ProviderVehicleRepository,
+} from "./provider-vehicle.repository.js";
+import type {
+  ProviderVehicle,
+  ProviderVehicleActorContext,
+  ListProviderVehicleInput,
+  ListProviderVehicleResult,
+  UpdateProviderVehicleInput,
+} from "./provider-vehicle.types.js";
+import { authorizationDayOf } from "./provider-vehicle-authorization-day.js";
+import { ProviderVehicleError, addBusinessDays, authorizationUntilOf } from "./provider-vehicle.types.js";
+import {
+  assertAuthorizationUntilInRange,
+  authorizationOutOfRangeError,
+  hasAuthorizedUntilField,
+  parseAuthorizationFilter,
+  parseAuthorizedUntilChange,
+  parseKind,
+  parseLimit,
+  parseOffset,
+  parseOptionalAuthorizedUntil,
+  parseOptionalSearch,
+  parseOptionalUuid,
+  parsePlate,
+  parseRenewAuthorization,
+  parseRequiredUuid,
+  readOptionalBoolean,
+} from "./provider-vehicle.validators.js";
+
+type RawRecord = Record<string, unknown>;
+
+// "Renovar por 7 dias": a validade passa a ser o fim do dia de negócio de hoje + 7 dias de calendário.
+const AUTHORIZATION_RENEWAL_DAYS = 7;
+
+export class ProviderVehicleService {
+  // `now` é injetável: a situação da validade e a renovação medem o dia de negócio com ele.
+  constructor(
+    private readonly repository: ProviderVehicleRepository,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** O instante com que este serviço mede a validade (para os DTOs calcularem a situação no mesmo relógio). */
+  currentTime(): Date {
+    return this.now();
+  }
+
+  async list(actor: ProviderVehicleActorContext, query: RawRecord): Promise<ListProviderVehicleResult> {
+    const input: ListProviderVehicleInput = {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      supplierId: parseOptionalUuid(query.supplier_id ?? query.supplierId, "supplierId"),
+      isActive: readOptionalBoolean(query.is_active ?? query.isActive),
+      kind: query.kind !== undefined && query.kind !== "" ? parseKind(query.kind) : undefined,
+      search: parseOptionalSearch(query.search),
+      authorization: parseAuthorizationFilter(query.authorization),
+      now: this.now(),
+      limit: parseLimit(query.limit),
+      offset: parseOffset(query.offset),
+    };
+    return this.repository.list(input);
+  }
+
+  async create(actor: ProviderVehicleActorContext, body: RawRecord): Promise<ProviderVehicle> {
+    return this.repository.create({
+      tenantId: actor.tenantId,
+      plate: parsePlate(body.plate),
+      kind: parseKind(body.kind),
+      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
+      authorizedUntil: parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil),
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+      createdBy: actor.userId,
+      updatedBy: actor.userId,
+    });
+  }
+
+  async get(actor: ProviderVehicleActorContext, vehicleId: string): Promise<ProviderVehicle> {
+    const vehicle = await this.repository.findVisibleById({ tenantId: actor.tenantId, userId: actor.userId }, parseRequiredUuid(vehicleId, "vehicleId"));
+    if (!vehicle) {
+      throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
+    }
+    return vehicle;
+  }
+
+  async update(actor: ProviderVehicleActorContext, vehicleId: string, body: RawRecord): Promise<ProviderVehicle> {
+    const renew = parseRenewAuthorization(body);
+    if (renew && hasAuthorizedUntilField(body)) {
+      throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
+    }
+    const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
+
+    // Renovar: lê a validade atual e só grava se ela ainda for essa (comparação no próprio UPDATE).
+    let authorizedUntil: Date | null | undefined;
+    let expectedAuthorizedUntil: Date | undefined;
+    if (renew) {
+      const current = existing;
+      if (!current.isActive) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_vehicle_inactive", "Um reboque inativo não pode ser renovado.");
+      }
+      if (!current.authorizedUntil) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_without_authorization", "Reboque sem autorização cadastrada. Informe a data em Autorizado até.");
+      }
+      const renewedDay = addBusinessDays(deriveBusinessDate(this.now()), AUTHORIZATION_RENEWAL_DAYS);
+      // hoje + 7 além do ano 9999: o dia já não tem 4 dígitos (recusa antes de qualquer conta com ele).
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(renewedDay)) throw authorizationOutOfRangeError();
+      // Por dia, nunca por instante: uma validade antiga em meia-noite UTC de hoje + 8 é MENOR, por instante, que o
+      // fim do dia de hoje + 7, e a renovação a encurtaria.
+      if (authorizationDayOf(current.authorizedUntil) > renewedDay) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_not_due", "A validade atual já passa de 7 dias; a renovação a encurtaria.");
+      }
+      authorizedUntil = authorizationUntilOf(renewedDay);
+      assertAuthorizationUntilInRange(authorizedUntil);
+      expectedAuthorizedUntil = current.authorizedUntil;
+    } else {
+      authorizedUntil = parseAuthorizedUntilChange(body);
+    }
+
+    const input: UpdateProviderVehicleInput = {
+      tenantId: actor.tenantId,
+      vehicleId: existing.id,
+      plate: body.plate !== undefined ? parsePlate(body.plate) : undefined,
+      kind: body.kind !== undefined ? parseKind(body.kind) : undefined,
+      supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
+        ? parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId")
+        : undefined,
+      branchId: body.branch_id !== undefined || body.branchId !== undefined
+        ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
+        : undefined,
+      authorizedUntil,
+      expectedAuthorizedUntil,
+      isActive: readOptionalBoolean(body.is_active ?? body.isActive),
+      updatedBy: actor.userId,
+    };
+
+    const updated = await this.repository.update(input);
+    if (!updated && renew) {
+      throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "renewal_stale", "A validade deste reboque mudou enquanto você renovava. Confira a data atual e tente de novo.");
+    }
+    if (!updated) {
+      throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
+    }
+    return updated;
+  }
+}
+
+
+export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
+  return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now);
+}
+let defaultServicePromise: Promise<ProviderVehicleService> | undefined = undefined;
+
+export function createDefaultProviderVehicleService(): Promise<ProviderVehicleService> {
+  if (!defaultServicePromise) {
+    if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+      defaultServicePromise = createPrismaProviderVehicleService();
+    } else {
+      defaultServicePromise = Promise.resolve(new ProviderVehicleService(new InMemoryProviderVehicleRepository()));
+    }
+  }
+  return defaultServicePromise;
+}
+
+export function resetDefaultProviderVehicleService(): void {
+  defaultServicePromise = undefined;
+}
+
+async function createPrismaProviderVehicleService(): Promise<ProviderVehicleService> {
+  const { createPrismaProviderVehicleRepository } = await import("./provider-vehicle-prisma.repository.js");
+  const repository = await createPrismaProviderVehicleRepository();
+  return new ProviderVehicleService(repository);
+}

@@ -141,6 +141,10 @@ class ExpenseItem extends Equatable {
     this.serverId,
     this.city,
     this.vendorName,
+    this.vehicleId,
+    this.fuelLiters,
+    this.odometerKm,
+    this.damageDescription,
     this.receipts = const <Receipt>[],
   });
 
@@ -155,6 +159,10 @@ class ExpenseItem extends Equatable {
   final String? serverId;
   final String? city;
   final String? vendorName;
+  final String? vehicleId;
+  final String? fuelLiters;
+  final String? odometerKm;
+  final String? damageDescription;
   final List<Receipt> receipts;
 
   ExpenseItem copyWith({
@@ -166,6 +174,10 @@ class ExpenseItem extends Equatable {
     String? serverId,
     String? city,
     String? vendorName,
+    String? vehicleId,
+    String? fuelLiters,
+    String? odometerKm,
+    String? damageDescription,
     List<Receipt>? receipts,
   }) {
     return ExpenseItem(
@@ -177,6 +189,10 @@ class ExpenseItem extends Equatable {
       serverId: serverId ?? this.serverId,
       city: city ?? this.city,
       vendorName: vendorName ?? this.vendorName,
+      vehicleId: vehicleId ?? this.vehicleId,
+      fuelLiters: fuelLiters ?? this.fuelLiters,
+      odometerKm: odometerKm ?? this.odometerKm,
+      damageDescription: damageDescription ?? this.damageDescription,
       receipts: receipts ?? this.receipts,
     );
   }
@@ -190,6 +206,10 @@ class ExpenseItem extends Equatable {
     date,
     city,
     vendorName,
+    vehicleId,
+    fuelLiters,
+    odometerKm,
+    damageDescription,
     receipts,
     serverId,
   ];

@@ -25,3 +25,8 @@ export * from "./impound.notifications.types.js";
 // impound.notifications.validators.js NÃO é reexportado pelo barrel: colide com impound.validators.js
 // (optionalString/parseRequiredUuid). São helpers INTERNOS, consumidos por caminho relativo (service/controller).
 export * from "./impound.notifications-prisma.repository.js";
+export * from "./impound.notification-dispatch.types.js";
+export * from "./impound.notification-dispatch.repository.js";
+export * from "./impound.notification-dispatch.service.js";
+export * from "./impound.notification-dispatch.dto.js";
+export * from "./impound.notification-dispatch-prisma.repository.js";

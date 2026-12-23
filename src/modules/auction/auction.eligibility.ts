@@ -1,5 +1,6 @@
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ProcessNotification } from "../impound/impound.notifications.types.js";
+import { localWallClock } from "../charging/charge.accrual.js";
 
 // Ω5P PR-12 — PREDICADOS PUROS do gate de elegibilidade ao leilão (I8/I6), formalização do ESTUDO §6 + §4.3. Zero
 // I/O, testáveis por DI (espelha impound.notifications.ts / charge.accrual.ts). O auction.service os chama para
@@ -29,6 +30,65 @@ export function isAuctionDeadlineReached(
   const deadlineMs = enteredAt.getTime() + eligibleDay * MS_PER_DAY;
   if (!Number.isFinite(deadlineMs)) return false; // fail-closed: prazo não-finito
   return now.getTime() >= deadlineMs;
+}
+
+// B-LEG-M06-02 — Helper puro: data do leilão na hora-de-parede atual do fuso, com a mesma construção do motor
+// (data + hora/minuto/segundo locais de `now`). DST-safe via iteração do offset (replica zonedWallToUtc privado).
+function tzOffsetMs(instant: Date, timezone: string): number {
+  const w = localWallClock(instant, timezone);
+  const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+  return asUtc - instant.getTime();
+}
+
+export function auctionReferenceInstant(auctionOn: string, now: Date, timezone: string): Date {
+  const wall = localWallClock(now, timezone);
+  const [aYear, aMonth, aDay] = auctionOn.split("-").map(Number);
+  const asUtc = Date.UTC(aYear, aMonth - 1, aDay, wall.hour, wall.minute, wall.second);
+  let offset = tzOffsetMs(new Date(asUtc), timezone);
+  let utc = asUtc - offset;
+  offset = tzOffsetMs(new Date(utc), timezone);
+  utc = asUtc - offset;
+  return new Date(utc);
+}
+
+// B-LEG-M06-02 — Filial do evento: evento com branch_id só aceita processos da mesma filial.
+// evento sem branch_id = toda a organização (cadastro legado sem empresa).
+export function matchesEventBranch(eventBranchId: string | null | undefined, processBranchId: string | null | undefined): boolean {
+  if (!eventBranchId) return true; // evento sem filial: toda a organização
+  return eventBranchId === processBranchId; // processo deve ter a mesma filial
+}
+
+export const AUCTION_ELIGIBILITY_REASONS = {
+  theft: "theft_restriction",
+  alreadyLotted: "already_lotted",
+  eventBranchMismatch: "event_branch_mismatch",
+  noCurrentTariff: "no_current_tariff",
+  eventDateInPast: "event_date_in_past",
+} as const;
+
+export function auctionDateIsPast(auctionOn: string, now: Date, timezone: string): boolean {
+  const wall = localWallClock(now, timezone);
+  const localDate = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+  return auctionOn < localDate;
+}
+
+export function auctionRestrictionReasons(
+  alerts: readonly { type: string }[],
+): string[] {
+  const reasons: string[] = [];
+  for (const alert of alerts) {
+    if (alert.type === "FINANCING" || alert.type === "RENAJUD") continue; // renajud apto com aviso
+    if (alert.type === "THEFT") {
+      reasons.push(AUCTION_ELIGIBILITY_REASONS.theft);
+      continue;
+    }
+    reasons.push(`${alert.type.toLowerCase()}_restriction`);
+  }
+  return [...new Set(reasons)];
+}
+
+export function activeLotEligibilityReason(activeEventId: string | undefined, requestedEventId: string): string | undefined {
+  return activeEventId && activeEventId !== requestedEventId ? AUCTION_ELIGIBILITY_REASONS.alreadyLotted : undefined;
 }
 
 // PISO 2 (OWNER_INITIAL): a trilha DEVE conter a notificação inicial ao proprietário EMITIDA (ISSUED) ou DISPENSADA

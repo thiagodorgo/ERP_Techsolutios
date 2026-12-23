@@ -73,7 +73,7 @@ function criarApi(opcoes: Opcoes = {}) {
   const tokens = new Map<string, string>();
   const c: Record<string, Json[]> = {
     customers: [], vehicles: [], teams: [], "service-catalog": [], "price-tables": [], tariffs: [], "jurisdiction-profiles": [],
-    yards: [], areas: [], spots: [], processos: [], charges: [], locations: [], "work-orders": [], eventos: [],
+    branches: [], yards: [], areas: [], spots: [], processos: [], charges: [], locations: [], "work-orders": [], eventos: [],
     "financial-accounts": [], "financial-titles": [], "financial-entries": [], settings: [],
     perfis: [], auditoria: [],
   };
@@ -160,7 +160,7 @@ function criarApi(opcoes: Opcoes = {}) {
     }
 
     // Cadastros (F3-T3; criacao repetida F3-T7).
-    const cad = /^\/(customers|vehicles|teams|service-catalog|price-tables|tariffs|jurisdiction-profiles|yards|financial-accounts|financial-titles|financial-entries)(?:\/([^/]+))?(?:\/(members|areas|pay))?$/.exec(caminho);
+    const cad = /^\/(customers|vehicles|teams|service-catalog|price-tables|tariffs|jurisdiction-profiles|branches|yards|financial-accounts|financial-titles|financial-entries)(?:\/([^/]+))?(?:\/(members|areas|pay))?$/.exec(caminho);
     if (cad) {
       const [, nome, id, sub] = cad;
       const itens = c[nome];
@@ -209,7 +209,13 @@ function criarApi(opcoes: Opcoes = {}) {
         if (nome === "vehicles" && itens.some((i) => i.plate === corpo.plate)) return erro(409, "CONFLICT", "duplicate_plate");
         if (["teams", "service-catalog", "price-tables"].includes(nome) && itens.some((i) => i.name === corpo.name)) return erro(409, "CONFLICT", "duplicate_name");
         if (nome === "financial-accounts" && itens.some((i) => i.name === corpo.name)) return erro(409, "CONFLICT", "duplicate_account");
+        // B-PATIO-FILIAL-OBRIGATORIA: pátio sem filial → 422 branch_required; a filial tem de existir na organização.
+        if (nome === "yards" && !c.branches.some((b) => b.id === corpo.branch_id)) {
+          return erro(422, "YARD_BRANCH_REQUIRED", corpo.branch_id ? "invalid_branch_reference" : "branch_required");
+        }
         const novo: Json = { id: randomUUID(), name: corpo.name };
+        if (nome === "branches") Object.assign(novo, { code: corpo.code, kind: corpo.kind ?? "FILIAL", status: "active" });
+        if (nome === "yards") Object.assign(novo, { branchId: corpo.branch_id });
         if (nome === "vehicles") Object.assign(novo, { plate: corpo.plate, status: "active" });
         if (nome === "teams") Object.assign(novo, { members: [], memberCount: 0 });
         if (nome === "service-catalog") Object.assign(novo, { basePrice: 350, requiresDestination: corpoDe("requires_destination") === true });
@@ -922,8 +928,11 @@ test("verificador: os predicados da matriz", () => {
 // ---------------------------------------------------------------------------------------------------------
 const EMAIL_TECNICA = fixture.usuarios.find((u: Json) => u.chave === "tecnica").email;
 const EMAIL_GESTOR = fixture.usuarios.find((u: Json) => u.chave === "gestor").email;
-const TEXTO_DO_APP = /locationConsentTextVersion = '([^']+)'/.exec(
-  fs.readFileSync(path.resolve("mobile/flutter_app/lib/core/location/location_consent_store.dart"), "utf8"),
+// B-LOC-GATE-APP (Emenda 3, E3-1): a versao do texto do aviso mora agora em
+// `location_notice_texts.dart` (`locationNoticeTextVersion`); a do registro
+// (`locationConsentTextVersion`) aponta para ela.
+const TEXTO_DO_APP = /const locationNoticeTextVersion = '([^']+)';/.exec(
+  fs.readFileSync(path.resolve("mobile/flutter_app/lib/core/location/location_notice_texts.dart"), "utf8"),
 )?.[1];
 const idDe = (api: Api, email: string) => api.contas.find((x) => x.email === email)?.id;
 const perfilDaTecnica = (api: Api) => api.colecoes.perfis.find((p) => p.userId === idDe(api, EMAIL_TECNICA));
@@ -962,7 +971,8 @@ test("SC1 ET6: perfil pelo admin so com user_id, aceite pela tecnica com o texto
     const aceites = posts(api.chamadas, "/mobile/location-consent");
     assert.equal(aceites.length, 1, "1 aceite");
     assert.equal(aceites[0].ator, EMAIL_TECNICA, "o aceite e da propria tecnica");
-    assert.ok(TEXTO_DO_APP, "a versao do texto do app foi lida");
+    // A versao VIGENTE do app (B-MAPA-AWS-08): lida do arquivo, nunca cravada aqui.
+    assert.match(String(TEXTO_DO_APP), /^[a-z0-9][a-z0-9._@-]{0,63}$/, "a versao do texto do app foi lida");
     assert.equal(aceites[0].corpo?.text_version, TEXTO_DO_APP, "o texto do app");
     assert.match(String(aceites[0].corpo?.client_action_id), UUID_RE);
     const perfil = perfilDaTecnica(api);
@@ -1123,7 +1133,8 @@ test("SC6 o motor nunca liga pelo cadastro (fonte)", () => {
   assert.equal(/trackingConsent\s*:/.test(texto), false, "trackingConsent como chave de corpo");
   assert.equal(texto.includes("location-consent/revoke"), false, "revoke no motor");
   assert.equal(texto.split("const corpoPerfil = { user_id: tecnicaId };").length - 1, 1, "a ancora A1");
-  assert.equal(texto.split('const TEXTO_DO_CONSENTIMENTO = "2026-11.b-san3-17.v1";').length - 1, 1, "a ancora A8");
+  assert.equal(texto.split("const TEXTO_DO_CONSENTIMENTO = lerVersaoDoAviso();").length - 1, 1, "a ancora A8");
+  assert.equal(texto.includes("b-loc-gate"), false, "a versao do aviso nao e cravada no motor");
 });
 
 test("SC7 verificador morde sem consentimento", async () => {

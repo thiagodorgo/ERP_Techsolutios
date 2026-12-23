@@ -17,9 +17,12 @@ export type MaintenanceOrder = {
   readonly completedAt: string | null;
   readonly cost: number | null;
   readonly supplier: string | null;
+  // B-FROTA-COMPRAS (a): vínculo tipado ao cadastro de fornecedores (null = só texto livre).
+  readonly supplierId: string | null;
   readonly odometer: number | null;
   // Ω4C PR-06 — data prevista da PRÓXIMA manutenção (por tempo; por-KM é PR-16). Dispara a notificação no backend.
   readonly nextDueAt: string | null;
+  readonly nextDueOdometer: number | null;
   readonly description: string;
   readonly isActive: boolean;
   // Ω4C PR-06 — do header da LISTA (Σ itens DERIVADO server-side; nunca fabricado no cliente).
@@ -56,9 +59,11 @@ export type MaintenanceOrderDetail = {
 };
 
 // Sugestão de hodômetro (GET /odometer-suggestion) — null honesto sem histórico (D-007, nunca inventa).
+// source "traccar" = MAIOR amostra válida de telemetria (quando vehicles+telemetry ON); recordedAt é o carimbo dela.
 export type OdometerSuggestion = {
   readonly suggestedOdometer: number;
-  readonly source: "fuel_log" | "maintenance_order";
+  readonly source: "fuel_log" | "maintenance_order" | "traccar";
+  readonly recordedAt: string | null;
 };
 
 export type MaintenanceOrdersPagination = {
@@ -113,6 +118,7 @@ export type MaintenanceOrderDraft = {
   readonly odometer?: number;
   readonly supplier?: string;
   readonly nextDueAt?: string;
+  readonly nextDueOdometer?: number;
 };
 
 export type MaintenanceOrderCreatePayload = {
@@ -122,10 +128,13 @@ export type MaintenanceOrderCreatePayload = {
   readonly scheduledFor?: string;
   readonly odometer?: number;
   readonly supplier?: string;
+  // Vínculo ao cadastro: id do fornecedor; `null` desfaz o vínculo (só na edição).
+  readonly supplierId?: string | null;
   readonly isActive?: boolean;
   // Ω4C PR-06 — próxima manutenção (por tempo). Com data, o backend cria a notificação agendada (sempre PRIVADA;
   // não há visibilidade no contrato — broadcast tenant-wide exige notifications:create pela rota do motor).
   readonly nextDueAt?: string;
+  readonly nextDueOdometer?: number;
 };
 
 // Ω4C PR-06 — rascunho do item validado no cliente (números podem faltar durante a digitação).

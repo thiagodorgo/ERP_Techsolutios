@@ -1,5 +1,3 @@
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -36,12 +34,16 @@ Widget _wrap(
 
 void main() {
   group('B-121 LocationConsentScreen', () {
-    testWidgets('1. estado pendente exibe botao de autorizar', (t) async {
+    testWidgets('1. estado pendente encaminha o aceite para o portão', (
+      t,
+    ) async {
       await t.pumpWidget(_wrap(InMemoryLocationConsentStore()));
       await t.pumpAndSettle();
 
-      expect(find.text('Consentimento pendente'), findsOneWidget);
-      expect(find.byKey(const Key('consent-accept')), findsOneWidget);
+      expect(find.text('Aceite pendente'), findsOneWidget);
+      expect(find.byKey(const Key('consent-gate-note')), findsOneWidget);
+      expect(find.byKey(const Key('consent-accept')), findsNothing);
+      expect(find.byKey(const Key('consent-decline')), findsNothing);
       expect(find.byKey(const Key('consent-revoke')), findsNothing);
     });
 
@@ -60,35 +62,33 @@ void main() {
       );
     });
 
-    testWidgets('3. autorizar persiste e mostra estado concedido', (t) async {
+    testWidgets('3. tela de privacidade não cria aceite', (t) async {
       final store = InMemoryLocationConsentStore();
       await t.pumpWidget(_wrap(store));
       await t.pumpAndSettle();
 
-      await t.tap(find.byKey(const Key('consent-accept')));
-      await t.pumpAndSettle();
-
-      expect(find.text('Consentimento concedido'), findsOneWidget);
-      expect(find.byKey(const Key('consent-revoke')), findsOneWidget);
-      expect(await store.hasAcceptedManualCapture(), isTrue);
+      expect(find.byKey(const Key('consent-accept')), findsNothing);
+      expect(find.byKey(const Key('consent-decline')), findsNothing);
+      expect(await store.hasAcceptedManualCapture(), isFalse);
     });
 
     testWidgets('4. estado concedido permite revogar', (t) async {
       final store = InMemoryLocationConsentStore(accepted: true);
-      final aparenciaA = [
-        screenAppearanceProvider(
-          kLocationConsentAppearanceKey,
-        ).overrideWithValue(const AsyncValue.data(AppAppearance.a)),
-      ]; // B-GUI-00: a A da Localização
-      await t.pumpWidget(_wrap(store, extra: aparenciaA));
+      await t.pumpWidget(_wrap(store));
       await t.pumpAndSettle();
 
       expect(find.byKey(const Key('consent-revoke')), findsOneWidget);
 
+      // B-APP-TEMAS: no layout único, "Retirar o aceite" fica no fim da tela.
+      await t.ensureVisible(find.byKey(const Key('consent-revoke')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('consent-revoke')));
       await t.pumpAndSettle();
+      expect(find.text('Retirar o aceite da localização?'), findsOneWidget);
+      await t.tap(find.text('Retirar e bloquear'));
+      await t.pumpAndSettle();
 
-      expect(find.text('Consentimento pendente'), findsOneWidget);
+      expect(find.text('Aceite pendente'), findsOneWidget);
       expect(await store.hasAcceptedManualCapture(), isFalse);
     });
 

@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { getMemoryManualSettlementStoreForTests } from "../src/modules/charging/charge.repository.js";
 import { getMemoryChequeRepositoryForTests, resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import {
   getMemoryFinancialEntryRepositoryForTests,
+  getMemoryFinancialAbatementRepositoryForTests,
   resetFinancialEntryRuntimeForTests,
 } from "../src/modules/financial-entries/index.js";
 import {
   getMemoryFinancialPeriodCloseRepositoryForTests,
+  getMemoryFinancialTitleChangeRepositoryForTests,
+  getMemoryFinancialTitleLaunchRepositoryForTests,
   getMemoryFinancialTitleRepositoryForTests,
   resetFinancialTitleRuntimeForTests,
 } from "../src/modules/financial-titles/index.js";
@@ -18,7 +22,10 @@ import {
 } from "../src/modules/work-order-financials/work-order-financial.service.js";
 import {
   CHEQUE_REPO_KIND,
+  ABATEMENT_REPO_KIND,
   ENTRY_REPO_KIND,
+  LAUNCH_REPO_KIND,
+  TITLE_CHANGE_REPO_KIND,
   TITLE_REPO_KIND,
   WORK_ORDER_ITEM_REPO_KIND,
   createMemoryFinancialUnitOfWork,
@@ -74,15 +81,23 @@ type Seed = {
   // B-SAN3-02 (D4) — um item ATIVO e NÃO faturado, com client_action_id, na OS `workOrderId`.
   readonly itemId: string;
   readonly itemClientActionId: string;
+  // B-LEG-M04-02b — o 5º repositório (lançamentos) e as leituras novas de título precisam de estado
+  // casado para PROVAR VIDA: um lançamento reivindicado, a parcela ligada a ele e a chave legada.
+  readonly launchId: string;
+  readonly launchClientActionId: string;
+  readonly legacyClientActionId: string;
 };
 
 function repos() {
   return {
     titles: getMemoryFinancialTitleRepositoryForTests(),
     entries: getMemoryFinancialEntryRepositoryForTests(),
+    abatements: getMemoryFinancialAbatementRepositoryForTests(),
     cheques: getMemoryChequeRepositoryForTests(),
     workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
     periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
+    launches: getMemoryFinancialTitleLaunchRepositoryForTests(),
+    titleChanges: getMemoryFinancialTitleChangeRepositoryForTests(),
   };
 }
 
@@ -94,16 +109,19 @@ function resetAll(): void {
   resetFinancialUowRuntimeForTests();
 }
 
-/** O estado observável do tenant nos QUATRO repositórios — a grandeza que o aborto tem de preservar. */
+/** O estado observável do tenant nos repositórios da unidade — a grandeza que o aborto tem de preservar. */
 function snapshotAll(tenantId: string): string {
-  const { titles, entries, cheques, workOrderItems } = repos();
+  const { titles, entries, abatements, cheques, workOrderItems, launches, titleChanges } = repos();
   const stable = (rows: readonly { id: string }[]) =>
     [...rows].sort((a, b) => a.id.localeCompare(b.id)).map((row) => JSON.parse(JSON.stringify(row)));
   return JSON.stringify({
     titles: stable(titles.snapshotTenantForUow(tenantId)),
     entries: stable(entries.snapshotTenantForUow(tenantId)),
+    abatements: stable(abatements.snapshotTenantForUow(tenantId)),
     cheques: stable(cheques.snapshotTenantForUow(tenantId)),
     workOrderItems: stable(workOrderItems.snapshotTenantForUow(tenantId)),
+    launches: stable(launches.snapshotTenantForUow(tenantId)),
+    titleChanges: stable(titleChanges.snapshotTenantForUow(tenantId)),
   });
 }
 
@@ -164,6 +182,41 @@ async function seed(): Promise<Seed> {
     createdBy: ATOR,
     updatedBy: ATOR,
   });
+  // B-LEG-M04-02b — estado casado dos lançamentos e das leituras novas de título, semeado FORA da
+  // unidade (como as PREPARES de leitura): um lançamento reivindicado pelo ator, a parcela 1/1 ligada
+  // a ele com documento numérico, e a chave legada no título (janela E1-3).
+  const launchClientActionId = `p7-launch-${randomUUID()}`;
+  const launch = await repos().launches.claim({
+    tenantId: TENANT,
+    direction: "receivable",
+    installmentsCount: 1,
+    totalAmount: 42,
+    currency: "BRL",
+    clientActionId: launchClientActionId,
+    requestFingerprint: "0".repeat(64),
+    createdBy: ATOR,
+  });
+  assert.ok(launch, "a reivindicação do lançamento na fixture tem de criar a linha");
+  const legacyClientActionId = `p7-legacy-${randomUUID()}`;
+  await titles.create({
+    tenantId: TENANT,
+    direction: "receivable",
+    partyType: "customer",
+    partyName: "Parcela P7",
+    document: "1234",
+    amount: 42,
+    currency: "BRL",
+    issueDate: new Date("2026-08-01T12:00:00.000Z"),
+    dueDate: new Date("2026-09-01T12:00:00.000Z"),
+    status: "open",
+    competencia: "2026-08",
+    launchId: launch.id,
+    installmentNumber: 1,
+    installmentTotal: 1,
+    clientActionId: legacyClientActionId,
+    createdBy: ATOR,
+    updatedBy: ATOR,
+  });
   return {
     titleId: title.id,
     entryId: entry.id,
@@ -173,6 +226,9 @@ async function seed(): Promise<Seed> {
     sourceId: randomUUID(),
     itemId: item.id,
     itemClientActionId,
+    launchId: launch.id,
+    launchClientActionId,
+    legacyClientActionId,
   };
 }
 
@@ -190,8 +246,25 @@ type Invoke = (ctx: FinancialUowContext, s: Seed) => Promise<unknown>;
  * membro é o ÚNICO a tocar a linha dele.
  */
 const PREPARES: Record<string, (s: Seed) => Promise<void>> = {
+  "abatements.findActiveBySettlementEntry": async (s) => {
+    await repos().abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR });
+  },
+  "abatements.findActiveByTitle": async (s) => {
+    await repos().abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR });
+  },
   "titles.restorePaymentGuarded": async (s) => {
     await repos().titles.applyPaymentGuarded({ tenantId: TENANT, financialTitleId: s.titleId, amount: 100 });
+  },
+  // B-LEG-M04-02c (§3.8) — PROVA DE VIDA da leitura do histórico: uma linha de `launched` semeada
+  // FORA da unidade (base repo, antes do snapshot), para `listByTitle` devolver algo real.
+  "titleChanges.listByTitle": async (s) => {
+    await repos().titleChanges.record({
+      tenantId: TENANT,
+      titleId: s.titleId,
+      kind: "launched",
+      changes: { amount: 500, dueDate: "2026-09-01T12:00:00.000Z" },
+      actorUserId: ATOR,
+    });
   },
   "cheques.attachClearingEntry": async (s) => {
     const { cheques } = repos();
@@ -256,6 +329,27 @@ const PREPARES: Record<string, (s: Seed) => Promise<void>> = {
       reversalOf: s.entryId,
       createdBy: ATOR,
       updatedBy: ATOR,
+    });
+  },
+  // B-GRV-ESTORNO-QUITACAO — o recibo da quitação do pátio que aponta o lançamento da semente.
+  "entries.hasYardSettlement": async (s) => {
+    getMemoryManualSettlementStoreForTests().reset();
+    await getMemoryManualSettlementStoreForTests().insert({
+      id: randomUUID(),
+      tenantId: TENANT,
+      processId: randomUUID(),
+      actorUserId: ATOR,
+      clientActionId: `p7-${randomUUID()}`,
+      requestFingerprint: "0".repeat(64),
+      titleId: s.titleId,
+      entryId: s.entryId,
+      accountId: s.accountId,
+      paymentMethod: "cash",
+      amount: "100.00",
+      paidAt: new Date("2026-08-02T12:00:00.000Z"),
+      receipt: {} as never,
+      lines: [],
+      createdBy: ATOR,
     });
   },
   "cheques.findActiveByLinkedEntry": async (s) => {
@@ -323,6 +417,43 @@ const TITLE_CALLS: Record<string, Invoke> = {
   findActiveByWorkOrder: (ctx, s) => ctx.titles.findActiveByWorkOrder(TENANT, s.workOrderId, "receivable"),
   findActiveBySource: (ctx, s) => ctx.titles.findActiveBySource(TENANT, "fuel", s.sourceId, "payable"),
   findByIdForUpdate: (ctx, s) => ctx.titles.findByIdForUpdate(TENANT, s.titleId),
+  // B-LEG-M04-02b — as três leituras novas do contrato de título (replay, janela legada E1-3 e
+  // next-document). Todas leem o estado semeado em `seed()`.
+  listByLaunch: (ctx, s) => ctx.titles.listByLaunch(TENANT, s.launchId),
+  findFirstByClientActionId: (ctx, s) => ctx.titles.findFirstByClientActionId(TENANT, ATOR, s.legacyClientActionId),
+  findMaxNumericDocument: (ctx) => ctx.titles.findMaxNumericDocument(TENANT, "receivable"),
+};
+
+// B-LEG-M04-02b — lançamentos: só-inserção. `claim` é a ÚNICA escrita (o journal guarda a
+// before-image "não existia"); `findByKey`/`findById` são leituras do ato de lançar.
+const LAUNCH_CALLS: Record<string, Invoke> = {
+  claim: (ctx) =>
+    ctx.launches.claim({
+      tenantId: TENANT,
+      direction: "payable",
+      installmentsCount: 2,
+      totalAmount: 20,
+      currency: "BRL",
+      clientActionId: `p7-claim-${randomUUID()}`,
+      requestFingerprint: "1".repeat(64),
+      createdBy: ATOR,
+    }),
+  findByKey: (ctx, s) => ctx.launches.findByKey(TENANT, ATOR, s.launchClientActionId),
+  findById: (ctx, s) => ctx.launches.findById(TENANT, s.launchId),
+};
+
+// B-LEG-M04-02c — histórico do título: só-inserção. `record` é a ÚNICA escrita (o journal guarda a
+// before-image "não existia"); `listByTitle` é a leitura do histórico de um título.
+const CHANGE_CALLS: Record<string, Invoke> = {
+  record: (ctx, s) =>
+    ctx.titleChanges.record({
+      tenantId: TENANT,
+      titleId: s.titleId,
+      kind: "updated",
+      changes: { amount: { from: 500, to: 501 } },
+      actorUserId: ATOR,
+    }),
+  listByTitle: (ctx, s) => ctx.titleChanges.listByTitle(TENANT, s.titleId, 50),
 };
 
 const ENTRY_CALLS: Record<string, Invoke> = {
@@ -355,8 +486,15 @@ const ENTRY_CALLS: Record<string, Invoke> = {
   list: (ctx) => ctx.entries.list({ tenantId: TENANT, includeDeleted: true, limit: 100, offset: 0 }),
   findById: (ctx, s) => ctx.entries.findById(TENANT, s.entryId),
   findActiveReversalOf: (ctx, s) => ctx.entries.findActiveReversalOf(TENANT, s.entryId),
+  hasYardSettlement: (ctx, s) => ctx.entries.hasYardSettlement(TENANT, s.entryId),
   findByIdForUpdate: (ctx, s) => ctx.entries.findByIdForUpdate(TENANT, s.entryId),
   sumByAccount: (ctx, s) => ctx.entries.sumByAccount(TENANT, s.accountId),
+};
+
+const ABATEMENT_CALLS: Record<string, Invoke> = {
+  create: (ctx, s) => ctx.abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR }),
+  findActiveBySettlementEntry: (ctx, s) => ctx.abatements.findActiveBySettlementEntry(TENANT, s.entryId),
+  findActiveByTitle: (ctx, s) => ctx.abatements.findActiveByTitle(TENANT, s.titleId),
 };
 
 const CHEQUE_CALLS: Record<string, Invoke> = {
@@ -435,11 +573,20 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "titles.findActiveByWorkOrder": isFound,
   "titles.findActiveBySource": isFound,
   "titles.findByIdForUpdate": isFound,
+  "titles.listByLaunch": hasRows,
+  "titles.findFirstByClientActionId": isFound,
+  "titles.findMaxNumericDocument": isFound,
+  "launches.findByKey": isFound,
+  "launches.findById": isFound,
+  "titleChanges.listByTitle": hasRows,
   "entries.list": hasItems,
   "entries.findById": isFound,
   "entries.findActiveReversalOf": isFound,
+  "entries.hasYardSettlement": (r) => r === true,
   "entries.findByIdForUpdate": isFound,
   "entries.sumByAccount": hasMovement,
+  "abatements.findActiveBySettlementEntry": isFound,
+  "abatements.findActiveByTitle": isFound,
   "cheques.list": hasItems,
   "cheques.findById": isFound,
   "cheques.findActiveByLinkedEntry": isFound,
@@ -456,8 +603,11 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
 const REPOSITORIES = [
   { nome: "titles", kinds: TITLE_REPO_KIND as Record<string, UowMemberKind>, calls: TITLE_CALLS },
   { nome: "entries", kinds: ENTRY_REPO_KIND as Record<string, UowMemberKind>, calls: ENTRY_CALLS },
+  { nome: "abatements", kinds: ABATEMENT_REPO_KIND as Record<string, UowMemberKind>, calls: ABATEMENT_CALLS },
   { nome: "cheques", kinds: CHEQUE_REPO_KIND as Record<string, UowMemberKind>, calls: CHEQUE_CALLS },
   { nome: "workOrderItems", kinds: WORK_ORDER_ITEM_REPO_KIND as Record<string, UowMemberKind>, calls: WORK_ORDER_ITEM_CALLS },
+  { nome: "launches", kinds: LAUNCH_REPO_KIND as Record<string, UowMemberKind>, calls: LAUNCH_CALLS },
+  { nome: "titleChanges", kinds: TITLE_CHANGE_REPO_KIND as Record<string, UowMemberKind>, calls: CHANGE_CALLS },
 ] as const;
 
 let exercidos = 0;
@@ -555,11 +705,17 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 40 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 4 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 52 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
-  assert.equal(exercidos, 40, `o harness exerceu ${exercidos} membros write/read (medido nos contratos: 11+9+10+10 = 40)`);
-  assert.equal(testReset, 4, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 4)`);
+  // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
+  // `claim` + 2 reads) soma 3: 14+9+10+10+3 = 46, e o `reset` dos lançamentos é o 5º test_reset.
+  // B-LEG-M04-02c — o 6º repositório (histórico do título: 1 write `record` + 1 read `listByTitle`)
+  // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
+  // B-LEG-M04-03d — abatimentos acrescentam 1 escrita, 2 leituras e 1 test_reset.
+  // B-GRV-ESTORNO-QUITACAO — `entries.hasYardSettlement` (read) soma 1: 51+1 = 52.
+  assert.equal(exercidos, 52, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos + 1 da quitação do pátio)`);
+  assert.equal(testReset, 7, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 7)`);
 });
 
 test("[P7] o rollback é ESCOPADO: escrita de OUTRO tenant durante a unidade sobrevive ao aborto", () => {

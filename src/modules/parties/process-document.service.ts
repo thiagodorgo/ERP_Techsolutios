@@ -1,0 +1,371 @@
+import { env } from "../../config/env.js";
+import type { BranchRepository } from "../branches/branch.repository.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import type { ImpoundProcess } from "../impound/impound.types.js";
+import type { ImpoundRepository } from "../impound/impound.repository.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import type { ReleaseRepository } from "../release/release.repository.js";
+import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
+import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
+import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
+import type { YardRepository } from "../yard/yard.repository.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import type { PartyRepository } from "./party.repository.js";
+import { getMemoryPartyRepositoryForTests } from "./party.service.js";
+import { PartyError, type Party, type PartyActor, type PartyDataAccess } from "./party.types.js";
+import { uuid } from "./party.validators.js";
+import { assertDocumentAllowed, buildExitDocumentPayload, formatIssuedDateLong, toPrintRecord } from "./process-document.js";
+import { InMemoryProcessDocumentPrintRepository, type ProcessDocumentPrintRepository } from "./process-document.repository.js";
+import { parsePartyId, parsePrintListQuery } from "./process-document.validators.js";
+import {
+  EXIT_DOCUMENT_ACCESS_PURPOSE,
+  type ExitDocumentPayload,
+  type ExitDocumentPrintEnvelope,
+  type ExitDocumentType,
+  type ListProcessDocumentPrintsResult,
+  type ProcessDocumentPrint,
+} from "./process-document.types.js";
+import type { ProcessPartyRole } from "./process-party.types.js";
+
+type Raw = Record<string, unknown>;
+
+// B-LEG-M08-06b — leitores do portão e do envelope do impresso. O formato é o de `ReleaseTermReaders`
+// (src/modules/release/release.types.ts), de onde o modo Prisma os reusa; o modo memória falha FECHADO (sem
+// concessão de escopo, nenhum processo é visível).
+export type ExitDocumentReaders = {
+  readonly accessScopes: UserAccessScopeReader;
+  readonly yards: Pick<YardRepository, "findYardById">;
+  readonly branches: Pick<BranchRepository, "findById">;
+  readonly vehicleTypes: Pick<VehicleTypeRepository, "findById">;
+  readonly parties: Pick<PartyRepository, "findLegalParty" | "logAccess">;
+};
+
+type Resolution = {
+  readonly process: ImpoundProcess;
+  readonly party: Party | null;
+  readonly role: ProcessPartyRole | null;
+  readonly release: Awaited<ReturnType<ReleaseRepository["getActiveReleaseView"]>>;
+  readonly personal: boolean;
+};
+
+// B-LEG-M08-06 — serviço dos documentos de saída. O backend é a AUTORIDADE: permissão, escopo de pátio e
+// autoridade, estado do processo e o conteúdo da carga são decididos aqui, nunca na tela.
+// B-LEG-M08-06b (decisoes-dono.md:1197) — os três documentos saem SEM pessoa, iguais ao velho: o serviço não
+// lê pessoa, papel, contato nem retrato, não grava trilha de dado pessoal e devolve `party: null`. Um
+// `party_id` antigo só é validado como UUID e é IGNORADO.
+export class ProcessDocumentService {
+  private readonly impound: Pick<ImpoundRepository, "findProcessById">;
+  private readonly releases: Pick<ReleaseRepository, "getActiveReleaseView">;
+  private readonly readers?: ExitDocumentReaders;
+  private readonly accessScopes?: UserAccessScopeReader;
+  private readonly processGate?: Pick<ImpoundService, "get">;
+
+  constructor(
+    prints: ProcessDocumentPrintRepository,
+    impound: Pick<ImpoundRepository, "findProcessById">,
+    releases: Pick<ReleaseRepository, "getActiveReleaseView">,
+    readers: ExitDocumentReaders,
+    processGate?: Pick<ImpoundService, "get">,
+  );
+  constructor(
+    prints: ProcessDocumentPrintRepository,
+    legacyRoles: unknown,
+    legacyParties: unknown,
+    impound: Pick<ImpoundRepository, "findProcessById">,
+    releases: Pick<ReleaseRepository, "getActiveReleaseView">,
+    accessScopes?: UserAccessScopeReader,
+    processGate?: Pick<ImpoundService, "get">,
+  );
+  constructor(
+    private readonly prints: ProcessDocumentPrintRepository,
+    second: unknown,
+    third: unknown,
+    fourth: unknown,
+    fifth?: unknown,
+    sixth?: UserAccessScopeReader,
+    seventh?: Pick<ImpoundService, "get">,
+  ) {
+    if (isExitDocumentReaders(fourth)) {
+      this.impound = second as Pick<ImpoundRepository, "findProcessById">;
+      this.releases = third as Pick<ReleaseRepository, "getActiveReleaseView">;
+      this.readers = fourth;
+      this.accessScopes = fourth.accessScopes;
+      this.processGate = fifth as Pick<ImpoundService, "get"> | undefined;
+      return;
+    }
+    this.impound = fourth as Pick<ImpoundRepository, "findProcessById">;
+    this.releases = fifth as Pick<ReleaseRepository, "getActiveReleaseView">;
+    this.accessScopes = sixth;
+    this.processGate = seventh;
+  }
+
+  // GET /impound-processes/:id/exit-documents/:documentType
+  async issue(
+    actor: PartyActor,
+    processId: string,
+    documentType: ExitDocumentType,
+    query: Raw,
+  ): Promise<ExitDocumentPayload> {
+    const resolution = await this.resolve(actor, processId, documentType, query);
+    const issuedAt = new Date();
+    const print = await this.readPrintEnvelope(actor.tenantId, resolution.process, issuedAt);
+    if (resolution.party && resolution.personal) {
+      await this.logPersonalAccess(actor, resolution.party.id);
+    }
+    return buildExitDocumentPayload({
+      process: resolution.process,
+      documentType,
+      release: resolution.release,
+      issuedAt,
+      print,
+    });
+  }
+
+  // POST /impound-processes/:id/exit-documents/:documentType/prints — re-executa TODAS as guardas do
+  // GET (inclusive o cabeçalho e o pátio do impresso) e só então faz UM insert. A tela chama esta rota
+  // ANTES de window.print(): sem 201 não imprime.
+  async registerPrint(
+    actor: PartyActor,
+    processId: string,
+    documentType: ExitDocumentType,
+    body: Raw,
+  ): Promise<ProcessDocumentPrint> {
+    const resolution = await this.resolve(actor, processId, documentType, body);
+    await this.readPrintEnvelope(actor.tenantId, resolution.process, new Date());
+    const record = toPrintRecord({
+      tenantId: actor.tenantId,
+      processId: resolution.process.id,
+      documentType,
+      partyId: resolution.party?.id ?? null,
+      role: resolution.role,
+      withPersonalData: resolution.personal,
+      printedBy: actor.userId,
+    });
+    // NG-1 (junta do PR #828): havendo pessoa, a impressão e a trilha de acesso nascem na MESMA transação.
+    if (resolution.party && resolution.personal) {
+      return this.prints.createWithAccessLog(record, this.personalAccessInput(actor, resolution.party.id));
+    }
+    return this.prints.create(record);
+  }
+
+  // GET /impound-processes/:id/exit-documents/prints — só impound:read; a resposta não traz dado
+  // pessoal nem nome de usuário (a lista é trilha de auditoria, não cadastro).
+  async listPrints(
+    actor: PartyActor,
+    processId: string,
+    query: Raw,
+  ): Promise<{ result: ListProcessDocumentPrintsResult; limit: number }> {
+    const process = await this.requireProcess(actor, processId);
+    const { limit, before } = parsePrintListQuery(query);
+    const result = await this.prints.listByProcess({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      limit,
+      before,
+    });
+    return { result, limit };
+  }
+
+  private async resolve(
+    actor: PartyActor,
+    processId: string,
+    documentType: ExitDocumentType,
+    source: Raw,
+  ): Promise<Resolution> {
+    const process = await this.requireProcess(actor, processId);
+    assertDocumentAllowed(process, documentType);
+    // ERRATAS-CONF 1: o party_id antigo só é validado como UUID (400 se malformado) e é IGNORADO — não se
+    // consulta pessoa nem papel, e nada dele entra na carga nem no registro (o valor validado não é usado).
+    const requestedPartyId = readPartyId(source);
+    void requestedPartyId;
+    const release =
+      documentType === "REPAIR_SHOP_TERM" ? await this.releases.getActiveReleaseView(actor.tenantId, process.id) : undefined;
+    return { process, party: null, role: null, release, personal: false };
+  }
+
+  // O portão comum preserva o recorte novo da F04b e devolve o mesmo 404 para processo inexistente,
+  // de outra organização ou fora do pátio/autoridade concedidos.
+  private async requireProcess(actor: PartyActor, processId: string): Promise<ImpoundProcess> {
+    const normalizedId = uuid(processId, "processId");
+    // EMENDA-READER: sem reader, 503 antes de qualquer consulta delegada, em memória e em Prisma.
+    if (!this.accessScopes) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    const gate = this.processGate ?? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes);
+    try {
+      return await gate.get(actor, normalizedId); // segrecorte:F04b:document predicate
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
+      throw error;
+    }
+  }
+
+  // O envelope do impresso (ERRATA-R2 2), lido do MESMO tenant depois do portão, com as fontes do termo de
+  // liberação (release.service.ts getTerm) e sem exigir liberação ativa. Pátio ou filial não resolvidos ⇒ 404
+  // antes de registrar ou imprimir; valor opcional ausente ⇒ "" (o papel deixa a célula vazia).
+  private async readPrintEnvelope(tenantId: string, process: ImpoundProcess, issuedAt: Date): Promise<ExitDocumentPrintEnvelope> {
+    if (!this.readers) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    const yard = process.yardId ? await this.readers.yards.findYardById(tenantId, process.yardId) : undefined;
+    if (!yard) throw notFound();
+    const branch = yard.branchId ? await this.readers.branches.findById(tenantId, yard.branchId) : undefined;
+    if (yard.branchId && !branch) throw notFound();
+    const [vehicleType, legalParty] = await Promise.all([
+      process.vehicleTypeId ? this.readers.vehicleTypes.findById(tenantId, process.vehicleTypeId) : undefined,
+      this.readers.parties.findLegalParty(tenantId, { type: "ORGANIZATION" }),
+    ]);
+    const address = branch
+      ? joinAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
+      : joinAddress(yard.street, yard.addressNumber, yard.addressNeighborhood, yard.addressCity, yard.addressState);
+    return {
+      issuer: { legalName: legalParty?.displayName ?? "", document: legalParty?.documentKey ?? "" },
+      letterhead: {
+        branchId: branch?.id ?? null,
+        hasLogo: Boolean(branch?.logoAttachmentId),
+        address,
+        phone: (branch ?? yard).phone ?? "",
+        email: branch ? branch.companyEmail ?? "" : yard.email ?? "",
+      },
+      yard: {
+        name: yard.name,
+        street: yard.street ?? "",
+        number: yard.addressNumber ?? "",
+        neighborhood: yard.addressNeighborhood ?? "",
+        city: yard.addressCity ?? "",
+        state: yard.addressState ?? "",
+        timezone: yard.timezone,
+      },
+      vehicleTypeName: vehicleType?.name ?? null,
+      issuedDateLong: formatIssuedDateLong(issuedAt, yard.timezone),
+      // P-M08-06-OUVIDORIA = criar o cadastro em B-EMPRESA-OUVIDORIA; até lá, vazio (nenhum campo de filial
+      // é tomado como Ouvidoria).
+      ombudsman: { phone: "", email: "" },
+    };
+  }
+
+  // Um acesso por pessoa, ANTES de responder (§3.4). Só existe quando houver pessoa no documento.
+  private async logPersonalAccess(actor: PartyActor, partyId: string): Promise<void> {
+    if (!this.readers) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    await this.readers.parties.logAccess(this.personalAccessInput(actor, partyId));
+  }
+
+  private personalAccessInput(actor: PartyActor, partyId: string): Omit<PartyDataAccess, "id" | "accessedAt"> {
+    return {
+      tenantId: actor.tenantId,
+      partyId,
+      actorId: actor.userId,
+      fieldClass: "PERSONAL_DATA",
+      purpose: EXIT_DOCUMENT_ACCESS_PURPOSE,
+    };
+  }
+}
+
+function isExitDocumentReaders(value: unknown): value is ExitDocumentReaders {
+  return typeof value === "object" && value !== null && "accessScopes" in value && "yards" in value && "parties" in value;
+}
+
+function notFound(): PartyError {
+  return new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function joinAddress(
+  street: string | null | undefined,
+  number: string | null | undefined,
+  district: string | null | undefined,
+  city: string | null | undefined,
+  state: string | null | undefined,
+): string {
+  return [street, number, district, city, state].filter(Boolean).join(", ");
+}
+
+// ERRATAS-CONF 1 — o party_id antigo é opcional; presente, só se valida como UUID (400 DOCUMENT_VALIDATION_ERROR,
+// reason party_id) e o valor é ignorado pelo chamador.
+function readPartyId(source: Raw): string | undefined {
+  const raw = source.party_id ?? source.partyId;
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") {
+    throw new PartyError(400, "DOCUMENT_VALIDATION_ERROR", "party_id", "party_id must be a string.");
+  }
+  return parsePartyId(raw.trim());
+}
+
+// ── runtime (env-gate memory×prisma), espelha process-party.service.ts ──
+const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository((access) =>
+  getMemoryPartyRepositoryForTests().logAccess(access),
+);
+let defaultPromise: Promise<ProcessDocumentService> | undefined;
+
+function memoryExitDocumentReaders(): ExitDocumentReaders {
+  return {
+    // Fail-closed: o store de memória de escopos do core-saas (sem concessão semeada, nada é visível).
+    accessScopes: getMemoryUserAccessScopeStoreForTests(),
+    yards: getMemoryYardRepositoryForTests(),
+    branches: getMemoryBranchRepositoryForTests(),
+    vehicleTypes: getMemoryVehicleTypeRepositoryForTests(),
+    parties: getMemoryPartyRepositoryForTests(),
+  };
+}
+
+export function createMemoryProcessDocumentService(): ProcessDocumentService {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const readers = memoryExitDocumentReaders();
+  return new ProcessDocumentService(
+    memoryPrintRepository,
+    impound,
+    getMemoryReleaseRepositoryForTests(),
+    readers,
+    new ImpoundService(impound, undefined, readers.accessScopes),
+  );
+}
+
+export function getMemoryProcessDocumentPrintRepositoryForTests(): InMemoryProcessDocumentPrintRepository {
+  return memoryPrintRepository;
+}
+
+export function resetProcessDocumentRuntimeForTests(): void {
+  memoryPrintRepository.reset();
+  defaultPromise = undefined;
+}
+
+export async function createDefaultProcessDocumentService(): Promise<ProcessDocumentService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessDocumentService();
+  defaultPromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaProcessDocumentService(prisma));
+  return defaultPromise;
+}
+
+export async function buildPrismaProcessDocumentService(client: import("@prisma/client").PrismaClient): Promise<ProcessDocumentService> {
+  const [
+      { RlsPrismaProcessDocumentPrintRepository },
+      { RlsPrismaImpoundRepository },
+      { RlsPrismaReleaseRepository },
+      { RlsUserAccessScopeRepository },
+      { buildPrismaReleaseTermReaders },
+  ] = await Promise.all([
+    import("./process-document-prisma.repository.js"),
+    import("../impound/impound-prisma.repository.js"),
+    import("../release/release-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("../release/release.service.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader = new RlsUserAccessScopeRepository(client); // segrecorte:F04b wire
+  const impound = new RlsPrismaImpoundRepository(client);
+  const termReaders = buildPrismaReleaseTermReaders(client);
+  return new ProcessDocumentService(
+    new RlsPrismaProcessDocumentPrintRepository(client),
+    impound,
+    new RlsPrismaReleaseRepository(client),
+    {
+      accessScopes: scopeReader,
+      yards: termReaders.yards,
+      branches: termReaders.branches,
+      vehicleTypes: termReaders.vehicleTypes,
+      parties: termReaders.parties,
+    },
+    new ImpoundService(impound, undefined, scopeReader),
+  );
+}

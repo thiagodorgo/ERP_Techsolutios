@@ -9,10 +9,19 @@ import type {
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
 
+export type FinancialAccountEntryReader = (tenantId: string, accountId: string) => Promise<boolean>;
+
+let memoryEntryReader: FinancialAccountEntryReader = () => Promise.resolve(false);
+
+export function registerMemoryFinancialAccountEntryReader(reader: FinancialAccountEntryReader): void {
+  memoryEntryReader = reader;
+}
+
 export interface FinancialAccountRepository {
   create(input: CreateFinancialAccountInput): Promise<FinancialAccount>;
   list(input: ListFinancialAccountInput): Promise<ListFinancialAccountResult>;
   findById(tenantId: string, financialAccountId: string): Promise<FinancialAccount | undefined>;
+  hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean>;
   update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined>;
   softDelete(tenantId: string, financialAccountId: string, deletedBy?: string): Promise<FinancialAccount | undefined>;
   reset?(): void;
@@ -58,7 +67,8 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       .filter((account) => account.tenantId === input.tenantId)
       // Exclui inativos por is_active (NÃO por status); ?includeInactive=true traz todos.
       .filter((account) => (input.includeInactive ? true : account.isActive))
-      .filter((account) => input.kind === undefined || account.kind === input.kind);
+      .filter((account) => input.kind === undefined || account.kind === input.kind)
+      .filter((account) => matchesSearch(account, input.search));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -71,6 +81,10 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
   async findById(tenantId: string, financialAccountId: string): Promise<FinancialAccount | undefined> {
     const account = this.accounts.get(financialAccountId);
     return account?.tenantId === tenantId ? account : undefined;
+  }
+
+  hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean> {
+    return memoryEntryReader(tenantId, financialAccountId);
   }
 
   async update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {
@@ -141,6 +155,15 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       (left, right) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0),
     );
   }
+}
+
+// B-LEG-M04-01 — busca textual de contas (nome/banco/número/documento), espelho do OR insensitive do Prisma.
+function matchesSearch(account: FinancialAccount, search: string | undefined): boolean {
+  if (!search) return true;
+  const normalized = search.toLowerCase();
+  return [account.name, account.bankName, account.accountNumber, account.document]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(normalized));
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

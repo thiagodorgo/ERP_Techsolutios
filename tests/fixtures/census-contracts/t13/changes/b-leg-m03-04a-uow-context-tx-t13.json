@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-04a-uow-context-tx-t13",
+  "reason": "Registra no ratchet T13 derivado as sete chaves L2 do construtor de contexto da unidade financeira extraido pelo B-LEG-M03-04a (PR #787), com o motivo por chave ja registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M03-04a-PR-787",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaChequeRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaCustomerRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaFinancialEntryRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaFinancialTitleLaunchRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaFinancialTitleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaSupplierRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaWorkOrderFinancialItemRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04a: createFinancialUowContextForTx extrai 1:1 o construtor do contexto de PrismaFinancialUnitOfWork.run (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma withTenantRls por quitação). Os dois únicos chamadores passam o tx do callback de withTenantRls, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto."
+    }
+  ]
+}

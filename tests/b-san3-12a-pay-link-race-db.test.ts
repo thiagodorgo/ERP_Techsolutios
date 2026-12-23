@@ -310,7 +310,7 @@ async function seed(h: Harness, tag: string) {
     tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true,
   } }));
   const title = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialTitle.create({ data: titleData(tenant.id, `Parte ${mark}`) }));
-  const base = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:create", "financial_entries:read"] as const;
+  const base = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:create", "financial_entries:read", "financial_receivables:read"] as const;
   return {
     tenantId: tenant.id,
     accountId: account.id,
@@ -339,6 +339,13 @@ async function teardown(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from cheques where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await h.client.$transaction([
+        h.client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        h.client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);

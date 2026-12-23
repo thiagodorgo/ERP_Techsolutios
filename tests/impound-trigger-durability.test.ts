@@ -59,7 +59,7 @@ if (!connectionString) {
     skip: "Set DATABASE_URL, start PostgreSQL and run migrations to execute this test.",
   });
 } else {
-  test("sweep abre custódia em RECEPÇÃO (entered_at = OS.completed_at) para OS de remoção concluída", async () => {
+  test("sweep abre custódia em IN_REMOVAL (sem entered_at) para OS de remoção concluída", async () => {
     const { client, service, reconcile } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix);
@@ -71,8 +71,8 @@ if (!connectionString) {
 
       const rows = await selectProcesses(client, ctx.tenantId);
       assert.equal(rows.length, 1);
-      assert.equal(rows[0].status, "RECEPTION");
-      assert.equal(new Date(rows[0].entered_at).toISOString(), completedAt.toISOString(), "entered_at = t0 = completed_at");
+      assert.equal(rows[0].status, "IN_REMOVAL", "a conclusão da remoção abre o processo Em remoção");
+      assert.equal(rows[0].entered_at, null, "a data de entrada só nasce na confirmação de chegada");
       assert.equal(rows[0].vehicle_unidentified, true, "processo auto-aberto = identidade a confirmar pela vistoria");
     } finally {
       await teardown(client, ctx.tenantId);
@@ -112,22 +112,21 @@ if (!connectionString) {
       assert.equal(opened, 1, "o sweep é o backstop de durabilidade");
       const after = await selectProcesses(client, ctx.tenantId);
       assert.equal(after.length, 1);
-      assert.equal(after[0].status, "RECEPTION");
+      assert.equal(after[0].status, "IN_REMOVAL", "a conclusão da remoção abre o processo Em remoção");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();
     }
   });
 
-  test("F-1(b) cura de half-open: processo preso em IN_REMOVAL (entered_at NULL) → sweep cura p/ RECEPÇÃO (entered_at=completed_at)", async () => {
+  test("F-1(b) processo Em remoção NÃO é curado pelo sweep: fica aguardando a confirmação de chegada", async () => {
     const { client, reconcile } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix);
     const completedAt = new Date("2026-07-19T08:00:00.000Z");
     try {
       const wo = await seedRemovalWorkOrder(client, ctx, { code: `WO-${suffix}-half`, profileId: ctx.profileId, status: "completed", completedAt });
-      // Simula o half-open HERDADO do gatilho NÃO-atômico anterior: create (IN_REMOVAL + abertura) SEM a transição
-      // a RECEPÇÃO → entered_at fica NULL (t0 nunca setado). O openFromRemoval NOVO é atômico e nunca produz isto.
+      // Processo Em remoção (IN_REMOVAL + abertura) SEM entered_at — estado NORMAL antes da confirmação de chegada.
       const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
       const repo = new RlsPrismaImpoundRepository(client);
       const halfOpen = await repo.createProcess({
@@ -142,16 +141,13 @@ if (!connectionString) {
       assert.equal(halfOpen.status, "IN_REMOVAL");
       assert.equal(halfOpen.enteredAt, undefined, "half-open: entered_at NULL (t0 da diária nunca setado)");
 
-      const cured = await reconcile(ctx.tenantId);
-      assert.equal(cured, 1, "o sweep amplia o candidato e CURA o half-open (não fica preso para sempre)");
+      const opened = await reconcile(ctx.tenantId);
+      assert.equal(opened, 0, "o sweep NÃO cura o processo Em remoção (a chegada é confirmada pelo operador)");
       const rows = await selectProcesses(client, ctx.tenantId);
-      assert.equal(rows.length, 1, "cura o existente — não cria um 2º processo");
+      assert.equal(rows.length, 1, "o processo Em remoção permanece — não cria um 2º processo");
       assert.equal(rows[0].id, halfOpen.id);
-      assert.equal(rows[0].status, "RECEPTION");
-      assert.equal(new Date(rows[0].entered_at).toISOString(), completedAt.toISOString(), "entered_at = t0 = completed_at após a cura");
-
-      // Idempotente: um 2º tick não re-cura (já saiu de IN_REMOVAL / já tem entered_at).
-      assert.equal(await reconcile(ctx.tenantId), 0);
+      assert.equal(rows[0].status, "IN_REMOVAL", "o processo continua Em remoção");
+      assert.equal(rows[0].entered_at, null, "a data de entrada permanece vazia até a confirmação de chegada");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();

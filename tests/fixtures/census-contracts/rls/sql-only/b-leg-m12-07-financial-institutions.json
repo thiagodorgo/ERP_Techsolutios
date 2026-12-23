@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "financial_institutions",
+      "classification": "force-with-nullable-tenant",
+      "reason": "O cadastro admite linhas globais futuras e linhas da organização; tenant_id é opcional e a policy FORCE lê ambos os escopos, mas só permite escrita no próprio tenant.",
+      "decisionRef": "prisma/migrations/20261202000000_add_financial_institutions/migration.sql"
+    }
+  ]
+}

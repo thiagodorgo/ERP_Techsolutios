@@ -48,3 +48,16 @@ export async function acquirePeriodLockExclusive(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${period}`}))`;
 }
+
+// B-LEG-M14-03 — trava NOMINADA: a chave é `legacy_archive_export:<approvalId>`.
+// B-LEG-M11-05 — a MESMA exportação serve aos fluxos de conta, com a chave
+// `account_security:<tenantId>:<userId>:<flow>`: o prefixo separa as famílias e a emissão continua no lar único.
+// Continua no lar único de `pg_advisory` (o guard de varredura reprova a emissão em qualquer outro arquivo de src/**);
+// colisão de hashtext (int4) entre chaves distintas é custo de LIVENESS (espera a mais), nunca de corretude — o re-check
+// do consumo decide pelo estado real de audit_logs.
+export async function acquireNamedLockExclusive(
+  tx: Prisma.TransactionClient,
+  key: string,
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}

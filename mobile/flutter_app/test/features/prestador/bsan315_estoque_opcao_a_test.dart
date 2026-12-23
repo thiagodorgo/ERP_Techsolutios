@@ -49,7 +49,6 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stoc
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
-import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -433,7 +432,7 @@ void main() {
             matching: find.byIcon(Icons.inventory_2_outlined),
           ),
         );
-        expect(icone.color, MobilePill.colorsFor(PillTone.neutral).$2);
+        expect(icone.color, ErpMobileTheme.inkFaint);
 
         // (3) A linha inteira (título e meta) em peso normal, na cor do texto forte (`.ln`).
         for (final texto in [_dois.name, ' · ${_dois.sku} · 2 ${_dois.unit}']) {

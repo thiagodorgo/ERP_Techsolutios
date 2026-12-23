@@ -25,6 +25,7 @@ export function toPriceTableDto(table: PriceTable) {
     scope: table.scope ?? null,
     scopeLabel: scopeLabel(table.scope),
     vehicleCategory: table.vehicleCategory ?? null,
+    branchId: table.branchId ?? null,
     createdBy: table.createdBy ?? null,
     updatedBy: table.updatedBy ?? null,
     createdAt: table.createdAt.toISOString(),
@@ -46,6 +47,7 @@ export function toPriceTableListDto(result: ListPriceTableResult) {
       scope: table.scope ?? null,
       scopeLabel: scopeLabel(table.scope),
       vehicleCategory: table.vehicleCategory ?? null,
+      branchId: table.branchId ?? null,
       createdAt: table.createdAt.toISOString(),
     })),
     pagination: {

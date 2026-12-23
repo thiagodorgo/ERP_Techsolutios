@@ -1,4 +1,4 @@
-import { BranchError } from "./branch.types.js";
+import { BRANCH_KINDS, LETTERHEAD_GEOMETRIES, BranchError, type BranchCompanyInput, type BranchKind, type LetterheadGeometry } from "./branch.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -36,6 +36,35 @@ export function parseOptionalStatus(value: unknown): string | undefined {
   return normalized;
 }
 
+export function parseOptionalKind(value: unknown): BranchKind | undefined {
+  const normalized = optionalString(value)?.toUpperCase();
+  if (normalized === undefined) return undefined;
+  if (!BRANCH_KINDS.includes(normalized as BranchKind)) {
+    throw new BranchError(400, "BRANCH_INVALID", "invalid_kind", "kind must be FILIAL, SETOR or UOP.");
+  }
+  return normalized as BranchKind;
+}
+
+export function parseLetterheadGeometry(value: unknown): LetterheadGeometry | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (!LETTERHEAD_GEOMETRIES.includes(normalized as LetterheadGeometry)) {
+    throw new BranchError(422, "BRANCH_INVALID", "invalid_letterhead_geometry", "letterhead_geometry is invalid.");
+  }
+  return normalized as LetterheadGeometry;
+}
+
+export function parseOptionalUuid(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  return parseRequiredUuid(value, field);
+}
+
+export function parseNullableUuid(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return parseRequiredUuid(value, field);
+}
+
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = assertNonEmptyString(value, field);
   if (!uuidPattern.test(normalized)) {
@@ -66,4 +95,104 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   const search = optionalString(value);
   if (!search) return undefined;
   return search.slice(0, 120);
+}
+
+
+// ------------------------------------------------------------------------ B-LEG-M12-11 (dados da filial)
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UF = /^[A-Z]{2}$/;
+
+/** Texto opcional: `undefined` = campo ausente (não mexe no PATCH), `null` = limpar, string = valor. */
+export function parseOptionalCompanyText(value: unknown, field: string, max = 200): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") throw new BranchError(400, "BRANCH_INVALID", "invalid_field", `${field} must be text.`);
+  const text = value.trim();
+  if (text.length > max) throw new BranchError(400, "BRANCH_INVALID", "field_too_long", `${field} must be at most ${max} characters.`);
+  return text === "" ? null : text;
+}
+
+export function parseOptionalCompanyEmail(value: unknown, field: string): string | null | undefined {
+  const email = parseOptionalCompanyText(value, field, 254);
+  if (email !== null && email !== undefined && !EMAIL.test(email)) {
+    throw new BranchError(400, "BRANCH_INVALID", "invalid_field", `${field} is invalid.`);
+  }
+  return email;
+}
+
+export function parseOptionalPostalCode(value: unknown): string | null | undefined {
+  const text = parseOptionalCompanyText(value, "postalCode", 9);
+  if (text === null || text === undefined) return text;
+  const digits = text.replace(/\D/g, "");
+  if (digits.length !== 8) throw new BranchError(400, "BRANCH_INVALID", "invalid_field", "postalCode must have 8 digits.");
+  return digits;
+}
+
+export function parseOptionalCityIbge(value: unknown): string | null | undefined {
+  const text = parseOptionalCompanyText(value, "cityIbge", 7);
+  if (text === null || text === undefined) return text;
+  if (!/^\d{7}$/.test(text)) throw new BranchError(400, "BRANCH_INVALID", "invalid_field", "cityIbge must have 7 digits.");
+  return text;
+}
+
+export function parseOptionalUf(value: unknown): string | null | undefined {
+  const text = parseOptionalCompanyText(value, "state", 2);
+  if (text === null || text === undefined) return text;
+  const uf = text.toUpperCase();
+  if (!UF.test(uf)) throw new BranchError(400, "BRANCH_INVALID", "invalid_field", "state must be a 2-letter UF.");
+  return uf;
+}
+
+// B-LEG-M12-11b — CNPJ da empresa (filial): gravado com EXATOS 14 dígitos (sem máscara), com os dois
+// dígitos verificadores validados (mod-11, pesos 5..2 / 6..2 — Anexo VI da IN RFB 1.863/2018). O
+// backend é a autoridade final (CLAUDE.md Parte B §2 item 4): a UI mascara e pré-valida, quem decide
+// é este parse. Sequências repetidas (11.111.111-11/11 etc.) passam no mod-11 e são recusadas aqui.
+const CNPJ_REPEATED = /^(\d)\1{13}$/;
+
+export function cnpjCheckDigit(digits: string, length: 12 | 13): number {
+  const weights = length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const sum = weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0);
+  const rest = sum % 11;
+  return rest < 2 ? 0 : 11 - rest;
+}
+
+export function isValidCnpj(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length !== 14 || CNPJ_REPEATED.test(digits)) return false;
+  return Number(digits[12]) === cnpjCheckDigit(digits, 12) && Number(digits[13]) === cnpjCheckDigit(digits, 13);
+}
+
+/** Aceita com ou sem máscara ("12.345.678/0001-90" ou dígitos); devolve SOMENTE os 14 dígitos. */
+export function parseOptionalCnpj(value: unknown): string | null | undefined {
+  const text = parseOptionalCompanyText(value, "cnpj", 18);
+  if (text === null || text === undefined) return text;
+  if (!isValidCnpj(text)) {
+    throw new BranchError(400, "BRANCH_INVALID", "invalid_field", "cnpj is invalid.");
+  }
+  return text.replace(/\D/g, "");
+}
+
+export function parseBranchCompanyInput(body: Record<string, unknown>): BranchCompanyInput {
+  return {
+    cnpj: parseOptionalCnpj(body.cnpj),
+    tradeName: parseOptionalCompanyText(body.tradeName, "tradeName", 200),
+    stateRegistration: parseOptionalCompanyText(body.stateRegistration, "stateRegistration", 40),
+    phone: parseOptionalCompanyText(body.phone, "phone", 30),
+    companyEmail: parseOptionalCompanyEmail(body.companyEmail, "companyEmail"),
+    postalCode: parseOptionalPostalCode(body.postalCode),
+    street: parseOptionalCompanyText(body.street, "street", 200),
+    number: parseOptionalCompanyText(body.number, "number", 20),
+    complement: parseOptionalCompanyText(body.complement, "complement", 120),
+    district: parseOptionalCompanyText(body.district, "district", 120),
+    city: parseOptionalCompanyText(body.city, "city", 120),
+    cityIbge: parseOptionalCityIbge(body.cityIbge),
+    state: parseOptionalUf(body.state),
+    contactName: parseOptionalCompanyText(body.contactName, "contactName", 200),
+    contactEmail: parseOptionalCompanyEmail(body.contactEmail, "contactEmail"),
+    contactPhone: parseOptionalCompanyText(body.contactPhone, "contactPhone", 30),
+    accountantName: parseOptionalCompanyText(body.accountantName, "accountantName", 200),
+    accountantEmail: parseOptionalCompanyEmail(body.accountantEmail, "accountantEmail"),
+    accountantPhone: parseOptionalCompanyText(body.accountantPhone, "accountantPhone", 30),
+  };
 }

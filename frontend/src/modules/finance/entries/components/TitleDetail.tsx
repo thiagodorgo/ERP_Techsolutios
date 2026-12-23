@@ -18,10 +18,30 @@ function Field({ label, children }: { readonly label: string; readonly children:
   );
 }
 
-export function TitleDetail({ title, canPay, onPay }: { readonly title: FinancialTitle; readonly canPay: boolean; readonly onPay: () => void }) {
+// B-J4-FINANCEIRO-DIA — detalhe do título também edita e exclui (CA-04/CA-05). "Baixa ativa" é derivada do
+// paidAmount > 0 com título ainda não quitado/cancelado: o campo não existe no DTO, e o servidor responde o erro
+// correspondente. Editar/Excluir só em título aberto; o patch NUNCA leva status/paid_amount/competencia/direction/party_type.
+export function TitleDetail({
+  title,
+  canPay,
+  canUpdate,
+  canDelete,
+  onPay,
+  onUpdate,
+  onDelete,
+}: {
+  readonly title: FinancialTitle;
+  readonly canPay: boolean;
+  readonly canUpdate: boolean;
+  readonly canDelete: boolean;
+  readonly onPay: () => void;
+  readonly onUpdate: () => void;
+  readonly onDelete: () => void;
+}) {
   const receivable = title.direction === "receivable";
   const open = titleOpenBalance(title);
   const terminal = title.status === "paid" || title.status === "cancelled";
+  const hasActiveBaixa = title.paidAmount > 0 && !terminal;
   const ActionIcon = receivable ? ArrowUpRight : ArrowDownRight;
 
   return (
@@ -52,6 +72,20 @@ export function TitleDetail({ title, canPay, onPay }: { readonly title: Financia
             {receivable ? "Registrar recebimento" : "Registrar pagamento"}
           </button>
         ) : null}
+        {canUpdate && !terminal ? (
+          <button type="button" className="pat-btn" onClick={onUpdate}>
+            Editar
+          </button>
+        ) : null}
+        {canDelete && !terminal && !hasActiveBaixa ? (
+          <button type="button" className="pat-btn" onClick={onDelete}>
+            Excluir
+          </button>
+        ) : canDelete && !terminal && hasActiveBaixa ? (
+          <button type="button" className="pat-btn" disabled aria-describedby={`trava-titulo-${title.id}`}>
+            Excluir
+          </button>
+        ) : null}
         {title.workOrderId ? (
           <a className="pat-btn" href={`/work-orders/${encodeURIComponent(title.workOrderId)}`}>
             <Link2 size={14} aria-hidden="true" /> Ver a ordem de serviço
@@ -67,6 +101,11 @@ export function TitleDetail({ title, canPay, onPay }: { readonly title: Financia
           </span>
         ) : null}
       </div>
+      {canDelete && hasActiveBaixa ? (
+        <p id={`trava-titulo-${title.id}`} style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
+          Há uma baixa ativa neste título. Estorne a baixa antes de excluir o título.
+        </p>
+      ) : null}
     </div>
   );
 }

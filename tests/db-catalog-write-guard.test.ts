@@ -82,6 +82,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "helpers/auth-login-candidates-grant.ts",
+      {
+        count: 1,
+        reason:
+          "helper nomeado da SC (emenda 1.8.3.12): centraliza a concessão de execute em auth_login_candidates para ser chamado dentro de withRoleCatalogLock",
+      },
+    ],
+    [
       "rls-tenant-isolation.test.ts",
       {
         count: 8,
@@ -135,6 +143,51 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "patio-diaria-suspensao-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason: "fala SOBRE GRANT da migração (título + regex + mensagem) — não escreve catálogo",
+      },
+    ],
+    [
+      "leg-m01-10-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason: "B-LEG-M01-10: drill da migração dos pátios; as 4 ocorrências de GRANT são o título do subteste, a asserção negativa (a migração não traz GRANT) e a prosa do cabeçalho — o drill só SELECT em information_schema/pg_catalog, nenhuma escrita de catálogo",
+      },
+    ],
+    [
+      "leg-m01-01a-process-exits-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-LEG-M01-01a: a unica ocorrencia e a assercao textual de que a migracao de process_exits nao concede privilegios; o drill cria o papel pelo arnes compartilhado e nao escreve catalogo diretamente",
+      },
+    ],
+    [
+      "leg-m01-01b-grants-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-LEG-M01-01b (B.2): a unica ocorrencia e a palavra GRANT no titulo do teste textual G1, que afirma que a migracao de grants nao concede privilegio de cluster; o drill so faz INSERT em permissions/role_permissions e cria o papel efemero pelo arnes compartilhado, sem escrita de catalogo direta",
+      },
+    ],
+    [
+      "leg-m08-08-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-LEG-M08-08 F1 (Errata F1-2): drill da migração dos códigos de espera em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE … TEMPLATE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, dentro de withRoleCatalogLock tomado na base compartilhada (a trava consultiva é por base) · GRANT 2 (USAGE do esquema public e INSERT, SELECT da tabela do drill), ACL da base própria e descartável, dentro de withRoleCatalogLock tomado no cliente do drill · limpeza em finally dentro da trava",
+      },
+    ],
+    [
+      "leg-m05-05-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason: "B-LEG-M05-05 F1: drill em base própria; CREATE ROLE 1 e DROP ROLE 1 sob withRoleCatalogLock, GRANT 2 para esquema e tabela sob a mesma trava",
+      },
+    ],
+    [
       "inventory-migration-drill-db.test.ts",
       {
         count: 4,
@@ -171,6 +224,78 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
         count: 1,
         reason:
           "B-DB-FUSO-UTC, Emenda 2 E2.1: o único ALTER ROLE fixa timezone America/Sao_Paulo no papel efêmero do §2 para reproduzir a sessão fora de UTC; o papel é criado e descartado pelo arnês",
+      },
+    ],
+    [
+      "b-leg-m11-05f-login-second-factor-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M11-05F (E7-escopo/E7-R1): o T-D7 tira SELECT, UPDATE de mfa_enrollments do papel efêmero (REVOKE) para simular a avaliação do 2o fator quebrada no refresh e devolve no finally (GRANT); cada escrita roda dentro de withRoleCatalogLock, numa transação própria, porque a ACL de mfa_enrollments é a mesma tupla que createEphemeralRole escreve; o papel é criado e descartado pelo arnês",
+      },
+    ],
+    [
+      "leg-m09-04a-removal-call-contract-db.test.ts",
+      {
+        count: 3,
+        reason:
+          "B-LEG-M09-04a A-3: papel efêmero NOSUPERUSER NOBYPASSRLS criado e provisionado dentro de withRoleCatalogLock; limpeza reutiliza dropEphemeralRoleResilient do arnês",
+      },
+    ],
+    [
+      "patios-dashboard-analytics-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M01-11 fatia 11a (#848): as 2 ocorrências são o rótulo literal 'SEM GRANT' (linhas 900 e 923) que casa com o padrão GRANT da varredura léxica — não é SQL de catálogo. O papel efêmero NOSUPERUSER NOBYPASSRLS é criado por createEphemeralRole do arnês (tests/helpers/auth-identity-fixture.ts) dentro de withRoleCatalogLock; nenhuma escrita de catálogo crua neste arquivo",
+      },
+    ],
+    [
+      "b-leg-m08-06-print-atomicity-db.test.ts",
+      {
+        count: 12,
+        reason:
+          "B-LEG-M08-06b T-D11-reg: 8 -> 12; as quatro menções novas são GRANT 2 e REVOKE 2 (prosa e SQL da impressão), com as escritas executáveis dentro de withRoleCatalogLock. O papel da aplicação é NOSUPERUSER NOBYPASSRLS; o DROP OWNED do teardown não conta",
+      },
+    ],
+    [
+      "b-leg-m05-06-register-performed-db.test.ts",
+      {
+        count: 6,
+        reason:
+          "B-LEG-M05-06 F1 (-db): papel de runtime NOSUPERUSER NOBYPASSRLS criado e descartado na base compartilhada — CREATE ROLE 1 e DROP ROLE 1 (SQL), os únicos de cluster, dentro de withRoleCatalogLock tomado no cliente admin; a 2ª menção de DROP ROLE é a prosa do teardown que explica a ordem (o DROP DATABASE remove os objetos antes do papel global). GRANT 3 são ACL da base descartável, aplicados pelo seedDb fora da trava — a varredura é lexical e os conta do mesmo jeito",
+      },
+    ],
+    [
+      "b-grv-legado-idempotencia-migration-drill-db.test.ts",
+      {
+        count: 9,
+        reason:
+          "B-GRV-LEGADO-IDEMPOTENCIA T-07: drill da migração 20261218110000_legacy_import_tenant_lease em bases próprias e descartáveis (CREATE DATABASE … TEMPLATE por execução). Composição das 9: CREATE ROLE 1 e DROP ROLE 2 (SQL), os únicos de cluster, dentro de withRoleCatalogLock tomado no cliente admin da base compartilhada; DROP ROLE 2 em prosa (teardown explica a ordem bases→roles); GRANT 3 (USAGE do schema public e privilégios de tabelas/sequences) aplicados na base _ref descartável ao papel efêmero NOSUPERUSER NOBYPASSRLS — ACL do clone, não catálogo de cluster — a varredura é lexical e os conta do mesmo jeito",
+      },
+    ],
+    [
+      "b-grv-testes-1026-eef3-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-GRV-TESTES-1026 F1: arnês HTTP em base própria descartável; CREATE ROLE e DROP ROLE do papel NOSUPERUSER NOBYPASSRLS sob withRoleCatalogLock na base compartilhada, mais GRANT 2 de ACL na base própria sob a mesma trava",
+      },
+    ],
+    [
+      "b-j4-financeiro-dia-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-J4-FINANCEIRO-DIA T-01: a unica ocorrencia e a palavra GRANT na prosa que explica as permissoes dos papeis tenant-scoped; o teste nao escreve catalogo de cluster e cria papeis de organizacao por id",
+      },
+    ],
+    [
+      "b-grv-legado-ordem-de-aplicacao-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-GRV-LEGADO-IDEMPOTENCIA T-09: a única ocorrência é o rótulo literal `GRANT|…` da linha que serializa linhas de role_permissions (SELECT de leitura) na assinatura de convergência L==O — não é SQL de catálogo nem escrita; o drill cria as bases próprias por CREATE DATABASE/TEMPLATE e nunca escreve catálogo de cluster",
       },
     ],
   ]);

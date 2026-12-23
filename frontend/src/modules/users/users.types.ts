@@ -14,6 +14,7 @@ export type User = {
   // Chaves canônicas de papel (RBAC_MATRIX). Rótulo PT-BR é resolvido na camada de UI.
   readonly roles: string[];
   readonly branchIds: string[];
+  readonly teams?: readonly { id: string; name: string; type: string }[];
   readonly status: UserStatus;
   readonly createdAt: string;
 };
@@ -31,6 +32,8 @@ export type UsersData = {
   readonly pagination: UsersPagination;
   readonly source: UsersSource;
   readonly fallbackReason?: string;
+  // B-LEG-M11-06 (VOLTA A2) — 401/403 na consulta: a lista sai e não vira "desatualizada".
+  readonly forbidden?: boolean;
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";
@@ -64,9 +67,78 @@ export type UserUpdatePayload = {
   readonly status?: UserWritableStatus;
 };
 
-export type UserField = "name" | "email" | "roles" | "status";
+export type UserField = "name" | "email" | "roles" | "status" | "scope";
+
+// B-J2-M09-07 — escopo de acesso do usuário (pátio, setor/filial, delegacia/órgão, UOP, organização). Contrato do
+// backend (`UserAccessScopeType` = ORGANIZATION | BRANCH | YARD | TEAM | AUTHORITY); ORGANIZATION grava `resourceId: null`.
+export type UserAccessScopeType = "ORGANIZATION" | "BRANCH" | "YARD" | "TEAM" | "AUTHORITY";
+
+export type UserAccessScopeEntry = {
+  readonly scopeType: UserAccessScopeType;
+  readonly resourceId: string | null;
+};
+
+// Estado de carga do GET /users/:userId/access-scope. Só "loaded" renderiza o formulário e autoriza salvar
+// (fecha a janela do PUT { scopes: [] } que apagaria todas as concessões com uma leitura pendente/falha).
+export type UserAccessScopeLoadState = "loading" | "loaded" | "error";
+
+// Uma lista de opções de uma dimensão (BRANCH/YARD/TEAM/AUTHORITY), vinda de um dos serviços de opção reusados.
+// `source: "fallback"` (a fonte falhou) vira aviso visível no campo, nunca silêncio vazio.
+export type UserAccessScopeOptionSource = "api" | "mock" | "fallback";
+
+export type UserAccessScopeOptionItem = {
+  readonly id: string;
+  readonly name: string;
+};
+
+export type UserAccessScopeOptionList = {
+  readonly source: UserAccessScopeOptionSource;
+  readonly items: readonly UserAccessScopeOptionItem[];
+  readonly fallbackReason?: string;
+};
 
 export type UserFieldError = {
   readonly field: UserField;
   readonly message: string;
+};
+
+// B-APP-ORG-2S (S3) — dar acesso a um login do grupo (`POST /users/access-grants`, plano 1.8 §3.1). O perfil é fixo
+// no servidor (`field_technician`) e a organização vem do ator: o corpo leva só o e-mail e o nome.
+export type UserAccessGrantPayload = {
+  readonly email: string;
+  readonly name: string;
+};
+
+// A criação devolve a senha provisória UMA vez, no 201 (`temporaryPassword`). Ela nunca entra na lista de usuários: o
+// chamador a entrega ao diálogo da provisória e a descarta ao fechar.
+export type CreatedUserResult = {
+  readonly user: User | null;
+  readonly temporaryPassword: string | null;
+};
+
+// `POST /auth/users/:userId/reset-password` (plano 1.8.3 §2.3): a provisória, uma vez, e quantos pátios ela atinge.
+export type PasswordResetResult = {
+  readonly temporaryPassword: string;
+  readonly affectedPatios: number;
+};
+
+// B-GRAVE-M11-2FA-RESET — `POST /auth/users/:userId/reset-second-factor`: a resposta carrega só
+// contagens, nenhum segredo. O autenticador novo é cadastrado pela própria pessoa no próximo acesso
+// (o cadastro forçado do 05F) — nunca revelado a quem redefiniu.
+export type SecondFactorResetResult = {
+  readonly userId: string;
+  readonly revokedEnrollments: number;
+  readonly revokedSessions: number;
+  readonly affectedPatios: number;
+};
+
+// B-LEG-M11-06 — definição de perfil devolvida por GET /roles (perfil + permissões do catálogo).
+export type RoleDefinition = {
+  readonly role: string;
+  readonly permissions: readonly string[];
+};
+
+export type RoleDefinitionsData = {
+  readonly roles: readonly RoleDefinition[];
+  readonly source: "api" | "mock" | "fallback" | "forbidden";
 };

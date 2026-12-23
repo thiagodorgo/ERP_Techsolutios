@@ -1,0 +1,9 @@
+table;source_evidence;archive_destination;state
+condic_item;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+condicional;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+estoque;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+grupo_prod;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+produtos;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+subgrupo_prod;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+venda_item;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento
+vendas;F2/tela-codigo-banco.csv;acervo_privado;aguarda_recebimento

@@ -293,6 +293,26 @@ test("L-MODULO-OS — Operação de Campo continua alargando o console operacion
   });
 });
 
+test("L-VISAO — com a Visão da organização, o papel de campo lê a OS-X em toda rota do bloco, vistoria inclusive; a escrita segue só na dele", async (t) => {
+  const comVisao: Papel[] = ["field_technician", "technician", "support,field_technician", "field_dispatcher,field_technician"].map((roles) => ({
+    nome: `${roles}+visao`,
+    roles: `${roles},organization_view`,
+  }));
+  await withApi(async (ctx) => {
+    for (const p of comVisao) for (const e of ENTRADAS) {
+      if (!alcanca(p, e)) continue;
+      await t.test(`L-VISAO · ${p.nome} · ${e.r}`, () => assertLe(ctx, e, ctx.h(ctx.u.B, p.roles), `L-VISAO ${p.nome} ${e.r}`));
+    }
+  });
+  const { actorMutatesAssignedOnly, actorReadsAssignedOnly } = await import("../src/modules/work-orders/work-order.types.js");
+  for (const papel of ["field_technician", "technician"]) {
+    const ator = { tenantId: "t", userId: "u", roles: [papel, "organization_view"], permissions: [] } as never;
+    assert.equal(actorReadsAssignedOnly(ator), false, `${papel}: lê a organização`);
+    assert.equal(actorReadsAssignedOnly(ator, "vistoria"), false, `${papel}: lê a vistoria`);
+    assert.equal(actorMutatesAssignedOnly(ator), true, `${papel}: escreve só na dele`);
+  }
+});
+
 test("L-MESMA-REGRA — quem acumula suporte, estoque, financeiro, visualizador ou auditor com o de campo lê só o que é dele, em toda rota (D-DONO-1811-71-MESMA-REGRA, D-DONO-1811-71-VISAO-SO-COM-PERMISSAO)", async (t) => {
   await withApi(async (ctx) => {
     for (const p of UNIOES_ESCOPADAS) for (const e of ENTRADAS) {
@@ -471,7 +491,7 @@ test("S-W3 — resolvedor de perfil lançando: toda leitura por objeto (R2–R18
     },
   });
   const checklist = new ck.ChecklistService(new InMemoryChecklistRepository(), async () => service);
-  const despacho = new fdm.FieldDispatchService(new InMemoryFieldDispatchRepository(), service, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never);
+  const despacho = new fdm.FieldDispatchService(new InMemoryFieldDispatchRepository(), service, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never, (async () => true) as never);
   const aprovacao = new apm.ApprovalService(getMemoryApprovalRepository(), undefined, apm.createWorkOrderReadScope?.(service));
   const painel = new dbm.DashboardService(new InMemoryDashboardRepository(), (a: unknown) => (service as any).readScopeFor(a));
   const anexos = new ax.WorkOrderAttachmentService(new InMemoryWorkOrderAttachmentRepository(), service);
@@ -605,7 +625,7 @@ test("S-W7 — o PATCH de status do despacho antigo pelo ex-técnico segue 200 e
     assert.equal(r.j.data.workOrderId, ctx.s.osX);
     assert.equal(r.j.data.observation, "OBSCANX2");
     assert.deepEqual(Object.keys(r.j.data), [
-      "id", "workOrderId", "operatorUserId", "status", "observation", "acceptedAt", "onRouteAt", "arrivedAt", "inServiceAt",
+      "id", "workOrderId", "operatorUserId", "towVehicleId", "status", "observation", "acceptedAt", "onRouteAt", "arrivedAt", "inServiceAt",
       "completedAt", "cancelledAt", "failedAt", "createdBy", "updatedBy", "createdAt", "updatedAt",
     ]);
     const g = await ctx.http("GET", `/api/v1/operations/dispatches/${ctx.s.dispA}`, H);

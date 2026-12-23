@@ -1,62 +1,443 @@
+import { createHash } from "node:crypto";
+
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
-import type { ReleaseChargeState } from "../charging/charge.types.js";
+import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
+import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
+import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundProcess } from "../impound/impound.types.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
-import { resolveTransition } from "../impound/impound.transitions.js";
+import { resolveTransition, type ReleaseForRepairStartGateInput } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
+import type { PrismaClient } from "@prisma/client";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { RlsPrismaBranchRepository } from "../branches/branch-prisma.repository.js";
+import { RlsPrismaYardRepository } from "../yard/yard-prisma.repository.js";
+import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
+import { RlsPrismaVehicleTypeRepository } from "../vehicle-types/vehicle-types-prisma.repository.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
+import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { RlsPrismaPartyRepository } from "../parties/party-prisma.repository.js";
+import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
+import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
+import { RELEASE_PERMISSIONS } from "./release.routes.js";
+import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
+import {
+  createPrismaLegacyBilledPeriodReader,
+  type LegacyBilledPeriodResult,
+  type ReleaseLegacyBilledPeriodPort,
+  unavailableError,
+  unconfirmedError,
+} from "./release-legacy-billed-period.js";
 import {
   ReleaseError,
+  type CarrierCheckView,
   type ImpoundRelease,
+  type InvoiceRecipientRole,
+  type RecipientContactFields,
+  type RecipientRelationship,
+  type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
+  type ReleaseTerm,
+  type ReleaseTermReaders,
+  type YardExitProofPort,
 } from "./release.types.js";
 import {
   maskAuthorityReference,
   optionalString,
   parseAuthorityReference,
+  isRecipientPhone,
+  RECIPIENT_CONTACT_MAX,
+  parseCarrierPlate,
+  parseInvoiceRecipientRole,
   parseOptionalUuid,
   parseRecipientDocument,
   parseRecipientName,
+  parseRecipientContacts,
   parseRecipientRelationship,
+  parseReleaseDateInformed,
   parseRepairDeadline,
   parseRequiredUuid,
   parseRequirementCode,
   parseSatisfied,
+  parseTransport,
 } from "./release.validators.js";
 
 type RawRecord = Record<string, unknown>;
+type ReleaseForRepairCarrierFlags = Pick<ReleaseForRepairStartGateInput, "carrierNotRegistered" | "carrierAuthorizationMissing" | "carrierAuthorizationExpired">;
+
+// B-LEG-M09-05 — validação local do contrato de revogação (release.validators.ts está FORA do escopo 05a).
+// Motivo e referência do ato são obrigatórios; campos longos demais são 400.
+const REVERT_REASON_MAX = 500;
+const REVERT_REFERENCE_MAX = 120;
+
+function parseRevertReason(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reason_required", "A reason is required to revoke the authority release.");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > REVERT_REASON_MAX) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reason_too_long", `The reason must be at most ${REVERT_REASON_MAX} characters.`);
+  }
+  return trimmed;
+}
+
+function parseRevertReference(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reference_required", "A reference to the revoked act is required.");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > REVERT_REFERENCE_MAX) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reference_too_long", `The reference must be at most ${REVERT_REFERENCE_MAX} characters.`);
+  }
+  return trimmed;
+}
+
 
 // Port do estado do ledger p/ o gate I5 (dono = charging). Injetado no runtime; testável por DI.
-export type ReleaseChargeStatePort = (tenantId: string, processId: string) => Promise<ReleaseChargeState | undefined>;
+export type ReleaseChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
+export type ReleaseCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
+export type ReleaseReconcileRemovalExitPort = (
+  tenantId: string,
+  processId: string,
+  releaseId: string,
+  now: Date,
+  actorId?: string,
+) => Promise<{ readonly deltaCents: number }>;
+
+// J-624 C1-01: só o portão 1 (legalidade) de resolveTransition, com o portão 2 neutro. Roda ANTES do fechamento
+// das diárias, para que uma chamada recusada pelo estado do processo não escreva no livro.
+const LEGALITY_ONLY_CONSUME_GATE = {
+  reconciliationPending: false,
+  chargesMissing: false,
+  noChargesPosted: false,
+  debtsUnsettled: false,
+  requirementUnmet: false,
+  authorityMissing: false,
+  recipientMissing: false,
+  carrierNotRegistered: false,
+  carrierAuthorizationMissing: false,
+  carrierAuthorizationExpired: false,
+  recipientContactMissing: false,
+} as const;
 
 export class ReleaseService {
   constructor(
     private readonly repository: ReleaseRepository,
     private readonly impound: Pick<ImpoundRepository, "findProcessById">,
     private readonly chargeState: ReleaseChargeStatePort,
+    private readonly closeDailies: ReleaseCloseDailiesPort,
+    // B-LEG-M08-03 — pessoas do processo (opcional p/ composições existentes; o caminho por pessoa exige o port).
+    private readonly parties?: ReleasePartiesPort,
+    private readonly termReaders?: ReleaseTermReaders,
+    private readonly yardExitProof?: YardExitProofPort,
+    private readonly reconcileRemovalExit?: ReleaseReconcileRemovalExitPort,
+    private readonly legacyBilledPeriod: ReleaseLegacyBilledPeriodPort | null = async () => ({
+      applies: false,
+      status: "not_applicable",
+      checkedAt: null,
+      legacyBilledThrough: null,
+    }),
   ) {}
 
-  // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
-  async get(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
-    const normalizedId = parseRequiredUuid(processId, "processId");
-    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
-    if (!view) {
-      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+  // B-GRV-RELEASE-FAIL-CLOSED — a alçada é obrigatória: sem o leitor injetado a operação recusa com 503 próprio
+  // (nunca vira alcance irrestrito). Roda na entrada de cada operação escopada, antes de qualquer repositório.
+  private async requireScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope> {
+    if (!this.termReaders?.accessScopes) {
+      throw new ReleaseError(503, "RELEASE_SCOPE_UNAVAILABLE", "access_scope_unavailable", "Release access scope is unavailable.");
     }
-    return view;
+    return resolveActorAccessScope(this.termReaders.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "anonymous" });
   }
 
-  // POST /impound-processes/:id/release/start — SALTO A (release:process): abre a liberação + freeze T_stop.
-  // Snapshot dos requisitos do perfil (I9). Gate-start: sem liberação em curso + freeze NÃO-retroativo.
-  async start(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseView> {
+  // Único predicado de recorte (pátio/autoridade); fora da alçada é 404 uniforme (anti-oráculo).
+  private assertScopedToProcess(
+    scope: EffectiveUserAccessScope,
+    resource: { yardId?: string | null; authorityId?: string | null },
+  ): void {
+    if (!canAccessScopedResource(scope, resource)) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+  }
+
+  // Antes de qualquer efeito (diária, conciliação, dossiê). A reverificação sob a trava do processo é do repositório.
+  private async assertNoActiveRenajud(tenantId: string, processId: string): Promise<void> {
+    if (await this.repository.hasActiveRenajud(tenantId, processId)) throw renajudActiveError();
+  }
+
+  private async readLegacyBilledPeriod(tenantId: string, processId: string): Promise<LegacyBilledPeriodResult> {
+    if (!this.legacyBilledPeriod) throw unavailableError();
+    try {
+      return await this.legacyBilledPeriod(tenantId, processId);
+    } catch (error) {
+      if (error instanceof ReleaseError) throw error;
+      throw unavailableError();
+    }
+  }
+
+  private async assertLegacyBilledPeriodConfirmed(tenantId: string, processId: string): Promise<void> {
+    const result = await this.readLegacyBilledPeriod(tenantId, processId);
+    if (result.applies && result.status !== "confirmed") throw unconfirmedError();
+  }
+
+  async getLegacyBilledPeriod(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+  ): Promise<LegacyBilledPeriodResult> {
+    const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    return this.readLegacyBilledPeriod(actor.tenantId, normalizedId);
+  }
+
+  // B-LEG-M01-06a: devolve o processo além de assertar — setTransport/carrier-check precisam do
+  // yardId para o fuso do pátio (validação de data e resolução do transportador). Chamadores
+  // anteriores ignoram o retorno.
+  private async assertWriteScope(scope: EffectiveUserAccessScope, actor: { tenantId: string }, processId: string): Promise<ImpoundProcess> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    return process;
+  }
+
+  async getTerm(actor: { tenantId: string; userId: string; permissions: readonly string[] }, processId: string): Promise<ReleaseTerm> {
+    const termReaders = this.termReaders;
+    if (!termReaders) {
+      throw new ReleaseError(503, "RELEASE_TERM_UNAVAILABLE", "term_unavailable", "Release term is unavailable.");
+    }
+    if (!actor.permissions.includes(RELEASE_PERMISSIONS.process)) {
+      throw new ReleaseError(403, "FORBIDDEN", "permission_required", "Release processing permission is required.");
+    }
+    const termTenantId = actor.tenantId;
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const scope = await this.requireScope(actor);
+    const process = await this.impound.findProcessById(termTenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    const view = await this.repository.getActiveReleaseView(termTenantId, normalizedId);
+    if (!view) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    const yard = process.yardId ? await termReaders.yards.findYardById(termTenantId, process.yardId) : undefined;
+    if (!yard) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const branch = yard.branchId ? await termReaders.branches.findById(termTenantId, yard.branchId) : undefined;
+    if (yard.branchId && !branch) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const [vehicleType, roles, legalParty, events, recipientParty] = await Promise.all([
+      process.vehicleTypeId ? termReaders.vehicleTypes.findById(termTenantId, process.vehicleTypeId) : undefined,
+      termReaders.processParties.listByProcess(termTenantId, normalizedId),
+      termReaders.parties.findLegalParty(termTenantId, { type: "ORGANIZATION" }),
+      termReaders.events.listEvents(termTenantId, normalizedId),
+      view.release.recipientPartyId ? termReaders.parties.findById(termTenantId, view.release.recipientPartyId) : undefined,
+    ]);
+    // B-LEG-IMPRESSOS-F2c-srv (P-F2c-2 = A) — os itens cobrados: depois dos três portões e das leituras acima, pela
+    // organização do ator (termTenantId), e antes do registro de acesso a dado pessoal (o 409 de livro que não fecha
+    // não registra acesso nem devolve dado).
+    const charges = await termReaders.chargeTermItems(termTenantId, normalizedId, new Date());
+    if (!charges) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const owner = roles.find((row) => row.role === "OWNER" && !row.endedAt);
+    const ownerDocument = owner?.snapshot.documentKey ?? "";
+    const personalDataRead = actor.permissions.includes("parties:read_personal");
+    if (personalDataRead) { // release-term-log-access
+      const partyId = owner?.partyId ?? view.release.recipientPartyId;
+      if (partyId) {
+        await termReaders.parties.logAccess({ tenantId: termTenantId, partyId, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "termo de liberação" });
+      }
+    }
+    const issuerDocument = legalParty?.documentKey ?? "";
+    const source = branch ?? yard;
+    const address = branch
+      ? joinAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
+      : joinAddress(yard.street, yard.addressNumber, yard.addressNeighborhood, yard.addressCity, yard.addressState);
+    const city = yard.addressCity ?? "";
+    const state = yard.addressState ?? "";
+    const settlement = [...events].filter((event) => event.type === "SETTLEMENT").sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())[0];
+    const entered = process.enteredAt;
+    const zone = yard.timezone;
+    return {
+      kind: view.release.kind,
+      issuer: { legalName: legalParty?.displayName ?? "", document: issuerDocument, configured: Boolean(legalParty) },
+      letterhead: { source: branch ? "BRANCH" : "YARD", branchId: branch?.id ?? null, hasLogo: Boolean(branch?.logoAttachmentId), address, phone: source.phone ?? "", email: branch ? branch.companyEmail ?? "" : yard.email ?? "" },
+      vehicle: { enteredDate: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, day: "2-digit", month: "2-digit", year: "numeric" }).format(entered) : "", enteredTime: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(entered) : "", origin: process.originAuthority, removalDocumentNumber: process.removalDocumentNumber ?? "", typeName: vehicleType?.name ?? "", plate: process.vehiclePlate ?? "", brand: process.vehicleBrand ?? "", model: process.vehicleModel ?? "", color: process.vehicleColor ?? "", chassis: process.vehicleChassis ?? "", renavam: process.vehicleRenavam ?? "", ownerName: process.ownerName ?? "", ownerDocument },
+      recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? view.release.recipientPhone ?? "" },
+      yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
+      amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
+      charges,
+      personalDataRead,
+    };
+  }
+
+  // B-LEG-M08-03 — quem retira: pessoa do processo (papel ativo deriva a relação; ATTORNEY exige procuração no
+  // retrato) ou terceiro com autorização explícita (vira papel RECIPIENT com a autorização no retrato). Os campos
+  // de texto seguem como retrato, preenchidos da pessoa escolhida. Quem recebe a nota exige papel ativo correspondente.
+  private async resolveRecipientFields(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+    body: RawRecord,
+  ): Promise<{
+    recipientName?: string;
+    recipientDocument?: string;
+    recipientRelationship?: RecipientRelationship;
+    recipientPartyId?: string;
+    invoiceRecipientRole?: InvoiceRecipientRole;
+  }> {
+    const invoiceRecipientRole = parseInvoiceRecipientRole(body.invoice_recipient ?? body.invoiceRecipient);
+    const recipientPartyId = parseOptionalUuid(body.recipient_party_id ?? body.recipientPartyId, "recipientPartyId");
+    if ((invoiceRecipientRole || recipientPartyId) && !this.parties) {
+      throw new ReleaseError(409, "RELEASE_PARTIES_UNAVAILABLE", "parties_unavailable", "Process people are not available in this runtime.");
+    }
+    if (invoiceRecipientRole && !(await this.parties!.hasActiveRole(actor.tenantId, processId, invoiceRecipientRole))) {
+      throw new ReleaseError(422, "RELEASE_INVALID", "invoice_recipient_role_missing", "The invoice recipient must be an active person of this process.");
+    }
+    if (!recipientPartyId) {
+      return {
+        recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
+        recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
+        recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+        invoiceRecipientRole,
+      };
+    }
+    const party = await this.parties!.findParty(actor.tenantId, recipientPartyId);
+    if (!party) {
+      throw new ReleaseError(404, "RELEASE_PARTY_NOT_FOUND", "recipient_party_not_found", "The chosen person was not found in this organization.");
+    }
+    const roles = await this.parties!.activeRolesForParty(actor.tenantId, processId, recipientPartyId);
+    let relationship: RecipientRelationship;
+    const attorney = roles.find((r) => r.role === "ATTORNEY");
+    if (roles.some((r) => r.role === "OWNER")) {
+      relationship = "OWNER";
+    } else if (attorney) {
+      if (!attorney.snapshot.procuracaoReference) {
+        throw new ReleaseError(422, "RELEASE_INVALID", "procuracao_required", "An attorney recipient requires the power of attorney reference.");
+      }
+      relationship = "ATTORNEY";
+    } else if (roles.some((r) => r.role === "DRIVER")) {
+      relationship = "DRIVER";
+    } else if (roles.length > 0) {
+      relationship = "THIRD_PARTY";
+    } else {
+      const authorization = optionalString(body.recipient_authorization ?? body.recipientAuthorization, 200);
+      if (!authorization) {
+        throw new ReleaseError(422, "RELEASE_INVALID", "third_party_authorization_required", "A recipient outside the process people requires an explicit authorization.");
+      }
+      await this.parties!.registerRecipient({
+        tenantId: actor.tenantId,
+        processId,
+        partyId: party.id,
+        snapshot: buildPartySnapshot(party, { authorization }),
+        source: "release",
+        actorId: actor.userId,
+      });
+      relationship = "THIRD_PARTY";
+    }
+    return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
+  }
+
+  // B-LEG-M01-06a — contato de quem retira (T-09/T-10), usado por setRecipient e pelo dossiê de reparo; o start padrão
+  // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
+  // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
+  // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
+  private async resolveRecipientContacts(
+    tenantId: string,
+    explicit: RecipientContactFields,
+    partyId: string | undefined,
+    changedParty: boolean,
+  ): Promise<RecipientContactFields> {
+    if (!partyId) return explicit;
+    const party = await this.parties!.findParty(tenantId, partyId);
+    const current = (kind: "PHONE" | "ADDRESS") => party?.contacts.find((contact) => contact.isCurrent && contact.kind === kind);
+    const phone = current("PHONE")?.phone;
+    const address = current("ADDRESS");
+    const fromParty: RecipientContactFields = {
+      recipientPhone: isRecipientPhone(phone) ? phone : undefined,
+      recipientPostalCode: address?.postalCode,
+      recipientStreet: address?.street,
+      recipientNumber: address?.number,
+      recipientComplement: address?.complement,
+      recipientNeighborhood: address?.neighborhood,
+      recipientCity: address?.city,
+      recipientState: address?.state,
+    };
+    return Object.fromEntries(
+      (Object.keys(RECIPIENT_CONTACT_MAX) as Array<keyof RecipientContactFields>).map((field) => {
+        const value = fromParty[field];
+        const fits = value && value.length <= RECIPIENT_CONTACT_MAX[field] ? value : undefined;
+        return [field, explicit[field] ?? fits ?? (changedParty ? null : undefined)];
+      }),
+    );
+  }
+
+  // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
+  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+    const scope = await this.requireScope(actor);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    if (!view) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    return this.withDerivedYardExit(view);
+  }
+  private async resolveActiveReleaseView(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    if (!view) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    return this.withDerivedYardExit(view);
+  }
+
+  private async withDerivedYardExit(view: ReleaseView): Promise<ReleaseView> {
+    if (!view.checks.some((check) => check.code === "YARD_EXIT_INSPECTION")) return view;
+    const satisfied = this.yardExitProof
+      ? await this.yardExitProof(view.release.tenantId, view.release.processId)
+      : false;
+    return {
+      ...view,
+      checks: view.checks.map((check) =>
+        check.code === "YARD_EXIT_INSPECTION" ? { ...check, satisfied } : check,
+      ),
+    };
+  }
+
+
+  // POST /impound-processes/:id/release/start — SALTO A (release:process): abre a liberação + freeze T_stop.
+  // Snapshot dos requisitos do perfil (I9). Gate-start: sem liberação em curso + freeze NÃO-retroativo.
+  async start(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseView> {
+    const scope = await this.requireScope(actor);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const occurredAt = new Date();
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
     // Checagem app do anti-dupla-liberação ANTES da FSM (o partial-unique é o backstop de DB sob corrida). Fica
     // aqui — e não só na guarda — porque, aberta uma liberação, o processo já é RELEASE_IN_PROGRESS e o portão 1
     // (legalidade) barraria com invalid_transition antes da guarda ver o alreadyInProgress. Reason correto p/ a UI.
@@ -64,15 +445,31 @@ export class ReleaseService {
     if (alreadyInProgress) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
-    const chargeState = await this.chargeState(actor.tenantId, normalizedId);
+    resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
+    await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
+    const startClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
+    if (startClosing.errors > 0) {
+      throw new ReleaseError(
+        409,
+        "RELEASE_GUARD_FAILED",
+        "release_daily_charges_unpostable",
+        "Could not post required daily charges due to missing service or active tariff.",
+      );
+    }
+    const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
+    if (!chargeState) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
+    }
     // freeze-retroactive: congelar em now estranharia DAILYs já acumuladas cujo período termina depois de now.
-    const freezeRetroactive = chargeState ? chargeState.nDueNow < chargeState.persistedDailyCount : false;
+    const freezeRetroactive = chargeState.nDueNow < chargeState.persistedDailyCount;
 
     // resolveTransition = portão 1 (legalidade ACTIVE_CUSTODY→RELEASE_IN_PROGRESS) + guardReleaseStart (PURA).
     const decision = resolveTransition(process, "RELEASE_IN_PROGRESS", {
       releaseStart: { alreadyInProgress, freezeRetroactive },
     });
 
+    const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
     return this.repository.startReleaseAtomic({
       tenantId: actor.tenantId,
@@ -80,34 +477,147 @@ export class ReleaseService {
       expectedFrom: decision.from,
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
-      recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-      recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-      recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+      ...(await this.resolveRecipientFields(actor, normalizedId, body)),
       actorId: actor.userId,
-      occurredAt: new Date(),
+      occurredAt,
+      chargeBasis: {
+        expectedDailyCount: chargeState.nAccrueAtFreeze,
+        enteredAt: process.enteredAt ?? null,
+        frozenAt: startFrozenAt,
+      },
     });
   }
 
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
   async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
-    const view = await this.get(actor, processId);
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    const view = await this.resolveActiveReleaseView(actor, processId);
+    // O corpo inteiro é validado antes: resolveRecipientFields pode registrar o terceiro no processo.
+    const explicit = parseRecipientContacts(body);
+    const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
+    const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
+    const partyId = fields.recipientPartyId;
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-      recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-      recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+      ...fields,
+      ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
+      releaseDateInformed,
       actorId: actor.userId,
     });
   }
 
+  // POST /impound-processes/:id/release/transport — modo de transporte + placa do transportador (release:process).
+  // B-LEG-M01-06a (§1 item 3, T-01): sobrescreve a declaração enquanto a liberação está ativa e devolve a situação do
+  // transportador; a trava é do consume. Ordem do precedente de setRecipient: escopo e processo PRIMEIRO (404 uniforme),
+  // depois o corpo. findLatestReleaseByProcess acha também a liberação COMPLETED, para o 409 release_completed.
+  async setTransport(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+    body: RawRecord,
+  ): Promise<{ readonly release: ImpoundRelease; readonly carrierCheck: CarrierCheckView | null }> {
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    const latest = await this.repository.findLatestReleaseByProcess(actor.tenantId, process.id);
+    if (!latest) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    const { transportMode, carrierPlate } = parseTransport(body);
+    if (!transportMode) {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_transport_mode", "transport_mode is required.");
+    }
+    const release = await this.repository.setTransport({
+      tenantId: actor.tenantId,
+      releaseId: latest.id,
+      transportMode,
+      carrierPlate: carrierPlate ?? null,
+      actorId: actor.userId,
+    });
+    const carrierCheck = transportMode === "THIRD_PARTY"
+      ? await this.checkCarrier(actor.tenantId, process.yardId, carrierPlate!)
+      : null;
+    return { release, carrierCheck };
+  }
+
+  // As 3 flags de transportador do gate, iguais no consume e na saída para reparo (P-06-1=A). Só THIRD_PARTY exige
+  // cadastro; sem placa (defensivo: rota e CHECK do banco já barram) conta como não cadastrado.
+  private async resolveCarrierFlags(
+    release: ImpoundRelease,
+    yardId: string | undefined,
+    occurredAt: Date,
+  ): Promise<ReleaseForRepairCarrierFlags> {
+    const none = { carrierNotRegistered: false, carrierAuthorizationMissing: false, carrierAuthorizationExpired: false };
+    if (release.transportMode !== "THIRD_PARTY") return none;
+    if (!release.carrierPlate) return { ...none, carrierNotRegistered: true };
+    const zone = await this.resolveProcessTimezone(release.tenantId, yardId);
+    const carrier = await this.repository.findAuthorizedCarrier(release.tenantId, release.carrierPlate, occurredAt, zone);
+    return {
+      carrierNotRegistered: carrier.denial === "not_registered",
+      carrierAuthorizationMissing: carrier.denial === "authorization_missing",
+      carrierAuthorizationExpired: carrier.denial === "authorization_expired",
+    };
+  }
+
+  private async resolveReleaseDateInformed(tenantId: string, yardId: string | undefined, body: RawRecord): Promise<Date | undefined> {
+    const value = body.release_date_informed ?? body.releaseDateInformed;
+    return value === undefined ? undefined : parseReleaseDateInformed(value, new Date(), await this.resolveProcessTimezone(tenantId, yardId));
+  }
+
+  private async checkCarrier(tenantId: string, yardId: string | undefined, plate: string): Promise<CarrierCheckView> {
+    const zone = await this.resolveProcessTimezone(tenantId, yardId);
+    const resolution = await this.repository.findAuthorizedCarrier(tenantId, plate, new Date(), zone);
+    return {
+      registered: resolution.registered,
+      authorized: resolution.authorized,
+      authorizedUntil: resolution.authorizedUntil ? authorizationUntilIso(resolution.authorizedUntil) : null,
+      reason: resolution.denial,
+    };
+  }
+
+  // Fuso do pátio do processo para validação de data (parseReleaseDateInformed) e resolução do
+  // transportador (findAuthorizedCarrier). Sem pátio ou sem leitor de pátios: America/Sao_Paulo —
+  // mesmo fallback do consume sob lock (E3(b)).
+  private async resolveProcessTimezone(tenantId: string, yardId: string | null | undefined): Promise<string> {
+    const yard = yardId && this.termReaders ? await this.termReaders.yards.findYardById(tenantId, yardId) : undefined;
+    return yard?.timezone ?? "America/Sao_Paulo";
+  }
+
+  // GET /impound-processes/:id/release/carrier-check?plate=… — consulta o transportador autorizado
+  // (release:process). B-LEG-M01-06a (T-02): escopo e processo PRIMEIRO (404 uniforme anti-oráculo:
+  // não revela placa/validade/existência fora do pátio do ator). A busca é tenant-scoped (tenant do
+  // ator + withTenantRls); a placa da query NUNCA escolhe o tenant (A8). Não exige liberação em
+  // curso (decisão de dev): a consulta serve ao preenchimento do transporte do processo.
+  async carrierCheck(actor: { tenantId: string; userId?: string }, processId: string, query: RawRecord): Promise<CarrierCheckView> {
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    const plate = parseCarrierPlate(query.plate);
+    if (!plate) {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_carrier_plate", "carrier_plate must be 7 alphanumeric characters (Brazilian plate format).");
+    }
+    return this.checkCarrier(actor.tenantId, process.yardId, plate);
+  }
+
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
   async setRequirement(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseRequirementCheck> {
-    const view = await this.get(actor, processId);
+    const scope = await this.requireScope(actor);
+    // Validação pura do corpo (sem I/O e sem depender do processo): o 422 de requisito derivado não revela nada do
+    // processo e vem antes da leitura do impound, como já vinha quando o recorte era pulado.
+    const code = parseRequirementCode(body.code);
+    if (isAutomaticallyManagedReleaseRequirement(code)) {
+      throw new ReleaseError(
+        422,
+        "RELEASE_REQUIREMENT_AUTOMATIC",
+        "requirement_automatic",
+        "This release requirement is derived from custody documents and cannot be changed by the client.",
+      );
+    }
+    await this.assertWriteScope(scope, actor, processId);
+    const view = await this.resolveActiveReleaseView(actor, processId);
     return this.repository.setRequirementCheck({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      code: parseRequirementCode(body.code),
+      code,
       satisfied: parseSatisfied(body.satisfied),
       note: optionalString(body.note, 500),
       attachmentId: parseOptionalUuid(body.attachment_id ?? body.attachmentId, "attachmentId"),
@@ -118,7 +628,9 @@ export class ReleaseService {
 
   // POST /impound-processes/:id/release/approve — ATO DA AUTORIDADE (release:approve, D-Ω5P-12). Idempotente.
   async approve(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
-    const view = await this.get(actor, processId);
+    const scope = await this.requireScope(actor);
+    await this.assertWriteScope(scope, actor, processId);
+    const view = await this.resolveActiveReleaseView(actor, processId);
     return this.repository.approve({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
@@ -128,34 +640,100 @@ export class ReleaseService {
     });
   }
 
-  // POST /impound-processes/:id/release/consume — SALTO B (impound:transition): consuma a liberação (I5 real).
-  // As 5 pré-condições viram flags; resolveTransition (guardReleaseGate PURA) lança o 409 DISTINTO; a consumação
-  // RE-VERIFICA sob lock e aplica o efeito atômico (RELEASE + release COMPLETED + vacate).
-  async consume(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+  // POST /impound-processes/:id/release/revert — B-LEG-M09-05 (release:revert + impound:transition).
+  async revert(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseView> {
+    const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
+    const occurredAt = new Date();
+    await this.assertWriteScope(scope, actor, normalizedId);
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    const reason = parseRevertReason(body.reason ?? body.reason_text ?? body.reasonText);
+    const reference = parseRevertReference(body.reference ?? body.authority_reference ?? body.authorityReference);
+    let clientActionId: string;
+    try {
+      clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    } catch {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_client_action_id", "client_action_id must be a valid UUID.");
+    }
+    if (!actor.userId) throw new ReleaseError(403, "RELEASE_FORBIDDEN", "actor_required", "An authenticated user is required.");
+    const requestHash = createHash("sha256").update(JSON.stringify({ reason, reference })).digest("hex");
+    const replay = await this.repository.findReversalByClientAction(actor.tenantId, actor.userId, clientActionId);
+    const view = replay
+      ? { release: await this.repository.findReleaseById(actor.tenantId, replay.releaseId) }
+      : await this.resolveActiveReleaseView(actor, normalizedId);
+    if (!view.release) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    if (!replay) {
+      // Portão 1 + guarda de revogação RESOLVIDA pelo release.service (nunca pelo endpoint genérico de transição).
+      resolveTransition(process, "ACTIVE_CUSTODY", { releaseRevert: { active: true } });
+    }
+    return this.repository.revertReleaseAtomic({
+      tenantId: actor.tenantId,
+      processId: normalizedId,
+      releaseId: view.release.id,
+      expectedFrom: "RELEASE_IN_PROGRESS",
+      reason,
+      reference,
+      actorUserId: actor.userId,
+      clientActionId,
+      requestHash,
+      occurredAt,
+    });
+  }
+  // POST /impound-processes/:id/release/consume — SALTO B (impound:transition): consuma a liberação (I5 real).
+  // As 5 pré-condições viram flags; resolveTransition (guardReleaseGate PURA) lança o 409 DISTINTO; a consumação
+  // RE-VERIFICA sob lock e aplica o efeito atômico (RELEASE + release COMPLETED + vacate).
+  async consume(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+    const scope = await this.requireScope(actor);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const occurredAt = new Date();
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    const rawView = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    const view = rawView ? await this.withDerivedYardExit(rawView) : undefined;
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
-    const chargeState = await this.chargeState(actor.tenantId, normalizedId);
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // consume
+    await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
+    await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
+    resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
+    const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
+    const consumeChargeState = chargeState;
+    if (!consumeChargeState) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
+    }
 
-    const debtsUnsettled = chargeState ? !chargeState.debtsSettled : false;
-    const reconciliationPending = chargeState ? !chargeState.reconciliationConsistent : false;
+    // O livro é fechado e estes quatro portões são reavaliados dentro de consumeReleaseAtomic. Usar o
+    // snapshot anterior aqui recriaria o TOCTOU e impediria que a própria transação lançasse a diária faltante.
+    const chargesMissing = false;
+    const noChargesPosted = false;
+    const debtsUnsettled = false;
+    const reconciliationPending = false;
     const requirementUnmet = view.checks.some((check) => check.required && !check.satisfied);
     const authorityMissing = view.release.authorityApprovedAt === undefined;
     const recipientMissing = !view.release.recipientName;
 
-    // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; 5 reasons distintos).
+    // B-LEG-M01-06a (R2): o gate do carrier vive no SERVIÇO — o guard puro não lê transport_mode. CONVENIADO/NULL
+    // injetam false nas duas flags; THIRD_PARTY resolve o cadastro pelo MESMO método do carrier-check
+    // (findAuthorizedCarrier, mesmo tenant e fuso do pátio) — o consume recusa third-party irregular mesmo sem
+    // carrier-check chamado (A4/CA-04), e a revogação que correr entre aqui e o efeito é re-verificada sob
+    // FOR UPDATE dentro de consumeReleaseAtomic (E3, mesmos reasons em RELEASE_GUARD_FAILED).
+    const carrierFlags = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
+    // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor são exigidos em TODO consume — não só em third-party.
+    const recipientContactMissing = !view.release.recipientPhone || !view.release.recipientStreet;
+
+    // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; reasons distintos).
     const decision = resolveTransition(process, "RELEASED", {
-      releaseGate: { debtsUnsettled, reconciliationPending, requirementUnmet, authorityMissing, recipientMissing },
+      releaseGate: { reconciliationPending, chargesMissing, noChargesPosted, debtsUnsettled, requirementUnmet, authorityMissing, recipientMissing, ...carrierFlags, recipientContactMissing },
     });
 
-    const occurredAt = new Date();
-    const settledTotal = chargeState?.settledTotal ?? "0.00";
+    const settledTotal = consumeChargeState.settledTotal;
     // Snapshot RELEASE §2.8: só refs/hashes/valores-string. ZERO CPF/nome/token do proprietário.
     const eventPayload: CanonicalValue = {
       event: "RELEASE",
@@ -172,10 +750,16 @@ export class ReleaseService {
       releaseId: view.release.id,
       expectedFrom: decision.from,
       settledTotal,
-      overAccruedDailyIds: chargeState?.overAccruedDailyIds ?? [],
+      overAccruedDailyIds: chargeState.overAccruedDailyIds,
       eventPayload,
       actorId: actor.userId,
       occurredAt,
+      chargeBasis: {
+        expectedDailyCount: chargeState.nAccrueAtFreeze,
+        enteredAt: chargeState.enteredAt ?? null,
+        frozenAt: chargeState.frozenAt ?? null,
+      },
+      closeDailiesInsideTransaction: true,
     });
   }
 
@@ -190,11 +774,14 @@ export class ReleaseService {
     processId: string,
     body: RawRecord,
   ): Promise<{ readonly view: ReleaseView; readonly transitioned: boolean }> {
+    const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // repair
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.
@@ -204,14 +791,19 @@ export class ReleaseService {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
       const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
+      const transport = parseTransport(body);
+      const explicit = parseRecipientContacts(body);
+      const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
+      const fields = await this.resolveRecipientFields(actor, normalizedId, body);
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
         expectedStatus: "ACTIVE_CUSTODY",
         repairDeadline,
-        recipientName: parseRecipientName(body.recipient_name ?? body.recipientName),
-        recipientDocument: parseRecipientDocument(body.recipient_document ?? body.recipientDocument),
-        recipientRelationship: parseRecipientRelationship(body.recipient_relationship ?? body.recipientRelationship),
+        ...transport,
+        releaseDateInformed,
+        ...fields,
+        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, fields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };
@@ -227,8 +819,15 @@ export class ReleaseService {
     const repairDeadlineValid = existing.release.repairDeadline !== undefined;
     const authorityMissing = existing.release.authorityApprovedAt === undefined;
     const recipientMissing = !existing.release.recipientName;
+    // B-LEG-M01-06a (P-06-1=A, C3 passo 7): paridade de carrier com o consume — mesma resolução do serviço
+    // (findAuthorizedCarrier, mesmo tenant e fuso do pátio); CONVENIADO/NULL não exigem cadastro (A14). A
+    // revogação que correr entre aqui e o efeito é re-verificada sob FOR UPDATE dentro de exitForRepairAtomic
+    // (E3 espelho, mesmos reasons em RELEASE_GUARD_FAILED — T-19/M15). recipientContactMissing NÃO se aplica
+    // à saída para reparo (só ao consume — A6/T-10).
+    const occurredAt = new Date();
+    const carrierFlags = await this.resolveCarrierFlags(existing.release, process.yardId, occurredAt);
     const decision = resolveTransition(process, "RELEASED_FOR_REPAIR", {
-      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing },
+      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing, ...carrierFlags },
     });
     const view = await this.repository.exitForRepairAtomic({
       tenantId: actor.tenantId,
@@ -236,7 +835,7 @@ export class ReleaseService {
       releaseId: existing.release.id,
       expectedFrom: decision.from,
       actorId: actor.userId,
-      occurredAt: new Date(),
+      occurredAt,
     });
     return { view, transitioned: true };
   }
@@ -245,11 +844,13 @@ export class ReleaseService {
   // (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). Guarda LEVE (só legalidade + dossiê FOR_REPAIR ativo). Marca o dossiê
   // RETURNED (libera o partial-unique p/ a restituição definitiva pelo caminho padrão do PR-10a). NÃO congela.
   async returnFromRepair(actor: { tenantId: string; userId?: string }, processId: string): Promise<ReleaseView> {
+    const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
     const existing = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
     const forRepairActive = existing !== undefined && existing.release.kind === "FOR_REPAIR";
     // resolveTransition: portão 1 (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY) + guardReleaseForRepairReturn (forRepairActive).
@@ -268,15 +869,67 @@ export class ReleaseService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha charge.service.ts / impound.notifications.service.ts ──────────────
-const memoryReleaseRepository = new InMemoryReleaseRepository(getMemoryImpoundRepositoryForTests(), getMemoryYardRepositoryForTests());
 const memoryChargeService = createMemoryChargeService();
+const memoryReleaseRepository = new InMemoryReleaseRepository(
+  getMemoryImpoundRepositoryForTests(),
+  getMemoryYardRepositoryForTests(),
+  async (tenantId, processId) => {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    return getMemoryAttachmentRepositoryForTests().listAttachments(
+      tenantId,
+      "custody_document",
+      processId,
+    );
+  },
+  (input) => memoryChargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId),
+  (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId, new Date()),
+  (input) => memoryChargeService.reconcileRemovalToExit(input),
+);
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
+let memoryTermAccessScopes: UserAccessScopeReader | undefined;
+
+export function setMemoryReleaseTermAccessScopesForTests(reader: UserAccessScopeReader): void {
+  memoryTermAccessScopes = reader;
+}
+
+function memoryReleaseTermReaders(): ReleaseTermReaders {
+  const impound = getMemoryImpoundRepositoryForTests();
+  return {
+    accessScopes: memoryTermAccessScopes ?? { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    yards: getMemoryYardRepositoryForTests(),
+    branches: getMemoryBranchRepositoryForTests(),
+    vehicleTypes: getMemoryVehicleTypeRepositoryForTests(),
+    processParties: getMemoryProcessPartyRoleRepositoryForTests(),
+    parties: getMemoryPartyRepositoryForTests(),
+    events: impound,
+    chargeTermItems: createMemoryChargeTermItemsReader(),
+  };
+}
+
+export function buildPrismaReleaseTermReaders(client: PrismaClient): ReleaseTermReaders {
+  return {
+    accessScopes: new RlsUserAccessScopeRepository(client),
+    yards: new RlsPrismaYardRepository(client),
+    branches: new RlsPrismaBranchRepository(client),
+    vehicleTypes: new RlsPrismaVehicleTypeRepository(client),
+    processParties: new RlsPrismaProcessPartyRoleRepository(client),
+    parties: new RlsPrismaPartyRepository(client),
+    events: new RlsPrismaImpoundRepository(client),
+    chargeTermItems: buildPrismaChargeTermItemsReader(client),
+  };
+}
 
 export function createMemoryReleaseService(): ReleaseService {
   return new ReleaseService(
     memoryReleaseRepository,
     getMemoryImpoundRepositoryForTests(),
-    (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId),
+    (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
+    (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
+    createMemoryProcessPartyService(),
+    memoryReleaseTermReaders(),
+    undefined,
+    (tenantId, processId, releaseId, now, actorId) => memoryChargeService.reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }),
+    async (tenantId, processId) => memoryReleaseRepository.readLegacyBilledPeriodForTests(tenantId, processId),
   );
 }
 
@@ -294,17 +947,64 @@ export async function createDefaultReleaseService(): Promise<ReleaseService> {
 
 export function resetReleaseRuntimeForTests(): void {
   memoryReleaseRepository.reset();
+  memoryTermAccessScopes = undefined;
   defaultReleaseServicePromise = undefined;
 }
 
 async function createPrismaReleaseService(): Promise<ReleaseService> {
+  const { prisma } = await import("../../database/prisma.js");
   const { createPrismaReleaseRepository } = await import("./release-prisma.repository.js");
   const { createPrismaImpoundRepository } = await import("../impound/impound-prisma.repository.js");
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
-  const [repository, impound, chargeService] = await Promise.all([
+  const { createDefaultProcessPartyService } = await import("../parties/process-party.service.js");
+  const { createPrismaChecklistRepository } = await import("../checklists/checklist-prisma.repository.js");
+  const [repository, impound, chargeService, parties, checklists] = await Promise.all([
     createPrismaReleaseRepository(),
     createPrismaImpoundRepository(),
     createDefaultChargeService(),
+    createDefaultProcessPartyService(),
+    createPrismaChecklistRepository(),
   ]);
-  return new ReleaseService(repository, impound, (tenantId, processId) => chargeService.getReleaseChargeState(tenantId, processId));
+  return new ReleaseService(
+    repository,
+    impound,
+    (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
+    (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
+    parties,
+    buildPrismaReleaseTermReaders(prisma),
+    async (tenantId, processId) => {
+      const exit = await checklists.getCurrentYardExitRun({ tenantId, processId });
+      if (!exit) return false;
+      if (exit.run.status === "completed") return true;
+      if (exit.run.status !== "completed_with_divergence") return false;
+      const latest = exit.acknowledgements
+        .slice()
+        .sort((a, b) => b.acknowledgedAt.getTime() - a.acknowledgedAt.getTime())[0];
+      if (!latest?.observation?.trim()) return false;
+      const meta = latest.metadata && typeof latest.metadata === "object" && !Array.isArray(latest.metadata)
+        ? latest.metadata as Record<string, unknown>
+        : {};
+      if (!meta.recipientPartyId || typeof meta.recipientPartyId !== "string") return false;
+      if (meta.refused === true) {
+        const reason = typeof meta.refusalReason === "string" ? (meta.refusalReason as string).trim() : "";
+        const witnesses = Array.isArray(meta.witnesses)
+          ? (meta.witnesses as unknown[]).filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          : [];
+        if (!reason || new Set(witnesses).size !== 2) return false;
+      }
+      return true;
+    },
+    (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
+    createPrismaLegacyBilledPeriodReader(prisma),
+  );
+}
+
+function joinAddress(
+  street: string | null | undefined,
+  number: string | null | undefined,
+  district: string | null | undefined,
+  city: string | null | undefined,
+  state: string | null | undefined,
+): string {
+  return [street, number, district, city, state].filter(Boolean).join(", ");
 }

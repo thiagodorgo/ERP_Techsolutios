@@ -8,6 +8,7 @@ export type TeamMember = {
 export type Team = {
   readonly id: string;
   readonly name: string;
+  readonly type: string;
   readonly leaderUserId: string | null;
   readonly status: string;
   readonly notes: string | null;
@@ -38,6 +39,7 @@ export type TeamsStatusFilter = "all" | "active" | "inactive";
 export type TeamsFilters = {
   readonly search: string;
   readonly isActive: TeamsStatusFilter;
+  readonly onlyWithoutMembers?: boolean;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
 };
@@ -52,6 +54,7 @@ export type TeamsApiContext = {
 
 export type TeamCreatePayload = {
   readonly name: string;
+  readonly type?: "operational" | "administrative";
   readonly leaderUserId?: string;
   readonly status?: string;
   readonly notes?: string;
@@ -79,4 +82,5 @@ export type TenantUser = {
   readonly email: string | null;
   readonly roles: string[];
   readonly status: string | null;
+  readonly teams?: readonly { id: string; name: string; type: string }[];
 };

@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { TariffController, type TariffServiceResolver } from "./tariff.controller.js";
 import { createDefaultTariffService } from "./tariff.service.js";
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -30,6 +31,7 @@ export function createTariffRouter(
 
   router.get(
     "/tariffs",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
@@ -38,6 +40,7 @@ export function createTariffRouter(
 
   router.post(
     "/tariffs",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
@@ -46,6 +49,7 @@ export function createTariffRouter(
 
   router.get(
     "/tariffs/:tariffId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
@@ -54,6 +58,7 @@ export function createTariffRouter(
 
   router.patch(
     "/tariffs/:tariffId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(TARIFF_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));

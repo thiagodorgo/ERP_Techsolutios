@@ -7,8 +7,8 @@ import test from "node:test";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 test("field location routes record mobile points and expose tenant-scoped latest/history", async () => {
-  await withFieldLocationApi(async ({ baseUrl, seed }) => {
-    await arrangeConsentedOperator(baseUrl, seed);
+  await withFieldLocationApi(async ({ baseUrl, seed, grantOperatorConsent }) => {
+    await arrangeConsentedOperator(baseUrl, seed, grantOperatorConsent);
     const recorded = await requestJson(baseUrl, "/api/v1/mobile/field-locations", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -103,6 +103,7 @@ type SeedData = {
 type FieldLocationApiContext = {
   readonly baseUrl: string;
   readonly seed: SeedData;
+  readonly grantOperatorConsent: (tenantId: string, profileId: string, userId: string) => Promise<void>;
 };
 
 async function withFieldLocationApi(callback: (context: FieldLocationApiContext) => Promise<void>): Promise<void> {
@@ -112,7 +113,7 @@ async function withFieldLocationApi(callback: (context: FieldLocationApiContext)
   const [
     { createApp },
     { resetFieldLocationRuntimeForTests },
-    { resetOperatorProfileRuntimeForTests },
+    { getMemoryOperatorProfileRepositoryForTests, resetOperatorProfileRuntimeForTests },
     { CoreSaasRegistry },
     { MemoryCoreSaasAdapter },
     { InMemoryCoreSaasStore },
@@ -138,6 +139,15 @@ async function withFieldLocationApi(callback: (context: FieldLocationApiContext)
     await callback({
       baseUrl,
       seed,
+      grantOperatorConsent: async (tenantId, profileId, userId) => {
+        const granted = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+          tenantId,
+          profileId,
+          decidedAt: new Date(Date.now() + 1_000),
+          updatedBy: userId,
+        });
+        assert.equal(granted?.status, "applied", JSON.stringify(granted));
+      },
     });
   } finally {
     await closeServer(server);
@@ -192,12 +202,18 @@ function seedCoreSaas(service: {
 }
 
 // B-SAN3-17 (item 52): a posição só é gravada para quem tem cadastro com o consentimento registrado.
-async function arrangeConsentedOperator(baseUrl: string, seed: SeedData): Promise<void> {
-  await requestJson(baseUrl, "/api/v1/operator-profiles", {
+async function arrangeConsentedOperator(
+  baseUrl: string,
+  seed: SeedData,
+  grantOperatorConsent: (tenantId: string, profileId: string, userId: string) => Promise<void>,
+): Promise<void> {
+  const created = await requestJson(baseUrl, "/api/v1/operator-profiles", {
     method: "POST",
     headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-    body: { user_id: seed.operatorA.id, tracking_consent: true },
+    body: { user_id: seed.operatorA.id },
   });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  await grantOperatorConsent(seed.tenantA.id, created.body.data.id as string, seed.operatorA.id);
 }
 
 function authHeaders(

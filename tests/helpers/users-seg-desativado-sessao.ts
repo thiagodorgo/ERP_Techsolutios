@@ -15,6 +15,7 @@ import {
   type EphemeralRole,
   type OrgFixture,
 } from "./auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-SEG-DESATIVADO — arnês das suítes `-db` do bloco (sessão REAL: login pelo app, refresh e troca de
@@ -26,8 +27,9 @@ import {
 // qualquer import de `src/` (Emenda 1, E1.5 item 1), e o assert do modo e o do cliente (E1.5 item 2, A9) também
 // ficam no arquivo, para o drill D-A4/D-A9 de cada suíte apagar a linha dela. Este arnês não força nada.
 //
-// Nada depende do seed (o job `backend` roda com o banco migrado e vazio): papel global que faltar nasce aqui
-// e sai no teardown, se ninguém mais o usar.
+// Nada depende do seed (o job `backend` roda com o banco migrado e vazio): papel global que faltar nasce aqui.
+// No teardown só sai o papel DESCARTÁVEL (chave fora do provisionamento, sem ninguém atribuído); papel de chave
+// provisionada é catálogo compartilhado e fica (helpers/shared-global-roles.ts).
 // -----------------------------------------------------------------------------------------------
 
 export type SessaoRealHarness = {
@@ -147,7 +149,7 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
       const tables = await h.admin.$queryRaw<Array<{ table_name: string }>>`
         SELECT c.table_name FROM information_schema.columns c
         JOIN information_schema.tables t ON t.table_name = c.table_name AND t.table_schema = c.table_schema
-        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND t.table_type = 'BASE TABLE'
+        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE'
         ORDER BY c.table_name
       `;
 
@@ -161,18 +163,13 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
 
           await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
         }
-      });
+      }, { maxWait: 30_000, timeout: 60_000 });
     }
 
     await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-    if (h.createdGlobalRoleIds.length > 0) {
-      await h.admin.$executeRaw`
-        DELETE FROM roles r
-        WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-          AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-      `;
-    }
+    // Papel de chave PROVISIONADA fica: é catálogo compartilhado entre as suítes (helpers/shared-global-roles.ts).
+    await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
   } finally {
     await h.role.drop();
     await h.admin.$disconnect();
@@ -289,6 +286,24 @@ export async function entrar(
     },
   });
 
+  // B-LEG-M11-05F (E4-4) — papel obrigado ao 2º fator devolve 401 com o passe do desafio: o helper
+  // ATRAVESSA o desafio (cadastro + código, ou só o código) pela API, SEM trocar o papel do usuário.
+  if (login.status === 401 && (login.body?.error?.code === "MFA_ENROLLMENT_REQUIRED" || login.body?.error?.code === "MFA_REQUIRED")) {
+    const desafio = await completarSegundoFator(
+      h.baseUrl,
+      input.email,
+      login.body.error as { code: string; challenge_token?: string },
+    );
+
+    if (desafio.status !== 200) {
+      throw new Error(`fixture: desafio do 2º fator ${desafio.status} ${JSON.stringify(desafio.body).slice(0, 300)}`);
+    }
+
+    const dados = desafio.body.data as { access_token: string; refresh_token: string; session_id: string };
+
+    return { accessToken: dados.access_token, refreshToken: dados.refresh_token, sessionId: dados.session_id };
+  }
+
   if (login.status !== 200) {
     throw new Error(`fixture: login ${login.status} ${JSON.stringify(login.body).slice(0, 300)}`);
   }
@@ -296,6 +311,57 @@ export async function entrar(
   const data = login.body.data as { access_token: string; refresh_token: string; session_id: string };
 
   return { accessToken: data.access_token, refreshToken: data.refresh_token, sessionId: data.session_id };
+}
+
+// O segredo TOTP de cada usuário cadastrado fica só na memória do arnês (nunca em arquivo). A chave é o
+// E-MAIL: o mesmo usuário entra com e sem organização, e o cadastro é do usuário, não da organização.
+const segredosTotp = new Map<string, string>();
+
+export async function completarSegundoFator(
+  baseUrl: string,
+  chave: string,
+  erro: { readonly code: string; readonly challenge_token?: string },
+): Promise<{ status: number; body: any }> {
+  const challengeToken = String(erro.challenge_token ?? "");
+
+  if (!challengeToken) {
+    throw new Error("fixture: o 401 do 2º fator precisa trazer o passe do desafio");
+  }
+
+  const { generateTotp } = await import("../../src/modules/auth/services/account-security.crypto.js");
+  let resposta: { status: number; body: any };
+
+  if (erro.code === "MFA_ENROLLMENT_REQUIRED") {
+    const inicio = await requestJson(baseUrl, "/api/v1/auth/mfa/challenge/enroll", {
+      method: "POST",
+      body: { challengeToken },
+    });
+
+    if (inicio.status !== 201) {
+      throw new Error(`fixture: cadastro do 2º fator ${inicio.status} ${JSON.stringify(inicio.body).slice(0, 300)}`);
+    }
+
+    const secret = String(inicio.body.data.secret);
+
+    resposta = await requestJson(baseUrl, "/api/v1/auth/mfa/challenge/confirm", {
+      method: "POST",
+      body: { challengeToken, code: generateTotp(secret).code },
+    });
+    segredosTotp.set(chave, secret);
+  } else {
+    const secret = segredosTotp.get(chave);
+
+    if (!secret) {
+      throw new Error(`fixture: 2º fator exigido sem cadastro conhecido para ${chave}`);
+    }
+
+    resposta = await requestJson(baseUrl, "/api/v1/auth/mfa/verify", {
+      method: "POST",
+      body: { challengeToken, code: generateTotp(secret).code },
+    });
+  }
+
+  return resposta;
 }
 
 export function portador(accessToken: string): Record<string, string> {
@@ -306,20 +372,14 @@ export function sidDo(accessToken: string): unknown {
   return decodeJwt(accessToken).sid;
 }
 
-// Papel GLOBAL (tenant_id NULL) pela chave, criado se faltar (o job `backend` não tem seed).
+// Papel GLOBAL (tenant_id NULL) pela chave, criado se faltar (o job `backend` não tem seed). Nasce sob a trava
+// do provisionamento de RBAC e, se a chave é de catálogo, NÃO sai no teardown (helpers/shared-global-roles.ts).
 export async function papelGlobal(h: SessaoRealHarness, key: string, scope = "platform"): Promise<{ readonly id: string }> {
-  const existing = await h.admin.role.findFirst({ where: { tenant_id: null, key }, select: { id: true } });
+  const role = await ensureSharedGlobalRole(h.admin, { key, name: `Papel ${key} (users-seg-desativado)`, scope });
 
-  if (existing) {
-    return existing;
+  if (role.created) {
+    h.createdGlobalRoleIds.push(role.id);
   }
 
-  const created = await h.admin.role.create({
-    data: { tenant_id: null, key, name: `Papel ${key} (users-seg-desativado)`, scope },
-    select: { id: true },
-  });
-
-  h.createdGlobalRoleIds.push(created.id);
-
-  return created;
+  return { id: role.id };
 }

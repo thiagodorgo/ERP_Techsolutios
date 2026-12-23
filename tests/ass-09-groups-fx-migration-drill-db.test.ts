@@ -116,6 +116,24 @@ async function tenantCount(db: any): Promise<number> {
   return rows[0]!.n;
 }
 
+async function dropLaterGroupManagerTables(db: any): Promise<void> {
+  // O drill mede a M6 no seu limite histórico. Migrações posteriores do B-GRUPO-GESTOR,
+  // B-LEG-M07-01, 02 e 04 acrescentam FKs para economic_groups (diretas ou via
+  // tenant_fiscal_settings/fiscal_tax_rules) e para fiscal_documents; as filhas
+  // precisam sair antes do runbook down da M6.
+  await db.$transaction([
+    db.$executeRawUnsafe(`ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_cancel_action_fkey`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_events`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_actions`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_documents`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS economic_group_fiscal_sources`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS user_deactivation_requests`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS tenant_fiscal_settings`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_tax_rules`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS economic_group_managers`),
+  ]);
+}
+
 if (!connectionString) {
   test("B-ASS-09 · drill da M6 exige DATABASE_URL e CREATE DATABASE", {
     skip: "Defina DATABASE_URL para executar o drill da migração.",
@@ -168,6 +186,7 @@ if (!connectionString) {
 
   test("M6 drill: down em transação única tira as 3 tabelas e deixa a extensão; o corpo reaplica e converge", async () => {
     assert.ok(db, "depende do deploy");
+    await dropLaterGroupManagerTables(db);
     const down = downStatements();
     assert.equal(down.length, 3, "o runbook down tem os 3 DROP TABLE");
     const tenantsBefore = await tenantCount(db);

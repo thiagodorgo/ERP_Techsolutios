@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M11-05F-second-factor",
+  "reason": "B-LEG-M11-05F (Emenda 4, E4-4): registra os acessos da porta do 2º fator na renovação e a quarta instância do repositório de sessão.",
+  "decisionRef": "tests/b-leg-m11-05f-renovacao-papel-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/auth-runtime.ts\t-.createAuthSessionService\ttx.mfaEnrollment\tmfaEnrollment.findUnique\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M11-05F: a porta do 2º fator da renovação lê o status do cadastro no tx do callback de withTenantRls, com o GUC da organização setado antes e a consulta repetindo tenant_id + user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/auth-runtime.ts\t-.createAuthSessionService\ttx.userPermissionGrant\tuserPermissionGrant.findMany\tuser_permission_grants\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M11-05F: as concessões individuais que obrigam ao 2º fator são lidas no mesmo tx tenant-scoped, filtrando tenant_id, user_id, efeito, revogação e vigência."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/services/auth-session.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de runWithTenantContext)\t×4",
+      "reason": "B-LEG-M11-05F: markSecondFactor grava a marca do 2º fator no tx do mesmo runWithTenantContext dos outros três sítios, e o repositório filtra session_id + tenant_id."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/auth/services/auth-session.service.ts\tnew AuthSessionRepository(tx)\tPARAMETRO(tx de callback de runWithTenantContext)\t×3",
+      "reason": "B-LEG-M11-05F: a contagem passa de ×3 a ×4 com o markSecondFactor; as três ocorrências anteriores não mudaram."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/auth-session.service.ts\tAuthSessionService.refreshSession\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx de callback de runWithTenantContext)\t×3",
+      "reason": "B-LEG-M11-05F (E7-escopo): os 3 $executeRaw de refreshSession são SAVEPOINT refresh_second_factor / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT, controle de sub-transação sem tabela; o tx é o do callback de runWithTenantContext, composto como withTenantRls, cujo setter do GUC é a 1ª instrução da transação; não lê nem grava dado."
+    }
+  ]
+}

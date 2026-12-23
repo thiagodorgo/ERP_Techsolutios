@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/bapporg2s_concessao-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "Segura LOCK TABLE auth_identity_links IN ACCESS EXCLUSIVE MODE; em paralelo no mesmo banco trava a criação de usuário dos arquivos vizinhos além do orçamento de 2 s (503 K14). Processo isolado com concorrência 1."
+}

@@ -4,6 +4,9 @@ import fs from "node:fs";
 import test, { after, before } from "node:test";
 
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // B-SAN3-18 (item 16 do portão; plano v2 + Emenda 1) — o servidor RECUSA a área não contratada.
 //
@@ -194,7 +197,13 @@ test("P1-legado (R-A3, R2-06) — NODE_ENV=production: a credencial legada não 
     "POST /api/v1/auth/login",
     "POST /api/v1/auth/refresh",
     "POST /api/v1/auth/logout",
+    "POST /api/v1/auth/password-recovery/request",
+    "POST /api/v1/auth/password-recovery/complete",
+    "POST /api/v1/auth/invitations/accept",
     "POST /api/v1/webhooks/billing/:provider",
+    "POST /api/v1/auth/mfa/verify",
+    "POST /api/v1/auth/mfa/challenge/enroll",
+    "POST /api/v1/auth/mfa/challenge/confirm",
   ]);
   const anterior = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";

@@ -4,7 +4,8 @@
 // NUNCA termo técnico ("tenant") nem público-alvo. §allowlist: tenant_id NUNCA é dado renderizado.
 
 export type ProfileScope = "PUBLIC_AGREEMENT" | "PRIVATE_CONTRACT";
-export type DailyModel = "ROLLING_24H" | "CALENDAR";
+// B-LEG-M03-03a (R-6) — DATE_BASED: diária por data (as regras de data ficam no backend; a UI só rotula).
+export type DailyModel = "ROLLING_24H" | "CALENDAR" | "DATE_BASED";
 export type DailyCap = "SIX_MONTHS" | "THIRTY_DAYS_LEGACY" | "UNLIMITED";
 
 // Checklist de liberação (CTB 271 §1º / Res. 1025 arts. 23-24). Coluna nasce vazia (D-Ω5P-JUR-04).
@@ -34,6 +35,9 @@ export type ProfileDetail = ProfileItem & {
   readonly auctionEligibleDay: number;
   readonly auctionEdictBusinessDays: number;
   readonly dailyModelLabel: string;
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
+  readonly entryCompositionRequired: boolean;
   readonly releaseRequirements: ReleaseRequirement[];
   readonly notes: string | null;
 };
@@ -50,6 +54,8 @@ export type ProfileDefaults = {
   readonly dailyModelLabel: string;
   readonly dailyCap: DailyCap;
   readonly dailyCapLabel: string;
+  readonly dailyDateMidnightRule: boolean;
+  readonly dailyDateOvernightRule: boolean;
 };
 
 export type ProfilesPagination = {
@@ -94,7 +100,10 @@ export type ProfileCreatePayload = {
   readonly auctionEligibleDay?: number;
   readonly auctionEdictBusinessDays?: number;
   readonly dailyModel?: DailyModel;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;
 };
@@ -107,7 +116,10 @@ export type ProfileUpdatePayload = {
   readonly auctionEligibleDay?: number;
   readonly auctionEdictBusinessDays?: number;
   readonly dailyModel?: DailyModel;
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;
   readonly active?: boolean;

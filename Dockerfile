@@ -2,7 +2,7 @@
 # Ω-INFRA-1 — imagem do backend (Node 20 + TS + Prisma). Multi-stage, runtime slim, usuário não-root.
 
 # ---- builder: compila TS e gera o Prisma Client ----
-FROM node:20-bookworm-slim AS builder
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim AS builder
 WORKDIR /app
 ENV NODE_ENV=development
 # Prisma 7 detecta a versão do OpenSSL pelo binário (para o engine de migrate).
@@ -16,11 +16,15 @@ COPY prisma ./prisma
 # O `migrate deploy` (runtime) usa a DATABASE_URL real injetada pelo ambiente.
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public" npx prisma generate
 COPY tsconfig.json ./
+COPY scripts/build-metering-census.mjs ./scripts/build-metering-census.mjs
+COPY config/census/metering ./config/census/metering
 COPY src ./src
+# Q-CI-HEAP (06/12): o tsc do build estourou o heap padrão do Node na imagem (OOM no job docker).
+ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 # ---- runtime: só deps de produção + client Prisma gerado + dist ----
-FROM node:20-bookworm-slim AS runtime
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # Metadados de build (SEM segredo) expostos pelo /health. Injetados pelo CI (--build-arg).
@@ -36,6 +40,13 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
+
+# B-INFRA-RDS-CA — o driver pg trata sslmode=require como verify-full, e o Node não conhece a
+# autoridade certificadora do RDS: sem isto a API recusa a conexão ao banco no boot. O pacote
+# público do RDS (todas as regiões, docker/certs/) entra na imagem e o Node passa a confiar nele,
+# sem desligar a verificação. A DATABASE_URL de produção usa sslmode=verify-full com o host real.
+COPY docker/certs/rds-global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/rds-global-bundle.pem
 
 # Usuário não-root (o node:20 já traz o user `node`).
 USER node

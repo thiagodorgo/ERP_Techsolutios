@@ -75,7 +75,15 @@ test("P3(a) do dono — com só OS, a leitura dos cadastros passa e a escrita ex
   const token = await gate.token({ tenantId: org.id, userId: user.id, email: user.email, roles: ["tenant_admin"] });
   for (const recurso of ["customers", "suppliers", "branches", "vehicles", "teams", "service-catalog", "price-tables", "tariffs", "tags", "pois", "operator-profiles"]) {
     const leitura = await gate.chamar("GET", `/api/v1/${recurso}`, { token });
-    assert.equal(leitura.status, 200, `GET /${recurso}: ${JSON.stringify(leitura.body)}`);
+    if (recurso === "vehicles") {
+      // B-FROTA-SEG (CA-01, §4 do plano): GET de tela exige domínio read + screen; o `tenant_admin` perdeu
+      // `screen:registry.vehicles` (acesso nominal), então a LEITURA da tela de viaturas agora pede grant
+      // explícito da organização e responde 403 permission_required (a escrita continua `module_not_enabled`).
+      assert.equal(leitura.status, 403, `GET /${recurso}: ${JSON.stringify(leitura.body)}`);
+      assert.equal(leitura.reason, "permission_required", `GET /${recurso}`);
+    } else {
+      assert.equal(leitura.status, 200, `GET /${recurso}: ${JSON.stringify(leitura.body)}`);
+    }
     const escrita = await gate.chamar("POST", `/api/v1/${recurso}`, { token, body: {} });
     assert.equal(escrita.status, 403, `POST /${recurso}`);
     assert.equal(escrita.reason, "module_not_enabled", `POST /${recurso}`);

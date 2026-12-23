@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-01a-mobile-access-rbac",
+  "reason": "Registra o canal do app do guincho e as tres telas do app no contrato derivado: o catalogo ganha mobile:tow:access, screen:mobile.workOrders, screen:mobile.towExecution e screen:mobile.towInspection. super_admin, platform_admin e tenant_admin recebem por derivacao do catalogo; field_technician e technician recebem as quatro explicitamente. Nenhum perfil legacy_* recebe: o app e so do guincheiro, e vistoriador e patio usam a web responsiva. Preserva identidade e ordem.",
+  "decisionRef": "B-LEG-M10-01 (PLANO/M10.md; D-MIG-PERMISSAO-POR-TELA; D-DONO-1611-APP-SO-GUINCHO)",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "mobile:tow:access",
+      "after": "parties:screen_authorized_transporters"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:mobile.workOrders",
+      "after": "mobile:tow:access"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:mobile.towExecution",
+      "after": "screen:mobile.workOrders"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:mobile.towInspection",
+      "after": "screen:mobile.towExecution"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "mobile:tow:access",
+      "after": "parties:screen_authorized_transporters"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:mobile.workOrders",
+      "after": "mobile:tow:access"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:mobile.towExecution",
+      "after": "screen:mobile.workOrders"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:mobile.towInspection",
+      "after": "screen:mobile.towExecution"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "mobile:tow:access",
+      "after": "parties:screen_authorized_transporters"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:mobile.workOrders",
+      "after": "mobile:tow:access"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:mobile.towExecution",
+      "after": "screen:mobile.workOrders"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:mobile.towInspection",
+      "after": "screen:mobile.towExecution"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "mobile:tow:access",
+      "after": "checklist_runs:acknowledge"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "screen:mobile.workOrders",
+      "after": "mobile:tow:access"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "screen:mobile.towExecution",
+      "after": "screen:mobile.workOrders"
+    },
+    {
+      "kind": "grant",
+      "role": "technician",
+      "permission": "screen:mobile.towInspection",
+      "after": "screen:mobile.towExecution"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "mobile:tow:access",
+      "after": "checklist_runs:acknowledge"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "screen:mobile.workOrders",
+      "after": "mobile:tow:access"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "screen:mobile.towExecution",
+      "after": "screen:mobile.workOrders"
+    },
+    {
+      "kind": "grant",
+      "role": "field_technician",
+      "permission": "screen:mobile.towInspection",
+      "after": "screen:mobile.towExecution"
+    }
+  ]
+}

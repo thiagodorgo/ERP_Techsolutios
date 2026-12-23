@@ -1,0 +1,197 @@
+item_id;tipo;origem;descricao;status_erp;em_uso;modulo
+patio-entrada-saida-034;FLUXO;PAR/patio-entrada-saida;Registro da saída física (data, hora, usuário de saída, congelamento do valor);parcial;em_uso;M11
+cobranca-pagamento-016;FLUXO;PAR/cobranca-pagamento;Permissão 'Quitar Débitos' configurável por perfil;diferente;sem_rastro;M11
+financeiro-029;FLUXO;PAR/financeiro;Permissões do financeiro por perfil (caixas de marcação);diferente;sem_rastro;M11
+usuarios-acesso-001;FLUXO;PAR/usuarios-acesso;Login web com e-mail e senha;melhor;em_uso;M11
+usuarios-acesso-002;FLUXO;PAR/usuarios-acesso;Recusa de login de usuário desativado ou de empresa desativada;igual;sem_rastro;M11
+usuarios-acesso-003;FLUXO;PAR/usuarios-acesso;Segundo fator TOTP (Google Authenticator) opcional após o login;falta;sem_rastro;M11
+usuarios-acesso-004;FLUXO;PAR/usuarios-acesso;Esqueci a senha: link por e-mail válido por 1 hora;diferente;parado;M11
+usuarios-acesso-005;FLUXO;PAR/usuarios-acesso;Trocar a própria senha pelo menu;parcial;sem_rastro;M11
+usuarios-acesso-006;FLUXO;PAR/usuarios-acesso;"Sessão: página exige usuário logado; Desconectar";melhor;sem_rastro;M11
+usuarios-acesso-007;FLUXO;PAR/usuarios-acesso;Empresa de acesso do usuário (matriz/filial) fixada no cadastro;melhor;sem_rastro;M11
+usuarios-acesso-008;FLUXO;PAR/usuarios-acesso;Menu lateral montado pelo perfil (letra S na posição 0);melhor;sem_rastro;M11
+usuarios-acesso-009;FLUXO;PAR/usuarios-acesso;Cadastrar e editar perfil de acesso com letras S/N por ação;diferente;sem_rastro;M11
+usuarios-acesso-010;FLUXO;PAR/usuarios-acesso;Botões de ação da tela liberados por posição do perfil (incluir/alterar/excluir);melhor;sem_rastro;M11
+usuarios-acesso-011;FLUXO;PAR/usuarios-acesso;Listar e procurar usuários;parcial;sem_rastro;M11
+usuarios-acesso-012;FLUXO;PAR/usuarios-acesso;Incluir usuário;parcial;sem_rastro;M11
+usuarios-acesso-013;FLUXO;PAR/usuarios-acesso;Alterar usuário;parcial;sem_rastro;M11
+usuarios-acesso-014;FLUXO;PAR/usuarios-acesso;Excluir usuário;parcial;sem_rastro;M11
+usuarios-acesso-015;FLUXO;PAR/usuarios-acesso;Ativar e desativar o acesso do usuário;igual;sem_rastro;M11
+usuarios-acesso-017;FLUXO;PAR/usuarios-acesso;Liberar Lançamento: exceção de prazo por um dia, com motivo;diferente;parado;M11
+usuarios-acesso-019;FLUXO;PAR/usuarios-acesso;Permissão individual do usuário para imprimir boleto (us_emite_bloq);falta;sem_rastro;M11
+usuarios-acesso-024;FLUXO;PAR/usuarios-acesso;Cadastro de Pátios;parcial;sem_rastro;M11
+usuarios-acesso-032;FLUXO;PAR/usuarios-acesso;Veículos autorizados a transportar, com validade e renovação;falta;em_uso;M11
+usuarios-acesso-033;FLUXO;PAR/usuarios-acesso;Cadastro de Departamentos e departamento do usuário;falta;sem_rastro;M11
+usuarios-acesso-034;FLUXO;PAR/usuarios-acesso;Cadastro de Status das Notificações;diferente;sem_rastro;M11
+usuarios-acesso-035;FLUXO;PAR/usuarios-acesso;Controle de Notificações (lista com código, data e situação);diferente;sem_rastro;M11
+usuarios-acesso-036;FLUXO;PAR/usuarios-acesso;Avisos internos ao usuário;melhor;sem_rastro;M11
+usuarios-acesso-037;FLUXO;PAR/usuarios-acesso;Log do sistema (login e liberação de lançamento);melhor;em_uso;M11
+usuarios-acesso-040;FLUXO;PAR/usuarios-acesso;Dashboard: entradas, entradas no mês, em pátio, retirados e gráfico de 12 meses, no escopo do usuário;parcial;sem_rastro;M11
+usuarios-acesso-044;FLUXO;PAR/usuarios-acesso;Filial: empresa ligada a uma matriz, acessada pelo usuário;parcial;sem_rastro;M11
+usuarios-acesso-047;FLUXO;PAR/usuarios-acesso;Proposta comercial de integração;falta;sem_rastro;M11
+usuarios-acesso-048;FLUXO;PAR/usuarios-acesso;Gestão de token de integração;falta;sem_rastro;M11
+cadastros-2-014;TELA;TEL/cadastros-2;Lançamento Simplificado de Estoque (balanço) (ProdLancaEstoque.php);parcial;nao_visto;M11
+cadastros-2-016;TELA;TEL/cadastros-2;ZM Pro - Cadastro (cadastro público de empresa) (cadastronovoZmPro.php);parcial;nao_visto;M11
+tela-principal-001;TELA;TEL/tela-principal;Veículos em Pátio (modo A da grade principal) (inicio.php?tpd=A -> pagInicial_Patio.php (include quando em_ramo=3, inicio.php:17) + services/viewListaVeiculosPatio.php);parcial;sim;M11
+tela-principal-039;TELA;TEL/tela-principal;Consultar Base BIN (consulta externa do cadastro do veículo) (pagInicial_Patio.php (consultaBIN, gravarConsultaBIN) + services/consultaAPI.php, gravarConsultaBIN.php, gravaTokenBIN.php);falta;sim;M11
+usuarios-fiscal-dash-001;TELA;TEL/usuarios-fiscal-dash;Dashboard (dash.php);parcial;sim;M11
+usuarios-fiscal-dash-002;TELA;TEL/usuarios-fiscal-dash;Login (e Desconectar) (login.php);parcial;sim;M11
+usuarios-fiscal-dash-003;TELA;TEL/usuarios-fiscal-dash;Token (segundo fator) (validaLogin.php);falta;nao_visto;M11
+usuarios-fiscal-dash-004;TELA;TEL/usuarios-fiscal-dash;Token (cópia) (validaLogin2.php);falta;nao_visto;M11
+usuarios-fiscal-dash-005;TELA;TEL/usuarios-fiscal-dash;Recuperar a Senha (atualizarSenha.php);falta;nao_visto;M11
+usuarios-fiscal-dash-006;TELA;TEL/usuarios-fiscal-dash;Trocar Senha (trocarSenha.php);parcial;sim;M11
+usuarios-fiscal-dash-007;TELA;TEL/usuarios-fiscal-dash;Perfil de Usuários (CadPerfil.php);falta;sim;M11
+usuarios-fiscal-dash-010;TELA;TEL/usuarios-fiscal-dash;Log do Sistema (item de menu) ((sem arquivo: href='#'));melhor;sim;M11
+usuarios-fiscal-dash-011;TELA;TEL/usuarios-fiscal-dash;logs (lista de log, modelo) (logs.php);parcial;nao_visto;M11
+usuarios-fiscal-dash-012;TELA;TEL/usuarios-fiscal-dash;AdmPerfil (perfil de outro produto) (AdmPerfil.php);falta;nao_visto;M11
+usuarios-fiscal-dash-013;TELA;TEL/usuarios-fiscal-dash;Gerar Token (empresa) (token.php);falta;nao_visto;M11
+usuarios-fiscal-dash-014;TELA;TEL/usuarios-fiscal-dash;Login Estoque (loginLancaEstoque.php);falta;nao_visto;M11
+usuarios-fiscal-dash-015;TELA;TEL/usuarios-fiscal-dash;Notas de Serviço (cópia da tela de usuários) (nota.php);parcial;nao_visto;M11
+usuarios-fiscal-dash-016;TELA;TEL/usuarios-fiscal-dash;Vendas (FatVendas.php);falta;nao_visto;M11
+usuarios-fiscal-dash-017;TELA;TEL/usuarios-fiscal-dash;Condicionais (FatCondic.php);falta;nao_visto;M11
+usuarios-fiscal-dash-018;TELA;TEL/usuarios-fiscal-dash;Nota de Saída (FatNotaSaida.php);falta;nao_visto;M11
+usuarios-fiscal-dash-019;TELA;TEL/usuarios-fiscal-dash;Compras (Nota de Entrada) (FatNotaEntrada.php);falta;nao_visto;M11
+E-041;ES;ES/entrada/formulario_gravacao;CadPerfil.php grava perfil;existe;sim;M11
+E-067;ES;ES/entrada/formulario_gravacao;CadUsuarios.php grava log;existe;sim;M11
+E-110;ES;ES/entrada/formulario_gravacao;atualizarSenha.php grava usuarios;existe;nao_identificado;M11
+E-151;ES;ES/entrada/formulario_gravacao;login.php grava usuarios;existe;sim;M11
+E-158;ES;ES/entrada/formulario_gravacao;nota.php grava usuarios;existe;sim;M11
+E-190;ES;ES/entrada/formulario_gravacao;token.php grava empresas;parcial;nao_identificado;M11
+E-191;ES;ES/entrada/formulario_gravacao;trocarSenha.php grava usuarios;existe;sim;M11
+E-192;ES;ES/entrada/formulario_gravacao;validaLogin.php grava usuarios;existe;nao_identificado;M11
+E-193;ES;ES/entrada/formulario_gravacao;validaLogin2.php grava usuarios;existe;nao_identificado;M11
+S-034;ES;ES/saida/email;E-mail de recuperação de senha;diferente;nao_identificado;M11
+usuarios.us_id;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_nome;COL;F3v2/usuarios-cadastros;trabalho → User;sim;ativo;M11
+usuarios.us_cod;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;so_leitura;M11
+usuarios.us_fantasia;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M11
+usuarios.us_senha;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_id_depto;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;sim;ativo;M11
+usuarios.us_depto;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M11
+usuarios.us_status;COL;F3v2/usuarios-cadastros;trabalho → User;sim;ativo;M11
+usuarios.us_nivel;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;sim;ativo;M11
+usuarios.us_func;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;sem_uso_no_codigo;M11
+usuarios.us_empresa;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_empresa_acesso;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;so_leitura;M11
+usuarios.us_email;COL;F3v2/usuarios-cadastros;trabalho → User;sim;ativo;M11
+usuarios.us_patio;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;sim;ativo;M11
+usuarios.us_setor;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_delegacia;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_auto_socorro;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_apagado;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_oculto;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_liberar;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_autoridade;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_uop;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;ativo;M11
+usuarios.us_motorista;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;sim;ativo;M11
+usuarios.us_id_s2p;COL;F3v2/usuarios-cadastros;correspondencia → LegacyRecordMap;na;sempre_vazia;M11
+usuarios.us_key;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_recuperar_senha;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_date_rec_senha;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;ativo;M11
+usuarios.us_emite_bloq;COL;F3v2/usuarios-cadastros;historico → HistoricalRecord;na;so_leitura;M11
+CAP:C01 Ver veículos em pátio;CAP;PERM;C01 Ver veículos em pátio;igual;;M11
+CAP:C02 Registrar e confirmar a entrada do v;CAP;PERM;C02 Registrar e confirmar a entrada do veículo, com DF-e e fotos;parcial;;M11
+CAP:C03 Vistoria: ficha de avaliação e check;CAP;PERM;C03 Vistoria: ficha de avaliação e checklist;parcial;;M11
+CAP:C04 Alterar o lançamento;CAP;PERM;C04 Alterar o lançamento;parcial;;M11
+CAP:C05 Alterar itens e valores cobrados;CAP;PERM;C05 Alterar itens e valores cobrados;parcial;;M11
+CAP:C06 Alterar o status do veículo;CAP;PERM;C06 Alterar o status do veículo;parcial;;M11
+CAP:C07 Alterar a data de entrada;CAP;PERM;C07 Alterar a data de entrada;falta;;M11
+CAP:C08 Calcular débitos;CAP;PERM;C08 Calcular débitos;igual;;M11
+CAP:C09 Liberar o veículo ao proprietário, s;CAP;PERM;C09 Liberar o veículo ao proprietário, solicitar liberação e consultar pagamento;parcial;;M11
+CAP:C10 Liberar por ordem judicial;CAP;PERM;C10 Liberar por ordem judicial;parcial;;M11
+CAP:C11 Imprimir termos (condutor, oficina, ;CAP;PERM;C11 Imprimir termos (condutor, oficina, liberação e compromisso);parcial;;M11
+CAP:C12 Dar saída para outro destino e envia;CAP;PERM;C12 Dar saída para outro destino e enviar para leilão;parcial;;M11
+CAP:C13 Emitir nota do veículo liberado;CAP;PERM;C13 Emitir nota do veículo liberado;falta;;M11
+CAP:C14 Estornar ou reabrir o lançamento;CAP;PERM;C14 Estornar ou reabrir o lançamento;falta;;M11
+CAP:C15 Excluir o lançamento;CAP;PERM;C15 Excluir o lançamento;falta;;M11
+CAP:C16 Ver as listas de liberados, outros d;CAP;PERM;C16 Ver as listas de liberados, outros destinos e oficial de justiça;parcial;;M11
+CAP:C17 Ver a lista de liberados por leilão;CAP;PERM;C17 Ver a lista de liberados por leilão;parcial;;M11
+CAP:C18 Analisar veículos em pátio (só usuár;CAP;PERM;C18 Analisar veículos em pátio (só usuário que não é autoridade);parcial;;M11
+CAP:C19 Ver o painel;CAP;PERM;C19 Ver o painel;igual;;M11
+CAP:C20 Receber o alarme de novos chamados;CAP;PERM;C20 Receber o alarme de novos chamados;parcial;;M11
+CAP:C21 Veículos a apresentar: ver, incluir,;CAP;PERM;C21 Veículos a apresentar: ver, incluir, baixar, notificar, reemitir termo e excluir;parcial;;M11
+CAP:C22 Veículos a notificar: ver e incluir;CAP;PERM;C22 Veículos a notificar: ver e incluir;parcial;;M11
+CAP:C23 Cadastro de status das notificações;CAP;PERM;C23 Cadastro de status das notificações;falta;;M11
+CAP:C24 Controle de notificações: ver, inclu;CAP;PERM;C24 Controle de notificações: ver, incluir, editar e excluir;parcial;;M11
+CAP:C25 Contas a receber: ver, incluir, edit;CAP;PERM;C25 Contas a receber: ver, incluir, editar e excluir;parcial;;M11
+CAP:C26 Baixar conta a receber (registrar re;CAP;PERM;C26 Baixar conta a receber (registrar recebimento);parcial;;M11
+CAP:C27 Contas recebidas: ver e manter;CAP;PERM;C27 Contas recebidas: ver e manter;parcial;;M11
+CAP:C28 Contas a pagar: ver, incluir, editar;CAP;PERM;C28 Contas a pagar: ver, incluir, editar e excluir;parcial;;M11
+CAP:C29 Baixar conta a pagar (registrar paga;CAP;PERM;C29 Baixar conta a pagar (registrar pagamento);parcial;;M11
+CAP:C30 Contas pagas: ver e manter;CAP;PERM;C30 Contas pagas: ver e manter;parcial;;M11
+CAP:C31 Documentos fiscais: ver, atualizar s;CAP;PERM;C31 Documentos fiscais: ver, atualizar situação e imprimir;falta;;M11
+CAP:C32 Cancelar nota fiscal;CAP;PERM;C32 Cancelar nota fiscal;falta;;M11
+CAP:C33 Excluir documento fiscal;CAP;PERM;C33 Excluir documento fiscal;falta;;M11
+CAP:C34 Itens de cobrança (tabela de preços);CAP;PERM;C34 Itens de cobrança (tabela de preços);parcial;;M11
+CAP:C35 Preço por setor (planilha de valores;CAP;PERM;C35 Preço por setor (planilha de valores do setor);parcial;;M11
+CAP:C36 Planilha de custos do pátio e do aut;CAP;PERM;C36 Planilha de custos do pátio e do auto-socorro;parcial;;M11
+CAP:C37 Setores;CAP;PERM;C37 Setores;parcial;;M11
+CAP:C38 Pátios;CAP;PERM;C38 Pátios;parcial;;M11
+CAP:C39 Autos socorros (prestadores de guinc;CAP;PERM;C39 Autos socorros (prestadores de guincho);parcial;;M11
+CAP:C40 UOP (unidades operacionais da autori;CAP;PERM;C40 UOP (unidades operacionais da autoridade);parcial;;M11
+CAP:C41 Reboques (equipamentos de guincho);CAP;PERM;C41 Reboques (equipamentos de guincho);falta;;M11
+CAP:C42 Motoristas;CAP;PERM;C42 Motoristas;parcial;;M11
+CAP:C43 Autoridades;CAP;PERM;C43 Autoridades;parcial;;M11
+CAP:C44 Veículos autorizados a transportar;CAP;PERM;C44 Veículos autorizados a transportar;falta;;M11
+CAP:C45 Tipos de veículo;CAP;PERM;C45 Tipos de veículo;falta;;M11
+CAP:C46 Fornecedores;CAP;PERM;C46 Fornecedores;parcial;;M11
+CAP:C47 Caixas e bancos;CAP;PERM;C47 Caixas e bancos;parcial;;M11
+CAP:C48 Históricos bancários;CAP;PERM;C48 Históricos bancários;falta;;M11
+CAP:C49 Centros de custo;CAP;PERM;C49 Centros de custo;falta;;M11
+CAP:C50 Origem das contas;CAP;PERM;C50 Origem das contas;falta;;M11
+CAP:C51 Usuários: ver, incluir, editar e exc;CAP;PERM;C51 Usuários: ver, incluir, editar e excluir;parcial;;M11
+CAP:C52 Transformar usuário em motorista;CAP;PERM;C52 Transformar usuário em motorista;parcial;;M11
+CAP:C53 Liberar o usuário para lançar fora d;CAP;PERM;C53 Liberar o usuário para lançar fora do prazo (no dia, com motivo e log);falta;;M11
+CAP:C54 Ver os perfis de usuário;CAP;PERM;C54 Ver os perfis de usuário;parcial;;M11
+CAP:C55 Incluir e editar perfis de usuário;CAP;PERM;C55 Incluir e editar perfis de usuário;falta;;M11
+CAP:C56 Departamentos;CAP;PERM;C56 Departamentos;parcial;;M11
+CAP:C57 Empresas clientes do sistema (só na ;CAP;PERM;C57 Empresas clientes do sistema (só na empresa de código 1);parcial;;M11
+CAP:C58 Ver o menu Relatórios;CAP;PERM;C58 Ver o menu Relatórios;parcial;;M11
+CAP:C59 Relatório de remoções e guarda;CAP;PERM;C59 Relatório de remoções e guarda;falta;;M11
+CAP:C60 Relatório de entrada e saída de veíc;CAP;PERM;C60 Relatório de entrada e saída de veículos;falta;;M11
+CAP:C61 Relatório de faturamento;CAP;PERM;C61 Relatório de faturamento;parcial;;M11
+CAP:C62 Relatório de faturamento mensal;CAP;PERM;C62 Relatório de faturamento mensal;parcial;;M11
+CAP:C63 Relatório de recebimentos;CAP;PERM;C63 Relatório de recebimentos;parcial;;M11
+CAP:C64 Relatório de estatísticas;CAP;PERM;C64 Relatório de estatísticas;parcial;;M11
+CAP:C65 Relatório de serviços por veículo;CAP;PERM;C65 Relatório de serviços por veículo;parcial;;M11
+CAP:C66 Relatório de estoque do pátio;CAP;PERM;C66 Relatório de estoque do pátio;parcial;;M11
+CAP:C67 FAQ (dúvidas): ver e manter;CAP;PERM;C67 FAQ (dúvidas): ver e manter;falta;;M11
+CAP:C68 Movimentar leilão (no velho, qualque;CAP;PERM;C68 Movimentar leilão (no velho, qualquer usuário da empresa que gerencia leilão);parcial;;M11
+CAP:C69 Ações da lista sem trava de perfil (;CAP;PERM;C69 Ações da lista sem trava de perfil (fotos, detalhes, visualizar lançamento, ofícios, dados do proprietário, recibo de pagamento);parcial;;M11
+CAP:C70 Emitir CT-e (conforme flag da empres;CAP;PERM;C70 Emitir CT-e (conforme flag da empresa);falta;;M11
+CAP:C71 Menus sem trava de perfil (notas de ;CAP;PERM;C71 Menus sem trava de perfil (notas de saída e entrada, ordem de serviço, edital de notificação, manuais, proposta comercial, trocar senha);parcial;;M11
+CAP:C72 Restrição por setor do usuário (us_s;CAP;PERM;"C72 Restrição por setor do usuário (us_setor: só altera veículo do próprio setor; 0 = todos)";falta;;M11
+CAP:C73 Usuário de autoridade: liberar veícu;CAP;PERM;C73 Usuário de autoridade: liberar veículo, autorizar liberação e reparo, estornar liberação (us_autoridade);parcial;;M11
+CAP:S01 Cidades (grupo abandonado);CAP;PERM;S01 Cidades (grupo abandonado);sem_efeito_no_velho;;M11
+CAP:S02 Empresas, grupo antigo (abandonado);CAP;PERM;S02 Empresas, grupo antigo (abandonado);sem_efeito_no_velho;;M11
+CAP:S03 Ramos de atividade (grupo abandonado;CAP;PERM;S03 Ramos de atividade (grupo abandonado);sem_efeito_no_velho;;M11
+CAP:S04 Notas (nota.php): $me_nota nunca é m;CAP;PERM;S04 Notas (nota.php): $me_nota nunca é montada;sem_efeito_no_velho;;M11
+CAP:S05 Letras de Contas Recebidas que nenhu;CAP;PERM;S05 Letras de Contas Recebidas que nenhuma tela lê;sem_efeito_no_velho;;M11
+CAP:S06 Estornar conta paga;CAP;PERM;S06 Estornar conta paga;sem_efeito_no_velho;;M11
+CAP:S07 Tipos de documentos (link morto e le;CAP;PERM;S07 Tipos de documentos (link morto e letras sem uso);sem_efeito_no_velho;;M11
+CAP:S08 Incluir documento fiscal (Novo comen;CAP;PERM;S08 Incluir documento fiscal (Novo comentado);sem_efeito_no_velho;;M11
+CAP:S09 Excluir perfil e excluir empresa cli;CAP;PERM;S09 Excluir perfil e excluir empresa cliente (Excluir comentado);sem_efeito_no_velho;;M11
+CAP:S10 Acesso fiscal (nome sugere);CAP;PERM;S10 Acesso fiscal (nome sugere);sem_efeito_no_velho;;M11
+CAP:S11 Leilão (a string é pe_leilao + 'SSS';CAP;PERM;S11 Leilão (a string é pe_leilao + 'SSS' e o menu não confere a letra);sem_efeito_no_velho;;M11
+CAP:S12 Bloquear veículo na entrada;CAP;PERM;S12 Bloquear veículo na entrada;sem_efeito_no_velho;;M11
+CAP:S13 Log do sistema (link morto);CAP;PERM;S13 Log do sistema (link morto);sem_efeito_no_velho;;M11
+CAT:Consulta;CAT;CAT;"Consulta (papel novo (mais próximo support, jaccard 0.15; +2 -9))";;28;M11
+CAT:Consulta gerencial;CAT;CAT;"Consulta gerencial (papel novo (mais próximo field_dispatcher, jaccard 0.28; +1 -30))";;1;M11
+CAT:Operador de pátio;CAT;CAT;"Operador de pátio (papel novo (mais próximo technician, jaccard 0.14; +7 -37))";;1;M11
+CAT:Liberação;CAT;CAT;"Liberação (papel novo (mais próximo technician, jaccard 0.15; +9 -36))";;31;M11
+CAT:Supervisor de pátio;CAT;CAT;"Supervisor de pátio (papel novo (mais próximo technician, jaccard 0.15; +11 -36))";;21;M11
+CAT:Gestor de unidade;CAT;CAT;"Gestor de unidade (papel novo (mais próximo manager, jaccard 0.29; +6 -99))";;52;M11
+CAT:Gestor de unidade (usuário de autoridade);CAT;CAT;"Gestor de unidade (usuário de autoridade) (papel novo (mais próximo manager, jaccard 0.28; +6 -101))";;4;M11
+CAT:Financeiro;CAT;CAT;"Financeiro (papel novo (mais próximo finance, jaccard 0.17; +4 -51))";;53;M11
+CAT:Administrador da organização;CAT;CAT;"Administrador da organização (papel existente + permissões novas (mais próximo tenant_admin, jaccard 1.0; +0 -0))";;0;M11
+CAT:Complemento: anular lançamento;CAT;CAT;"Complemento: anular lançamento (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;10;M11
+CAT:Complemento: estornar liberação;CAT;CAT;"Complemento: estornar liberação (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;4;M11
+CAT:Complemento: emitir nota do veículo;CAT;CAT;"Complemento: emitir nota do veículo (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;50;M11
+CAT:Complemento: documentos fiscais (ver e cancelar);CAT;CAT;"Complemento: documentos fiscais (ver e cancelar) (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;6;M11
+CAT:Complemento: ver documentos fiscais;CAT;CAT;"Complemento: ver documentos fiscais (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;71;M11
+CAT:Complemento: contas a pagar e a receber (lançar títulos);CAT;CAT;"Complemento: contas a pagar e a receber (lançar títulos) (complemento novo (soma a uma categoria principal) (mais próximo finance, jaccard 0.05; +3 -59))";;2;M11
+CAT:Complemento: gestão de usuários;CAT;CAT;"Complemento: gestão de usuários (complemento novo (soma a uma categoria principal) (mais próximo support, jaccard 0.07; +3 -10))";;3;M11
+CAT:Complemento: notificar e veículos a apresentar;CAT;CAT;"Complemento: notificar e veículos a apresentar (complemento novo (soma a uma categoria principal) (mais próximo manager, jaccard 0.01; +0 -141))";;6;M11
+CAT:Complemento: veículos autorizados a transportar;CAT;CAT;"Complemento: veículos autorizados a transportar (complemento novo (soma a uma categoria principal) (mais próximo field_dispatcher, jaccard 0.02; +2 -41))";;1;M11
+CAT:Complemento: relatórios gerenciais;CAT;CAT;"Complemento: relatórios gerenciais (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0; +0 -57))";;2;M11
+CAT:Prefeitura/autoridade (portal);CAT;CAT;Prefeitura/autoridade (portal) (fora do RBAC: credencial do portal da autoridade (existe só na API), com ações novas);;22;M11

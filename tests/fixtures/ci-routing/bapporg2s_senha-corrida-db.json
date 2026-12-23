@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/bapporg2s_senha-corrida-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "Barreiras seguram trava GLOBAL do caminho da criação de usuário (SELECT ... FROM roles WHERE key = 'field_technician' FOR UPDATE em todo papel field_technician; LOCK TABLE user_creation_log IN EXCLUSIVE MODE; DDL de gatilho em local_auth_credentials) por segundos; em paralelo no mesmo banco viravam 503 K14 nos arquivos vizinhos (trava-rotas, trava-rotas-s1, senha-concessao). Processo isolado com concorrência 1."
+}

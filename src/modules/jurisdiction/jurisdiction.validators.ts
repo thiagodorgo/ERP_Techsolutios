@@ -94,6 +94,27 @@ export function parseOptionalDailyCap(value: unknown): DailyCap | undefined {
   return parseDailyCap(normalized);
 }
 
+// B-LEG-M03-03a (R-6) — as duas regras de data só podem ser ligadas com o modelo DATE_BASED; a combinação
+// das duas NÃO foi medida no legado (§11 do plano) e é recusada. 422 (conflito de regra, não malformação).
+export function assertDailyDateRules(model: DailyModel, midnight: boolean, overnight: boolean): void {
+  if ((midnight || overnight) && model !== "DATE_BASED") {
+    throw new JurisdictionError(
+      422,
+      "JURISDICTION_INVALID",
+      "daily_date_rules_require_date_model",
+      "dailyDateMidnightRule/dailyDateOvernightRule require dailyModel DATE_BASED.",
+    );
+  }
+  if (midnight && overnight) {
+    throw new JurisdictionError(
+      422,
+      "JURISDICTION_INVALID",
+      "daily_date_rules_combination_not_supported",
+      "dailyDateMidnightRule and dailyDateOvernightRule cannot both be enabled.",
+    );
+  }
+}
+
 // Prazo > 0 (belt-and-suspenders com o CHECK estrutural da migração, D-Ω5P-JUR-05). <= 0 ou > 3650 -> 400.
 export function parsePositiveDeadline(value: unknown, field: string): number {
   const parsed = typeof value === "number" ? value : Number(value);

@@ -1,16 +1,24 @@
 import type { Request } from "express";
 
 import type { AuthorityPortalService } from "./authority-portal.service.js";
-import { AuthorityPortalBadRequestError, parseLoginRequest } from "./authority-portal.validators.js";
+import {
+  AuthorityPortalBadRequestError,
+  parseLocationNoticeAcceptRequest,
+  parseLoginRequest,
+} from "./authority-portal.validators.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
+import type { AuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
+import { toAuthorityRemovalTrackingDto } from "./authority-portal.dto.js";
 import { parseRemovalRequest } from "./authority-removal.validators.js";
 
 export type AuthorityPortalServiceResolver = () => Promise<AuthorityPortalService>;
 export type AuthorityRemovalServiceResolver = () => Promise<AuthorityRemovalService>;
+export type AuthorityRemovalTrackingServiceResolver = () => Promise<AuthorityRemovalTrackingService>;
 
 export type ControllerResult = {
   readonly status: number;
-  readonly body: unknown;
+  // OPCIONAL: ausente ⇒ a rota responde status .end() SEM corpo (ex.: 204 do aceite do aviso de localização).
+  readonly body?: unknown;
 };
 
 // trust proxy fica DESLIGADO no portal-app (default do Express) → req.ip = socket, NÃO um X-Forwarded-For spoofável.
@@ -37,6 +45,17 @@ const CHALLENGE_FAILED_BODY = {
 const SESSION_INVALID_BODY = {
   error: { code: "SESSION_INVALID", message: "Sua sessão expirou por segurança. Entre novamente." },
 };
+// B-GRAVE-LOC-GATE-AUTORIDADE — 409 EXATO (2 chaves no error) quando o aceite traz versão ≠ vigente. Nada é gravado.
+const LOCATION_NOTICE_VERSION_MISMATCH_BODY = {
+  error: {
+    code: "LOCATION_NOTICE_VERSION_MISMATCH",
+    message: "A versão do aviso de localização não corresponde à vigente. Atualize e aceite novamente.",
+  },
+};
+// 400 genérico de CORPO malformado (independe da sessão → não é oráculo).
+const BAD_REQUEST_BODY = {
+  error: { code: "BAD_REQUEST", message: "Requisição inválida." },
+};
 
 // Transporte da sessão = SÓ o header Authorization (Bearer <jwe>). NUNCA lemos credentialId do corpo/query (anti-spoof
 // do órgão): a sessão é a única autorização; o serviço a verifica e extrai o credentialId da JWE.
@@ -49,6 +68,7 @@ export class AuthorityPortalController {
   constructor(
     private readonly resolveService: AuthorityPortalServiceResolver,
     private readonly resolveRemovalService: AuthorityRemovalServiceResolver,
+    private readonly resolveTrackingService: AuthorityRemovalTrackingServiceResolver,
   ) {}
 
   async challenge(request: Request): Promise<ControllerResult> {
@@ -87,6 +107,43 @@ export class AuthorityPortalController {
     }
   }
 
+  // GET /portal/v1/authority/location-notice — estado do aviso (versão + texto + aceite + required). A credencial vem
+  // SEMPRE da sessão JWE (nunca query/body); resposta 200 {data:{version,notice,accepted,locationNoticeRequired}}.
+  async locationNotice(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveService();
+    const result = await service.getLocationNoticeState(authorization(request));
+    if (result.kind === "ok") return { status: 200, body: { data: result.value } };
+    return { status: 401, body: SESSION_INVALID_BODY };
+  }
+
+  // POST /portal/v1/authority/location-notice/accept — corpo EXATO {version:string}. 204 (vigente, idempotente) /
+  // 409 LOCATION_NOTICE_VERSION_MISMATCH (divergente, sem escrita) / 400 (extra/malformado) / 401 (sessão inválida).
+  async acceptLocationNotice(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveService();
+    let parsed;
+    try {
+      parsed = parseLocationNoticeAcceptRequest((request.body ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) return { status: 400, body: BAD_REQUEST_BODY };
+      throw error;
+    }
+    const result = await service.acceptLocationNotice({
+      authorization: authorization(request),
+      version: parsed.version,
+      ip: clientIp(request),
+      userAgent: userAgent(request),
+    });
+    switch (result.kind) {
+      case "accepted":
+        // 204 SEM corpo (o DTO não vaza nada — o log é append-only interno).
+        return { status: 204, body: undefined };
+      case "version_mismatch":
+        return { status: 409, body: LOCATION_NOTICE_VERSION_MISMATCH_BODY };
+      case "session_invalid":
+        return { status: 401, body: SESSION_INVALID_BODY };
+    }
+  }
+
   // POST /portal/v1/authority/removals — exige sessão JWE (Authorization: Bearer). O credentialId vem SEMPRE da
   // sessão; credentialId/authority_name/tenant/service_catalog do CORPO são IGNORADOS (anti-spoof). O corpo só traz
   // placa (obrig)/local/fundamento. Resposta genérica 200 {received:true} p/ {originada, enfileirada, duplicada}.
@@ -118,5 +175,192 @@ export class AuthorityPortalController {
       case "rate_limited":
         return { status: 429, body: RATE_LIMITED_BODY };
     }
+  }
+
+  async removalTracking(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveTrackingService();
+    const result = await service.getRemovalTracking({
+      authorization: authorization(request),
+      requestId: typeof request.params.id === "string" ? request.params.id : "",
+    });
+    if (result.kind === "ok") return { status: 200, body: { data: toAuthorityRemovalTrackingDto(result.value) } };
+    if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+    return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
+  }
+}
+
+// ── B-LEG-M09-02 (aditivo) — controller das FILAS só-leitura (A-6..A-9, A-6a) ──────────────────────────────────
+import {
+  isPortalQueueId,
+  type AuthorityPortalQueueService,
+  type PortalQueueRequestContext,
+} from "./authority-portal-queue.service.js";
+import {
+  toPortalDashboardDto,
+  toPortalPresentationPageDto,
+  toPortalQueuePageDto,
+  toPortalQueuesMetadataDto,
+  type PortalQueueMetadataDto,
+} from "./authority-portal.dto.js";
+import { parseQueuePagination } from "./authority-portal.validators.js";
+
+export type AuthorityPortalQueueServiceResolver = () => Promise<AuthorityPortalQueueService>;
+
+// Respostas UNIFORMES (mesmos corpos das demais rotas do portal — sem oráculo): sessão inválida/credencial
+// não-ACTIVE ⇒ 401 SESSION_INVALID_BODY; abuso ⇒ 429; paginação inválida ⇒ 400 genérico.
+export class AuthorityPortalQueueController {
+  constructor(private readonly resolveQueueService: AuthorityPortalQueueServiceResolver) {}
+
+  async queues(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.queues(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalQueuesMetadataDto(result.value.queues as readonly PortalQueueMetadataDto[]) } };
+  }
+
+  async listQueue(request: Request, queueId: string): Promise<ControllerResult> {
+    if (!isPortalQueueId(queueId)) {
+      return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    }
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.listQueue(ctx, queueId);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalQueuePageDto(result.value) } };
+  }
+
+  async presentations(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.presentations(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalPresentationPageDto(result.value) } };
+  }
+
+  async dashboard(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const service = await this.resolveQueueService();
+    const result = await service.dashboard(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: toPortalDashboardDto(result.value.queues) } };
+  }
+
+  // Paginação inválida ⇒ 400 GENÉRICO (erro de formato independe da sessão → não é oráculo). O `handle()`
+  // das rotas traduziria qualquer throw em 500, então o 400 é resolvido AQUI e devolvido como resultado.
+  private context(request: Request): PortalQueueRequestContext | ControllerResult {
+    try {
+      const pagination = parseQueuePagination((request.query ?? {}) as Record<string, unknown>);
+      return {
+        authorization: authorization(request),
+        ip: clientIp(request),
+        userAgent: userAgent(request),
+        pagination,
+      };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
+  }
+
+  private deny(kind: "session_invalid" | "rate_limited"): ControllerResult {
+    return kind === "rate_limited"
+      ? { status: 429, body: RATE_LIMITED_BODY }
+      : { status: 401, body: SESSION_INVALID_BODY };
+  }
+}
+
+// ── B-LEG-M13-05a — controller do EDITAL mensal da autoridade (reports:org:read CONTRATUAL) ─────────────────
+import {
+  AuthorityReportService,
+  type PortalReportRequestContext,
+} from "./authority-report.service.js";
+import {
+  NOTIFICATION_EDICT_STATUSES,
+  type NotificationEdictStatus,
+} from "../reports/notification-edict.types.js";
+import type { ReportExportFile } from "../reports/report.types.js";
+
+export type AuthorityReportServiceResolver = () => Promise<AuthorityReportService>;
+
+// Resultado do /print: 200 carrega o documento (ReportExportFile, servido pelo handler DEDICADO da rota com CSP
+// `sandbox`); 400/401/429 carregam corpo JSON uniforme (mesmos corpos das demais rotas do portal).
+export type AuthorityEdictPrintResult = {
+  readonly status: number;
+  readonly body?: unknown;
+  readonly file?: ReportExportFile;
+};
+
+const EDICT_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function isControllerResult(value: PortalReportRequestContext | ControllerResult): value is ControllerResult {
+  return typeof value.status === "number";
+}
+
+export class AuthorityReportController {
+  constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
+
+  async listEdicts(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if (isControllerResult(ctx)) return ctx;
+    const service = await this.resolveReportService();
+    const result = await service.listEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: result.value } };
+  }
+
+  async printEdicts(request: Request): Promise<AuthorityEdictPrintResult> {
+    const ctx = this.context(request);
+    if (isControllerResult(ctx)) return { status: ctx.status, body: ctx.body };
+    const service = await this.resolveReportService();
+    const result = await service.printEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, file: result.value };
+  }
+
+  // Filtro de FORMATO ⇒ 400 GENÉRICO (independe da sessão → não é oráculo). Só mês + status + paginação são
+  // lidos; `month` é obrigatório (competência civil); branch/yard do cliente são IGNORADOS (não ampliam o escopo).
+  private context(request: Request): PortalReportRequestContext | (ControllerResult & { readonly body: unknown }) {
+    try {
+      const query = (request.query ?? {}) as Record<string, unknown>;
+      const month = query.month;
+      if (typeof month !== "string" || !EDICT_MONTH.test(month.trim())) {
+        throw new AuthorityPortalBadRequestError();
+      }
+      let status: NotificationEdictStatus | undefined;
+      if (query.status !== undefined) {
+        if (typeof query.status !== "string" || !(NOTIFICATION_EDICT_STATUSES as readonly string[]).includes(query.status)) {
+          throw new AuthorityPortalBadRequestError();
+        }
+        status = query.status as NotificationEdictStatus;
+      }
+      const pagination = parseQueuePagination(query);
+      return {
+        authorization: authorization(request),
+        ip: clientIp(request),
+        userAgent: userAgent(request),
+        month: month.trim(),
+        ...(status !== undefined ? { status } : {}),
+        limit: pagination.limit,
+        offset: pagination.offset,
+      };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
+  }
+
+  private deny(kind: "session_invalid" | "rate_limited"): ControllerResult {
+    return kind === "rate_limited"
+      ? { status: 429, body: RATE_LIMITED_BODY }
+      : { status: 401, body: SESSION_INVALID_BODY };
   }
 }

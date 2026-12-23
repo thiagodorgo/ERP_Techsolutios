@@ -18,6 +18,9 @@ export type Supplier = {
   readonly phone?: string;
   readonly address?: string;
   readonly category?: string;
+  // B-FROTA-COMPRAS fatia (a) — oficina ligada ao cadastro (E-CRIT-01: `category` segue texto livre).
+  readonly isWorkshop: boolean;
+  readonly workshopSpecialties: readonly string[];
   readonly notes?: string;
   readonly status: string;
   readonly isActive: boolean;
@@ -25,6 +28,8 @@ export type Supplier = {
   readonly updatedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  // B-LEG-M09-03a-v — vínculos ATIVOS projetados por alcance (só no detalhe e nas respostas de escrita).
+  readonly accessScopes?: readonly { readonly type: "BRANCH" | "YARD" | "AUTHORITY"; readonly resourceId: string }[];
 };
 
 export type ListSupplierInput = {
@@ -44,9 +49,12 @@ export type ListSupplierResult = {
 
 export type CreateSupplierInput = Omit<
   Supplier,
-  "id" | "isActive" | "createdAt" | "updatedAt"
+  "id" | "isActive" | "createdAt" | "updatedAt" | "isWorkshop" | "workshopSpecialties"
 > & {
   readonly isActive?: boolean;
+  // Ausente = não é oficina e sem especialidades (o padrão do banco).
+  readonly isWorkshop?: boolean;
+  readonly workshopSpecialties?: readonly string[];
 };
 
 export type UpdateSupplierInput = Partial<
@@ -58,6 +66,8 @@ export type UpdateSupplierInput = Partial<
     | "phone"
     | "address"
     | "category"
+    | "isWorkshop"
+    | "workshopSpecialties"
     | "notes"
     | "status"
     | "isActive"

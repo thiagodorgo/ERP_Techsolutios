@@ -8,6 +8,7 @@ import type {
   ListTeamsResult,
   Team,
   TeamMember,
+  TeamType,
   UpdateTeamInput,
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
@@ -19,6 +20,7 @@ type TeamScalarRecord = {
   readonly id: string;
   readonly tenant_id: string;
   readonly name: string;
+  readonly type: string;
   readonly leader_user_id: string | null;
   readonly status: string;
   readonly notes: string | null;
@@ -50,6 +52,7 @@ export class PrismaTeamRepository implements TeamRepository {
         data: {
           tenant_id: input.tenantId,
           name: input.name,
+          type: input.type ?? "operational",
           leader_user_id: input.leaderUserId ?? null,
           status: input.status || "active",
           notes: input.notes ?? null,
@@ -104,10 +107,26 @@ export class PrismaTeamRepository implements TeamRepository {
 
   async update(input: UpdateTeamInput): Promise<Team | undefined> {
     try {
+      // B-FECHA-CADASTROS-USUARIO — equipe que é escopo de acesso não vira departamento. A trava vem ANTES e numa
+      // sentença separada da contagem: assim a contagem enxerga o escopo que acabou de confirmar, e a gravação de
+      // escopo concorrente (FOR SHARE em user-access-scope.service.ts) espera e relê o tipo novo.
+      if (input.type === "administrative") {
+        await this.client.$queryRaw`
+          SELECT id FROM teams WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.teamId}::uuid FOR UPDATE /* fecha-cadusu team-type-lock */
+        `;
+        const scopes = await this.client.userAccessScope.count({
+          where: { tenant_id: input.tenantId, team_id: input.teamId, scope_type: "TEAM" },
+        });
+        if (scopes > 0) {
+          throw new TeamError(409, "TEAM_CONFLICT", "team_in_access_scope", "Team is used as an access scope.");
+        }
+      }
+
       const updated = await this.client.team.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.teamId },
         data: compactRecord({
           name: input.name,
+          type: input.type,
           leader_user_id: nullable(input.leaderUserId),
           status: input.status,
           notes: nullable(input.notes),
@@ -195,6 +214,7 @@ export async function createPrismaTeamRepository(): Promise<RlsPrismaTeamReposit
 function buildWhere(input: ListTeamsInput): Prisma.TeamWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedTeamIds !== undefined ? { id: { in: [...input.allowedTeamIds] } } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.search
       ? {
@@ -212,6 +232,7 @@ function mapTeamRecord(record: TeamScalarRecord, memberCount: number, members?: 
     id: record.id,
     tenantId: record.tenant_id,
     name: record.name,
+    type: (record.type === "administrative" ? "administrative" : "operational") as TeamType,
     leaderUserId: record.leader_user_id ?? undefined,
     status: record.status,
     notes: record.notes ?? undefined,

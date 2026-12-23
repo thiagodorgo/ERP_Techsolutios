@@ -38,6 +38,13 @@ if (!connectionString) {
   const INSTANCE = `trc-ing-${randomUUID().slice(0, 8)}`;
   const SECRET = `ingestion-db-forward-secret-${randomUUID()}`;
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
   const STEP_MS = 60;
   // Orçamento de tempo RELAXADO só para a suíte paralela (dezenas de arquivos no mesmo cluster, no Windows): com o
   // `maxWait` de 250 ms do plano, a transação às vezes nem começa (P2028) e o caso vira 503, que não é o que ele mede.
@@ -157,8 +164,16 @@ if (!connectionString) {
   function dispatchRepo<T>(h: Harness, tenantId: string, work: (repo: InstanceType<Harness["dispatch"]["PrismaFieldDispatchRepository"]>) => Promise<T>) {
     return h.rls.withTenantRls(h.role.client as PrismaClient, tenantId, (tx) => work(new h.dispatch.PrismaFieldDispatchRepository(tx)));
   }
-  async function createDispatch(h: Harness, tenantId: string, workOrderId: string, operatorUserId: string): Promise<string> {
-    const dispatch = await dispatchRepo(h, tenantId, (repo) => repo.create({ tenantId, workOrderId, operatorUserId, status: "assigned" }));
+  async function createDispatch(
+    h: Harness,
+    tenantId: string,
+    workOrderId: string,
+    operatorUserId: string,
+    towVehicleId: string,
+  ): Promise<string> {
+    const dispatch = await dispatchRepo(h, tenantId, (repo) =>
+      repo.create({ tenantId, workOrderId, operatorUserId, towVehicleId, status: "assigned" }),
+    );
     await pause(STEP_MS);
     return dispatch.id;
   }
@@ -218,7 +233,7 @@ if (!connectionString) {
     const workOrderId = await newWorkOrder(h, tenantId, vehicleId);
     const device = `dev${randomUUID().slice(0, 8)}`;
     await bind(h, tenantId, vehicleId, device);
-    const dispatchId = await createDispatch(h, tenantId, workOrderId, techA);
+    const dispatchId = await createDispatch(h, tenantId, workOrderId, techA, vehicleId);
     await setStatus(h, tenantId, dispatchId, "accepted");
     return { tenantId, vehicleId, techA, techB, workOrderId, device, dispatchId };
   }
@@ -233,8 +248,8 @@ if (!connectionString) {
     Object.assign(body.position, extra);
     return body;
   }
-  function command(h: Harness, device: string, fixAt: Date, latitude = -23.55, longitude = -46.63) {
-    return h.adapter.buildTraccarPositionCommand(h.schema.parseTraccarPositionEnvelope(envelope(device, fixAt, latitude, longitude)), {
+  function command(h: Harness, device: string, fixAt: Date, latitude = -23.55, longitude = -46.63, extra: Record<string, unknown> = {}) {
+    return h.adapter.buildTraccarPositionCommand(h.schema.parseTraccarPositionEnvelope(envelope(device, fixAt, latitude, longitude, extra)), {
       instanceKey: INSTANCE,
       receivedAt: new Date(),
     });
@@ -293,7 +308,7 @@ if (!connectionString) {
     const bWo = await newWorkOrder(h, bTenant, bVehicle);
     await unbind(h, a.tenantId, a.device);
     await bind(h, bTenant, bVehicle, a.device);
-    const bDispatch = await createDispatch(h, bTenant, bWo, bTech);
+    const bDispatch = await createDispatch(h, bTenant, bWo, bTech, bVehicle);
     await setStatus(h, bTenant, bDispatch, "accepted");
     assert.equal((await h.ingestion.ingest(command(h, a.device, await fixNow(), -22.5, -43.2))).kind, "stored");
     assert.equal(await locationsOf(h, bTenant, bTech), 1, "a posição nova foi para a organização que tem o vínculo AGORA");
@@ -354,11 +369,11 @@ if (!connectionString) {
     const tech = await newUser(h, tenantId, "noop-t");
     const device = `dev${randomUUID().slice(0, 8)}`;
     await bind(h, tenantId, vehicleId, device);
-    await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech); // só "assigned"
+    await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech, vehicleId); // só "assigned"
     const onlyAssigned = await h.ingestion.ingest(command(h, device, await fixNow()));
     assert.deepEqual(onlyAssigned, { kind: "quarantined", reason: "no_operator_at_fix_time" });
 
-    const finished = await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech);
+    const finished = await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech, vehicleId);
     await setStatus(h, tenantId, finished, "accepted");
     await setStatus(h, tenantId, finished, "completed");
     const afterEnd = await h.ingestion.ingest(command(h, device, await fixNow(), -23.6));
@@ -369,7 +384,7 @@ if (!connectionString) {
   test("ingestão: dois operadores com despacho aceito no fix — `ambiguous_operator_at_fix_time`", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "amb");
-    const other = await createDispatch(h, w.tenantId, await newWorkOrder(h, w.tenantId, w.vehicleId), w.techB);
+    const other = await createDispatch(h, w.tenantId, await newWorkOrder(h, w.tenantId, w.vehicleId), w.techB, w.vehicleId);
     await setStatus(h, w.tenantId, other, "accepted");
     const outcome = await h.ingestion.ingest(command(h, w.device, await fixNow()));
     assert.deepEqual(outcome, { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" });
@@ -426,7 +441,7 @@ if (!connectionString) {
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "nada do período de B foi para A");
   });
 
-  test("ingestão: a viatura da OS é a do instante do fix — fix atrasado da viatura nova vai à quarentena (histórico ambíguo)", { timeout: 120_000 }, async () => {
+  test("ingestão: trocar a viatura atendida da OS não troca o guincho do despacho", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "vehicle-window");
     const vehicle2 = await newVehicle(h, w.tenantId);
@@ -437,29 +452,23 @@ if (!connectionString) {
     await assignVehicle(h, w.tenantId, w.workOrderId, w.techA, vehicle2);
     const afterSwap = await fixNow();
 
-    // Ciclo 3 ((c′)-P1): a OS ganhou V2 depois de `beforeSwap` — o que ela tinha naquele instante é desconhecido, não "ninguém".
+    // B-J5: V2 é a viatura atendida da OS; o guincho continua sendo V1 no despacho.
     assert.deepEqual(
       await h.ingestion.ingest(command(h, device2, beforeSwap)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-C1 a1 (C1): fix da viatura NOVA anterior à troca → histórico ambíguo",
+      { kind: "quarantined", reason: "no_operator_at_fix_time" },
+      "T-C1 a1: V2 nunca foi o guincho do despacho",
     );
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-C1 a2: nada gravado para A pelo fix anterior à troca");
-    assert.equal((await h.ingestion.ingest(command(h, device2, afterSwap))).kind, "stored", "T-C1 a3 (C2): fix da viatura nova depois da troca → A");
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-C1 a4: um ponto de A");
     assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, afterSwap, -23.61)),
+      await h.ingestion.ingest(command(h, device2, afterSwap, -23.61)),
       { kind: "quarantined", reason: "no_operator_at_fix_time" },
-      "T-C1 a5 (C3): fix da viatura ANTIGA depois da troca → sabe-se que ninguém a tinha",
+      "T-C1 a3: trocar work_orders.vehicle_id não transforma V2 em guincho",
     );
-    assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, beforeSwap, -23.62)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-C1 a6 (C4): fix da viatura ANTIGA anterior à troca, entregue depois → histórico ambíguo (perda aceita, motivo honesto)",
-    );
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "a viatura antiga fica sem dono após a troca");
+    assert.equal((await h.ingestion.ingest(command(h, w.device, beforeSwap, -23.62))).kind, "stored", "T-C1 a4: V1 segue como guincho");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "somente o fix do guincho explícito chega a A");
   });
 
-  test("ingestão: OS anterior à migração fica ambígua até a próxima atribuição", { timeout: 120_000 }, async () => {
+  test("ingestão: vehicle_assigned_at legado não interfere no guincho explícito do despacho", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "legacy-vehicle-window");
     await h.admin.$transaction(async (tx) => {
@@ -471,11 +480,8 @@ if (!connectionString) {
       );
     });
 
-    assert.deepEqual(await h.ingestion.ingest(command(h, w.device, await fixNow())), {
-      kind: "quarantined",
-      reason: "operator_history_ambiguous",
-    });
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 0);
+    assert.equal((await h.ingestion.ingest(command(h, w.device, await fixNow()))).kind, "stored");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1);
 
     await assignVehicle(h, w.tenantId, w.workOrderId, w.techA, w.vehicleId);
     const assignedAt = await h.admin.$queryRawUnsafe<Array<{ vehicle_assigned_at: Date | null }>>(
@@ -485,6 +491,7 @@ if (!connectionString) {
     );
     assert.ok(assignedAt[0]!.vehicle_assigned_at, "o primeiro UPDATE torna a OS elegível dali em diante");
     assert.equal((await h.ingestion.ingest(command(h, w.device, await fixNow(), -23.63))).kind, "stored");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 2);
   });
 
   test("gatilho: vehicle_assigned_at é do banco — forja ignorada, troca regrava, repetição preserva e nulo zera", { timeout: 120_000 }, async () => {
@@ -539,15 +546,12 @@ if (!connectionString) {
     assert.deepEqual(await readAssignedAt(), { vehicle_id: null, vehicle_assigned_at: null });
   });
 
-  // B-TRC-01 ciclo 3 (J-B-TRC-01-ciclo2, (c′)-P1) — o cenário exato da sonda da cadeira (c′): duas OS com a MESMA viatura,
-  // uma troca de viatura, e um fix tirado antes da troca e entregue depois. A OS que perdeu a viatura continua na janela
-  // como "desconhecida no instante"; o fix vai à quarentena, nunca ao outro técnico pelo estado de agora.
-  test("ingestão: a OS que tinha a viatura no instante do fix e a perdeu depois continua na janela — o fix ambíguo vai à quarentena, não ao outro técnico", { timeout: 120_000 }, async () => {
+  test("ingestão: dois despachos com o mesmo guincho continuam ambíguos após troca da viatura atendida", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "p1-lost-vehicle");
     const vehicle2 = await newVehicle(h, w.tenantId);
     const workOrderB = await newWorkOrder(h, w.tenantId, w.vehicleId);
-    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, w.vehicleId);
     await setStatus(h, w.tenantId, dispatchB, "accepted");
     const whileBothHadV1 = await fixNow();
     const stillBothHadV1 = await fixNow();
@@ -563,47 +567,44 @@ if (!connectionString) {
 
     assert.deepEqual(
       await h.ingestion.ingest(command(h, w.device, stillBothHadV1, -23.64)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-P1 a2 (P1): fix de V1 do período em que as duas OS a tinham, entregue depois da troca → quarentena, não B",
+      { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" },
+      "T-P1 a2: a troca da viatura atendida não muda nenhum dos dois guinchos",
     );
     assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P1 a3: o fix ambíguo NÃO foi para B");
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-P1 a4: nem para A");
 
-    assert.equal(
-      (await h.ingestion.ingest(command(h, w.device, afterSwap, -23.65))).kind,
-      "stored",
-      "T-P1 a5: depois da troca só a OS de B tem V1 → B",
+    assert.deepEqual(
+      await h.ingestion.ingest(command(h, w.device, afterSwap, -23.65)),
+      { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" },
+      "T-P1 a5: depois da troca as duas continuam com o guincho V1",
     );
-    assert.equal(await locationsOf(h, w.tenantId, w.techB), 1, "T-P1 a6: um ponto de B, o posterior à troca");
+    assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P1 a6: nada foi atribuído a B");
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-P1 a7: nada para A");
   });
 
-  test("ingestão: OS de OUTRA viatura que trocou de viatura depois do fix torna o instante desconhecido — quarentena, nunca atribuição pelo estado de agora", { timeout: 120_000 }, async () => {
+  test("ingestão: trocar a viatura atendida de outro despacho não captura o fix do guincho de A", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "p2-other-vehicle");
     const vehicle2 = await newVehicle(h, w.tenantId);
     const vehicle3 = await newVehicle(h, w.tenantId);
+    await bind(h, w.tenantId, vehicle3, `dev${randomUUID().slice(0, 8)}`);
     const workOrderB = await newWorkOrder(h, w.tenantId, vehicle3);
-    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, vehicle3);
     await setStatus(h, w.tenantId, dispatchB, "accepted");
     const beforeSwap = await fixNow();
 
     await assignVehicle(h, w.tenantId, workOrderB, w.techB, vehicle2);
     const afterSwap = await fixNow();
 
-    assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, beforeSwap)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-P2 a1 (N1): a OS de B trocou V3→V2 depois do fix — o que ela tinha no instante é desconhecido → quarentena",
-    );
-    assert.equal(await locationsOf(h, w.tenantId), 0, "T-P2 a2: nada gravado pelo fix de instante desconhecido");
+    assert.equal((await h.ingestion.ingest(command(h, w.device, beforeSwap))).kind, "stored", "T-P2 a1: V1 pertence ao guincho de A");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-P2 a2: o primeiro fix foi atribuído a A");
 
     assert.equal(
       (await h.ingestion.ingest(command(h, w.device, afterSwap, -23.66))).kind,
       "stored",
       "T-P2 a3: depois da troca, sabe-se que só A tem V1 → A",
     );
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-P2 a4: um ponto de A");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 2, "T-P2 a4: ambos os pontos são de A");
     assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P2 a5: nada para B");
   });
 
@@ -680,14 +681,16 @@ if (!connectionString) {
     assert.equal(mine().length, 1, "rollback não publica");
   });
 
-  // Conserto do 503 (pré-revisão do #426, Achado 1). O trabalho chega ao ponto de commit DEPOIS de o listener desistir
-  // (gancho `beforeCommit` lento). Sem o prazo propagado, o listener responde 503 e o trabalho grava mesmo assim: a
-  // posição, o recibo e o evento saem depois do 503. A propriedade: 503 = nada gravado, nem agora nem depois.
+  // Conserto do 503 (pré-revisão do #426, Achado 1). O arnês espera o trabalho chegar ao ponto de commit, fecha a
+  // mesma porta que o listener fecha ao responder 503 e só então libera o trabalho. Não há corrida com o relógio do
+  // runner: a propriedade continua sendo 503 = nada gravado, nem agora nem depois.
   test("ingestão: tempo esgotado → 503 e, depois do fim do trabalho, 0 posição, 0 recibo e 0 evento", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "tmo");
     const published: string[] = [];
     let reachedCommitPoint = false;
+    const reachedCommit = deferred();
+    const releaseCommit = deferred();
     const slowService = (await import("../src/integrations/traccar/traccar-ingestion.service.js")).createTraccarIngestionService({
       client: h.role.client as PrismaClient,
       timeoutMs: 3_000,
@@ -696,7 +699,8 @@ if (!connectionString) {
       hooks: {
         beforeCommit: async () => {
           reachedCommitPoint = true;
-          await pause(1_500); // o listener desiste aos 400 ms; o trabalho só chega à porta do commit depois
+          reachedCommit.resolve();
+          await releaseCommit.promise;
         },
       },
       publish: (async (name: string) => {
@@ -704,38 +708,16 @@ if (!connectionString) {
         return { event: {} as never, published: true };
       }) as never,
     });
-    let work: Promise<unknown> | undefined;
-    const app = h.app.createTraccarIngestApp({
-      authenticator: h.auth.createTraccarForwardAuthenticator({ current: SECRET }),
-      limiter: h.limit.createTraccarIngestLimiter({ ratePerSecond: 20, burst: 100, maxConcurrency: 10 }),
-      ingest: (cmd, deadline) => {
-        const running = slowService.ingest(cmd, deadline);
-        work = running;
-        return running;
-      },
-      instanceKey: INSTANCE,
-      timeoutMs: 400,
-      logger: (await import("pino")).default({ level: "silent" }),
-    });
     const fix = await fixNow();
-    const server: Server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    try {
-      const { port } = server.address() as AddressInfo;
-      const response = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(envelope(w.device, fix, -23.51, -46.61)),
-      });
-      assert.equal(response.status, 503);
-      assert.deepEqual(await response.json(), { error: { code: "unavailable" } });
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-
-    assert.ok(work, "o serviço foi chamado");
-    await work!.catch(() => undefined); // espera o FIM do trabalho, não só a resposta
+    const gate = h.app.createTraccarCommitGate(Date.now() + 120_000);
+    const work = slowService.ingest(command(h, w.device, fix, -23.51, -46.61), gate.deadline);
+    await reachedCommit.promise;
     assert.equal(reachedCommitPoint, true, "controle: o trabalho chegou à porta do commit depois do 503");
+    assert.equal(gate.expire(), true, "controle: o listener ganhou a porta e respondeu 503");
+    releaseCommit.resolve();
+    const outcome = await work;
+    assert.deepEqual(outcome, { kind: "unavailable", reason: "timeout" });
+    assert.deepEqual(h.app.traccarIngestResponse(outcome), { status: 503, code: "unavailable" });
     assert.equal(await locationsOf(h, w.tenantId), 0, "nenhuma posição gravada depois do 503");
     assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 0, "nenhum recibo gravado depois do 503");
     assert.deepEqual(published, [], "nenhum `field_location.updated` depois do 503");
@@ -747,14 +729,15 @@ if (!connectionString) {
   });
 
   // Conserto do 503 (Retomada 7, Achado pré-revisão): cobre quarentena DENTRO da organização (ex.: fix inválido) e
-  // conflito (markConflict) com prazo esgotado (503). A mutação "claim só vale para value.kind === 'stored'"
-  // (service.ts:188) deve quebrar (ficar VERMELHA) em ambos: se o claim for omitido em quarentena ou conflito, o
-  // trabalho persiste o registro após o 503 ser enviado. A propriedade: 503 = nada gravado, nem agora nem depois.
+  // conflito (markConflict) com a porta expirada. A mutação "claim só vale para value.kind === 'stored'" deve quebrar
+  // em ambos: se o claim for omitido em quarentena ou conflito, o trabalho persiste o registro depois do 503.
   test("ingestão: tempo esgotado → 503 e, depois do fim do trabalho, quarentena interna e conflito não gravam nada", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "tmoqc");
     let delayWork = false;
     let hookExecuted = false;
+    let reachedHook = deferred();
+    let releaseHook = deferred();
     const slowService = (await import("../src/integrations/traccar/traccar-ingestion.service.js")).createTraccarIngestionService({
       client: h.role.client as PrismaClient,
       timeoutMs: 3_000,
@@ -764,85 +747,54 @@ if (!connectionString) {
         afterBindingLocked: async () => {
           if (delayWork) {
             hookExecuted = true;
-            await pause(1_500); // listener desiste aos 400 ms; o trabalho chega ao commit depois
+            reachedHook.resolve();
+            await releaseHook.promise;
           }
         },
       },
     });
-    let work: Promise<unknown> | undefined;
-    const app = h.app.createTraccarIngestApp({
-      authenticator: h.auth.createTraccarForwardAuthenticator({ current: SECRET }),
-      limiter: h.limit.createTraccarIngestLimiter({ ratePerSecond: 20, burst: 100, maxConcurrency: 10 }),
-      ingest: (cmd, deadline) => {
-        const running = slowService.ingest(cmd, deadline);
-        work = running;
-        return running;
-      },
-      instanceKey: INSTANCE,
-      timeoutMs: 400,
-      logger: (await import("pino")).default({ level: "silent" }),
-    });
-    const server: Server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const { port } = server.address() as AddressInfo;
-    const postPosition = async (body: Record<string, unknown>) => {
-      const response = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(body),
-      });
-      const data = (await response.json()) as { error?: { code?: string } };
-      return { status: response.status, data };
+    const expireAtHook = async (cmd: ReturnType<typeof command>) => {
+      reachedHook = deferred();
+      releaseHook = deferred();
+      hookExecuted = false;
+      const gate = h.app.createTraccarCommitGate(Date.now() + 120_000);
+      const work = slowService.ingest(cmd, gate.deadline);
+      await reachedHook.promise;
+      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding antes do 503");
+      assert.equal(gate.expire(), true, "controle: o listener ganhou a porta e respondeu 503");
+      releaseHook.resolve();
+      const outcome = await work;
+      assert.deepEqual(outcome, { kind: "unavailable", reason: "timeout" });
+      assert.deepEqual(h.app.traccarIngestResponse(outcome), { status: 503, code: "unavailable" });
     };
 
-    try {
-      // 1. Quarentena interna: fix inválido (valid: false) com vínculo ativo na organização.
-      delayWork = true;
-      hookExecuted = false;
-      const fixInvalid = await fixNow();
-      const resQuarantine = await postPosition(envelope(w.device, fixInvalid, -23.51, -46.61, { valid: false }));
-      assert.equal(resQuarantine.status, 503, "tempo esgotado no listener");
-      assert.deepEqual(resQuarantine.data, { error: { code: "unavailable" } });
-      assert.ok(work, "o trabalho foi disparado");
-      await work!.catch(() => undefined);
-      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding após o 503");
-      assert.equal(await quarantineOf(h, w.device, "invalid_fix"), 0, "nenhuma quarentena gravada depois do 503");
+    // 1. Quarentena interna: fix inválido (valid: false) com vínculo ativo na organização.
+    delayWork = true;
+    const fixInvalid = await fixNow();
+    await expireAtHook(command(h, w.device, fixInvalid, -23.51, -46.61, { valid: false }));
+    assert.equal(await quarantineOf(h, w.device, "invalid_fix"), 0, "nenhuma quarentena gravada depois do 503");
 
-      // 2. Prepara o recibo no banco com digest original (sem atraso).
-      delayWork = false;
-      const fixConflict = await fixNow();
-      const resOriginal = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(envelope(w.device, fixConflict, -23.52, -46.62, { course: 90 })),
-      });
-      assert.equal(resOriginal.status, 204, "primeira entrega gravada com sucesso");
-      await work!.catch(() => undefined);
-      assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 1);
+    // 2. Prepara o recibo no banco com digest original (sem atraso).
+    delayWork = false;
+    const fixConflict = await fixNow();
+    const original = await slowService.ingest(command(h, w.device, fixConflict, -23.52, -46.62, { course: 90 }));
+    assert.equal(original.kind, "stored", "primeira entrega gravada com sucesso");
+    assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 1);
 
-      const getConflictCount = async () => {
-        const rows = await h.admin.$queryRawUnsafe<Array<{ conflict_count: number }>>(
-          `SELECT conflict_count FROM traccar_ingress_receipts WHERE tenant_id = $1::uuid AND instance_key = $2`,
-          w.tenantId,
-          INSTANCE,
-        );
-        return rows[0]?.conflict_count ?? 0;
-      };
-      assert.equal(await getConflictCount(), 0, "controle: antes da reentrega conflitante, 0 conflitos");
+    const getConflictCount = async () => {
+      const rows = await h.admin.$queryRawUnsafe<Array<{ conflict_count: number }>>(
+        `SELECT conflict_count FROM traccar_ingress_receipts WHERE tenant_id = $1::uuid AND instance_key = $2`,
+        w.tenantId,
+        INSTANCE,
+      );
+      return rows[0]?.conflict_count ?? 0;
+    };
+    assert.equal(await getConflictCount(), 0, "controle: antes da reentrega conflitante, 0 conflitos");
 
-      // 3. markConflict: mesma chave de evento, digest diferente (course: 180), tempo esgotado.
-      delayWork = true;
-      hookExecuted = false;
-      const resConflict = await postPosition(envelope(w.device, fixConflict, -23.52, -46.62, { course: 180 }));
-      assert.equal(resConflict.status, 503, "tempo esgotado no listener na reentrega conflitante");
-      assert.deepEqual(resConflict.data, { error: { code: "unavailable" } });
-      assert.ok(work, "o trabalho de conflito foi disparado");
-      await work!.catch(() => undefined);
-      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding após o 503");
-      assert.equal(await getConflictCount(), 0, "nenhum conflito gravado depois do 503");
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    // 3. markConflict: mesma chave de evento, digest diferente (course: 180), porta expirada.
+    delayWork = true;
+    await expireAtHook(command(h, w.device, fixConflict, -23.52, -46.62, { course: 180 }));
+    assert.equal(await getConflictCount(), 0, "nenhum conflito gravado depois do 503");
   });
 
   test("ingestão: a organização B não lê localização, recibo nem vínculo de A", { timeout: 120_000 }, async () => {
@@ -857,5 +809,50 @@ if (!connectionString) {
     }));
     assert.deepEqual([Number(seen.locations[0]!.n), Number(seen.receipts[0]!.n), Number(seen.bindings[0]!.n)], [0, 0, 0]);
     assert.ok((await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", a.tenantId)) >= 1, "controle: o recibo de A existe");
+  });
+
+  test("ingestão: fix atrasado anterior à troca de guincho não vai para o novo operador", { timeout: 120_000 }, async () => {
+    const h = await harness();
+    const w = await world(h, "tow-swap");
+    const vehicle2 = await newVehicle(h, w.tenantId);
+    const vehicle3 = await newVehicle(h, w.tenantId);
+    const device2 = `dev${randomUUID().slice(0, 8)}`;
+    await bind(h, w.tenantId, vehicle2, device2);
+    await bind(h, w.tenantId, vehicle3, `dev${randomUUID().slice(0, 8)}`);
+
+    const workOrderB = await newWorkOrder(h, w.tenantId, vehicle2);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, vehicle2);
+    await setStatus(h, w.tenantId, dispatchB, "accepted");
+    const fixWhileBUsedVehicle2 = await fixNow();
+
+    const reassign = async (dispatchId: string, operatorUserId: string, towVehicleId: string) =>
+      dispatchRepo(h, w.tenantId, (repo) =>
+        repo.transitionWithEvent({
+          tenantId: w.tenantId,
+          dispatchId,
+          expected: { status: "accepted", operatorUserId },
+          patch: { kind: "reassign", operatorUserId, towVehicleId, actorUserId: operatorUserId },
+          event: {
+            eventType: "field_dispatch_reassigned",
+            fromStatus: "accepted",
+            toStatus: "reassigned",
+            actorUserId: operatorUserId,
+            message: "troca de guincho sintética",
+            metadata: { operatorUserId, towVehicleId },
+          },
+        }),
+      );
+    assert.equal((await reassign(dispatchB, w.techB, vehicle3)).kind, "ok");
+    assert.equal((await reassign(w.dispatchId, w.techA, vehicle2)).kind, "ok");
+    await pause(STEP_MS);
+
+    assert.deepEqual(
+      await h.ingestion.ingest(command(h, device2, fixWhileBUsedVehicle2, -23.71, -46.71)),
+      { kind: "quarantined", reason: "operator_history_ambiguous" },
+      "sem histórico temporal do guincho, o fix anterior à troca deve ir à quarentena",
+    );
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "o novo operador nunca recebe o fix atrasado");
+    assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "o caminho conservador não inventa o operador anterior");
+    assert.equal(await quarantineOf(h, device2, "operator_history_ambiguous"), 1);
   });
 }

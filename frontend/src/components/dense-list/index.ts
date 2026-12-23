@@ -2,6 +2,18 @@ export { DenseTable } from "./DenseTable";
 export { DenseExpandableRow } from "./DenseExpandableRow";
 export type { DenseCell } from "./DenseExpandableRow";
 export { DenseListPagination } from "./DenseListPagination";
+export { ColumnSelector } from "./ColumnSelector";
+export type { ColumnPreset } from "./ColumnSelector";
+export {
+  COLUMN_PREFS_STORAGE_PREFIX,
+  columnPrefsStorageKey,
+  readColumnPrefs,
+  resolveVisibleColumns,
+  sanitizeColumnPrefs,
+  toggleColumn,
+  writeScreenColumns,
+} from "./columnVisibility";
+export type { ColumnOption, ColumnPrefs } from "./columnVisibility";
 export { useDenseList } from "./useDenseList";
 export type { UseDenseListOptions } from "./useDenseList";
 export {

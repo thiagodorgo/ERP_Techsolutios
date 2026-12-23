@@ -26,15 +26,14 @@ test("super_admin JWT recebe menu platform sem consultar RBAC tenant-scoped", as
 
     assert.equal(response.status, 200);
     assert.equal(response.body.metadata.scope, "platform");
-    assert.equal(response.body.data.some((item: { id: string }) => item.id === "platform.tenants"), true);
+    assert.equal(response.body.data.length, 0);
     assert.equal(resolverCalls, 0);
 
     const tenantScope = await requestMenu(baseUrl, "platform", "super_admin", "tenant");
     assert.deepEqual(tenantScope.body.data, []);
 
     const unscoped = await requestMenu(baseUrl, "platform", "super_admin");
-    assert.equal(unscoped.body.data.some((item: { id: string }) => item.id === "platform.tenants"), true);
-    assert.equal(unscoped.body.data.every((item: { group: string }) => item.group === "platform"), true);
+    assert.equal(unscoped.body.data.length, 0);
   });
 
   await withDefaultPersistentRbacApi(resolveAuthorization, async (baseUrl) => {

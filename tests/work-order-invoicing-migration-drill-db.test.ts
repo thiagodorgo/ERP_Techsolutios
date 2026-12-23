@@ -228,6 +228,12 @@ if (!connectionString) {
   }
 
   async function cleanup(db: any, tenants: readonly string[]): Promise<void> {
+    // B-LEG-M04-02c: histórico só-inserção (gatilho) com FK RESTRICT composta para financial_titles.
+    await db.$transaction([
+      db.$executeRawUnsafe(`ALTER TABLE financial_title_changes DISABLE TRIGGER financial_title_changes_block_mutation`),
+      db.$executeRawUnsafe(`DELETE FROM financial_title_changes WHERE tenant_id = ANY($1::uuid[])`, [...tenants]),
+      db.$executeRawUnsafe(`ALTER TABLE financial_title_changes ENABLE TRIGGER financial_title_changes_block_mutation`),
+    ]);
     await db.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = ANY($1::uuid[]) AND parent_title_id IS NOT NULL`, [...tenants]);
     await db.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = ANY($1::uuid[])`, [...tenants]);
     await db.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = ANY($1::uuid[])`, [...tenants]);

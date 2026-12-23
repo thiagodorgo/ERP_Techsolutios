@@ -1,0 +1,329 @@
+import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@prisma/client";
+
+import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
+import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
+import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
+import type { M01StatusEntry } from "./contracts/m01-load-contract.js";
+import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
+
+export const LEGACY_IMPORT_SCOPES = [
+  "organization",
+  "people",
+  "yard",
+  "billing",
+  "finance",
+  "fiscal",
+  "inspection",
+  "media",
+  "archive",
+] as const;
+export type LegacyImportScope = (typeof LEGACY_IMPORT_SCOPES)[number];
+
+export const LEGACY_IMPORT_STATES = ["planned", "running", "paused", "done", "failed", "rolled_back"] as const;
+export type LegacyImportState = (typeof LEGACY_IMPORT_STATES)[number];
+
+export const LEGACY_MAP_RELATIONS = ["1:1", "1:N"] as const;
+export type LegacyMapRelation = (typeof LEGACY_MAP_RELATIONS)[number];
+
+export type LegacyImportBatchIdentity = {
+  readonly sourceSnapshot: string;
+  readonly extractorVersion: string;
+  readonly transformerVersion: string;
+  readonly dictionaryVersion: string;
+  readonly scope: LegacyImportScope;
+};
+
+/** B-GRV-IDEMPOTENCIA D3 — dono da lease: identidade propagada explicitamente (nunca global).
+ * `ownerToken` nasce de `randomUUID()` no servidor; `generation` sobe a cada retomada do mesmo lote. */
+export type LegacyImportLeaseIdentity = {
+  readonly batchId: string;
+  readonly ownerToken: string;
+  readonly generation: bigint;
+};
+
+export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  readonly operatorId?: string | null;
+  readonly actorUserId?: string | null;
+  /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */
+  readonly sourceOrganizationMapVersion?: string | null;
+};
+
+export type LegacyImportCounters = {
+  readonly rowsRead: bigint;
+  readonly rowsWritten: bigint;
+  readonly rowsHeld: bigint;
+  readonly rowsSkippedStructureOnly: bigint;
+};
+
+export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  readonly checkpoint: Readonly<Record<string, unknown>>;
+  readonly counters: LegacyImportCounters;
+  readonly state: Extract<LegacyImportState, "running" | "paused" | "done" | "failed">;
+  readonly actorUserId?: string | null;
+  readonly finishedAt?: Date | null;
+};
+
+export type PutLegacyRecordMapInput = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  /** Preservada exatamente como recebida; a busca usa a coluna auxiliar normalizada, nunca a identidade. */
+  readonly sourceKey: string;
+  readonly targetModel: string;
+  readonly targetId: string;
+  readonly relationType: LegacyMapRelation;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+};
+
+export type LegacyHistoricalRecordInput = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly recordClass: "historical" | "structure_only" | "test";
+  /**
+   * `historical`: período encerrado no sistema antigo. `undetermined`: a data de negócio é impossível
+   * (D-M14-03): fica nula, o original segue no payload e a linha conta como pendência (`rows_held`).
+   */
+  readonly periodState: "historical" | "open" | "closed" | "undetermined";
+  /** Filial dentro da organização do lote (D-M02-7); o banco exige que pertença à mesma organização. */
+  readonly branchId?: string | null;
+  readonly businessDate: Date | null;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payloadSchemaVersion: string;
+  readonly integritySha256: string;
+  readonly attachments: readonly {
+    readonly sourceColumn: string;
+    readonly kind: "legacy_base64";
+    readonly status: "pending_ingestion";
+  }[];
+  /**
+   * Destino `record_map` do censo: cada valor de coluna de correspondência vira uma linha de
+   * `LegacyRecordMap` (origem `<tabela>.<coluna>` + valor exato) apontando para o `HistoricalRecord`.
+   */
+  readonly recordMaps: readonly LegacyHistoricalRecordMapInput[];
+};
+
+export type LegacyHistoricalRecordMapInput = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly relationType: LegacyMapRelation;
+};
+
+export const LEGACY_HISTORICAL_RECORD_TARGET_MODEL = "HistoricalRecord";
+
+export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
+  readonly batchId: string;
+  readonly table: string;
+  readonly nextTableIndex: number;
+  readonly records: readonly LegacyHistoricalRecordInput[];
+  readonly issues: readonly LegacyImportIssueDraft[];
+  readonly counters: LegacyImportCounters;
+  readonly actorUserId?: string | null;
+};
+
+export type ProjectLegacyDepartmentTeamsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly departmentRows: readonly Readonly<Record<string, unknown>>[];
+  readonly userRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export type ProjectLegacyBranchesInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly sectorRows: readonly Readonly<Record<string, unknown>>[];
+  readonly uopRows: readonly Readonly<Record<string, unknown>>[];
+};
+
+export type ProjectLegacyGeographicCatalogInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly projection: LegacyGeographyProjection;
+};
+
+/** B-LEG-M09-01 — fundação de remoção e prestadores (planner/executor em importers/m09*.ts). */
+export type ProjectLegacyM09FoundationInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly inventory: readonly { readonly itemId: string; readonly description: string; readonly usage: string }[];
+  readonly authorityUnitRows?: {
+    readonly sectorRows: readonly Readonly<Record<string, unknown>>[];
+    readonly delegaciaRows: readonly Readonly<Record<string, unknown>>[];
+    readonly uopRows: readonly Readonly<Record<string, unknown>>[];
+  };
+  readonly reboqueRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly veiculoAutorizadoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly motoristaRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly autoridadeRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly atendimentoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly veiculoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly atendimentoSeguradoraRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly departamentoRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly userRows?: readonly Readonly<Record<string, unknown>>[];
+  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+};
+
+export type LegacyM09FoundationCounters = {
+  readonly archived: number;
+  readonly held: number;
+  readonly units: number;
+  readonly providerVehicles: number;
+  readonly authorizations: number;
+  readonly towDrivers: number;
+  readonly credentials: number;
+  readonly removalCalls: number;
+  readonly veiculoFields: number;
+  readonly seguradoraArchived: number;
+};
+
+export type ProjectLegacyM02InspectionsInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  /** Data do original da virada (aaaa-mm-dd): teto de plausibilidade da régua do M01, nunca o relógio da máquina. */
+  readonly snapshotDate: string;
+  /** Entrada por tabela (E2.3-D2): só as 6 tabelas reais do catálogo; nenhuma coluna é adivinhada. */
+  readonly tables: readonly {
+    readonly name: string;
+    readonly rows: readonly Readonly<Record<string, unknown>>[];
+  }[];
+};
+
+export type LegacyM02InspectionCounters = {
+  readonly total: number;
+  readonly projected: number;
+  readonly held: number;
+  /** Vistorias de veículo excluído no sistema antigo: ficam no arquivo, sem processo e sem pendência. */
+  readonly excluded: number;
+};
+
+/** O que existe preso a um veículo excluído no sistema antigo. Os três primeiros são dinheiro. */
+export const M01_EXCLUDED_SIGNALS = ["dinheiro_recebido", "cobranca_aberta", "item_travado", "foto_ou_vistoria"] as const;
+export type M01ExcludedSignal = (typeof M01_EXCLUDED_SIGNALS)[number];
+
+export type LegacyM01ProjectionSource = {
+  readonly statusMap: ReadonlyMap<string, M01StatusEntry>;
+  readonly yardMap: ReadonlyMap<string, string>;
+  readonly testYardKeys: ReadonlySet<string>;
+  readonly branchMap: ReadonlyMap<string, string>;
+  readonly profileByYardMap: ReadonlyMap<string, string>;
+  readonly originAuthorityMap: ReadonlyMap<string, string>;
+  /**
+   * Levantamento obrigatório do que há preso a cada veículo excluído (`collectM01ExcludedSignals`): uma entrada por
+   * excluído, vazia quando não há nada. Sem o mapa, ou com excluído fora dele, a carga recusa antes de escrever.
+   */
+  readonly excludedSignals: ReadonlyMap<string, readonly M01ExcludedSignal[]>;
+};
+
+export type ProjectLegacyM01ProcessesInput = LegacyM01ProjectionSource & {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly cutoverDate: string;
+};
+
+export type LegacyM01ProjectionCounters = {
+  readonly total: number;
+  readonly projected: number;
+  readonly held: number;
+  /** Processo que ESTE MESMO lote já tinha criado (retomada depois de queda): nem recriado, nem pendência. */
+  readonly alreadyLoaded: number;
+  /** Excluídos no sistema antigo: só arquivo. total = projected + held + alreadyLoaded + excluded. */
+  readonly excluded: number;
+  readonly pendingByReason: Readonly<Record<string, number>>;
+  readonly excludedByReason: Readonly<Record<string, number>>;
+  /** Avisos à parte da soma: o registro teve destino e mesmo assim alguém precisa olhar. */
+  readonly noticesByReason: Readonly<Record<string, number>>;
+};
+
+export interface LegacyImportRepository {
+  createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  /** B-GRV-IDEMPOTENCIA D2 — lote novo + lease na mesma transação (marca `running`). */
+  createBatchAndAcquireLease?(
+    tenantId: string,
+    input: CreateLegacyImportBatchInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
+  /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
+  acquireLeaseForBatch?(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity>;
+  findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
+  resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */
+  heartbeatLegacyImportLease?(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void>;
+  /** D4 — sucesso: grava `done` e apaga a lease condicionalmente ao dono, na mesma transação. */
+  finishBatchAndReleaseLease?(
+    tenantId: string,
+    batchId: string,
+    input: ResumeLegacyImportBatchInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch>;
+  /** D4 — erro tratado: grava `failed` (só se o fence ainda valer) e apaga a lease condicionalmente. */
+  failBatchAndReleaseLease?(
+    tenantId: string,
+    batchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch>;
+  putRecordMap(tenantId: string, input: PutLegacyRecordMapInput): Promise<LegacyRecordMap>;
+  persistDictionaryEntry(
+    tenantId: string,
+    importBatchId: string,
+    input: PersistLegacyDictionaryEntry,
+  ): Promise<void>;
+  listRecordMapsBySource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    sourceKey: string,
+  ): Promise<readonly LegacyRecordMap[]>;
+  countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
+  commitTable(
+    tenantId: string,
+    input: CommitLegacyImportTableInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
+  /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
+  projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
+  projectGeographicCatalog?(
+    tenantId: string,
+    input: ProjectLegacyGeographicCatalogInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyGeographyCounters>;
+  /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
+  projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
+  /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
+  projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
+  /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
+  projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
+  /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
+  readTenantModules?(tenantId: string): Promise<readonly string[]>;
+  /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
+  projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
+  /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
+  listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
+  listRecordMapsByNormalizedSource(
+    tenantId: string,
+    sourceSystem: string,
+    sourceTable: string,
+    searchKey: string,
+  ): Promise<readonly LegacyRecordMap[]>;
+}
+export class LegacyImportError extends Error {
+  constructor(
+    readonly code:
+      | "invalid_legacy_import_input"
+      | "legacy_import_batch_not_found"
+      | "legacy_import_checkpoint_identity_mismatch"
+      | "legacy_m02_reconciliation_mismatch"
+      | "legacy_import_decision_required",
+    readonly reason: string,
+  ) {
+    super(`${code}: ${reason}`);
+    this.name = "LegacyImportError";
+  }
+}

@@ -1,9 +1,15 @@
-﻿import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { prisma } from "../../../database/prisma.js";
-import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
+import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../../database/rls.js";
 import { AuthSessionRepository } from "../../auth/repositories/auth-session.repository.js";
-import { LocalAuthCredentialRepository } from "../../auth/repositories/local-auth-credential.repository.js";
+import { IdentityLinkEventRepository } from "../../auth/repositories/identity-link-event.repository.js";
+import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
+import {
+  LocalAuthCredentialRepository,
+  type ShareableLocalAuthCredential,
+} from "../../auth/repositories/local-auth-credential.repository.js";
+import { normalizePairIdentity } from "../../auth/services/identity-resolver.js";
 import { EnterpriseAuditLogService } from "../audit/audit-log.service.js";
 import {
   AuditLogRepository,
@@ -12,19 +18,39 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
+import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
+  assertOrganizationViewTargetBelowActor,
+  assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
 import { toUserAuditSnapshot } from "../services/user-audit-snapshot.js";
 import {
+  confirmAccessGrant,
+  confirmCreation,
+  insertCancelledCreation,
+  openCreationLog,
+} from "../services/user-creation-log.js";
+import {
+  EmailInGroupError,
+  LoginAmbiguousInGroupError,
+  LoginNotFoundInGroupError,
+  loginOriginsOf,
+  probeGroupPeers,
+} from "../services/group-peer-probe.js";
+import { isGrantOutsideGroup as checkGrantOutsideGroup } from "../services/grant-group-guard.js";
+import {
   CoreSaasError,
   type AuditEvent,
   type CreateTenantInput,
   type CreateUserInput,
+  type GrantedUserAccess,
+  type GrantUserAccessInput,
   type InitialCredentialInput,
   type ListTenantOptions,
   type Tenant,
@@ -43,6 +69,16 @@ type PrismaTenant = Awaited<ReturnType<TenantRepository["create"]>>;
 type PrismaUser = NonNullable<Awaited<ReturnType<UserRepository["findByIdForTenant"]>>>;
 type PrismaAuditLog = Awaited<ReturnType<AuditLogRepository["create"]>>;
 
+// B-APP-ORG-2S (S1) — orcamento da transacao da criacao: espera por conexao, duracao da transacao
+// e timeouts locais de trava/statement. Estourar o lock (a outra criacao do mesmo e-mail segurando
+// a linha 'em_curso') vira 503 `creation_unavailable` (K14) e nada muda.
+export const USER_CREATION_BUDGET = {
+  maxWait: 5_000,
+  timeout: 15_000,
+  lockTimeoutMs: 2_000,
+  statementTimeoutMs: 5_000,
+} as const;
+
 export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   constructor(
     private readonly prismaClient: PrismaClient = prisma,
@@ -51,6 +87,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
     private readonly roles = new RoleRepository(),
     private readonly userRoles = new UserRoleRepository(),
     private readonly auditLogs = new AuditLogRepository(),
+    private readonly provisionYardChecklists: YardProvisioner = provisionYardChecklistTemplates,
   ) {}
 
   async createTenant(input: CreateTenantInput): Promise<Tenant> {
@@ -80,6 +117,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         outcome: "success",
         severity: "info",
       });
+
+      if (hasYardModule(input.modules)) await this.provisionYardChecklists(tx, { tenantId: tenant.id, actorUserId: null, trigger: "organization_created" }); // PROV-GANCHO-CRIACAO
 
       return mapTenantFromPrisma(tenant);
     });
@@ -111,11 +150,29 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   }
 
   async createUser(input: CreateUserInput, credential?: InitialCredentialInput): Promise<User> {
-    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+    if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
+      throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
+    }
+
+    return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, async (tx) => {
       const txUsers = new UserRepository(tx);
       const txRoles = new RoleRepository(tx);
       const txUserRoles = new UserRoleRepository(tx);
       const txAudit = new AuditLogRepository(tx);
+
+      // Step 0 (B-SEG-ADMIN-ESCOPO): a TRAVA DA ORGANIZAÇÃO, a mesma linha e o mesmo modo de `updateUser` (FOR NO KEY
+      // UPDATE não segura as inserções que referenciam a organização). Vem antes de qualquer gravação, na ordem de
+      // `updateUser`: quem espera aqui ainda não segura nada da organização.
+      if (input.firstManagerScope) {
+        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+      }
+
+      // B-APP-ORG-2S (S1) — a trava do e-mail unico no grupo: primeira gravacao e a linha 'em_curso'
+      // (o indice unico parcial segura a outra criacao do mesmo e-mail), depois a volta patio a patio.
+      const creationSeq = await openCreationLog(tx, input);
+      const peers = await probeGroupPeers(tx, input);
+
+      if (peers.users > 0) throw new EmailInGroupError();
 
       // Step 1: create user record
       const user = await txUsers.createWithRoleAssignments({
@@ -125,6 +182,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         email: input.email,
         status: input.status ?? "active",
       });
+      await confirmCreation(tx, input, creationSeq, user.id);
 
       // Step 2: assign roles — if any fail, the whole transaction rolls back (no orphaned user)
       for (const role of input.roles.map((value) => validateRole(value))) {
@@ -142,13 +200,34 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         });
       }
 
+      // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
+      // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
+      // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
+      // quem criou de fato, na plataforma, vai na auditoria abaixo.
+      let grantedOrganizationScope = false;
+      if (input.firstManagerScope) {
+        const activeOrganizationManagers = await tx.userAccessScope.count({
+          where: { tenant_id: input.tenantId, scope_type: "ORGANIZATION", user: { status: "active" } },
+        });
+
+        if (activeOrganizationManagers === 0) {
+          await tx.userAccessScope.create({
+            data: {
+              tenant_id: input.tenantId,
+              user_id: user.id,
+              scope_type: "ORGANIZATION",
+              created_by: user.id,
+              updated_by: user.id,
+            },
+          });
+          grantedOrganizationScope = true;
+        }
+      }
+
       // Step 2b (B-O6R-01 §3.4): identidade global + vínculo explícito + evento 'backfill' na
       // MESMA transação da criação do usuário. O create() do vínculo é seguro aqui porque o
       // store roda dentro de withTenantRls (GUC de tenant posto quando o RETURNING é avaliado);
       // os INSERTs de identidade e de evento vão pelo caminho SEM RETURNING (§3.1).
-      const { normalizePairIdentity } = await import(
-        "../../auth/services/identity-resolver.js"
-      );
       await normalizePairIdentity(tx, input.tenantId, user.id);
 
       // Step 2c (B-USERS-ACESSO-SEG, S2 — Achado 1): a credencial local do usuário novo, na MESMA transação
@@ -191,12 +270,160 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           branchCount: input.branchIds?.length ?? 0,
           // S2/S8: só o FATO de que nasceu uma credencial provisória — nunca a senha nem o hash.
           temporaryCredential: credential !== undefined,
+          // B-SEG-ADMIN-ESCOPO — o alcance total que nasceu aqui e quem, na plataforma, criou o administrador.
+          accessScope: grantedOrganizationScope ? "ORGANIZATION" : undefined,
+          platformActorUserId: input.platformActorUserId,
         },
       });
 
       const savedUser = await txUsers.findByIdForTenant(user.id, input.tenantId);
 
       return mapUserFromPrisma(savedUser ?? user);
+    });
+  }
+
+  async grantAccess(input: GrantUserAccessInput): Promise<GrantedUserAccess> {
+    return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, async (tx) => {
+      const txUsers = new UserRepository(tx);
+      const txRoles = new RoleRepository(tx);
+      const txUserRoles = new UserRoleRepository(tx);
+      const credentials = new LocalAuthCredentialRepository(tx);
+      // B-APP-ORG-2S (S2a) — a concessao passa pela MESMA linha 'em_curso' e pela MESMA volta da criacao
+      // (1.8.1 §3): quem chega depois espera, e a volta le a vigencia do grupo na hora.
+      const creationSeq = await openCreationLog(tx, input);
+      const peers = await probeGroupPeers(tx, input);
+
+      // 0 identidade no grupo vigente: o 404 uniforme (G3, G4, G6). Mais de uma (legado): 409, nada criado (G5).
+      if (peers.identityIds.length === 0) throw new LoginNotFoundInGroupError();
+      if (peers.identityIds.length > 1) throw new LoginAmbiguousInGroupError();
+
+      const user = await txUsers.createWithRoleAssignments({
+        tenant_id: input.tenantId,
+        branch_id: null,
+        name: input.name,
+        email: input.email,
+        status: "active",
+      });
+      // A identidade do login que ja existe no grupo, nunca uma identidade nova para o par de Y (MS3).
+      const identityId = peers.identityIds[0];
+
+      // A credencial do par de origem, lida com FOR SHARE no contexto de RLS do patio de origem (papel sem
+      // bypass): a troca de senha em voo termina antes, e a copia sai com o hash que ficou (MD2).
+      const loginOrigins = loginOriginsOf(peers.origins, identityId);
+      if (loginOrigins.length === 0) throw new LoginNotFoundInGroupError();
+      if (loginOrigins.length > 1) throw new LoginAmbiguousInGroupError();
+      const originTenantId = loginOrigins[0].tenantId;
+      let origin: ShareableLocalAuthCredential | null = null;
+
+      try {
+        await setTenantRlsContext(tx, originTenantId);
+        origin = await credentials.findForShareByEmailForTenant(input.email, originTenantId);
+      } catch (error) {
+        // A reposicao do GUC nunca toma o lugar do erro que ja esta subindo (1.8.3.17, I1): o prazo esgotado na
+        // leitura da origem chega inteiro a quem responde 503. So a falha da reposicao e engolida.
+        await setTenantRlsContext(tx, input.tenantId).catch(() => undefined);
+        throw error;
+      }
+
+      await setTenantRlsContext(tx, input.tenantId);
+
+      if (!origin) throw new LoginNotFoundInGroupError();
+
+      const role = await txRoles.findByKeyForTenant("field_technician", input.tenantId);
+      if (!role) throw new Error("Role is not assignable to tenant: field_technician");
+      await txUserRoles.assignRole({
+        tenant_id: input.tenantId,
+        user_id: user.id,
+        role_id: role.id,
+        branch_id: null,
+      });
+
+      const actorId = isUuid(input.actorUserId ?? "")
+        ? (
+            await tx.user.findFirst({
+              where: { id: input.actorUserId!, tenant_id: input.tenantId },
+              select: { id: true },
+            })
+          )?.id ?? null
+        : null;
+
+      const link = await new IdentityLinkRepository(tx).createForPair({
+        identity_id: identityId,
+        tenant_id: input.tenantId,
+        user_id: user.id,
+        attached_via: "concessao",
+      });
+      await new IdentityLinkEventRepository(tx).append({
+        link_id: link.id,
+        from_identity_id: null,
+        to_identity_id: identityId,
+        event: "concessao",
+        tenant_id: input.tenantId,
+        user_id: user.id,
+        actor_tenant_id: input.tenantId,
+        actor_user_id: actorId,
+      });
+      await credentials.insertCopy(input.tenantId, user.id, origin);
+      await confirmAccessGrant(tx, input, creationSeq, user.id, originTenantId);
+
+      await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
+        tenantId: input.tenantId,
+        actorId,
+        actorType: actorId ? "user" : "system",
+        action: "user.access_granted",
+        resourceType: "user",
+        resourceId: user.id,
+        outcome: "success",
+        severity: "info",
+        metadata: {
+          email: user.email,
+          role: "field_technician",
+          temporary_credential_pending: origin.must_change_password,
+        },
+      });
+
+      const savedUser = await txUsers.findByIdForTenant(user.id, input.tenantId);
+
+      // Uso interno do processo: a identidade e o patio de origem nunca saem pela rota (G1, MS9).
+      return { user: mapUserFromPrisma(savedUser ?? user), identityId, originTenantId };
+    });
+  }
+
+
+  // B-APP-ORG-2S (S1) — o registro do perdedor, em transacao curta propria: linha 'cancelado' com
+  // numero maior que o do vencedor e a auditoria do patio que tentou. Nunca guarda o patio vencedor.
+  async recordCancelledCreation(tenantId: string, email: string, actorUserId?: string): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      await insertCancelledCreation(tx, { tenantId, email, actorUserId }, "email_in_group");
+
+      const actorId = isUuid(actorUserId ?? "")
+        ? (
+            await tx.user.findFirst({
+              where: { id: actorUserId!, tenant_id: tenantId },
+              select: { id: true },
+            })
+          )?.id ?? null
+        : null;
+
+      await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
+        tenantId,
+        actorId,
+        actorType: actorId ? "user" : "system",
+        action: "user.created",
+        resourceType: "user",
+        resourceId: null,
+        outcome: "denied",
+        severity: "warning",
+        metadata: { email },
+      });
+    });
+  }
+
+  // B-APP-ORG-2S-c (SC, X6) — o par `concessao` cuja origem saiu do grupo, lido sob o contexto do
+  // próprio pátio. Só leitura: o desfecho (inativar, revogar, auditar) acontece na guarda, no uso.
+  async isGrantOutsideGroup(tenantId: string, userId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      return checkGrantOutsideGroup(tx, tenantId, userId);
     });
   }
 
@@ -248,6 +475,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         current: currentState,
         next: nextState,
       });
+
+      assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
+      assertRoleAssignmentWithinHierarchy({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto
@@ -375,6 +605,25 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       if (!current) {
         throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${input.userId}`);
       }
+
+      // Passo 3-bis: a hierarquia, com o poder do alvo pelas mesmas duas fontes da redefinição de senha (as permissões dos
+      // perfis dele e as concessões individuais não revogadas). As chaves de perfil vão CRUAS: a desconhecida falha fechada.
+      const power = await tx.user.findFirst({
+        where: { id: input.userId, tenant_id: input.tenantId },
+        select: {
+          role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+        },
+      });
+      assertOrganizationViewTargetBelowActor({
+        actorRoles: input.actorRoles,
+        isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId,
+        targetRoles: (power?.role_assignments ?? []).map(({ role }) => role.key),
+        targetPermissionKeys: [
+          ...(power?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+          ...(power?.permission_grants ?? []).map(({ permission }) => permission.key),
+        ],
+      });
 
       const currentRoles = mapRoleAssignmentsFromPrisma(current.role_assignments);
       const has = currentRoles.includes(ORGANIZATION_VIEW_ROLE);
@@ -591,6 +840,7 @@ export function mapUserFromPrisma(user: PrismaUser): User {
       user.branch_id,
       ...(user.role_assignments ?? []).map((assignment) => assignment.branch_id),
     ]),
+    teams: mapUserTeamsFromPrisma(user.team_memberships ?? []),
     status: mapUserStatus(user.status),
     createdAt: user.created_at,
   };
@@ -610,6 +860,15 @@ export function mapAuditLogFromPrisma(
   };
 }
 
+export function mapUserTeamsFromPrisma(
+  members: ReadonlyArray<{ readonly team: { readonly id: string; readonly name: string; readonly type: string } }>,
+): { id: string; name: string; type: string }[] {
+  return members.map((member) => ({
+    id: member.team.id,
+    name: member.team.name,
+    type: member.team.type,
+  }));
+}
 export function mapRoleAssignmentsFromPrisma(
   assignments: ReadonlyArray<{ readonly role: { readonly key: string } }>,
 ): Role[] {
@@ -621,7 +880,7 @@ export function mapRoleAssignmentsFromPrisma(
   );
 }
 
-function createTenantSlug(name: string): string {
+export function createTenantSlug(name: string): string {
   const baseSlug = name
     .trim()
     .toLowerCase()
@@ -634,7 +893,7 @@ function createTenantSlug(name: string): string {
 }
 
 function mapTenantStatus(status: string): TenantStatus {
-  return status === "inactive" ? "inactive" : "active";
+  return status === "active" ? "active" : "inactive";
 }
 
 function mapUserStatus(status: string): UserStatus {

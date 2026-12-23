@@ -1,16 +1,30 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
-import { computeEventHash, genesisHash } from "./impound.hashchain.js";
+import { buildImpoundAccessScopeSql, type ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
+import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
+import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
+import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
-import type { CanonicalValue, CustodyEventType } from "./impound.types.js";
+import {
+  emptyTrailCounts,
+  normalizePlateQuery,
+  type QueueVehicleSummary,
+  type ToNotifySnapshot,
+  type TrailCounts,
+  type TrailPage,
+  type TrailQuery,
+} from "./impound.notification-queue.js";
 import {
   buildNotificationEventPayload,
   type NotificationEventAction,
   type NotificationRepository,
 } from "./impound.notifications.repository.js";
 import {
+  canRegisterPerformedResource,
   NotificationError,
   type IssueNotificationInput,
   type ListNotificationsInput,
@@ -20,16 +34,37 @@ import {
   type NotificationKind,
   type NotificationScheduleContext,
   type NotificationStatus,
+  type ProcessLocation,
   type ProcessNotification,
+  type RegisterPerformedNotificationInput,
+  type RegisterPerformedOutcome,
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-type LockedProcessRow = {
-  readonly custody_seq_head: number;
-  readonly custody_hash_head: string | null;
-};
+// B-LEG-M08-05 (E4.5) — situação de entrega da notificação `pn`, no SQL. As MESMAS regras da função pura
+// `summarizeDelivery` (a paridade é provada no T-D6):
+//   aguardando retorno      = existe envio não anulado e sem retorno;
+//   devolvida sem entrega   = o ÚLTIMO envio não anulado (maior sent_at; no empate, maior sequence) tem resultado
+//                             diferente de DELIVERED. Sem envio, ou com o último ainda em aberto, não conta.
+const AWAITING_RETURN_SQL = Prisma.sql`EXISTS (
+        SELECT 1 FROM process_notification_dispatches open_dispatch
+        WHERE open_dispatch.tenant_id = pn.tenant_id AND open_dispatch.notification_id = pn.id
+          AND open_dispatch.voided_at IS NULL AND open_dispatch.returned_at IS NULL
+      )`;
+const RETURNED_UNDELIVERED_SQL = Prisma.sql`COALESCE((
+        SELECT last_dispatch.result FROM process_notification_dispatches last_dispatch
+        WHERE last_dispatch.tenant_id = pn.tenant_id AND last_dispatch.notification_id = pn.id
+          AND voided_at IS NULL
+        ORDER BY sent_at DESC, sequence DESC
+        LIMIT 1
+      ), 'DELIVERED') <> 'DELIVERED'`;
+
+// B-LEG-M13-05a — ordem canônica das notificações: vencimento DESC, desempate id ASC. Fragmento ÚNICO compartilhado
+// por listTrail e pelo braço vivo do relatório de editais, para que a mutação M-ED-04 (remover o desempate `id`)
+// afete AMBAS as leituras sem duplicar o literal (âncora medida 1× via grep).
+const NOTIFICATION_STABLE_ORDER = Prisma.sql`ORDER BY pn.due_at DESC, pn.id ASC`;
 
 // Repositório de baixo nível sobre um executor de tx. markDue/issue/waive rodam FOR UPDATE do processo + INSERT/
 // UPDATE da projeção + append do CustodyEvent NOTIFICATION (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -39,11 +74,23 @@ export class PrismaNotificationRepository implements NotificationRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
-    const rows = await this.client.processNotification.findMany({
-      where: { tenant_id: input.tenantId, process_id: input.processId },
-      orderBy: [{ due_at: "asc" }, { created_at: "asc" }],
-    });
-    return rows.map(mapNotification);
+    const [rows, process] = await Promise.all([
+      this.client.processNotification.findMany({
+        where: { tenant_id: input.tenantId, process_id: input.processId },
+        orderBy: [{ due_at: "asc" }, { created_at: "asc" }],
+      }),
+      this.client.impoundProcess.findFirst({
+        where: { tenant_id: input.tenantId, id: input.processId },
+        include: { financial_institution: { select: { name: true } } },
+      }),
+    ]);
+    // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims ⇒ 404
+    // uniforme (indistinguível de ID inexistente), mesmo com lista vazia. O recorte de pátio (F07a) é do serviço, antes daqui.
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const financialInstitutionName = process.financial_institution?.name;
+    return rows.map((row) => ({ ...mapNotification(row), financialInstitutionName }));
   }
 
   async findNotificationById(tenantId: string, notificationId: string): Promise<ProcessNotification | undefined> {
@@ -52,7 +99,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
   }
 
   async markDue(input: MarkDueInput): Promise<MarkDueResult> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -84,12 +131,12 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw error;
     }
     const notification = mapNotification(row);
-    await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "due", input.occurredAt, input.actorId);
+    await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "due"), input.occurredAt, input.actorId);
     return { created: true, notification };
   }
 
   async issue(input: IssueNotificationInput): Promise<ProcessNotification> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -102,6 +149,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         issued_at: input.issuedAt,
         channel: input.channel,
         recipient_ref: input.recipientRef ?? null,
+        issue_note: input.issueNote ?? null,
         updated_by: input.actorId ?? null,
       },
     });
@@ -132,7 +180,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         },
       });
     }
-    const appended = await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "issued", input.occurredAt, input.actorId);
+    const appended = await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "issued"), input.occurredAt, input.actorId);
     // Ω5P PR-20 — captura de interop na MESMA tx da EMISSÃO efetiva (I6 marco de origem). SÓ ISSUED alimenta a fila
     // (DUE/WAIVED não são "emissão" no sentido do art.9º III-IV) — nunca chama Sivec real.
     await appendOutboxEventTx(this.client, {
@@ -142,11 +190,52 @@ export class PrismaNotificationRepository implements NotificationRepository {
       payload: buildOutboxPayloadFromCustodyEvent(appended),
       occurredAt: input.occurredAt,
     });
+    // B-LEG-M08-05 (E1.5) — envio nº 1 com o MESMO executor (this.client): se o banco recusar o envio, a emissão,
+    // o evento da cadeia e a linha da fila caem juntos e a notificação continua DUE.
+    // E4.3 — `insertFirst` não grava evento: o `dispatched` do envio nº 1 é encadeado AQUI, logo depois do `issued`
+    // (n+1 e n+2), com a cabeça que o `issued` devolveu. A fila de interoperabilidade segue com a linha da emissão só.
+    if (input.firstDispatch) {
+      const first = await new PrismaNotificationDispatchRepository(this.client).insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        notificationKind: notification.kind,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+      await appendNotificationEventTx(
+        this.client,
+        input.tenantId,
+        input.processId,
+        { custody_seq_head: appended.seq, custody_hash_head: appended.hash },
+        buildDispatchEventPayload(notification.kind, first, "dispatched"),
+        input.occurredAt,
+        input.actorId,
+      );
+    }
     return notification;
   }
 
+  async loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ yard_id: string | null; profile_id: string | null }>>`
+      SELECT yard_id, profile_id FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+    `;
+    const row = rows[0];
+    if (!row) return undefined;
+    return { yardId: row.yard_id ?? undefined, authorityId: row.profile_id ?? undefined };
+  }
+
+  // B-LEG-M05-06 F1 — registro antecipado, na MESMA tx do executor (this.client). A autorização de pátio/autoridade
+  // é re-verificada SOB O LOCK (R1 C2), com o leitor canônico ligado ao próprio executor (M-14) e o predicado único
+  // (M-13); recusa ⇒ 404 uniforme. Linha existente ⇒ already_registered (M-23).
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    return createAndFinishPerformed(this.client, input);
+  }
+
   async waive(input: WaiveNotificationInput): Promise<ProcessNotification> {
-    const locked = await this.lockProcess(input.tenantId, input.processId);
+    const locked = await lockProcessTx(this.client, input.tenantId, input.processId);
     if (!locked) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -159,7 +248,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be waived.");
     }
     const notification = mapNotification(updated[0]);
-    await this.appendNotificationEventTx(input.tenantId, input.processId, locked, notification, "waived", input.occurredAt, input.actorId);
+    await appendNotificationEventTx(this.client, input.tenantId, input.processId, locked, buildNotificationEventPayload(notification, "waived"), input.occurredAt, input.actorId);
     return notification;
   }
 
@@ -194,7 +283,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
     };
   }
 
-  async listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
+  async listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
     // Processos com t0 (entered_at), AINDA correndo o rito (frozen_at NULL), NÃO suspensos (status != JUDICIAL_HOLD)
     // e de perfil PÚBLICO (scope=PUBLIC_AGREEMENT — o privado não roda o rito administrativo do art. 328).
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
@@ -204,21 +293,199 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
         AND ip.status <> 'JUDICIAL_HOLD'
         AND ip.regime_scope = 'PUBLIC_AGREEMENT'
-      ORDER BY ip.entered_at ASC
+        ${afterId ? Prisma.sql`AND ip.id > ${afterId}::uuid` : Prisma.empty}
+      ORDER BY ip.id ASC
       LIMIT ${limit}
     `;
     return rows.map((row) => row.id);
   }
 
-  // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
-  private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
-    const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT custody_seq_head, custody_hash_head
-      FROM impound_processes
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
-      FOR UPDATE
+  // B-LEG-M01-08 — retrato da fila "Veículos a Notificar": os MESMOS candidatos da varredura (t0 set, não congelado,
+  // não suspenso, perfil público) com o regime capturado, mais a trilha deles. Só leitura, dentro do RLS da organização.
+  // B-SEG-RECORTE-PATIO F07a — o recorte de pátio entra ANTES do teto: candidatos de outro pátio não gastam vagas.
+  async loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:queue predicate
+    const candidates = await this.client.$queryRaw<CandidateRow[]>`
+      SELECT ip.id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status,
+             ip.regime_owner_notif_days, ip.regime_notice_edict_day
+      FROM impound_processes ip
+      WHERE ip.tenant_id = ${tenantId}::uuid
+        AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
+        AND ip.status <> 'JUDICIAL_HOLD'
+        AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+        ${scopeSql}
+      ORDER BY ip.entered_at ASC
+      LIMIT ${TO_NOTIFY_CANDIDATE_CAP}
     `;
-    return rows[0];
+    const notifications = await this.client.$queryRaw<NotificationRecord[]>`
+      SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
+        AND ip.status <> 'JUDICIAL_HOLD'
+        AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+        ${scopeSql}
+    `;
+    return {
+      candidates: candidates
+        .filter((row): row is CandidateRow & { entered_at: Date } => row.entered_at !== null)
+        .map((row) => ({
+          ...toVehicleSummary(row),
+          enteredAt: row.entered_at,
+          ownerNotifDays: Number(row.regime_owner_notif_days),
+          noticeEdictDay: Number(row.regime_notice_edict_day),
+        })),
+      notifications: notifications.map(mapNotification),
+    };
+  }
+
+  // B-LEG-M01-08 — trilha da organização paginada NO SERVIDOR (total real), mais recente primeiro. A placa é comparada
+  // sem hífen/espaço/caixa (o filtro só aceita [0-9A-Z] depois de normalizado — não há curinga do usuário no LIKE).
+  async listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    const itemsScopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:trail predicate
+    const totalScopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:total predicate
+    const plate = normalizePlateQuery(query.plate) ?? null;
+    const status = query.status ?? null;
+    const kind = query.kind ?? null;
+    const delivery = query.delivery ?? null;
+    const offset = (query.page - 1) * query.pageSize;
+    const rows = await this.client.$queryRaw<TrailRow[]>`
+      SELECT pn.id, pn.tenant_id, pn.process_id, pn.kind, pn.status, pn.due_at, pn.issued_at, pn.channel, pn.recipient_ref,
+             pn.issue_note,
+             pn.reason, pn.created_by, pn.updated_by, pn.created_at, pn.updated_at,
+             ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status AS process_status
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${status}::text IS NULL OR pn.status = ${status}::text)
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
+        ${itemsScopeSql}
+      ${NOTIFICATION_STABLE_ORDER}
+      LIMIT ${query.pageSize} OFFSET ${offset}
+    `;
+    const totals = await this.client.$queryRaw<Array<{ total: number }>>`
+      SELECT count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${status}::text IS NULL OR pn.status = ${status}::text)
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
+        AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
+        ${totalScopeSql}
+    `;
+    return {
+      items: rows.map((row) => ({
+        notification: mapNotification(row),
+        vehicle: toVehicleSummary({ ...row, id: row.process_id, status: row.process_status }),
+      })),
+      total: Number(totals[0]?.total ?? 0),
+    };
+  }
+
+  // B-LEG-M13-05a — braço vivo do edital mensal: notificações COMPLEMENTARY_EDICT do mês civil (intervalo semi-aberto
+  // local [from, toExclusive)), escopo branch/pátio (espelho EXATO de report.repository) e/ou unidade (espelho EXATO de
+  // authority-portal-queue). Conjunto COMPLETO ordenado (sem LIMIT/OFFSET): a paginação e a mesclagem com o braço
+  // histórico vivem no repositório do relatório. Escopo ausente = organização inteira; escopo/vetor vazio = [] fail-closed.
+  async listEdictNotifications(input: EdictNotificationQuery): Promise<EdictNotificationRow[]> {
+    const unitIds = input.unitIds ? [...input.unitIds] : undefined;
+    if (unitIds !== undefined && unitIds.length === 0) return [];
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`pn.tenant_id = ${input.tenantId}::uuid`,
+      Prisma.sql`pn.kind = ${input.kind}`,
+      Prisma.sql`pn.due_at >= ${input.from}`,
+      Prisma.sql`pn.due_at < ${input.toExclusive}`,
+    ];
+    if (input.status) conditions.push(Prisma.sql`pn.status = ${input.status}`);
+    if (input.allowedBranchIds || input.allowedYardIds) {
+      const branchIds = [...(input.allowedBranchIds ?? [])];
+      const yardIds = [...(input.allowedYardIds ?? [])];
+      if (branchIds.length === 0 && yardIds.length === 0) {
+        conditions.push(Prisma.sql`FALSE`); // fail-closed: filtros presentes mas vazios
+      } else {
+        const scopeOr: Prisma.Sql[] = [];
+        if (branchIds.length > 0) scopeOr.push(Prisma.sql`COALESCE(ip.branch_id, y.branch_id) = ANY(${branchIds}::uuid[])`);
+        if (yardIds.length > 0) scopeOr.push(Prisma.sql`ip.yard_id = ANY(${yardIds}::uuid[])`);
+        conditions.push(Prisma.sql`(${Prisma.join(scopeOr, " OR ")})`);
+      }
+    }
+    const unitJoin = unitIds ? Prisma.sql`JOIN work_orders wo ON wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id` : Prisma.sql``;
+    if (unitIds) conditions.push(Prisma.sql`wo.authority_unit_id = ANY(${unitIds}::uuid[])`);
+    return this.client.$queryRaw<EdictNotificationRow[]>`
+      SELECT pn.id, pn.process_id, pn.status, pn.channel, pn.due_at,
+             ip.removal_document_number, ip.owner_name, ip.vehicle_plate, ip.vehicle_chassis,
+             ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color,
+             fi.name AS creditor_name
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      LEFT JOIN financial_institutions fi ON fi.tenant_id = ip.tenant_id AND fi.id = ip.financial_institution_id
+      LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+      ${unitJoin}
+      WHERE ${Prisma.join(conditions, " AND ")}
+      ${NOTIFICATION_STABLE_ORDER}
+    `;
+  }
+
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:status predicate
+    const plate = normalizePlateQuery(filter.plate) ?? null;
+    const kind = filter.kind ?? null;
+    const rows = await this.client.$queryRaw<Array<{ status: string; total: number }>>`
+      SELECT pn.status, count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        ${scopeSql}
+      GROUP BY pn.status
+    `;
+    const counts = emptyTrailCounts();
+    for (const row of rows) {
+      if (row.status in counts) counts[row.status as NotificationStatus] = Number(row.total);
+    }
+    return counts;
+  }
+
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:delivery predicate
+    const plate = normalizePlateQuery(filter.plate) ?? null;
+    const kind = filter.kind ?? null;
+    const rows = await this.client.$queryRaw<Array<{ awaiting_return: number; returned_undelivered: number }>>`
+      SELECT count(*) FILTER (WHERE ${AWAITING_RETURN_SQL})::int AS awaiting_return,
+             count(*) FILTER (WHERE ${RETURNED_UNDELIVERED_SQL})::int AS returned_undelivered
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid
+        AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
+        AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        ${scopeSql}
+    `;
+    return {
+      awaitingReturn: Number(rows[0]?.awaiting_return ?? 0),
+      returnedUndelivered: Number(rows[0]?.returned_undelivered ?? 0),
+    };
+  }
+
+  async preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<NotificationChannel | undefined> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:channel predicate
+    const rows = await this.client.$queryRaw<Array<{ channel: string; total: number }>>`
+      SELECT pn.channel, count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid AND pn.status = 'ISSUED' AND pn.channel IS NOT NULL
+        ${scopeSql}
+      GROUP BY pn.channel
+      ORDER BY total DESC, pn.channel ASC
+      LIMIT 1
+    `;
+    return rows[0]?.channel as NotificationChannel | undefined;
   }
 
   // Distingue 404 (inexistente) de 409 (já ISSUED/WAIVED) quando o updateMany guardado por status=DUE afeta 0 linhas.
@@ -231,74 +498,6 @@ export class PrismaNotificationRepository implements NotificationRepository {
       throw new NotificationError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "The notification was not found for this process.");
     }
     throw new NotificationError(409, "NOTIFICATION_CONFLICT", "not_due", "Only a DUE notification can be issued or waived.");
-  }
-
-  // RÉPLICA FIEL de charge-prisma.repository.ts:appendChargeEventTx (reusando as PURAS): computa seq/prev/hash,
-  // INSERE o custody_event NOTIFICATION (P2002 no seq → 409), atualiza a âncora custody_seq_head/custody_hash_head
-  // e grava o cross-anchor em audit_logs (MESMA action/entity/metadata do impound → o verifyChain reconcilia e
-  // continua `valid` após NOTIFICATION intercalado). §2.8: payload/audit SEM recipient_ref/PII/tenant_id.
-  private async appendNotificationEventTx(
-    tenantId: string,
-    processId: string,
-    head: LockedProcessRow,
-    notification: ProcessNotification,
-    action: NotificationEventAction,
-    occurredAt: Date,
-    actorId?: string,
-  ): Promise<{ readonly id: string; readonly seq: number; readonly hash: string; readonly payload: CanonicalValue }> {
-    const draft: { readonly type: CustodyEventType; readonly payload: CanonicalValue; readonly occurredAt: Date; readonly actorId?: string } = {
-      type: "NOTIFICATION",
-      payload: buildNotificationEventPayload(notification, action),
-      occurredAt,
-      actorId,
-    };
-    const seq = head.custody_seq_head + 1;
-    const prevHash = head.custody_hash_head ?? genesisHash(tenantId, processId);
-    const hash = computeEventHash({
-      prevHash,
-      seq,
-      type: draft.type,
-      payload: draft.payload,
-      occurredAt: draft.occurredAt,
-      actorId: draft.actorId ?? null,
-    });
-    let eventRow;
-    try {
-      eventRow = await this.client.custodyEvent.create({
-        data: {
-          tenant_id: tenantId,
-          process_id: processId,
-          seq,
-          type: draft.type,
-          payload: draft.payload as Prisma.InputJsonValue,
-          occurred_at: draft.occurredAt,
-          actor_id: draft.actorId ?? null,
-          prev_hash: prevHash,
-          hash,
-        },
-      });
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new NotificationError(409, "NOTIFICATION_CONFLICT", "concurrent_custody_append", "A concurrent custody append raced this one; retry.");
-      }
-      throw error;
-    }
-    // Mantém a âncora do agregado sincronizada com a cadeia (denuncia DELETE da ponta).
-    await this.client.impoundProcess.update({
-      where: { id: processId },
-      data: { custody_seq_head: seq, custody_hash_head: hash },
-    });
-    await this.client.auditLog.create({
-      data: {
-        tenant_id: tenantId,
-        actor_user_id: draft.actorId ?? null,
-        action: "impound.custody_event.appended",
-        entity: "custody_event",
-        entity_id: eventRow.id,
-        metadata: { processId, seq, hash },
-      },
-    });
-    return { id: eventRow.id, seq, hash, payload: draft.payload };
   }
 }
 
@@ -323,6 +522,16 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).issue(input));
   }
 
+  loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadProcessLocation(tenantId, processId));
+  }
+
+  // B-LEG-M05-06 F1 — TODO o ato (lock + autorização + projeção + attachment + eventos + outbox + 1º envio) numa só
+  // transação RLS. Qualquer falha ⇒ rollback total (T-08). M-09 (duas transações) deixa a projeção persistida.
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => createAndFinishPerformed(tx, input));
+  }
+
   waive(input: WaiveNotificationInput): Promise<ProcessNotification> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).waive(input));
   }
@@ -331,14 +540,163 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadScheduleContext(tenantId, processId));
   }
 
-  listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit));
+  listNotificationCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit, afterId));
+  }
+
+  loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadToNotifySnapshot(tenantId, scope));
+  }
+
+  listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listTrail(tenantId, query, scope));
+  }
+
+  listEdictNotifications(input: EdictNotificationQuery): Promise<EdictNotificationRow[]> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).listEdictNotifications(input));
+  }
+
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter, scope));
+  }
+
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByDelivery(tenantId, filter, scope));
+  }
+
+  preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<NotificationChannel | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).preferredChannel(tenantId, scope));
   }
 }
 
 export async function createPrismaNotificationRepository(): Promise<RlsPrismaNotificationRepository> {
   const { prisma } = await import("../../database/prisma.js");
   return new RlsPrismaNotificationRepository(prisma);
+}
+
+// ── B-LEG-M05-06 F1: registro antecipado (projeção + fecho, numa transação) ──────────────────────────────────
+type PerformedPrepared =
+  | { readonly outcome: "already_registered" }
+  | { readonly outcome: "created"; readonly notification: ProcessNotification; readonly head: LockedProcessRow };
+
+// Etapa 1 (sob o lock): autoriza pátio/autoridade, re-checa existência e cria a projeção ISSUED. NÃO encadeia
+// eventos/outbox/envio (fica no fecho). Devolve a cabeça da cadeia lida sob o lock, para o fecho encadear a partir dela.
+async function createPerformedProjection(tx: PrismaExecutor, input: RegisterPerformedNotificationInput): Promise<PerformedPrepared> {
+  if (input.kind !== "OWNER_INITIAL") {
+    throw new NotificationError(400, "NOTIFICATION_INVALID", "kind_not_allowed", "Only OWNER_INITIAL can be registered as performed.");
+  }
+  const lockedRows = await tx.$queryRaw<Array<{ custody_seq_head: number; custody_hash_head: string | null; yard_id: string | null; profile_id: string | null }>>`
+    SELECT custody_seq_head, custody_hash_head, yard_id, profile_id
+    FROM impound_processes
+    WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+    FOR UPDATE
+  `;
+  const located = lockedRows[0];
+  if (!located) {
+    throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const performedReader = { listByUserForTenant: (u: string, t: string) => resolveCanonicalUserAccessScopes(tx as Prisma.TransactionClient, u, t) };
+  const performedScope = await resolveActorAccessScope(performedReader, { userId: input.actorId, tenantId: input.tenantId });
+  const performedResource = { yardId: located.yard_id ?? undefined, authorityId: located.profile_id ?? undefined };
+  if (!canRegisterPerformedResource(performedScope, performedResource)) {
+    throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const existingRows = await tx.$queryRaw<Array<{ one: number }>>`
+    SELECT 1 AS one FROM process_notifications
+    WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = ${input.kind}
+    LIMIT 1
+  `;
+  const existingPerformedRow = existingRows.length > 0;
+  if (existingPerformedRow) return { outcome: "already_registered" } as const;
+  const performedStatus = "ISSUED" as const;
+  let row;
+  try {
+    row = await tx.processNotification.create({
+      data: {
+        id: input.notificationId, // performed projection
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: input.kind,
+        status: performedStatus,
+        due_at: input.dueAt,
+        issued_at: input.issuedAt,
+        channel: input.channel,
+        recipient_ref: input.recipientRef ?? null,
+        issue_note: input.issueNote ?? null,
+        created_by: input.actorId,
+        updated_by: input.actorId,
+      },
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return { outcome: "already_registered" } as const;
+    throw error;
+  }
+  return {
+    outcome: "created",
+    notification: mapNotification(row),
+    head: { custody_seq_head: located.custody_seq_head, custody_hash_head: located.custody_hash_head },
+  };
+}
+
+// Etapa 2 (MESMA tx, após a projeção): comprovante + evento issued + outbox NOTIFICATION_ISSUED + 1º envio
+// POSTAL/SNE + evento dispatched. Qualquer erro aqui desfaz tudo (rollback) na transação única — T-08.
+async function finishPerformed(tx: PrismaExecutor, input: RegisterPerformedNotificationInput, prepared: PerformedPrepared): Promise<RegisterPerformedOutcome> {
+  if (prepared.outcome === "already_registered") return prepared;
+  const { notification, head } = prepared;
+  if (input.comprovante) {
+    const proof = { type: input.proofType };
+    await tx.attachment.create({
+      data: {
+        tenant_id: input.tenantId,
+        entity_type: "process_notification",
+        entity_id: input.notificationId,
+        file_name: input.comprovante.fileName ?? null,
+        content_type: input.comprovante.contentType ?? null,
+        checksum_sha256: input.comprovante.checksumSha256 ?? null,
+        storage_provider: input.comprovante.storageProvider ?? null,
+        storage_key: input.comprovante.storageKey ?? null,
+        file_url: input.comprovante.fileUrl,
+        status: "stored",
+        metadata: { kind: input.kind, channel: input.channel, proofType: proof.type },
+        uploaded_by: input.actorId,
+        created_by: input.actorId,
+      },
+    });
+  }
+  const appended = await appendNotificationEventTx(tx, input.tenantId, input.processId, head, buildNotificationEventPayload(notification, "issued"), input.occurredAt, input.actorId);
+  await appendOutboxEventTx(tx, {
+    tenantId: input.tenantId,
+    processId: input.processId,
+    eventType: "NOTIFICATION_ISSUED",
+    payload: buildOutboxPayloadFromCustodyEvent(appended),
+    occurredAt: input.occurredAt,
+  });
+  if (input.firstDispatch) {
+    const first = await new PrismaNotificationDispatchRepository(tx).insertFirst({
+      ...input.firstDispatch,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      notificationId: input.notificationId,
+      notificationKind: input.kind,
+      channel: input.channel,
+      sentAt: input.issuedAt,
+    });
+    await appendNotificationEventTx(
+      tx,
+      input.tenantId,
+      input.processId,
+      { custody_seq_head: appended.seq, custody_hash_head: appended.hash },
+      buildDispatchEventPayload(input.kind, first, "dispatched"),
+      input.occurredAt,
+      input.actorId,
+    );
+  }
+  return { outcome: "created", notification };
+}
+
+async function createAndFinishPerformed(tx: PrismaExecutor, input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+  const prepared = await createPerformedProjection(tx, input);
+  return finishPerformed(tx, input, prepared);
 }
 
 // ── mapper ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -353,6 +711,7 @@ type NotificationRecord = {
   readonly channel: string | null;
   readonly recipient_ref: string | null;
   readonly reason: string | null;
+  readonly issue_note: string | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -371,6 +730,7 @@ function mapNotification(record: NotificationRecord): ProcessNotification {
     channel: (record.channel ?? undefined) as NotificationChannel | undefined,
     recipientRef: record.recipient_ref ?? undefined,
     reason: record.reason ?? undefined,
+    issueNote: record.issue_note ?? undefined,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -378,10 +738,76 @@ function mapNotification(record: NotificationRecord): ProcessNotification {
   };
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const record = error as { readonly code?: unknown; readonly meta?: Record<string, unknown>; readonly message?: unknown };
-  if (record.code === "P2002") return true;
-  const haystack = `${String(record.code ?? "")} ${String(record.meta?.code ?? "")} ${String(record.meta?.message ?? "")} ${String(record.message ?? "")}`.toLowerCase();
-  return haystack.includes("23505") || haystack.includes("process_notifications_kind_idem_key") || haystack.includes("custody_events_tenant_id_process_id_seq_key");
+// B-LEG-M01-08 — teto do retrato da fila (a carga da virada traz ~13,5 mil processos em pátio; o teto fica acima com folga).
+const TO_NOTIFY_CANDIDATE_CAP = 50_000;
+
+type CandidateRow = {
+  readonly id: string;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly status: string;
+  readonly regime_owner_notif_days: number;
+  readonly regime_notice_edict_day: number;
+};
+
+type TrailRow = NotificationRecord & {
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly process_status: string;
+};
+
+// B-LEG-M13-05a — braço vivo do relatório de editais: consulta LEAN (só as colunas do documento+lista) com escopo
+// espelhado de report.repository (branch/pátio) e authority-portal-queue (unidade via work_orders). NÃO pagina aqui:
+// o conjunto é pequeno por contrato e o repositório do relatório mescla com o braço histórico ANTES do serviço fatiar.
+export type EdictNotificationQuery = {
+  readonly tenantId: string;
+  readonly kind: string; // sempre 'COMPLEMENTARY_EDICT' (fixo no contrato 05a)
+  readonly from: Date;
+  readonly toExclusive: Date;
+  readonly status?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly unitIds?: readonly string[];
+};
+
+export type EdictNotificationRow = {
+  readonly id: string;
+  readonly process_id: string;
+  readonly status: string;
+  readonly channel: string | null;
+  readonly due_at: Date;
+  readonly removal_document_number: string | null;
+  readonly owner_name: string | null;
+  readonly creditor_name: string | null;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_chassis: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+};
+
+function toVehicleSummary(row: {
+  readonly id: string;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly entered_at: Date | null;
+  readonly status: string;
+}): QueueVehicleSummary {
+  return {
+    processId: row.id,
+    plate: row.vehicle_plate ?? undefined,
+    brand: row.vehicle_brand ?? undefined,
+    model: row.vehicle_model ?? undefined,
+    color: row.vehicle_color ?? undefined,
+    enteredAt: row.entered_at ?? undefined,
+    processStatus: row.status,
+  };
 }

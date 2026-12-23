@@ -21,6 +21,7 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/module_placeholder_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +45,7 @@ const _tituloPorArquivo = <String, String>{
   'lib/features/work_orders/ui/work_order_approval_request_screen.dart': _acao,
   'lib/features/expenses/ui/expense_list_screen.dart': _acao,
   'lib/features/checklists/ui/checklist_available_screen.dart': _acesso,
+  'lib/features/checklists/ui/yard_processes_screen.dart': _acesso,
   'lib/features/prestador/ui/technician_stock_screen.dart': _acesso,
   'lib/shared/ui/module_placeholder_screen.dart': _acesso,
   'lib/features/location/ui/location_consent_screen.dart': _acesso,
@@ -82,7 +84,6 @@ const _gateMobilePorTela = <String, (String, MobileGate)>{
 
 // Rota do placeholder → regra (`null` = sem regra: o Diagnóstico fora do modo dev, resposta 2.2 do dono).
 const _gatePorRota = <String, (String?, MobileGate?)>{
-  '/approvals': ('aprovacoes', MobileGates.aprovacoes),
   '/diagnostics': (null, null),
 };
 
@@ -338,14 +339,6 @@ BootstrapSession _sessao(
   permissions: PermissionSet(permissoes),
 );
 
-// B-MOBILE-GATE-CHAVE — a sessão que passa no G4 (a régua de aprovar no servidor): o módulo e `work_orders:approve`.
-BootstrapSession _sessaoQueAprova() => _sessao(
-  {'work_orders:approve'},
-  modulos: const [
-    EnabledModule(id: 'approvals', title: 'Aprovações', route: '/approvals'),
-  ],
-);
-
 class _App extends StatelessWidget {
   const _App(this.local, this.sessao);
   final String local;
@@ -430,12 +423,12 @@ void main() {
       expect(achadas.length, referencia);
     });
 
-    test('T1b — as 4 chamadas do placeholder no roteador: literais de '
+    test('T1b — as 2 chamadas do placeholder no roteador: literais de '
         'negócio e os dois roteadores iguais por rota', () {
       final fonte = File('lib/app/router.dart').readAsStringSync();
       final ps = _placeholdersDoRoteador(fonte);
       debugPrint('[T1b] chamadas=${ps.length}');
-      expect(ps.length, 4);
+      expect(ps.length, 2);
 
       final violacoes = <String>[];
       final producao = <String, List<String?>>{};
@@ -475,7 +468,7 @@ void main() {
         (p.producao ? producao : teste)[p.rota ?? '?'] = literais;
       }
 
-      expect(producao.keys.toSet(), {'/approvals', '/diagnostics'});
+      expect(producao.keys.toSet(), {'/diagnostics'});
       for (final rota in producao.keys) {
         if (teste[rota]?.join('|') != producao[rota]!.join('|')) {
           violacoes.add(
@@ -502,39 +495,33 @@ void main() {
       expect(tester.takeException(), isA<AssertionError>());
     });
 
-    testWidgets('T3 — /approvals sem a permissão: estado bloqueado em língua '
-        'de negócio', (tester) async {
-      await tester.pumpWidget(
-        _App('/approvals', _sessao({'work_orders:read'})),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      'APP-GRV-03 deep link approvals não casa rota nem monta placeholder',
+      (tester) async {
+        await tester.pumpWidget(
+          _App(
+            '/approvals',
+            _sessao(
+              {'work_orders:approve'},
+              modulos: const [
+                EnabledModule(
+                  id: 'approvals',
+                  title: 'Aprovações',
+                  route: '/approvals',
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Aprovações'), findsWidgets);
-      expect(find.text(_acesso), findsOneWidget);
-      final textos = _textosSob(tester, find.byType(PermissionBlockedState));
-      expect(textos, isNotEmpty);
-      for (final t in textos) {
-        expect(_problemas(t), isEmpty, reason: 'texto "$t"');
-      }
-    });
-
-    testWidgets('T3 — /approvals com a permissão: cartão "Em breve", sem '
-        'banner de andaime', (tester) async {
-      await tester.pumpWidget(_App('/approvals', _sessaoQueAprova()));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Aprovações'), findsWidgets);
-      final noCartao = find.descendant(
-        of: find.byType(Card),
-        matching: find.text('Em breve'),
-      );
-      expect(noCartao, findsOneWidget);
-      expect(find.text('Preparacao'), findsNothing);
-      expect(find.byType(SyncStatusBanner), findsNothing);
-      for (final t in _textosSob(tester, find.byType(ApprovalDecisionCard))) {
-        expect(_problemas(t), isEmpty, reason: 'texto "$t"');
-      }
-    });
+        expect(find.byType(ModulePlaceholderScreen), findsNothing);
+        expect(find.byType(ApprovalDecisionCard), findsNothing);
+        expect(find.text('Aprovações'), findsNothing);
+        expect(find.text('Em breve'), findsNothing);
+        expect(find.byType(SyncStatusBanner), findsNothing);
+      },
+    );
 
     testWidgets('T3 — /diagnostics fora do modo dev: Diagnóstico indisponível, '
         'sem acesso não permitido', (tester) async {
@@ -556,23 +543,6 @@ void main() {
         expect(_problemas(t), isEmpty, reason: 'texto "$t"');
         expect(t.toLowerCase().contains('administrador'), isFalse);
       }
-    });
-
-    testWidgets('T4 — o gate não mudou: sem a permissão, bloqueado; com ela, '
-        'o cartão', (tester) async {
-      await tester.pumpWidget(
-        _App('/approvals', _sessao({'work_orders:read'})),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(PermissionBlockedState), findsOneWidget);
-      expect(find.byType(ApprovalDecisionCard), findsNothing);
-
-      // Sessão nova = ProviderScope novo (a troca de override não vale no mesmo escopo).
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(_App('/approvals', _sessaoQueAprova()));
-      await tester.pumpAndSettle();
-      expect(find.byType(PermissionBlockedState), findsNothing);
-      expect(find.byType(ApprovalDecisionCard), findsOneWidget);
     });
 
     test('T9 — "fale com o administrador" só onde a chave existe no catálogo '

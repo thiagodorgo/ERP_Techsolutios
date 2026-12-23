@@ -13,6 +13,13 @@ const String kDefaultApiBaseUrl = String.fromEnvironment(
   defaultValue: 'http://10.0.2.2:3000',
 );
 
+/// Portal público, separado do ERP. O login da Autoridade permanece em
+/// [kDefaultApiBaseUrl]; challenge/bootstrap/logout usam esta origem.
+const String kDefaultPortalBaseUrl = String.fromEnvironment(
+  'PORTAL_BASE_URL',
+  defaultValue: 'http://10.0.2.2:3100',
+);
+
 class ApiConfig {
   const ApiConfig({
     this.baseUrl = kDefaultApiBaseUrl,
@@ -51,6 +58,10 @@ Dio createExpenseHttpClient(ApiConfig config) {
 /// B-APP-SESSAO-RENOVA (D4, D5) — o cliente autenticado: põe o token vivo da
 /// sessão em cada pedido e, num 401, pede a renovação à porta única do app
 /// (o notifier). Só o `sessionHttpClient` monta este cliente.
+///
+/// B-APP-ORG (T-b): [boundSessionKey] é a chave da sessão de quando o cliente
+/// nasceu, e [currentSessionKey] lê a da sessão viva. Sem os dois (só os
+/// testes antigos), o cliente nunca recusa, como antes.
 Dio createAuthenticatedHttpClient(
   ApiConfig config, {
   required Future<SessionRenewalOutcome> Function(
@@ -61,6 +72,8 @@ Dio createAuthenticatedHttpClient(
   required Future<void> Function(int requestEpoch) expire,
   required String? Function() currentAccessToken,
   required int Function() currentEpoch,
+  String? boundSessionKey,
+  String? Function()? currentSessionKey,
 }) {
   final dio = createExpenseHttpClient(config);
   dio.interceptors.add(
@@ -70,15 +83,33 @@ Dio createAuthenticatedHttpClient(
       expire: expire,
       currentAccessToken: currentAccessToken,
       currentEpoch: currentEpoch,
+      boundSessionKey: boundSessionKey,
+      currentSessionKey: currentSessionKey ?? _noLiveSessionKey,
     ),
   );
   return dio;
 }
 
+String? _noLiveSessionKey() => null;
+
+/// B-APP-ORG-2 (CA182-09): o `reason` do envelope `{error:{code, reason}}` de um
+/// 403, só se for um identificador curto (nunca texto livre do servidor).
+String? _forbiddenReason(Object? data) {
+  if (data is! Map) return null;
+  final error = data['error'];
+  if (error is! Map) return null;
+  final reason = error['reason'];
+  if (reason is! String) return null;
+  return _kReasonShape.hasMatch(reason) ? reason : null;
+}
+
+final _kReasonShape = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
+
 // Converts a DioException to a typed ApiError.
 // Never includes response body, URLs with private parameters, or tokens.
 ApiError mapDioError(DioException e) {
   // dart format off
+  if (e.error is SessionChangedLocalError) return const ApiSessionChangedError(); // T-b: não tentou
   if (e.error is SessionRenewalLocalError) return const ApiServerError(statusCode: 0, safeMessage: kSessionCheckFailedMessage);
   // dart format on
   final status = e.response?.statusCode;
@@ -89,7 +120,7 @@ ApiError mapDioError(DioException e) {
     DioExceptionType.connectionError => const ApiNetworkError(),
     DioExceptionType.badResponse => switch (status) {
       401 => const ApiSessionExpiredError(),
-      403 => const ApiForbiddenError(),
+      403 => ApiForbiddenError(reason: _forbiddenReason(e.response?.data)),
       409 => const ApiConflictError(),
       _ when status != null && status >= 500 => ApiServerError(
         statusCode: status,

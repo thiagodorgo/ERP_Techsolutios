@@ -10,8 +10,9 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
-import { IMPOUND_TRANSITIONS } from "../src/modules/impound/impound.transitions.js";
+import { IMPOUND_TRANSITIONS, resolveTransition } from "../src/modules/impound/impound.transitions.js";
 import { IMPOUND_STATUSES, ImpoundError, type ImpoundActorContext, type ImpoundStatus } from "../src/modules/impound/impound.types.js";
+import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -28,7 +29,17 @@ function setup() {
 }
 
 async function openProcess(service: ReturnType<typeof setup>, a: ImpoundActorContext) {
-  return service.create(a, { profile_id: randomUUID(), origin_authority: "Órgão X", vehicle_plate: "ABC1D23" });
+  return service.create(a, {
+    profile_id: randomUUID(),
+    origin_authority: "Órgão X",
+    vehicle_plate: "ABC1D23",
+    // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
+    vehicle_brand: "Fiat",
+    vehicle_model: "Uno",
+    vehicle_color: "Prata",
+    removal_document_number: "REM-2026-0001",
+    yard_id: randomUUID(),
+  });
 }
 
 // Move o processo (no store InMemory) para um `status` alvo SEM passar pela FSM (para exercitar arestas cuja
@@ -56,7 +67,7 @@ async function completeInspectionFor(
     missing_equipment: "nenhum",
     signature_status: "SIGNED",
   });
-  await service.addInspectionPhoto(a, process.id, { set: "FRONT", file_url: "https://patio.example/front.jpg" });
+  await seedInspectionPhoto(a, process.id, "FRONT");
   await service.completeInspection(a, process.id);
 }
 
@@ -212,6 +223,7 @@ test("varredura: TODA aresta deferida da tabela → 409 transition_not_enabled_y
     "JUDICIAL_HOLD->ACTIVE_CUSTODY",
     "ACTIVE_CUSTODY->RELEASE_IN_PROGRESS",
     "RELEASE_IN_PROGRESS->RELEASED",
+    "RELEASE_IN_PROGRESS->ACTIVE_CUSTODY",
     "ACTIVE_CUSTODY->RELEASED_FOR_REPAIR",
     "RELEASED_FOR_REPAIR->ACTIVE_CUSTODY",
     "ACTIVE_CUSTODY->AUCTION_ELIGIBLE",
@@ -223,6 +235,8 @@ test("varredura: TODA aresta deferida da tabela → 409 transition_not_enabled_y
     "AUCTIONED->AUCTION_CLOSED",
     "AUCTIONED->LOTTED",
     "LOTTED->ACTIVE_CUSTODY",
+    // B-LEG-M06-05a — retirada pelo arrematante: ENABLED (guarda real, insumo só interno do leilão).
+    "AUCTION_CLOSED->TRANSFERRED_OUT",
   ]);
   for (const from of IMPOUND_STATUSES) {
     for (const to of IMPOUND_TRANSITIONS[from]) {
@@ -285,4 +299,28 @@ test("cada transição emite EXATAMENTE 1 STATUS_CHANGE e avança seq contíguo"
   assert.equal(events.filter((e) => e.type === "STATUS_CHANGE").length, 3);
   const verify = await service.verify(a, process.id);
   assert.equal(verify.valid, true);
+});
+
+// B-LEG-M06-05a — T-A26: a aresta AUCTION_CLOSED→TRANSFERRED_OUT só é aplicada pelo ato de retirada do leilão. A
+// transição genérica não tem o insumo interno e falha, mesmo com campos extras no corpo; com a autorização vigente
+// (evidência derivada do servidor) a decisão sai habilitada e sem recongelar.
+test("T-A26 — só o ato de retirada aplica a aresta oficial", async () => {
+  const service = setup();
+  const a = actor();
+  const process = await openProcess(service, a);
+  forceStatus(process.id, "AUCTION_CLOSED");
+  await assert.rejects(
+    () => service.transition(a, process.id, { to: "TRANSFERRED_OUT", reason: "r", authorization_id: "x", auctionPickup: { authorizationId: "x" } } as never),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 409 && e.reason === "auction_gate_unresolved",
+    "a transição genérica nunca aplica a retirada do arrematante",
+  );
+  const closed = { ...process, status: "AUCTION_CLOSED" as const };
+  assert.throws(
+    () => resolveTransition(closed, "TRANSFERRED_OUT", { auctionPickup: { authorizationId: " " } }),
+    (e: unknown) => e instanceof ImpoundError && e.reason === "pickup_authorization_missing",
+  );
+  const decision = resolveTransition(closed, "TRANSFERRED_OUT", { auctionPickup: { authorizationId: "11111111-1111-4111-8111-111111111111" } });
+  assert.equal(decision.from, "AUCTION_CLOSED");
+  assert.equal(decision.to, "TRANSFERRED_OUT");
+  assert.equal(decision.setFrozenAt, false);
 });

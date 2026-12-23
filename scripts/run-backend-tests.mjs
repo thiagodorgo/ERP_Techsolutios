@@ -61,6 +61,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const TEST_SUFFIX = ".test.ts";
+const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
+  "bapporg2s_latencia-db.test.ts",
+  // Compila o programa TypeScript inteiro. Em paralelo com ~800 arquivos, o isolate abortou por OOM
+  // duas vezes no CI do PR #687; a workflow o executa logo depois, sozinho e com teto explícito.
+  "inventory-write-paths-guard.test.ts",
+]);
 
 const PERSISTENCE_VAR = "CORE_SAAS_PERSISTENCE";
 
@@ -219,24 +225,43 @@ export function describePersistenceMode({ mode, origin }) {
  * `fs.readdirSync` não garante ordem entre sistemas de arquivos; a ordenação é o que torna
  * duas execuções comparáveis (e o TAP diffável).
  *
+ * RECURSIVA (fecha `P-RUNNER-SUBPASTA-FORA-DA-SUITE`, 2026-12-04): a 1ª versão só lia o nível de cima
+ * de `tests/`. Os arquivos em `tests/parties/` (9) e `tests/release/` (1), nascidos no #708, nunca
+ * rodaram no `npm test` nem na CI — e o de `tests/release/` apodreceu em silêncio quando o #676 mudou o
+ * estado de abertura do processo de custódia (7/7 vermelhos sozinho, "verdes" na suíte só porque a
+ * suíte não os executava). É a mesma classe do verde vazio: teste que existe e não roda. A ordem é a do
+ * caminho RELATIVO com `/` (independe do separador do sistema), então o nível de cima segue na mesma
+ * ordem de antes.
+ *
  * @throws se o diretório não puder ser lido, ou se não casar NENHUM arquivo.
  */
 export function expandTestFiles(directory, options = {}) {
   const suffix = options.suffix ?? TEST_SUFFIX;
 
-  let entries;
-  try {
-    entries = fs.readdirSync(directory, { withFileTypes: true });
-  } catch (error) {
-    throw new Error(
-      `[run-backend-tests] não consegui ler o diretório de testes "${directory}": ${error.message}`,
-    );
-  }
+  const relatives = [];
+  const walk = (relativeDir) => {
+    const absoluteDir = relativeDir === "" ? directory : path.join(directory, relativeDir);
+    let entries;
+    try {
+      entries = fs.readdirSync(absoluteDir, { withFileTypes: true });
+    } catch (error) {
+      throw new Error(
+        `[run-backend-tests] não consegui ler o diretório de testes "${absoluteDir}": ${error.message}`,
+      );
+    }
 
-  const names = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
-    .map((entry) => entry.name)
-    .sort();
+    for (const entry of entries) {
+      const relative = relativeDir === "" ? entry.name : `${relativeDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(relative);
+      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+        relatives.push(relative);
+      }
+    }
+  };
+  walk("");
+
+  const names = relatives.sort();
 
   if (names.length === 0) {
     throw new Error(
@@ -302,7 +327,17 @@ export function parseTapSummary(tapOutput) {
  */
 export function resolveTestTargets(targets, defaultDirectory) {
   if (targets.length === 0) {
-    return expandTestFiles(defaultDirectory);
+    const files = expandTestFiles(defaultDirectory).filter(
+      (file) => !EXCLUDED_FROM_DEFAULT_PARALLEL.has(path.basename(file)),
+    );
+
+    if (files.length === 0) {
+      throw new Error(
+        "[run-backend-tests] filtro de exclusão removeu todos os arquivos da suíte padrão.",
+      );
+    }
+
+    return files;
   }
 
   const files = [];

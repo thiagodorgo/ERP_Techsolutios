@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "geographic_codes",
+      "classification": "force-with-nullable-tenant",
+      "reason": "Catálogo geográfico contém linhas globais e linhas atendidas pela organização; tenant_id é opcional e a policy FORCE cobre os dois escopos.",
+      "decisionRef": "prisma/migrations/20261202000000_add_geographic_codes/migration.sql"
+    }
+  ]
+}

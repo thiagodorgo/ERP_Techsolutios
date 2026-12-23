@@ -10,11 +10,14 @@ import { filterYards, getYardActiveLabel } from "../../yards.adapter";
 import type { YardActiveFilter, YardItem } from "../../yards.types";
 import {
   ACTIVE_TONE,
+  ActiveFilterChip,
+  FiscalFilterError,
   INACTIVE_TONE,
   PatiosHeaderActions,
   computeYardKpis,
   occupancyTone,
   shouldShowInvite,
+  timezoneLabel,
   type PatiosViewProps,
 } from "./patiosAparencias.shared";
 
@@ -41,8 +44,9 @@ const SORT_COLUMNS: readonly DenseColumn<YardItem>[] = [
   { key: "active", header: "Situação", sortable: true, sortValue: (yard) => getYardActiveLabel(yard.active), render: () => null },
 ];
 
-export function PatiosViewA({ items, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit }: PatiosViewProps) {
-  const dense = useDenseList<YardItem>({ items, columns: SORT_COLUMNS, filter: filterYards, defaultSort: { key: "name", dir: "asc" } });
+export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit }: PatiosViewProps) {
+  const visibleItems = useMemo(() => (missingOnly ? missingFiscalItems : items), [items, missingFiscalItems, missingOnly]);
+  const dense = useDenseList<YardItem>({ items: visibleItems, columns: SORT_COLUMNS, filter: filterYards, defaultSort: { key: "name", dir: "asc" } });
 
   // Ocupação REAL indexada por pátio (uma requisição). Ausente/negada → a coluna mostra a capacidade prevista.
   const occupancyByYard = useMemo(() => {
@@ -52,7 +56,7 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
   }, [summary]);
   const hasOccupancy = occupancyByYard.size > 0;
 
-  const kpis = useMemo(() => computeYardKpis(items), [items]);
+  const kpis = useMemo(() => computeYardKpis(items, missingFiscalTotal), [items, missingFiscalTotal]);
   const windowNote = partialWindow ? " · na janela carregada" : "";
   // §7 — com erro e sem dado carregado, os KPIs NÃO afirmam zeros como fato (achado ALTA da junta).
   const kpisUnavailable = Boolean(error) && items.length === 0;
@@ -90,7 +94,7 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
 
       {/* KPIs de decisão — ocupação/custódia/liberações vêm do resumo REAL; sem impound:read recaem em contagens
           do cadastro (declarado no hint). Com erro e sem dado, não renderizam número nenhum. */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
         {loading && items.length === 0 ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
@@ -182,6 +186,18 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
                 tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "#F1F5F9", fg: "#475569" }}
               />
             )}
+            <KpiStatCard
+              icon={AlertTriangle}
+              iconColor="#B45309"
+              iconBg="#FFFBEB"
+              value={missingFiscalError ? "—" : kpis.semDadoFiscal}
+              label="Sem dado fiscal"
+              hint={missingFiscalError ? "consulta indisponível no momento" : "CNPJ, código IBGE ou dados bancários incompletos"}
+              onClick={onToggleMissingOnly}
+              pressed={missingOnly}
+              ariaLabel={`Pátios sem dado fiscal: ${missingFiscalError ? "indisponível" : kpis.semDadoFiscal} — filtrar a lista`}
+              border={!missingFiscalError && kpis.semDadoFiscal > 0 ? "#FCA5A5" : undefined}
+            />
           </>
         )}
       </div>
@@ -213,6 +229,8 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
             )}
           </span>
         </div>
+        {/* Filtro do bloco "Sem dado fiscal": visível acima da lista e removível com um clique (padrão das B e C). */}
+        <ActiveFilterChip label={missingOnly ? "Pátios sem dado fiscal" : null} onClear={onToggleMissingOnly} />
 
         <div className="pat-table__head pat-patios-grid">
           {SORT_COLUMNS.map((column) => {
@@ -259,7 +277,9 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
           </div>
         ) : null}
 
-        {!loading && !error && dense.total === 0 ? (
+        {missingOnly && missingFiscalError && !loading ? <FiscalFilterError onRetry={onRetryMissingFiscal} /> : null}
+
+        {!loading && !error && dense.total === 0 && !(missingOnly && missingFiscalError) ? (
           <div className="pat-table__empty">
             <div className="pat-table__empty-title">Nenhum pátio encontrado</div>
             <div className="pat-table__empty-detail">
@@ -289,7 +309,7 @@ export function PatiosViewA({ items, serverTotal, partialWindow, loading, error,
                     {yard.address || "—"}
                   </div>
                   <div className="pat-cell-body">
-                    {yard.timezone}
+                    {timezoneLabel(yard.timezone)}
                   </div>
                   <div>
                     {pct !== null && occupancy ? (

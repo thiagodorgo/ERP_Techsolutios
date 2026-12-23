@@ -38,6 +38,7 @@ export function applicabilityBucketKey(rule: {
   readonly serviceCatalogId?: string;
   readonly serviceType?: string;
   readonly customerId?: string;
+  readonly vehicleInspectionType?: string;
   readonly role: string;
 }): string {
   const qualquer = "\u0000";
@@ -46,6 +47,7 @@ export function applicabilityBucketKey(rule: {
     rule.serviceCatalogId ?? qualquer,
     rule.serviceType ?? qualquer,
     rule.customerId ?? qualquer,
+    rule.vehicleInspectionType ?? qualquer,
     rule.role,
   ].join("|");
 }
@@ -62,6 +64,7 @@ export class InMemoryChecklistApplicabilityRepository implements ChecklistApplic
       serviceCatalogId: input.serviceCatalogId,
       serviceType: input.serviceType,
       customerId: input.customerId,
+      vehicleInspectionType: input.vehicleInspectionType,
       role: input.role,
       isActive: input.isActive ?? true,
       notes: input.notes,
@@ -108,6 +111,10 @@ export class InMemoryChecklistApplicabilityRepository implements ChecklistApplic
       serviceCatalogId: input.serviceCatalogId === null ? undefined : input.serviceCatalogId ?? current.serviceCatalogId,
       serviceType: input.serviceType === null ? undefined : input.serviceType ?? current.serviceType,
       customerId: input.customerId === null ? undefined : input.customerId ?? current.customerId,
+      vehicleInspectionType:
+        input.vehicleInspectionType === null
+          ? undefined
+          : input.vehicleInspectionType ?? current.vehicleInspectionType,
       role: input.role ?? current.role,
       isActive: input.isActive ?? current.isActive,
       notes: input.notes === null ? undefined : input.notes ?? current.notes,

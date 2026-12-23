@@ -27,6 +27,9 @@ const SEM_A_CHAVE = [
   "auditor",
   "support",
   "viewer",
+  // Os dois administradores de plataforma não recebem a permissão (decisoes-dono.md:1216).
+  "super_admin",
+  "platform_admin",
 ] as const;
 
 type Seed = {
@@ -39,14 +42,28 @@ type Seed = {
   readonly porPapel: ReadonlyMap<string, User>;
 };
 
+type Alcance = ReadonlyArray<{ readonly scopeType: "ORGANIZATION" | "BRANCH" | "YARD"; readonly resourceId: string | null }>;
+const EMPRESA_INTEIRA: Alcance = [{ scopeType: "ORGANIZATION", resourceId: null }];
+const PATIO_1: Alcance = [{ scopeType: "YARD", resourceId: "patio-1" }];
+const PATIO_2: Alcance = [{ scopeType: "YARD", resourceId: "patio-2" }];
+
+type Contexto = {
+  readonly baseUrl: string;
+  readonly seed: Seed;
+  readonly core: CoreSaasRegistry;
+  readonly novo: (tenant: Tenant, tag: string, roles: string[]) => User;
+  readonly alcance: (user: User, scopes: Alcance) => Promise<void>;
+};
+
 async function withApi(
-  callback: (context: { readonly baseUrl: string; readonly seed: Seed; readonly core: CoreSaasRegistry }) => Promise<void>,
+  callback: (context: Contexto) => Promise<void>,
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
 
-  const [{ app }, { coreSaasService }] = await Promise.all([
+  const [{ app }, { coreSaasService }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
     import("../src/app.js"),
     import("../src/modules/core-saas/index.js"),
+    import("../src/modules/core-saas/services/user-access-scope.service.js"),
   ]);
 
   coreSaasService.reset();
@@ -63,15 +80,22 @@ async function withApi(
   const porPapel = new Map<string, User>();
 
   for (const role of SEM_A_CHAVE) {
-    porPapel.set(role, novo(tenantA, `papel-${role}`, [role]));
+    // Papel de plataforma não se cadastra por organização: o ator dele vem só do cabeçalho.
+    porPapel.set(role, role === "super_admin" || role === "platform_admin" ? alvo : novo(tenantA, `papel-${role}`, [role]));
   }
+
+  const alcance = async (user: User, scopes: Alcance) => {
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: user.tenantId, userId: user.id, actorUserId: user.id, scopes: [...scopes] });
+  };
+  await alcance(adminA, EMPRESA_INTEIRA);
+  await alcance(managerA, EMPRESA_INTEIRA);
 
   const server = app.listen(0);
 
   try {
     const baseUrl = await getBaseUrl(server);
 
-    await callback({ baseUrl, seed: { tenantA, tenantB, adminA, managerA, alvo, alvoB, porPapel }, core: coreSaasService });
+    await callback({ baseUrl, seed: { tenantA, tenantB, adminA, managerA, alvo, alvoB, porPapel }, core: coreSaasService, novo, alcance });
   } finally {
     await closeServer(server);
   }
@@ -142,7 +166,7 @@ test("T-SI-MESMO — manager e tenant_admin concedem a si mesmos (e retiram)", a
   });
 });
 
-test("T-SEM-CHAVE-403 — os 9 papéis sem a chave, num outro usuário e em si mesmos, PUT e DELETE → 403 permission_required", async (t) => {
+test("T-SEM-CHAVE-403 — os papéis sem a chave, inclusive os dois de plataforma, num outro usuário e em si mesmos, PUT e DELETE → 403 permission_required", async (t) => {
   await withApi(async ({ baseUrl, seed, core }) => {
     // Um alvo que JÁ tem a visão, para o DELETE ter o que retirar se o portão falhar.
     const comVisao = await requestJson(baseUrl, caminho(seed.alvo.id), { method: "PUT", headers: como(seed.tenantA, seed.adminA, "tenant_admin") });
@@ -258,9 +282,10 @@ test("T-RETIRA — DELETE → 200 e só organization_view sai", async () => {
   });
 });
 
-test("T-ULTIMO-PAPEL — alvo só com organization_view (atribuído pelo admin via PATCH): DELETE → 422 user_role_required e o papel fica", async () => {
+test("T-ULTIMO-PAPEL — alvo só com organization_view (o admin tira os outros perfis): DELETE → 422 user_role_required e o papel fica", async () => {
   await withApi(async ({ baseUrl, seed, core }) => {
     const admin = como(seed.tenantA, seed.adminA, "tenant_admin");
+    assert.equal((await requestJson(baseUrl, caminho(seed.alvo.id), { method: "PUT", headers: admin })).status, 200);
     const patch = await requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { roles: [ORG_VIEW] } });
 
     assert.equal(patch.status, 200, JSON.stringify(patch.body));
@@ -328,6 +353,87 @@ test("T-AUDITA — o evento: ator = quem concedeu, alvo, antes/depois ordenados,
       }
     }
   });
+});
+
+test("T-SO-ROTA-ESTREITA — nem o administrador dá a visão pela lista de perfis (PATCH e POST → 403); manter quem já tem segue valendo", async () => {
+  await withApi(async ({ baseUrl, seed, core }) => {
+    const admin = como(seed.tenantA, seed.adminA, "tenant_admin");
+    const patch = (roles: string[]) => requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { name: "Nome novo", roles } });
+
+    const dar = await patch(["support", "field_technician", ORG_VIEW]);
+    assert.equal(dar.status, 403, JSON.stringify(dar.body));
+    assert.equal(dar.body.error?.reason, "role_not_assignable");
+    assert.deepEqual(papeisDe(core, seed.tenantA, seed.alvo.id), ["field_technician", "support"]);
+
+    const criar = await requestJson(baseUrl, "/api/v1/users", { method: "POST", headers: admin, body: { name: "Novo", email: "ov-criar@example.com", roles: ["field_technician", ORG_VIEW] } });
+    assert.equal(criar.status, 403, JSON.stringify(criar.body));
+    assert.equal(criar.body.error?.reason, "role_not_assignable");
+
+    assert.equal((await requestJson(baseUrl, caminho(seed.alvo.id), { method: "PUT", headers: admin })).status, 200);
+    const manter = await patch(["support", "field_technician", ORG_VIEW]);
+    assert.equal(manter.status, 200, JSON.stringify(manter.body));
+    assert.deepEqual(papeisDe(core, seed.tenantA, seed.alvo.id), ["field_technician", ORG_VIEW, "support"]);
+  });
+});
+
+test("T-ALCANCE — ninguém dá mais do que tem: só quem vê a empresa inteira dá a visão; o restrito a um pátio não dá, e só tira de quem cabe no alcance dele", async () => {
+  await withApi(async ({ baseUrl, seed, core, novo, alcance }) => {
+    const restrito = novo(seed.tenantA, "gestor-patio", ["manager"]);
+    const semAlcance = novo(seed.tenantA, "gestor-sem-alcance", ["manager"]);
+    const outroPatio = novo(seed.tenantA, "tecnico-patio-2", ["field_technician"]);
+    const deTodaEmpresa = novo(seed.tenantA, "tecnico-empresa", ["field_technician"]);
+    await alcance(restrito, PATIO_1);
+    await alcance(seed.alvo, PATIO_1);
+    await alcance(outroPatio, PATIO_2);
+    await alcance(deTodaEmpresa, EMPRESA_INTEIRA);
+    const pedir = async (ator: User, metodo: "PUT" | "DELETE", userId: string) => {
+      const r = await requestJson(baseUrl, caminho(userId), { method: metodo, headers: como(seed.tenantA, ator, "manager") });
+      return `${r.status}:${r.body.error?.reason ?? "ok"}`;
+    };
+
+    assert.equal(await pedir(restrito, "PUT", seed.alvo.id), "403:scope_not_grantable");
+    assert.equal(await pedir(restrito, "PUT", restrito.id), "403:scope_not_grantable", "nem a si mesmo");
+    assert.equal(await pedir(restrito, "PUT", outroPatio.id), "404:user_not_found", "pessoa de outro pátio responde como a inexistente");
+    assert.equal(await pedir(semAlcance, "PUT", seed.alvo.id), "404:user_not_found", "sem alcance gravado não alcança ninguém");
+    assert.deepEqual(papeisDe(core, seed.tenantA, seed.alvo.id), ["field_technician", "support"], "nada mudou");
+
+    for (const pessoa of [seed.alvo, outroPatio, deTodaEmpresa]) assert.equal(await pedir(seed.managerA, "PUT", pessoa.id), "200:ok");
+    assert.equal(await pedir(restrito, "DELETE", outroPatio.id), "404:user_not_found");
+    assert.equal(await pedir(restrito, "DELETE", deTodaEmpresa.id), "403:target_not_manageable");
+    assert.equal(await pedir(restrito, "DELETE", seed.alvo.id), "200:ok");
+  });
+});
+
+test("T-HIERARQUIA — o gestor não mexe na visão de quem tem posição igual ou maior; o administrador mexe", async () => {
+  await withApi(async ({ baseUrl, seed, core, novo, alcance }) => {
+    const outroGestor = novo(seed.tenantA, "outro-gestor", ["manager"]);
+    const cuidaDeAcessos = novo(seed.tenantA, "cuida-de-acessos", ["field_technician", "legacy_complement_manage_users"]);
+    await alcance(outroGestor, EMPRESA_INTEIRA);
+
+    for (const metodo of ["PUT", "DELETE"] as const) {
+      for (const alvo of [seed.adminA, outroGestor, cuidaDeAcessos]) {
+        const antes = papeisDe(core, seed.tenantA, alvo.id);
+        const r = await requestJson(baseUrl, caminho(alvo.id), { method: metodo, headers: como(seed.tenantA, seed.managerA, "manager") });
+        assert.equal(`${r.status}:${r.body.error?.reason}`, "403:target_not_manageable", `${metodo} ${alvo.name}`);
+        assert.deepEqual(papeisDe(core, seed.tenantA, alvo.id), antes);
+      }
+    }
+
+    const admin = await requestJson(baseUrl, caminho(outroGestor.id), { method: "PUT", headers: como(seed.tenantA, seed.adminA, "tenant_admin") });
+    assert.equal(admin.status, 200, JSON.stringify(admin.body));
+  });
+});
+
+test("T-FROTA — a visão não soma permissão a perfil nenhum, e por isso não abre a Frota nem a localização", async () => {
+  const { DEFAULT_ROLES, resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const { FLEET_SCREEN_PERMISSION_KEYS } = await import("../src/modules/core-saas/permissions/legacy-access.catalog.js");
+  const daPlataforma = [...FLEET_SCREEN_PERMISSION_KEYS, "screen:telemetry.rastreamento", "screen:telemetry.quilometragem"] as readonly string[];
+
+  for (const role of DEFAULT_ROLES) {
+    assert.deepEqual(resolvePermissionsForRoles([role, "organization_view"]), resolvePermissionsForRoles([role]), role);
+  }
+  const doTecnico = resolvePermissionsForRoles(["field_technician", "organization_view"]) as readonly string[];
+  assert.deepEqual(doTecnico.filter((key) => daPlataforma.includes(key)), []);
 });
 
 async function requestJson(

@@ -1,0 +1,38 @@
+import type { Request } from "express";
+
+import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { readRouteParam } from "../core-saas/routes/http.js";
+import { PrismaLegacyImportIssueRepository } from "./legacy-import-issues-prisma.repository.js";
+import { LegacyImportIssuesService } from "./legacy-import-issues.service.js";
+import { parseLegacyImportIssueFilters, parseLegacyImportIssueResolution } from "./legacy-import-issues.validators.js";
+
+export type LegacyImportIssuesServiceResolver = () => Promise<LegacyImportIssuesService>;
+
+export class LegacyImportIssuesController {
+  constructor(private readonly resolveService: LegacyImportIssuesServiceResolver = createDefaultLegacyImportIssuesService) {}
+
+  async list(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    return { data: await service.list(actor, parseLegacyImportIssueFilters(request.query as Record<string, unknown>)) };
+  }
+
+  async resolveIssue(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    return {
+      data: await service.resolve(
+        actor,
+        readRouteParam(request.params.issueId),
+        parseLegacyImportIssueResolution(request.body),
+      ),
+    };
+  }
+
+  private resolve(request: Request) {
+    return Promise.all([this.resolveService(), Promise.resolve(requireTenantContext(request))]);
+  }
+}
+
+async function createDefaultLegacyImportIssuesService(): Promise<LegacyImportIssuesService> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(prisma));
+}

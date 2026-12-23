@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-03a-yard-checklist-link-t13",
+  "reason": "Registra no ratchet T13 derivado a chave L2 da alça que grava o vínculo AUTO da vistoria de pátio (B-LEG-M02-03a, PR #755), com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M02-03a-PR-755",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.checklist-link-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(handleasPrisma.TransactionClient)\tOUTRO(transaction.checklistTransaction)\t×1",
+      "reason": "B-LEG-M02-03a: `handle` vem de `transaction.checklistTransaction` (l.335), passado como `this.client` pelo callback `afterRunInserted` dentro da transação da run aberta por `withTenantRls`, que define `app.current_tenant_id` antes do callback (src/database/rls.ts l.29-36). O vínculo reutiliza essa mesma transação — é o que faz run + vínculo AUTO uma unidade (A-03). A analogia com B-O6R-07c-b1 limita-se ao GUC da organização estabelecido antes do acesso; o b1 descreve `$transaction` interno, portanto não se afirma identidade de estrutura transacional."
+    }
+  ]
+}

@@ -1,26 +1,40 @@
 import type { RoleDefinition } from "../permissions/catalog.js";
+import { CoreSaasError } from "../types/core-saas.types.js";
 import type {
   AuditEvent,
   AuthenticatedActor,
   CreateTenantInput,
   CreateUserInput,
+  GrantedUserAccess,
+  GrantUserAccessInput,
   ListTenantOptions,
+  LegacyUserSummary,
   LoginCandidate,
   Tenant,
   TenantMembership,
   SetOrganizationViewInput,
   UpdateUserInput,
   User,
+  UserPermissionGrant,
+  UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { CoreSaasRegistry } from "./core-saas.service.js";
+import { TENANT_ADMIN_ROLE } from "./tenant-admin-guard.js";
+import { getMemoryUserAccessScopeStoreForTests } from "./user-access-scope.service.js";
 import type { ICoreSaasService } from "./core-saas-service.interface.js";
+import { provisionDefaultCostCenterInMemory } from "../../registry/financial-classifications/financial-classifications.service.js";
 
 export class MemoryCoreSaasAdapter implements ICoreSaasService {
-  constructor(private readonly registry: CoreSaasRegistry) {}
+  constructor(
+    private readonly registry: CoreSaasRegistry,
+    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterInMemory,
+  ) {}
 
   async createTenant(input: CreateTenantInput, actor?: AuthenticatedActor): Promise<Tenant> {
-    return this.registry.createTenant(input, actor);
+    const tenant = this.registry.createTenant(input, actor);
+    await this.provisionDefaultCostCenter(tenant.id, actor?.userId);
+    return tenant;
   }
 
   async listTenantsForTenant(tenantId: string, options?: ListTenantOptions): Promise<Tenant[]> {
@@ -32,7 +46,39 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
   }
 
   async createUser(input: CreateUserInput, actor?: AuthenticatedActor): Promise<User> {
-    return this.registry.createUser(input, actor);
+    if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
+      throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
+    }
+    if (!input.firstManagerScope) return this.registry.createUser(input, actor);
+
+    const user = this.registry.createUser(input, actor);
+    await this.grantFirstManagerScope(user);
+    return user;
+  }
+
+  // B-SEG-ADMIN-ESCOPO — espelho do store Prisma: só o primeiro gestor ativo da organização nasce com ORGANIZATION.
+  private async grantFirstManagerScope(user: User): Promise<void> {
+    const scopes = getMemoryUserAccessScopeStoreForTests();
+
+    for (const other of this.registry.listUsersForTenant(user.tenantId)) {
+      if (other.status !== "active") continue;
+      const rows = await scopes.listByUserForTenant(other.id, user.tenantId);
+      if (rows.some((row) => row.scope_type === "ORGANIZATION")) return;
+    }
+
+    await scopes.replace({
+      tenantId: user.tenantId,
+      userId: user.id,
+      actorUserId: user.id,
+      scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
+  }
+
+  async grantUserAccess(
+    input: GrantUserAccessInput,
+    actor: AuthenticatedActor,
+  ): Promise<GrantedUserAccess> {
+    return this.registry.grantUserAccess(input, actor);
   }
 
   async updateUser(input: UpdateUserInput, actor?: AuthenticatedActor): Promise<User> {
@@ -47,8 +93,31 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return this.registry.listUsersForTenant(tenantId);
   }
 
+  async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
+    return [];
+  }
+
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {
     return this.registry.getUserForTenant(userId, tenantId);
+  }
+
+  async listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]> {
+    return this.registry.listUserPermissionGrants(userId, tenantId);
+  }
+
+  async upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant> {
+    return this.registry.upsertUserPermissionGrant(input, actor);
+  }
+
+  async revokeUserPermissionGrant(
+    grantId: string,
+    tenantId: string,
+    actor: AuthenticatedActor,
+  ): Promise<void> {
+    this.registry.revokeUserPermissionGrant(grantId, tenantId, actor);
   }
 
   async listRoles(): Promise<RoleDefinition[]> {

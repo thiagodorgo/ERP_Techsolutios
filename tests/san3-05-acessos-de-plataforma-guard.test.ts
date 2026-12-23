@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+import { buildT13Contract, contractPaths, readJson } from "../scripts/census-contracts.mjs";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-05 — T13 (A15 + A24): o RATCHET SEMÂNTICO dos acessos a tabelas FORCE ROW LEVEL SECURITY que
@@ -31,6 +34,8 @@ const GENERATOR = "scripts/san3-05-acessos-de-plataforma.mjs";
 const FIXTURES_DIR = "tests/fixtures/san3-05-mutacoes";
 const SITE_7 = "src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts";
 const GENERATOR_TIMEOUT_MS = 240_000;
+const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixtures: string[] }).fixtures;
+const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 
 const k = (...fields: string[]): string => fields.join("\t");
 
@@ -105,10 +110,108 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/cloud-usage/cloud-usage-prisma.repository.ts", "new RlsPrismaCloudUsageRepository(prisma)", "CRU", "×1"),
     "consequência dos sítios 1–2: o envoltório de uso não repassa mais o client raiz a construtor de classe injetada (só a withTenantRls/forEachTenantRls e a `tenant`, sem FORCE), logo deixou de ser classe injetada.",
   ],
+  [
+    k("L2", "src/modules/auth/services/identity-link.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: sumida legítima da revisão 5 (identity-link refatorado).",
+  ],
+  [
+    k("L2", "src/modules/auth/auth-runtime.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S, Emenda 1.8.3.17 §2.2 (C2-04): a contagem desta chave do origin/main passa de ×1 a ×2 (a de ×2 está em NOVAS, com o motivo); a ocorrência do `buildService` não mudou.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/auth-session.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx de callback de runWithTenantContext)", "×3"),
+    "B-LEG-M11-05F (E4-4): a contagem desta chave passa de ×3 a ×4 com o markSecondFactor do 2º fator (a de ×4 está em NOVAS, com o motivo); as três ocorrências anteriores não mudaram.",
+  ],
 ]);
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.readSnapshot", "tx.impoundPaymentLedger", "impoundPaymentLedger.findUnique", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"), "B-LEG-M05-11 F2: readSnapshot recebe exclusivamente o tx aberto por withTenantRls e usa a chave composta tenant_id+yard_id+intent_id+operation."],
+  [k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.readSnapshot", "tx.impoundPaymentLedger", "impoundPaymentLedger.findUnique.include.parts", "impound_payment_ledger_parts", "PARAMETRO(tx)", "×1"), "B-LEG-M05-11 F2: as partes são incluídas pela relação tenant-first do ledger dentro do mesmo tx de withTenantRls; o teste -db prova a FORCE RLS com papel sem bypass."],
+  [k("L1", "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts", "PrismaProviderReconciliationRepository.close", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M05-11 F2: trava por id a reconciliação global do Console da Plataforma; a tabela não tem RLS e o DTO público omite tenant_id, yard_id e intent_id."],
+  [k("L1", "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts", "PrismaProviderReconciliationRepository.openOrUpdate", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M05-11 F2: trava por ledger_id a reconciliação global, cuja unique integral torna o replay idempotente; nenhuma tabela FORCE é acessada por esta consulta."],
+  // B-LEG-M10-03: unidade da pré-entrada executa no tx de withTenantRls; todas as leituras e escritas filtram tenant_id.
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx", "RAW-SQL($queryRaw)", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Trava a OS por tenant_id e id antes da conclusão, no contexto de withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.towIntakeActionReceipt", "towIntakeActionReceipt.create", "tow_intake_action_receipts", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Grava recibo de ação com tenant_id na unidade da conclusão sob withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.towIntakeActionReceipt", "towIntakeActionReceipt.findUnique", "tow_intake_action_receipts", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Relê recibo pela PK tenant_id, actor_user_id e client_action_id sob withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"), "Relê a OS sob trava pelo tenant_id e id; replay relê a mesma OS."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrder", "workOrder.updateManyAndReturn", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Conclui somente a OS do tenant_id e id na mesma unidade do recibo."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrderEvent", "workOrderEvent.create", "work_order_events", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Cria evento com tenant_id e work_order_id na mesma unidade da conclusão."],
+  [k("L2", "src/modules/work-orders/work-order-prisma.repository.ts", "new PrismaApprovalRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Aprovação usa o tx da unidade da OS no invólucro withTenantRls."],
+  // B-LEG-M03-04a — as 7 pontas do construtor do contexto da unidade financeira extraído do
+  // `run` (código movido 1:1) para o ato de quitação manual rodar na MESMA transação. Coladas
+  // da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaChequeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaCustomerRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialEntryRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleLaunchRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaSupplierRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaWorkOrderFinancialItemRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04a: `createFinancialUowContextForTx` extrai 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesmos repositórios, mesmo guard in-tx) para o ato atômico de quitação manual reutilizar as MESMAS peças financeiras dentro da SUA transação (charge-prisma.repository.ts, uma `withTenantRls` por quitação). Os dois únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a extração não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-context-tx-t13.json.",
+  ],
+  // Merge da main 0636a21f3 (#784 B-LEG-M04-02c) × fábrica extraída pelo bloco: o campo `titleChanges`
+  // passa a ser construído dentro de `createFinancialUowContextForTx`. Chave colada da saída do guarda
+  // no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialTitleChangeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "Merge da main 0636a21f3 (#784 B-LEG-M04-02c) com o B-LEG-M03-04a (PR #787): o #784 acrescentou `titleChanges: new PrismaFinancialTitleChangeRepository(tx)` ao contexto da unidade financeira, inline no callback de `withTenantRls` (tx provado, sem chave no inventário da main); a fábrica `createFinancialUowContextForTx` do #787 extraiu 1:1 o construtor do contexto de `PrismaFinancialUnitOfWork.run` (mesma fábrica de repositórios da UoW, mesmos chamadores sob `withTenantRls`), e o merge fiel compõe os dois: o campo do #784 passa a ser construído dentro da fábrica, onde o `tx` é parâmetro (PARAMETRO(tx)). Os únicos chamadores passam o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a primeira instrução; a composição não cria acesso novo sem contexto. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04a-uow-title-changes-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/financial-uow/financial-uow-prisma.ts", "new PrismaFinancialAbatementRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M04-03d: o repositório de abatimentos entra na mesma fábrica de contexto da unidade financeira e recebe o `tx` do callback de `withTenantRls`; o setter do GUC da organização é a primeira instrução da transação, e todas as consultas do repositório repetem `tenant_id`. A nova ponta não cria acesso por client raiz.",
+  ],
+  [
+    k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.mfaEnrollment", "mfaEnrollment.findUnique", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05F (E4-4): a porta do 2º fator da RENOVAÇÃO lê o status do cadastro no `tx` do callback de withTenantRls aberto em createAuthSessionService; o GUC da organização é setado antes e a consulta repete tenant_id + user_id na chave única.",
+  ],
+  [
+    k("L1", "src/modules/auth/auth-runtime.ts", "-.createAuthSessionService", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05F (E4-4): as concessões individuais que obrigam ao 2º fator são lidas no MESMO `tx` tenant-scoped da porta, filtrando tenant_id, user_id, efeito, revogação e vigência — sem client raiz.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/auth-session.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx de callback de runWithTenantContext)", "×4"),
+    "B-LEG-M11-05F (E4-4): markSecondFactor grava a marca do 2º fator no `tx` do MESMO runWithTenantContext dos outros três sítios (createSession/refreshSession/revoke), e o repositório filtra session_id + tenant_id; a chave de ×3 está em SUMIDAS.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/auth-session.service.ts", "AuthSessionService.refreshSession", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx de callback de runWithTenantContext)", "×3"),
+    "B-LEG-M11-05F (E7-escopo): os 3 $executeRaw de refreshSession (l.290/295/297) são SAVEPOINT refresh_second_factor / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT — controle de sub-transação sem tabela, literais fixos sem parâmetro (OPACO por desenho do gerador, a classe de withSampleSavepoint e normalizePairIdentity já congeladas); o tx é o do callback de runWithTenantContext(payload.tenant_id, …) (l.143), composto em auth-runtime como withTenantRls(prisma, tenantId, work), cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); não lê nem grava dado.",
+  ],
+  [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new PrismaFaqRepository(this.prismaClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/support/faq/faq-prisma.repository.ts:new RlsPrismaFaqRepository(prisma) CRU)", "×1"),
+    "B-LEG-M12-10: somente a criação de FAQ GLOBAL (tenant_id NULL) usa o client raiz; a política FORCE de faq_items admite explicitamente tenant_id IS NULL no WITH CHECK, e o serviço recusa is_global sem papel de plataforma antes de chegar ao repositório. Criações da organização continuam sob withTenantRls.",
+  ],
+  [
+    k("L2", "src/modules/support/faq/faq-prisma.repository.ts", "new RlsPrismaFaqRepository(prisma)", "CRU", "×1"),
+    "B-LEG-M12-10: a fábrica entrega apenas o envoltório RLS; list/get/update abrem withTenantRls e create só usa o client raiz para tenant_id NULL após a autorização de plataforma no serviço, conforme a política FORCE global-ou-organização.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: o middleware resolve concessões individuais dentro do callback de withTenantRls; o tx recebido pelo UserPermissionGrantRepository já tem app.current_tenant_id definido antes da leitura e as consultas repetem tenant_id.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-02: putMap recebe exclusivamente o tx do callback de withTenantRls aberto em persist; o setter do GUC da organização é a primeira instrução da transação antes do upsert tenant-scoped.",
+  ],
   [
     k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.assignFromDispatch", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
     "B-O6R-07c-b1: `assignFromDispatch` (o despacho grava a atribuição, `D1-07c`) repete, linha a linha, o desenho de `PrismaWorkOrderRepository.assign` já congelado acima (`$transaction` interno, chamado só pelo `RlsPrismaWorkOrderRepository` dentro de `withTenantRls`, que seta o GUC antes); herda a mesma classificação suspeita, sem acesso novo sem contexto.",
@@ -317,10 +420,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserRoleRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
     "B-USERS-ACESSO-SEG (S4): idem — os vínculos de papel do ator lidos no callback de `withTenantRls` do resolvedor (l.123), sob o GUC da organização do ator (src/database/rls.ts l.35), com `tenant_id` também no filtro do repositório.",
   ],
-  [
-    k("L2", "src/modules/auth/services/identity-link.service.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx de callback de handlePasswordChange)", "×1"),
-    "B-USERS-ACESSO-SEG (S7): a MESMA forma da chave já congelada em local-auth-credential.service.ts — o `updatePassword` da troca do PRÓPRIO usuário (`changeOwnPassword`, l.476-477) roda no callback do gancho `handlePasswordChange`, cuja transação começa por `setIdentityRlsContext(tx, actor)` (l.497), que põe o GUC da organização do ator como 1ª instrução (src/database/rls.ts l.188); o `where` é o par (tenant_id, user_id) do ator. Provado em tests/users-acesso-seg-troca-senha-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS.",
-  ],
   // B-USERS-ACESSO-SEG (P-SEG-2 e S1, Emenda 1): as chaves que a P-SEG-2 e o reset por administrador acrescentam,
   // coladas da saída do gerador no head do bloco, com o motivo por chave. Gerador e WRAPPERS intocados. A CI do head
   // 4ddbc9a9 (P-SEG-2) pegou as duas primeiras sem motivo — registrado no diário do bloco.
@@ -333,10 +432,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-USERS-ACESSO-SEG (P-SEG-2): a MESMA leitura do status do S4, no callback de `withTenantRls(client, input.tenantId, …)` (setter do GUC como 1ª instrução, src/database/rls.ts l.35), passa a trazer pela relação a marca `must_change_password` da credencial do MESMO usuário; o `where` filtra por `id` e `tenant_id` da organização do ator e a relação lê sob o mesmo GUC; só leitura. Provado em tests/users-acesso-seg-provisoria-db.test.ts (P2·r4) sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
-    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertNotLinkedElsewhere", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×2"),
-    "B-USERS-ACESSO-SEG (S1, P-SEG-1 opção a, decisão do dono 10/11 03:42): a verificação da D-USERS-1 — as duas leituras de EXISTÊNCIA (simples e, se achou, a mesma com FOR SHARE) de `auth_identity_links` da identidade do alvo, organização a organização; cada volta começa por `setTenantRlsContext(tx, <organização da volta>)` e filtra também por `tenant_id = <organização da volta>`, com o canário `assertRowsBelongToTenant` nas duas leituras; o `tx` é só o da transação do reset (`withTenantRlsBudget`), único chamador; nada da outra organização sai do método (o retorno é a recusa fixa ou 503). Provado em tests/users-acesso-seg-reset-db.test.ts (S1·a, S1·d, S1·e, S1·e2, S1·f) sob papel NOSUPERUSER NOBYPASSRLS.",
-  ],
-  [
     k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.selectLinkOfPairForShare", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"),
     "B-USERS-ACESSO-SEG (T2, UEM-02): a trava FOR SHARE do vínculo do par do ATOR na religação (`relink`, passo 3b), que serializa com o FOR UPDATE do reset por administrador (T1) no mesmo vínculo; chamada só dentro da transação da religação, DEPOIS de `setTenantRlsContext(tx, actor.tenantId)` (passo 3), com `tenant_id` e `user_id` do ator no filtro; não devolve dado. Provado em tests/users-acesso-seg-reset-serializacao-db.test.ts (SR·1b; a mutação sem a trava fica vermelha) sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
@@ -347,10 +442,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L2", "src/modules/auth/services/identity-link.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
     "B-USERS-ACESSO-SEG (S1): a revogação das sessões do ALVO do reset, no mesmo callback de `withTenantRlsBudget` (GUC da organização ativa do ator, reposto por `setTenantRlsContext` logo antes da escrita), `where` pelo par (tenant_id, user_id) do alvo. Provado em tests/users-acesso-seg-reset-db.test.ts (S1·b: a sessão viva do alvo cai) sob papel NOSUPERUSER NOBYPASSRLS.",
-  ],
-  [
-    k("L2", "src/modules/auth/services/identity-link.service.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
-    "B-USERS-ACESSO-SEG (S1): `upsertTemporaryPassword` grava só o HASH da provisória e a marca da P1 na credencial do ALVO, no callback de `withTenantRlsBudget` (GUC da organização ativa do ator, reposto logo antes), `where` pelo par (tenant_id, user_id) do alvo; devolve só o id. Provado em tests/users-acesso-seg-reset-db.test.ts (S1·b) sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   // B-USERS-ACESSO-SEG (conserto do #527, R1-A02): as chaves que o conserto acrescenta, coladas da saída do gerador no head
   // do conserto, com o motivo por chave. Gerador e WRAPPERS intocados.
@@ -633,8 +724,935 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/subscription-billing/vault/vault.prisma-runtime.ts", "PrismaProviderConfigRepository.enableLocked", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
     "B-ASS-08c3, F-A2 (plano §4.3, [ENABLE-TX]): `SELECT provider, kind, … FROM billing_provider_configs WHERE provider = ${provider} FOR UPDATE` dentro do `$transaction` do `enable`, antes de o serviço avaliar as precondições ([ENABLE-GATE]) e de gravar `enabled` no MESMO tx; a tabela é GLOBAL da plataforma, sem tenant_id e sem RLS (migração 20260899000000_ass05_billing_vault: \"SEM política de RLS, exceção declarada\"; plano §7 item 6), sob `platform:billing-providers:manage`, então não há GUC a fixar e nenhuma tabela FORCE é tocada — a MESMA classe da chave irmã `PrismaCredentialRepository.replaceActive` (B-ASS-05) já congelada acima. Provado em tests/ass-08c3-provider-routes-db.test.ts (EN1 a EN5, EN8) e no cenário `providerConfig.enableLocked` do T-LOCK-2.",
+  ],  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.chargeSharedPasswordFailure", "tx.user", "user.findFirst", "users", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.groupOfTenantToday", "tx", "RAW-SQL($queryRaw)", "economic_group_members", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.identityOfPair", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.lockEarlierLinksOfIdentity", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resolveResetFamily", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resolveResetFamily", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/password-family.ts", "-.readLoginPasswordPairs", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/password-family.ts", "-.readLoginPasswordPairs", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/password-family.ts", "-.readLoginPasswordPairs", "tx", "RAW-SQL($queryRaw)", "local_auth_credentials", "PARAMETRO(tx)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/group-peer-probe.ts", "-.probeGroupPeers", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/group-peer-probe.ts", "-.readMembership", "tx", "RAW-SQL($queryRaw)", "economic_group_members", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/group-peer-probe.ts", "-.readPeerUsers", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/group-peer-probe.ts", "-.readPeerUsers", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/user-creation-log.ts", "-.confirmAccessGrant", "tx.userCreationLog", "userCreationLog.updateMany", "user_creation_log", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/user-creation-log.ts", "-.confirmCreation", "tx.userCreationLog", "userCreationLog.updateMany", "user_creation_log", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/user-creation-log.ts", "-.insertCancelledCreation", "tx.userCreationLog", "userCreationLog.create", "user_creation_log", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/user-creation-log.ts", "-.openCreationLog", "tx.userCreationLog", "userCreationLog.create", "user_creation_log", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.user", "user.findFirst", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.grantAccess", "tx.user", "user.findFirst", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/identity-link.service.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/identity-link.service.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×3"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/password-family.ts", "new IdentityLinkRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new IdentityLinkEventRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new IdentityLinkRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new RoleRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new UserRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new UserRoleRepository(tx)", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "IS2C/T13: chave nova medida por comm e dentro do diff.",
+  ],
+  // B-APP-ORG-2S, Emenda 1.8.3.17 (C5-02 e C2-04; o censo do A8): as 2 chaves deste conserto, com motivo próprio.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.lockOtherLinksOfIdentityForShare", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S, Emenda 1.8.3.17 §2.1 (C5-02): `SELECT tenant_id FROM auth_identity_links WHERE tenant_id = <outro pátio> AND identity_id = <identidade do ator> FOR SHARE`, organização a organização, com `setTenantRlsContext(tx, <outro pátio>)` antes de cada leitura e o GUC do pátio ativo reposto no `finally`; o `tx` é o da transação da religação, e o resultado só passa por `assertRowsBelongToTenant` (a leitura trava e não devolve dado a ninguém). Provado em tests/bapporg2s_senha-corrida-db.test.ts (GR8-LV e GR8-RV, nas 2 ordens de id, pelo app real sob papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L2", "src/modules/auth/auth-runtime.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×2"),
+    "B-APP-ORG-2S, Emenda 1.8.3.17 §2.2 (C2-04): a 2ª ocorrência é a volta de `clearAcrossPairs` em `acrossPairsInTx`, com a `tx` da transação do login (`withTenantRls` do pátio do login), o GUC de cada par posto antes da escrita e o do pátio do login reposto no `finally`; substitui o espelho que abria transação própria no cliente global. Provado em tests/bapporg2s_login-conexao-db.test.ts (GL-POOL1, o app com 1 conexão) e tests/bapporg2s_login-pares-db.test.ts (GL2 e GL5, sob papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  // B-GRUPO-GESTOR, Emenda 3 §2.3/§2.4: a trilha do pátio é gravada dentro da transação de duas voltas da marca.
+  [
+    k("L2", "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-GRUPO-GESTOR, Emenda 3: o AuditLogRepository recebe o tx da transação única de grant/revoke; antes da trilha o repositório fixa o GUC do pátio com setTenantRlsContext, e só depois troca para a organização platform para gravar a marca e a trilha global. Provado em tests/grupo-gestor-marca-db.test.ts (RLS-1/T-ORG-SIS) sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  // B-GRUPO-GESTOR (1a, F2), Emenda 3 §2.3/§2.4: o passo 0 do Painel lê a marca da própria pessoa.
+  [
+    k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.listMarksForActor", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
+    "B-GRUPO-GESTOR, Emenda 3 §2.3 (passo 0 do Painel): a 1ª instrução do `$transaction` é `setIdentityRlsContext(tx, actor)` — o setter de `src/database/rls.ts` que o gerador não reconhece como setter —, que fixa o GUC de organização no pátio ATIVO do token e o GUC de identidade pelo par re-resolvido; a leitura filtra por `identity_id` e passa pelo canário `assertMarksOfIdentity`. Provado em tests/grupo-gestor-isolamento-db.test.ts (LMK-1 a LMK-4, GM-1 a GM-5) sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  // B-APP-ORG-2S-c (SC): as 6 chaves da guarda de saída de grupo, com motivo próprio.
+  [
+    k("L1", "src/modules/core-saas/services/grant-group-guard.ts", "-.endGrant", "tx.authSession", "authSession.updateMany", "auth_sessions", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, D3-2): a queda do acesso por saída de grupo revoga as sessões do par `(Y, usuário)` com `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1 e a renovação do X2, sob papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/grant-group-guard.ts", "-.endGrant", "tx.user", "user.updateMany", "users", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, D3-2): a queda inativa o usuário de Y (`where` em `id`, `tenant_id` e `status: active`; idempotente); o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1 e X4, sob papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/grant-group-guard.ts", "-.isGrantOutsideGroup", "tx.authIdentityLink", "authIdentityLink.findFirst", "auth_identity_links", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, X5): a única leitura do par que não é `concessao` — o modo do vínculo `(Y, usuário)`, `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X5) e no custo da HD1 (tests/bapporg2sc_custo-db.test.ts).",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/grant-group-guard.ts", "-.readGrantOrigin", "tx.userCreationLog", "userCreationLog.findFirst", "user_creation_log", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, D3-2): a origem do acesso é a linha `concessao` do registro de criações de `(Y, usuário)` (o `origin_tenant_id` gravado pela S2a), `where` em `tenant_id` e `user_id`; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1–X6).",
+  ],
+  [
+    k("L1", "src/modules/core-saas/services/grant-group-guard.ts", "-.readMembershipRows", "tx", "RAW-SQL($queryRaw)", "economic_group_members", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, D3-2): `SELECT … FROM economic_group_members WHERE tenant_id = <pátio>`, com o resultado passado por `assertRowsBelongToTenant`; para Y, sob o GUC de Y; para o pátio de origem, com `setTenantRlsContext(tx, <origem>)` antes e o GUC de Y reposto no `finally` (o mesmo desenho de `group-peer-probe.readMembership`); o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1–X4, a virada do dia em São Paulo).",
+  ],
+  [
+    k("L2", "src/modules/core-saas/services/grant-group-guard.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-APP-ORG-2S-c (SC, D3-2): a auditoria `user.access_ended_group_exit` gravada em Y, na mesma transação da queda e sob o GUC de Y, sem dado de outro pátio; o `tx` é sempre o de uma transação que já pôs o GUC do pátio Y do par na 1ª instrução: `withTenantRlsBudget` da sessão viva, `runWithTenantContext` da renovação, `setTenantRlsContext(tx, requestedTenantId)` da troca de organização, `withTenantRls` do candidato do Entrar e do `isGrantOutsideGroup` do store. Provado em tests/bapporg2sc_grant-guard-db.test.ts (X1).",
+  ],
+  [
+    k("L2", "src/modules/charging/charge-locked-reader.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-PATIO-LEILAO-DIARIAS (F5): o reader travado de cobrança (`createLockedChargeReader`) nasce com o `tx` já aberto no chamador (callbacks `withTenantRls`/`withTenantRlsBudget`, com GUC na 1ª instrução) para calcular gates de leilão/liquidação sob o mesmo contexto tenant; o arquivo só encapsula o repositório e não abre transação própria.",
+  ],
+  [
+    k("L1", "src/modules/platform/platform-organizations-prisma.repository.ts", "PrismaPlatformOrganizationsRepository.assertGroupCapacity", "tx.economicGroupMember", "economicGroupMember.count", "economic_group_members", "PARAMETRO(tx)", "×1"),
+    "B-PLAT-ORG-REAL PR-a: `assertGroupCapacity` percorre organizações globais e, imediatamente antes de cada COUNT em `economic_group_members` (FORCE), executa `setTenantRlsContext(tx, tenant.id)`; o predicado repete `tenant_id: tenant.id` e `group_id`, dentro da transação já serializada pelo `FOR UPDATE` do grupo.",
+  ],
+  [
+    k("L1", "src/modules/platform/platform-organizations-prisma.repository.ts", "PrismaPlatformOrganizationsRepository.assertOrganizationNameAvailable", "tx.economicGroupMember", "economicGroupMember.findFirst", "economic_group_members", "PARAMETRO(tx)", "×1"),
+    "B-PLAT-ORG-REAL PR-a: para cada organização homônima, a leitura do vínculo FORCE vem imediatamente depois de `setTenantRlsContext(tx, tenant.id)` e filtra explicitamente `tenant_id: tenant.id` mais `group_id`; C10 prova o contrato sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/platform/platform-organizations-prisma.repository.ts", "PrismaPlatformOrganizationsRepository.create", "tx.economicGroupMember", "economicGroupMember.create", "economic_group_members", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
+    "B-PLAT-ORG-REAL PR-a: a inserção do vínculo FORCE ocorre na mesma transação da organização e depois de `setTenantRlsContext(tx, tenant.id)`; os dados levam o mesmo `tenant_id`, e a suíte de isolamento executa a criação pelo papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/platform/platform-organizations-prisma.repository.ts", "PrismaPlatformOrganizationsRepository.lockExistingGroup", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PLAT-ORG-REAL PR-a: `SELECT ... FROM economic_groups ... FOR UPDATE` toca somente `economic_groups`, tabela global sem RLS; a trava serializa criação e renomeação no mesmo grupo antes de qualquer acesso tenant-scoped.",
+  ],
+  [
+    k("L2", "src/modules/platform/platform-organizations-prisma.repository.ts", "new AuditLogRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"),
+    "B-PLAT-ORG-REAL PR-a: as duas trilhas em `audit_logs` (FORCE) recebem o tx da criação após `setTenantRlsContext(tx, tenant.id)`; a trilha de mudança de situação recebe o tx cujo primeiro comando é `setTenantRlsContext(tx, id)`. C15/S10 e a suíte de isolamento conferem as escritas sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L2", "src/modules/mobile/mobile-evidence-prisma.repository.ts", "new PrismaMobileEvidenceRepository(tx)", "PARAMETRO(tx de callback de run)", "×5"),
+    "B-EVIDENCIA-INDICE (F2b): os 5 métodos do envoltório `RlsPrismaMobileEvidenceRepository` (findByClientEvidenceId, createAccepted, markFileStored, listByWorkOrder, findByIdForWorkOrder) entregam o repositório ao `tx` do privado `run`, que é `withTenantRls(await this.resolveClient(), tenantId, work)` — o GUC da organização é a 1ª instrução da transação, e todo `where` repete `tenant_id`. O mesmo desenho do anexo de OS. `mobile_evidences` tem FORCE RLS pela migração 20261127000000_add_mobile_evidences; o caso D8 de tests/evidencia-indice-db.test.ts prova a política e o filtro separadamente, sobre uma conexão de superuser que contorna a política.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts", "-.putMap", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-03: o upsert do mapa legado usa o tx tenant-scoped da reconciliação e repete tenant_id na chave e nos dados.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/middleware/persistent-rbac-context.middleware.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx de callback de withTenantRls)", "×1"),
+    "B-LEG-M11-03: grants persistentes são lidos no tx do withTenantRls do ator e toda consulta repete tenant_id e user_id.",
+  ],
+  // B-LEG-M14-03: a trava NOMINADA da exportação do arquivo, colada da saída do gerador no head do bloco, com o motivo.
+  [
+    k("L1", "src/database/financial-period-lock.ts", "-.acquireNamedLockExclusive", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M14-03: acquireNamedLockExclusive (legacy_archive_export:<approvalId>, uso único da exportação) fica no LAR ÚNICO de pg_advisory — o mesmo arquivo das chaves irmãs acquirePeriodLockExclusive/Shared já congeladas, e o guard de varredura só libera pg_advisory aqui; o tx é o do callback de withTenantRls em PrismaLegacyArchiveReadRepository.recordExport, cujo setter do GUC é a 1ª instrução da transação (src/database/rls.ts); SQL cru sem tabela literal é OPACO por desenho do gerador — não toca tabela FORCE.",
+  ],
+  // B-LEG-M11-05: as 3 chaves do repositório dos fluxos de conta, coladas da saída do gerador no head do bloco.
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.authSession", "authSession.updateMany", "auth_sessions", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: setPasswordAndRevoke é helper privado chamado SÓ de consumeInvitationAndSetPassword e de consumePasswordRecoveryAndSetPassword, os dois dentro do callback de withTenantRls; o tx recebido tem o GUC da organização como 1ª instrução da transação (src/database/rls.ts) e o updateMany que revoga as sessões repete tenant_id e user_id.",
+  ],
+  [
+    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.setPasswordAndRevoke", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: o mesmo helper e o mesmo tx dos dois consume*; o upsert da credencial usa a chave composta tenant_id_user_id e repete tenant_id nos dados — nenhuma escrita sai da organização do token de uso único consumido na transação.",
+  ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M11-05: a trilha do convite emitido nasce dentro do callback de withTenantRls de replaceInvitation; o tx já tem o GUC da organização e o create repete tenant_id, actor_user_id e entity_id do convite criado na mesma transação.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.createPlanned", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.create", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a ordem de retenção é criada pelo repositório que recebe exclusivamente um Prisma.TransactionClient; o chamador deve injetar o tx tenant-scoped, e a escrita repete tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-archive/retention.service.ts", "PrismaLegacyRetentionOrderRepository.markExecuted", "this.tx.legacyRetentionOrder", "legacyRetentionOrder.updateMany", "legacy_retention_orders", "INJETADO", "×1"),
+    "B-LEG-M14-12: a conclusão usa o mesmo Prisma.TransactionClient injetado e restringe o update pela composição id + tenant_id + state=planned; o bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  // B-LEG-M02-07B: as 4 chaves do vínculo documento de custódia → exigência, medidas no head do bloco.
+  [
+    k("L1", "src/modules/attachments/attachment-prisma.repository.ts", "-.lockCustodyProcess", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: a trava do processo recebe exclusivamente o executor do PrismaAttachmentRepository, que em produção é criado pelo RlsPrismaAttachmentRepository dentro de withTenantRls; o SELECT FOR UPDATE repete tenant_id e id. A suíte b-leg-m02-07b-document-requirements-db prova a serialização e o isolamento sob o envoltório RLS.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.findActiveReleaseId", "client.impoundRelease", "impoundRelease.findFirst", "impound_releases", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: o projetor recebe o tx já tenant-scoped do RlsPrismaAttachmentRepository ou do RlsPrismaReleaseRepository; a busca da liberação ativa repete tenant_id e process_id, e nunca devolve dado ao cliente.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.syncCustodyDocumentReleaseRequirements", "client.attachment", "attachment.findFirst", "attachments", "PARAMETRO(client)", "×1"),
+    "B-LEG-M02-07B: a leitura do documento ativo usa o mesmo tx tenant-scoped e filtra tenant_id, entity_type, entity_id, status e deleted_at; a suíte PostgreSQL do bloco prova que documento de outra organização não altera o checklist.",
+  ],
+  [
+    k("L1", "src/modules/release/release-document-requirements.prisma.ts", "-.syncCustodyDocumentReleaseRequirements", "client.releaseRequirementCheck", "releaseRequirementCheck.updateMany", "release_requirement_checks", "PARAMETRO(client)", "×2"),
+    "B-LEG-M02-07B: as duas projeções (satisfação e evidência) rodam no mesmo tx tenant-scoped e restringem update por tenant_id, release_id e code; a projeção de evidência ainda exige satisfied=false. Os testes do bloco cobrem isolamento, última exclusão e concorrência.",
+  ],
+  [
+    k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.settledReservation", "tx", "RAW-SQL($queryRaw)", "external_lookup_reservations", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-10C: settledReservation só é chamada dentro do callback de withTenantRls de recordResult e recordUnappliedResult (o tx recebido já tem app.current_tenant_id); lê o status de UMA reserva filtrando tenant_id e id, depois de o UPDATE da transição única não achar a reserva RESERVED, para responder 409 reservation_already_settled. Não escreve nada.",
+  ],
+  // B-LEG-M02-03a (Emenda 03a-escopo-2, chave e motivo conferidos contra a saída do gerador na CI do head):
+  // a alça que grava o vínculo AUTO da vistoria de pátio.
+  [
+    k("L2", "src/modules/impound/impound.checklist-link-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(handleasPrisma.TransactionClient)", "OUTRO(transaction.checklistTransaction)", "×1"),
+    "B-LEG-M02-03a: `handle` vem de `transaction.checklistTransaction` (l.335), passado como `this.client` pelo callback `afterRunInserted` dentro da transação da run aberta por `withTenantRls`, que define `app.current_tenant_id` antes do callback (src/database/rls.ts l.29-36). O vínculo reutiliza essa mesma transação — é o que faz run + vínculo AUTO uma unidade (A-03). A analogia com B-O6R-07c-b1 limita-se ao GUC da organização estabelecido antes do acesso; o b1 descreve `$transaction` interno, portanto não se afirma identidade de estrutura transacional.",
+  ],
+  // B-GRV-LEGADO-CONTEUDO: as 5 chaves do helper único da pendência M02 (legacy-import-issues.service.ts), coladas da saída do
+  // gerador no head do bloco; a chave do upsert de m02.import.ts (B-LEG-M02-15a) saiu daqui e tem `remove` no evento
+  // tests/fixtures/census-contracts/t13/changes/b-leg-m02-15z-grv-legado-conteudo-t13.json.
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.findFirst", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O findFirst filtra tenant_id + lote + tabela + origem + código (a chave única tenant-first); legacy_import_issues tem FORCE ROW LEVEL SECURITY. Substitui o upsert com update vazio, que perdia a razão nova.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.create", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O create grava tenant_id = tenantId e o lote da carga; é o ramo 'ausente' do antigo upsert, com os mesmos dados.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.updateMany", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-02): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O updateMany filtra tenant_id + id + state = 'open' e só troca reason/updated_by pela união estável das razões; pendência já decidida não é alterada (D-DONO-1812-RESPOSTAS-1045 item 2).",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.auditLog", "auditLog.findMany", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Lê o histórico da própria pendência (tenant_id + entity legacy_import_issue + entity_id + ação reason_after_decision) para não repetir a mesma razão num replay; audit_logs tem FORCE ROW LEVEL SECURITY.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Grava no histórico da pendência já decidida a razão nova (códigos curados coluna:classe, nunca texto da linha), com tenant_id = tenantId; a pendência decidida não muda.",
+  ],
+  // B-LEG-M08-05 (E4.23): as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts), coladas da saída do gerador no head do bloco.
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): helper da cadeia de notificação extraído de PrismaNotificationRepository sem mudar o comportamento; recebe o cliente da transação de quem chama (RlsPrismaNotificationDispatchRepository / RlsPrismaNotificationRepository), sempre dentro de withTenantRls com o tenant do ator. O create grava tenant_id = tenantId; audit_logs tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a classificação do gerador para o cliente recebido por parâmetro, não acesso sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.custodyEvent", "custodyEvent.create", "custody_events", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O create grava tenant_id = tenantId e process_id; custody_events tem FORCE ROW LEVEL SECURITY. Réplica fiel do appendChargeEventTx já congelado; PARAMETRO(client) é a forma do cliente por parâmetro, sem acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.impoundProcess", "impoundProcess.update", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): mesmo helper, mesmo cliente de transação sob withTenantRls do tenant do ator. O update usa where { id: processId } SEM tenant_id no where; o isolamento vem do FORCE ROW LEVEL SECURITY de impound_processes, que restringe a linha ao tenant do GUC, e de processId já resolvido por lockProcessTx (WHERE tenant_id = ... AND id = ...). Predicado idêntico ao de origin/main (impound.notifications-prisma.repository.ts, appendNotificationEventTx): a extração não mudou o comportamento. PARAMETRO(client) é a forma do cliente por parâmetro.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.lockProcessTx", "client", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(client)", "×1"),
+    "B-LEG-M08-05 (E4.3): trava SELECT ... FOR UPDATE do processo, extraída sem mudar o comportamento; recebe o cliente da transação sob withTenantRls do tenant do ator. O SQL cru filtra explicitamente WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid; impound_processes tem FORCE ROW LEVEL SECURITY. PARAMETRO(client) é a forma do cliente por parâmetro; RAW-SQL($queryRaw) com tabela literal impound_processes.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.user", "user.findFirst", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta usuário para compor escopo canônico — mesma família L1 de user-access-scope já congelada.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "-.resolveCanonicalUserAccessScopes", "tx.yard", "yard.findMany", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveCanonicalUserAccessScopes consulta pátios derivados de filiais no escopo — mesma família L1 de user-access-scope.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.lockSupplierForAccessScopeWrite", "tx", "RAW-SQL($queryRaw)", "suppliers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: lockSupplierForAccessScopeWrite usa SELECT FOR UPDATE via queryRaw para travar supplier durante escrita de escopo.",
+  ],
+  [
+    k("L1", "src/modules/suppliers/supplier-access-scope.repository.ts", "-.resolveSupplierActorAccessInTx", "tx.towDriver", "towDriver.findFirst", "tow_drivers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: resolveSupplierActorAccessInTx consulta tow_drivers para resolver vínculo de motorista no escopo de acesso a prestadores.",
+  ],
+  [
+    k("L2", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "new UserAccessScopeRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-03a: nova instanciação L2 de UserAccessScopeRepository no supplier-access-scope.repository.ts — mesma família de PARAMETRO(tx) já congelada.",
+  ],
+  [
+    k("L2", "src/modules/suppliers/supplier-access-scope.repository.ts", "new UserAccessScopeRepository(tx)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M09-03a × main (merge): `PrismaSupplierAccessUnit` instancia `UserAccessScopeRepository(tx)` com o `tx` recebido. Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/suppliers/supplier-prisma.repository.ts", "new PrismaSupplierAccessUnit(this.clientasPrisma.TransactionClient)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M09-03a × main (merge): `PrismaSupplierRepository.withAccessUnit` instancia `PrismaSupplierAccessUnit` com o próprio `client` (o `tx` da unidade). Merge da main b5bf424db com o B-LEG-M09-03a (PR #759): a main (#787, B-LEG-M03-04a) extraiu 1:1 o construtor do contexto da unidade financeira para `createFinancialUowContextForTx(tx, tenantId)`, cuja chave `new PrismaSupplierRepository(tx)` PARAMETRO(tx) já está congelada com motivo; o bloco fez o `PrismaSupplierRepository` aceitar o PrismaClient raiz e abrir o recorte de acesso do prestador (`withAccessUnit`) NA MESMA transação. O merge porta a edição do bloco para a fábrica (3º parâmetro opcional `rootClient`, passado por `PrismaFinancialUnitOfWork.run`), e o gerador passa a seguir, transitivamente a partir da chave suspeita da fábrica, a instanciação desta chave. Os únicos chamadores da fábrica passam o `tx` do callback de `withTenantRls` (setter do GUC da organização como primeira instrução); a composição não cria acesso novo sem contexto. Chave colada da saída do guarda no resultado do merge (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m09-03a-merge-uow-supplier-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.checklistRun", "checklistRun.create", "checklist_runs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do checklist run inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.checklistRunAnswer", "checklistRunAnswer.createMany", "checklist_run_answers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); createMany inclui tenant_id em cada registro. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.create inclui tenant_id nos dados (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); historicalAttachment.findFirst filtra por tenant_id no where (tabela nova da migração do bloco). O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); impoundProcess.findFirst filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.impoundProcessChecklistLink", "impoundProcessChecklistLink.create", "impound_process_checklist_links", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do link de checklist inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.create", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.create inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.findMany", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.update", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyInspectionMap.update filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyRecordMap", "legacyRecordMap.findMany", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); legacyRecordMap.findMany filtra por tenant_id no where. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.archiveRow", "tx.historicalRecord", "historicalRecord.upsert", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15a: archiveRow recebe tx de withTenantRls(client, tenantId, ...) via applySlice; historicalRecord.upsert inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
+  ],
+  // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
+  // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.organizationRuleExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: organizationRuleExists verifica se já existe regra da organização para o tipo+role antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistApplicabilityRule", "checklistApplicabilityRule.create", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria regra de aplicabilidade do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria modelo de checklist sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.provisionYardChecklistTemplates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: Cria componentes do modelo sob o tx da transação com contexto RLS definido.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.templateExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: templateExists verifica se já existe modelo do tipo antes de criar; tx recebido de transação com contexto RLS.",
+  ],
+  [
+    k("L2", "src/modules/checklists/yard-checklist.provisioning.ts", "new AuditLogRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO: recordProvisioningTrail cria AuditLogRepository com o tx da transação; a trilha de auditoria fica sob o mesmo contexto RLS.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.create", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createSubscription; o t recebido vem de setTenantRlsContext(tx, tenantId) quando ha tx externo, ou de withTenantRls(this.client, tenantId, work). O GUC ja foi setado antes de work(t).",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscription", "tenantSubscription.updateMany", "tenant_subscriptions", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeSubscription; mesmo padrao de contexto que createSubscription.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.create", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do createAddon; mesmo padrao de contexto.",
+  ],
+  [
+    k("L1", "src/modules/subscription-billing/plans/subscriptions-prisma.repository.ts", "PrismaSubscriptionsRepository.work", "t.tenantSubscriptionAddon", "tenantSubscriptionAddon.updateMany", "tenant_subscription_addons", "PARAMETRO(t)", "×1"),
+    "B-PROV-MODELOS-PATIO J01: work closure do closeAddon; mesmo padrao de contexto.",
+  ],
+  // B-GRAVE-M11-2FA-RESET — as 7 chaves do reset do 2º fator por administrador (emenda de topo
+  // em-2fa-a5dt-871, saída 2): 6 L1 de `resetSecondFactorByAdmin`/`revokePairSecondFactor` e 1 L2 do
+  // arquivo NOVO identity-session-revocation.ts. Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.user", "user.findFirst", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: o alvo e lido por id + tenant_id no tx do callback de `withTenantRlsBudget`, cujo setter do GUC da organizacao do ator e a 1a instrucao da transacao; sem a linha, 404 `user_not_found` (alvo de outra organizacao cai no MESMO 404, sem vazar existencia), e `status` diferente de `active` da 409 `user_inactive`. Espelha 1:1 a leitura de `resetPasswordByAdmin`. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-05). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET (E-850, D-DONO-0712-2FA-HIERARQUIA-A): os papeis do alvo sao lidos na MESMA transacao tenant-scoped (`where` tenant_id + user_id) para as duas guardas de autoridade - papel de plataforma do alvo (403 `target_not_manageable`) e a regua de hierarquia ator x alvo, que recusa alvo com papel MAIOR OU IGUAL ao do ator (Q1 = A, fail-closed). A leitura e REUTILIZADA pela regua, nao duplicada. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-05, T-12, T-13, T-14, T-15). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.resetSecondFactorByAdmin", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: a `key` do papel vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC da organizacao ativa; e a mesma leitura que ja existe em `resetPasswordByAdmin` (reutilizada, nao duplicada). Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-12, T-13, T-14, T-15). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaEnrollment", "mfaEnrollment.updateMany", "mfa_enrollments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: o helper revoga o enrollment `pending`/`active` do par (`status` = revoked, `revoked_at`, `failed_attempts` 0, `locked_until` null) DEPOIS de `setTenantRlsContext(tx, pair.tenantId)` e das travas nomeadas account_security:<tenant>:<user>:mfa e :mfa-login, na ordem fixa; o `where` repete tenant_id + user_id do par. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-04, T-06, T-07). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaRecoveryCode", "mfaRecoveryCode.updateMany", "mfa_recovery_codes", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: invalida os codigos de recuperacao NAO usados do par (`where` used_at: null -> used_at = now), no mesmo tx e sob o GUC do par; os ja usados permanecem como historico e o re-enroll os apaga. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-04, T-06). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.revokePairSecondFactor", "tx.mfaLoginChallenge", "mfaLoginChallenge.updateMany", "mfa_login_challenges", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET: fecha a janela de desafio de login emitido ANTES do reset (`where` consumed_at: null e revoked_at: null -> revoked_at = now), sem marca-lo como consumido; mesmo tx e GUC do par. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-06, T-07). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L2", "src/modules/auth/services/identity-session-revocation.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET (emenda de topo em-2fa-a5dt-871, saida 2): `revokeIdentitySessionsForPairs` revoga as sessoes ativas de CADA par da familia de identidade do alvo, construindo o repositorio de sessoes sobre o tx recebido POR PARAMETRO e chamando `setTenantRlsContext(tx, pair.tenantId)` ANTES de cada updateMany - sem o GUC na organizacao do par, auth_sessions (RLS de tenant) atualiza ZERO linhas SEM ERRO. O `where` repete tenant_id + user_id do par. Mesmos pares, mesma ordem e mesma semantica do `resetPasswordByAdmin` aprovado; o arquivo proprio existe para manter a contagem L2 congelada de identity-link.service.ts em ×1 (invariante medida: 4 ocorrencias de `new AuthSessionRepository(` naquele arquivo, como no origin/main). Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-03, T-06) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912) — as 2 chaves L1 do método novo
+  // `assertFamilyPairsManageable`, que estende a régua de hierarquia a CADA pátio da família.
+  // Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A): o metodo novo `assertFamilyPairsManageable` le os papeis de CADA par da familia de identidade NO patio do par (`where` tenant_id + user_id), DEPOIS de `setTenantRlsContext(tx, pair.tenantId)` e ANTES de qualquer escrita da volta, na mesma transacao de `withTenantRlsBudget`; sem o setter do GUC a RLS devolve zero linhas e o par conta como sem papel. Par com papel de plataforma, ou com papel MAIOR OU IGUAL ao do ator, recusa o reset INTEIRO com 403 `target_not_manageable`, e a transacao desfaz o que as voltas anteriores ja tinham gravado. O canario `assertRowsBelongToTenant` vira 503 `reset_unavailable` pelo `catch`. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-16, T-17, T-18, T-19, T-21, T-22; controle T-20). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertFamilyPairsManageable", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-01: a `key` do papel do par vem da tabela `roles` pelo select aninhado da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do patio do par; alimenta `isPlatformRole` e `minTenantRoleRank` (a regua do §3.6), sem criar regua paralela. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-18, T-19, T-20, T-21, T-22). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  // B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk +
+  // D-DONO-0912-HIERARQUIA-3-SIM) — as 3 chaves L1 do método novo `readPairHeldPermissionKeys`, que lê o
+  // PODER do par (role_permissions dos papéis atribuídos + concessões individuais allow não revogadas) sob
+  // o GUC que o chamador já pôs, para `resetTargetRank`. Método NOVO de propósito: nenhuma chave existente
+  // muda de contagem. Coladas da saída do gerador; gerador e WRAPPERS intocados.
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954 + replano verif-volta952-2fa-bk + D-DONO-0912-HIERARQUIA-3-SIM): o metodo novo readPairHeldPermissionKeys le as atribuicoes de papel do par (where tenant_id + user_id) na transacao de withTenantRlsBudget, sob o GUC que o chamador JA pos, para medir o PODER que o par carrega NAQUELE patio - a regua deixa de olhar so o NOME do papel (achado A-952-01: o Gestor de unidade carrega users.manage/roles.manage pelo perfil e era lido como ultimo degrau). Metodo NOVO de proposito: nenhuma chave existente muda de contagem. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-24, T-27, T-28) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userRoleAssignment", "userRoleAssignment.findMany.select.role", "roles", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01: as permissoes dos papeis do par vem da tabela roles pelo select aninhado role -> role_permissions -> permission.key da MESMA consulta de user_role_assignments, no mesmo tx e sob o GUC do contexto; alimenta resetTargetRank (o poder pelo perfil NAQUELE patio), sem criar regua paralela nem ler o servico de autorizacao. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-28(a)(b)(d), T-34(c)(h)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.readPairHeldPermissionKeys", "tx.userPermissionGrant", "userPermissionGrant.findMany", "user_permission_grants", "PARAMETRO(tx)", "×1"),
+    "B-GRAVE-M11-2FA-RESET VOLTA A-952-01 (em-2fa-952-fb-954): o metodo novo readPairHeldPermissionKeys le as CONCESSOES INDIVIDUAIS do par (where tenant_id + user_id, effect = allow, revoked_at nulo) sob o GUC que o chamador JA pos - no passo 4b o da organizacao do ator, na familia o do par posto pelo setTenantRlsContext do laco; a chave da permissao vem pelo select aninhado de permission. Concessao deny ou revogada NAO da poder (T-27(c)(d)); assertDeadline e o canario assertRowsBelongToTenant (divergencia vira 503 reset_unavailable pelo catch) depois da leitura. Alimenta resetTargetRank: par com permissao da lista fechada de gestao de acesso vale degrau 0 e nao e alcancavel. Provado em tests/b-grave-m11-2fa-reset-db.test.ts (T-23, T-25, T-27, T-34(d)) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-grave-m11-2fa-reset-t13.json.",
+  ],
+  // B-LEG-M08-05C — acessos do cadastro oficial da carta. As quatro chaves usam o `tx` do callback
+  // de `withTenantRls` com o tenant do ator e repetem `tenant_id` no dado ou no predicado.
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.appendAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: appendAudit recebe o tx do callback de withTenantRls usado por cada escrita; a entrada de auditoria leva tenant_id do ator e é criada na mesma transação tenant-scoped.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: resolveIssuerContextTx recebe o tx do callback de withTenantRls de loadValidSignatories/loadAuthoritySeal e busca o processo com where tenant_id do ator + id.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.impoundProcess", "impoundProcess.findFirst.select.service_order", "work_orders", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: o select aninhado da OS ocorre na mesma consulta tenant_id+id ao processo e no mesmo tx do withTenantRls do tenant do ator; não abre acesso raiz paralelo.",
+  ],
+  [
+    k("L1", "src/modules/letter-cadastros/letter-cadastros-prisma.repository.ts", "PrismaLetterCadastrosRepository.resolveIssuerContextTx", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M08-05C: resolveIssuerContextTx lê o pátio no mesmo tx do withTenantRls e repete where tenant_id do ator + yard_id obtido do processo tenant-scoped.",
+  ],
+  [
+    k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.lockPartyTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-FIX-M08-CONTATO-VIGENTE-UNICO: lockPartyTx é a trava da pessoa exigida pelo §3.2 — um SELECT p.id FROM parties p ... FOR UPDATE via $queryRaw, chamado como PRIMEIRA instrução de addMissingContacts (antes do findMany dos vigentes), para serializar por pessoa toda escrita de party_contacts na consulta externa. O tx vem do callback de withTenantRls (recordResult), com o GUC da organização já setado; o SQL é estático com bind tenant_id/id e não lê nem escreve outra tabela — a forma é a do precedente lockTenantRow (B-PROV-MODELOS-PATIO). Não muda ordem, resultado ordenado nem regra de negócio da escrita (P2 segue na fatia 2, PARADA).",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: applySlice recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.findMany filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: applySlice recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; legacyImportIssue.upsert inclui tenant_id no where (indice unico composto) e nos dados. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.resolveCustody", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: resolveCustody recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalRecord.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.resolveCustody", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: resolveCustody recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; impoundProcess.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: storeOpenAttachment recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; attachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: storeOpenAttachment recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; attachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.findLegacyM02MediaManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R5): findLegacyM02MediaManifestRow recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice/recordLegacyM02MediaNonStoredState; as duas historicalAttachment.findFirst (assinatura por registro historico + tabela + coluna; demais por manifest_ref + coluna) filtram por tenant_id no where. Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-10, T-11, T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R1/R2): recordLegacyM02MediaNonStoredState recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice; sem linha na coluna, historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS), com status nao-stored e sem storage. Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R1/R2): recordLegacyM02MediaNonStoredState recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice; historicalAttachment.updateMany filtra por tenant_id + id e pela condicao status diferente de stored no where (zero linha afetada = midia stored preservada). Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-10, T-11, T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
+
+  // B-LEG-M02-04a — as 3 chaves L2 do fechamento de diárias dentro da transação da liberação.
+  // Coladas da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: closeDailiesInReleaseTransaction e reconcileRemovalTariffInReleaseTransaction recebem o mesmo client de consumeReleaseAtomic (PrismaReleaseRepository), aberto por RlsPrismaReleaseRepository com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução. As diárias e a reconciliação da remoção rodam na MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
+  ],
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); a resolução das tabelas publicadas permanece escopada à organização dentro da MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
+  ],
+  [
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); resolveTariff obtém a tarifa ativa dentro da MESMA transação serializada pela trava do processo, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
+  ],
+
+  // B-LEG-M06-01 01c0: os acessos novos do servidor dos números de Leilões, coladas da saída do
+  // gerador no head da fatia; todos sob withTenantRls (o tx do wrapper RLS do repositório de leilão).
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.buildAuctionLotProcessSnapshots", "tx.impoundProcess", "impoundProcess.findMany", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository (listLots e restrictionAlertCountFor); tx.impoundProcess.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx recebido pelo callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.buildAuctionLotProcessSnapshots", "tx.vehicleType", "vehicleType.findMany", "vehicle_types", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository; tx.vehicleType.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.restrictionAlertCountFor", "tx.auctionLot", "auctionLot.findMany", "auction_lots", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: restrictionAlertCountFor roda dentro do callback de withTenantRls do resumo (RlsPrismaAuctionEventRepository.summary); tx.auctionLot.findMany filtra tenant_id e event_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L2", "src/modules/auction/auction-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots instancia PrismaImpoundRepository com o MESMO tx do callback de withTenantRls e chama listActiveLegalRestrictions, cujo findMany filtra tenant_id. Não usa client raiz nem cria acesso sem contexto."
+  ],
+  [k("L1", "src/database/rls.ts", "-.restoreIdentityRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: `restoreIdentityRlsContext` executa somente `SELECT set_config('app.current_identity_id', <valor anterior>, true)` no tx recebido; devolve o GUC de identidade que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."],
+  [k("L1", "src/database/rls.ts", "-.restoreTenantRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: `restoreTenantRlsContext` executa somente `SELECT set_config('app.current_tenant_id', <valor anterior>, true)` no tx recebido; devolve o GUC de organização que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."],
+  [k("L1", "src/database/rls.ts", "-.withTargetIdentityRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: o `$executeRaw` de `withTargetIdentityRlsContext` é o `set_config` do GUC de identidade com a identidade que o próprio helper acabou de resolver; não lê nem grava tabela."],
+  [k("L1", "src/database/rls.ts", "-.withTargetIdentityRlsContext", "tx", "RAW-SQL($queryRaw)", "auth_identity_links", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: `withTargetIdentityRlsContext` resolve a identidade do par (organização do ator, alvo) em `auth_identity_links` depois de `setTenantRlsContext(tx, actor.tenantId)` no mesmo tx, com `tenant_id` do ator repetido no WHERE (a mesma leitura de `setIdentityRlsContext`); o único chamador é a catraca do reset, dentro de `withTenantRlsBudget`."],
+  [k("L1", "src/database/rls.ts", "-.withTargetIdentityRlsContext", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: o `$queryRaw` opaco de `withTargetIdentityRlsContext` lê só `current_setting('app.current_tenant_id')` e `current_setting('app.current_identity_id')` para restaurá-los no `finally`; não acessa tabela."],
+  [k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertTargetIsNotGroupManager", "tx", "RAW-SQL($queryRaw)", "economic_group_managers", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: a catraca lê a marca de gestor no tx do reset (callback de `withTenantRlsBudget`, GUC da organização do ator como 1ª instrução, reposto na catraca) DENTRO de `withTargetIdentityRlsContext`, pelo braço de identidade da política, filtrando identidade do alvo, grupo vigente e `revoked_at IS NULL`, com o canário `assertRowsBelongToIdentity`; nunca troca para a organização da plataforma."],
+  [k("L1", "src/modules/auth/services/identity-link.service.ts", "IdentityLinkService.assertTargetIsNotGroupManager", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: o `$queryRaw` opaco da catraca lê `economic_groups` (tabela GLOBAL sem RLS, migração 20260903000000) só para conferir `deleted_at IS NULL` do grupo vigente, no tx do reset (callback de `withTenantRlsBudget`)."],
+  [k("L1", "src/modules/charging/charge.process-access.ts", "-.assertChargeProcessInScopeInTx", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "B-LEG-M03-03r (R3, E-2): a guarda de pátio do ato de cobrança trava a linha do ator (`SELECT id FROM users … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do ato, depois da trava do processo. Todo chamador passa o `tx` do callback de `withTenantRls` (unidades de remoção, quitação e leitura; repositório de cobrança instanciado com esse `tx`; comentário), cujo setter do GUC da organização é a 1ª instrução. Provado em tests/charging-yard-race-db.test.ts (T-R3-DB-02, 11). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-03r-t13.json."],
+  [k("L1", "src/modules/charging/charge.process-access.ts", "-.assertChargeProcessInScopeInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-LEG-M03-03r (R3, E-2): a guarda de pátio do ato de cobrança trava o pátio atual do processo travado (`SELECT id FROM yards … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do ato. Todo chamador passa o `tx` do callback de `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução. Provado em tests/charging-yard-race-db.test.ts (T-R3-DB-01, 13). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-03r-t13.json."],
+  [k("L1", "src/modules/price-tables/yard-price-sheet-prisma.repository.ts", "-.yardPriceSheetYardInScopeInTx", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "B-SEG-ROTAS-ESCOPO-PATIO (F1): a escrita da planilha do pátio trava a linha do ator (`SELECT id FROM users … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do `withTenantRls` aberto por `inYardScope`, depois da trava do pátio e antes de reler as concessões no mesmo `tx` (molde de `charge.process-access.ts`). Provado em tests/b-seg-rotas-planilha-patio-db.test.ts (P10a, P10b). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-seg-rotas-planilha-t13.json."],
+  [k("L1", "src/modules/price-tables/yard-price-sheet-prisma.repository.ts", "-.yardPriceSheetYardInScopeInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-SEG-ROTAS-ESCOPO-PATIO (F1): a escrita da planilha trava o pátio alvo (`SELECT id FROM yards … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do `withTenantRls` aberto por `inYardScope`, cujo setter do GUC da organização é a 1ª instrução. Provado em tests/b-seg-rotas-planilha-patio-db.test.ts (P05, P10a). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-seg-rotas-planilha-t13.json."],
+  [k("L2", "src/modules/price-tables/yard-price-sheet-prisma.repository.ts", "new PrismaYardPriceSheetRepository(tx)", "PARAMETRO(tx de callback de inYardScope)", "×2"), "B-SEG-ROTAS-ESCOPO-PATIO (F1): `inYardScope` instancia o repositório da planilha com o MESMO `tx` do callback de `withTenantRls` em que o pátio e o ator foram travados; as 3 escritas (planilha, item novo, item editado) e a leitura do pátio dono correm nesse `tx`, que filtra `tenant_id`. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-seg-rotas-planilha-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readMediaParity recebe tx de withTenantRls e attachment.findFirst filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readInitialHistoricalKinds", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInitialHistoricalKinds recebe o tx de withTenantRls e filtra tenant_id, registro, tabela e coluna antes da escrita; preserva o kind da assinatura pendente sem origem. T-12 da 15b e T04A-10 provam o comportamento. Chave no evento T13 da fatia."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readMediaParity recebe tx de withTenantRls e historicalAttachment.findFirst filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.checklistRun", "checklistRun.findMany", "checklist_runs", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e checklistRun.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.checklistRunAnswer", "checklistRunAnswer.findMany", "checklist_run_answers", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e checklistRunAnswer.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e historicalAttachment.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.historicalRecord", "historicalRecord.findMany", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e historicalRecord.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.impoundProcessChecklistLink", "impoundProcessChecklistLink.findMany", "impound_process_checklist_links", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e impoundProcessChecklistLink.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.readInspectionParity", "tx.legacyInspectionMap", "legacyInspectionMap.findMany", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M10-04a: readInspectionParity recebe tx de withTenantRls e legacyInspectionMap.findMany filtra tenant_id; releitura antes do commit, provada por T04A-05/06/10-db e M04A-01/02/03. Chave em tests/fixtures/census-contracts/t13/changes/b-leg-m10-04a-reconciliation-t13.json."],
+  // B-LEG-M05-06 (F1): as 5 pontas de acesso a dados do registro antecipado da notificação OWNER_INITIAL
+  // (rota POST /impound-processes/:id/notifications/register-performed). Todo o acesso roda numa transação
+  // única sob withTenantRls(tenantId das claims), papel de runtime NOSUPERUSER NOBYPASSRLS; nenhuma
+  // leitura/escrita cruza organização. Chaves coladas da saída do gerador no head do bloco; gerador e
+  // WRAPPERS intocados. Registradas também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json.
+  [k("L1", "src/modules/impound/impound.notifications-prisma.repository.ts", "-.createPerformedProjection", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): lock do processo sob a tx autorizada — SELECT custody_seq_head, custody_hash_head, yard_id, profile_id FROM impound_processes WHERE tenant_id=$1 AND id=$2 FOR UPDATE, via $queryRaw com bind de tenant+id; 1ª instrução de createPerformedProjection, serializa registro×sweep por processo e fornece yardId/authorityId ao predicado de pátio (canRegisterPerformedResource) ANTES de ler negócio; o tx vem do callback de withTenantRls (GUC da organização já setado). Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
+  [k("L1", "src/modules/impound/impound.notifications-prisma.repository.ts", "-.createPerformedProjection", "tx", "RAW-SQL($queryRaw)", "process_notifications", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): checagem de existência sob o lock — SELECT 1 FROM process_notifications WHERE tenant_id=$1 AND process_id=$2 AND kind=$3 LIMIT 1, via $queryRaw com bind de tenant+process+kind; decide 409 already_registered (uma linha OWNER_INITIAL por processo) antes de criar a projeção; estático, não escreve, não cruza tabela nem organização. Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
+  [k("L1", "src/modules/impound/impound.notifications-prisma.repository.ts", "-.createPerformedProjection", "tx.processNotification", "processNotification.create", "process_notifications", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): cria a projeção ISSUED do registro antecipado em process_notifications (tenant_id das claims, process_id, kind=OWNER_INITIAL, status ISSUED, due_at=marco do perfil, issued_at=fato, created_by/updated_by=ator) sob a mesma tx de withTenantRls; o índice único (tenant,process,kind) faz backstop ao 23505 ⇒ already_registered. Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
+  [k("L1", "src/modules/impound/impound.notifications-prisma.repository.ts", "-.finishPerformed", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): persiste o comprovante da prova (quando houver) em attachments, vinculado à notificação (entity_type=process_notification, entity_id=notificationId, tenant_id das claims, status stored) na MESMA tx do fecho; qualquer falha posterior desfaz também este insert (rollback total — T-08). Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
+  [k("L2", "src/modules/impound/impound.notifications-prisma.repository.ts", "new PrismaNotificationDispatchRepository(tx)", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): instancia o repositório de envios com o MESMO executor da operação (tx) para inserir o 1º envio POSTAL/SNE (sequence=1, sent_at=fato) dentro da transação única; reusa o repositório de dispatch existente sem abrir segunda transação, mantendo o isolamento por organização do withTenantRls. Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
+  [k("L2", "src/modules/impound/impound.document-prisma.repository.ts", "new PrismaImpoundDocumentRepository(executor)", "PARAMETRO(executor)", "×1"), "B-LEG-M02-12 (fatia 12a): prismaTransactionForwarders instancia o repositório de documentos com o MESMO executor da transação (executor = tx de withTenantRls do RlsPrismaImpoundDocumentRepository.runInTransaction, GUC do tenant fixado e RLS FORCE, ou o tx do $transaction do PrismaImpoundDocumentRepository.runInTransaction) para expor apenas as 3 escritas permitidas no ato (snapshot versionado, impressão, log de PII) dentro da transação única; as operações L1 (createVersionedDocument/createPrint/createPersonalDataAccessLog) filtram por tenant_id, isolando por organização. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m02-12a-t13.json."],
+  [k("L1", "src/modules/reports/notification-edict.repository.ts", "PrismaNotificationEdictRepository.listHistorico", "tx", "RAW-SQL($queryRaw)", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list. As rotas ERP exigem reports:read e o print também reports:export; o portal exige JWE, credencial ACTIVE e unidade/descendentes. A consulta filtra historical_records pelo tenant_id do contexto autenticado e pela janela do edital. B-GRV-TESTES-914: na MESMA consulta (a contagem segue ×1), o escopo de pátio/filial e o de unidade do portal saem do processo vivo do promovido (um elo só) ou do de-para único `patios`→Yard e `uop`→AuthorityUnit da mesma organização; vínculo nulo nunca casa e escopo vazio devolve zero. Provado em tests/leg-m13-05-edicts-db.test.ts (T-914-DB-01..09) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-05a-notification-edict-t13.json."],
+  // B-LEG-M05-05 F2: chaves geradas da saída do guarda no head do bloco; o mesmo conjunto do change-file b-leg-m05-05-f2-t13.json.
+  [k("L1", "src/modules/fiscal/fiscal-prisma.repository.ts", "-.activeGroupIdInTransaction", "tx.economicGroupMember", "economicGroupMember.findMany", "economic_group_members", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2b: listFiscalConfigurationInTransaction recebe o tx da projeção M05 (withTenantRls do ator, RepeatableRead); lê a configuração local do ator e, se o ator for membro vigente de um grupo econômico com fonte fiscal, troca o GUC para a organização-fonte só para conferir que ela é membro vigente do MESMO grupo e ler as regras GROUP daquele grupo, restaurando o GUC do ator no finally antes de qualquer gravação; toda linha devolvida é conferida por tenant_id/grupo/escopo. Provada em tests/leg-m05-05-fiscal-profile-db.test.ts (T-13TX, T-14TX, T-15TX). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L1", "src/modules/legacy-import/legacy-import-payout-gate.ts", "-.hasValidActivePayoutProfileInTransaction", "tx", "RAW-SQL($queryRaw)", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L1", "src/modules/legacy-import/legacy-import-payout-gate.ts", "-.hasValidActivePayoutProfileInTransaction", "tx", "RAW-SQL($queryRaw)", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L1", "src/modules/legacy-import/legacy-import-payout-gate.ts", "-.hasValidActivePayoutProfileInTransaction", "tx", "RAW-SQL($queryRaw)", "yard_payout_profile_shares", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L1", "src/modules/legacy-import/legacy-import-payout-gate.ts", "-.hasValidActivePayoutProfileInTransaction", "tx", "RAW-SQL($queryRaw)", "yard_payout_profiles", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L1", "src/modules/legacy-import/legacy-import-payout-gate.ts", "-.hasValidActivePayoutProfileInTransaction", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  [k("L2", "src/modules/fiscal/fiscal-prisma.repository.ts", "new PrismaFiscalRepository(tx)", "PARAMETRO(tx)", "×2"), "B-LEG-M05-05 F2b: listFiscalConfigurationInTransaction recebe o tx da projeção M05 (withTenantRls do ator, RepeatableRead); lê a configuração local do ator e, se o ator for membro vigente de um grupo econômico com fonte fiscal, troca o GUC para a organização-fonte só para conferir que ela é membro vigente do MESMO grupo e ler as regras GROUP daquele grupo, restaurando o GUC do ator no finally antes de qualquer gravação; toda linha devolvida é conferida por tenant_id/grupo/escopo. Provada em tests/leg-m05-05-fiscal-profile-db.test.ts (T-13TX, T-14TX, T-15TX). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-05-f2-t13.json."],
+  // B-LEG-M07-04c (D7): a única ponta de acesso a dados da guarda do rito fiscal — a leitura `findFirst`
+  // de `fiscal_documents` no executor (tx) da transação que vai gravar (mesma tx ⇒ rollback único).
+  [k("L1", "src/modules/fiscal/fiscal-reversal.guard.ts", "-.assertFiscalRitoInTx", "executor.fiscalDocument", "fiscalDocument.findFirst", "fiscal_documents", "PARAMETRO(executor)", "×1"), "B-LEG-M07-04c (D7): o rito fiscal consulta o primeiro documento fiscal VIVO (DRAFT/PROCESSING/UNKNOWN/CONFIRMED/CANCELLING) do processo via `executor.fiscalDocument.findFirst` — leitura única da D7, no executor (tx) da transação que vai gravar (mesma tx ⇒ rollback único). O predicado repete `tenant_id` (D7_TENANT_SCOPE) + `process_id` + status vivo e seleciona só `id`; todo chamador passa o executor do callback de `withTenantRls` (GUC da organização já setado) ou a role efêmera NOSUPERUSER NOBYPASSRLS nos testes. Acesso escopado por organização, sem cruzar tenant. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m07-04c-fiscal-rite-t13.json."],
+  [k("L2", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "new RlsPrismaImpoundPaymentRepository(prisma)", "CRU", "×1"), "B-LEG-M03-06a: a fábrica recebe o client raiz, mas devolve somente o envoltório RLS; cada operação do ingresso executa no callback de withTenantRls e repete tenant_id nos predicados e dados. Chave colada da saída do gerador oficial e registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-06a-provider-event-t13.json."],
+  [k("L2", "src/modules/impound-payments/impound-payment.service.ts", "new RlsPrismaImpoundPaymentRepository(client)", "PARAMETRO(client)", "×1"), "B-LEG-M03-06a: o serviço constrói o mesmo envoltório RLS sobre o client injetado; recebimento, recibo idempotente e entrega à fila usam transações tenant-scoped, sem efeito financeiro. Chave colada da saída do gerador oficial e registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-06a-provider-event-t13.json."],
+  // B-LEG-M08-08-F2 (CA-31 / E7, fixvolta-pr910): a chave nova do gate de versão do acervo de veículos.
+  [k("L1", "src/modules/legacy-import/importers/m08-prisma.target.ts", "-.assertNoExistingLegacyVehicleArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M08-08-F2 (CA-31/E7): assertNoExistingLegacyVehicleArchiveVersion é o gate de versão do acervo imutável de veículos, chamado como 1ª instrução de archive com o tx do callback de withTenantRls(client, actor.tenantId, ...) de createPrismaM08PeopleTarget.runTable (GUC da organização já setado); historicalRecord.findFirst repete tenant_id ao filtrar source_table='veiculos' e payload_schema_version='veiculos@1' e, se achar @1, lança legacy_vehicle_archive_version_exists fechando a escrita de @2. Provada por T-F2-VERSAO-GATE sob papel NOSUPERUSER NOBYPASSRLS (CA-31, M35). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m08-08f2-version-gate-t13.json."],
+  [
+    k("L1", "src/modules/impound/impound-prisma.repository.ts", "RlsPrismaImpoundRepository.work", "executor.impoundVoidAction", "impoundVoidAction.create", "impound_void_actions", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M01-05a: createVoidAction grava o ato append-only no executor cuja primeira instrução é setTenantRlsContext; quando recebe o client raiz, withTenantRls abre a transação antes do helper.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
+    "B-LEG-M01-05a: mesma instância já inventariada, agora alcançada pelo PrismaImpoundRepository(executor) criado depois de setTenantRlsContext dentro da unidade atômica de void.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(executor)", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M01-05a: executor é o tx com GUC definido na instrução anterior do helper createVoidAction; o repositório revalida lock, efeitos e idempotência no mesmo contexto.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M01-05b: createReentryAction recebe o executor da transação depois de setTenantRlsContext e prepara o ato append-only antes de criar a nova passagem.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"),
+    "B-LEG-M01-05a/05b: void e reentrada concluem status, processo e eventos no mesmo tx; cada fluxo define o GUC da organização antes da primeira consulta.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×2"),
+    "B-LEG-M01-05a: mesmas duas instâncias já inventariadas, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
+    "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
+  // B-GRV-VEICULO-CUSTODIA-VIRADA: as 4 chaves novas, da saída do guarda no head do bloco; o mesmo conjunto do
+  // change-file b-grv-custodia-virada-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria a versão 1 do legado (modelo oculto, archived) da própria organização sob o tx recebido de transação com contexto RLS (assertTenantContext + lockTenantRow no início da função); tenant_id do ator do lote nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria os componentes da versão 1 do legado no mesmo tx com contexto RLS; tenant_id nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.legacyBaselineExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: confere se a versão 1 do legado do tipo já existe, com tenant_id = $1 parametrizado, no tx recebido de transação com contexto RLS; só leitura.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/legacy-custody-timeline.ts", "-.readLegacyCustodyEvents", "tx", "RAW-SQL($queryRaw)", "custody_events", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com tenant_id parametrizado no WHERE, no tx da fatia do importador (withTenantRls); só leitura. Provado em tests/b-grv-custodia-virada-db.test.ts (T-06, papel sem bypass e superusuário).",
+  ],
+  // B-LEG-M03-04b (F2b): as 6 pontas de leitura da fotografia do recibo v2, no tx da unidade do ato de quitação.
+  [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadSettlementReceiptSourcesInTx", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: processo e veículo do recibo. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+  [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadSettlementReceiptSourcesInTx", "tx.impoundProcess", "impoundProcess.findFirst.select.vehicle_type", "vehicle_types", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: nome do tipo de veículo, relação aninhada da mesma consulta. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+  [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadSettlementReceiptSourcesInTx", "tx.serviceCatalog", "serviceCatalog.findMany", "service_catalog", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: limite (quantity_cap) dos itens quitados. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+  [k("L1", "src/modules/charging/charge-prisma.repository.ts", "-.loadSettlementReceiptSourcesInTx", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: fuso e filial do pátio do processo. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+  [k("L2", "src/modules/charging/charge-prisma.repository.ts", "new PrismaBranchRepository(tx)", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: repositório de filiais sobre o mesmo tx, só findById (timbre). Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+  [k("L2", "src/modules/charging/charge-prisma.repository.ts", "new PrismaProcessPartyRoleRepository(tx)", "PARAMETRO(tx)", "×1"), "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: repositório de papéis sobre o mesmo tx, só findActiveByRole (pagador PAYER → OWNER). Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."],
+[k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.assertExpenseVehicle", "tx.vehicle", "vehicle.findFirst", "vehicles", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a viatura do gasto por `{ tenant_id, id }` ANTES de qualquer escrita; ausente → 404 uniforme. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.damage", "damage.create", "damages", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): cria o Damage da Frota (origem `expense_report`) na mesma transação do item, com `tenant_id` da claim. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.expenseItem", "expenseItem.update", "expense_items", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): grava `fleet_effect_kind`/`fleet_effect_id` no item recém-criado, por `tenant_id_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.expenseReport", "expenseReport.findFirst", "expense_reports", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê `work_order_id` do relatório por `{ tenant_id, id }` para conferir o alcance da OS. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.vehicle", "vehicle.findFirst", "vehicles", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (EMENDA A-970-02): o `resolveVehicle` do `FuelLogService` lê a viatura por `{ tenant_id, id }` (o mesmo filtro tenant-first do serviço de Frota). O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L2", "src/modules/expense-management/expense-management-prisma.repository.ts", "new PrismaFuelLogRepository(tx)", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (EMENDA A-970-02): o abastecimento do RDV passa pelo `FuelLogService` com o repositório da Frota preso à MESMA transação do item (herda a RN-ABA-05); toda escrita/leitura do repositório filtra por `tenant_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê pátio/filial do processo ligado à OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.userAccessScope", "userAccessScope.findMany", "user_access_scopes", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê as concessões do próprio ator para `resolveActorAccessScope`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.workOrder", "workOrder.findFirst", "work_orders", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a equipe da OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+[k("L1", "src/modules/legacy-import/legacy-import-lease.ts", "-.lockAndAssertLegacyImportLease", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Cerca do dono vigente: SELECT … FOR UPDATE da lease (dono, geração, prazo) como primeira instrução dentro do tx com contexto RLS de cada escritor. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.acquireLeaseOnTx", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Aquisição atômica: INSERT … ON CONFLICT (tenant_id) DO UPDATE … RETURNING no mesmo tx de withTenantRls que marca o lote running. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.releaseLeaseOnTx", "tx", "RAW-SQL($executeRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Liberação condicional a owner_token no mesmo tx de withTenantRls que grava done/failed. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialEntry", "financialEntry.findMany", "financial_entries", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M13-01 01a: listFinancialRows recebe exclusivamente o tx do callback de withTenantRls e, na vista paga, lê a data real de pagamento em financial_entries pelo title_id; a consulta repete tenant_id e o escopo já foi fechado no mesmo tx. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialEntry", "financialEntry.findMany.where.title", "financial_titles", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M13-01 01a: a relação title da leitura da data de pagamento restringe explicitamente financial_titles ao tenant_id do ator, dentro do tx de withTenantRls. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialTitle", "financialTitle.findMany", "financial_titles", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M13-01 01a: listFinancialRows executa no tx de withTenantRls as duas leituras paginadas da mesma especificação financeira — ids ordenados e projeção completa — ambas com tenant_id e o escopo UOP/delegacia fail-closed. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($executeRaw)", "geographic_codes", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: INSERT de linha global com ON CONFLICT … DO NOTHING; nunca UPDATE. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($queryRaw)", "geographic_codes", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: relê a linha global para falhar fechado na divergência de nome/UF. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: a 1ª instrução lê só current_setting('app.current_tenant_id', true) e recusa se houver organização; não acessa tabela. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m01-projection.import.ts", "-.applySlice", "tx.impoundProcess", "impoundProcess.create", "impound_processes", "PARAMETRO(tx)", "×1"), "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o create grava tenant_id do ator e o snapshot do regime do perfil lido no mesmo tx; processo em genesis. Provado em tests/legacy-m01-projection-db.test.ts (T-05, T-07 sob papel NOSUPERUSER NOBYPASSRLS, T-08). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m01-projection.import.ts", "-.applySlice", "tx.jurisdictionProfile", "jurisdictionProfile.findFirst", "jurisdiction_profiles", "PARAMETRO(tx)", "×1"), "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e a leitura do perfil filtra tenant_id e id do de-para do pátio; perfil de outra organização não é visto e vira espera. Provado em tests/legacy-m01-projection-db.test.ts (T-07). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m01-projection.import.ts", "-.applySlice", "tx.jurisdictionProfile", "jurisdictionProfile.findFirst.include.daily_service_catalog", "service_catalog", "PARAMETRO(tx)", "×1"), "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o include só lê free_allowance e quantity_cap do catálogo de diária do próprio perfil, para o snapshot do regime. Provado em tests/legacy-m01-projection-db.test.ts (T-05). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m01-projection.import.ts", "-.applySlice", "tx.legacyRecordMap", "legacyRecordMap.create", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o mapa veiculos→ImpoundProcess é gravado com tenant_id do ator, depois do processo, na mesma fatia atômica. Provado em tests/legacy-m01-projection-db.test.ts (T-01, T-07, T-08). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/m01-projection.import.ts", "-.applySlice", "tx.legacyRecordMap", "legacyRecordMap.findMany", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e a leitura D8 filtra tenant_id explícito, sistema, tabela veiculos, alvo ImpoundProcess e as source_key da fatia; a M-07 (filtro removido + GUC de B) fica vermelha em T-07. Provado em tests/legacy-m01-projection-db.test.ts (T-01, T-07). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.geographicCode", "geographicCode.create", "geographic_codes", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: cria somente código atendido com tenant_id recebido da fronteira autenticada; o tx é o da transação única de projectGeographicCatalog, depois de setTenantRlsContext. T-DB-03/T-DB-09 provam isolamento sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.geographicCode", "geographicCode.findFirst", "geographic_codes", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: procura código atendido somente com tenant_id da organização autenticada antes de criar ou atualizar; globais são resolvidos separadamente por tenant_id IS NULL. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.geographicCode", "geographicCode.update", "geographic_codes", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: atualiza somente o id encontrado pelo predicado tenant_id da organização autenticada, na mesma transação cercada por RLS. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.historicalRecord", "historicalRecord.create", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: cria acervo geográfico somente com tenant_id da organização autenticada, dentro da mesma transação da projeção. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.historicalRecord", "historicalRecord.findUnique", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: confere replay pela chave natural que inclui tenant_id da organização autenticada antes da criação imutável. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: grava pendência com tenant_id e import_batch_id da organização autenticada na transação única. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.persistLegacyGeographicProjection", "tx.legacyRecordMap", "legacyRecordMap.upsert", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: grava de-para pela chave natural que inclui tenant_id da organização autenticada e alvo já resolvido na transação. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  [k("L1", "src/modules/legacy-import/importers/geographic.import.ts", "-.resolveGlobalCodes", "tx", "RAW-SQL($queryRaw)", "geographic_codes", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01b: lê somente catálogo global por tenant_id IS NULL e kind/code/version no tx tenant-scoped; nunca cria ou altera linha global. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-geographic-t13.json."],
+  // B-GRV-PATIO-CONTA-ALHEIA: as 5 chaves da conferência da conta do pátio, geradas da saída do gerador no head do bloco; o mesmo
+  // conjunto do change-file b-grv-patio-conta-alheia-t13.json.
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "financial_accounts", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava a conta escolhida (`FOR NO KEY UPDATE`) e lê só a situação dela, para duas pessoas não dividirem a mesma conta sem confirmar. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-03b, T-PC-05)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava a linha da pessoa (`FOR SHARE`) antes de reler as concessões no mesmo `tx` (molde de `charge.process-access.ts`). Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: lê os pátios que já usam a conta, para decidir se ela serve ao alcance da pessoa e pedir a confirmação. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-01, T-PC-03)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.lockAccountTarget", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: trava o pátio editado (`FOR NO KEY UPDATE`) e lê a conta atual. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-06, T-PC-08)."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.recordAccountChange", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"), "B-GRV-PATIO-CONTA-ALHEIA: grava o registro da troca com o `tenant_id` da operação, junto da gravação do pátio. Corre no `tx` do `withTenantRls` aberto por createYard/updateYard de RlsPrismaYardRepository (via withAccountCheck), cujo setter do GUC da organização é a 1ª instrução, e repete `tenant_id` no WHERE. Provado em tests/b-grv-patio-conta-alheia-db.test.ts (T-PC-04)."],
+]);
+
+const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação direta passou ao helper escritor único por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A resolução direta passou ao helper por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A paridade remanescente usa readOriginSnapshot/readMediaParity."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"), "O acesso continua sob withTenantRls, mas o gerador passou a classificá-lo como SOB-CONTEXTO."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.findLegacyM02MediaManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×2"), "A função saiu e a resolução passou ao helper por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readInitialHistoricalKinds", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A função saiu e o replay passou a ler o snapshot da origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"), "A paridade deixou de consultar attachment diretamente."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A paridade usa readOriginSnapshot sobre a identidade completa."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação/reserva passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A transição não armazenada passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"), "storeOpenAttachment saiu e a peça passou ao fluxo por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"), "storeOpenAttachment saiu e a busca passou ao fluxo por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A leitura passou ao helper por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"), "A transição passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A reserva pendente passou ao helper de origem única."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A resolução passou ao helper por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"), "A reserva e a transição passaram ao helper escritor único."],
+]);
+
+const NOVAS_R2: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.resolveHistoricalAttachmentOrigin", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×2"), "Obtém a origem do registro ou confere a custódia aberta, com tenant_id."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.resolveHistoricalAttachmentOrigin", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Recusa sistema divergente para a mesma origem e papel, com tenant_id."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.lockHistoricalAttachmentByOrigin", "tx", "RAW-SQL($executeRaw)", "historical_attachments", "PARAMETRO(tx)", "×2"), "B-LEG-M14-01C F3 (Emenda B, C-49): a reserva por origem virou dois INSERT $executeRaw — ON CONFLICT nas 7 colunas para variant não nula e ON CONFLICT nas 6 colunas + WHERE \"variant\" IS NULL para o legado — porque ON CONFLICT do PostgreSQL alveja um único índice; a chave passa de ×1 a ×2, ambos no tx de withTenantRls."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.lockHistoricalAttachmentByOrigin", "tx", "RAW-SQL($queryRaw)", "historical_attachments", "PARAMETRO(tx)", "×2"), "Trava a origem e só completa campos nulos sob o mesmo tenant."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markHistoricalAttachmentStored", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Lê manifest_ref da linha tenant+id antes de marcar stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markHistoricalAttachmentStored", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Marca stored condicionalmente sem reescrever stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.recordHistoricalAttachmentNonStored", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Registra estado não armazenado sem rebaixar stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.reservePendingPieceOnTx", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Reserva chave/hash no registro tenant+id antes do I/O."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markPieceStoredOnTx", "tx", "RAW-SQL($queryRaw)", "historical_attachments", "PARAMETRO(tx)", "×1"), "Trava a origem tenant-primeiro para conferir chave/hash."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readOriginSnapshot", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Leitura somente para replay/paridade com tenant e os cinco componentes da origem mais papel."],
+]);
+
+const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listTenantTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: alerta tenant-wide lê somente amostras do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id.",
+  ],
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listVehicleTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: validação de regressão lê somente a viatura do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id e vehicle_id.",
   ],
 ]);
+
+const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/authority/authority-removal-queue.service.ts", "-.resolveCallYardCandidatesInTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-04b-1: resolve o pátio do processo na mesma transação withTenantRls do recebimento, com tenant_id explícito e FOR SHARE; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/authority/authority-removal-queue.service.ts", "-.resolveCallYardCandidatesInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-04b-1: trava os pátios candidatos tenant-first na mesma transação withTenantRls antes de reler o escopo e receber; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx", "RAW-SQL($executeRaw)", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx.impoundPaymentLedgerPart", "impoundPaymentLedgerPart.create", "impound_payment_ledger_parts", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx.patioChargeOutbox", "patioChargeOutbox.create", "patio_charge_outbox", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-archive-version-gate.ts", "-.assertNoStaleLegacyArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-LEITOR-PROJECOES (CA-04/T-04): antes de gravar uma das cinco tabelas promovidas a payload @2, recusa no mesmo tx qualquer registro @1 do tenant, sistema e tabela. O tx vem de withTenantRls no repositório Prisma e a consulta filtra tenant_id explicitamente; somente leitura. Provado em tests/grv-legado-leitor-versao-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/field-dispatch/field-dispatch-prisma.repository.ts", "-.findOperatorsForVehicleAt", "tx", "RAW-SQL($queryRaw)", "field_dispatch_events", "PARAMETRO(tx)", "×1"),
+    "fix985 G-985-01: findOperatorsForVehicleAt consulta, no mesmo tx tenant-scoped recebido de withTenantRls, se houve field_dispatch_reassigned posterior ao instante do fix; o SQL usa binds e filtra tenant_id + dispatch_id para mandar o histórico ambíguo à quarentena. Provado pelo caso de reatribuição em tests/traccar-position-ingestion-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.historicalLink", "historicalLink.count", "historical_links", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê somente o vínculo de promoção do tenant e processo explícitos no tx recebido de withTenantRls; T-13 prova promovido pendente e o controle sem origem.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLatestCheckTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: lê o último registro por seq somente no tenant e processo explícitos, dentro do tx tenant-scoped; T-11/T-12 provam a releitura sob o lock. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma leitura virou função única, usada também pelo motor de diárias e pela trava de saída, sempre com o tx de withTenantRls.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.legacyOtherChargesAnsweredTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.count", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F1: conta os registros com resposta sobre as outras cobranças, com tenant e processo explícitos, no tx de withTenantRls de quem chama; provado em tests/b-leg-m03-conferencia-motor-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.countLegacyMapTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada. B-LEG-M03-CONFERENCIA-PERIODO F1: a mesma contagem virou função única, usada também pelo motor de diárias e pela trava de saída.",
+  ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` (o laço de `writePasswordToFamily`) revoga as sessões dos outros pares da família da senha no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita e o do token reposto no finally; o repositório repete tenant_id e user_id. T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts provam sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` grava o hash recuperado nos outros pares da família da senha (vínculos não-religação da mesma identidade, `readActorPasswordFamily`) no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita; o repositório filtra tenant_id + user_id. T-04/T-05 provam sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.appendReplacementAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-05a: a auditoria da troca da autorização de retirada é gravada no MESMO tx do callback de withTenantRls de replacePickupAuthorizationAtomic, junto da revogação e da nova versão; grava tenant_id do ator e metadados só com ids (sem documento, placa ou nome). T-A32 prova o rollback conjunto sob papel NOBYPASSRLS em tests/b-leg-m06-05-auction-pickup-atomic-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-prisma.repository.ts", "-.vacateAuctionPickupSpots", "executor", "RAW-SQL($queryRaw)", "yard_spots", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M06-05a: helper transacional extraído para liberar a vaga na retirada; os dois chamadores passam o client já vinculado ao tx de withTenantRls (o ato de retirada do leilão e a saída do pátio), o SELECT usa binds e repete tenant_id + current_process_id. T-A09 prova a vaga livre na mesma transação sob papel NOBYPASSRLS.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(executor)", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M06-05a: o repositório de pátio recebe o mesmo executor transacional do helper vacateAuctionPickupSpots (tx de withTenantRls do chamador) e libera a vaga por tenant_id + spot_id; não abre client raiz nem transação interna.",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.isReleaseActive", "tx.impoundRelease", "impoundRelease.count", "impound_releases", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: conta a liberação padrão aberta, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Teste \"corrige estorna quita e sai\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readProcessForCheck", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: lê o processo por tenant_id e id (FOR UPDATE no registro); entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Outra organização dá 404: teste \"isolamento por organizacao e patio\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: três consultas da fila sobre queueBaseSql, que filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (l.445, withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: histórico da conferência, com tenant e processo explícitos; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.user", "user.findMany", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: só id e nome de quem conferiu, com tenant explícito; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: data de pagamento do cadastro antigo, com tenant_id no processo, no mapa, no vínculo e no registro histórico; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: auditoria do registro, com tenant_id do ator, na mesma transação; entrada register (l.437, withTenantRlsBudget). Teste \"auditoria na mesma transacao e motivo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.create", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: grava a conferência com tenant_id do ator, sob a trava do processo; entrada register (l.437, withTenantRlsBudget). Testes \"isolamento por organizacao e patio\" e \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: relê o último registro sob a trava, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: cobranças já lançadas por conferências anteriores, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"outras cobrancas do antigo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls): o repositório de cobrança recebe o MESMO tx, e cada método dele filtra tenant_id. Testes \"correcao estorna e relanca\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.assertPhysicalExitAllowedTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_bloqueia (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; decide se a saída do pátio é recusada. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-19 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.hasActiveRenajudTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_ativo (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; recusa abrir a liberação e montar o dossiê de reparo. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-05 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; SELECT id … FOR NO KEY UPDATE só da linha da própria organização em `tenants` (que não tem RLS), com bind de input.tenantId; não escreve e só enfileira duas criações do primeiro administrador. Provado por T-02. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; conta, com tenant_id explícito, quem já tem alcance ORGANIZATION nesta organização, depois da trava. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count.where.user", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; filtro da mesma contagem: só usuário ativo da própria organização conta, pela relação e sob a RLS dela. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.create", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; grava uma única linha ORGANIZATION, do próprio usuário recém-criado e com tenant_id da organização, só quando a contagem deu zero. Provado por T-01, T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+]);
+
+const T13_R2_EVENT_FILE = path.join(
+  contractPaths.t13Changes,
+  "b-leg-m10-04a-zfix-t13.json",
+);
+const T13_ORIGINAL_EVENT_FILES = [
+  "b-leg-m02-15a-t13.json",
+  "b-leg-m02-15b-t13.json",
+  "b-leg-m10-04a-reconciliation-t13.json",
+] as const;
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
 
@@ -660,24 +1678,64 @@ function setDiff(left: readonly string[], right: readonly string[]): string[] {
   return left.filter((item) => !other.has(item));
 }
 
+function l0Census(stdout: string): {
+  enable: string[];
+  force: string[];
+  accessors: Array<{ accessor: string; table: string }>;
+  operations: string[];
+} {
+  const line = stdout.split(/\r?\n/).find((item) => item.startsWith("# L0 CENSO: "));
+  assert.ok(line, "gerador precisa emitir o censo L0 estruturado");
+  return JSON.parse(line.slice("# L0 CENSO: ".length));
+}
+
+function generatedDelegateOperations(): string[] {
+  const clientFile = path.join(REPO_ROOT, "node_modules", ".prisma", "client", "index.d.ts");
+  const source = ts.createSourceFile(clientFile, readFileSync(clientFile, "utf8"), ts.ScriptTarget.Latest, true);
+  const operations = new Set<string>();
+
+  source.forEachChild(function visit(node) {
+    if (ts.isInterfaceDeclaration(node) && /Delegate$/.test(node.name.text)) {
+      for (const member of node.members) {
+        if (ts.isMethodSignature(member) && member.name) operations.add(member.name.getText(source));
+      }
+    }
+    ts.forEachChild(node, visit);
+  });
+
+  return [...operations].sort();
+}
+
 test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas vermelhas e a 'sumida' vermelha", { timeout: 3 * GENERATOR_TIMEOUT_MS }, async (t) => {
   const fixtures = readdirSync(path.join(REPO_ROOT, FIXTURES_DIR))
     .filter((name) => name.endsWith(".ts"))
     .sort();
 
-  assert.equal(fixtures.length, 31, `esperava 27 fixtures herdadas + C3A/C3B/C3C/C3E; vieram ${fixtures.length}`);
+  assert.deepEqual(fixtures, REQUIRED_FIXTURES, "fixtures históricas obrigatórias não podem sumir ou ser renomeadas");
 
   const withMutants = runGenerator(fixtures.flatMap((name) => ["--mutant", path.join(FIXTURES_DIR, name)]));
   assert.equal(withMutants.status, 0, `o gerador (head + 27 fixtures) falhou:\n${withMutants.stderr}`);
   assert.equal(withMutants.stderr, "", `stderr do gerador precisa ser vazio:\n${withMutants.stderr}`);
-  assert.match(withMutants.stdout, /OPS\(derivados\)=17\b/);
+  const opsMatch = withMutants.stdout.match(/OPS\(derivados\)=(\d+)\b/);
+  assert.ok(opsMatch && Number(opsMatch[1]) > 0, "OPS precisa ser derivado do client gerado e não pode ficar vazio");
+
+  await t.test("OPS: operações derivadas são as dos Delegates e a fixture sintética prende updateManyAndReturn", () => {
+    const census = l0Census(withMutants.stdout);
+    assert.deepEqual(census.operations, generatedDelegateOperations());
+    assert.equal(census.operations.length, 17, "o client gerado deste contrato expõe 17 operações Delegate");
+    assert.ok(census.operations.includes("updateManyAndReturn"));
+    assert.ok(REQUIRED_FIXTURES.includes("Mq_updateManyAndReturn.ts"));
+    assert.match(
+      readFileSync(path.join(REPO_ROOT, FIXTURES_DIR, "Mq_updateManyAndReturn.ts"), "utf8"),
+      /\.updateManyAndReturn\s*\(/,
+      "a fixture sintética Mq precisa exercitar updateManyAndReturn",
+    );
+  });
 
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    assert.equal(ORIGIN_MAIN.length, 53, "o inventário do origin/main tem 53 chaves (Apêndice A)");
-
-    for (const [key, motivo] of [...SUMIDAS, ...NOVAS]) {
+    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_B_FROTA_TRACCAR_KM, ...NOVAS_APOS_CONVERSAO]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
     for (const key of SUMIDAS.keys()) {
@@ -686,8 +1744,60 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     for (const key of NOVAS.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova" que já existia no origin/main: ${key}`);
     }
+    for (const key of REMOVIDAS_POSTERIORES.keys()) {
+      assert.ok(NOVAS.has(key), `remoção posterior sem add histórico em NOVAS: ${key}`);
+    }
+    for (const key of NOVAS_R2.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova R2" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key), `"nova R2" já registrada no congelado anterior: ${key}`);
+    }
+    for (const key of NOVAS_B_FROTA_TRACCAR_KM.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova B-FROTA-TRACCAR-KM" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key) && !NOVAS_R2.has(key), `"nova B-FROTA-TRACCAR-KM" já registrada: ${key}`);
+    }
+    for (const key of NOVAS_APOS_CONVERSAO.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova após conversão" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key) && !NOVAS_R2.has(key), `"nova após conversão" já registrada no congelado histórico: ${key}`);
+    }
 
-    const congelado = [...ORIGIN_MAIN.filter((key) => !SUMIDAS.has(key)), ...NOVAS.keys()].sort();
+    const r2Event = readJson(T13_R2_EVENT_FILE) as {
+      id: string;
+      decisionRef: string;
+      operations: Array<{ kind: string; key: string; reason: string }>;
+    };
+    assert.equal(r2Event.id, "B-LEG-M02-15b-zfix-t13");
+    assert.equal(r2Event.decisionRef, "EM-M0215-T13-R2");
+    assert.equal(r2Event.operations.length, 28, "o evento R2 precisa ter exatamente 18 remove + 10 add");
+    assert.ok(r2Event.operations.every((operation) => operation.reason.trim().length > 0));
+    assert.deepEqual(
+      r2Event.operations.filter(({ kind }) => kind === "remove").map(({ key }) => key).sort(),
+      [...REMOVIDAS_POSTERIORES.keys()].sort(),
+    );
+    assert.deepEqual(
+      r2Event.operations.filter(({ kind }) => kind === "add").map(({ key }) => key).sort(),
+      [...NOVAS_R2.keys()].sort(),
+    );
+
+    const originalEvents = T13_ORIGINAL_EVENT_FILES.map((file) => readJson(path.join(contractPaths.t13Changes, file))) as Array<{
+      id: string;
+      operations: Array<{ key: string }>;
+    }>;
+    assert.deepEqual(originalEvents.map(({ id }) => id), ["B-LEG-M02-15a-t13", "B-LEG-M02-15b-t13", "B-LEG-M10-04a-t13"]);
+    const originalKeys = new Set(originalEvents.flatMap(({ operations }) => operations.map(({ key }) => key)));
+    for (const key of REMOVIDAS_POSTERIORES.keys()) {
+      assert.ok(originalKeys.has(key), `o evento R2 não pode apagar o add histórico: ${key}`);
+    }
+
+    const congelado = [
+      ...ORIGIN_MAIN.filter((key) => !SUMIDAS.has(key)),
+      ...NOVAS.keys(),
+    ].filter((key) => !REMOVIDAS_POSTERIORES.has(key));
+    congelado.push(...NOVAS_R2.keys());
+    congelado.sort();
+    assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
+    congelado.push(...NOVAS_APOS_CONVERSAO.keys());
+    congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);
 
@@ -706,6 +1816,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   }
 
   await t.test("L0 exato: tabela qualificada e model sem @@map entram por nome", () => {
+    const base = runGenerator([]);
     const f2 = runGenerator([
       "--schema-extra", path.join(FIXTURES_DIR, "c2-f2-schema.prisma"),
       "--migration-extra", path.join(FIXTURES_DIR, "c2-f2-migration.sql"),
@@ -719,8 +1830,51 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     // B-ASS-09 (M6): 123 → 124 — exatamente a 1 tabela FORCE nova (economic_group_members) e o model dela; as 2 globais da M6
     // (economic_groups, platform_fx_rates) não têm RLS e não entram no L0.
     // B-APROVACOES-DURAVEIS (item 67): 124 → 125 — exatamente a 1 tabela FORCE nova (operational_approvals) e o model dela.
-    assert.match(f2.stdout, /tabelas ENABLE=125 FORCE=125 · acessores Prisma em FORCE=125/);
-    assert.match(f2.stdout, /"C2ForceDefault"/);
+    // B-APP-ORG-2S (S1) 125 → 126 — exatamente a tabela FORCE nova user_creation_log.
+    // B-GRUPO-GESTOR (1a, migração autorizada pelo dono, Emenda 2 §2.3): 126 → 128 — exatamente as 2 tabelas FORCE novas
+    // (economic_group_managers e user_deactivation_requests) e os 2 models delas.
+    // B-EVIDENCIA-INDICE (F1, migração 20261127000000_add_mobile_evidences autorizada pelo dono): 129 → 130 —
+    // exatamente a 1 tabela FORCE nova (mobile_evidences) e o model dela (MobileEvidence).
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B): 130 → 131 — exatamente a 1 tabela FORCE nova (vehicle_types) e o model dela (VehicleType).
+    // B-LEG-M01-07: 131 → 132 — exatamente a tabela FORCE nova impound_process_documents e o model
+    // ImpoundProcessDocument, que guarda atos versionados e imutáveis por organização.
+    // B-LEG-M01-08: 132 → 133 — exatamente a tabela FORCE nova impound_received_documents e o model
+    // ImpoundReceivedDocument (ofícios recebidos pelo processo; anular nunca apaga).
+    // B-LEG-M01-10 (migração 20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet): 133 → 135 —
+    // exatamente as 2 tabelas FORCE novas (yard_price_sheets e yard_price_sheet_items) e os 2 models delas.
+    // B-LEG-M14-02 (migração 20261201000000_add_legacy_archive): 135 → 138 — exatamente as 3 tabelas FORCE novas
+    // (historical_records, historical_attachments, historical_links) e os 3 models delas.
+    // B-LEG-M14-04 (migração 20261201170000_add_legacy_import_map): 138 → 140 — exatamente as 2 tabelas FORCE novas
+    // (legacy_import_batches, legacy_record_maps) e os 2 models delas.
+    // B-LEG-M11-02 (migração 20261201180000_add_legacy_user_reconciliation): 140 → 141 — exatamente a tabela
+    // FORCE nova legacy_user_reconciliations e o model LegacyUserReconciliation.
+    // B-LEG-M12-01 (migração 20261202000000_add_geographic_codes): 141 → 142 — exatamente a tabela FORCE nova
+    // geographic_codes e o model GeographicCode.
+    // B-LEG-M14-06 (migração 20261201190000_add_legacy_import_issue): 142 → 143 — exatamente a tabela
+    // FORCE nova legacy_import_issues e o model LegacyImportIssue.
+    // B-LEG-M11-03 (migração 20261201190000_add_user_permission_grants): 143 → 144 — exatamente a tabela
+    // FORCE nova user_permission_grants e o model UserPermissionGrant.
+    const baseCensus = l0Census(base.stdout);
+    const fixtureCensus = l0Census(f2.stdout);
+    const fixtureTables = ["C2ForceDefault", "c2_force_control", "c2_force_qualified"];
+    assert.deepEqual(setDiff(fixtureCensus.enable, baseCensus.enable).sort(), [...fixtureTables].sort());
+    assert.deepEqual(setDiff(fixtureCensus.force, baseCensus.force).sort(), [...fixtureTables].sort());
+    assert.deepEqual(
+      setDiff(
+        fixtureCensus.accessors.map(({ table }) => table),
+        baseCensus.accessors.map(({ table }) => table),
+      ).sort(),
+      [...fixtureTables].sort(),
+    );
+    // B-LEG-M11-04 acrescenta user_access_scopes; a comparação nominal derivada acima a incorpora
+    // sem voltar a congelar a cardinalidade total.
+    // B-LEG-M12-02 acrescenta holiday_dates; a mesma comparação nominal derivada incorpora a tabela
+    // FORCE nova sem reintroduzir o total congelado.
+    // B-LEG-M12-07 acrescenta financial_institutions; a mesma comparação nominal incorpora a tabela
+    // FORCE com tenant opcional sem reintroduzir o total congelado da main.
+    // B-LEG-M12-10 acrescenta faq_items e reference_documents; a comparação nominal derivada incorpora
+    // as duas tabelas FORCE e os models FaqItem e ReferenceDocument sem congelar cardinalidade.
+    // B-LEG-M14-12 acrescenta legacy_retention_orders; a comparação nominal derivada acima a incorpora.
     for (const accessor of ["c2ForceQualified.findMany", "c2ForceDefault.findMany", "c2ForceControl.findMany"]) {
       assert.ok(f2.keys.some((key) => key.includes(`\t${accessor}\t`)), `${accessor} precisa entrar no inventário`);
     }
@@ -756,4 +1910,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("T-A25 nenhuma permissao nova para o carregador M08", () => {
+  const catalog = readFileSync(path.join(REPO_ROOT, "src/modules/core-saas/permissions/catalog.ts"), "utf8");
+  assert.doesNotMatch(catalog, /["'`]legacy:m08:[^"'`]+["'`]/);
 });

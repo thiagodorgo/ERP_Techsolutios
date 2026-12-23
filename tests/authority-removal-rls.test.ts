@@ -51,7 +51,7 @@ if (!connectionString) {
       assert.equal(opened, 1, "completar a OS de remoção → 1 custódia aberta pelo sweep");
       const processes = await selectProcesses(client, ctx.tenantId);
       assert.equal(processes.length, 1);
-      assert.equal(processes[0].status, "RECEPTION", "a custódia entra em RECEPÇÃO (entered_at=completed_at=t0)");
+      assert.equal(processes[0].status, "IN_REMOVAL", "a custódia abre Em remoção (entered_at nasce na confirmação de chegada)");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();

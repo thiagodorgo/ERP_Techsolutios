@@ -175,3 +175,155 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   if (!search) return undefined;
   return search.slice(0, 120);
 }
+
+// B-LEG-M01-10 (achado 2, perda de dado) — campo de TEXTO só aceita texto. Ausente ou null → undefined; texto →
+// aparado (vazio → undefined); qualquer outro tipo (número, booleano, objeto) → 400 invalid_type. Antes, o número
+// virava `undefined` e o PATCH o traduzia para `null`, APAGANDO o dado gravado com resposta 200.
+export function readTextInput(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new YardError(400, "YARD_INVALID", "invalid_type", `${field} must be a string.`);
+  }
+  return value.trim() || undefined;
+}
+
+// B-LEG-M01-10 — validação dos campos fiscais/bancários/contato do cadastro de pátios (paridade CadPatios.php).
+// CPF/CNPJ com dígitos verificadores; CEP 8 dígitos; telefone só números com DDD; UF 2 letras; código IBGE 7 dígitos.
+export function parseOptionalDocument(value: unknown, field = "document"): string | undefined {
+  const normalized = readTextInput(value, field);
+  if (normalized === undefined) return undefined;
+  const digits = normalized.replace(/\D/g, "");
+  if (digits.length === 11) {
+    if (!isValidCpf(digits)) throw new YardError(400, "YARD_INVALID", "invalid_document", "document must be a valid CPF or CNPJ.");
+    return digits;
+  }
+  if (digits.length === 14) {
+    if (!isValidCnpj(digits)) throw new YardError(400, "YARD_INVALID", "invalid_document", "document must be a valid CPF or CNPJ.");
+    return digits;
+  }
+  throw new YardError(400, "YARD_INVALID", "invalid_document", "document must have 11 (CPF) or 14 (CNPJ) digits.");
+}
+
+export function parseOptionalZipCode(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "zipCode");
+  if (normalized === undefined) return undefined;
+  const digits = normalized.replace(/\D/g, "");
+  if (!/^\d{8}$/.test(digits)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_zip_code", "zipCode must have 8 digits.");
+  }
+  return digits;
+}
+
+export function parseOptionalPhone(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "phone");
+  if (normalized === undefined) return undefined;
+  const digits = normalized.replace(/\D/g, "");
+  if (!/^\d{10,11}$/.test(digits)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_phone", "phone must have 10 or 11 digits (DDD + number).");
+  }
+  return digits;
+}
+
+export function parseOptionalEmail(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "email");
+  if (normalized === undefined) return undefined;
+  if (normalized.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_email", "email must be a valid e-mail address.");
+  }
+  return normalized;
+}
+
+export function parseOptionalUf(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "addressState");
+  if (normalized === undefined) return undefined;
+  const uf = normalized.toUpperCase();
+  if (!/^[A-Z]{2}$/.test(uf)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_state", "addressState must be a 2-letter state code.");
+  }
+  return uf;
+}
+
+export function parseOptionalCityIbgeCode(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "cityIbgeCode");
+  if (normalized === undefined) return undefined;
+  const digits = normalized.replace(/\D/g, "");
+  if (!/^\d{7}$/.test(digits)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_city_ibge_code", "cityIbgeCode must have 7 digits.");
+  }
+  return digits;
+}
+
+export const BANK_ACCOUNT_TYPES = ["CONTA_CORRENTE", "CONTA_POUPANCA"] as const;
+export type BankAccountType = (typeof BANK_ACCOUNT_TYPES)[number];
+
+export function parseOptionalBankAccountType(value: unknown): string | undefined {
+  const normalized = readTextInput(value, "bankAccountType");
+  if (normalized === undefined) return undefined;
+  const upper = normalized.toUpperCase();
+  if (!(BANK_ACCOUNT_TYPES as readonly string[]).includes(upper)) {
+    throw new YardError(400, "YARD_INVALID", "invalid_bank_account_type", "bankAccountType must be CONTA_CORRENTE or CONTA_POUPANCA.");
+  }
+  return upper;
+}
+
+function parseCoordinateInRange(value: unknown, field: string, bound: number): number {
+  // Só número ou texto numérico; booleano/objeto (Number(true) = 1) é 400, nunca coordenada inventada.
+  if (typeof value !== "number" && typeof value !== "string") {
+    throw new YardError(400, "YARD_INVALID", "invalid_type", field + " must be a number.");
+  }
+  if (typeof value === "string" && !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value.trim())) {
+    throw new YardError(400, "YARD_INVALID", "invalid_coordinate", field + " must be a finite number within ±" + bound + ".");
+  }
+  const parsed = typeof value === "number" ? value : Number(value.trim());
+  if (!Number.isFinite(parsed) || Math.abs(parsed) > bound) {
+    throw new YardError(400, "YARD_INVALID", "invalid_coordinate", field + " must be a finite number within ±" + bound + ".");
+  }
+  return parsed;
+}
+
+export function parseOptionalLatitude(value: unknown): number | undefined {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return undefined;
+  return parseCoordinateInRange(value, "latitude", 90);
+}
+
+export function parseOptionalLongitude(value: unknown): number | undefined {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return undefined;
+  return parseCoordinateInRange(value, "longitude", 180);
+}
+
+function isValidCpf(digits: string): boolean {
+  if (/^(\d)\1{10}$/.test(digits)) return false;
+  for (let position = 9; position < 11; position += 1) {
+    let sum = 0;
+    for (let i = 0; i < position; i += 1) {
+      sum += Number(digits[i]) * (position + 1 - i);
+    }
+    const digit = ((sum * 10) % 11) % 10;
+    if (Number(digits[position]) !== digit) return false;
+  }
+  return true;
+}
+
+function isValidCnpj(digits: string): boolean {
+  if (/^(\d)\1{13}$/.test(digits)) return false;
+  const weights = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  for (let position = 12; position < 14; position += 1) {
+    let sum = 0;
+    const offset = 13 - position;
+    for (let i = 0; i < position; i += 1) {
+      sum += Number(digits[i]) * (weights[i + offset] ?? 0);
+    }
+    const digit = ((sum % 11) < 2 ? 0 : 11 - (sum % 11));
+    if (Number(digits[position]) !== digit) return false;
+  }
+  return true;
+}
+
+export function parseOptionalText(value: unknown, field: string, maxLength: number): string | undefined {
+  const normalized = readTextInput(value, field);
+  if (normalized === undefined) return undefined;
+  if (normalized.length > maxLength) {
+    throw new YardError(400, "YARD_INVALID", "field_too_long", field + " must be at most " + maxLength + " characters.");
+  }
+  return normalized;
+}

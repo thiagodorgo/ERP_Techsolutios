@@ -17,7 +17,7 @@ import { AsaasPaymentAdapter } from "../src/modules/subscription-billing/provide
 import { InMemoryOutboxRepository } from "../src/modules/subscription-billing/outbox/outbox.repository.js";
 import { runDispatchOutbox } from "../src/modules/subscription-billing/outbox/outbox.dispatcher.js";
 import { InMemoryStatementChargeRepository } from "../src/modules/subscription-billing/charges/charges.repository.js";
-import { profileCustomerResolver, requestChargeCreate } from "../src/modules/subscription-billing/charges/charge-request.service.js";
+import { profileCustomerResolver, requestChargeCreate, saoPauloDay } from "../src/modules/subscription-billing/charges/charge-request.service.js";
 import { InMemoryChargeIntentRepository } from "../src/modules/subscription-billing/charges/charge-intent.repository.js";
 import { InMemoryBillingProfileRepository } from "../src/modules/subscription-billing/billing-profile/billing-profile.js";
 import { toClientPaymentView } from "../src/modules/subscription-billing/charges/charge-view.js";
@@ -40,6 +40,12 @@ const WEBHOOK_SECRET = "WHK-xyz";
 const FOCUS_WEBHOOK_SECRET = "WHK-focus-e2e";
 // Settings fiscais do emissor (B-ASS-05, `billing_provider_configs.settings`) — o que o PUT da configuração aceita.
 const FISCAL_SETTINGS = { cnpj: "11222333000181", regimeTributario: "lucro_presumido", municipioIbge: "3550308", cTribNac: "010301", tributacaoIss: "1", regimeEspecialTributacao: "0", codigoOpcaoSimplesNacional: "1", serieDps: 7, nfseRoute: "nacional" };
+// Vencimento RELATIVO ao relógio: hoje (dia civil de São Paulo) + 30 dias. Data fixa vira passado e o dispatcher manda a
+// cobrança para revisão (`due_date_past`, [DUE-PAST]) em vez de criá-la no provedor; o teste não pode depender do calendário.
+const DUE_DATE = ((today: string) => {
+  const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + 30)).toISOString().slice(0, 10);
+})(saoPauloDay(new Date()));
 
 test("R-FLX-1 (pagamento) fechado → cobrança → payUrl ao cliente → webhook → reconsulta paga → em dia", async () => {
   const fake = await startAsaasFake();
@@ -54,7 +60,7 @@ test("R-FLX-1 (pagamento) fechado → cobrança → payUrl ao cliente → webhoo
     const settlement = new StatementSettlementService(statements, service, { issueTarget: { provider: "focusnfe", enabled: true }, enabledInvoiceProviders: ["focusnfe"] });
     const statement = await statements.transaction(TENANT, async (tx) => {
       const { statement: s } = await tx.insertIfAbsentAndLock({ tenantId: TENANT, period: "2026-11" });
-      return tx.saveStatement({ ...s, status: "closed", chargeStatus: "pending", totalCents: 10000, dueDate: "2026-12-10", closedAt: new Date() });
+      return tx.saveStatement({ ...s, status: "closed", chargeStatus: "pending", totalCents: 10000, dueDate: DUE_DATE, closedAt: new Date() });
     });
 
     // --- outbox + billing_statement_refs na "transação do fechamento" ---
@@ -73,7 +79,7 @@ test("R-FLX-1 (pagamento) fechado → cobrança → payUrl ao cliente → webhoo
     // aplica a elegibilidade (R-CHG-2/D1) e grava refs + linha; o payload NÃO carrega `customerId` (R-PRF-1).
     await requestChargeCreate(
       { intents: new InMemoryChargeIntentRepository({ statements, charges, outbox, refs }) },
-      { tenantId: TENANT, statementId: statement.id, provider: "asaas", payload: { amountCents: 10000, dueDate: "2026-12-10", method: "pix" }, now: new Date() },
+      { tenantId: TENANT, statementId: statement.id, provider: "asaas", payload: { amountCents: 10000, dueDate: DUE_DATE, method: "pix" }, now: new Date() },
     );
 
     // Perfil COMPLETO da organização: o resolver real (perfil → `ensureCustomer` do adaptador contra o fake) dá o cliente.

@@ -1,6 +1,9 @@
 import { resolveFrontendRoles } from "../auth/auth.adapter";
 import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
 import type {
+  CreatedUserResult,
+  PasswordResetResult,
+  SecondFactorResetResult,
   User,
   UserField,
   UserFieldError,
@@ -38,17 +41,72 @@ export function getUserStatusTone(status: UserStatus) {
 //  · field_technician → "Técnico de Campo" (rótulo canônico do §3; o token de sessão
 //    "Operador Logistico" segue intocado no auth.adapter — é contrato de navegação);
 //  · operator/technician → "Operador Logístico" (acento correto só na exibição).
+// B-LEG-M11-06 (V6) — support → "Suporte": é o suporte interno (docs/03-atores-papeis.md:22); o "Supervisor" do
+// auth.adapter é token de sessão e segue intocado lá.
+// B-LEG-M11-06 (VOLTA A1) — os perfis fixos do sistema antigo (catálogo do servidor, `legacy-access.catalog.ts`, nomes
+// aprovados no M11) chegam a usuários reais e à definição de GET /roles; sem rótulo, a tela mostraria a chave técnica
+// (§3). Os nomes são os do catálogo do servidor, sem invenção.
+const LEGACY_PROFILE_LABELS: Record<string, string> = {
+  legacy_consultation: "Consulta",
+  legacy_management_consultation: "Consulta gerencial",
+  legacy_yard_operator: "Operador de pátio",
+  legacy_release_operator: "Liberação",
+  legacy_yard_supervisor: "Supervisor de pátio",
+  legacy_unit_manager: "Gestor de unidade",
+  legacy_unit_authority_manager: "Gestor de unidade — autoridade",
+  legacy_finance: "Financeiro",
+  legacy_complement_void_impound: "Anular lançamento",
+  legacy_complement_revert_release: "Estornar liberação",
+  legacy_complement_issue_fiscal_document: "Emitir nota do veículo",
+  legacy_complement_manage_fiscal_documents: "Documentos fiscais — ver e cancelar",
+  legacy_complement_read_fiscal_documents: "Ver documentos fiscais",
+  legacy_complement_manage_financial_titles: "Contas a pagar/receber — lançar títulos",
+  legacy_complement_manage_users: "Gestão de usuários",
+  legacy_complement_notify_presentations: "Notificar e veículos a apresentar",
+  legacy_complement_transport_authorizations: "Veículos autorizados a transportar",
+  legacy_complement_management_reports: "Relatórios gerenciais",
+};
+
 const ROLE_DISPLAY_OVERRIDES: Record<string, string> = {
   organization_view: "Visão da organização",
   inventory: "Estoque",
+  support: "Suporte",
   field_technician: "Técnico de Campo",
   operator: "Operador Logístico",
   technician: "Operador Logístico",
+  ...LEGACY_PROFILE_LABELS,
 };
 
 export function roleLabel(key: string): string {
   const normalized = key.trim().toLowerCase();
   return ROLE_DISPLAY_OVERRIDES[normalized] ?? resolveFrontendRoles([key])[0] ?? key;
+}
+
+// B-LEG-M11-06 (VOLTA visual V1) — a chave técnica nunca chega à tela de Usuários (§3): o perfil cuja definição não
+// veio do servidor aparece com este rótulo humano e neutro. É a ÚNICA função de rótulo da tela — chip, legenda,
+// ficha, matriz e explicação do acesso chamam só ela. Não inventa permissão nem afirma acesso.
+const UNDEFINED_PROFILE_LABEL = "Perfil sem definição";
+
+export function userRoleLabel(key: string): string {
+  const label = roleLabel(key);
+  return label === key || label.trim() === "" ? UNDEFINED_PROFILE_LABEL : label;
+}
+
+// B-USERS-ACESSO-POR-MODULO (V4) — papéis de módulo (module_*_view, module_*_edit) não aparecem
+// como chip de perfil na lista de Usuários (§5.1 do plano: "sem chip, selo"). A contagem de
+// acessos extras é derivada daqui.
+const MODULE_ROLE_PREFIX = "module_";
+
+export function isModuleRole(key: string): boolean {
+  return key.startsWith(MODULE_ROLE_PREFIX);
+}
+
+export function profileRolesOnly(roles: readonly string[]): string[] {
+  return roles.filter((r) => !isModuleRole(r));
+}
+
+export function countModuleAccessRoles(roles: readonly string[]): number {
+  return roles.filter(isModuleRole).length;
 }
 
 // Papéis atribuíveis a usuários da organização (RBAC_MATRIX) com rótulos distintos.
@@ -67,7 +125,7 @@ const ASSIGNABLE_ROLE_KEYS = [
 
 export const USER_ROLE_OPTIONS: readonly { value: string; label: string }[] = ASSIGNABLE_ROLE_KEYS.map((value) => ({
   value,
-  label: roleLabel(value),
+  label: userRoleLabel(value),
 }));
 
 export function preserveOrganizationViewRole(selectedRoles: readonly string[], originalRoles: readonly string[]): string[] {
@@ -86,7 +144,7 @@ export const ORGANIZATION_VIEW_ROLE = "organization_view";
 // descrição não lista módulos; a lista exata, por perfil, vem de `organizationViewEffect` (tabela medida em
 // `organization-view.reach.ts`). Conferência visual de 20/11: a frase antiga prometia despachos a quem não os vê.
 export const ORGANIZATION_VIEW_DESCRIPTION =
-  "Mostra da organização inteira o que o perfil da pessoa já mostra só das ordens de serviço dela. Não dá permissão nova e não muda o que ela pode alterar.";
+  "Mostra da organização inteira, de todos os pátios, o que o perfil da pessoa já mostra só das ordens de serviço dela. Não dá permissão nova e não muda o que ela pode alterar.";
 
 export function hasOrganizationView(roles: readonly string[]): boolean {
   return roles.includes(ORGANIZATION_VIEW_ROLE);
@@ -157,7 +215,7 @@ export function organizationViewSessionNote(isSelf: boolean): string {
 export type OrganizationViewFeedback = { readonly message: string; readonly retryable: boolean };
 
 const ORGANIZATION_VIEW_ERRORS: Record<number, OrganizationViewFeedback> = {
-  403: { message: "Seu perfil não pode dar nem tirar a visão da organização.", retryable: false },
+  403: { message: "Você não pode dar nem tirar a visão da organização desta pessoa.", retryable: false },
   404: { message: "Usuário não encontrado.", retryable: false },
   422: { message: "A pessoa ficaria sem nenhum perfil.", retryable: false },
   503: { message: "Não foi possível salvar agora.", retryable: true },
@@ -171,9 +229,10 @@ export function interpretOrganizationViewError(error: unknown): OrganizationView
 }
 
 // Junta os papéis do usuário em rótulos PT-BR (dedup preservando ordem), "—" quando vazio.
+// B-ACESSO-MODULO:sem-chip — papéis de módulo (module_*) nunca aparecem como chip de perfil.
 export function formatUserRoles(roles: readonly string[] | undefined): string {
   if (!roles || roles.length === 0) return "—";
-  const labels = [...new Set(roles.map((role) => roleLabel(role)))];
+  const labels = [...new Set(profileRolesOnly(roles).map((role) => userRoleLabel(role)))];
   return labels.length > 0 ? labels.join(" · ") : "—";
 }
 
@@ -214,6 +273,7 @@ function adaptUser(input: unknown): User | null {
     email: email ?? "",
     roles: adaptRoleKeys(item.roles),
     branchIds: adaptStringList(item.branchIds ?? item.branch_ids),
+    teams: adaptUserTeams(item.teams),
     status: coerceStatus(readString(item, ["status"])),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
@@ -235,6 +295,19 @@ function adaptRoleKeys(value: unknown): string[] {
   return [...new Set(keys)];
 }
 
+function adaptUserTeams(value: unknown): { id: string; name: string; type: string }[] {
+  const list = readArray(value) ?? [];
+  return list
+    .map((entry) => {
+      const record = readRecord(entry);
+      if (!record) return null;
+      const id = readString(record, ["id"]);
+      const name = readString(record, ["name"]);
+      if (!id || !name) return null;
+      return { id, name, type: readString(record, ["type"]) ?? "operational" };
+    })
+    .filter((team): team is { id: string; name: string; type: string } => Boolean(team));
+}
 function adaptStringList(value: unknown): string[] {
   const list = readArray(value) ?? [];
   return list.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
@@ -313,9 +386,111 @@ export function validateUser(input: { name?: string; email?: string; roles?: rea
     else if (email.length > EMAIL_MAX || !isEmail(email)) errors.push({ field: "email", message: "E-mail inválido." });
   }
 
-  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um papel." });
+  if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um perfil de acesso." });
 
   return errors;
+}
+
+// ── B-APP-ORG-2S (S3): respostas da criação, da concessão e da redefinição ─────
+// A provisória é lida SÓ destas respostas e nunca entra no `User` (a lista nunca a guarda).
+export function adaptCreatedUserResponse(response: unknown): CreatedUserResult {
+  const data = readRecord(readRecord(response)?.data);
+  return {
+    user: adaptUserResponse(response),
+    temporaryPassword: readString(data, ["temporaryPassword"]) ?? null,
+  };
+}
+
+// Falha fechada: sem a provisória não há o que mostrar, e a tela diz que não foi possível (nunca um diálogo vazio).
+export function adaptPasswordResetResponse(response: unknown): PasswordResetResult | null {
+  const data = readRecord(readRecord(response)?.data);
+  const temporaryPassword = readString(data, ["temporary_password"]);
+  if (!temporaryPassword) return null;
+  const affected = data?.affected_patios;
+  const affectedPatios = typeof affected === "number" && Number.isInteger(affected) && affected >= 1 ? affected : 1;
+  return { temporaryPassword, affectedPatios };
+}
+
+export const EMAIL_IN_GROUP_MESSAGE = "Este e-mail já tem acesso no grupo.";
+export const GRANT_ACCESS_ACTION_LABEL = "Dar acesso a este login neste pátio";
+export const TEMPORARY_PASSWORD_VALIDITY_NOTICE = "Vale por 24 horas e só serve para o técnico criar a própria senha.";
+export const TEMPORARY_PASSWORD_GROUP_NOTICE = "Esta senha vale em todos os pátios do grupo em que o técnico tem acesso.";
+
+/** O 409 da criação é o do e-mail que já tem acesso no grupo? (a tela oferece dar acesso só neste caso). */
+export function isEmailInGroupError(error: unknown): boolean {
+  return readErrorReason(error) === "email_in_group";
+}
+
+// Dar acesso (plano 1.8 §3.1). Frases fixas, nenhuma ecoa o servidor; nenhuma revela o outro pátio.
+const GRANT_REASON_MESSAGE: Record<string, string> = {
+  login_not_found_in_group: "Não há login com este e-mail no grupo.",
+  login_ambiguous_in_group: "Há mais de um login com este e-mail no grupo. Fale com o gestor do grupo.",
+  user_email_conflict: "Este e-mail já tem usuário neste pátio.",
+};
+
+export function interpretAccessGrantError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && GRANT_REASON_MESSAGE[reason]) return GRANT_REASON_MESSAGE[reason];
+  const status = readErrorStatus(error);
+  if (status === 400) return "Confira o nome e tente novamente.";
+  if (status === 403) return "Você não tem permissão para dar acesso a usuários neste pátio.";
+  return "Não foi possível dar acesso agora. Nada foi criado. Tente novamente.";
+}
+
+// Redefinir senha (plano 1.8.3 §2.3; códigos da ref em `identity-link.service.ts` e `auth.routes.ts`).
+const RESET_REASON_MESSAGE: Record<string, string> = {
+  identity_linked_elsewhere: "Este técnico tem conta ligada a outra organização. Só ele pode trocar a senha.",
+  user_inactive: "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir a senha.",
+  cannot_reset_self: "Para trocar a sua própria senha, use a troca de senha.",
+  target_not_manageable: "A senha deste usuário não pode ser redefinida por este pátio.",
+  user_not_found: "Usuário não encontrado. Atualize a lista e tente novamente.",
+};
+
+export function interpretPasswordResetError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && RESET_REASON_MESSAGE[reason]) return RESET_REASON_MESSAGE[reason];
+  const status = readErrorStatus(error);
+  if (status === 404) return RESET_REASON_MESSAGE.user_not_found;
+  if (status === 403) return "Você não tem permissão para redefinir senhas neste pátio.";
+  return "Não foi possível redefinir a senha agora. Nada foi alterado. Tente novamente.";
+}
+
+// B-GRAVE-M11-2FA-RESET — a resposta do reset do 2º fator: só contagens. `user_id` ausente → null
+// (falha fechada, como na senha). Nenhuma contagem negativa ou fracionária é aceita.
+export function adaptSecondFactorResetResponse(response: unknown): SecondFactorResetResult | null {
+  const data = readRecord(readRecord(response)?.data);
+  const userId = readString(data, ["user_id"]);
+  if (!userId) return null;
+  const count = (key: string): number => {
+    const value = readNumber(data, [key]);
+    return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+  };
+  return {
+    userId,
+    revokedEnrollments: count("revoked_enrollments"),
+    revokedSessions: count("revoked_sessions"),
+    affectedPatios: Math.max(1, count("affected_patios")),
+  };
+}
+
+// Redefinir 2º fator (B-GRAVE-M11-2FA-RESET; códigos da ref em `identity-link.service.ts` e
+// `auth.routes.ts` — a MESMA lista fechada de reasons do reset de senha). Frases fixas, nenhuma ecoa
+// o servidor; nenhuma revela a outra organização.
+export const SECOND_FACTOR_RESET_REASON_MESSAGE: Record<string, string> = {
+  identity_linked_elsewhere: "Este técnico tem conta ligada a outra organização. Só ele pode trocar o 2º fator.",
+  user_inactive: "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir o 2º fator.",
+  cannot_reset_self: "Para redefinir o seu próprio 2º fator, peça a outro administrador.",
+  target_not_manageable: "O 2º fator deste usuário não pode ser redefinido por este pátio.",
+  user_not_found: "Usuário não encontrado. Atualize a lista e tente novamente.",
+};
+
+export function interpretSecondFactorResetError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && SECOND_FACTOR_RESET_REASON_MESSAGE[reason]) return SECOND_FACTOR_RESET_REASON_MESSAGE[reason];
+  const status = readErrorStatus(error);
+  if (status === 404) return SECOND_FACTOR_RESET_REASON_MESSAGE.user_not_found;
+  if (status === 403) return "Você não tem permissão para redefinir o 2º fator neste pátio.";
+  return "Não foi possível redefinir o 2º fator agora. Nada foi alterado. Tente novamente.";
 }
 
 // ── Interpretação dos erros de domínio ({error:{reason}}) ─────────────────────
@@ -332,12 +507,17 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   invalid_role: {
     reason: "invalid_role",
     field: "roles",
-    message: "Papel inválido para esta organização. Revise os papéis selecionados.",
+    message: "Perfil de acesso inválido para esta organização. Revise os perfis selecionados.",
+  },
+  role_not_assignable: {
+    reason: "role_not_assignable",
+    field: "roles",
+    message: "Você não pode dar este perfil. Peça ao administrador da organização.",
   },
   user_role_required: {
     reason: "user_role_required",
     field: "roles",
-    message: "Selecione ao menos um papel.",
+    message: "Selecione ao menos um perfil de acesso.",
   },
   invalid_user_email: {
     reason: "invalid_user_email",
@@ -357,6 +537,18 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   user_not_found: {
     reason: "user_not_found",
     message: "Usuário não encontrado. Atualize a lista e tente novamente.",
+  },
+  // B-APP-ORG-2S (S3) — o e-mail já tem login em outro pátio do grupo (plano 1.7.1 §2.1, 1.8.1 §3). A frase é fixa:
+  // não diz qual pátio, nome, perfil nem situação (1.7.2 §2.4). A tela oferece dar acesso ao login que já existe.
+  email_in_group: {
+    reason: "email_in_group",
+    field: "email",
+    message: EMAIL_IN_GROUP_MESSAGE,
+  },
+  user_email_conflict: {
+    reason: "user_email_conflict",
+    field: "email",
+    message: "Este e-mail já tem usuário neste pátio.",
   },
 };
 

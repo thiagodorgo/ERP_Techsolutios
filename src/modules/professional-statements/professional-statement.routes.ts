@@ -20,6 +20,8 @@ export const PROFESSIONAL_STATEMENT_PERMISSIONS = {
   create: "professional_statements:create",
   update: "professional_statements:update",
 } as const;
+const STATEMENT_SCREEN_PERMISSION = "screen:fleet.statement" as const;
+const STATEMENT_DETAIL_SCREEN_PERMISSION = "screen:fleet.statementDetail" as const;
 
 export function createProfessionalStatementRouter(
   resolveService: ProfessionalStatementServiceResolver = createDefaultProfessionalStatementService,
@@ -34,6 +36,7 @@ export function createProfessionalStatementRouter(
   router.get(
     "/professional-statements",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.read),
+    requirePermission(STATEMENT_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -43,15 +46,19 @@ export function createProfessionalStatementRouter(
   router.post(
     "/professional-statements",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.create),
+    requirePermission(STATEMENT_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
   );
 
-  // Um lançamento (grupo) + suas parcelas.
+  // Um lançamento (grupo) + suas parcelas. A tela do GET é a do DETALHE, como no registro de telas
+  // (`screen-access.registry.ts`, `fleet.statementDetail`) e no PATCH/DELETE: o plano B-FROTA-SEG pede o mesmo predicado no
+  // menu, na rota e no servidor (B-GRV-TESTES-921). A chave da lista (`screen:fleet.statement`) sozinha não abre o detalhe.
   router.get(
     "/professional-statements/:groupId",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.read),
+    requirePermission(STATEMENT_DETAIL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -61,6 +68,7 @@ export function createProfessionalStatementRouter(
   router.patch(
     "/professional-statements/:groupId",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.update),
+    requirePermission(STATEMENT_DETAIL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
@@ -70,6 +78,7 @@ export function createProfessionalStatementRouter(
   router.delete(
     "/professional-statements/:groupId",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.update),
+    requirePermission(STATEMENT_DETAIL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.delete(request));
     }),

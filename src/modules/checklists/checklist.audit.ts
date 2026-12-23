@@ -12,6 +12,7 @@ export const CHECKLIST_AUDIT_ACTIONS = {
   runReopened: "checklist_run.reopened",
   runDivergenceRegistered: "checklist_run.divergence_reported",
   runAcknowledged: "checklist_run.acknowledgement_created",
+  yardDefaultsProvisioned: "checklist_template.yard_defaults_provisioned",
 } as const;
 
 export type ChecklistAuditAction =

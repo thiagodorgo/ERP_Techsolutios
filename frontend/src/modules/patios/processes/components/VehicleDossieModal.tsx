@@ -1,11 +1,17 @@
 import { Printer } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { Alert, Button, Card, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { ApiError } from "../../../../services/api/client";
+import { defaultAppearanceFor, type Appearance } from "../../../appearance/appearance.storage";
+import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
+import { describeChecklistReopen, reopenChecklistRun } from "../../../checklists/checklist-runtime.service";
+import type { ChecklistApiContext } from "../../../checklists/types";
+import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -13,19 +19,37 @@ import type { ChargeStatementView } from "../../charges/charges.types";
 import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
+import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
 import { getVehicleLabel } from "../processes.adapter";
-import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "../processes.types";
+import { correctInspection } from "../processes.service";
+import type {
+  ChecklistRunSummaryItem,
+  CustodyEventItem,
+  CustodyHistoryItem,
+  ImpoundStatus,
+  InspectionCorrectionInput,
+  InspectionVersionsData,
+  InspectionView,
+  ProcessDetail,
+  ProcessesApiContext,
+  VerifyResult,
+} from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
-import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
+import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
+import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
+import { ChecklistCorrectionPanel, ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } from "./ChecklistRunsPanel";
+// O painel somente leitura fica num import próprio: o censo do B-SAN3-11 (T24) localiza o consumidor por esta linha.
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
-import { InspectionSection } from "./InspectionSection";
+import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, InspectionVersionsTab, type CorrectionSubmitResult } from "./InspectionSection";
+import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
 import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 
 // Ω-VID PR-07 — Dossiê do veículo num modal GRANDE (Modal size="lg" do PR-06) com ABAS (Tabs do design system),
@@ -39,13 +63,14 @@ import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 // A camada de APRESENTAÇÃO (VehicleDossieView) é separada da fiação de hooks (VehicleDossieModal) — o mesmo padrão
 // dos demais painéis puros do módulo (GuiaDebitos, InspectionSection…) — para ser testável com fixtures em SSR.
 
-export type DossieTabId = "overview" | "inspection" | "checklist" | "timeline" | "history" | "charges" | "release" | "auction";
+export type DossieTabId = "overview" | "inspection" | "photos" | "checklist" | "vistorias" | "timeline" | "history" | "charges" | "release" | "auction";
 
 // Abas SEM o "Checklist do Guincho" — base do dossiê (usada quando o ator não tem checklist_runs:read; a UI molda).
 // A aba "Histórico de Custódias" (PR-09) fica sob a MESMA guarda do dossiê (impound:read) → sempre presente aqui.
 export const DOSSIE_TABS: readonly { id: DossieTabId; label: string }[] = [
   { id: "overview", label: "Visão Geral" },
   { id: "inspection", label: "Vistoria de Recepção" },
+  { id: "photos", label: "Fotos" },
   { id: "timeline", label: "Linha do Tempo" },
   { id: "history", label: "Histórico de Custódias" },
   { id: "charges", label: "Débitos" },
@@ -54,11 +79,108 @@ export const DOSSIE_TABS: readonly { id: DossieTabId; label: string }[] = [
 ];
 
 const CHECKLIST_TAB = { id: "checklist" as DossieTabId, label: "Checklist do Guincho" };
+const VISTORIAS_TAB = { id: "vistorias" as DossieTabId, label: "Vistorias e correções" };
+
+// ─── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (3 aparências por usuário, D-TELAS-SAEM-COM-TRES) ───
+// Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html`. Contêiner ÚNICO da aparência
+// `vistoria-correcao` (padrão A): A "Nas abas de hoje, ação no cartão", B "Indicadores, linha das versões e comparação",
+// C "Blocos clicáveis e linhas que abrem". Quem corrige a vistoria de RECEPÇÃO concluída é quem tem `impound:inspect`
+// (os perfis que vistoriam, igual ao sistema velho — D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO); quem REABRE o checklist
+// do guincho é a gestão (`checklist_runs:reopen`, Q5=A/Q6=A), e o guincheiro recebe a tarefa no aplicativo. O backend é a
+// autoridade das duas.
+export const VISTORIA_CORRECAO_APPEARANCE_KEY = "vistoria-correcao";
+
+export function isDossiePrintReady(input: {
+  readonly hasProcess: boolean;
+  readonly loading: boolean;
+  readonly historyLoaded: boolean;
+  readonly canReadCharging: boolean;
+  readonly statementLoaded: boolean;
+  readonly canReadChecklist: boolean;
+  readonly checklistLoaded: boolean;
+  readonly issuingLetterhead: IssuingLetterheadState;
+  readonly printLogo: IssuingLogoState;
+}): boolean {
+  const { issuingLetterhead, printLogo } = input;
+  return Boolean(
+    input.hasProcess &&
+      !input.loading &&
+      input.historyLoaded &&
+      (!input.canReadCharging || input.statementLoaded) &&
+      (!input.canReadChecklist || input.checklistLoaded) &&
+      isIssuingLetterheadSettled(issuingLetterhead) &&
+      isIssuingLogoSettled(printLogo),
+  );
+}
+
+/**
+ * A aparência pessoal da correção de vistoria. Sem os provedores de sessão e de organização (render isolado da View nos
+ * testes de SSR), `useScreenAppearance` lança; aqui isso vira o padrão da tela (A) — o mesmo molde de
+ * `useWorkOrderChecklistsAppearance`. No app, com os provedores, a leitura é a de toda tela com aparência.
+ */
+export function useVistoriaCorrecaoAppearance(): Appearance {
+  try {
+    return useScreenAppearance(VISTORIA_CORRECAO_APPEARANCE_KEY).appearance;
+  } catch {
+    return defaultAppearanceFor(VISTORIA_CORRECAO_APPEARANCE_KEY);
+  }
+}
+
+/** O que a correção de vistoria precisa na View (o contêiner fia os hooks, as permissões e os diálogos). */
+export type DossieCorrectionProps = {
+  readonly appearance: Appearance;
+  readonly versions: InspectionVersionsData | null;
+  readonly versionsLoading: boolean;
+  readonly versionsError: string | null;
+  readonly versionsDenied: boolean;
+  readonly versionsLoadedAt: string | null;
+  readonly checklistLoadedAt: string | null;
+  /** `checklist_runs:reopen` — a gestão reabre o checklist do guincho. */
+  readonly canReopen: boolean;
+  /** `impound:inspect` — quem vistoria corrige a vistoria de recepção. */
+  readonly canCorrect: boolean;
+  /** Linha a abrir depois de um ato (`checklist-<id>` ou `recepcao-<versão>`). */
+  readonly focusKey: string | null;
+  readonly notice: string | null;
+  readonly onReloadVersions: () => void;
+  readonly onRequestReopen: (runId: string | null) => void;
+  readonly onRequestCorrect: () => void;
+  readonly now?: Date;
+};
+
+/** Resposta do servidor → mensagem PT-BR da correção da recepção (pelo `reason` estável; nunca o corpo cru). */
+export function inspectionCorrectionFailure(error: unknown): { readonly stale: boolean; readonly message: string } {
+  if (error instanceof ApiError) {
+    if (error.reason === "inspection_version_stale") {
+      return { stale: true, message: "Esta vistoria foi corrigida por outra pessoa enquanto você editava. Nada foi gravado." };
+    }
+    if (error.status === 403 || error.status === 401) return { stale: false, message: "Seu perfil não pode corrigir a vistoria de recepção." };
+    if (error.reason?.startsWith("inspection_correction_reason")) return { stale: false, message: "O motivo precisa ter de 5 a 500 caracteres." };
+    if (error.reason === "inspection_correction_empty") return { stale: false, message: "Nenhum campo foi alterado. Mude ao menos um campo do laudo para salvar a correção." };
+    if (error.reason === "reception_inspection_incomplete") return { stale: false, message: "A correção deixaria o laudo sem os dados mínimos da recepção." };
+    if (error.reason === "inspection_not_completed") return { stale: false, message: "A vistoria ainda não foi concluída; a correção vale só para a vistoria concluída." };
+  }
+  return { stale: false, message: "Não foi possível salvar a correção. Tente novamente." };
+}
+
+/** Resposta do servidor → mensagem PT-BR da reabertura do checklist. */
+export function checklistReopenFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403 || error.status === 401) return "Seu perfil não pode reabrir o checklist. Reabrir é da gestão do pátio.";
+    if (error.reason === "checklist_run_already_reopened") return "Este checklist já foi reaberto por outra pessoa. Atualize o dossiê para ver a versão nova.";
+    if (error.reason === "checklist_run_reopen_action_conflict") return "Este pedido de reabertura já foi usado para outro checklist. Feche e abra o diálogo de novo.";
+    if (error.reason === "checklist_run_not_completed") return "Só o checklist concluído pode ser reaberto.";
+  }
+  return "Não foi possível reabrir o checklist. Tente novamente.";
+}
 
 // Ω-VID PR-08 — a aba "Checklist do Guincho" só entra para quem tem checklist_runs:read (gate duplo no backend com
 // impound:read; a UI molda/esconde, o backend é a autoridade). Posicionada logo após a Vistoria de Recepção — ambas
 // são artefatos capturados em campo na recepção do veículo.
-export function dossieTabsFor(canReadChecklist: boolean): readonly { id: DossieTabId; label: string }[] {
+export function dossieTabsFor(canReadChecklist: boolean, appearance: Appearance = "A"): readonly { id: DossieTabId; label: string }[] {
+  // B-LEG-M02-10 fatia 10d — nas aparências B e C da correção de vistoria, "Vistoria de Recepção" e "Checklist do Guincho"
+  // viram UMA aba, "Vistorias e correções", no lugar da recepção (EMENDA 10d-AP, decisão de forma; a A mantém as de hoje).
+  if (appearance !== "A") return DOSSIE_TABS.map((tab) => (tab.id === "inspection" ? VISTORIAS_TAB : tab));
   if (!canReadChecklist) return DOSSIE_TABS;
   // Insere logo APÓS a "Vistoria de Recepção" por id (robusto a novas abas — não depende de índices fixos).
   const at = DOSSIE_TABS.findIndex((tab) => tab.id === "inspection");
@@ -110,6 +232,14 @@ export type VehicleDossieViewProps = {
   readonly onLaunchCharge: () => void;
   readonly onPrint: () => void;
   readonly printReady: boolean;
+  readonly notificationsSection?: ReactNode;
+  /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
+  readonly correction?: DossieCorrectionProps;
+  /** B-FECHA-RECEPCAO-TELA — abre a janela da recepção (que vive fora desta vista). Sem ele, o painel não aparece. */
+  readonly canInspect?: boolean;
+  /** Se a vistoria foi lida, está sendo lida ou não pôde ser lida (e por quê). Sem ele, a vista usa só `inspection`. */
+  readonly inspectionReading?: InspectionReading;
+  readonly onOpenReception?: (target: ReceptionTarget) => void;
 };
 
 /** Corpo puro do dossiê (sem fiação de hooks) — os 5 estados obrigatórios (§7) + as 6 abas reorganizadas. */
@@ -149,11 +279,27 @@ export function VehicleDossieView({
   onLaunchCharge,
   onPrint,
   printReady,
+  notificationsSection,
+  correction,
+  canInspect = false,
+  inspectionReading,
+  onOpenReception,
 }: VehicleDossieViewProps) {
-  const tabs = dossieTabsFor(canReadChecklist);
+  const appearance: Appearance = correction?.appearance ?? "A";
+  const tabs = dossieTabsFor(canReadChecklist, appearance);
+  // B-LEG-M02-10 fatia 10d — trocar de aparência com a aba de vistoria aberta leva à aba equivalente (A ⇄ B/C).
+  const mappedTab: DossieTabId =
+    appearance === "A" ? (activeTab === "vistorias" ? "inspection" : activeTab) : activeTab === "inspection" || activeTab === "checklist" ? "vistorias" : activeTab;
   // Ω-VID PR-08 (junta, MÉDIA) — auto-cura: se a aba ativa não é mais válida (ex.: a permissão de checklist caiu com
   // o modal aberto e activeTab==="checklist"), degrada para a Visão Geral em vez de um painel VAZIO sem aria-label.
-  const effectiveTab: DossieTabId = tabs.some((item) => item.id === activeTab) ? activeTab : "overview";
+  const effectiveTab: DossieTabId = tabs.some((item) => item.id === mappedTab) ? mappedTab : "overview";
+  // As versões só entram na lista unificada (B/C) depois de lidas do servidor: sem a leitura, a v1 do laudo não pode
+  // aparecer como vigente (pode haver correção que a tela ainda não conhece).
+  const chain = correction?.versions ? buildInspectionVersionChain(inspection, correction.versions) : [];
+  const checklistStale = Boolean(checklistError && checklistRuns.length > 0);
+  const versionsStale = Boolean(correction?.versionsError && correction.versions);
+  const correctionLocked = checklistStale || versionsStale;
+  const inCorrection = checklistRuns.some(isAwaitingCorrection);
   if (!canRead) {
     return <EmptyState title="Sem acesso ao dossiê" detail="Você não tem permissão para consultar o dossiê deste processo de custódia." />;
   }
@@ -179,12 +325,15 @@ export function VehicleDossieView({
 
   if (!process) return null;
 
+  const unreadable = inspectionReading?.state === "failed" ? inspectionReading : null;
+
   return (
     <>
       <div style={stickyHead}>
         <div style={headRow}>
           <h3 style={titleStyle}>{getVehicleLabel(process)}</h3>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />
+          {correction && inCorrection ? <Chip tone="warning">Vistoria em correção</Chip> : null}
           {/* Ω-VID PR-10 — Imprimir / Salvar (window.print → o diálogo do navegador cobre imprimir E "Salvar como
               PDF"). Escondido na impressão (dossie-print__hide) — o botão não sai no documento. */}
           <div className="dossie-print__hide" style={{ marginLeft: "auto" }}>
@@ -205,6 +354,7 @@ export function VehicleDossieView({
         {effectiveTab === "overview" ? (
           <>
             <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+            {notificationsSection}
             {/* Ω-VID PR-07 (junta, MÉDIA) — como a vaga do mapa deixou de navegar para a página e passou a abrir ESTE
                 modal, a transição da FSM de custódia (impound:transition) precisa viver aqui também, senão o operador
                 perderia a ação no novo ponto de entrada. Mesmo componente/props/onDone da página; silencioso-honesto
@@ -220,17 +370,123 @@ export function VehicleDossieView({
           </>
         ) : null}
 
-        {effectiveTab === "inspection" ? (
+        {correction?.notice && (effectiveTab === "inspection" || effectiveTab === "checklist" || effectiveTab === "vistorias") ? (
+          <div role="status" className="pat-banner" data-aviso-correcao>
+            {correction.notice}
+          </div>
+        ) : null}
+
+        {/* B-FECHA-RECEPCAO-TELA — no topo da aba de vistoria nas três formas da janela: "inspection" (A) e "vistorias" (B/C). */}
+        {inspectionReading && onOpenReception && (effectiveTab === "inspection" || effectiveTab === "vistorias") ? (
+          <RecepcaoPanel
+            status={process.status}
+            reading={inspectionReading}
+            canInspect={canInspect}
+            canTransition={canTransition}
+            onOpen={onOpenReception}
+          />
+        ) : null}
+
+        {unreadable && (effectiveTab === "photos" || ((effectiveTab === "inspection" || effectiveTab === "vistorias") && process.status !== "RECEPTION")) ? (
+          <InspectionUnreadable reading={unreadable} />
+        ) : null}
+
+        {effectiveTab === "inspection" && !correction && !unreadable ? (
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} />
+            <InspectionSection view={inspection} context={context} />
+          </Card>
+        ) : null}
+
+        {effectiveTab === "inspection" && correction && !unreadable ? (
+          <div data-aparencia="A">
+            <InspectionVersionsTab
+              view={inspection}
+              versions={correction.versions}
+              loading={correction.versionsLoading}
+              error={correction.versionsError}
+              loadedAt={correction.versionsLoadedAt}
+              canCorrect={correction.canCorrect}
+              locked={correctionLocked}
+              context={context}
+              onCorrect={correction.onRequestCorrect}
+              onRetry={correction.onReloadVersions}
+            />
+          </div>
+        ) : null}
+
+        {effectiveTab === "vistorias" && correction ? (
+          appearance === "B" ? (
+            <div data-aparencia="B">
+              <VistoriasCorrecoesPanel
+                appearance="B"
+                chain={chain}
+                runs={canReadChecklist ? checklistRuns : []}
+                loading={checklistLoading || correction.versionsLoading}
+                error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
+                denied={correction.versionsDenied}
+                loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
+                canReopen={correction.canReopen && canReadChecklist}
+                canCorrect={correction.canCorrect}
+                locked={correctionLocked}
+                focusKey={correction.focusKey}
+                onRetry={onReloadAll}
+                onReopen={(runId) => correction.onRequestReopen(runId)}
+                onCorrect={correction.onRequestCorrect}
+                now={correction.now}
+              />
+            </div>
+          ) : (
+            <div data-aparencia="C">
+              <VistoriasCorrecoesPanel
+                appearance="C"
+                chain={chain}
+                runs={canReadChecklist ? checklistRuns : []}
+                loading={checklistLoading || correction.versionsLoading}
+                error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
+                denied={correction.versionsDenied}
+                loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
+                canReopen={correction.canReopen && canReadChecklist}
+                canCorrect={correction.canCorrect}
+                locked={correctionLocked}
+                focusKey={correction.focusKey}
+                onRetry={onReloadAll}
+                onReopen={(runId) => correction.onRequestReopen(runId)}
+                onCorrect={correction.onRequestCorrect}
+                now={correction.now}
+              />
+            </div>
+          )
+        ) : null}
+
+        {effectiveTab === "photos" && !unreadable ? (
+          <Card title="Fotos do veículo">
+            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={onReload} />
           </Card>
         ) : null}
 
         {/* Ω-VID PR-08 — aba "Checklist do Guincho": só é ALCANÇÁVEL para quem tem checklist_runs:read (a aba nem
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
-        {effectiveTab === "checklist" && canReadChecklist ? (
+        {effectiveTab === "checklist" && canReadChecklist && !correction ? (
           <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} />
+        ) : null}
+
+        {effectiveTab === "checklist" && canReadChecklist && correction ? (
+          <div data-aparencia="A">
+            <ChecklistCorrectionPanel
+              runs={checklistRuns}
+              loading={checklistLoading}
+              error={checklistError}
+              denied={checklistDenied}
+              loadedAt={correction.checklistLoadedAt}
+              canReopen={correction.canReopen}
+              locked={correctionLocked}
+              focusRunId={correction.focusKey?.startsWith("checklist-") ? correction.focusKey.slice("checklist-".length) : null}
+              onRetry={onReloadChecklist}
+              onReopen={correction.onRequestReopen}
+              now={correction.now}
+            />
+          </div>
         ) : null}
 
         {effectiveTab === "timeline" ? (
@@ -280,15 +536,20 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const { can } = usePermissions();
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
-  const canCreateCharge = can("charging:create");
+  const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
+  const canReopenChecklist = can("checklist_runs:reopen");
+  const canCorrectInspection = can("impound:inspect");
+  const appearance = useVistoriaCorrecaoAppearance();
   const orgName = activeContext?.tenantName ?? null;
 
   const [tab, setTab] = useState<DossieTabId>("overview");
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
 
-  const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const inspection = inspectionReading.view;
 
   const {
     statement,
@@ -307,8 +568,17 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
     error: checklistError,
     denied: checklistDenied,
     loaded: checklistLoaded,
+    loadedAt: checklistLoadedAt,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, canRead);
+
+  // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (impound:read, a mesma guarda do dossiê) e os dois atos de
+  // correção: reabrir o checklist do guincho (gestão) e corrigir a vistoria de recepção (quem vistoria).
+  const versions = useInspectionVersions(processId, canRead);
+  const [dialog, setDialog] = useState<{ readonly kind: "reopen"; readonly runId: string | null } | { readonly kind: "correct" } | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reception, setReception] = useState<{ readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string } | null>(null);
 
   // Ω-VID PR-09 — histórico de custódias do mesmo veículo (impound:read, a mesma do dossiê — só busca com canRead).
   const {
@@ -324,16 +594,64 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
     void reloadStatement();
     void reloadChecklist();
     void reloadHistory();
+    void versions.reload();
   };
+
+  const checklistContext: ChecklistApiContext | null =
+    context.tenantId && context.role ? { token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role, permissions: context.permissions ?? [] } : null;
+
+  const submitReopen = async (runId: string, reason: string, clientActionId: string): Promise<CorrectionSubmitResult> => {
+    if (!checklistContext) return { ok: false, stale: false, message: "Selecione a organização antes de reabrir o checklist." };
+    try {
+      const outcome = await reopenChecklistRun(checklistContext, runId, { reason, clientActionId });
+      setDialog(null);
+      setNotice(describeChecklistReopen(outcome).message);
+      setFocusKey(`checklist-${outcome.successorRunId}`);
+      await reloadChecklist();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, stale: false, message: checklistReopenFailure(error) };
+    }
+  };
+
+  const submitCorrection = async (input: InspectionCorrectionInput): Promise<CorrectionSubmitResult> => {
+    try {
+      const result = await correctInspection(context, processId, input);
+      setDialog(null);
+      setNotice(`Vistoria corrigida: versão ${result.version.version} gravada. A versão ${result.previous.version} continua no histórico.`);
+      setFocusKey(`recepcao-${result.version.version}`);
+      await Promise.all([versions.reload(), reload()]);
+      return { ok: true };
+    } catch (error) {
+      const failure = inspectionCorrectionFailure(error);
+      return { ok: false, stale: failure.stale, message: failure.message };
+    }
+  };
+
+  const currentInspectionVersion = buildInspectionVersionChain(inspection, versions.data).at(-1) ?? null;
 
   // Ω-VID PR-10 — Imprimir/Salvar. printReady: só imprime quando o núcleo E os painéis do documento terminaram de
   // carregar (senão o documento sairia com seções "vazias" que na verdade estão carregando — achado MÉDIA da junta).
   // Guarda cada painel pela SUA permissão opcional (ciclo 2, MÉDIA): sem charging:read o useStatement nem carrega
   // (early-return sem setar loaded) — exigir statementLoaded travaria o botão em "Preparando…" para sempre.
-  const canReadCharging = can("charging:read");
-  const printReady = Boolean(
-    process && !loading && historyLoaded && (!canReadCharging || statementLoaded) && (!canReadChecklist || checklistLoaded),
-  );
+  const canReadCharging = can("charging:read") && can("screen:impound_charges");
+  // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — a marca da filial do pátio entra no dossiê impresso; o botão
+  // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
+  // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
+  // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
+  const issuingLetterhead = useIssuingLetterhead(canRead && process ? context : undefined, process?.id);
+  const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
+  const printReady = isDossiePrintReady({
+    hasProcess: Boolean(process),
+    loading,
+    historyLoaded,
+    canReadCharging,
+    statementLoaded,
+    canReadChecklist,
+    checklistLoaded,
+    issuingLetterhead,
+    printLogo,
+  });
 
   // O carimbo "Emitido em" reflete a HORA do clique. Escopa a supressão do app à classe body.dossie-printing (só
   // durante ESTE print — achado CRÍTICO: uma regra global quebraria todos os outros fluxos de impressão). O effect
@@ -363,7 +681,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   };
 
   return (
-    <>
+    <InspectionReadingProvider value={inspectionReading}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
         canRead={canRead}
@@ -401,7 +719,70 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         onLaunchCharge={() => setChargeModalOpen(true)}
         onPrint={handlePrint}
         printReady={printReady}
+        notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
+        canInspect={canCorrectInspection}
+        inspectionReading={inspectionReading}
+        onOpenReception={(target) => {
+          if (!process) return;
+          setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") });
+        }}
+        correction={{
+          appearance,
+          versions: versions.data,
+          versionsLoading: versions.loading,
+          versionsError: versions.error,
+          versionsDenied: versions.denied,
+          versionsLoadedAt: versions.loadedAt,
+          checklistLoadedAt,
+          canReopen: canReopenChecklist,
+          canCorrect: canCorrectInspection,
+          focusKey,
+          notice,
+          onReloadVersions: () => void versions.reload(),
+          onRequestReopen: (runId) => {
+            setNotice(null);
+            setDialog({ kind: "reopen", runId });
+          },
+          onRequestCorrect: () => {
+            setNotice(null);
+            setDialog({ kind: "correct" });
+          },
+        }}
       />
+
+      {dialog?.kind === "reopen" && canReopenChecklist ? (
+        <ChecklistReopenDialog runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
+      ) : null}
+
+      {dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion ? (
+        <InspectionCorrectionDialog
+          current={currentInspectionVersion}
+          onClose={() => setDialog(null)}
+          onSubmit={submitCorrection}
+          onReload={() => {
+            void versions.reload();
+            void reload();
+          }}
+        />
+      ) : null}
+
+      {/* Irmã da vista e presa ao veículo para o qual foi aberta: a vista troca tudo por um aviso quando a releitura falha, e a janela com o texto fica. */}
+      {reception ? (
+        <RecepcaoDialog
+          processId={reception.processId}
+          vehicleLabel={reception.label}
+          vehicleDetail={reception.detail}
+          status={reception.status}
+          context={context}
+          canTransition={canTransition}
+          initialTarget={reception.target}
+          onClose={() => setReception(null)}
+          onChanged={() => {
+            reloadAll();
+            inspectionReading.retry();
+          }}
+        />
+      ) : null}
 
       {chargeModalOpen && process ? (
         <LancamentoChargeModal
@@ -415,6 +796,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             await reloadStatement();
             setChargeModalOpen(false);
           }}
+          onRefresh={() => reloadStatement()}
         />
       ) : null}
       </Modal>
@@ -426,9 +808,12 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         ? createPortal(
             <div className="dossie-print">
               <DossiePrintDocument
+                context={context}
                 process={process}
                 issuedAt={issuedAt}
                 orgName={orgName}
+                issuingLetterhead={issuingLetterhead}
+                printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}
                 inspection={inspection}
@@ -443,7 +828,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             document.body,
           )
         : null}
-    </>
+    </InspectionReadingProvider>
   );
 }
 

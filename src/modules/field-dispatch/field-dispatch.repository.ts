@@ -18,7 +18,7 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
+import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 
 // B-O6R-09 (R-A12 ii do plano v2; R2-06 da crítica r2) — os 4 tipos de evento OBRIGATÓRIOS só nascem na transação que
 // muda o estado do despacho (`createWithEvent`/`transitionWithEvent`). `createEvent` sobra para a auditoria
@@ -89,6 +89,12 @@ export interface FieldDispatchRepository {
   /** Só a auditoria `field_dispatch_checklist_run_failed`; os 4 tipos obrigatórios são recusados. */
   createEvent(input: CreateFieldDispatchEventInput): Promise<FieldDispatchEvent>;
   listTimeline(tenantId: string, dispatchId: string): Promise<readonly FieldDispatchEvent[]>;
+  /**
+   * B-APP-ACEITE-DESPACHO — o recibo DURÁVEL de uma decisão do técnico enviada pelo app: o evento da organização cujo
+   * metadado interno carrega a MESMA `client_action_id` do MESMO ator. Gravado na transação da transição
+   * (`transitionWithEvent`), então existe se e somente se a decisão foi aplicada. Nunca sai em DTO público.
+   */
+  findSyncReceipt(tenantId: string, actorUserId: string, clientActionId: string): Promise<FieldDispatchEvent | undefined>;
   reset?(): void;
 }
 
@@ -176,6 +182,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     const now = new Date();
     const dispatch: FieldDispatch = {
       ...input.dispatch,
+      towVehicleId: input.dispatch.towVehicleId ?? null,
       id: randomUUID(),
       status: input.dispatch.status ?? "assigned",
       metadata: input.dispatch.metadata ?? {},
@@ -273,6 +280,15 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
   }
 
+  async findSyncReceipt(tenantId: string, actorUserId: string, clientActionId: string): Promise<FieldDispatchEvent | undefined> {
+    return [...this.events.values()].find(
+      (event) =>
+        event.tenantId === tenantId &&
+        event.metadata[FIELD_DISPATCH_SYNC_RECEIPT_KEYS.clientActionId] === clientActionId &&
+        event.metadata[FIELD_DISPATCH_SYNC_RECEIPT_KEYS.actorUserId] === actorUserId,
+    );
+  }
+
   reset(): void {
     this.dispatches.clear();
     this.events.clear();
@@ -314,6 +330,7 @@ function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransi
     return {
       ...current,
       operatorUserId: patch.operatorUserId,
+      towVehicleId: patch.towVehicleId ?? current.towVehicleId,
       status: "reassigned",
       reason: patch.reason ?? current.reason,
       observation: patch.observation ?? current.observation,

@@ -29,6 +29,7 @@ const APPEARANCE_MODULE = join(SRC, "modules", "appearance");
 
 /** Tela → referência aprovada das 3 opções. */
 export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
+  "credenciais-autoridade": "credenciais-autoridade-3opcoes.reference.html",
   patios: "patios-3opcoes.reference.html",
   "checklist-editor": "checklist-editor-estados-3opcoes.reference.html",
   financeiro: "financeiro-baixa-conta-conciliacao-3opcoes.reference.html",
@@ -40,10 +41,20 @@ export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   estoque: "estoque-3opcoes.reference.html",
   "troca-senha": "troca-senha-3opcoes.reference.html",
   cheques: "cheques-3opcoes.reference.html",
+  "documentos-fiscais": "nfse-3opcoes.reference.html",
   fechamento: "fechamento-periodo-3opcoes.reference.html",
   "platform-cloud-billing": "platform-cloud-billing-3opcoes.reference.html",
+  "platform-billing": "platform-cobranca-3opcoes.reference.html",
   "minha-assinatura": "minha-assinatura-3opcoes.reference.html",
   "os-vistorias": "os-vistorias-3opcoes.reference.html",
+  "notificacoes-ar": "notificacoes-ar-3opcoes.reference.html",
+  "vistoria-correcao": "vistoria-correcao-3opcoes.reference.html",
+  processos: "processos-3opcoes.reference.html",
+  "processo-dossie": "processo-dossie-3opcoes.reference.html",
+  leiloes: "leiloes-3opcoes.reference.html",
+  "acervo-legado": "acervo-legado-3opcoes.reference.html",
+  "outros-destinos": "outros-destinos-ordens-judiciais-3opcoes.reference.html",
+  "ordens-judiciais": "outros-destinos-ordens-judiciais-3opcoes.reference.html",
 };
 
 const LABEL_EXCEPTIONS: ReadonlySet<string> = new Set(["patios:A"]);
@@ -120,6 +131,21 @@ export function referenceLabels(file: string): Record<string, string> {
 test("o registro tem tela e o guard mede algo (denominador)", () => {
   assert.ok(APPEARANCE_SCREENS.length >= 3, `telas no registro: ${APPEARANCE_SCREENS.length}`);
   assert.ok(FILES.length > 100, `arquivos medidos em frontend/src: ${FILES.length}`);
+});
+
+// B-LEG-M01-01 (01c, mutação M-32): o sentido inverso. Tela cujo contêiner chama `useScreenAppearance` com uma chave
+// que sumiu do registro deixaria de ser medida pelos itens (i)-(iii) em silêncio; aqui ela fica vermelha.
+test("toda chave literal passada a useScreenAppearance está no registro de aparências", () => {
+  const keys = new Set(APPEARANCE_SCREENS.map((screen) => screen.key));
+  const called = new Set<string>();
+  for (const [file, source] of CONTENT) {
+    if (file.startsWith(APPEARANCE_MODULE)) continue;
+    const code = source.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const match of code.matchAll(/useScreenAppearance\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) called.add(match[1]);
+  }
+  assert.ok(called.has("outros-destinos") && called.has("ordens-judiciais"), "o guard enxerga as chamadas das filas de saída");
+  const missing = [...called].filter((key) => !keys.has(key)).sort();
+  assert.deepEqual(missing, [], `chaves chamadas fora do registro: ${JSON.stringify(missing)}`);
 });
 
 for (const screen of APPEARANCE_SCREENS) {

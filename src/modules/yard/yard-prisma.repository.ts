@@ -1,7 +1,13 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import type { YardRepository } from "./yard.repository.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { sharedAccountError, type YardRepository } from "./yard.repository.js";
 import type {
   AllocateSpotInput,
   CreateYardAreaInput,
@@ -20,11 +26,13 @@ import type {
   VacateSpotInput,
   VehicleClass,
   Yard,
+  YardAccountLink,
   YardArea,
   YardAreaKind,
+  YardBranchRef,
   YardSpot,
 } from "./yard.types.js";
-import { YardError } from "./yard.types.js";
+import { spotProcessMismatchError, YardError } from "./yard.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -41,12 +49,37 @@ export class PrismaYardRepository implements YardRepository {
       const created = await this.client.yard.create({
         data: {
           tenant_id: input.tenantId,
-          branch_id: input.branchId ?? null,
+          branch_id: input.branchId,
           name: input.name,
           address: input.address,
           capacity_hint: input.capacityHint ?? null,
           timezone: input.timezone,
           active: input.active ?? true,
+          police_station_id: input.policeStationId ?? null,
+          financial_account_id: input.financialAccountId ?? null,
+          document: input.document ?? null,
+          legal_name: input.legalName ?? null,
+          trade_name: input.tradeName ?? null,
+          city_ibge_code: input.cityIbgeCode ?? null,
+          street: input.street ?? null,
+          address_number: input.addressNumber ?? null,
+          address_complement: input.addressComplement ?? null,
+          address_neighborhood: input.addressNeighborhood ?? null,
+          address_city: input.addressCity ?? null,
+          address_state: input.addressState ?? null,
+          zip_code: input.zipCode ?? null,
+          phone: input.phone ?? null,
+          email: input.email ?? null,
+          manager_name: input.managerName ?? null,
+          manager_document: input.managerDocument ?? null,
+          bank_code: input.bankCode ?? null,
+          bank_agency: input.bankAgency ?? null,
+          bank_agency_digit: input.bankAgencyDigit ?? null,
+          bank_account: input.bankAccount ?? null,
+          bank_account_digit: input.bankAccountDigit ?? null,
+          bank_account_type: input.bankAccountType ?? null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -71,6 +104,15 @@ export class PrismaYardRepository implements YardRepository {
     return yard ? mapYard(yard) : undefined;
   }
 
+  // B-PATIO-FILIAL-OBRIGATORIA — filtro explícito de organização (além da RLS): filial alheia = não encontrada.
+  async findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    const branch = await this.client.branch.findFirst({
+      where: { tenant_id: tenantId, id: branchId },
+      select: { id: true, kind: true, status: true },
+    });
+    return branch ?? undefined;
+  }
+
   async updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
     try {
       const updated = await this.client.yard.updateManyAndReturn({
@@ -82,6 +124,31 @@ export class PrismaYardRepository implements YardRepository {
           capacity_hint: input.capacityHint,
           timezone: input.timezone,
           active: input.active,
+          police_station_id: input.policeStationId,
+          financial_account_id: input.financialAccountId,
+          document: input.document,
+          legal_name: input.legalName,
+          trade_name: input.tradeName,
+          city_ibge_code: input.cityIbgeCode,
+          street: input.street,
+          address_number: input.addressNumber,
+          address_complement: input.addressComplement,
+          address_neighborhood: input.addressNeighborhood,
+          address_city: input.addressCity,
+          address_state: input.addressState,
+          zip_code: input.zipCode,
+          phone: input.phone,
+          email: input.email,
+          manager_name: input.managerName,
+          manager_document: input.managerDocument,
+          bank_code: input.bankCode,
+          bank_agency: input.bankAgency,
+          bank_agency_digit: input.bankAgencyDigit,
+          bank_account: input.bankAccount,
+          bank_account_digit: input.bankAccountDigit,
+          bank_account_type: input.bankAccountType,
+          latitude: input.latitude,
+          longitude: input.longitude,
           updated_by: input.updatedBy,
         }),
       });
@@ -241,6 +308,7 @@ export class PrismaYardRepository implements YardRepository {
     if (locked.status !== "OCCUPIED") {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && locked.current_process_id !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo vacate prisma
     const updated = await this.client.yardSpot.update({
       where: { id: input.spotId },
       data: { status: "FREE", current_process_id: null, updated_by: input.actorId ?? null },
@@ -268,6 +336,7 @@ export class PrismaYardRepository implements YardRepository {
     if (from.status !== "OCCUPIED" || from.current_process_id === null) {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The source spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && from.current_process_id !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo move prisma
     if (to.status !== "FREE") {
       throw new YardError(409, "SPOT_NOT_FREE", "spot_not_free", "The destination spot is not free.");
     }
@@ -296,13 +365,162 @@ export class PrismaYardRepository implements YardRepository {
   }
 }
 
+const anyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type AccountTarget = { readonly yardId: string } | { readonly branchId: string };
+type LockedAccountTarget = { readonly id: string | null; readonly branch_id: string | null; readonly financial_account_id: string | null };
+type LinkedYardRow = { readonly id: string; readonly branch_id: string | null; readonly name: string };
+type AccountCheck = { readonly previousAccountId: string | null; readonly newAccountId: string | null; readonly shared: boolean };
+type AccountChange = AccountCheck & { readonly tenantId: string; readonly yardId: string; readonly actorUserId: string };
+
+// B-GRV-PATIO-CONTA-ALHEIA — o dinheiro do balcão cai na conta cadastrada no pátio, então ligar uma conta é decidir
+// para onde o dinheiro vai. A conferência, a gravação e o registro correm na MESMA transação: ou saem os três, ou nenhum.
+async function withAccountCheck<T extends Yard | undefined>(
+  tx: Prisma.TransactionClient,
+  input: CreateYardInput | UpdateYardInput,
+  target: AccountTarget,
+  write: () => Promise<T>,
+): Promise<T> {
+  const link = input.accountLink;
+  if (input.financialAccountId !== undefined && link === undefined) throw accountCheckMissing(); // sem conferencia
+  const check = link ? await checkAccountLink(tx, input.tenantId, target, input.financialAccountId ?? null, link) : undefined;
+  const yard = await write();
+  if (check && yard && link) {
+    const change: AccountChange = { ...check, tenantId: input.tenantId, yardId: yard.id, actorUserId: link.actorUserId };
+    await recordAccountChange(tx, change); // registro junto
+  }
+  return yard;
+}
+
+// Ordem única das travas: pátio → pessoa → conta. O pátio fica com FOR NO KEY UPDATE, e não FOR UPDATE, porque a troca
+// de concessões prende a pessoa e depois consulta o pátio pela chave estrangeira: com FOR UPDATE as duas se travariam. A
+// conta fica presa para que duas pessoas ligando a mesma conta livre a dois pátios não passem as duas sem confirmar.
+async function checkAccountLink(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  target: AccountTarget,
+  accountId: string | null,
+  { actorUserId, confirmShared }: YardAccountLink,
+): Promise<AccountCheck | undefined> {
+  const current = await lockAccountTarget(tx, tenantId, target);
+  if (!current) throw yardNotFound();
+  if (accountId === current.financial_account_id) return; // conta igual
+
+  if (!anyUuid.test(actorUserId)) throw yardNotFound();
+  const users = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${actorUserId}::uuid FOR SHARE /* patio-conta scope-lock */
+  `;
+  if (users.length === 0) throw yardNotFound();
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenant) => resolveCanonicalUserAccessScopes(tx, userId, tenant) },
+    { userId: actorUserId, tenantId },
+  );
+  if (!canSeeYard(scope, current)) throw yardNotFound();
+
+  const change = { previousAccountId: current.financial_account_id, newAccountId: accountId };
+  if (!scope.organizationWide) {
+    if (accountId === null) throw accountLinkForbidden(); // retirar a conta
+  }
+  if (accountId === null) return { ...change, shared: false };
+
+  const accounts = await tx.$queryRaw<Array<{ status: string; is_active: boolean }>>`
+    SELECT status, is_active FROM financial_accounts
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${accountId}::uuid
+    FOR NO KEY UPDATE /* patio-conta account-lock */
+  `;
+  const linked = await tx.$queryRaw<LinkedYardRow[]>`
+    SELECT id, branch_id, name FROM yards
+    WHERE tenant_id = ${tenantId}::uuid AND financial_account_id = ${accountId}::uuid
+    ORDER BY name, id
+  `;
+  const others = linked.filter((yard) => yard.id !== current.id);
+  // O restrito só usa conta que já serve a um pátio dele. Alheia, sem pátio, de outra organização e inexistente recebem a
+  // MESMA resposta, antes de qualquer outra conferência: a recusa não conta nada sobre a conta.
+  const servesScope = scope.organizationWide || others.some((yard) => canSeeYard(scope, yard));
+  if (!servesScope) throw invalidFinancialAccountReference(); // conta alheia
+  const account = accounts[0];
+  if (!account) throw invalidFinancialAccountReference();
+  if (!account.is_active || account.status !== "active") throw accountInactive();
+  if (others.length > 0) {
+    const sharedAccountConfirmationRequired = (yardNames: readonly string[]) =>
+      sharedAccountError({
+        yardNames,
+        ...(others.some((yard) => !canSeeYard(scope, yard)) ? { hasYardsOutOfReach: true as const } : {}),
+        ...(scope.organizationWide ? { yardCount: others.length } : {}),
+      });
+    const visibleNames = others.filter((yard) => canSeeYard(scope, yard)).map((yard) => yard.name); // nomes no alcance
+    if (!confirmShared) throw sharedAccountConfirmationRequired(visibleNames); // conta dividida
+  }
+  return { ...change, shared: others.length > 0 };
+}
+
+/** O pátio a editar, já preso. Na criação ainda não há pátio: vale a filial em que ele vai nascer. */
+async function lockAccountTarget(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  target: AccountTarget,
+): Promise<LockedAccountTarget | undefined> {
+  if ("branchId" in target) return { id: null, branch_id: target.branchId, financial_account_id: null };
+  const yards = await tx.$queryRaw<LockedAccountTarget[]>`
+    SELECT id, branch_id, financial_account_id FROM yards
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${target.yardId}::uuid
+    FOR NO KEY UPDATE /* patio-conta yard-lock */
+  `;
+  return yards[0];
+}
+
+function canSeeYard(scope: EffectiveUserAccessScope, yard: { readonly id: string | null; readonly branch_id: string | null }): boolean {
+  return canAccessScopedResource(scope, { branchId: yard.branch_id, yardId: yard.id });
+}
+
+/** Só os identificadores: agência, número e nome da conta nunca entram no registro. */
+async function recordAccountChange(tx: Prisma.TransactionClient, change: AccountChange): Promise<void> {
+  await tx.auditLog.create({
+    data: {
+      tenant_id: change.tenantId,
+      actor_user_id: change.actorUserId,
+      action: "yard.financial_account_changed",
+      entity: "yard",
+      entity_id: change.yardId,
+      metadata: {
+        previousAccountId: change.previousAccountId,
+        newAccountId: change.newAccountId,
+        sharedAccount: change.shared,
+      },
+    },
+  });
+}
+
+function yardNotFound(): YardError {
+  return new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+}
+
+function invalidFinancialAccountReference(): YardError {
+  return new YardError(400, "YARD_INVALID", "invalid_financial_account_reference", "The referenced financial account does not exist for this tenant.");
+}
+
+function accountLinkForbidden(): YardError {
+  return new YardError(403, "YARD_ACCOUNT_FORBIDDEN", "account_link_forbidden", "Only organization-wide access can remove the yard financial account.");
+}
+
+function accountInactive(): YardError {
+  return new YardError(422, "YARD_ACCOUNT_INVALID", "financial_account_inactive", "The financial account is inactive.");
+}
+
+/** Falha de programação, não da pessoa: alguém gravou a conta sem passar pela conferência. */
+function accountCheckMissing(): YardError {
+  return new YardError(500, "YARD_ACCOUNT_CHECK_MISSING", "account_check_missing", "The yard financial account cannot be written without its check.");
+}
+
 // Wrapper RLS: cada método abre uma transação com o contexto app.current_tenant_id (setTenantRlsContext).
 // A ocupação (allocate/vacate/move) roda TODO o fluxo transacional (FOR UPDATE + guarda + update) numa só tx.
 export class RlsPrismaYardRepository implements YardRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   createYard(input: CreateYardInput): Promise<Yard> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardRepository(tx).createYard(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input)),
+    );
   }
 
   listYards(input: ListYardInput): Promise<ListYardResult> {
@@ -314,7 +532,13 @@ export class RlsPrismaYardRepository implements YardRepository {
   }
 
   updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardRepository(tx).updateYard(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      withAccountCheck(tx, input, { yardId: input.yardId }, () => new PrismaYardRepository(tx).updateYard(input)),
+    );
+  }
+
+  findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaYardRepository(tx).findBranchForYard(tenantId, branchId));
   }
 
   createArea(input: CreateYardAreaInput): Promise<YardArea> {
@@ -372,18 +596,42 @@ export async function createPrismaYardRepository(): Promise<RlsPrismaYardReposit
 }
 
 function buildYardWhere(input: ListYardInput): Prisma.YardWhereInput {
+  const scoped = input.allowedBranchIds !== undefined && input.allowedYardIds !== undefined;
+  // B-LEG-M01-10 (A1) — os dois filtros de OR (fiscal incompleto e busca) compõem-se por AND. Antes, os dois
+  // spreads com a chave `OR` colidiam: quando havia busca, o OR da busca sobrescrevia o OR do missing_fiscal.
+  const conditions: Prisma.YardWhereInput[] = [];
+  if (scoped) {
+    conditions.push({
+      OR: [
+        { id: { in: [...input.allowedYardIds!] } },
+        { branch_id: { in: [...input.allowedBranchIds!] } },
+      ],
+    });
+  }
+  if (input.missingFiscal) {
+    conditions.push({
+      OR: [
+        { document: null },
+        { city_ibge_code: null },
+        { bank_code: null },
+        { bank_agency: null },
+        { bank_account: null },
+      ],
+    });
+  }
+  if (input.search) {
+    conditions.push({
+      OR: [
+        { name: { contains: input.search, mode: "insensitive" } },
+        { address: { contains: input.search, mode: "insensitive" } },
+      ],
+    });
+  }
   return {
     tenant_id: input.tenantId,
     ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
     ...(input.active !== undefined ? { active: input.active } : {}),
-    ...(input.search
-      ? {
-          OR: [
-            { name: { contains: input.search, mode: "insensitive" } },
-            { address: { contains: input.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(conditions.length > 0 ? { AND: conditions } : {}),
   };
 }
 
@@ -396,6 +644,31 @@ function mapYard(record: {
   readonly capacity_hint: number | null;
   readonly timezone: string;
   readonly active: boolean;
+  readonly police_station_id: string | null;
+  readonly financial_account_id: string | null;
+  readonly document: string | null;
+  readonly legal_name: string | null;
+  readonly trade_name: string | null;
+  readonly city_ibge_code: string | null;
+  readonly street: string | null;
+  readonly address_number: string | null;
+  readonly address_complement: string | null;
+  readonly address_neighborhood: string | null;
+  readonly address_city: string | null;
+  readonly address_state: string | null;
+  readonly zip_code: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly manager_name: string | null;
+  readonly manager_document: string | null;
+  readonly bank_code: string | null;
+  readonly bank_agency: string | null;
+  readonly bank_agency_digit: string | null;
+  readonly bank_account: string | null;
+  readonly bank_account_digit: string | null;
+  readonly bank_account_type: string | null;
+  readonly latitude: Prisma.Decimal | null;
+  readonly longitude: Prisma.Decimal | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
   readonly created_at: Date;
@@ -410,6 +683,31 @@ function mapYard(record: {
     capacityHint: record.capacity_hint ?? undefined,
     timezone: record.timezone,
     active: record.active,
+    policeStationId: record.police_station_id ?? undefined,
+    financialAccountId: record.financial_account_id ?? undefined,
+    document: record.document ?? undefined,
+    legalName: record.legal_name ?? undefined,
+    tradeName: record.trade_name ?? undefined,
+    cityIbgeCode: record.city_ibge_code ?? undefined,
+    street: record.street ?? undefined,
+    addressNumber: record.address_number ?? undefined,
+    addressComplement: record.address_complement ?? undefined,
+    addressNeighborhood: record.address_neighborhood ?? undefined,
+    addressCity: record.address_city ?? undefined,
+    addressState: record.address_state ?? undefined,
+    zipCode: record.zip_code ?? undefined,
+    phone: record.phone ?? undefined,
+    email: record.email ?? undefined,
+    managerName: record.manager_name ?? undefined,
+    managerDocument: record.manager_document ?? undefined,
+    bankCode: record.bank_code ?? undefined,
+    bankAgency: record.bank_agency ?? undefined,
+    bankAgencyDigit: record.bank_agency_digit ?? undefined,
+    bankAccount: record.bank_account ?? undefined,
+    bankAccountDigit: record.bank_account_digit ?? undefined,
+    bankAccountType: record.bank_account_type ?? undefined,
+    latitude: record.latitude === null ? undefined : Number(record.latitude),
+    longitude: record.longitude === null ? undefined : Number(record.longitude),
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
@@ -494,6 +792,16 @@ function translateYardError(error: unknown): unknown {
   }
   if (isPrismaError(error, "P2003")) {
     const target = errorTarget(error);
+    // B-LEG-M01-10 (achado 3) — a FK de delegacia e a de conta financeira vêm ANTES de "yard": com o adaptador do
+    // driver, o nome da restrição vem ANINHADO em `meta.driverAdapterError.cause.constraint` (o `errorTarget` raso só
+    // via `modelName: "Yard"`) e o ramo do pátio respondia razão e mensagem enganosas. Medido no Postgres 16.
+    const constraint = errorConstraintText(error);
+    if (constraint.includes("police_station")) {
+      return new YardError(400, "YARD_INVALID", "invalid_police_station_reference", "The referenced police station does not exist for this tenant.");
+    }
+    if (constraint.includes("financial_account")) {
+      return invalidFinancialAccountReference();
+    }
     if (target.includes("branch")) {
       return new YardError(400, "YARD_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
     }
@@ -523,6 +831,16 @@ function isUniqueViolation(error: unknown): boolean {
   const record = error as { readonly code?: unknown; readonly meta?: Record<string, unknown>; readonly message?: unknown };
   const haystack = `${String(record.code ?? "")} ${String(record.meta?.code ?? "")} ${String(record.meta?.message ?? "")} ${String(record.message ?? "")}`.toLowerCase();
   return haystack.includes("23505") || haystack.includes("yard_spots_tenant_current_process_key");
+}
+
+/** Texto inteiro do `meta` do erro do Prisma, inclusive o que vem aninhado do adaptador do driver. */
+function errorConstraintText(error: unknown): string {
+  const meta = (error as { readonly meta?: unknown }).meta ?? {};
+  try {
+    return JSON.stringify(meta).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function errorTarget(error: unknown): string {

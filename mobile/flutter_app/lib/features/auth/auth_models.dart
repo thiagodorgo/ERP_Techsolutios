@@ -12,6 +12,24 @@ enum AuthStatus {
   /// só serve para trocar a senha: NÃO conta como autenticada, fica só em
   /// memória e não aciona bootstrap, sincronização nem telemetria.
   passwordChangeRequired,
+  secondFactorRequired,
+}
+
+enum SecondFactorPurpose { verify, enroll }
+
+class SecondFactorChallenge extends Equatable {
+  const SecondFactorChallenge({
+    required this.token,
+    required this.purpose,
+    required this.expiresIn,
+  });
+
+  final String token;
+  final SecondFactorPurpose purpose;
+  final Duration expiresIn;
+
+  @override
+  List<Object?> get props => [token, purpose, expiresIn];
 }
 
 class AuthTokens extends Equatable {
@@ -98,6 +116,7 @@ class AuthState extends Equatable {
     this.safeError,
     this.safeNotice,
     this.expiredOwnerSub,
+    this.secondFactorChallenge,
   });
 
   final AuthStatus status;
@@ -113,6 +132,14 @@ class AuthState extends Equatable {
   /// B-USERS-ACESSO-SEG (T2): aviso de sucesso para o login (texto fixo, ex.:
   /// "Senha alterada. Entre com a nova senha."). Nunca vem do servidor.
   final String? safeNotice;
+  final SecondFactorChallenge? secondFactorChallenge;
+
+  factory AuthState.awaitingSecondFactor(SecondFactorChallenge challenge) {
+    return AuthState(
+      status: AuthStatus.secondFactorRequired,
+      secondFactorChallenge: challenge,
+    );
+  }
 
   bool get isAuthenticated =>
       status == AuthStatus.authenticated || status == AuthStatus.offlineCached;
@@ -129,6 +156,8 @@ class AuthState extends Equatable {
     bool clearSession = false,
     bool clearError = false,
     bool clearNotice = false,
+    SecondFactorChallenge? secondFactorChallenge,
+    bool clearSecondFactorChallenge = false,
   }) {
     return AuthState(
       status: status ?? this.status,
@@ -136,6 +165,9 @@ class AuthState extends Equatable {
       safeError: clearError ? null : (safeError ?? this.safeError),
       safeNotice: clearNotice ? null : (safeNotice ?? this.safeNotice),
       expiredOwnerSub: expiredOwnerSub,
+      secondFactorChallenge: clearSecondFactorChallenge
+          ? null
+          : (secondFactorChallenge ?? this.secondFactorChallenge),
     );
   }
 
@@ -146,5 +178,6 @@ class AuthState extends Equatable {
     safeError,
     safeNotice,
     expiredOwnerSub,
+    secondFactorChallenge,
   ];
 }

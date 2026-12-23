@@ -18,7 +18,8 @@ const KIND_LABELS: Record<YardAreaKind, string> = {
 const VEHICLE_CLASS_LABELS: Record<VehicleClass, string> = {
   ANY: "Qualquer veículo",
   MOTORCYCLE: "Motocicleta",
-  HEAVY: "Pesado",
+  CAR: "Automóvel",
+  TRUCK: "Caminhão / Pesado",
 };
 
 const SPOT_STATUS_LABELS: Record<SpotStatus, string> = {
@@ -28,8 +29,21 @@ const SPOT_STATUS_LABELS: Record<SpotStatus, string> = {
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado).
-export function toYardDto(yard: Yard) {
-  return {
+// §allowlist: tenant_id NUNCA é exposto. Dados fiscais/bancários/contato saem SÓ no detalhe (GET/POST/PATCH
+// sob yard:read/create/update) — nunca na lista (toYardListDto). CPF/CNPJ e dados bancários são sensíveis
+// (leitura com permissão; a movimentação é M05).
+// B-LEG-M01-10 (A5, fail-closed): dados bancários e CPF do responsável só saem quando o chamador tem a
+// permissão de gerenciar pátios (yard:create/update). O default é OMITIR — quem esquece o flag não vaza.
+// B-LEG-M01-10 (achado 5) — `document` aceita CPF (pessoa física, 11 dígitos) ou CNPJ (14). CPF é dado pessoal e
+// segue a MESMA regra do A5: só sai para quem gerencia pátios. CNPJ é dado público da empresa e sai para yard:read.
+export function isPersonalDocument(document: string | undefined): boolean {
+  return typeof document === "string" && document.replace(/\D/g, "").length === 11;
+}
+
+export function toYardDto(yard: Yard, options?: { readonly includeSensitive?: boolean }) {
+  const includeSensitive = options?.includeSensitive === true;
+  const documentIsPersonal = isPersonalDocument(yard.document);
+  const dto = {
     id: yard.id,
     branchId: yard.branchId ?? null,
     name: yard.name,
@@ -37,11 +51,42 @@ export function toYardDto(yard: Yard) {
     capacityHint: yard.capacityHint ?? null,
     timezone: yard.timezone,
     active: yard.active,
+    ...(documentIsPersonal ? {} : { document: yard.document ?? null }),
+    legalName: yard.legalName ?? null,
+    tradeName: yard.tradeName ?? null,
+    cityIbgeCode: yard.cityIbgeCode ?? null,
+    street: yard.street ?? null,
+    addressNumber: yard.addressNumber ?? null,
+    addressComplement: yard.addressComplement ?? null,
+    addressNeighborhood: yard.addressNeighborhood ?? null,
+    addressCity: yard.addressCity ?? null,
+    addressState: yard.addressState ?? null,
+    zipCode: yard.zipCode ?? null,
+    phone: yard.phone ?? null,
+    email: yard.email ?? null,
+    managerName: yard.managerName ?? null,
+    policeStationId: yard.policeStationId ?? null,
+    financialAccountId: yard.financialAccountId ?? null,
+    latitude: yard.latitude ?? null,
+    longitude: yard.longitude ?? null,
     createdBy: yard.createdBy ?? null,
     updatedBy: yard.updatedBy ?? null,
     createdAt: yard.createdAt.toISOString(),
     updatedAt: yard.updatedAt.toISOString(),
   };
+  if (includeSensitive) {
+    Object.assign(dto, {
+      ...(documentIsPersonal ? { document: yard.document ?? null } : {}),
+      managerDocument: yard.managerDocument ?? null,
+      bankCode: yard.bankCode ?? null,
+      bankAgency: yard.bankAgency ?? null,
+      bankAgencyDigit: yard.bankAgencyDigit ?? null,
+      bankAccount: yard.bankAccount ?? null,
+      bankAccountDigit: yard.bankAccountDigit ?? null,
+      bankAccountType: yard.bankAccountType ?? null,
+    });
+  }
+  return dto;
 }
 
 export function toYardListDto(result: ListYardResult) {

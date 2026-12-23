@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "holiday_dates",
+      "classification": "force-with-nullable-tenant",
+      "reason": "O calendário de feriados admite catálogo global (tenant_id NULL, feriado nacional escrito pelo importador M14) e feriados municipais da organização; a policy FORCE no padrão de roles lê ambos os escopos e grava o próprio tenant.",
+      "decisionRef": "prisma/migrations/20261202000000_add_holiday_dates/migration.sql"
+    }
+  ]
+}

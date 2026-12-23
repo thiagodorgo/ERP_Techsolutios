@@ -1,4 +1,4 @@
-import { TariffError } from "./tariff.types.js";
+import { TARIFF_BILLING_MODES, TariffError, type TariffBillingMode } from "./tariff.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -44,6 +44,20 @@ export function parseOptionalRule(value: unknown): string | undefined {
     throw new TariffError(400, "TARIFF_INVALID", "invalid_rule", "rule must be at most 2000 characters.");
   }
   return normalized;
+}
+
+export function parseOptionalBillingMode(value: unknown): TariffBillingMode | undefined {
+  const normalized = optionalString(value)?.toUpperCase();
+  if (normalized === undefined) return undefined;
+  if (!TARIFF_BILLING_MODES.includes(normalized as TariffBillingMode)) {
+    throw new TariffError(
+      400,
+      "TARIFF_INVALID",
+      "invalid_billing_mode",
+      `billingMode must be one of: ${TARIFF_BILLING_MODES.join(", ")}.`,
+    );
+  }
+  return normalized as TariffBillingMode;
 }
 
 export function parseCurrency(value: unknown): string {

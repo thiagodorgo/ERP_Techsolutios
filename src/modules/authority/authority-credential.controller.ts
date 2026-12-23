@@ -4,8 +4,9 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuthorityCredentialDto, toAuthorityCredentialListDto } from "./authority-credential.dto.js";
+import { parseCredentialListQuery, parseRequiredCanUploadPhotos } from "./authority-credential.validators.js";
 import type { AuthorityCredentialService } from "./authority-credential.service.js";
-import type { AuthorityActorContext } from "./authority-credential.types.js";
+import type { AuthorityActorContext, AuthorityCredential } from "./authority-credential.types.js";
 
 export type AuthorityCredentialServiceResolver = () => Promise<AuthorityCredentialService>;
 
@@ -17,8 +18,16 @@ export class AuthorityCredentialController {
 
   async list(request: Request) {
     const [service, actor] = await this.resolve(request);
-    const credentials = await service.list(actor);
-    return { body: toAuthorityCredentialListDto(credentials) };
+    // B-LEG-M09-02 — filtros status/authority_unit_id + rótulo da unidade (T-016: a superfície do console
+    // traz os campos do agente; NUNCA passwordHash — o DTO é a allowlist).
+    const query = parseCredentialListQuery((request.query ?? {}) as Record<string, unknown>);
+    const credentials = await service.list(actor, {
+      ...(query.status ? { status: query.status as "ACTIVE" | "SUSPENDED" | "REVOKED" } : {}),
+      ...(query.authorityUnitId ? { authorityUnitId: query.authorityUnitId } : {}),
+    });
+    const unitIds = [...new Set(credentials.map((c) => c.authorityUnitId).filter((id): id is string => id !== null))];
+    const unitNames = await service.unitNames(actor, unitIds);
+    return { body: toAuthorityCredentialListDto(credentials, unitNames) };
   }
 
   async create(request: Request) {
@@ -30,9 +39,14 @@ export class AuthorityCredentialController {
       resourceId: credential.id,
       outcome: "success",
       severity: "info",
-      metadata: { status: credential.status, passwordGenerated: generatedPassword !== undefined },
+      metadata: {
+        status: credential.status,
+        // B-LEG-M10-01p — valor EFETIVO da flag na auditoria (allowlisted; nunca senha/hash/username).
+        canUploadPhotos: credential.canUploadPhotos,
+        passwordGenerated: generatedPassword !== undefined,
+      },
     });
-    return { status: 201, body: { data: { ...toAuthorityCredentialDto(credential), generatedPassword: generatedPassword ?? null } } };
+    return { status: 201, body: { data: { ...(await this.toDto(service, actor, credential)), generatedPassword: generatedPassword ?? null } } };
   }
 
   async rotatePassword(request: Request) {
@@ -47,7 +61,7 @@ export class AuthorityCredentialController {
       severity: "info",
       metadata: { status: credential.status, passwordGenerated: generatedPassword !== undefined },
     });
-    return { body: { data: { ...toAuthorityCredentialDto(credential), generatedPassword: generatedPassword ?? null } } };
+    return { body: { data: { ...(await this.toDto(service, actor, credential)), generatedPassword: generatedPassword ?? null } } };
   }
 
   async suspend(request: Request) {
@@ -61,7 +75,22 @@ export class AuthorityCredentialController {
       severity: "warning",
       metadata: { status: credential.status },
     });
-    return { body: { data: toAuthorityCredentialDto(credential) } };
+    return { body: { data: await this.toDto(service, actor, credential) } };
+  }
+
+  // B-LEG-M09-02 (A-3) — reativar: SÓ SUSPENDED→ACTIVE (REVOKED é terminal → 409 no serviço).
+  async reactivate(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    const credential = await service.reactivate(actor, readRouteParam(request.params.credentialId));
+    await recordRequestAuditBestEffort(request, {
+      action: "authority_credential.reactivated",
+      resourceType: "authority_credential",
+      resourceId: credential.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: credential.status },
+    });
+    return { body: { data: await this.toDto(service, actor, credential) } };
   }
 
   async revoke(request: Request) {
@@ -75,7 +104,38 @@ export class AuthorityCredentialController {
       severity: "warning",
       metadata: { status: credential.status },
     });
-    return { body: { data: toAuthorityCredentialDto(credential) } };
+    return { body: { data: await this.toDto(service, actor, credential) } };
+  }
+
+  // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO, rota A) — liga/desliga a permissão de lançar foto. Corpo exato
+  // { can_upload_photos: boolean }; não booleano/ausente → 400 (parseRequiredCanUploadPhotos). Auditoria allowlisted
+  // contém SOMENTE { oldValue, newValue } — nunca senha/hash/username, nunca o valor duplicado em outro shape.
+  async photoUpload(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    const id = readRouteParam(request.params.credentialId);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const canUploadPhotos = parseRequiredCanUploadPhotos(body.can_upload_photos);
+    const { credential, oldValue } = await service.setCanUploadPhotos(actor, id, canUploadPhotos);
+    await recordRequestAuditBestEffort(request, {
+      action: "authority_credential.photo_upload_changed",
+      resourceType: "authority_credential",
+      resourceId: credential.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { oldValue, newValue: canUploadPhotos },
+    });
+    return { body: { data: await this.toDto(service, actor, credential) } };
+  }
+
+  // B-LEG-M09-02 — DTO + rótulo da unidade (UMA resolução por resposta; unidade sem nome vira null, nunca inventado).
+  private async toDto(
+    service: AuthorityCredentialService,
+    actor: AuthorityActorContext,
+    credential: AuthorityCredential,
+  ): Promise<ReturnType<typeof toAuthorityCredentialDto>> {
+    if (!credential.authorityUnitId) return toAuthorityCredentialDto(credential, null);
+    const unitNames = await service.unitNames(actor, [credential.authorityUnitId]);
+    return toAuthorityCredentialDto(credential, unitNames.get(credential.authorityUnitId) ?? null);
   }
 
   private async resolve(request: Request): Promise<readonly [AuthorityCredentialService, AuthorityActorContext]> {

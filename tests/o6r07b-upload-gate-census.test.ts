@@ -11,11 +11,11 @@ import test from "node:test";
 // O QUE ESTE ARQUIVO É, E O QUE NÃO É (a fronteira que o E1·7 mandou escrever, para o próximo bloco não
 // herdar uma garantia que não existe):
 //
-//   camada 1 — TIPO (build): quem chamar `save()` dos 2 providers de checklist ou `store()` do provider
-//              de evidência SEM `verification` falha o `tsc`. Não alcança `tests/**` (fora do
-//              tsconfig), `.js`/`.mjs` em `src/`, `scripts/**`, nem quem escreva bytes sem passar por
-//              provider nenhum.
-//   camada 2 — RUNTIME (providers): `assertUploadVerification` nos 3 `save`/`store`. Pega teste, JS e
+//   camada 1 — TIPO (build): quem chamar `save()` dos 2 providers de checklist SEM `verification` falha o
+//              `tsc` (B-EVIDENCIA-DURAVEL: o `store()` do provider de evidência saiu; a foto do app grava
+//              pelo `save()` da D-014). Não alcança `tests/**` (fora do tsconfig), `.js`/`.mjs` em `src/`,
+//              `scripts/**`, nem quem escreva bytes sem passar por provider nenhum.
+//   camada 2 — RUNTIME (providers): `assertUploadVerification` nos 2 `save`. Pega teste, JS e
 //              cast. Não alcança quem escreve fora dos providers.
 //   camada 3 — ESTE CENSO: **tripwire de TEXTO, não prova**. Pontos cegos DECLARADOS: acesso dinâmico
 //              (`fs[nome]`), alias de import (`import * as x from "node:fs"` + `x.writeFile`), e
@@ -38,12 +38,32 @@ const PARSER_ALLOWLIST = [
   "modules/work-orders/work-order-attachment.storage.ts",
 ] as const;
 
-/** Os 3 (e únicos) escritores de blob. */
+/** Os 3 escritores de blob: os 2 provedores da D-014 e o object-store da peça legada (escritor verificado).
+ * B-EVIDENCIA-DURAVEL: `modules/evidence/evidence-storage.ts` saiu da lista — a foto do app passou a gravar pelo
+ * provedor da D-014, e o provedor local protegido (que gravava no diretório temporário do sistema) saiu do código. */
 const WRITER_ALLOWLIST = [
   "modules/checklists/storage/local-checklist-storage.provider.ts",
   "modules/checklists/storage/s3-checklist-storage.provider.ts",
-  "modules/evidence/evidence-storage.ts",
+  // 3º escritor: o object-store da peça legada (B-LEG-M02-15) — escritor verificado legítimo,
+  // `assertUploadVerification` em :93 antes de writeFile :100 (Local) e em :247 antes de PutObjectCommand :261 (S3).
+  "modules/legacy-import/media/legacy-media-object-store.ts",
 ] as const;
+
+/** B-GRV-MIGRACAO-MIDIA: exceção ESTREITA, fora da allowlist de escritores (que segue com 3). O arquivo abaixo
+ * NÃO grava bytes: constrói um `UploadPartCommand` só para ASSINAR o link temporário (getSignedUrl, 1 h) da
+ * parte, e o cliente envia os bytes direto ao armazenamento. A conferência é a do próprio bloco (hash e tamanho
+ * no `complete`, estado `verifying`). A exceção vale só para esse padrão, nesse arquivo; a C5c trava a forma. */
+const PRESIGN_ONLY: Readonly<Record<string, readonly string[]>> = {
+  "modules/legacy-import/media/legacy-media-multipart-upload.ts": ["UploadPartCommand"],
+};
+
+/** B-GRV-LEILAO-ENVIO-SEGURO: exceção nominal para o ZIP GERADO pelo servidor, nunca recebido de upload.
+ * O job só materializa o stream do `archiver` na área de staging configurada; o store é a única fronteira que
+ * persiste esse mesmo arquivo no provedor local ou S3. A C5d trava arquivos e operações exatas. */
+const GENERATED_ARTIFACT_WRITES: Readonly<Record<string, readonly string[]>> = {
+  "modules/auction/auction-lot-artifact-store.ts": ["createWriteStream(", "PutObjectCommand"],
+  "modules/auction/auction-lot-send.job.ts": ["createWriteStream("],
+};
 
 const WRITE_PATTERNS = [
   "writeFile(",
@@ -166,21 +186,23 @@ test("C4 censo: identificadores *ForTests do gate/factory não são referenciado
   }
 });
 
-// ── C5: só os 3 providers escrevem bytes ──────────────────────────────────────────────────────────
+// ── C5: só os 3 escritores escrevem bytes ──────────────────────────────────────────────────────────
 
-test("C5 censo: padrões de ESCRITA em src/** só nos 3 providers (tripwire de texto, alcance declarado)", async () => {
+test("C5 censo: padrões de ESCRITA em src/** só nos 3 escritores (tripwire de texto, alcance declarado)", async () => {
   const files = await sourceFiles();
   const offenders: string[] = [];
   for (const pattern of WRITE_PATTERNS) {
     for (const file of filesMatching(files, pattern)) {
       if ((WRITER_ALLOWLIST as readonly string[]).includes(file)) continue;
+      if (PRESIGN_ONLY[file]?.includes(pattern)) continue;
+      if (GENERATED_ARTIFACT_WRITES[file]?.includes(pattern)) continue;
       offenders.push(`${file} (${pattern})`);
     }
   }
   assert.deepEqual(
     offenders.sort(),
     [],
-    "Escrita de bytes fora dos 3 providers. Quem escreve por fora não passa pela marca de verificação — ver B-O6R-07b §3.6 (C5) e a fronteira do E1·7. Pontos cegos DECLARADOS (não pegos por este guard): acesso dinâmico `fs[nome]`, alias de import, e `scripts/`.",
+    "Escrita de bytes fora dos 3 escritores. Quem escreve por fora não passa pela marca de verificação — ver B-O6R-07b §3.6 (C5) e a fronteira do E1·7. Pontos cegos DECLARADOS (não pegos por este guard): acesso dinâmico `fs[nome]`, alias de import, e `scripts/`.",
   );
 });
 
@@ -190,6 +212,44 @@ test("C5b censo: a allowlist de escritores tem exatamente 3 arquivos, e todos ex
   assert.equal(WRITER_ALLOWLIST.length, 3);
   for (const writer of WRITER_ALLOWLIST) {
     assert.ok(known.has(writer), `escritor da allowlist não existe mais: ${writer}`);
+  }
+});
+
+test("C5d censo: a exceção do ZIP gerado é nominal e só cobre staging + store", async () => {
+  const files = await sourceFiles();
+  const known = new Map(files.map((file) => [file.relativePath, file.code]));
+  assert.deepEqual(Object.keys(GENERATED_ARTIFACT_WRITES).sort(), [
+    "modules/auction/auction-lot-artifact-store.ts",
+    "modules/auction/auction-lot-send.job.ts",
+  ]);
+  for (const [file, patterns] of Object.entries(GENERATED_ARTIFACT_WRITES)) {
+    const code = known.get(file);
+    assert.ok(code, `escritor gerado existe: ${file}`);
+    for (const pattern of patterns) assert.ok(code.includes(pattern), `${file}: operação esperada ${pattern}`);
+    for (const pattern of WRITE_PATTERNS) {
+      if (patterns.includes(pattern)) continue;
+      assert.equal(code.includes(pattern), false, `${file}: operação não autorizada ${pattern}`);
+    }
+  }
+});
+
+test("C5c censo: a exceção de assinatura só assina — um único UploadPartCommand, passado ao assinador, nunca enviado", async () => {
+  const files = await sourceFiles();
+  for (const [relativePath, patterns] of Object.entries(PRESIGN_ONLY)) {
+    const file = files.find((candidate) => candidate.relativePath === relativePath);
+    assert.ok(file, `arquivo da exceção de assinatura não existe mais: ${relativePath}`);
+    assert.deepEqual(patterns, ["UploadPartCommand"], "a exceção de assinatura cobre só UploadPartCommand");
+    assert.equal(file.code.split("new UploadPartCommand(").length - 1, 1, `${relativePath}: um único UploadPartCommand construído`);
+    assert.ok(file.code.includes("getSignedUrl("), `${relativePath}: o comando vai para o assinador`);
+    assert.ok(/this\.presign\(this\.config\.client, command, options\)/.test(file.code), `${relativePath}: o comando construído só é passado ao assinador`);
+    const built = file.code.slice(file.code.indexOf("new UploadPartCommand("));
+    const scope = built.slice(0, built.indexOf("return {"));
+    assert.ok(scope.length > 0 && !scope.includes(".send("), `${relativePath}: UploadPartCommand nunca é enviado pelo servidor`);
+    assert.doesNotMatch(file.code, /\.send\(\s*new UploadPartCommand/, `${relativePath}: UploadPartCommand nunca é enviado pelo servidor`);
+    for (const pattern of WRITE_PATTERNS) {
+      if (patterns.includes(pattern)) continue;
+      assert.ok(!file.code.includes(pattern), `${relativePath}: ${pattern} fora da exceção de assinatura`);
+    }
   }
 });
 
@@ -210,14 +270,18 @@ test("C6 censo: nenhum `as UploadVerification` em src/** fora do próprio upload
   );
 });
 
-// ── C7: o guard de tenant está nos 5 leitores (o alcance da LEITURA, declarado) ───────────────────
+// ── C7: o guard de tenant está nos 7 leitores (o alcance da LEITURA, declarado) ───────────────────
 
-test("C7 censo: os 5 sítios de `getObject(` que consomem storage chamam o guard de tenant antes", async () => {
+test("C7 censo: os 7 sítios de `getObject(` que consomem storage chamam o guard de tenant antes", async () => {
   // O E1·2 fecha o vazamento cross-tenant por HERANÇA DE CHAMADA: E5 (owner-portal) alcança o objeto
   // por `resolveAttachmentDownload`. Esta cláusula afirma que os leitores têm o guard — e DECLARA o
   // que não cobre: um leitor NOVO que apareça amanhã passa por fora em silêncio (R2·3 do crítico).
   // Conserto c1 do #525 (B-RDV-COMPROVANTE): o comprovante de despesa passa a ler o storage da D-014 e
   // entra NOMINAL como o 5º leitor (`serveReceiptFile`).
+  // B-EVIDENCIA-INDICE (§A1.3 do plano): a leitura da evidência do app por OS também lê o storage da
+  // D-014 e entra NOMINAL como o 6º leitor (`WorkOrderEvidenceService.getEvidenceDownload`, teste L7 e
+  // mutação MU8). É o ÚNICO arquivo novo do bloco que chama `getObject(` e o guard: o controller e o
+  // DTO não chamam.
   const files = await sourceFiles();
   const resolvers = [
     "modules/attachments/attachment.storage.ts",
@@ -225,6 +289,8 @@ test("C7 censo: os 5 sítios de `getObject(` que consomem storage chamam o guard
     "modules/damages/damage-attachment.storage.ts",
     "modules/checklists/checklist-attachment.storage.ts",
     "modules/expense-management/expense-receipt.service.ts",
+    "modules/work-orders/work-order-evidence.service.ts",
+    "modules/legacy-archive/legacy-archive.service.ts",
   ];
   for (const resolver of resolvers) {
     const file = files.find((candidate) => candidate.relativePath === resolver);
@@ -234,9 +300,24 @@ test("C7 censo: os 5 sítios de `getObject(` que consomem storage chamam o guard
       `${resolver} lê o storage sem conferir o prefixo de tenant da linha — ver B-O6R-07b E1·2.`,
     );
   }
-  // E o guard não é chamado de lugar nenhum além destes 5 + o próprio módulo.
+  // E o guard não é chamado de lugar nenhum além destes 7 + o próprio módulo.
   const callers = filesMatching(files, "assertStorageKeyWithinTenant(")
     .filter((file) => file !== "modules/evidence/storage-key-scope.ts")
     .sort();
   assert.deepEqual(callers, [...resolvers].sort());
+});
+
+// ── C8: o servidor não resolve raiz de arquivo pelo diretório temporário do sistema ───────────────
+
+test("C8 censo: nenhum arquivo de src/**, sem os comentários, contém `tmpdir(` (tripwire de texto, alcance declarado)", async () => {
+  // B-EVIDENCIA-DURAVEL (plano §6.3 e Emenda 1, M1): a foto do app era gravada em `os.tmpdir()` e sumia no
+  // reinício do contêiner, DEPOIS de a rota responder `stored` (`P-UPLOAD-ARMAZENAMENTO-EFEMERO`). A propriedade é
+  // "nada em src/ guarda arquivo pelo diretório temporário do sistema", não a forma dos dois nomes que existiam.
+  // Mesmos pontos cegos declarados das outras cláusulas (acesso dinâmico, alias de import, `scripts/`).
+  const found = [...filesMatching(await sourceFiles(), "tmpdir(")].sort();
+  assert.deepEqual(
+    found,
+    [],
+    "Diretório temporário do sistema usado em src/**. Arquivo guardado ali some no reinício do contêiner — ver B-EVIDENCIA-DURAVEL §6.3 (C8). Arquivo de upload vai pelo provedor da D-014.",
+  );
 });

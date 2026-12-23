@@ -54,11 +54,18 @@ function toMobileChoiceOptions(component: ChecklistTemplate["components"][number
   return options.length > 0 ? options : undefined;
 }
 
+function toMobileComponentMetadata(component: ChecklistTemplate["components"][number]): Record<string, string> | undefined {
+  if (component.type !== "signature") return undefined;
+  const signatureRole = (component.config as Record<string, unknown>).signatureRole;
+  return typeof signatureRole === "string" && signatureRole.length > 0 ? { signatureRole } : undefined;
+}
+
 export function toMobileChecklistTemplateDto(template: ChecklistTemplate) {
   const items = [...template.components]
     .sort((left, right) => left.orderIndex - right.orderIndex)
     .map((component) => {
       const options = toMobileChoiceOptions(component);
+      const metadata = toMobileComponentMetadata(component);
       return {
         id: component.id,
         label: component.label,
@@ -66,6 +73,7 @@ export function toMobileChecklistTemplateDto(template: ChecklistTemplate) {
         required: component.required,
         order: component.orderIndex,
         ...(options ? { options } : {}),
+        ...(metadata ? { metadata } : {}),
       };
     });
 
@@ -167,7 +175,6 @@ export function toChecklistRunDto(run: ChecklistRun, options?: ChecklistRunDtoOp
 export function toChecklistRunAnswerDto(answer: ChecklistRunAnswer) {
   return {
     id: answer.id,
-    tenantId: answer.tenantId,
     runId: answer.runId,
     componentId: answer.componentId,
     value: answer.value,
@@ -187,7 +194,6 @@ export function toChecklistAttachmentDto(attachment: ChecklistAttachment) {
 
   return {
     id: attachment.id,
-    tenantId: attachment.tenantId,
     runId: attachment.runId,
     componentId: attachment.componentId,
     fileUrl: hasManagedStorage
@@ -207,6 +213,7 @@ function toPublicAttachmentMetadata(metadata: Record<string, unknown>) {
     storageDriver: _storageDriver,
     storageProvider: _storageProvider,
     storageKey: _storageKey,
+    checksumSha256: _checksumSha256,
     bucket: _bucket,
     path: _path,
     privateUrl: _privateUrl,

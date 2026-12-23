@@ -58,11 +58,28 @@ export function createAuthorityCredentialRouter(
       sendResult(response, await controller.suspend(request));
     }),
   );
+  // B-LEG-M09-02 (A-3) — reativar (SÓ SUSPENDED→ACTIVE; REVOKED é terminal → 409 no serviço).
+  router.post(
+    "/authority-credentials/:credentialId/reactivate",
+    requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reactivate(request));
+    }),
+  );
   router.post(
     "/authority-credentials/:credentialId/revoke",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.revoke(request));
+    }),
+  );
+  // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO, rota A) — alterna a permissão de lançar foto. MESMA permissão da criação
+  // (authority_credentials:manage), escopo do organização do ator autenticado; id nunca vem de body/query.
+  router.post(
+    "/authority-credentials/:credentialId/photo-upload",
+    requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.photoUpload(request));
     }),
   );
 

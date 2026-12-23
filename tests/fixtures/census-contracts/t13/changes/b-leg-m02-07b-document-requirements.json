@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-07B-document-requirements",
+  "reason": "B-LEG-M02-07B: registra os quatro acessos do vínculo documento de custódia para exigência.",
+  "decisionRef": "tests/b-leg-m02-07b-document-requirements-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/attachments/attachment-prisma.repository.ts\t-.lockCustodyProcess\tclient\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-07B: a trava recebe o executor criado sob withTenantRls, filtra tenant_id e id e é provada pela suíte PostgreSQL do bloco."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-document-requirements.prisma.ts\t-.findActiveReleaseId\tclient.impoundRelease\timpoundRelease.findFirst\timpound_releases\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-07B: a busca usa o tx tenant-scoped e repete tenant_id e process_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-document-requirements.prisma.ts\t-.syncCustodyDocumentReleaseRequirements\tclient.attachment\tattachment.findFirst\tattachments\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-07B: a leitura usa o tx tenant-scoped e filtra tenant_id, processo, tipo, status e exclusão lógica."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-document-requirements.prisma.ts\t-.syncCustodyDocumentReleaseRequirements\tclient.releaseRequirementCheck\treleaseRequirementCheck.updateMany\trelease_requirement_checks\tPARAMETRO(client)\t×2",
+      "reason": "B-LEG-M02-07B: as projeções rodam no tx tenant-scoped e restringem por tenant_id, release_id e code."
+    }
+  ]
+}

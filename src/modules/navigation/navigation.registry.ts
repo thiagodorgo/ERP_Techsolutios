@@ -10,64 +10,6 @@ import type { NavigationItem } from "./navigation.types.js";
 
 export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
-    id: "platform.dashboard",
-    label: "Visão Geral",
-    description: "Resumo executivo do Console da Plataforma.",
-    path: "/platform/dashboard",
-    icon: "LayoutDashboard",
-    group: "platform",
-    order: 10,
-    status: "planned",
-    requiredPermissions: ["platform:dashboard:read"],
-    platformOnly: true,
-  },
-  {
-    id: "platform.tenants",
-    label: "Tenants",
-    description: "Gestao global de tenants, planos e status.",
-    path: "/platform/tenants",
-    icon: "Building2",
-    group: "platform",
-    order: 20,
-    status: "implemented",
-    requiredPermissions: ["platform:tenants:read"],
-    platformOnly: true,
-    relatedEndpoints: [
-      "GET /api/v1/platform/tenants",
-      "POST /api/v1/platform/tenants",
-      "PATCH /api/v1/platform/tenants/:tenantId/status",
-    ],
-  },
-  {
-    id: "platform.cloudBilling",
-    label: "Billing Cloud",
-    description: "Uso, custo e rateio cloud no boundary Platform.",
-    path: "/platform/cloud-billing",
-    icon: "Receipt",
-    group: "platform",
-    order: 30,
-    status: "implemented",
-    requiredPermissions: ["platform:cloud-cost-allocation:read"],
-    platformOnly: true,
-    relatedEndpoints: [
-      "GET /api/v1/platform/cloud-usage/summary",
-      "GET /api/v1/platform/cloud-costs/summary",
-      "GET /api/v1/platform/cloud-cost-allocations/summary",
-    ],
-  },
-  {
-    id: "platform.audit",
-    label: "Auditoria Platform",
-    description: "Auditoria global e eventos sensiveis da plataforma.",
-    path: "/platform/audit",
-    icon: "ShieldCheck",
-    group: "platform",
-    order: 40,
-    status: "planned",
-    requiredPermissions: ["platform:audit:read"],
-    platformOnly: true,
-  },
-  {
     id: "tenant.dashboard",
     label: "Dashboard",
     description: "Indicadores operacionais do tenant ativo.",
@@ -150,6 +92,38 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["billing:read"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/billing/subscription"],
+  },  // B-LEG-M14-08 — Arquivo do sistema velho (T1) e Área de espera (T6). A chave de tela governa o item; o backend
+  // mantém o gate duplo (módulo + tela). `legacy-archive` é NÚCLEO na API (route-modules.ts) e não vira módulo novo.
+  {
+    id: "tenant.legacyArchive",
+    label: "Arquivo do sistema velho",
+    description: "Consulta somente leitura dos registros encerrados do sistema antigo.",
+    path: "/legacy-archive",
+    icon: "FileText",
+    group: "tenant",
+    order: 146,
+    status: "implemented",
+    requiredPermissions: ["legacy_archive:read_yard"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/legacy-archive/records"],
+  },
+  {
+    id: "tenant.legacyHolds",
+    label: "Área de espera",
+    description: "Fila de decisão humana da migração do sistema antigo.",
+    path: "/legacy-import/holds",
+    icon: "ClipboardList",
+    group: "tenant",
+    order: 147,
+    status: "implemented",
+    requiredPermissions: ["legacy_import:read_holds"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/legacy-import/issues",
+      "POST /api/v1/legacy-import/issues/:issueId/resolve",
+    ],
   },
   {
     id: "tenant.notifications",
@@ -393,6 +367,10 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-NFSE-TELA (F2) — a rota `/finance/invoices` agora só redireciona para `/finance/documentos-fiscais` (a tela canônica
+  // abaixo, gate `fiscal_documents:read`). A entrada "Faturas" segue "future" aqui porque dela nasce a permissão de tela
+  // `screen:finance.invoices` (screen-access); retirá-la muda o catálogo de permissões e fica para bloco próprio
+  // (pendência P-NFSE-FATURAS-MENU).
   {
     id: "finance.invoices",
     label: "Faturas",
@@ -403,6 +381,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 420,
     status: "future",
     requiredPermissions: ["financial_titles:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
+  {
+    id: "finance.fiscalDocuments",
+    label: "Documentos fiscais",
+    description: "Documentos fiscais da organização.",
+    path: "/finance/documentos-fiscais",
+    icon: "FileText",
+    group: "finance",
+    order: 425,
+    status: "implemented",
+    requiredPermissions: ["fiscal_documents:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
   },
@@ -448,6 +439,25 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["financial_period:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+  },
+  // B-GRUPO-GESTOR-1b — Painel do grupo (`/group`), só de leitura. A porta REAL é a marca de gestor do grupo, conferida
+  // no servidor pelo `/group-panel/*` (403 `not_group_manager` sem ela); aqui o item usa o mesmo gate do `PermissionGuard`
+  // da rota no App.tsx (`financial_entries:read`) e o módulo da classe do Painel em `route-modules.ts` (`finance`). SEM
+  // permissão nova. O registro não expressa "2 ou mais pátios no /scope" (H2 da F0 caiu): essa condição fica no front, em
+  // `groupPanelNavVisible` (frontend/src/layouts/appSidebarNav.ts), com a leitura guardada no AppShell (Emenda 1b §2.3).
+  {
+    id: "group.panel",
+    label: "Painel do grupo",
+    description: "Financeiro, chamados e funcionários dos pátios do grupo, somados e por pátio.",
+    path: "/group",
+    icon: "Building2",
+    group: "finance",
+    order: 460,
+    status: "implemented",
+    requiredPermissions: ["financial_entries:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/group-panel/scope", "GET /api/v1/group-panel/summary"],
   },
   // Ω4C PR-14 — Telemetria (app de campo): 4 paths GOVERNADOS (veto coordenador-de-acessos, mesma classe
   // do V1 de Orçamentos). Gate ÚNICO `telemetry:read` (PR-12; SEM permissão nova) e SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) —
@@ -585,6 +595,26 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-processes/:processId/inspection",
     ],
   },
+  // B-LEG-M02-09 — Conferência de vistorias e fotos (Análise de Veículos em Pátio, modo F do velho): path GOVERNADO
+  // por impound:read, ESPELHA patios.processes (sem requiredScreenPermissions, como as demais telas de Pátios). A
+  // permissão de tela `screen:patios.inspectionReview` nasce do catálogo (screen-access) e é provisionada por migração
+  // para os perfis do legado. O envio da foto que falta reusa a rota do dossiê (impound:inspect), que NÃO entra aqui.
+  {
+    id: "patios.inspectionReview",
+    label: "Conferência de vistorias",
+    description: "Veículos em pátio com as fotos de entrada e de saída, a vistoria e o documento de remoção.",
+    path: "/patios/conferencia-vistorias",
+    icon: "ImageUp",
+    group: "tenant",
+    order: 266,
+    status: "implemented",
+    requiredPermissions: ["impound:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-inspection-review",
+    ],
+  },
   // Ω5P PR-11 — Liberações (console de operação): path GOVERNADO por impound:read (esconde-fino, ESPELHA
   // patios.processes). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/inventory/support)
   // NÃO vê o item e segue barrado no 403 do backend. As AÇÕES de liberação (start/consume/for-repair) exigem
@@ -605,6 +635,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     relatedEndpoints: [
       "GET /api/v1/impound-processes",
       "GET /api/v1/impound-processes/:processId/release",
+      "GET /api/v1/impound-processes/:processId/release/term",
       "POST /api/v1/impound-processes/:processId/release/start",
       "POST /api/v1/impound-processes/:processId/release/recipient",
       "POST /api/v1/impound-processes/:processId/release/checks",
@@ -615,11 +646,90 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/charges/settle",
     ],
   },
-  // Ω5P PR-15a — Leilões (funil do leilão administrativo): path GOVERNADO por impound:read (esconde-fino, ESPELHA
-  // patios.processes/patios.releases). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/
-  // inventory/support) NÃO vê o item e segue barrado no 403 do backend. As AÇÕES do leilão exigem impound:transition;
-  // a avaliação sigilosa exige auction:appraise (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil
-  // reusa GET /impound-processes (sem N+1); o dossiê /patios/processos/:id hospeda o painel de leilão.
+  // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada
+  // na 01c (tela web); o backend já serve GET /impound-processes?queue=other_destinations. O path é GOVERNADO
+  // pela chave de operação impound:read_other_destinations (EM-3c): a chave de tela só habilita o menu/rota, o
+  // backend é a autoridade. ESPELHA patios.releases (requiredModules patios, tenantOnly).
+  {
+    id: "patios.otherDestinations",
+    label: "Outros Destinos",
+    description: "Saídas de custódia para outro destino e por ordem judicial: destino, data de saída e motivo.",
+    path: "/patios/outros-destinos",
+    icon: "Truck",
+    group: "tenant",
+    order: 271,
+    status: "implemented",
+    requiredPermissions: ["impound:read", "impound:read_other_destinations"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-processes",
+      "GET /api/v1/impound-processes/exit-aggregates",
+    ],
+  },
+  // B-LEG-M01-01b — fila O (Ordens Judiciais): subconjunto de R só com saídas por ordem judicial. Implementada
+  // na 01c (tela web); o backend serve GET /impound-processes?queue=judicial e POST .../judicial-exit. O path é GOVERNADO
+  // pela chave de operação impound:read_judicial_removals (EM-3c, T-25): a chave de tela não basta.
+  {
+    id: "patios.judicialRemovals",
+    label: "Ordens Judiciais",
+    description: "Saídas por ordem judicial: referência da ordem, vara, oficial de justiça e data de saída.",
+    path: "/patios/ordens-judiciais",
+    icon: "Landmark",
+    group: "tenant",
+    order: 272,
+    status: "implemented",
+    requiredPermissions: ["impound:read", "impound:read_judicial_removals"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-processes",
+      "GET /api/v1/impound-processes/exit-aggregates",
+      "POST /api/v1/impound-processes/:processId/judicial-exit",
+    ],
+  },
+  // B-LEG-M13-02 02b — actionPermissions é a própria chave de tela: a derivação não amplia
+  // quem vê. Sem relatedEndpoints, a chave de tela também não vira portão da API legada.
+  {
+    id: "reports.processMovements",
+    label: "Entradas e saídas",
+    description: "Veículos que entraram e saíram do pátio no período.",
+    path: "/relatorios/entradas-saidas",
+    icon: "ClipboardList",
+    group: "tenant",
+    order: 273,
+    status: "implemented",
+    requiredPermissions: ["reports:read", "reports:yard_in_out"],
+    actionPermissions: ["screen:reports.processMovements"],
+    requiredScreenPermissions: ["screen:reports.processMovements"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
+  {
+    id: "reports.removals",
+    label: "Remoções e guarda",
+    description: "Veículos removidos e guardados no período.",
+    path: "/relatorios/remocoes",
+    icon: "Truck",
+    group: "tenant",
+    order: 274,
+    status: "implemented",
+    requiredPermissions: ["reports:read", "reports:yard_removals"],
+    actionPermissions: ["screen:reports.removals"],
+    requiredScreenPermissions: ["screen:reports.removals"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
+  // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
+  // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
+  // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado
+  // ÚNICO da UI (rota/sidebar/fallback), não no registry; o 403 fica apenas como rede de segurança. As AÇÕES do leilão
+  // exigem permissões próprias e não ampliam a visibilidade da tela; a avaliação sigilosa exige auction:appraise
+  // (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil reusa GET /impound-processes (sem N+1);
+  // o dossiê /patios/processos/:id hospeda o painel de leilão.
+  // actionPermissions fixa o ALVO da suíte backend da tela classificada (B-LEG-M06-03) com as MESMAS chaves que
+  // as rotas de leilão exigem (impound:read p/ leitura; impound:transition + auction:* p/ escrita) — a visibilidade
+  // do menu continua em requiredPermissions, sem usar as ações como esconde-fino.
   {
     id: "patios.auctions",
     label: "Leilões",
@@ -630,6 +740,14 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 268,
     status: "implemented",
     requiredPermissions: ["impound:read"],
+    actionPermissions: [
+      "impound:read",
+      "impound:transition",
+      "auction:manage",
+      "auction:record_result",
+      "auction:appraise",
+      "auction:reclaim",
+    ],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -647,6 +765,31 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/auction/close",
       "POST /api/v1/impound-processes/:processId/auction/default",
       "POST /api/v1/impound-processes/:processId/auction/reclaim",
+      "POST /api/v1/impound-processes/:processId/auction/deserted",
+      "POST /api/v1/impound-processes/:processId/auction/relot",
+    ],
+  },
+  // B-LEG-M01-08 — Notificações ao proprietário (paridade com "Veículos a Notificar" e "Controle de Notificações" do
+  // sistema anterior): path GOVERNADO por impound:read (esconde-fino, ESPELHA patios.releases/patios.auctions). A chave
+  // de tela própria (impound:read_notifications) é do M11 (B-LEG-M11-03); até lá vale impound:read. Registrar emissão/
+  // dispensa exige impound:notify — a UI molda por can(...), o backend é a autoridade.
+  {
+    id: "patios.notifications",
+    label: "Notificações ao proprietário",
+    description: "Prazos de notificação ao proprietário e a trilha de emissões, dispensas e falhas.",
+    path: "/patios/notificacoes",
+    icon: "BellRing",
+    group: "tenant",
+    order: 269,
+    status: "implemented",
+    requiredPermissions: ["impound:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-notifications/to-notify",
+      "GET /api/v1/impound-notifications",
+      "POST /api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+      "POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive",
     ],
   },
   {
@@ -688,6 +831,22 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "PATCH /api/v1/price-tables/:priceTableId",
     ],
   },
+  {
+    id: "patios.presentations",
+    label: "Veículos a apresentar",
+    description: "Veículos liberados para reparo que têm de voltar ao pátio até o prazo do termo.",
+    path: "/patios/apresentacoes",
+    icon: "CalendarClock",
+    group: "tenant",
+    order: 281,
+    status: "implemented",
+    requiredPermissions: ["presentation:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-presentations",
+    ],
+  },
   // B-SAN3-18 (item 16, D3) — os 27 caminhos do menu web (`MVP_NAV_PATHS`) que estavam fora do registro e, por isso,
   // escapavam do esconde-fino. Entram governados pelo MÓDULO (`requiredModules`, ou núcleo), com `requiredPermissions: []`:
   // a permissão dessas páginas continua decidida pelo `PermissionGuard` da rota (frontend/src/App.tsx — a permissão de
@@ -712,6 +871,25 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/approvals/:approvalId",
       "POST /api/v1/approvals/:approvalId/approve",
       "POST /api/v1/approvals/:approvalId/reject",
+    ],
+  },
+  {
+    id: "registry.parties",
+    label: "Pessoas",
+    description: "Cadastro único de pessoas da organização.",
+    path: "/cadastros/pessoas",
+    icon: "CircleUserRound",
+    group: "tenant",
+    order: 495,
+    status: "implemented",
+    requiredPermissions: ["parties:read"],
+    requiredScreenPermissions: ["screen:registry.parties"],
+    requiredModules: ["customers"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/parties/registry",
+      "GET /api/v1/parties/registry/preferences",
+      "PUT /api/v1/parties/registry/preferences",
     ],
   },
   {
@@ -772,6 +950,53 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "registry.financialInstitutions",
+    label: "Financeiras",
+    description: "Cadastro das financeiras credoras dos veículos em custódia.",
+    path: "/cadastros/financeiras",
+    icon: "Landmark",
+    group: "tenant",
+    order: 508,
+    status: "implemented",
+    requiredPermissions: ["financial_institutions:read"],
+    requiredScreenPermissions: ["screen:registry.financialInstitutions"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/financial-institutions",
+      "POST /api/v1/financial-institutions",
+      "GET /api/v1/financial-institutions/:financialInstitutionId",
+      "PATCH /api/v1/financial-institutions/:financialInstitutionId",
+    ],
+  },
+  // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO (decisoes-dono.md:2199, 20/12): a tela própria de Centros de custo
+  // (#987, /cadastros/centros-de-custo) e a entrada de Históricos Bancários (#984, /cadastros/historicos-bancarios,
+  // sem rota no App) deram lugar a UMA tela: registry.financialClassifications, em /cadastros/classificacoes-financeiras
+  // (#1001). O caminho antigo de Centros de custo redireciona no App; a chave screen:registry.costCenters segue no
+  // catálogo sem tela até um bloco próprio retirá-la com migração.
+  {
+    id: "registry.authorityCredentials",
+    label: "Credenciais da autoridade",
+    description: "Cadastro e gestão das credenciais das autoridades.",
+    path: "/cadastros/credenciais-autoridade",
+    icon: "KeyRound",
+    group: "tenant",
+    order: 509,
+    status: "implemented",
+    requiredPermissions: ["authority_credentials:manage"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/authority-credentials",
+      "POST /api/v1/authority-credentials",
+      "POST /api/v1/authority-credentials/:credentialId/rotate-password",
+      "POST /api/v1/authority-credentials/:credentialId/suspend",
+      "POST /api/v1/authority-credentials/:credentialId/reactivate",
+      "POST /api/v1/authority-credentials/:credentialId/revoke",
+      "POST /api/v1/authority-credentials/:credentialId/photo-upload",
+    ],
+  },
+  {
     id: "registry.vehicles",
     label: "Viaturas",
     description: "Cadastro das viaturas da frota.",
@@ -780,14 +1005,40 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 515,
     status: "implemented",
-    requiredPermissions: [],
-    requiredModules: ["master_data"],
+    requiredPermissions: ["vehicles:read"],
+    requiredScreenPermissions: ["screen:registry.vehicles"],
+    requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/vehicles",
       "POST /api/v1/vehicles",
       "GET /api/v1/vehicles/:vehicleId",
       "PATCH /api/v1/vehicles/:vehicleId",
+    ],
+  },
+  {
+    id: "registry.providerVehicles",
+    label: "Reboques",
+    description: "Cadastro dos reboques da frota de guinchos.",
+    path: "/cadastros/reboques",
+    icon: "Truck",
+    group: "tenant",
+    order: 516,
+    status: "implemented",
+    requiredPermissions: ["provider_vehicles:read"],
+    actionPermissions: [
+      "provider_vehicles:read",
+      "provider_vehicles:create",
+      "provider_vehicles:update",
+    ],
+    requiredScreenPermissions: ["screen:registry.providerVehicles"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/provider-vehicles",
+      "POST /api/v1/provider-vehicles",
+      "GET /api/v1/provider-vehicles/:providerVehicleId",
+      "PATCH /api/v1/provider-vehicles/:providerVehicleId",
     ],
   },
   {
@@ -839,7 +1090,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 530,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["service_catalog:read"],
+    requiredScreenPermissions: ["screen:registry.serviceCatalog"],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -877,7 +1129,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 540,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["tariffs:read"],
+    requiredScreenPermissions: ["screen:registry.tariffs"],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -904,6 +1157,102 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/tags",
       "GET /api/v1/tags/:tagId",
       "PATCH /api/v1/tags/:tagId",
+    ],
+  },
+  {
+    id: "registry.financialClassifications",
+    label: "Classificações do financeiro",
+    description: "Centros de custo, origens das contas e históricos bancários.",
+    path: "/cadastros/classificacoes-financeiras",
+    icon: "Tags",
+    group: "tenant",
+    order: 547,
+    status: "implemented",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    actionPermissions: [
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update",
+    ],
+    requiredScreenPermissions: ["screen:registry.financialClassifications"],
+    requiredModules: ["master_data", "finance"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/usage",
+      "POST /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/:costCenterId",
+      "PATCH /api/v1/cost-centers/:costCenterId",
+      // As leituras de financial-categories ficam FORA da tela: são compartilhadas (ex.: /finance) e a
+      // D-DONO-2012-CHAVE-DE-TELA mantém a chave escondendo só menu e rota (CA-01 do #984).
+      "POST /api/v1/financial-categories",
+      "PATCH /api/v1/financial-categories/:financialCategoryId",
+    ],
+  },
+  {
+    // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — cadastro de tipos de veículo (cada tipo aponta para
+    // uma categoria fixa). Permissão própria: leitura ampla; escrita vehicle_types:manage (no guard da rota).
+    id: "registry.vehicleTypes",
+    label: "Tipos de Veículo",
+    description: "Cadastro de tipos de veículo, cada tipo apontando para uma categoria fixa.",
+    path: "/cadastros/tipos-veiculo",
+    icon: "Car",
+    group: "tenant",
+    order: 548,
+    status: "implemented",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/vehicle-types",
+      "POST /api/v1/vehicle-types",
+      "GET /api/v1/vehicle-types/:vehicleTypeId",
+      "PATCH /api/v1/vehicle-types/:vehicleTypeId",
+    ],
+  },
+  {
+    id: "registry.cities",
+    label: "Cidades",
+    description: "Catálogo geográfico: municípios, UF e cidades atendidas.",
+    path: "/cadastros/cidades",
+    icon: "MapPin",
+    group: "tenant",
+    order: 546,
+    status: "implemented",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/geographic-codes",
+      "POST /api/v1/geographic-codes",
+      "GET /api/v1/geographic-codes/:codeId",
+      "PATCH /api/v1/geographic-codes/:codeId",
+      "GET /api/v1/geo/cep/:cep",
+    ],
+  },
+  {
+    // B-LEG-M12-02 (M12 §"Feriados") — calendário de feriados (recorrência DD/MM + materialização
+    // por ano). Tela nova com 3 opções é do Claude (D-DESIGN-SO-CLAUDE); aqui fica a chave de navegação
+    // do backend, "backend-ready" até a tela entrar.
+    id: "registry.holidays",
+    label: "Feriados",
+    description: "Calendário de feriados nacionais e municipais.",
+    path: "/cadastros/feriados",
+    icon: "CalendarDays",
+    group: "tenant",
+    order: 549,
+    status: "backend-ready",
+    requiredPermissions: [],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/holidays",
+      "POST /api/v1/holidays",
+      "GET /api/v1/holidays/:holidayId",
+      "PATCH /api/v1/holidays/:holidayId",
     ],
   },
   {
@@ -934,7 +1283,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 255,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["impound:read", "impound:read_dashboard"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -952,7 +1301,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 600,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fuel_logs:read"],
+    requiredScreenPermissions: ["screen:fleet.fuel"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -971,7 +1321,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 605,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["maintenance_orders:read"],
+    requiredScreenPermissions: ["screen:fleet.maintenance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -986,6 +1337,28 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "fleet.purchase-orders",
+    label: "Pedidos de compra",
+    description: "Pedidos de compra da frota.",
+    path: "/fleet/purchase-orders",
+    icon: "ShoppingCart",
+    group: "operations",
+    order: 607,
+    status: "implemented",
+    requiredPermissions: ["purchase_orders:read"],
+    requiredScreenPermissions: ["screen:fleet.purchase-orders"],
+    requiredModules: ["vehicles"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/purchase-orders",
+      "POST /api/v1/purchase-orders",
+      "GET /api/v1/purchase-orders/:purchaseOrderId",
+      "PATCH /api/v1/purchase-orders/:purchaseOrderId",
+      "POST /api/v1/purchase-orders/:purchaseOrderId/approve",
+      "POST /api/v1/purchase-orders/:purchaseOrderId/reject",
+    ],
+  },
+  {
     id: "fleet.fines",
     label: "Multas",
     description: "Multas da frota.",
@@ -994,7 +1367,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 610,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fines:read"],
+    requiredScreenPermissions: ["screen:fleet.fines"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1013,7 +1387,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 615,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["insurance_policies:read"],
+    requiredScreenPermissions: ["screen:fleet.insurance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1032,7 +1407,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 620,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["damages:read"],
+    requiredScreenPermissions: ["screen:fleet.damages"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1056,7 +1432,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 625,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["professional_statements:read"],
+    requiredScreenPermissions: ["screen:fleet.statement"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1204,6 +1581,19 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/sessions",
       "POST /api/v1/sessions/:id/revoke",
     ],
+  },
+  {
+    id: "tenant.accessProfiles",
+    label: "Perfis de acesso",
+    description: "Perfis de acesso da organização e o que cada um permite.",
+    path: "/controle/usuarios/perfis",
+    icon: "ShieldCheck",
+    group: "tenant",
+    order: 134,
+    status: "implemented",
+    requiredPermissions: ["roles.manage"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/roles"],
   },
   {
     id: "tenant.auditWeb",

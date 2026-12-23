@@ -17,6 +17,7 @@ export const FINANCIAL_ENTRY_PERMISSIONS = {
   read: "financial_entries:read",
   create: "financial_entries:create",
   update: "financial_entries:update",
+  reverse: "financial_entries:reverse",
 } as const;
 
 export function createFinancialEntryRouter(
@@ -88,10 +89,10 @@ export function createFinancialEntryRouter(
     }),
   );
 
-  // ESTORNO — cria um contra-lançamento (mutação corretiva de um lançamento existente): permissão de update.
+  // ESTORNO — cria um contra-lançamento; a chave própria conserva os titulares de update na migração 03b.
   router.post(
     "/financial-entries/:financialEntryId/reverse",
-    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.update),
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.reverse),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reverse(request));
     }),
@@ -125,6 +126,16 @@ export function createFinancialEntryRouter(
     requirePermission(FINANCIAL_ENTRY_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.balance(request));
+    }),
+  );
+
+  // B-LEG-M04-04 (F1) — extrato da conta com saldo_corrente_cents por linha + abertura/fechamento/saldo da
+  // conta + totais (SOMADO no backend). Mesmo padrão do balance: 3 segmentos, permissão de leitura.
+  router.get(
+    "/financial-accounts/:financialAccountId/statement",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.statement(request));
     }),
   );
 

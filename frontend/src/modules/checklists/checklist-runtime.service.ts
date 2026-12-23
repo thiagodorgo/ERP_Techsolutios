@@ -6,10 +6,12 @@ import {
   createChecklistRunFromApi,
   getChecklistRunComparisonFromApi,
   listAvailableChecklistsFromApi,
+  reopenChecklistRunFromApi,
   renderChecklistFromApi,
   reportChecklistDivergenceFromApi,
   updateChecklistRunFromApi,
 } from "./checklist-runtime.adapter";
+import type { ReopenChecklistRunInput } from "./checklist-runtime.adapter";
 import {
   acknowledgeMockChecklistRun,
   addMockChecklistMarker,
@@ -18,6 +20,7 @@ import {
   getMockChecklistRunComparison,
   listMockAvailableChecklists,
   renderMockChecklist,
+  reopenMockChecklistRun,
   reportMockChecklistDivergence,
   updateMockChecklistRun,
 } from "./checklist-runtime.mock";
@@ -94,4 +97,41 @@ export function acknowledgeRun(
 export function getRunComparison(context: ChecklistApiContext, runId: string): Promise<ChecklistRunComparison> {
   if (isMockMode()) return getMockChecklistRunComparison(runId);
   return getChecklistRunComparisonFromApi(context, runId);
+}
+
+// ─── B-LEG-M02-10 fatia 10d — reabrir para correção (gestão, pela web) ───
+// A correção de uma vistoria NÃO é checklist novo: o servidor publica o evento de reabertura e nunca o de criação, e a
+// unidade faturada `checklist_runs_count` não cresce (A-10, `API_CONTRACTS.md` §3.6.3). A tela fala disso pelo evento
+// que o ato gera — nunca rotula a sucessora como "checklist novo".
+export type ChecklistRunEvent = `checklist_run.${"created" | "reopened"}`;
+
+const CHECKLIST_REOPEN_EVENT: ChecklistRunEvent = "checklist_run.reopened";
+
+export type ChecklistReopenOutcome = {
+  /** A nova versão, em andamento, que o guincheiro preenche no aplicativo (Q6=A). */
+  readonly successorRunId: string;
+  /** A versão anterior, preservada e só para consulta. */
+  readonly previousRunId: string;
+  readonly event: ChecklistRunEvent;
+};
+
+/** Só o evento de criação conta como unidade nova de checklist. */
+export function isBillableChecklistEvent(event: ChecklistRunEvent): boolean {
+  return event === "checklist_run.created";
+}
+
+/** Como a tela apresenta o resultado do ato: correção (nova versão) ou checklist novo. */
+export function describeChecklistReopen(outcome: ChecklistReopenOutcome): { readonly label: string; readonly message: string } {
+  if (isBillableChecklistEvent(outcome.event)) {
+    return { label: "Checklist novo", message: "Um checklist novo foi criado." };
+  }
+  return {
+    label: "Correção (nova versão)",
+    message: "Checklist reaberto para correção. A versão anterior ficou preservada e o guincheiro recebeu a tarefa no aplicativo. A correção não conta como checklist novo.",
+  };
+}
+
+export function reopenChecklistRun(context: ChecklistApiContext, runId: string, input: ReopenChecklistRunInput): Promise<ChecklistReopenOutcome> {
+  const call = isMockMode() ? reopenMockChecklistRun(runId, input) : reopenChecklistRunFromApi(context, runId, input);
+  return call.then((details) => ({ successorRunId: details.run.id, previousRunId: details.previousRunId, event: CHECKLIST_REOPEN_EVENT }));
 }

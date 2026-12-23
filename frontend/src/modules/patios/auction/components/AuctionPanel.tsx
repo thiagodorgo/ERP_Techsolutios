@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 
 import { Alert, Button, Card, EmptyState, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { defaultRoundForStage, deriveScrapGate, resolveAuctionStage } from "../auction.adapter";
+import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {
   AuctionActionError,
   closeAuction,
@@ -14,12 +15,15 @@ import {
   markEligible,
   prepareForAuction,
   reclaimBeforeSale,
+  relotForResale,
   reclassifyScrap,
   reclassifyUnrecoverable,
   recordDesertedAttempt,
+  recordDesertedAfterLot,
   recordSale,
   registerEdict,
   setAppraisal,
+  withdrawSettled,
 } from "../auction.service";
 import type { AppraisalInput, AuctionApiContext, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
 import { useAuction } from "../useAuction";
@@ -54,7 +58,10 @@ export function AuctionPanel({
   const { auction, loading, error, denied, loaded, reload } = useAuction(process.id);
 
   const canTransition = can("impound:transition");
-  const canAppraise = can("auction:appraise");
+  const canManage = can("auction:manage") && canTransition;
+  const canRecordResult = can("auction:record_result") && canTransition;
+  const canReclaim = can("auction:reclaim") && canTransition;
+  const canAppraise = can("auction:appraise") && canTransition;
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -62,13 +69,33 @@ export function AuctionPanel({
   const [reclaimOpen, setReclaimOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmDefault, setConfirmDefault] = useState(false);
+  const [desertedAfterLotInput, setDesertedAfterLotInput] = useState<DesertedAttemptInput | null>(null);
   const [reclaimReason, setReclaimReason] = useState("");
   const [roundOverride, setRoundOverride] = useState<number | null>(null);
 
   const stage = resolveAuctionStage(process.status);
-  const defaultRound = useMemo(() => (auction ? defaultRoundForStage(auction, stage) : 1), [auction, stage]);
+  const defaultRound = useMemo(() => {
+    if (!auction) return 1;
+    if (auction.resalePending) {
+      const designated = auction.edicts.filter((edict) => edict.status === "DESIGNATED" && isNewAuctionRound(auction, edict.roundNumber)).at(-1);
+      return designated?.roundNumber ?? Math.max(0, ...auction.attempts.map((attempt) => attempt.roundNumber), ...auction.edicts.map((edict) => edict.roundNumber)) + 1;
+    }
+    return defaultRoundForStage(auction, stage);
+  }, [auction, stage]);
   const actionRound = roundOverride ?? defaultRound;
-  const roundChoices = useMemo(() => (auction ? [...new Set(auction.edicts.map((edict) => edict.roundNumber))].sort((a, b) => a - b) : []), [auction]);
+  const roundChoices = useMemo(
+    () =>
+      auction
+        ? [
+            ...new Set(
+              auction.edicts
+                .filter((edict) => !auction.resalePending || isNewAuctionRound(auction, edict.roundNumber))
+                .map((edict) => edict.roundNumber),
+            ),
+          ].sort((a, b) => a - b)
+        : [],
+    [auction],
+  );
   const scrapGate = useMemo(() => (auction ? deriveScrapGate(auction) : []), [auction]);
   const activeEdict = useMemo(() => auction?.edicts.find((edict) => edict.roundNumber === actionRound) ?? null, [auction, actionRound]);
 
@@ -95,17 +122,26 @@ export function AuctionPanel({
   });
   const handleAppraisal = (input: AppraisalInput) => void run(() => setAppraisal(context, process.id, input));
   const handleDeserted = (input: DesertedAttemptInput) => void run(() => recordDesertedAttempt(context, process.id, input));
+  const handleDesertedAfterLot = () => void run(async () => {
+    if (!desertedAfterLotInput) return;
+    await recordDesertedAfterLot(context, process.id, { ...desertedAfterLotInput, custodySeq: auction?.custodySeq ?? process.custodySeqHead });
+    setDesertedAfterLotInput(null);
+  });
   const handleScrap = () => void run(() => reclassifyScrap(context, process.id));
   const handlePrepare = () => void run(() => prepareForAuction(context, process.id, actionRound));
   const handleLot = () => void run(() => lotForAuction(context, process.id, actionRound));
   const handleSale = (input: SaleInput) => void run(() => recordSale(context, process.id, input));
   const handleClose = () => void run(() => closeAuction(context, process.id, actionRound));
-  const handleDefault = () => void run(() => defaultAuction(context, process.id, actionRound));
+  // A inadimplência é uma rodada NOVA: na rodada do próprio arremate, que já tem resultado, o servidor recusa.
+  const handleDefault = () =>
+    void run(() => defaultAuction(context, process.id, Math.max(0, ...(auction?.attempts ?? []).map((attempt) => attempt.roundNumber)) + 1));
   const handleReclaim = () => void run(async () => {
-    await reclaimBeforeSale(context, process.id, reclaimReason);
+    await reclaimBeforeSale(context, process.id, reclaimReason, auction?.custodySeq ?? process.custodySeqHead);
     setReclaimOpen(false);
     setReclaimReason("");
   });
+  const handleRelot = () => void run(() => relotForResale(context, process.id, actionRound, auction?.custodySeq ?? process.custodySeqHead));
+  const handleWithdrawSettled = () => void run(() => withdrawSettled(context, process.id));
 
   if (denied) {
     return (
@@ -144,6 +180,12 @@ export function AuctionPanel({
     );
   }
 
+  const closeDisabled = busy || auction.closeBlockedReason !== null;
+  // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
+  const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
+    && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
+  const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
+
   const roundSelector = roundChoices.length > 1 ? (
     <Select label="Rodada" value={String(actionRound)} onChange={(event) => setRoundOverride(Number(event.target.value))}>
       {roundChoices.map((round) => (
@@ -156,9 +198,14 @@ export function AuctionPanel({
 
   return (
     <>
+      {showRenajudWarning ? (
+        <Alert title="Veículo com Renajud ativo" tone="warning">
+          {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
+        </Alert>
+      ) : null}
       {stage === "custody" ? (
         <EligibilityPanel
-          canTransition={canTransition}
+          canTransition={canManage}
           busy={busy}
           error={actionError}
           onMarkEligible={handleMarkEligible}
@@ -178,15 +225,24 @@ export function AuctionPanel({
               Certame em curso: registre o edital de cada rodada, a avaliação sigilosa e as rodadas desertas. Com o bem
               conservado e a avaliação registrada, prepare-o para o leilão.
             </p>
-            {canTransition ? (
+            {canManage || canReclaim ? (
               <div style={actionRow}>
-                <Button type="button" variant="secondary" onClick={() => setEditalOpen(true)} disabled={busy}>
-                  <Boxes size={15} aria-hidden /> Registrar edital
-                </Button>
-                {roundSelector}
-                <Button type="button" onClick={handlePrepare} disabled={busy} aria-label="Preparar para leilão">
-                  <PackageCheck size={15} aria-hidden /> {busy ? "Processando…" : "Preparar para leilão"}
-                </Button>
+                {canManage ? (
+                  <>
+                    <Button type="button" variant="secondary" onClick={() => setEditalOpen(true)} disabled={busy}>
+                      <Boxes size={15} aria-hidden /> Registrar edital
+                    </Button>
+                    {roundSelector}
+                    <Button type="button" onClick={handlePrepare} disabled={busy} aria-label="Preparar para leilão">
+                      <PackageCheck size={15} aria-hidden /> {busy ? "Processando…" : "Preparar para leilão"}
+                    </Button>
+                  </>
+                ) : null}
+                {canReclaim ? (
+                  <Button type="button" variant="secondary" onClick={handleWithdrawSettled} disabled={busy} aria-label="Retirar do leilão (quitado)">
+                    <Undo2 size={15} aria-hidden /> Retirar do leilão (quitado)
+                  </Button>
+                ) : null}
               </div>
             ) : (
               <EmptyState title="Somente leitura" detail="Você não tem permissão para conduzir o leilão deste processo." />
@@ -194,23 +250,29 @@ export function AuctionPanel({
           </Card>
 
           {canAppraise ? (
-            <AppraisalForm
-              defaultRound={defaultRound}
-              appraisalAmount={activeEdict?.appraisalAmount ?? null}
-              minBidAmount={activeEdict?.minBidAmount ?? null}
-              busy={busy}
-              error={actionError}
-              onSubmit={handleAppraisal}
-            />
+            activeEdict && !isNewAuctionRound(auction, activeEdict.roundNumber) ? (
+              <Alert title="Avaliação encerrada nesta rodada" tone="info">
+                A {activeEdict.roundNumber}ª rodada já tem resultado, e a avaliação dela não muda mais. Para o próximo leilão, avalie a rodada nova.
+              </Alert>
+            ) : (
+              <AppraisalForm
+                defaultRound={defaultRound}
+                appraisalAmount={activeEdict?.appraisalAmount ?? null}
+                minBidAmount={activeEdict?.minBidAmount ?? null}
+                busy={busy}
+                error={actionError}
+                onSubmit={handleAppraisal}
+              />
+            )
           ) : null}
 
-          {canTransition ? (
+          {canRecordResult ? (
             <Card title="Rodada deserta">
               <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={handleDeserted} />
             </Card>
           ) : null}
 
-          <ScrapGateChecklist preconditions={scrapGate} canReclassify={canTransition} busy={busy} error={actionError} onReclassify={handleScrap} />
+          <ScrapGateChecklist preconditions={scrapGate} canReclassify={canManage} busy={busy} error={actionError} onReclassify={handleScrap} />
         </>
       ) : null}
 
@@ -222,12 +284,21 @@ export function AuctionPanel({
             </Alert>
           ) : null}
           <p style={introStyle}>Processo preparado para o leilão. Lote a rodada para abrir a arrematação.</p>
-          {canTransition ? (
+          {canManage || canReclaim ? (
             <div style={actionRow}>
-              {roundSelector}
-              <Button type="button" onClick={handleLot} disabled={busy} aria-label="Lotear">
-                <Boxes size={15} aria-hidden /> {busy ? "Loteando…" : "Lotear"}
-              </Button>
+              {canManage ? (
+                <>
+                  {roundSelector}
+                  <Button type="button" onClick={handleLot} disabled={busy} aria-label="Lotear">
+                    <Boxes size={15} aria-hidden /> {busy ? "Loteando…" : "Lotear"}
+                  </Button>
+                </>
+              ) : null}
+              {canReclaim ? (
+                <Button type="button" variant="secondary" onClick={handleWithdrawSettled} disabled={busy} aria-label="Retirar do leilão (quitado)">
+                  <Undo2 size={15} aria-hidden /> Retirar do leilão (quitado)
+                </Button>
+              ) : null}
             </div>
           ) : (
             <EmptyState title="Somente leitura" detail="Você não tem permissão para lotear este processo." />
@@ -237,14 +308,44 @@ export function AuctionPanel({
 
       {stage === "lotted" ? (
         <>
-          {canTransition ? (
+          {auction.resalePending ? (
+            <>
+              <Card title="Nova rodada do leilão">
+                {actionError ? <Alert title="Não foi possível concluir" tone="danger">{actionError}</Alert> : null}
+                <Alert title="Revenda necessária" tone="warning">
+                  O arrematante não pagou. Para vender de novo, registre o edital e a avaliação da nova rodada e coloque o veículo em lote.
+                </Alert>
+                {canManage ? (
+                  <div style={actionRow}>
+                    <Button type="button" variant="secondary" onClick={() => setEditalOpen(true)} disabled={busy}>
+                      <Boxes size={15} aria-hidden /> Registrar edital
+                    </Button>
+                    {roundSelector}
+                    <Button type="button" onClick={handleRelot} disabled={busy} aria-label="Colocar em lote para novo leilão">
+                      <Boxes size={15} aria-hidden /> {busy ? "Loteando…" : "Colocar em lote para novo leilão"}
+                    </Button>
+                  </div>
+                ) : <EmptyState title="Somente leitura" detail="Você não tem permissão para preparar a nova rodada." />}
+              </Card>
+              {canAppraise ? (
+                <AppraisalForm
+                  defaultRound={defaultRound}
+                  appraisalAmount={activeEdict?.appraisalAmount ?? null}
+                  minBidAmount={activeEdict?.minBidAmount ?? null}
+                  busy={busy}
+                  error={actionError}
+                  onSubmit={handleAppraisal}
+                />
+              ) : null}
+            </>
+          ) : canRecordResult ? (
             <SaleForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={handleSale} />
           ) : (
             <Card title="Registrar arremate">
               <EmptyState title="Somente leitura" detail="Você não tem permissão para registrar o arremate deste processo." />
             </Card>
           )}
-          {canTransition ? (
+          {canReclaim ? (
             <Card title="Reclamado antes da venda">
               <p style={introStyle}>O proprietário pode reclamar o veículo antes da consumação da venda (art. 26 §1º). Reabre a liberação.</p>
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
@@ -252,6 +353,16 @@ export function AuctionPanel({
                   <Undo2 size={15} aria-hidden /> Reclamado antes da venda
                 </Button>
               </div>
+            </Card>
+          ) : (
+            <Card title="Reclamado antes da venda">
+              <EmptyState title="Somente leitura" detail="Você não tem permissão para resgatar o veículo antes da venda." />
+            </Card>
+          )}
+          {showDesertedAfterLot ? (
+            <Card title="Leilão sem lance">
+              <p style={introStyle}>A rodada em lote terminou sem lance? Registre aqui. O veículo volta para o pátio e a diária volta a ser cobrada, até o limite de 180 diárias.</p>
+              <DesertedAttemptForm defaultRound={defaultRound} busy={busy} error={actionError} onSubmit={setDesertedAfterLotInput} />
             </Card>
           ) : null}
         </>
@@ -265,9 +376,14 @@ export function AuctionPanel({
             </Alert>
           ) : null}
           <p style={introStyle}>Veículo arrematado. Consume a venda quando o pagamento e a nota estiverem confirmados, ou registre a inadimplência do arrematante (art. 42).</p>
-          {canTransition ? (
-            <div style={actionRow}>
-              <Button type="button" onClick={() => setConfirmClose(true)} disabled={busy} aria-label="Consumar leilão">
+          {canRecordResult && auction.closeBlockedReason ? (
+            <Alert title="Outra pessoa precisa confirmar o pagamento" tone="info">
+              {auctionActionErrorMessage(auction.closeBlockedReason)}
+            </Alert>
+          ) : null}
+          {canRecordResult ? (
+            <div style={auction.closeBlockedReason ? { ...actionRow, marginTop: "var(--space-16)" } : actionRow}>
+              <Button type="button" onClick={() => setConfirmClose(true)} disabled={closeDisabled} aria-label="Consumar leilão">
                 <PackageCheck size={15} aria-hidden /> Consumar (pagamento confirmado)
               </Button>
               <Button type="button" variant="danger" onClick={() => setConfirmDefault(true)} disabled={busy} aria-label="Registrar inadimplência do arrematante">
@@ -408,8 +524,29 @@ export function AuctionPanel({
           </section>
         </div>
       ) : null}
+
+      {desertedAfterLotInput ? (
+        <div className="ui-overlay ui-overlay--center" role="presentation">
+          <section className="ui-modal" role="dialog" aria-modal="true" aria-label="Leilão sem lance">
+            <header>
+              <h2>Leilão sem lance</h2>
+              <button type="button" onClick={() => setDesertedAfterLotInput(null)} aria-label="Fechar">×</button>
+            </header>
+            <p style={{ fontSize: 14, color: "#334155" }}>Confirma que a rodada em lote terminou sem lance? O veículo volta ao pátio e a diária volta a ser cobrada.</p>
+            <footer style={footerStyle}>
+              <Button type="button" variant="ghost" onClick={() => setDesertedAfterLotInput(null)} disabled={busy}>Cancelar</Button>
+              <Button type="button" variant="danger" onClick={handleDesertedAfterLot} disabled={busy}>{busy ? "Processando…" : "Confirmar leilão sem lance"}</Button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </>
   );
 }
 
 export default AuctionPanel;
+
+export function shouldShowDesertedAfterLot(stage: ReturnType<typeof resolveAuctionStage>, canReclaim: boolean, auction: { readonly resalePending: boolean }): boolean {
+  const showDesertedAfterLot = stage === "lotted" && canReclaim && !auction.resalePending;
+  return showDesertedAfterLot;
+}

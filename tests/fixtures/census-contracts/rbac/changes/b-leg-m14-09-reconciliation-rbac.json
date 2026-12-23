@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-09-reconciliation-rbac",
+  "reason": "Registra a chave de tela da reconciliação da migração no contrato derivado: o catálogo ganha legacy_import:read_reconciliation (super_admin e tenant_admin por derivação) e o Financeiro recebe o grant aprovado, preservando identidade e ordem.",
+  "decisionRef": "B-LEG-M14-09 (PLANO/M14.md; D-MIG-LOTE-DECISOES-NA-RECOMENDACAO)",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "legacy_import:read_reconciliation", "after": "legacy_import:read_holds" },
+    { "kind": "grant", "role": "platform_admin", "permission": "legacy_import:read_reconciliation", "after": "legacy_import:read_holds" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "legacy_import:read_reconciliation", "after": "legacy_import:read_holds" },
+    { "kind": "grant", "role": "finance", "permission": "legacy_import:read_reconciliation", "after": "legacy_import:read_holds" }
+  ]
+}

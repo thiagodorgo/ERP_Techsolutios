@@ -63,7 +63,7 @@ function seedContext(permissions: readonly string[]) {
   );
 }
 
-async function renderProcessos(permissions: readonly string[]): Promise<string> {
+async function renderProcessos(permissions: readonly string[], initialEntry = "/patios/processos"): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -77,7 +77,7 @@ async function renderProcessos(permissions: readonly string[]): Promise<string> 
   seedContext(permissions);
 
   return renderToString(
-    <MemoryRouter initialEntries={["/patios/processos"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
@@ -92,12 +92,15 @@ async function renderProcessos(permissions: readonly string[]): Promise<string> 
 test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto (D-007)", async () => {
   const html = await renderProcessos(["impound:read", "impound:create"]);
 
-  assert.match(html, /Processos de custódia/);
-  assert.match(html, /Veículos sob custódia da organização/);
-  // Filtros: Situação + Pátio (page-header com ações à direita; §11).
+  // B-LEG-M01-04 (04b): título e subtítulo da referência aprovada (`processos-3opcoes.reference.html`).
+  assert.match(html, /<h1[^>]*>Processos<\/h1>/);
+  assert.match(html, /Veículos sob custódia nos pátios da organização/);
+  // Filtros: Fila + Situação + Pátio (page-header com ações à direita; §11). B-LEG-M01-02: a busca é de servidor multi-campo.
+  assert.match(html, /Fila/);
   assert.match(html, /Situação/);
   assert.match(html, /Pátio/);
-  assert.match(html, /Buscar por placa ou autoridade/);
+  assert.match(html, /Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor/);
+  assert.match(html, /Tipo de veículo/);
   // D-007: modo mock não fabrica linhas.
   assert.match(html, /Nenhum processo de custódia/);
   assert.doesNotMatch(html, /ABC-?1234|proc-1/);
@@ -110,7 +113,7 @@ test("processos mostra 'Novo processo' com impound:create", async () => {
 
 test("processos esconde 'Novo processo' sem impound:create (a UI só molda; backend é a autoridade)", async () => {
   const html = await renderProcessos(["impound:read"]);
-  assert.match(html, /Processos de custódia/);
+  assert.match(html, /<h1[^>]*>Processos<\/h1>/);
   assert.match(html, /Nenhum processo de custódia/);
   assert.doesNotMatch(html, /Novo processo/);
 });
@@ -122,4 +125,23 @@ test("processos: linguagem white-label — nunca 'tenant' nem 'polícia'; §allo
   assert.doesNotMatch(html, /pol[íi]cia/i);
   assert.doesNotMatch(html, new RegExp(TENANT_ID));
   assert.doesNotMatch(html, new RegExp(BRANCH_ID));
+});
+
+// ── B-LEG-M01-02 (VOLTA cl-14, F3): a fila de liberados sem período avisa a janela padrão de 3 meses ─────────────
+test("processos: fila Liberados (link ?fila=liberados) avisa a janela padrão de 3 meses", async () => {
+  const html = await renderProcessos(["impound:read"], "/patios/processos?fila=liberados");
+  assert.match(html, /mostra as saídas dos últimos 3 meses por padrão/);
+});
+
+test("processos: sem a fila Liberados, o aviso da janela não aparece", async () => {
+  const html = await renderProcessos(["impound:read"]);
+  assert.doesNotMatch(html, /últimos 3 meses/);
+  const inYard = await renderProcessos(["impound:read"], "/patios/processos?fila=em-patio");
+  assert.doesNotMatch(inYard, /últimos 3 meses/);
+});
+
+test("processos: seletor de colunas da biblioteca está na tela (colunas lembradas por usuário)", async () => {
+  const html = await renderProcessos(["impound:read"]);
+  assert.match(html, /aria-label="Selecionar colunas visíveis"/);
+  assert.match(html, />\s*Colunas\s*</);
 });

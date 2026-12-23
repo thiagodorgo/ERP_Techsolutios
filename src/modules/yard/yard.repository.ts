@@ -17,15 +17,30 @@ import type {
   VacateSpotInput,
   Yard,
   YardArea,
+  YardBranchRef,
+  YardSharedAccountDetails,
   YardSpot,
 } from "./yard.types.js";
-import { YardError } from "./yard.types.js";
+import { spotProcessMismatchError, YardError } from "./yard.types.js";
+
+/** 409 da conta que já é de outro pátio: pede confirmação (conta e pátio são N:N, dividir é permitido). */
+export function sharedAccountError(details: YardSharedAccountDetails): YardError {
+  return new YardError(
+    409,
+    "YARD_ACCOUNT_SHARED",
+    "shared_account_confirmation_required",
+    "The financial account already serves another yard; confirm to share it.",
+    details,
+  );
+}
 
 export interface YardRepository {
   createYard(input: CreateYardInput): Promise<Yard>;
   listYards(input: ListYardInput): Promise<ListYardResult>;
   findYardById(tenantId: string, yardId: string): Promise<Yard | undefined>;
   updateYard(input: UpdateYardInput): Promise<Yard | undefined>;
+  // B-PATIO-FILIAL-OBRIGATORIA — lê tipo e situação da filial DA organização (sob RLS no Prisma); sem dados da filial.
+  findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined>;
 
   createArea(input: CreateYardAreaInput): Promise<YardArea>;
   listAreasByYard(input: ListYardAreaInput): Promise<readonly YardArea[]>;
@@ -50,8 +65,25 @@ export class InMemoryYardRepository implements YardRepository {
   private readonly yards = new Map<string, Yard>();
   private readonly areas = new Map<string, YardArea>();
   private readonly spots = new Map<string, YardSpot>();
+  private readonly branches = new Map<string, { readonly tenantId: string; readonly branch: YardBranchRef }>();
+
+  /** Teste: registra uma filial que o serviço do pátio enxerga no modo memória. */
+  registerBranchForTests(tenantId: string, branch: YardBranchRef): void {
+    this.branches.set(branch.id, { tenantId, branch });
+  }
+
+  async findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    const registered = this.branches.get(branchId);
+    if (registered) return registered.tenantId === tenantId ? registered.branch : undefined;
+    // Modo memória do servidor: as filiais criadas por POST /branches vivem no repositório em memória das filiais.
+    // Import preguiçoso para não criar ciclo de módulo entre `yard` e `branches`.
+    const { getMemoryBranchRepositoryForTests } = await import("../branches/branch.service.js");
+    const branch = await getMemoryBranchRepositoryForTests().findById(tenantId, branchId);
+    return branch ? { id: branch.id, kind: branch.kind, status: branch.status } : undefined;
+  }
 
   async createYard(input: CreateYardInput): Promise<Yard> {
+    this.assertSharedAccountConfirmed(input);
     const now = new Date();
     const yard: Yard = {
       id: randomUUID(),
@@ -62,6 +94,31 @@ export class InMemoryYardRepository implements YardRepository {
       capacityHint: input.capacityHint,
       timezone: input.timezone,
       active: input.active ?? true,
+      policeStationId: input.policeStationId,
+      financialAccountId: input.financialAccountId,
+      document: input.document,
+      legalName: input.legalName,
+      tradeName: input.tradeName,
+      cityIbgeCode: input.cityIbgeCode,
+      street: input.street,
+      addressNumber: input.addressNumber,
+      addressComplement: input.addressComplement,
+      addressNeighborhood: input.addressNeighborhood,
+      addressCity: input.addressCity,
+      addressState: input.addressState,
+      zipCode: input.zipCode,
+      phone: input.phone,
+      email: input.email,
+      managerName: input.managerName,
+      managerDocument: input.managerDocument,
+      bankCode: input.bankCode,
+      bankAgency: input.bankAgency,
+      bankAgencyDigit: input.bankAgencyDigit,
+      bankAccount: input.bankAccount,
+      bankAccountDigit: input.bankAccountDigit,
+      bankAccountType: input.bankAccountType,
+      latitude: input.latitude,
+      longitude: input.longitude,
       createdBy: input.createdBy,
       updatedBy: input.updatedBy,
       createdAt: now,
@@ -75,7 +132,15 @@ export class InMemoryYardRepository implements YardRepository {
     const filtered = [...this.yards.values()]
       .filter((yard) => yard.tenantId === input.tenantId)
       .filter((yard) => input.branchId === undefined || yard.branchId === input.branchId)
+      .filter(
+        (yard) =>
+          input.allowedBranchIds === undefined ||
+          input.allowedYardIds === undefined ||
+          input.allowedYardIds.includes(yard.id) ||
+          (yard.branchId !== undefined && input.allowedBranchIds.includes(yard.branchId)),
+      )
       .filter((yard) => input.active === undefined || yard.active === input.active)
+      .filter((yard) => input.missingFiscal !== true || isYardMissingFiscal(yard))
       .filter((yard) => matchesYardSearch(yard, input.search))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
 
@@ -96,19 +161,55 @@ export class InMemoryYardRepository implements YardRepository {
     const current = await this.findYardById(input.tenantId, input.yardId);
     if (!current) return undefined;
 
+    this.assertSharedAccountConfirmed(input, current);
     const updated: Yard = {
       ...current,
-      branchId: input.branchId === undefined ? current.branchId : input.branchId ?? undefined,
+      branchId: input.branchId ?? current.branchId,
       name: input.name ?? current.name,
       address: input.address ?? current.address,
       capacityHint: input.capacityHint === undefined ? current.capacityHint : input.capacityHint ?? undefined,
       timezone: input.timezone ?? current.timezone,
       active: input.active ?? current.active,
+      policeStationId: keepOrClear(input.policeStationId, current.policeStationId),
+      financialAccountId: keepOrClear(input.financialAccountId, current.financialAccountId),
+      document: keepOrClear(input.document, current.document),
+      legalName: keepOrClear(input.legalName, current.legalName),
+      tradeName: keepOrClear(input.tradeName, current.tradeName),
+      cityIbgeCode: keepOrClear(input.cityIbgeCode, current.cityIbgeCode),
+      street: keepOrClear(input.street, current.street),
+      addressNumber: keepOrClear(input.addressNumber, current.addressNumber),
+      addressComplement: keepOrClear(input.addressComplement, current.addressComplement),
+      addressNeighborhood: keepOrClear(input.addressNeighborhood, current.addressNeighborhood),
+      addressCity: keepOrClear(input.addressCity, current.addressCity),
+      addressState: keepOrClear(input.addressState, current.addressState),
+      zipCode: keepOrClear(input.zipCode, current.zipCode),
+      phone: keepOrClear(input.phone, current.phone),
+      email: keepOrClear(input.email, current.email),
+      managerName: keepOrClear(input.managerName, current.managerName),
+      managerDocument: keepOrClear(input.managerDocument, current.managerDocument),
+      bankCode: keepOrClear(input.bankCode, current.bankCode),
+      bankAgency: keepOrClear(input.bankAgency, current.bankAgency),
+      bankAgencyDigit: keepOrClear(input.bankAgencyDigit, current.bankAgencyDigit),
+      bankAccount: keepOrClear(input.bankAccount, current.bankAccount),
+      bankAccountDigit: keepOrClear(input.bankAccountDigit, current.bankAccountDigit),
+      bankAccountType: keepOrClear(input.bankAccountType, current.bankAccountType),
+      latitude: keepOrClear(input.latitude, current.latitude),
+      longitude: keepOrClear(input.longitude, current.longitude),
       updatedBy: input.updatedBy ?? current.updatedBy,
       updatedAt: new Date(),
     };
     this.yards.set(updated.id, updated);
     return updated;
+  }
+
+  // Modo memória: sem leitor de concessão, quem edita vê a organização inteira; só a confirmação da conta dividida vale.
+  private assertSharedAccountConfirmed(input: CreateYardInput | UpdateYardInput, current?: Yard): void {
+    const accountId = input.financialAccountId;
+    if (!input.accountLink || !accountId || accountId === current?.financialAccountId || input.accountLink.confirmShared) return;
+    const others = [...this.yards.values()].filter(
+      (yard) => yard.tenantId === input.tenantId && yard.financialAccountId === accountId && yard.id !== current?.id,
+    );
+    if (others.length > 0) throw sharedAccountError({ yardNames: others.map((yard) => yard.name), yardCount: others.length });
   }
 
   async createArea(input: CreateYardAreaInput): Promise<YardArea> {
@@ -292,6 +393,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (spot.status !== "OCCUPIED") {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && spot.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo vacate memory
 
     const updated: YardSpot = {
       ...spot,
@@ -319,6 +421,7 @@ export class InMemoryYardRepository implements YardRepository {
     if (from.status !== "OCCUPIED" || from.currentProcessId === undefined) {
       throw new YardError(409, "SPOT_NOT_OCCUPIED", "spot_not_occupied", "The source spot is not occupied.");
     }
+    if (input.expectedProcessId !== undefined && from.currentProcessId !== input.expectedProcessId) throw spotProcessMismatchError(); // vaga do processo move memory
     if (to.status !== "FREE") {
       throw new YardError(409, "SPOT_NOT_FREE", "spot_not_free", "The destination spot is not free.");
     }
@@ -346,6 +449,7 @@ export class InMemoryYardRepository implements YardRepository {
 
   reset(): void {
     this.yards.clear();
+    this.branches.clear();
     this.areas.clear();
     this.spots.clear();
   }
@@ -373,4 +477,14 @@ function matchesYardSearch(yard: Yard, search: string | undefined): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
   return [yard.name, yard.address].some((value) => value.toLowerCase().includes(normalized));
+}
+
+function keepOrClear<T>(value: T | null | undefined, current: T | undefined): T | undefined {
+  return value === undefined ? current : value ?? undefined;
+}
+
+// B-LEG-M01-10 — "Pátios sem dado fiscal": sem CNPJ/CPF, sem código IBGE de município ou sem dados bancários
+// (o que falta para emitir nota e receber repasse). Paridade com o bloco clicável da tela do plano.
+function isYardMissingFiscal(yard: Yard): boolean {
+  return !yard.document || !yard.cityIbgeCode || !yard.bankCode || !yard.bankAgency || !yard.bankAccount;
 }

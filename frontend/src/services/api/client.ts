@@ -1,25 +1,41 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
 import { clearStoredAuthSession, getStoredToken } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
+import { currentPage, reportScreenRefusal } from "./screen-refusal";
+
+// B-GRV-PATIO-CONTA-ALHEIA — pátios que já recebem na conta escolhida (aviso 409 da conta dividida). Só nomes que a
+// pessoa alcança; `outOfReach` diz que há mais algum, sem nome nem quantidade.
+export type ApiErrorSharedAccount = { readonly yardNames: readonly string[]; readonly outOfReach: boolean };
 
 /**
  * Erro de API com mensagem segura para a UI (não vaza corpo cru). `code`/`reason` são o discriminador
  * ESTÁVEL do backend ({ error: { code, reason, message } } — core-saas/routes/http.ts sendRouteError),
  * extraídos de forma ADITIVA: opcionais, a `safeMessage` genérica permanece para todos os callers.
  */
+// B-GRV-PROCESSO-ENTRADA-REENVIO — processo de custódia que um 409 da abertura aponta. Só identificador, situação e data.
+export type ApiErrorProcess = { readonly id: string; readonly status?: string; readonly openedAt?: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly safeMessage: string,
     readonly code?: string,
     readonly reason?: string,
+    // B-LEG-M12-12b — campo que o servidor apontou na recusa (ex.: "vehicleModel"); só identificador, nunca texto livre.
+    readonly field?: string,
+    readonly details?: { readonly itemIndex: number; readonly serviceCatalogId?: string },
+    readonly sharedAccount?: ApiErrorSharedAccount,
+    readonly processes?: readonly ApiErrorProcess[],
   ) {
     super(safeMessage);
     this.name = "ApiError";
   }
 }
 
-function safeMessageFor(status: number): string {
+const SCREEN_REFUSED = "screen_permission_required";
+
+function safeMessageFor(status: number, reason?: string): string {
+  if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";
   if (status === 409) return "Conflito de dados. Recarregue e tente novamente.";
@@ -32,12 +48,76 @@ function safeMessageFor(status: number): string {
  * SEM vazar corpo cru: a `safeMessage` exibível continua genérica por status. Corpo não-JSON/ausente → sem
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
-async function buildApiError(response: Response): Promise<ApiError> {
-  const { code, reason } = await readErrorEnvelope(response);
-  return new ApiError(response.status, safeMessageFor(response.status), code, reason);
+async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
+  const { code, reason, field, details, sharedAccount, processes } = await readErrorEnvelope(response);
+  if (response.status === 403 && reason === SCREEN_REFUSED) {
+    reportScreenRefusal(call);
+  }
+  return new ApiError(response.status, safeMessageFor(response.status, reason), code, reason, field, details, sharedAccount, processes);
 }
 
-async function readErrorEnvelope(response: Response): Promise<{ code?: string; reason?: string }> {
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function readEntryItemDetails(value: unknown): { itemIndex: number; serviceCatalogId?: string } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.some((key) => key !== "itemIndex" && key !== "serviceCatalogId")) return undefined;
+  if (typeof record.itemIndex !== "number" || !Number.isInteger(record.itemIndex) || record.itemIndex < 0) return undefined;
+  if (record.serviceCatalogId !== undefined && (typeof record.serviceCatalogId !== "string" || !UUID.test(record.serviceCatalogId))) return undefined;
+  return record.serviceCatalogId === undefined
+    ? { itemIndex: record.itemIndex }
+    : { itemIndex: record.itemIndex, serviceCatalogId: record.serviceCatalogId as string };
+}
+
+// As situações que o servidor conhece (IMPOUND_STATUSES). Fora da lista, o processo citado cai fora.
+const PROCESS_STATUSES = new Set([
+  "IN_REMOVAL", "RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", "RELEASED", "AUCTION_ELIGIBLE",
+  "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED", "DIRECT_RECYCLING", "JUDICIAL_HOLD", "TRANSFERRED_OUT",
+  "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
+]);
+const ERROR_PROCESSES_MAX = 5;
+
+// Só os dois 409 da abertura do processo; cada item é remontado campo a campo, então nada além do previsto passa.
+function readErrorProcesses(status: number, reason: unknown, details: unknown): readonly ApiErrorProcess[] | undefined {
+  if (status !== 409 || !details || typeof details !== "object") return undefined;
+  const { processId, processes } = details as { processId?: unknown; processes?: unknown };
+  if (reason === "client_action_conflict") {
+    return typeof processId === "string" && UUID.test(processId) ? [{ id: processId }] : undefined;
+  }
+  if (reason !== "open_process_same_plate" || !Array.isArray(processes)) return undefined;
+  const items = processes.flatMap((item: unknown): ApiErrorProcess[] => {
+    const { id, status: situation, openedAt } = (item ?? {}) as { id?: unknown; status?: unknown; openedAt?: unknown };
+    if (typeof id !== "string" || !UUID.test(id) || typeof situation !== "string" || !PROCESS_STATUSES.has(situation)) return [];
+    const opened = typeof openedAt === "string" ? new Date(openedAt) : undefined;
+    if (!opened || Number.isNaN(opened.getTime())) return [];
+    return [{ id, status: situation, openedAt: opened.toISOString() }];
+  });
+  return items.length > 0 ? items.slice(0, ERROR_PROCESSES_MAX) : undefined;
+}
+
+const SHARED_YARD_NAMES_MAX = 20;
+const SHARED_YARD_NAME_LENGTH_MAX = 200;
+
+// Leitura fechada: só o 409 da conta dividida, só textos, no máximo 20, cada um cortado em 200 caracteres. Qualquer outra
+// forma (inclusive lista maior, que sairia incompleta) não passa, e a tela mostra o aviso genérico.
+function readSharedAccount(status: number, code: unknown, details: unknown): ApiErrorSharedAccount | undefined {
+  if (status !== 409 || code !== "YARD_ACCOUNT_SHARED" || !details || typeof details !== "object") return undefined;
+  const { yardNames, hasYardsOutOfReach } = details as { yardNames?: unknown; hasYardsOutOfReach?: unknown };
+  if (!Array.isArray(yardNames) || yardNames.length === 0 || yardNames.length > SHARED_YARD_NAMES_MAX) return undefined;
+  if (!yardNames.every((name): name is string => typeof name === "string" && name.trim() !== "")) return undefined;
+  return { yardNames: yardNames.map((name) => name.trim().slice(0, SHARED_YARD_NAME_LENGTH_MAX)), outOfReach: hasYardsOutOfReach === true };
+}
+
+async function readErrorEnvelope(response: Response): Promise<{
+  code?: string;
+  reason?: string;
+  field?: string;
+  details?: { readonly itemIndex: number; readonly serviceCatalogId?: string };
+  sharedAccount?: ApiErrorSharedAccount;
+  processes?: readonly ApiErrorProcess[];
+}> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object" && "error" in body) {
@@ -45,9 +125,17 @@ async function readErrorEnvelope(response: Response): Promise<{ code?: string; r
       if (error && typeof error === "object") {
         const code = (error as { code?: unknown }).code;
         const reason = (error as { reason?: unknown }).reason;
+        const field = (error as { field?: unknown }).field;
+        const details = (error as { details?: unknown }).details;
+        const safeCode = typeof code === "string" ? code : undefined;
+        const envelope = { details: response.status === 422 && safeCode === "CHARGE_INVALID" ? details : undefined };
         return {
-          code: typeof code === "string" ? code : undefined,
+          code: safeCode,
           reason: typeof reason === "string" ? reason : undefined,
+          field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
+          details: readEntryItemDetails(envelope.details),
+          sharedAccount: readSharedAccount(response.status, code, details),
+          processes: readErrorProcesses(response.status, reason, details),
         };
       }
     }
@@ -68,6 +156,7 @@ type RequestOptions = {
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const call = { method: options.method ?? "GET", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: {
@@ -77,7 +166,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     body: options.body ? JSON.stringify(options.body) : undefined,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return response.json() as Promise<T>;
 }
@@ -89,24 +178,27 @@ export async function apiData<T>(path: string, options: RequestOptions = {}): Pr
 }
 
 export async function apiFormDataRequest<T>(path: string, options: Omit<RequestOptions, "body"> & { body: FormData }): Promise<T> {
+  const call = { method: options.method ?? "POST", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "POST",
     headers: buildAuthHeaders(options, forceStoredToken),
     body: options.body,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return response.json() as Promise<T>;
 }
 
-export async function apiBlobRequest(path: string, options: RequestOptions = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
+export async function apiBlobRequest(path: string, options: RequestOptions & { signal?: AbortSignal } = {}): Promise<{ blob: Blob; fileName?: string; contentType?: string }> {
+  const call = { method: options.method ?? "GET", path, page: currentPage() };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: buildAuthHeaders(options, forceStoredToken),
+    signal: options.signal,
   }));
 
-  if (!response.ok) throw await buildApiError(response);
+  if (!response.ok) throw await buildApiError(response, call);
 
   return {
     blob: await response.blob(),
@@ -145,6 +237,9 @@ function buildAuthHeaders(options: RequestOptions, forceStoredToken = false): Re
   const token = forceStoredToken ? getStoredToken() : options.token ?? getStoredToken();
 
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (typeof window !== "undefined" && window.location?.pathname) {
+    headers["X-Screen-Path"] = window.location.pathname;
+  }
 
   if (isMockMode()) {
     if (options.tenantId) headers["X-Tenant-Id"] = options.tenantId;

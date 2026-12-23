@@ -163,6 +163,7 @@ if (!connectionString) {
       assert.ok((await client.auditLog.count({ where: { tenant_id: sentinelId } })) >= 1);
     } finally {
       if (sentinelId) {
+        await client.costCenter.deleteMany({ where: { tenant_id: sentinelId } });
         await client.auditLog.deleteMany({ where: { tenant_id: sentinelId } });
         await client.userRoleAssignment.deleteMany({ where: { tenant_id: sentinelId } });
         await client.user.deleteMany({ where: { tenant_id: sentinelId } });
@@ -253,6 +254,7 @@ async function withPrismaCoreSaas(
   } finally {
     if (tenantIds.length > 0) {
       // ORDEM DE CHAVE ESTRANGEIRA, escopada por id. Nunca curinga: esta base é viva.
+      await writerSide.client.costCenter.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await writerSide.client.auditLog.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await writerSide.client.userRoleAssignment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await writerSide.client.user.deleteMany({ where: { tenant_id: { in: tenantIds } } });

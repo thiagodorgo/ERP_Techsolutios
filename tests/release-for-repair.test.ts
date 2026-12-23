@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -11,22 +12,51 @@ import {
   getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import {
   createMemoryReleaseService,
   getMemoryReleaseRepositoryForTests,
   resetReleaseRuntimeForTests,
 } from "../src/modules/release/release.service.js";
+import { setMemoryReleaseCarrierVehiclesForTests } from "../src/modules/release/release.repository.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
+import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 
+// B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
+// Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
+async function quitFull(
+  charge: ReturnType<typeof createMemoryChargeService>,
+  tenantId: string,
+  processId: string,
+  who: ReleaseActorContext,
+) {
+  const due = await charge.getSettleableDueCents(tenantId, processId);
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId,
+    name: `Caixa do balcão ${randomUUID()}`,
+    kind: "cash",
+    currency: "BRL",
+    openingBalance: 0,
+    status: "active",
+  });
+  await setProcessYardAccount(tenantId, processId, account.id); // GRV-PI CA-05: só arranjo
+  return charge.settle(who, processId, {
+    account_id: account.id,
+    payment_method: "cash",
+    amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
+    client_action_id: randomUUID(),
+  });
+}
 const MS_PER_DAY = 86_400_000;
 
-type Ctx = { tenantId: string; processId: string; profileId: string; spotId?: string };
+type Ctx = { tenantId: string; processId: string; profileId: string; dailyServiceCatalogId: string; spotId?: string };
 
 function actor(tenantId: string): ReleaseActorContext {
   return {
@@ -41,6 +71,8 @@ async function reset(): Promise<string> {
   resetImpoundRuntimeForTests();
   resetChargeRuntimeForTests();
   resetReleaseRuntimeForTests();
+  resetPriceTableRuntimeForTests();
+  resetTariffRuntimeForTests();
   return randomUUID();
 }
 
@@ -59,6 +91,7 @@ async function makeActiveProcess(
 ): Promise<Ctx> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
+  const dailyServiceCatalogId = randomUUID();
   const process = await impound.openFromRemovalAtomic({
     tenantId,
     serviceOrderId: randomUUID(),
@@ -67,6 +100,15 @@ async function makeActiveProcess(
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: options.t0,
     actorId: undefined,
+  });
+  await impound.applyTransition({
+    tenantId: tenantId,
+    processId: process.id,
+    expectedFrom: "IN_REMOVAL",
+    to: "RECEPTION",
+    setEnteredAt: true,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: options.t0, actorId: undefined },
   });
   await impound.applyTransition({
     tenantId,
@@ -81,7 +123,7 @@ async function makeActiveProcess(
     scope: options.scope ?? "PUBLIC_AGREEMENT",
     model: options.model ?? "ROLLING_24H",
     cap: options.cap ?? "SIX_MONTHS",
-    dailyServiceCatalogId: randomUUID(),
+    dailyServiceCatalogId,
   });
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, options.requirements ?? []);
 
@@ -94,7 +136,27 @@ async function makeActiveProcess(
     await impound.assignSpotAtomic({ tenantId, processId: process.id, spotId: spot.id, occurredAt: new Date() });
     spotId = spot.id;
   }
-  return { tenantId, processId: process.id, profileId, spotId };
+  return { tenantId, processId: process.id, profileId, dailyServiceCatalogId, spotId };
+}
+
+async function seedMemoryTariff(tenantId: string, serviceCatalogId: string, unitPrice: number): Promise<void> {
+  const priceTable = await getMemoryPriceTableRepositoryForTests().create({
+    tenantId,
+    name: `Tabela ${randomUUID().slice(0, 6)}`,
+    currency: "BRL",
+    version: 1,
+    status: "published",
+  });
+  await getMemoryTariffRepositoryForTests().create({
+    tenantId,
+    priceTableId: priceTable.id,
+    serviceCatalogId,
+    name: "Diária",
+    unitPrice,
+    currency: "BRL",
+    origin: "test",
+    status: "active",
+  });
 }
 
 async function addRemoval(tenantId: string, processId: string, amount = "150.00"): Promise<void> {
@@ -244,6 +306,7 @@ test("(iii) retorno: dossiê RETURNED + partial-unique liberado (start padrão a
   const impound = getMemoryImpoundRepositoryForTests();
   const yard = getMemoryYardRepositoryForTests();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY), withSpot: true });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
 
@@ -272,6 +335,7 @@ test("(iii) retorno: dossiê RETURNED + partial-unique liberado (start padrão a
 
   // a liberação PADRÃO passa a poder abrir (restituição definitiva pelo caminho do PR-10a):
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.release.status, "IN_PROGRESS");
   assert.equal(started.release.kind, "STANDARD");
 });
@@ -279,7 +343,8 @@ test("(iii) retorno: dossiê RETURNED + partial-unique liberado (start padrão a
 // ── (iv) DÉBITOS DIFERIDOS: saída SUCEDE com débito ABERTO; a restituição definitiva BLOQUEIA até quitar ───────────
 test("(iv) débitos diferidos: saída p/ reparo SUCEDE com débito EM ABERTO (≠ quitação); restituição definitiva BLOQUEIA enquanto o débito segue aberto", async () => {
   const tenantId = await reset();
-  const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
+  const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 3_600_000) });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00"); // débito EM ABERTO (não quitado)
   const release = createMemoryReleaseService();
   const charge = createMemoryChargeService();
@@ -296,11 +361,12 @@ test("(iv) débitos diferidos: saída p/ reparo SUCEDE com débito EM ABERTO (�
   // restituição DEFINITIVA (reapresentação→padrão) BLOQUEIA enquanto o débito não é quitado:
   await release.returnFromRepair(who, ctx.processId);
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL" });
   await expectReason(release.consume(who, ctx.processId), "release_debts_unsettled");
 
   // quitando, a restituição definitiva passa:
-  await charge.settle(who, ctx.processId, {});
+  await quitFull(charge, tenantId, ctx.processId, who);
   const consumed = await release.consume(who, ctx.processId);
   assert.equal(consumed.release.status, "COMPLETED");
   assert.equal(consumed.release.settledTotal, "150.00");
@@ -311,6 +377,7 @@ test("(v) frozen_at NULL durante todo o reparo (saída + retorno); só o caminho
   const tenantId = await reset();
   const impound = getMemoryImpoundRepositoryForTests();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
 
@@ -322,6 +389,7 @@ test("(v) frozen_at NULL durante todo o reparo (saída + retorno); só o caminho
 
   // só a abertura da restituição definitiva (salto A do PR-10a) aplica T_stop:
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.ok((await impound.findProcessById(tenantId, ctx.processId))?.frozenAt, "T_stop só na restituição definitiva (RELEASE_IN_PROGRESS)");
 });
 
@@ -330,9 +398,10 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, {
     t0: new Date(Date.now() - 2 * MS_PER_DAY),
-    requirements: [{ code: "AUTHORITY_RELEASE", label: "Autorização do órgão", required: true }],
+    requirements: [{ code: "MANUAL_RELEASE_CHECK", label: "Conferência manual", required: true }],
     withSpot: true,
   });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   const release = createMemoryReleaseService();
   const charge = createMemoryChargeService();
@@ -343,9 +412,10 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
 
   // caminho padrão (I5): abre a liberação; o checklist do perfil é snapshot no start.
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.checks.length, 1, "checklist do perfil snapshot na abertura (I9)");
-  await charge.settle(who, ctx.processId, {});
-  await release.setRequirement(who, ctx.processId, { code: "AUTHORITY_RELEASE", satisfied: true });
+  await quitFull(charge, tenantId, ctx.processId, who);
+  await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
 
   // sem aprovação da autoridade → 409 (gate completo aplicado):
   await expectReason(release.consume(who, ctx.processId), "release_authority_missing");
@@ -361,6 +431,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
 test("(vii) verify: cadeia permanece valid após saída p/ reparo + retorno + restituição definitiva", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   const release = createMemoryReleaseService();
   const charge = createMemoryChargeService();
@@ -369,7 +440,8 @@ test("(vii) verify: cadeia permanece valid após saída p/ reparo + retorno + re
   await exitForRepair(release, who, ctx.processId, { recipientName: "T", deadlineDays: 30 });
   await release.returnFromRepair(who, ctx.processId);
   await release.start(who, ctx.processId, { recipient_name: "R" });
-  await charge.settle(who, ctx.processId, {});
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
+  await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL" });
   await release.consume(who, ctx.processId);
 
@@ -404,4 +476,47 @@ test("cross-tenant: startForRepair em processo de outro tenant ⇒ 404 process_n
   const release = createMemoryReleaseService();
   const other = actor(randomUUID());
   await expectReason(release.startForRepair(other, ctx.processId, { repair_deadline: new Date(Date.now() + 20 * MS_PER_DAY).toISOString() }), "process_not_found");
+});
+
+// ── T-19 (B-LEG-M01-06a, P-06-1=A) — a saída para reparo tem a mesma trava de transportador do consume ─────────
+test("for-repair exit enforces the answered third-party carrier gate atomically", async () => {
+  const placa = "ABC1D23";
+  const umDia = MS_PER_DAY;
+  for (const [cadastro, reason] of [
+    [[], "carrier_not_registered"],
+    [[{ isActive: false, authorizedUntil: null }], "carrier_not_registered"],
+    [[{ isActive: true, authorizedUntil: null }], "carrier_authorization_missing"],
+    [[{ isActive: true, authorizedUntil: new Date(Date.now() - 3 * umDia) }], "carrier_authorization_expired"],
+    [[{ isActive: true, authorizedUntil: new Date(Date.now() + 3 * umDia) }], null],
+  ] as const) {
+    const tenantId = await reset();
+    const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - umDia) });
+    const release = createMemoryReleaseService();
+    const repo = getMemoryReleaseRepositoryForTests();
+    const who = actor(tenantId);
+    const { view } = await release.startForRepair(who, ctx.processId, {
+      repair_deadline: new Date(Date.now() + 20 * umDia).toISOString(), recipient_name: "T", transport_mode: "THIRD_PARTY", carrier_plate: placa,
+    });
+    await release.approve(who, ctx.processId, {});
+    setMemoryReleaseCarrierVehiclesForTests(cadastro.map((veiculo) => ({ tenantId, id: randomUUID(), plate: placa, ...veiculo })));
+    const sairDireto = () => repo.exitForRepairAtomic({ tenantId, processId: ctx.processId, releaseId: view.release.id, expectedFrom: "ACTIVE_CUSTODY", occurredAt: new Date() });
+    if (reason) {
+      // O gate do serviço e a rechecagem do repositório recusam pelo mesmo motivo, e a custódia não muda.
+      await assert.rejects(release.startForRepair(who, ctx.processId, {}), (error: any) => error.statusCode === 409 && error.code === "IMPOUND_GUARD_FAILED" && error.reason === reason);
+      await assert.rejects(sairDireto(), (error: any) => error.statusCode === 409 && error.code === "RELEASE_GUARD_FAILED" && error.reason === reason);
+      assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
+    } else {
+      assert.equal((await release.startForRepair(who, ctx.processId, {})).transitioned, true);
+    }
+  }
+  // Conveniado e sem declaração não exigem cadastro nem o contato de quem retira.
+  for (const transporte of [{ transport_mode: "CONVENIADO" }, {}]) {
+    const tenantId = await reset();
+    const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - umDia) });
+    const release = createMemoryReleaseService();
+    const who = actor(tenantId);
+    await release.startForRepair(who, ctx.processId, { repair_deadline: new Date(Date.now() + 20 * umDia).toISOString(), recipient_name: "T", ...transporte });
+    await release.approve(who, ctx.processId, {});
+    assert.equal((await release.startForRepair(who, ctx.processId, {})).transitioned, true);
+  }
 });

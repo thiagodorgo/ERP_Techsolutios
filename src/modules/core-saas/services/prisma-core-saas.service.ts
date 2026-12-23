@@ -7,8 +7,16 @@ import {
   type Role,
   type RoleDefinition,
   validateRole,
+  isValidPermission,
 } from "../permissions/catalog.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
+import {
+  EmailInGroupError,
+  LoginAmbiguousInGroupError,
+  LoginNotFoundInGroupError,
+} from "./group-peer-probe.js";
+import { grantEndedByGroupExit, grantEndedOutsideGroup } from "./grant-group-guard.js";
 import type { AsyncCoreSaasStore } from "../store/async-core-saas.store.js";
 import {
   CoreSaasError,
@@ -17,6 +25,9 @@ import {
   type CreateTenantInput,
   type CreateUserInput,
   type CreatedUser,
+  type GrantedUserAccess,
+  type GrantUserAccessInput,
+  type LegacyUserSummary,
   type ListTenantOptions,
   type LoginCandidate,
   type SetOrganizationViewInput,
@@ -25,6 +36,8 @@ import {
   type UpdateUserInput,
   type User,
   type UserStatus,
+  type UserPermissionGrant,
+  type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
 import type { PrismaClient } from "@prisma/client";
 
@@ -32,6 +45,9 @@ import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.t
 import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
 import { hashPassword } from "../../auth/services/password.service.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
+import { withTenantRls } from "../../../database/rls.js";
+import { UserPermissionGrantRepository } from "../repositories/user-permission-grant.repository.js";
+import { provisionDefaultCostCenterForTenant } from "../../registry/financial-classifications/financial-classifications.service.js";
 
 export class PrismaCoreSaasService {
   // B-USERS-ACESSO-SEG (P-SEG-2) — `identityClient` é o client dos fluxos de identidade (listagem de
@@ -40,6 +56,7 @@ export class PrismaCoreSaasService {
   constructor(
     private readonly store: AsyncCoreSaasStore = new PrismaCoreSaasStore(),
     private readonly identityClient?: PrismaClient,
+    private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterForTenant,
   ) {}
 
   private async identityPrisma(): Promise<PrismaClient> {
@@ -67,6 +84,8 @@ export class PrismaCoreSaasService {
       modules: uniqueStrings(input.modules ?? []),
       actorUserId: actor?.userId,
     });
+
+    await this.provisionDefaultCostCenter(tenant.id, actor?.userId);
 
     return tenant;
   }
@@ -163,6 +182,9 @@ export class PrismaCoreSaasService {
       input.roles.map((role) => assertAssignableRole(this.validateRole(role))),
     );
 
+    assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+
     // B-USERS-ACESSO-SEG (S2, Achado 1 + UEM-01) — o usuário novo nasce com uma senha PROVISÓRIA: o store grava
     // só o hash, com a marca "trocar no próximo acesso" (P1), na MESMA transação da criação; a provisória em
     // claro volta UMA vez, no 201 (`temporaryPassword`), e não fica em lugar nenhum. O scrypt roda antes da
@@ -190,10 +212,56 @@ export class PrismaCoreSaasService {
 
       return { ...user, temporaryPassword };
     } catch (error) {
+      if (error instanceof EmailInGroupError) {
+        await this.store.recordCancelledCreation(input.tenantId, email, actor?.userId);
+        throw emailInGroup();
+      }
+
       if (isUserEmailUniqueViolation(error)) {
         throw userEmailConflict();
       }
 
+      if (isCreationBudgetExhausted(error)) {
+        throw creationUnavailable();
+      }
+
+      throw error;
+    }
+  }
+
+  async grantUserAccess(
+    input: GrantUserAccessInput,
+    actor: AuthenticatedActor,
+  ): Promise<GrantedUserAccess> {
+    if (input.tenantId !== actor.tenantId) throw accessDeniedAcrossTenants();
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor.roles, currentRoles: [], nextRoles: ["field_technician"] });
+    const tenant = await this.store.findTenantById(input.tenantId);
+    if (!tenant) throw notFound("tenant_not_found", `Tenant not found: ${input.tenantId}`);
+    if (tenant.status !== "active") {
+      throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Cannot grant access in an inactive tenant.");
+    }
+
+    const name = input.name.trim();
+    if (!name) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "user_name_required", "User name is required.");
+    }
+    const email = input.email.trim().toLowerCase();
+    if (!isEmail(email)) {
+      throw new CoreSaasError(400, "BAD_REQUEST", "invalid_user_email", "User email is invalid.");
+    }
+
+    try {
+      return await this.store.grantAccess({
+        tenantId: input.tenantId,
+        name,
+        email,
+        actorUserId: actor.userId,
+      });
+    } catch (error) {
+      if (error instanceof LoginNotFoundInGroupError) throw loginNotFoundInGroup();
+      if (error instanceof LoginAmbiguousInGroupError) throw loginAmbiguousInGroup();
+      if (isUserEmailUniqueViolation(error)) throw userEmailConflict();
+      if (isCreationBudgetExhausted(error)) throw creationUnavailable();
       throw error;
     }
   }
@@ -275,6 +343,8 @@ export class PrismaCoreSaasService {
       status = input.status;
     }
 
+    if (input.status === "active" && (await this.store.isGrantOutsideGroup(input.tenantId, input.userId))) throw accessOutsideGroup();
+
     return this.store.updateUser({
       userId: input.userId,
       tenantId: input.tenantId,
@@ -282,6 +352,7 @@ export class PrismaCoreSaasService {
       roles,
       status,
       actorUserId: actor?.userId,
+      actorRoles: actor?.roles,
     });
   }
 
@@ -290,13 +361,49 @@ export class PrismaCoreSaasService {
   async setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User> {
     assertTenantId(input.tenantId);
 
-    return this.store.setOrganizationView({ ...input, actorUserId: actor?.userId });
+    return this.store.setOrganizationView({ ...input, actorUserId: actor?.userId, actorRoles: actor?.roles });
   }
 
   async listUsersForTenant(tenantId: string): Promise<User[]> {
     assertTenantId(tenantId);
 
     return this.store.listUsersByTenant(tenantId);
+  }
+
+  async listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]> {
+    assertTenantId(tenantId);
+    const client = await this.identityPrisma();
+    const rows = await withTenantRls(client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({
+      where: { tenant_id: tenantId },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        user_id: true,
+        normalized_email: true,
+        status: true,
+        reason: true,
+        last_activity_at: true,
+        next_action: true,
+        historical_record: { select: { payload: true } },
+      },
+    }));
+
+    return rows.map((row) => {
+      const payload = row.historical_record.payload;
+      const name = isJsonObject(payload) && typeof payload.us_nome === "string"
+        ? payload.us_nome
+        : null;
+      return {
+        reference: row.id,
+        userId: row.user_id,
+        name,
+        email: row.normalized_email,
+        status: row.status,
+        reason: row.reason,
+        lastActivityAt: row.last_activity_at,
+        nextAction: row.next_action,
+      };
+    });
   }
 
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {
@@ -309,6 +416,132 @@ export class PrismaCoreSaasService {
     }
 
     return user;
+  }
+
+  async listUserPermissionGrants(userId: string, tenantId: string): Promise<UserPermissionGrant[]> {
+    assertTenantId(tenantId);
+    await this.getUserForTenant(userId, tenantId);
+    const client = await this.identityPrisma();
+    return withTenantRls(client, tenantId, async (tx) => {
+      const rows = await new UserPermissionGrantRepository(tx).listByUserForTenant(userId, tenantId);
+      return rows.map(mapPermissionGrant);
+    });
+  }
+
+  async upsertUserPermissionGrant(
+    input: UpsertUserPermissionGrantInput,
+    actor: AuthenticatedActor,
+  ): Promise<UserPermissionGrant> {
+    const normalized = validatePermissionGrantInput(input);
+    if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
+    const client = await this.identityPrisma();
+
+    return withTenantRls(client, normalized.tenantId, async (tx) => {
+      const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
+      if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+      const repository = new UserPermissionGrantRepository(tx);
+      const before = await tx.userPermissionGrant.findUnique({
+        where: {
+          tenant_id_user_id_permission_id_effect: {
+            tenant_id: normalized.tenantId,
+            user_id: normalized.userId,
+            permission_id: permission.id,
+            effect: normalized.effect,
+          },
+        },
+        include: { permission: true },
+      });
+      let row;
+      try {
+        row = await repository.upsert({
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          permission_id: permission.id,
+          effect: normalized.effect,
+          starts_at: normalized.startsAt,
+          expires_at: normalized.expiresAt,
+          reason: normalized.reason,
+          actor_user_id: actor.userId,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === "User does not belong to tenant.") {
+          throw notFound("user_not_found", "User not found.");
+        }
+        throw error;
+      }
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: normalized.tenantId,
+          user_id: normalized.userId,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: normalized.tenantId,
+          actor_user_id: actor.userId,
+          action: "user_permission_grant.upserted",
+          entity: "user_permission_grant",
+          entity_id: row.id,
+          metadata: {
+            userId: normalized.userId,
+            before: before ? permissionGrantAuditSnapshot(before) : null,
+            after: permissionGrantAuditSnapshot(row),
+            revoked_sessions: revokedSessions.count,
+          },
+        },
+      });
+      return mapPermissionGrant(row);
+    });
+  }
+
+  async revokeUserPermissionGrant(
+    grantId: string,
+    tenantId: string,
+    actor: AuthenticatedActor,
+    reason?: string,
+  ): Promise<void> {
+    assertTenantId(tenantId);
+    if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
+    const client = await this.identityPrisma();
+    await withTenantRls(client, tenantId, async (tx) => {
+      const before = await tx.userPermissionGrant.findFirst({
+        where: { id: grantId, tenant_id: tenantId, revoked_at: null },
+        include: { permission: true },
+      });
+      const result = await new UserPermissionGrantRepository(tx).revoke(
+        grantId,
+        tenantId,
+        actor.userId,
+        new Date(),
+      );
+      if (result.count === 0 || !before) throw notFound("grant_not_found", "Grant not found.");
+      const revokedSessions = await tx.authSession.updateMany({
+        where: {
+          tenant_id: tenantId,
+          user_id: before.user_id,
+          revoked_at: null,
+        },
+        data: { revoked_at: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          actor_user_id: actor.userId,
+          action: "user_permission_grant.revoked",
+          entity: "user_permission_grant",
+          entity_id: grantId,
+          metadata: {
+            before: permissionGrantAuditSnapshot(before),
+            after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            // CA-03 (M-03): o motivo do restore é gravado no evento de auditoria (allowlist: string ou null).
+            restoreReason: reason ?? null,
+            revoked_sessions: revokedSessions.count,
+          },
+        },
+      });
+    });
   }
 
   async listRoles(): Promise<RoleDefinition[]> {
@@ -376,9 +609,18 @@ export class PrismaCoreSaasService {
     ]);
     const rows = await listLoginCandidatesViaFunction(prisma, email);
 
-    return rows.map((row) => ({ tenantId: row.tenant_id, userId: row.user_id }));
+    const candidates: LoginCandidate[] = [];
+    for (const row of rows) {
+      if (await this.grantEnded(prisma, row.tenant_id, row.user_id)) continue;
+      candidates.push({ tenantId: row.tenant_id, userId: row.user_id });
+    }
+    return candidates;
   }
 
+  // B-APP-ORG-2S-c (SC) — o candidato do Entrar: filtra o par `concessao` cuja origem saiu do grupo.
+  private async grantEnded(prisma: PrismaClient, tenantId: string, userId: string): Promise<boolean> {
+    return grantEndedOutsideGroup(prisma, tenantId, userId);
+  }
   async listTenantsForIdentity(actor: AuthJwtActor): Promise<TenantMembership[]> {
     const [{ prisma }, { setIdentityRlsContext, setTenantRlsContext }, { normalizePairIdentity }] =
       await Promise.all([
@@ -512,6 +754,8 @@ export class PrismaCoreSaasService {
         return null;
       }
 
+      if (await grantEndedByGroupExit(tx, { tenantId: requestedTenantId, userId: user.id })) return null;
+
       const tenant = await tx.tenant.findFirst({ where: { id: link.tenant_id } });
 
       if (!tenant || tenant.status !== "active") {
@@ -594,6 +838,79 @@ export function passwordChangeRequired(): CoreSaasError {
   );
 }
 
+// B-APP-ORG-2S (S1) — a trava do e-mail unico no grupo: recusa fixa, sem revelar o outro patio.
+export function emailInGroup(): CoreSaasError {
+  return new CoreSaasError(
+    409,
+    "CONFLICT",
+    "email_in_group",
+    "Este e-mail já tem acesso no grupo.",
+  );
+}
+
+export function loginNotFoundInGroup(): CoreSaasError {
+  return new CoreSaasError(
+    404,
+    "NOT_FOUND",
+    "login_not_found_in_group",
+    "Não há login com este e-mail no grupo.",
+  );
+}
+
+export function loginAmbiguousInGroup(): CoreSaasError {
+  return new CoreSaasError(
+    409,
+    "CONFLICT",
+    "login_ambiguous_in_group",
+    "Há mais de um login com este e-mail no grupo. Fale com o gestor do grupo.",
+  );
+}
+
+// B-APP-ORG-2S-c (SC, X6) — reativar um par `concessao` cuja origem saiu do grupo: 409 fixo.
+export function accessOutsideGroup(): CoreSaasError {
+  return new CoreSaasError(
+    409,
+    "CONFLICT",
+    "access_outside_group",
+    "Este acesso pertence a um pátio que saiu do grupo.",
+  );
+}
+// B-APP-ORG-2S (S1, K14) — a criacao que esperou alem do prazo da transacao: 503 fixo, nada criado.
+export function creationUnavailable(): CoreSaasError {
+  return new CoreSaasError(
+    503,
+    "SERVICE_UNAVAILABLE",
+    "creation_unavailable",
+    "A criação não pôde ser concluída. Nada foi criado; tente de novo.",
+  );
+}
+
+// O orcamento da criacao estourou (lock/statement timeout locais, transacao ou conexao): o driver
+// entrega o cancelamento como erro bruto; a rota responde 503 fixo, sem mensagem crua.
+function isCreationBudgetExhausted(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const candidate = error as {
+    readonly code?: unknown;
+    readonly cause?: { readonly code?: unknown };
+    readonly meta?: { readonly code?: unknown; readonly message?: unknown };
+    readonly message?: unknown;
+  };
+
+  if (candidate.code === "P2028") {
+    return true;
+  }
+
+  const databaseCode = candidate.cause?.code ?? candidate.meta?.code;
+  if (databaseCode === "55P03" || databaseCode === "57014") {
+    return true;
+  }
+
+  return typeof candidate.message === "string" && /lock timeout|statement timeout|canceling statement/i.test(candidate.message);
+}
+
 // B-USERS-ACESSO-SEG (S6) — o mesmo código e o mesmo motivo do caminho de memória.
 export function userEmailConflict(): CoreSaasError {
   return new CoreSaasError(
@@ -650,10 +967,93 @@ function uniqueStrings(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
+type PermissionGrantRow = {
+  readonly id: string;
+  readonly user_id: string;
+  readonly effect: string;
+  readonly starts_at: Date;
+  readonly expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly reason: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+  readonly permission: { readonly key: string };
+};
+
+function mapPermissionGrant(row: PermissionGrantRow): UserPermissionGrant {
+  if (!isValidPermission(row.permission.key) || (row.effect !== "allow" && row.effect !== "deny")) {
+    throw new Error("Invalid persisted user permission grant.");
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    permission: row.permission.key,
+    effect: row.effect,
+    startsAt: row.starts_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+    reason: row.reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function permissionGrantAuditSnapshot(row: PermissionGrantRow) {
+  return {
+    userId: row.user_id,
+    permission: row.permission.key,
+    effect: row.effect,
+    startsAt: row.starts_at.toISOString(),
+    expiresAt: row.expires_at?.toISOString() ?? null,
+    revoked: row.revoked_at !== null,
+    reason: row.reason,
+  };
+}
+
+function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Required<
+  Omit<UpsertUserPermissionGrantInput, "expiresAt">
+> & { readonly expiresAt: Date | null } {
+  assertTenantId(input.tenantId);
+  const permission = input.permission.trim();
+  const reason = input.reason.trim();
+  const startsAt = input.startsAt ?? new Date();
+  const expiresAt = input.expiresAt ?? null;
+
+  if (!isValidPermission(permission)) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+  }
+  if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+  if (
+    input.effect === "allow" &&
+    expiresAt === null &&
+    permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-prisma-exception
+  ) {
+    // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+  } else if (input.effect === "allow" && expiresAt === null) {
+    throw new CoreSaasError(
+      400,
+      "BAD_REQUEST",
+      "allow_expiration_required",
+      "Allow grants require an expiration.",
+    );
+  }
+  if (Number.isNaN(startsAt.getTime()) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
+  }
+  if (expiresAt && expiresAt <= startsAt) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Expiration must follow start.");
+  }
+  return { ...input, permission, reason, startsAt, expiresAt };
+}
+
 function uniqueRoles(values: readonly Role[]): Role[] {
   return [...new Set(values)];
 }
 
 function isEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -1,12 +1,24 @@
 import "./styles.css";
 import {
+  acceptLocationNotice,
   decideApproval,
+  getDashboard,
+  getLocationNotice,
   listApprovals,
+  listPresentations,
+  listQueue,
+  listQueues,
   login,
   requestRemoval,
   type DecideInput,
   type LoginOutcome,
   type PendingApprovalItem,
+  type PortalDashboardEntry,
+  type PortalPage,
+  type PortalPresentationItem,
+  type PortalQueueItem,
+  type PortalQueueMeta,
+  type ReadOutcome,
   type RemovalInput,
 } from "./api.js";
 
@@ -20,6 +32,14 @@ const root = document.querySelector<HTMLDivElement>("#app");
 // Sessão da autoridade (efêmera, em memória). Emitida no login OK; consumida pela solicitar-remoção (18b).
 let authoritySession: string | null = null;
 let authorityName: string | null = null;
+
+// B-LEG-M09-02 (fatia 3) — filas do órgão DESCOBERTAS em GET /queues (nunca lista fixa). null = ainda não lidas
+// (ou a leitura não concluiu); [] = credencial sem unidade vinculada (falha fechada no servidor).
+let portalQueues: readonly PortalQueueMeta[] | null = null;
+
+// Guarda contra resposta atrasada: cada tela pedida incrementa o contador; a resposta de uma tela que o usuário já
+// deixou é descartada (troca rápida de aba não mostra a fila errada).
+let viewSeq = 0;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -44,25 +64,34 @@ function header(): HTMLElement {
 }
 
 // Ω5P PR-19 — navegação entre "Solicitar remoção" (18b) e "Aprovações pendentes" (19), só quando autenticado.
-function nav(active: "removal" | "approvals"): HTMLElement {
-  const removalBtn = el(
-    "button",
-    { class: active === "removal" ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick: () => renderRemovalForm() },
-    ["Solicitar remoção"],
-  );
-  const approvalsBtn = el(
-    "button",
-    { class: active === "approvals" ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick: () => renderApprovals() },
-    ["Aprovações pendentes"],
-  );
-  removalBtn.setAttribute("aria-current", active === "removal" ? "page" : "false");
-  approvalsBtn.setAttribute("aria-current", active === "approvals" ? "page" : "false");
-  return el("nav", { class: "nav-tabs", ariaLabel: "Navegação do portal" }, [removalBtn, approvalsBtn]);
+// B-LEG-M09-02 (fatia 3) — mais uma aba por fila DESCOBERTA em GET /queues, na ordem e com o rótulo do servidor.
+// Sem filas lidas (ou credencial sem unidade) fica uma aba "Filas do órgão", que lê de novo e explica o vazio.
+type NavKey = "removal" | "approvals" | "queues" | `queue:${string}`;
+
+function navTab(label: string, key: NavKey, active: NavKey, onclick: () => void): HTMLButtonElement {
+  const button = el("button", { class: key === active ? "nav-tab nav-tab-active" : "nav-tab", type: "button", onclick }, [label]);
+  button.setAttribute("aria-current", key === active ? "page" : "false");
+  return button;
+}
+
+function nav(active: NavKey): HTMLElement {
+  const tabs = [
+    navTab("Solicitar remoção", "removal", active, () => renderRemovalForm()),
+    navTab("Aprovações pendentes", "approvals", active, () => renderApprovals()),
+  ];
+  if (portalQueues && portalQueues.length > 0) {
+    for (const meta of portalQueues) tabs.push(navTab(meta.label, `queue:${meta.id}`, active, () => openQueueEntry(meta)));
+  } else {
+    tabs.push(navTab("Filas do órgão", "queues", active, () => renderQueuesHub()));
+  }
+  return el("nav", { class: "nav-tabs", ariaLabel: "Navegação do portal" }, tabs);
 }
 
 // ── LOGIN ────────────────────────────────────────────────────────────────────────────────────────────────────────
 function renderLogin(prefillUsername = ""): void {
   if (!root) return;
+  viewSeq += 1;
+  portalQueues = null; // fora da sessão nenhuma fila do órgão fica em memória
   root.replaceChildren();
 
   const usernameInput = el("input", {
@@ -126,7 +155,9 @@ function onLogin(outcome: LoginOutcome, username: string): void {
   if (outcome.kind === "authenticated") {
     authoritySession = outcome.session;
     authorityName = outcome.authorityName;
-    renderAuthenticated();
+    portalQueues = null;
+    noticeRequired = outcome.locationNoticeRequired;
+    evaluateLocationGate();
     return;
   }
   if (outcome.kind === "rate_limited") {
@@ -142,9 +173,341 @@ function onLogin(outcome: LoginOutcome, username: string): void {
   renderLoginError(username, "Usuário ou senha inválidos.");
 }
 
+// ── PORTÃO DE LOCALIZAÇÃO (B-GRAVE-LOC-GATE-AUTORIDADE) ─────────────────────────────────────────────────────────
+// Depois do login, o portal só abre depois de (1) o SERVIDOR confirmar o aceite do aviso vigente (JWE/credencial) e
+// (2) o APARELHO conceder a permissão de localização. A permissão é conferida SÓ no cliente e a coordenada é
+// DESCARTADA no callback — o servidor nunca a recebe (§E6). permissionStatus.onchange ≠ granted volta ao bloqueio.
+
+type GeoState = "granted" | "prompt" | "denied" | "unknown";
+type ThemeKey = "light" | "dark" | "contrast";
+
+let noticeVersion = "";
+let noticeText = "";
+let noticeRequired = false;
+let locationState: GeoState = "unknown";
+let gateActive = false;
+
+const THEME_STORAGE_KEY = "authority-portal-theme";
+
+function currentTheme(): ThemeKey {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "contrast") return saved;
+  } catch {
+    // armazenamento indisponível (navegação privada) — segue o padrão de fábrica
+  }
+  return "light";
+}
+
+function applyTheme(theme: ThemeKey): void {
+  document.documentElement.setAttribute("data-theme", theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // sem armazenamento: o tema vale só nesta navegação
+  }
+}
+
+async function geoPermission(): Promise<GeoState> {
+  if (typeof navigator === "undefined" || !("permissions" in navigator)) return "unknown";
+  try {
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    if (status.state === "granted" || status.state === "denied" || status.state === "prompt") return status.state;
+  } catch {
+    // alguns navegadores não expõem o estado — tratado como "perguntar"
+  }
+  return "unknown";
+}
+
+function watchLocationPermission(): void {
+  if (typeof navigator === "undefined" || !("permissions" in navigator)) return;
+  void navigator.permissions.query({ name: "geolocation" }).then((status) => {
+    status.onchange = () => {
+      const next = status.state;
+      if (next !== "granted" && next !== "denied" && next !== "prompt") return;
+      locationState = next;
+      if (!authoritySession) return;
+      if (next === "granted") {
+        if (gateActive && !noticeRequired) renderGateStep();
+        return;
+      }
+      // prompt ou denied ⇒ bloqueio (ou atualiza o estado do portão aberto)
+      if (gateActive) renderGateStep();
+      else void evaluateLocationGate();
+    };
+  }).catch(() => undefined);
+}
+
+function evaluateLocationGate(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  gateActive = true;
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void Promise.all([getLocationNotice(authoritySession), geoPermission()]).then(([notice, permission]) => {
+    if (seq !== viewSeq) return;
+    if (notice.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    if (notice.kind !== "ok") {
+      if (isOffline()) renderGateOffline();
+      else renderGateError();
+      return;
+    }
+    noticeVersion = notice.value.version;
+    noticeText = notice.value.notice;
+    noticeRequired = notice.value.locationNoticeRequired;
+    locationState = permission;
+    renderGateStep();
+  });
+}
+
+function renderGateStep(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  gateActive = true;
+  if (noticeRequired) {
+    renderNoticeGate();
+    return;
+  }
+  if (locationState === "granted") {
+    gateActive = false;
+    renderAuthenticated();
+    return;
+  }
+  if (locationState === "denied") {
+    renderPermissionGate(true);
+    return;
+  }
+  renderPermissionGate(false);
+}
+
+function gateNotice(): HTMLElement {
+  const text = noticeText || "As operações realizadas neste portal são registradas e auditadas em nome da autoridade de trânsito credenciada.";
+  return el("div", { class: "gate-notice", role: "note" }, [
+    el("p", { class: "gate-notice-title" }, ["Aviso de localização em vigor"]),
+    el("p", { class: "gate-notice-body" }, [text]),
+  ]);
+}
+
+function gateStatus(line: string, support = ""): HTMLElement {
+  const children: (Node | string)[] = [el("span", { class: "gate-status-line" }, [line])];
+  if (support) children.push(el("span", { class: "gate-status-support" }, [support]));
+  return el("div", { class: "gate-status", role: "status" }, children);
+}
+
+function gateActions(primaryLabel: string, primaryAction: () => void): HTMLElement {
+  return el("div", { class: "gate-actions" }, [
+    el("button", { class: "btn-primary", type: "button", onclick: primaryAction }, [primaryLabel]),
+    el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+  ]);
+}
+
+function themeSwitcher(): HTMLElement {
+  const active = currentTheme();
+  const group = el("div", { class: "theme-switch", role: "group", ariaLabel: "Aparência" }, [
+    themeButton("Claro", "light", active),
+    themeButton("Escuro", "dark", active),
+    themeButton("Alto contraste", "contrast", active),
+  ]);
+  group.prepend(el("span", { class: "theme-switch-label", ariaHidden: "true" }, ["Aparência:"]));
+  return group;
+}
+
+function themeButton(label: string, key: ThemeKey, active: ThemeKey): HTMLButtonElement {
+  const button = el("button", {
+    class: active === key ? "theme-btn theme-btn-active" : "theme-btn",
+    type: "button",
+    onclick: () => {
+      applyTheme(key);
+      renderGateStep();
+    },
+  }, [label]);
+  button.setAttribute("aria-pressed", active === key ? "true" : "false");
+  return button;
+}
+
+function gateShell(title: string, lead: string, body: Node[]): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("h1", { class: "screen-title" }, [title]),
+      el("p", { class: "screen-lead" }, [lead]),
+      ...body,
+      themeSwitcher(),
+    ]),
+  );
+}
+
+function renderNoticeGate(): void {
+  gateActive = true;
+  gateShell(
+    "Aviso de localização",
+    "Para usar o portal da autoridade, leia e aceite o aviso de localização vigente.",
+    [
+      gateNotice(),
+      gateStatus("Falta aceitar o aviso de localização.", "O aceite fica registrado em nome da autoridade credenciada, com a versão e a hora."),
+      gateActions("Li e aceito", () => runAcceptNotice()),
+      el("p", { class: "gate-help" }, ["Este portal não envia a sua posição ao sistema. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas."]),
+    ],
+  );
+}
+
+function renderPermissionGate(denied: boolean): void {
+  gateActive = true;
+  gateShell(
+    "Localização do aparelho",
+    "Para entrar, o portal confere a permissão de localização deste dispositivo — sem enviar a sua posição.",
+    [
+      gateStatus(
+        denied ? "A localização está bloqueada para este portal." : "Falta permitir a localização neste aparelho.",
+        denied
+          ? "Libere a localização para este site nas configurações do navegador e toque em «Verificar de novo»."
+          : "Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada.",
+      ),
+      gateActions(denied ? "Verificar de novo" : "Permitir a localização", () => (denied ? refreshPermission() : runRequestLocation())),
+      el("p", { class: "gate-help" }, ["A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação."]),
+    ],
+  );
+}
+
+function runAcceptNotice(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void acceptLocationNotice(authoritySession, noticeVersion).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "accepted") {
+      noticeRequired = false;
+      locationState = "unknown";
+      evaluateLocationGate();
+      return;
+    }
+    if (outcome.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    if (outcome.kind === "version_mismatch") {
+      // o texto/versão mudou: recarrega e o portão reavalia
+      noticeVersion = "";
+      noticeText = "";
+      evaluateLocationGate();
+      return;
+    }
+    renderGateError();
+  });
+}
+
+function runRequestLocation(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    locationState = "denied";
+    renderGateStep();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  // A coordenada é DESCARTADA: o callback de sucesso IGNORA a posição — nenhuma latitude/longitude é lida ou enviada.
+  navigator.geolocation.getCurrentPosition(
+    () => {
+      void geoPermission().then((permission) => {
+        if (seq !== viewSeq) return;
+        locationState = permission === "unknown" ? "granted" : permission;
+        renderGateStep();
+      });
+    },
+    () => {
+      void geoPermission().then((permission) => {
+        if (seq !== viewSeq) return;
+        locationState = permission === "unknown" ? "denied" : permission;
+        renderGateStep();
+      });
+    },
+    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 0 },
+  );
+}
+
+function refreshPermission(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void geoPermission().then((permission) => {
+    if (seq !== viewSeq) return;
+    locationState = permission;
+    renderGateStep();
+  });
+}
+
+function renderGateLoading(): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+        el("div", { class: "spinner", ariaHidden: "true" }),
+        el("p", { class: "loading-text" }, ["Conferindo as condições de acesso…"]),
+      ]),
+    ]),
+  );
+}
+
+function renderGateMessage(title: string, body: string, retry: (() => void) | null): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("div", { class: "card message", role: "alert" }, [
+        el("h2", { class: "message-title" }, [title]),
+        el("p", { class: "message-body" }, [body]),
+      ]),
+      ...(retry ? [el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"])] : []),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+    ]),
+  );
+}
+
+function renderGateOffline(): void {
+  renderGateMessage("Você está offline", "Conecte-se à internet para conferir o aviso de localização e entrar.", () => evaluateLocationGate());
+}
+
+function renderGateError(): void {
+  renderGateMessage("Não foi possível conferir", "Não foi possível confirmar o aviso de localização. Verifique sua conexão e tente novamente.", () => evaluateLocationGate());
+}
+
 // Sucesso do login → tela de SOLICITAR REMOÇÃO (18b). Guarda de sessão: sem a JWE em memória, volta ao login.
+// B-LEG-M09-02 (fatia 3) — antes, descobre as filas do órgão (GET /queues) para montar as abas. Se a leitura não
+// concluir, segue para a remoção com a aba "Filas do órgão", que tenta de novo; sessão inválida volta ao login.
 function renderAuthenticated(): void {
-  renderRemovalForm();
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderLoading("Carregando o portal do órgão…");
+  void listQueues(authoritySession).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    portalQueues = outcome.kind === "ok" ? outcome.value : null;
+    renderRemovalForm();
+  });
 }
 
 // ── SOLICITAR REMOÇÃO (18b) ──────────────────────────────────────────────────────────────────────────────────────
@@ -152,6 +515,7 @@ function renderAuthenticated(): void {
 // autoriza (Bearer); o órgão vem da credencial (nunca digitado aqui — anti-spoof).
 function renderRemovalForm(error = ""): void {
   if (!root) return;
+  viewSeq += 1;
   if (!authoritySession) {
     renderLogin();
     return;
@@ -286,8 +650,10 @@ function renderApprovals(): void {
     renderApprovalsOffline();
     return;
   }
+  const seq = ++viewSeq;
   renderApprovalsLoading();
   void listApprovals(authoritySession).then((outcome) => {
+    if (seq !== viewSeq) return;
     if (outcome.kind === "ok") {
       renderApprovalsList(outcome.items);
       return;
@@ -495,9 +861,430 @@ function renderApprovalDecided(decision: "APPROVED" | "REJECTED"): void {
   );
 }
 
+// ── FILAS DO ÓRGÃO (B-LEG-M09-02, fatia 3) ────────────────────────────────────────────────────────────────────────
+// 6 páginas SÓ LEITURA no recorte do órgão e das unidades filhas (o servidor aplica o escopo pela sessão): Em Pátio,
+// Liberados, Outros Destinos, Oficial de Justiça (lista paginada), Veículos a Apresentar (prazo) e Dashboard (blocos
+// clicáveis que abrem a fila). Modelo: Aprovações pendentes, acima (mesma moldura e os mesmos estados). As abas e as
+// rotas vêm de GET /queues; a tela escolhe o desenho pelo id (painel, prazos ou lista) e nunca monta lista fixa.
+// Linha de UMA linha (≤44px) sem botão de ação; clique, Enter ou Espaço abre o detalhe logo abaixo, um por vez; Esc
+// fecha. Nada de identificador interno, organização ou dado do proprietário na tela.
+const PAGE_SIZE = 20;
+
+// Os mesmos rótulos do console (frontend/src/modules/patios/processes/processes.adapter.ts) — linguagem de negócio.
+const STATUS_LABELS: Readonly<Record<string, string>> = {
+  IN_REMOVAL: "Em remoção",
+  RECEPTION: "Recepção",
+  ACTIVE_CUSTODY: "Custódia ativa",
+  RELEASE_IN_PROGRESS: "Liberação em andamento",
+  RELEASED_FOR_REPAIR: "Liberado para reparo",
+  RELEASED: "Liberado",
+  AUCTION_ELIGIBLE: "Elegível a leilão",
+  AUCTION_PREP: "Em preparação de leilão",
+  LOTTED: "Loteado",
+  AUCTIONED: "Arrematado",
+  AUCTION_CLOSED: "Leilão encerrado",
+  DIRECT_RECYCLING: "Reciclagem direta",
+  JUDICIAL_HOLD: "Bloqueio judicial",
+  TRANSFERRED_OUT: "Transferido",
+  CLOSED: "Encerrado",
+};
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? "Situação não informada";
+}
+
+function formatDate(iso: string | null, withTime: boolean): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return withTime
+    ? date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
+function nowLabel(): string {
+  return new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function plateLabel(plate: string | null): string {
+  return plate ?? "Sem placa";
+}
+
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+// 401 em qualquer leitura: a JWE em memória não vale mais → limpa a sessão e as filas e volta ao login (nenhum dado
+// antigo fica na tela).
+function expireSession(): void {
+  authoritySession = null;
+  authorityName = null;
+  portalQueues = null;
+  noticeRequired = false;
+  noticeVersion = "";
+  noticeText = "";
+  locationState = "unknown";
+  gateActive = false;
+  renderLogin();
+  const err = root?.querySelector<HTMLParagraphElement>(".form-error");
+  if (err) err.textContent = "Sua sessão expirou. Entre novamente para continuar.";
+}
+
+function screenTitle(text: string): HTMLHeadingElement {
+  return el("h1", { class: "screen-title", tabIndex: -1 }, [text]);
+}
+
+function renderQueueScreen(active: NavKey, content: Node[], focusTitle = false): void {
+  if (!root) return;
+  const main = el("main", { class: "screen" }, content);
+  root.replaceChildren(header(), nav(active), main);
+  root.querySelector<HTMLElement>(".nav-tab-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (focusTitle) main.querySelector<HTMLElement>(".screen-title")?.focus();
+}
+
+function renderReadLoading(active: NavKey, text: string): void {
+  renderQueueScreen(active, [
+    el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+      el("div", { class: "spinner", ariaHidden: "true" }),
+      el("p", { class: "loading-text" }, [text]),
+    ]),
+  ]);
+}
+
+function renderReadMessage(active: NavKey, title: string, body: string, retry: () => void): void {
+  renderQueueScreen(active, [
+    el("div", { class: "card message", role: "alert" }, [
+      el("h2", { class: "message-title" }, [title]),
+      el("p", { class: "message-body" }, [body]),
+    ]),
+    el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"]),
+  ]);
+}
+
+// Leitura com os estados obrigatórios: offline, carregando, erro com nova tentativa, muitas consultas e sessão
+// inválida (volta ao login). A resposta de uma tela que o usuário já deixou é descartada (viewSeq).
+function loadRead<T>(
+  active: NavKey,
+  loadingText: string,
+  what: string,
+  retry: () => void,
+  request: (session: string) => Promise<ReadOutcome<T>>,
+  onOk: (value: T) => void,
+): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  if (isOffline()) {
+    renderReadMessage(active, "Você está offline", `Conecte-se à internet para ver ${what}.`, retry);
+    return;
+  }
+  renderReadLoading(active, loadingText);
+  void request(authoritySession).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "ok") {
+      onOk(outcome.value);
+      return;
+    }
+    if (outcome.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    if (outcome.kind === "rate_limited") {
+      renderReadMessage(active, "Muitas consultas", "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.", retry);
+      return;
+    }
+    renderReadMessage(active, "Não foi possível carregar", `Não foi possível carregar ${what}. Verifique sua conexão e tente novamente.`, retry);
+  });
+}
+
+// Credencial sem unidade vinculada: o servidor devolve vazio (falha fechada). A tela explica e não mostra nada.
+function noUnitCard(): HTMLElement {
+  return el("div", { class: "card message" }, [
+    el("h2", { class: "message-title" }, ["Nenhuma fila disponível"]),
+    el("p", { class: "message-body" }, [
+      "Sua credencial ainda não está vinculada a uma unidade do órgão. Peça ao administrador do órgão para fazer o vínculo; até lá, nenhuma fila é exibida.",
+    ]),
+  ]);
+}
+
+// Aba "Filas do órgão" (filas ainda não lidas ou credencial sem unidade): lê GET /queues de novo e abre o painel.
+function renderQueuesHub(): void {
+  loadRead(
+    "queues",
+    "Carregando as filas do órgão…",
+    "as filas do órgão",
+    () => renderQueuesHub(),
+    (session) => listQueues(session),
+    (queues) => {
+      portalQueues = queues;
+      const first = queues.find((meta) => meta.id === "dashboard") ?? queues[0];
+      if (!first) {
+        renderQueueScreen("queues", [screenTitle("Filas do órgão"), noUnitCard()], true);
+        return;
+      }
+      openQueueEntry(first);
+    },
+  );
+}
+
+function openQueueEntry(meta: PortalQueueMeta, offset = 0, fromDashboard = false): void {
+  if (meta.id === "dashboard") renderDashboard(meta);
+  else if (meta.id === "presentations") renderPresentations(meta, offset, fromDashboard);
+  else renderQueuePage(meta, offset, fromDashboard);
+}
+
+function backToDashboard(): void {
+  const dashboard = portalQueues?.find((meta) => meta.id === "dashboard");
+  if (dashboard) renderDashboard(dashboard);
+  else renderQueuesHub();
+}
+
+// ── Dashboard: um bloco clicável por fila, com o contador do servidor (o mesmo total da fila — T-009). ─────────────
+function renderDashboard(meta: PortalQueueMeta): void {
+  loadRead(
+    `queue:${meta.id}`,
+    "Carregando o painel do órgão…",
+    "o painel do órgão",
+    () => renderDashboard(meta),
+    (session) => getDashboard(session, meta.endpoint),
+    (entries) => renderDashboardCards(meta, entries),
+  );
+}
+
+function countUnit(entry: PortalDashboardEntry): string {
+  if (entry.id === "presentations") return entry.count === 1 ? "pendente" : "pendentes";
+  return entry.count === 1 ? "veículo" : "veículos";
+}
+
+function renderDashboardCards(meta: PortalQueueMeta, entries: readonly PortalDashboardEntry[]): void {
+  const active: NavKey = `queue:${meta.id}`;
+  if (entries.length === 0) {
+    renderQueueScreen(active, [screenTitle(meta.label), noUnitCard()], true);
+    return;
+  }
+  const cards = entries.map((entry) => {
+    const card = el("button", { class: "dash-card", type: "button", onclick: () => openQueueEntry(entry, 0, true) }, [
+      el("span", { class: "dash-card-label" }, [entry.label]),
+      el("span", { class: "dash-card-count" }, [entry.count.toLocaleString("pt-BR")]),
+      el("span", { class: "dash-card-unit" }, [countUnit(entry)]),
+    ]);
+    card.setAttribute("aria-label", `${entry.label}: ${entry.count.toLocaleString("pt-BR")} ${countUnit(entry)}. Abrir a fila.`);
+    return card;
+  });
+  const content: Node[] = [
+    screenTitle(meta.label),
+    el("p", { class: "screen-lead" }, ["Veículos por fila no órgão e nas unidades vinculadas. Toque num bloco para abrir a fila."]),
+    el("div", { class: "dash-grid" }, cards),
+  ];
+  if (entries.every((entry) => entry.count === 0)) {
+    content.push(el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhum veículo nas filas do órgão no momento."])]));
+  }
+  content.push(
+    el("p", { class: "pager-info" }, [`Atualizado às ${nowLabel()}.`]),
+    el("button", { class: "btn-secondary", type: "button", onclick: () => renderDashboard(meta) }, ["Atualizar"]),
+  );
+  renderQueueScreen(active, content, true);
+}
+
+// ── Lista de uma linha com detalhe abaixo (D-PADRAO-BLOCOS-CLICAVEIS). ───────────────────────────────────────────
+type RowTone = "neutral" | "ok" | "danger";
+
+type RowSpec = {
+  readonly cells: readonly string[];
+  readonly badge: { readonly text: string; readonly tone: RowTone };
+  readonly summary: string;
+  readonly details: readonly (readonly [string, string])[];
+};
+
+let rowDetailSeq = 0;
+
+function rowList(gridClass: string, columns: readonly string[], rows: readonly RowSpec[]): HTMLElement {
+  const head = el("div", { class: `row-head ${gridClass}`, ariaHidden: "true" }, columns.map((column) => el("span", { class: "row-cell" }, [column])));
+  let open: { readonly row: HTMLButtonElement; readonly detail: HTMLElement } | null = null;
+  const close = (): void => {
+    if (!open) return;
+    open.row.setAttribute("aria-expanded", "false");
+    open.row.classList.remove("row-open");
+    open.detail.hidden = true;
+    open = null;
+  };
+  const items = rows.map((spec) => {
+    rowDetailSeq += 1;
+    const detailId = `detalhe-${rowDetailSeq}`;
+    const row = el("button", { class: `row ${gridClass}`, type: "button" }, [
+      ...spec.cells.map((text) => el("span", { class: "row-cell", title: text }, [text])),
+      el("span", { class: `badge badge-${spec.badge.tone}`, title: spec.badge.text }, [spec.badge.text]),
+    ]);
+    row.setAttribute("aria-expanded", "false");
+    row.setAttribute("aria-controls", detailId);
+    row.setAttribute("aria-label", spec.summary);
+    const detail = el("div", { class: "row-detail", id: detailId, hidden: true }, [
+      el("dl", { class: "detail-list" }, spec.details.flatMap(([term, value]) => [el("dt", {}, [term]), el("dd", {}, [value])])),
+    ]);
+    row.addEventListener("click", () => {
+      const wasOpen = open !== null && open.row === row;
+      close();
+      if (wasOpen) return;
+      row.setAttribute("aria-expanded", "true");
+      row.classList.add("row-open");
+      detail.hidden = false;
+      open = { row, detail };
+    });
+    return el("li", { class: "row-item" }, [row, detail]);
+  });
+  const list = el("ul", { class: "row-list" }, items);
+  list.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !open) return;
+    const row = open.row;
+    close();
+    row.focus();
+  });
+  return el("div", { class: "card row-card" }, [head, list]);
+}
+
+function pager(page: PortalPage<unknown>, go: (offset: number) => void): HTMLElement {
+  const size = page.limit > 0 ? page.limit : PAGE_SIZE;
+  const first = page.offset + 1;
+  const last = page.offset + page.items.length;
+  const prev = el("button", { class: "btn-secondary pager-btn", type: "button", disabled: page.offset === 0, onclick: () => go(Math.max(0, page.offset - size)) }, ["Anterior"]);
+  const next = el("button", { class: "btn-secondary pager-btn", type: "button", disabled: last >= page.total, onclick: () => go(page.offset + size) }, ["Próxima"]);
+  const refresh = el("button", { class: "btn-secondary pager-btn", type: "button", onclick: () => go(page.offset) }, ["Atualizar"]);
+  return el("div", { class: "pager" }, [
+    el("p", { class: "pager-info" }, [`${first}–${last} de ${page.total.toLocaleString("pt-BR")} · atualizado às ${nowLabel()}`]),
+    el("div", { class: "pager-actions" }, [prev, next, refresh]),
+  ]);
+}
+
+function originChip(label: string): HTMLElement {
+  const remove = el("button", { class: "chip-remove", type: "button", onclick: () => backToDashboard() }, ["✕"]);
+  remove.setAttribute("aria-label", "Tirar o filtro e voltar ao painel");
+  return el("div", { class: "chip" }, [el("span", { class: "chip-text" }, [`Aberto pelo painel: ${label}`]), remove]);
+}
+
+type RowsPage = {
+  readonly meta: PortalQueueMeta;
+  readonly lead: string;
+  readonly emptyText: string;
+  readonly gridClass: string;
+  readonly columns: readonly string[];
+  readonly rows: readonly RowSpec[];
+  readonly page: PortalPage<unknown>;
+  readonly fromDashboard: boolean;
+  readonly go: (offset: number) => void;
+};
+
+function renderRowsPage(view: RowsPage): void {
+  const content: Node[] = [screenTitle(view.meta.label)];
+  if (view.fromDashboard) content.push(originChip(view.meta.label));
+  content.push(el("p", { class: "screen-lead" }, [view.lead]));
+  if (view.rows.length === 0) {
+    const beyond = view.page.total > 0;
+    content.push(
+      el("div", { class: "card message" }, [
+        el("p", { class: "message-body" }, [beyond ? "Esta página não tem mais itens." : view.emptyText]),
+      ]),
+      beyond
+        ? el("button", { class: "btn-secondary", type: "button", onclick: () => view.go(0) }, ["Voltar à primeira página"])
+        : el("button", { class: "btn-secondary", type: "button", onclick: () => view.go(0) }, ["Atualizar"]),
+    );
+  } else {
+    content.push(rowList(view.gridClass, view.columns, view.rows), pager(view.page, view.go));
+  }
+  renderQueueScreen(`queue:${view.meta.id}`, content, true);
+}
+
+// ── Em Pátio · Liberados · Outros Destinos · Oficial de Justiça (A-6, A-7). ──────────────────────────────────────
+function renderQueuePage(meta: PortalQueueMeta, offset: number, fromDashboard: boolean): void {
+  const go = (nextOffset: number): void => renderQueuePage(meta, nextOffset, fromDashboard);
+  loadRead(
+    `queue:${meta.id}`,
+    "Carregando a fila…",
+    `a fila ${meta.label}`,
+    () => go(offset),
+    (session) => listQueue(session, meta.endpoint, { limit: PAGE_SIZE, offset }),
+    (page) => renderRowsPage({
+      meta,
+      lead: "Veículos do órgão e das unidades vinculadas, só para consulta.",
+      emptyText: "Nenhum veículo nesta fila no momento.",
+      gridClass: "grid-queue",
+      columns: ["Placa", "Veículo", "Entrada", "Pátio", "Situação"],
+      rows: page.items.map(queueRow),
+      page,
+      fromDashboard,
+      go,
+    }),
+  );
+}
+
+function queueRow(item: PortalQueueItem): RowSpec {
+  const plate = plateLabel(item.vehiclePlate);
+  const vehicle = [item.vehicleBrand, item.vehicleModel].filter((part): part is string => !!part).join(" ") || "Não informado";
+  const yard = item.yardName ?? "Não informado";
+  const status = statusLabel(item.status);
+  return {
+    cells: [plate, vehicle, formatDate(item.enteredAt, false), yard],
+    badge: { text: status, tone: "neutral" },
+    summary: `${plate}, ${vehicle}, ${status}`,
+    details: [
+      ["Placa", plate],
+      ["Marca e modelo", vehicle],
+      ["Entrada no pátio", formatDate(item.enteredAt, true)],
+      ["Pátio", yard],
+      ["Situação", status],
+    ],
+  };
+}
+
+// ── Veículos a Apresentar (A-8): prazo e situação (No prazo / Vencida, pelo servidor). ──────────────────────────
+function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboard: boolean): void {
+  const go = (nextOffset: number): void => renderPresentations(meta, nextOffset, fromDashboard);
+  loadRead(
+    `queue:${meta.id}`,
+    "Carregando os veículos a apresentar…",
+    "os veículos a apresentar",
+    () => go(offset),
+    (session) => listPresentations(session, meta.endpoint, { limit: PAGE_SIZE, offset }),
+    (page) => renderRowsPage({
+      meta,
+      lead: "Apresentações pendentes nos processos do órgão e das unidades vinculadas.",
+      emptyText: "Nenhum veículo a apresentar no momento.",
+      gridClass: "grid-presentation",
+      columns: ["Placa", "Prazo", "Situação"],
+      rows: page.items.map(presentationRow),
+      page,
+      fromDashboard,
+      go,
+    }),
+  );
+}
+
+function presentationRow(item: PortalPresentationItem): RowSpec {
+  const plate = plateLabel(item.vehiclePlate);
+  const overdue = item.state === "OVERDUE";
+  const situation = overdue ? "Vencida" : "No prazo";
+  return {
+    cells: [plate, formatDate(item.dueAt, false)],
+    badge: { text: situation, tone: overdue ? "danger" : "ok" },
+    summary: `${plate}, prazo ${formatDate(item.dueAt, false)}, ${situation}`,
+    details: [
+      ["Placa", plate],
+      ["Prazo para apresentar", formatDate(item.dueAt, true)],
+      ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
+    ],
+  };
+}
+
 function signOut(): void {
   authoritySession = null;
   authorityName = null;
+  portalQueues = null;
+  noticeRequired = false;
+  noticeVersion = "";
+  noticeText = "";
+  locationState = "unknown";
+  gateActive = false;
   renderLogin();
 }
 
@@ -538,6 +1325,8 @@ function renderMessage(title: string, body: string, username: string): void {
   );
 }
 
+applyTheme(currentTheme());
+watchLocationPermission();
 renderLogin();
 
 // Registro do service worker (PWA installable / offline-tolerante). Falha silenciosa não quebra o acesso.

@@ -10,6 +10,7 @@ import type { Attachment } from "./attachment.types.js";
  * nunca o UUID. `uploadedBy` permanece (não é renderizado pelo front).
  */
 export function toAttachmentDto(attachment: Attachment, nameById?: ReadonlyMap<string, string>) {
+  const metadata = attachment.metadata ?? {};
   return {
     id: attachment.id,
     entityType: attachment.entityType,
@@ -19,6 +20,8 @@ export function toAttachmentDto(attachment: Attachment, nameById?: ReadonlyMap<s
     contentType: attachment.contentType ?? null,
     sizeBytes: attachment.sizeBytes ?? null,
     status: attachment.status,
+    name: typeof metadata.description === "string" ? metadata.description : null,
+    documentType: typeof metadata.documentType === "string" ? metadata.documentType : null,
     downloadPath: `/api/v1/attachments/${encodeURIComponent(attachment.id)}/download`,
     uploadedBy: attachment.uploadedBy ?? null,
     uploadedByName: attachment.uploadedBy ? nameById?.get(attachment.uploadedBy) ?? null : null,

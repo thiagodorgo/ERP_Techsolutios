@@ -209,7 +209,7 @@ if (!connectionString) {
       await h.chequeService.deposit(s.actor, cheque.id);
       const winner = await holdWinner(h, s, "linked-clear", { chequeId: cheque.id });
       const loser = settle(h.chequeService.clear(s.actor, cheque.id));
-      await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "cheques", label: "clear perdedor na transição CAS do cheque" });
+      await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "financial_titles", label: "clear perdedor na transição CAS do cheque" });
       assert.equal(loser.settled(), false);
       winner.release();
       await winner.done;
@@ -546,7 +546,13 @@ async function seed(h: Harness, tag: string, direction: "receivable" | "payable"
       tenantId: tenant.id,
       userId: user.id,
       roles: ["finance" as const],
-      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const],
+      permissions: [
+        "cheques:read" as const,
+        "cheques:create" as const,
+        "cheques:update" as const,
+        "financial_entries:create" as const,
+        direction === "receivable" ? ("financial_receivables:read" as const) : ("financial_payables:read" as const),
+      ],
     },
   };
 }
@@ -593,6 +599,13 @@ async function teardown(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from cheques where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
+      // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
+      await h.client.$transaction([
+        h.client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
+        h.client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
+        h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
+      ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);

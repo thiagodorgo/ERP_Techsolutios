@@ -3,15 +3,15 @@ import { useState, type ReactNode } from "react";
 
 import { BalanceBridge, ColumnBars, ReconcileDonut, type ReconcileDonutFilter } from "../../../../components/charts";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
-import { StaleDataBanner } from "../../../work-orders/components/StaleDataBanner";
-import { StatePanel, StatePanelAction } from "../../../work-orders/components/StatePanel";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
-import { isOpenTitle, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows } from "./financeiro.shared";
+import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA B "Conta em foco" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderB`; tela-modelo imediata: FinanceiroViewA). Cabeçalho · trilho vertical de contas (total + cartões + Nova conta) ·
@@ -59,7 +59,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." />;
+  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={model.access.createEntry ? (<button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button>) : undefined} />;
 
   if (model.failed) {
     return (
@@ -162,11 +162,16 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     </aside>
   );
 
-  const loadedTitles = [...model.receivables.items, ...model.payables.items].filter(isOpenTitle);
+  const allTitles = [...model.receivables.items, ...model.payables.items];
+  const loadedTitles = allTitles.filter(isOpenTitle);
+  // CA-03 (B-LEG-M04-10): o título indicado por link (`titulo:<id>`) aparece mesmo baixado — o recebimento da quitação
+  // nasce pago. Os blocos e as contagens continuam sobre os títulos em aberto.
+  const focusing = isTitleFocusTarget(model.state.target);
+  const listedTitles = focusing ? allTitles.filter((title) => title.active) : loadedTitles;
   const titlesComplete = model.receivables.items.length >= model.receivables.total && model.payables.items.length >= model.payables.total;
   const titlesLoading = model.receivables.loading || model.payables.loading;
   const titlesFailed = model.receivables.failed || model.payables.failed;
-  const visibleTitles = loadedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const visibleTitles = listedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleEntries = model.entries.items.filter((entry) => entry.accountId === selected.id && entryMatchesSearch(entry, search));
   const entriesOfAccount = pending !== null && reconciled !== null ? pending + reconciled : null;
   const openTitlesCount = model.summaryLoading ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
@@ -265,8 +270,17 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
               onToggle={toggle}
               renderDetail={(title) => (
                 <div>
-                  <TitleDetail title={title} canPay={model.access.pay} onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))} />
+                  <TitleDetail
+                    title={title}
+                    canPay={model.access.pay}
+                    canUpdate={model.access.updateTitle}
+                    canDelete={model.access.deleteTitle}
+                    onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))}
+                    onUpdate={() => model.onUpdateTitle(title)}
+                    onDelete={() => model.onDeleteTitle(title)}
+                  />
                   {model.payPanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.payPanel.node}</div> : null}
+                  {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
                 </div>
               )}
             />
@@ -392,6 +406,13 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
                 </div>
               </>
             )}
+          </AnalyticCard>
+          <AnalyticCard className="financeiro-b__months" title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
+            <PaymentMethodSettlementBlocks
+              settled={model.summary.settledByPaymentMethod}
+              activeMethod={model.state.target?.startsWith("meio:") ? model.state.target.slice(5) : null}
+              onPick={(method) => go({ tab: "ext", accountId: selected.id, target: model.state.target === `meio:${method}` ? null : `meio:${method}` })}
+            />
           </AnalyticCard>
           <div className="financeiro-bc__panel" aria-label={titlesMode ? "Títulos a baixar da organização" : "Extrato da conta"}>
             <FinanceToolbar

@@ -49,6 +49,7 @@
   --border-strong: #9fb0bf;
   --border-critical: #dc6a60;
   --text-primary: #17212c;
+  --text-strong: #0f172a;
   --text-secondary: #526273;
   --text-muted: #718196;
   --text-inverse: #f8fafc;
@@ -78,4 +79,103 @@
   --layout-sidebar: 248px;
   --layout-topbar: 64px;
   --breakpoint-main: 768px;
+}
+
+/* B-MARCA-LOGIN-SIDEBAR (fatia L) — tokens da marca Pátio Sul ERP (DESIGN_SYSTEM.md, seção "Marca Pátio Sul ERP").
+   SÓ ACRÉSCIMO: nenhum token acima muda (repintar o sistema inteiro é o bloco das telas azuis pelos tokens).
+   A Grafite é a de fábrica (:root). A Branca e a Preta trocam os valores pelo atributo `data-tema` do elemento raiz,
+   posto por `modules/appearance/theme.boot.ts` antes de o React desenhar. Os tokens da sidebar (`--ps-sb-*`) chegam com ela. */
+:root {
+  --ps-grafite: #3A3E3E;
+  --ps-grafite-fundo: #2B2E2E;
+  --ps-painel: linear-gradient(155deg, #6F7373 0%, #4C5050 45%, #2B2E2E 100%);
+  --ps-brasa: radial-gradient(60% 100% at 22% 100%, rgba(184, 64, 30, .55), rgba(184, 64, 30, 0) 72%);
+  --ps-filete: linear-gradient(90deg, #FBB343, #B8401E);
+  --ps-amarelo: #FDC300;
+  --ps-amarelo-hover: #E8B100;
+  --ps-sobre-amarelo: #1A1A1A;
+  --ps-superficie: #FFFFFF;
+  --ps-texto: #232626;
+  --ps-texto-mudo: #585C5C;
+  --ps-borda-campo: #7A7E7E;
+  --ps-fio: #E4E4E0;
+  --ps-link: #7A5C00;
+  --ps-foco: #232626;
+  --ps-foco-anel: rgba(35, 38, 38, .22);
+  --ps-perigo: #B42318;
+  --ps-perigo-fundo: #FDECEA;
+  --ps-perigo-borda: #E9B8B0;
+  /* apoio do login, da maquete aprovada */
+  --ps-painel-texto: #FFFFFF;
+  --ps-superficie-2: #F1F1EE;
+  --ps-cartao-borda: #E4E4E0;
+  --ps-cartao-sombra: 0 10px 30px rgba(20, 22, 22, .35);
+  --ps-ok: #166534;
+  --ps-ok-fundo: #F0FDF4;
+  --ps-ok-borda: #BBF7D0;
+  --ps-aviso: #6B4E00;
+  --ps-aviso-fundo: #FFF7E0;
+  --ps-aviso-borda: #E8C86A;
+}
+
+/* A Branca (maquete aprovada, aparência 2): muda o fundo, o painel, o texto do painel, a brasa e o cartão. */
+:root[data-tema="branca"] {
+  --ps-grafite: #F4F4F1;
+  --ps-grafite-fundo: #ECECE8;
+  --ps-painel: linear-gradient(155deg, #FFFFFF 0%, #FAFAF8 45%, #ECECE8 100%);
+  --ps-painel-texto: #232626;
+  --ps-brasa: radial-gradient(60% 100% at 22% 100%, rgba(253, 195, 0, .18), rgba(253, 195, 0, 0) 72%);
+  --ps-cartao-borda: #DFDFDA;
+  --ps-cartao-sombra: 0 6px 22px rgba(35, 38, 38, .10);
+}
+
+/* A Preta (maquete aprovada, aparência 3). */
+:root[data-tema="preta"] {
+  --ps-grafite: #000000;
+  --ps-grafite-fundo: #000000;
+  --ps-painel: linear-gradient(155deg, #1C1C1C 0%, #0E0E0E 45%, #000000 100%);
+  --ps-cartao-sombra: 0 12px 34px rgba(0, 0, 0, .60);
+}
+
+/* B-MARCA-LOGIN-SIDEBAR (fatia S1) — tokens da sidebar e do shell da organização (DESIGN_SYSTEM.md, seção "Marca Pátio Sul
+   ERP", tabela da sidebar). SÓ ACRÉSCIMO e SÓ AQUI: nenhum `--ps-sb-*` entra num bloco `:root[data-tema=…]`, porque a
+   sidebar e o fundo do shell ficam em grafite nas 3 cores do sistema até as aparências Branca e Preta da sidebar serem
+   aprovadas (E3.r1.3, `P-MARCA-SIDEBAR-BRANCA-PRETA`). Os valores são os da referência aprovada
+   (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). */
+:root {
+  /* plano 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro: linear-gradient(180deg, rgba(78, 82, 82, .66), rgba(36, 39, 39, .78));
+  --ps-sb-desfoque: blur(18px) saturate(140%);
+  --ps-sb-solido: #34383A;
+  --ps-sb-texto: #DCDCD8;
+  --ps-sb-texto-forte: #FFFFFF;
+  --ps-sb-rotulo: rgba(255, 255, 255, .80);
+  --ps-sb-contador: #BF0000;
+  --ps-sb-ok: #5BD66B;
+  --ps-sb-ativo-fundo: #FDC300;
+  --ps-sb-ativo-texto: #1A1A1A;
+  /* fixos nas 3 cores: o fundo do shell (o degradê grafite de hoje) e o anel do ponto do avatar (E3.r1.3) */
+  --ps-sb-fundo-shell: linear-gradient(155deg, #6F7373 0%, #4C5050 45%, #2B2E2E 100%);
+  --ps-sb-anel-ponto: #3A3E3E;
+  /* apoio: os literais da maquete aprovada, como a referência os lista */
+  --ps-sb-brasa: radial-gradient(42% 60% at 6% 100%, rgba(184, 64, 30, .45), rgba(184, 64, 30, 0) 70%);
+  --ps-sb-borda: rgba(255, 255, 255, .11);
+  --ps-sb-sombra: inset 0 1px 0 rgba(255, 255, 255, .09), 0 18px 40px rgba(0, 0, 0, .35);
+  --ps-sb-fio: rgba(255, 255, 255, .09);
+  --ps-sb-realce: rgba(255, 255, 255, .06);
+  --ps-sb-realce-hover: rgba(255, 255, 255, .08);
+  --ps-sb-btn-borda: rgba(255, 255, 255, .13);
+  --ps-sb-btn-hover: rgba(255, 255, 255, .13);
+  --ps-sb-btn-icone: #E9E9E6;
+  --ps-sb-campo-fundo: rgba(0, 0, 0, .24);
+  --ps-sb-campo-texto: rgba(255, 255, 255, .60);
+  --ps-sb-campo-hover: rgba(255, 255, 255, .20);
+  --ps-sb-kbd-borda: rgba(255, 255, 255, .20);
+  --ps-sb-kbd-texto: rgba(255, 255, 255, .62);
+  --ps-sb-traco: rgba(255, 255, 255, .16);
+  --ps-sb-rolagem: rgba(255, 255, 255, .20);
+  --ps-sb-borda-botao: #F4F4F2;
+  --ps-sb-borda-botao-sombra: 0 2px 8px rgba(0, 0, 0, .35);
+  --ps-conteudo-fundo: #F7F7F5;
+  --ps-conteudo-sombra: 0 18px 40px rgba(0, 0, 0, .25);
 }

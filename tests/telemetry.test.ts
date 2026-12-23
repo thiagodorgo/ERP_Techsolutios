@@ -16,6 +16,7 @@ import {
 import type { TelemetryActorContext } from "../src/modules/telemetry/telemetry.types.js";
 import {
   createMemoryOperatorProfileService,
+  getMemoryOperatorProfileRepositoryForTests,
   resetOperatorProfileRuntimeForTests,
 } from "../src/modules/operator-profiles/operator-profile.service.js";
 import type { OperatorProfileActorContext } from "../src/modules/operator-profiles/operator-profile.types.js";
@@ -43,7 +44,8 @@ async function seedProfessional(options: { readonly consent: boolean }): Promise
     permissions: ["operator_profiles:create", "operator_profiles:read"],
   };
   const opSvc = createMemoryOperatorProfileService();
-  const profile = await opSvc.create(opActor, { user_id: userId, tracking_consent: options.consent });
+  const profile = await opSvc.create(opActor, { user_id: userId });
+  if (options.consent) { const granted = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({ tenantId, profileId: profile.id, decidedAt: new Date(Date.now() + 1_000), updatedBy: userId }); assert.equal(granted?.status, "applied", JSON.stringify(granted)); }
   return { tenantId, userId, profileId: profile.id };
 }
 

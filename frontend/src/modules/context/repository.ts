@@ -7,6 +7,7 @@ import {
 } from "../auth/auth.adapter";
 import { getStoredAuthSession, getStoredToken, setStoredAuthSession } from "../auth/auth.storage";
 import type { AuthSession } from "../auth/types";
+import { readSecondFactorChallenge, SecondFactorChallengeError } from "../auth/auth.adapter";
 import type { TenantContext } from "./types";
 
 type MeTenantsMembership = {
@@ -81,7 +82,9 @@ export async function switchTenantContext(tenantId: string): Promise<AuthSession
   });
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; challenge_token?: string; challenge_expires_in?: number; methods?: readonly ("totp" | "recovery_code")[] } } | null;
+    const challenge = readSecondFactorChallenge(body?.error);
+    if (response.status === 401 && challenge) throw new SecondFactorChallengeError(challenge);
     throw new Error(body?.error?.message ?? "Não foi possível trocar de tenant.");
   }
 

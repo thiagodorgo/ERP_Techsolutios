@@ -27,6 +27,8 @@ const LOCAL_FEDERAL_DEFAULTS: ProfileDefaults = {
   auctionEdictBusinessDays: 15, // Lei 14.133/2021
   dailyModel: "ROLLING_24H", // Res. 1025 art. 21 §1º
   dailyModelLabel: "24 horas corridas",
+  dailyDateMidnightRule: false,
+  dailyDateOvernightRule: false,
   dailyCap: "SIX_MONTHS", // CTB 271 §10
   dailyCapLabel: "6 meses (art. 271 §10)",
 };

@@ -1,0 +1,243 @@
+import { env } from "../../config/env.js";
+import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
+import { centsToMoney } from "../charging/charge.validators.js";
+import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { buildReportExport } from "./report.export.js";
+import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "./report.export-jobs.js";
+import { InMemoryReportRepository, PrismaReportRepository, type ReportRepository } from "./report.repository.js";
+import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportSpec, type ReportActor, type ReportExportFile, type ReportExportFormat, type StockAgingBin, type StockAgingTotal, type StockOrder, type StockProcessRow, type StockReportFilters, type StockReportItem, type StockReportResult } from "./report.types.js";
+import { ReportError } from "./report.types.js";
+
+export const SYNC_EXPORT_LIMIT = 10_000;
+export const EXPORT_PAGE_SIZE = 2_000;
+export const JOB_TTL_MS = 15 * 60_000;
+
+type AccessScope = { readonly organizationWide: boolean; readonly branchIds: ReadonlySet<string>; readonly yardIds: ReadonlySet<string>; readonly teamIds: ReadonlySet<string>; readonly authorityIds: ReadonlySet<string> };
+
+export class ReportService {
+  private readonly jobs: ExportJobStore;
+  private readonly executor: ExportExecutor;
+  private readonly clock: () => number;
+  constructor(
+    private readonly repository: ReportRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+    jobs?: ExportJobStore,
+    executor: ExportExecutor = new ImmediateExportExecutor(),
+    clock: () => number = Date.now,
+  ) {
+    this.jobs = jobs ?? new ExportJobStore(clock);
+    this.executor = executor;
+    this.clock = clock;
+  }
+
+  async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
+    const spec = await this.spec(actor, filters);
+    return this.repository.listFinancialTitles({ ...spec, spec, ...pagination });
+  }
+
+  // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor. O saldo integral é o MESMO
+  // publicDueCents da guia de débitos; o saldo até o teto é o mesmo laço restrito às DAILY com
+  // period_seq <= capDays (tenant_settings, padrão 180); os dias vêm do motor de diárias no asOf
+  // min(now, frozen_at). No recorte fora_do_estoque os itens vêm sem saldos e o envelope zera (F3).
+  // F1b (P-EM1249-01 A): filtros (pátio, placa, dias) e ordenação sobre o conjunto que o repositório JÁ
+  // autorizou e carregou (≤ 2 consultas), ANTES da página; totais e agregados (faixas, 30+/90+) são do
+  // conjunto FILTRADO inteiro. Nenhum preço é recalculado: reusa charge.stock.ts.
+  async listStock(actor: ReportActor, filters: StockReportFilters, pagination: { limit: number; offset: number }, now: Date = new Date()): Promise<StockReportResult> {
+    const scope = await this.scope(actor);
+    const result = await this.repository.listStock({
+      tenantId: actor.tenantId,
+      recorte: filters.recorte,
+      ...(filters.vehicleTypeId ? { vehicleTypeId: filters.vehicleTypeId } : {}),
+      now,
+      ...(scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
+    });
+    const capDays = parseStockCapDays(result.capDaysSetting);
+    const outside = filters.recorte === "fora_do_estoque";
+    const linesOf = (processId: string) => result.chargesByProcess.get(processId) ?? [];
+    const authorized = filterAuthorizedStockRowsByYard(result.processes, filters.yardId);
+    const entries = applyStockFilters(authorized.map((row): StockEntry => {
+      const lines = outside ? [] : linesOf(row.processId);
+      return { row, days: stockDays(row, now), integralCents: outside ? 0 : stockIntegralDueCents(lines), cappedCents: outside ? 0 : stockCappedDueCents(lines, capDays) };
+    }), filters);
+    const aggregates = buildStockAggregates(entries, outside, capDays);
+    const items = orderStockEntries(entries, filters.order ?? "entered_asc").slice(pagination.offset, pagination.offset + pagination.limit).map((entry): StockReportItem => {
+      const { row } = entry;
+      const base = { processId: row.processId, plate: row.plate, brand: row.brand, model: row.model, vehicleTypeId: row.vehicleTypeId, vehicleTypeName: row.vehicleTypeName, yardId: row.yardId, yardName: row.yardName, branchId: row.branchId, branchName: row.branchName, enteredAt: row.enteredAt, days: entry.days, hasActiveExclusion: row.hasActiveExclusion };
+      if (outside) return base;
+      return { ...base, integralDue: centsToMoney(entry.integralCents), cappedDue: centsToMoney(entry.cappedCents) };
+    });
+    return {
+      items,
+      total: outside ? 0 : entries.length,
+      totalIntegral: aggregates.totalIntegral,
+      totalCapped: aggregates.totalCapped,
+      limit: pagination.limit,
+      offset: pagination.offset,
+      currency: result.currency,
+      capDays: aggregates.capDays,
+      aging: aggregates.aging,
+      over30: aggregates.over30,
+      over90: aggregates.over90,
+    };
+  }
+
+  async listScopes(actor: ReportActor) {
+    const scope = await this.scope(actor);
+    return this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });
+  }
+
+  async requestExport(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat): Promise<{ status: 200; file: ReportExportFile } | { status: 202; jobId: string }> {
+    const spec = await this.spec(actor, filters);
+    const count = await this.repository.listFinancialTitles({ ...spec, spec, limit: 1, offset: 0 });
+    if (count.total <= SYNC_EXPORT_LIMIT) {
+      const file = await this.generate(actor, spec, format, count.total);
+      return { status: 200, file };
+    }
+    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles");
+    this.executor.schedule(() => this.finishJob(jobId, actor, spec, format, count.total));
+    return { status: 202, jobId };
+  }
+
+  getExport(actor: ReportActor, jobId: string): { status: 202; jobId: string } | { status: 200; file: ReportExportFile } {
+    const job = this.jobs.get(jobId, actor, "financial_titles");
+    if (!job) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    if (job.status === "failed") throw new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed", "Não foi possível gerar a exportação.");
+    return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
+  }
+
+  private async finishJob(jobId: string, actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number): Promise<void> {
+    try {
+      const file = await this.generate(actor, spec, format, total);
+      this.jobs.markReady(jobId, file);
+    } catch {
+      this.jobs.markFailed(jobId);
+    }
+  }
+
+  private async generate(actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number): Promise<ReportExportFile> {
+    const filters = spec;
+    const rows = [];
+    for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
+      const page = await this.repository.listFinancialTitles({ ...spec, spec, limit: Math.min(EXPORT_PAGE_SIZE, total - offset), offset });
+      rows.push(...page.items);
+    }
+    const file = buildReportExport(format, spec, rows);
+    const metadata = { report: "financial_titles", view: spec.view, date_type: spec.dateType, from: spec.from?.toISOString() ?? null, to_exclusive: spec.toExclusive?.toISOString() ?? null, branch_id: spec.branchId ?? null, yard_id: spec.yardId ?? null, uop_id: spec.teamId ?? null, authority_id: spec.authorityId ?? null, format, record_count: file.rowCount };
+    await this.repository.recordExport(actor.tenantId, actor.userId, metadata); // AUDIT_BEFORE_READY
+    return file;
+  }
+
+  private async spec(actor: ReportActor, filters: FinancialReportFilters): Promise<FinancialReportSpec> {
+    const scope = await this.scope(actor);
+    if (filters.branchId && !scope.organizationWide && !scope.branchIds.has(filters.branchId)) forbidden();
+    if (filters.yardId && !scope.organizationWide && !scope.yardIds.has(filters.yardId)) forbidden();
+    if (filters.teamId && !scope.organizationWide && !scope.teamIds.has(filters.teamId)) forbidden();
+    if (filters.authorityId && !scope.organizationWide && !scope.authorityIds.has(filters.authorityId)) forbidden();
+    return buildFinancialReportSpec(actor, filters, scope, this.clock);
+  }
+
+  private scope(actor: ReportActor) {
+    if (!this.accessScopes) return Promise.resolve({ organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() });
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+}
+
+export function buildFinancialReportSpec(actor: ReportActor, filters: FinancialReportFilters, scope: AccessScope, clock: () => number = Date.now): FinancialReportSpec {
+  return Object.freeze({
+    tenantId: actor.tenantId,
+    generatedAt: new Date(clock()),
+    ...filters,
+    profile: FINANCIAL_VIEW_PROFILES[filters.view],
+    ...(scope.organizationWide ? {} : {
+      allowedBranchIds: [...scope.branchIds],
+      allowedYardIds: [...scope.yardIds],
+      allowedTeamIds: [...scope.teamIds],
+      allowedAuthorityIds: [...scope.authorityIds], // FINANCIAL_AUTHORITY_SCOPE
+    }),
+  });
+}
+
+const memoryRepository = new InMemoryReportRepository(); let defaultServicePromise: Promise<ReportService> | undefined;
+export function createMemoryReportService(): ReportService { return new ReportService(memoryRepository); }
+export function getMemoryReportRepositoryForTests(): InMemoryReportRepository { return memoryRepository; }
+export function resetReportRuntimeForTests(): void { memoryRepository.reset(); defaultServicePromise = undefined; }
+export async function createDefaultReportService(): Promise<ReportService> {
+  defaultServicePromise ??= env.CORE_SAAS_PERSISTENCE !== "prisma"
+    ? Promise.resolve(createMemoryReportService())
+    : (async () => { const { prisma } = await import("../../database/prisma.js"); return new ReportService(new PrismaReportRepository(prisma), new RlsUserAccessScopeRepository(prisma)); })();
+  return defaultServicePromise;
+}
+
+function forbidden(): never { throw new ReportError(403, "FORBIDDEN", "scope_forbidden", "Acesso não permitido."); }
+
+// ---------------------------------------------------------------------------
+// B-LEG-M13-03 F1b — filtros, agregados e ordenação do estoque (puros, sobre o conjunto já carregado).
+// ---------------------------------------------------------------------------
+export type StockEntry = { readonly row: StockProcessRow; readonly days: number; readonly integralCents: number; readonly cappedCents: number };
+
+// Faixas FIXAS da maquete aprovada (estoque-custodia-m13-03: 1–7 · 8–30 · 31–90 · 91–180 · 181–365 · 366+).
+// A primeira faixa começa em 0 para que a soma das faixas feche com o conjunto (veículo com 0 dia não some).
+const STOCK_AGING_BINS: readonly { readonly key: string; readonly minDays: number; readonly maxDays: number | null }[] = [
+  { key: "1-7", minDays: 0, maxDays: 7 },
+  { key: "8-30", minDays: 8, maxDays: 30 },
+  { key: "31-90", minDays: 31, maxDays: 90 },
+  { key: "91-180", minDays: 91, maxDays: 180 },
+  { key: "181-365", minDays: 181, maxDays: 365 },
+  { key: "366+", minDays: 366, maxDays: null },
+];
+const STOCK_OVER_30 = 30;
+const STOCK_OVER_90 = 90;
+
+// Já pós-escopo: opera SÓ sobre as linhas que o repositório autorizou (filial OU pátio). Pátio alheio,
+// inexistente ou de outra organização não casa nenhuma linha ⇒ conjunto vazio, indistinguível — nunca
+// consulta pátio para decidir 403/404.
+export function filterAuthorizedStockRowsByYard(rows: readonly StockProcessRow[], yardId: string | undefined): readonly StockProcessRow[] {
+  return yardId === undefined ? rows : rows.filter((row) => row.yardId === yardId);
+}
+
+export function applyStockFilters(entries: readonly StockEntry[], filters: StockReportFilters): readonly StockEntry[] {
+  return entries.filter((entry) => {
+    if (filters.daysMin !== undefined && entry.days < filters.daysMin) return false;
+    if (filters.daysMax !== undefined && entry.days > filters.daysMax) return false;
+    if (filters.plate !== undefined) {
+      const plate = (entry.row.plate ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!plate.includes(filters.plate)) return false;
+    }
+    return true;
+  });
+}
+
+// Agregados do conjunto FILTRADO inteiro (nunca da página). Em fora_do_estoque tudo zera: o recorte não
+// entra na valorização e não expõe saldo (F3).
+export function buildStockAggregates(entries: readonly StockEntry[], outside: boolean, capDays: number): { capDays: number; totalIntegral: string; totalCapped: string; aging: readonly StockAgingBin[]; over30: StockAgingTotal; over90: StockAgingTotal } {
+  const counted = outside ? [] : entries;
+  const sum = (list: readonly StockEntry[], key: "integralCents" | "cappedCents") => list.reduce((total, entry) => total + entry[key], 0);
+  const aging = STOCK_AGING_BINS.map((bin): StockAgingBin => {
+    const inBin = counted.filter((entry) => entry.days >= bin.minDays && (bin.maxDays === null || entry.days <= bin.maxDays));
+    return { key: bin.key, minDays: bin.minDays, maxDays: bin.maxDays, count: inBin.length, integralDue: centsToMoney(sum(inBin, "integralCents")) };
+  });
+  const over = (threshold: number): StockAgingTotal => {
+    const list = counted.filter((entry) => entry.days >= threshold);
+    return { count: list.length, integralDue: centsToMoney(sum(list, "integralCents")) };
+  };
+  return { capDays, totalIntegral: centsToMoney(sum(counted, "integralCents")), totalCapped: centsToMoney(sum(counted, "cappedCents")), aging, over30: over(STOCK_OVER_30), over90: over(STOCK_OVER_90) };
+}
+
+// Ordena o conjunto filtrado ANTES da página; desempate SEMPRE por processId ascendente. Em
+// fora_do_estoque o saldo é 0 (sem valorização), então integral_due só desempata por processId.
+export function orderStockEntries(entries: readonly StockEntry[], order: StockOrder): readonly StockEntry[] {
+  const [field, direction] = order.split("_") as [string, "asc" | "desc"];
+  const key = (entry: StockEntry): number | string => {
+    if (field === "entered") return entry.row.enteredAt.getTime();
+    if (field === "days") return entry.days;
+    if (field === "plate") return entry.row.plate ?? "";
+    return entry.integralCents;
+  };
+  return [...entries].sort((left, right) => {
+    const a = key(left); const b = key(right);
+    const compared = a < b ? -1 : a > b ? 1 : 0;
+    if (compared !== 0) return direction === "asc" ? compared : -compared;
+    return left.row.processId < right.row.processId ? -1 : left.row.processId > right.row.processId ? 1 : 0;
+  });
+}

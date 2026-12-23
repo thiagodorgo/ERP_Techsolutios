@@ -50,6 +50,27 @@ test("normaliza currency informada (usd → USD)", async () => {
   assert.equal(tariff.name, "Guincho leve");
 });
 
+test("B-LEG-M03-02: cria e atualiza tarifa com modalidade de cobrança canônica", async () => {
+  const { toTariffDto, toTariffListDto } = await import("../src/modules/tariffs/tariff.dto.js");
+  const svc = service();
+  const ctx = actor();
+  const created = await svc.create(ctx, baseBody({ billing_mode: "daily" }));
+  assert.equal(created.billingMode, "DAILY");
+  assert.equal(toTariffDto(created).billingMode, "DAILY");
+
+  const updated = await svc.update(ctx, created.id, { billing_mode: "distance" });
+  assert.equal(updated.billingMode, "DISTANCE");
+  assert.equal(toTariffListDto(await svc.list(ctx, {})).items[0]!.billingMode, "DISTANCE");
+});
+
+test("B-LEG-M03-02: rejeita modalidade de cobrança fora do contrato", async () => {
+  const svc = service();
+  await assert.rejects(
+    () => svc.create(actor(), baseBody({ billing_mode: "por_evento_desconhecido" })),
+    (e: unknown) => e instanceof TariffError && e.statusCode === 400 && e.reason === "invalid_billing_mode",
+  );
+});
+
 test("unit_price ausente → 400", async () => {
   const svc = service();
   await assert.rejects(

@@ -12,6 +12,11 @@ export type Tenant = {
   readonly createdAt: Date;
 };
 
+export type UserTeam = {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+};
 export type User = {
   readonly id: string;
   readonly tenantId: string;
@@ -19,8 +24,20 @@ export type User = {
   readonly email: string;
   readonly roles: readonly Role[];
   readonly branchIds: readonly string[];
+  readonly teams: readonly UserTeam[];
   readonly status: UserStatus;
   readonly createdAt: Date;
+};
+
+export type LegacyUserSummary = {
+  readonly reference: string;
+  readonly userId: string | null;
+  readonly name: string | null;
+  readonly email: string | null;
+  readonly status: string;
+  readonly reason: string;
+  readonly lastActivityAt: Date | null;
+  readonly nextAction: string;
 };
 
 // B-USERS-ACESSO-SEG (S2, UEM-01) — o usuário recém-criado e a senha PROVISÓRIA dele, devolvida UMA vez: só no
@@ -67,6 +84,26 @@ export type CreateUserInput = {
   readonly branchIds?: readonly string[];
   readonly status?: UserStatus;
   readonly actorUserId?: string;
+  // B-SEG-ADMIN-ESCOPO — só o console da plataforma preenche (nunca o corpo de uma rota): o administrador criado numa
+  // organização sem nenhum usuário ativo de alcance total nasce com ORGANIZATION. Exige o perfil `tenant_admin`.
+  readonly firstManagerScope?: "organization";
+  // Quem criou pelo console. Não é usuário da organização, por isso não cabe em `actorUserId`: vai só à auditoria.
+  readonly platformActorUserId?: string;
+};
+
+export type GrantUserAccessInput = {
+  readonly tenantId: string;
+  readonly name: string;
+  readonly email: string;
+  readonly actorUserId?: string;
+};
+
+// B-APP-ORG-2S (S2a) — `identityId` e `originTenantId` sao de uso interno do processo: a rota
+// devolve so `user` (allowlist, G1/MS9).
+export type GrantedUserAccess = {
+  readonly user: User;
+  readonly identityId: string;
+  readonly originTenantId: string;
 };
 
 export type UpdateUserInput = {
@@ -83,6 +120,31 @@ export type SetOrganizationViewInput = {
   readonly userId: string;
   readonly tenantId: string;
   readonly granted: boolean;
+};
+
+export type UserPermissionGrantEffect = "allow" | "deny";
+
+export type UserPermissionGrant = {
+  readonly id: string;
+  readonly userId: string;
+  readonly permission: Permission;
+  readonly effect: UserPermissionGrantEffect;
+  readonly startsAt: Date;
+  readonly expiresAt: Date | null;
+  readonly revokedAt: Date | null;
+  readonly reason: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};
+
+export type UpsertUserPermissionGrantInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly permission: string;
+  readonly effect: UserPermissionGrantEffect;
+  readonly startsAt?: Date;
+  readonly expiresAt?: Date | null;
+  readonly reason: string;
 };
 
 export type ListTenantOptions = {

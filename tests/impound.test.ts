@@ -10,11 +10,16 @@ import {
   createMemoryYardService,
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
 import {
   createMemoryImpoundService,
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
+import {
+  getMemoryFinancialInstitutionRepositoryForTests,
+  resetFinancialInstitutionRuntimeForTests,
+} from "../src/modules/financial-institutions/financial-institution.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
@@ -32,10 +37,20 @@ function setup() {
   return createMemoryImpoundService(createMemoryOccupancyService());
 }
 
+// B-LEG-M12-12 — conjunto mínimo da entrada manual (RN-PP-016) exigido NO SERVIDOR. Os testes abaixo
+// exercitam as demais regras do módulo com a entrada completa; a recusa por campo ausente tem teste próprio.
+const MINIMUM_ENTRY = {
+  vehicle_brand: "Fiat",
+  vehicle_model: "Uno",
+  vehicle_color: "Prata",
+  removal_document_number: "REM-2026-0001",
+  yard_id: randomUUID(),
+};
+
 // Cria uma VAGA real (pátio→área→vaga) via o serviço de PR-01, para o assignSpot alocar de verdade.
 async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> {
   const yardService = createMemoryYardService();
-  const yard = await yardService.create(a, { name: "Pátio Central", address: "Rua X, 1" });
+  const yard = await criarPatioComFilial(yardService, a, { name: "Pátio Central", address: "Rua X, 1" });
   const area = await yardService.createArea(a, yard.id, { kind: "block", name: `Quadra ${code}` });
   const spot = await yardService.createSpot(a, area.id, { code });
   return spot.id;
@@ -46,7 +61,7 @@ async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> 
 test("create: processo nasce IN_REMOVAL com evento de abertura (seq=1, head coerente)", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "Autoridade Municipal", vehicle_plate: "abc1d23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "Autoridade Municipal", vehicle_plate: "abc1d23" });
   assert.equal(process.status, "IN_REMOVAL");
   assert.equal(process.vehiclePlate, "ABC1D23"); // normalizado uppercase
   assert.equal(process.custodySeqHead, 1);
@@ -75,14 +90,16 @@ test("create sem profile_id → 400 (profile NOT NULL)", async () => {
 test("get/list/update: metadado do bem editável; status NUNCA muda via update", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
   const fetched = await service.get(a, process.id);
   assert.equal(fetched.id, process.id);
+
+  await service.transition(a, process.id, { to: "RECEPTION" });
 
   const updated = await service.update(a, process.id, { vehicle_brand: "Fiat", vehicle_model: "Uno", legal_basis: "CTB art. 269" });
   assert.equal(updated.vehicleBrand, "Fiat");
   assert.equal(updated.legalBasis, "CTB art. 269");
-  assert.equal(updated.status, "IN_REMOVAL"); // update NÃO mexe em status
+  assert.equal(updated.status, "RECEPTION"); // update NÃO mexe em status
 
   const list = await service.list(a, {});
   assert.equal(list.total, 1);
@@ -93,8 +110,8 @@ test("list: filtro por status e por placa; escopo por tenant", async () => {
   const service = setup();
   const a = actor();
   const b = actor();
-  const p1 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
-  await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
+  const p1 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
+  await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
   await service.transition(a, p1.id, { to: "RECEPTION" });
 
   const byStatus = await service.list(a, { status: "RECEPTION" });
@@ -115,6 +132,7 @@ test("unidentified=true + reason (sem placa) → OK", async () => {
   const service = setup();
   const a = actor();
   const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "X",
     vehicle_unidentified: true,
@@ -146,9 +164,9 @@ test("2º processo para a MESMA service_order → 409 duplicate_service_order", 
   const service = setup();
   const a = actor();
   const orderId = randomUUID();
-  await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", service_order_id: orderId });
+  await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", service_order_id: orderId });
   await assert.rejects(
-    () => service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "XYZ9Z99", service_order_id: orderId }),
+    () => service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "XYZ9Z99", service_order_id: orderId }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 409 && e.reason === "duplicate_service_order",
   );
 });
@@ -158,7 +176,7 @@ test("2º processo para a MESMA service_order → 409 duplicate_service_order", 
 test("append-only: o repositório NÃO expõe update/delete de evento; eventos só crescem", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
   await service.transition(a, process.id, { to: "RECEPTION" });
   const repo = getMemoryImpoundRepositoryForTests() as unknown as Record<string, unknown>;
   assert.equal(typeof repo.updateEvent, "undefined");
@@ -172,7 +190,7 @@ test("append-only: o repositório NÃO expõe update/delete de evento; eventos s
 test("assignSpot: aloca a vaga via OccupancyService e emite SPOT_ASSIGNED", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
+  const process = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23" });
 
   const spotId = await seedSpot(a);
   const withSpot = await service.assignSpot(a, process.id, { spot_id: spotId });
@@ -189,12 +207,114 @@ test("assignSpot: aloca a vaga via OccupancyService e emite SPOT_ASSIGNED", asyn
 test("assignSpot: NÃO-amplificador — falha de alocação NÃO deixa evento órfão", async () => {
   const service = setup();
   const a = actor();
-  const p1 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
-  const p2 = await service.create(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
+  const p1 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "AAA1A11" });
+  const p2 = await service.create(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "BBB2B22" });
   const spotId = await seedSpot(a);
   await service.assignSpot(a, p1.id, { spot_id: spotId });
   // A vaga já está ocupada por p1 → allocate para p2 falha ANTES de qualquer append.
   await assert.rejects(() => service.assignSpot(a, p2.id, { spot_id: spotId }), (e: unknown) => e instanceof Error);
   const events = await service.listEvents(a, p2.id);
   assert.equal(events.length, 1); // só a abertura; nenhum SPOT_ASSIGNED órfão
+});
+
+// ── B-LEG-M12-07: vínculo da financeira ao processo ──────────────────────────────────────────────────────────
+
+test("create com financial_institution_id guarda a financeira do processo (escolhida de lista sem duplicar nomes)", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco do Veículo S.A." });
+
+  const service = createMemoryImpoundService();
+  const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    financial_institution_id: fin.id,
+  });
+
+  assert.equal(process.financialInstitutionId, fin.id);
+  assert.equal(process.financialInstitutionName, "Banco do Veículo S.A.");
+
+  const read = await service.get(a, process.id);
+  assert.equal(read.financialInstitutionId, fin.id);
+  assert.equal(read.financialInstitutionName, "Banco do Veículo S.A.");
+
+  const unfinancedProcess = await service.create(a, {
+    ...MINIMUM_ENTRY,
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "DEF4G56",
+  });
+  const financed = await service.list(a, { financed: true });
+  assert.deepEqual(financed.items.map((item) => item.id), [process.id]);
+  const unfinanced = await service.list(a, { financed: false });
+  assert.deepEqual(unfinanced.items.map((item) => item.id), [unfinancedProcess.id]);
+  const byInstitution = await service.list(a, { financial_institution_id: fin.id });
+  assert.deepEqual(byInstitution.items.map((item) => item.id), [process.id]);
+});
+
+test("create com financeira de OUTRO tenant → 404 FINANCIAL_INSTITUTION_NOT_FOUND (isolamento)", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const other = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: other.tenantId, name: "Financeira Alheia" });
+
+  const service = createMemoryImpoundService();
+  await assert.rejects(
+    () => service.create(a, {
+      ...MINIMUM_ENTRY,
+      profile_id: randomUUID(),
+      origin_authority: "X",
+      vehicle_plate: "ABC1D23",
+      financial_institution_id: fin.id,
+    }),
+    (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 404 && error.code === "FINANCIAL_INSTITUTION_NOT_FOUND",
+  );
+});
+
+test("create com financeira inexistente → 404 FINANCIAL_INSTITUTION_NOT_FOUND", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const service = createMemoryImpoundService();
+
+  await assert.rejects(
+    () => service.create(a, {
+      ...MINIMUM_ENTRY,
+      profile_id: randomUUID(),
+      origin_authority: "X",
+      vehicle_plate: "ABC1D23",
+      financial_institution_id: randomUUID(),
+    }),
+    (error: unknown) =>
+      error instanceof ImpoundError && error.statusCode === 404 && error.code === "FINANCIAL_INSTITUTION_NOT_FOUND",
+  );
+});
+
+test("PATCH com financial_institution_id null remove a financeira do processo", async () => {
+  resetImpoundRuntimeForTests();
+  resetFinancialInstitutionRuntimeForTests();
+  const a = actor();
+  const finRepo = getMemoryFinancialInstitutionRepositoryForTests();
+  const fin = await finRepo.create({ tenantId: a.tenantId, name: "Banco Sintético" });
+  const service = createMemoryImpoundService();
+  const process = await service.create(a, {
+    ...MINIMUM_ENTRY,
+    profile_id: randomUUID(),
+    origin_authority: "Autoridade Municipal",
+    vehicle_plate: "ABC1D23",
+    financial_institution_id: fin.id,
+  });
+  await service.transition(a, process.id, { to: "RECEPTION" });
+
+  const updated = await service.update(a, process.id, { financial_institution_id: null });
+
+  assert.equal(updated.financialInstitutionId, undefined);
+  assert.equal(updated.financialInstitutionName, undefined);
 });

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M09-01-removal-foundation",
+  "reason": "Inclui as tabelas tenant-scoped com FORCE RLS acrescentadas pelo B-LEG-M09-01 (fundação de remoção e prestadores).",
+  "decisionRef": "prisma/migrations/20261203120000_add_m09_removal_foundation/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "authority_units"
+    },
+    {
+      "kind": "include",
+      "table": "provider_vehicles"
+    },
+    {
+      "kind": "include",
+      "table": "tow_drivers"
+    }
+  ]
+}

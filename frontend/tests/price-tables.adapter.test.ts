@@ -145,3 +145,24 @@ test("price-tables valida nome/moeda/versão/vigência e filtra por situação/b
   // Busca também casa o rótulo PT-BR do status de publicação.
   assert.equal(filterPriceTables(items, { search: "rascunho", isActive: "all" })[0].id, "b");
 });
+
+test("resolveVehicleCategoryForUpdate: categoria legada fora do conjunto não é reenviada quando inalterada", async () => {
+  const { resolveVehicleCategoryForUpdate, isCuratedVehicleCategory } = await import(
+    "../src/modules/registry/price-tables/price-tables.adapter"
+  );
+
+  assert.equal(isCuratedVehicleCategory("CAR"), true);
+  assert.equal(isCuratedVehicleCategory("MOTO"), false);
+  assert.equal(isCuratedVehicleCategory(null), false);
+
+  // Legada fora do conjunto, inalterada → omitida (undefined) para preservar o valor gravado.
+  assert.equal(resolveVehicleCategoryForUpdate("MOTO", "MOTO"), undefined);
+  // Legada fora do conjunto, alterada para uma categoria fixa → envia a nova (normalizada).
+  assert.equal(resolveVehicleCategoryForUpdate("MOTO", "CAR"), "CAR");
+  assert.equal(resolveVehicleCategoryForUpdate("MOTO", "car"), "CAR");
+  // Categoria fixa inalterada → reenvia normalizado (comportamento atual).
+  assert.equal(resolveVehicleCategoryForUpdate("CAR", "CAR"), "CAR");
+  // Criação (sem valor atual) → envia normalizado.
+  assert.equal(resolveVehicleCategoryForUpdate(undefined, "motorcycle"), "MOTORCYCLE");
+  assert.equal(resolveVehicleCategoryForUpdate(null, ""), undefined);
+});

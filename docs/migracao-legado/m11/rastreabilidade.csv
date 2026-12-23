@@ -1,0 +1,197 @@
+item_id;bloco;como_resolve
+patio-entrada-saida-034;B-LEG-M11-07;Entrega ou prova a paridade de “Registro da saída física (data, hora, usuário de saída, congelamento do valor)” com o teste de aceite da matriz PAR.
+cobranca-pagamento-016;B-LEG-M11-03;Entrega ou prova a paridade de “Permissão 'Quitar Débitos' configurável por perfil” com o teste de aceite da matriz PAR.
+financeiro-029;B-LEG-M11-03;Entrega ou prova a paridade de “Permissões do financeiro por perfil (caixas de marcação)” com o teste de aceite da matriz PAR.
+usuarios-acesso-001;B-LEG-M11-05;Entrega ou prova a paridade de “Login web com e-mail e senha” com o teste de aceite da matriz PAR.
+usuarios-acesso-002;B-LEG-M11-05;Entrega ou prova a paridade de “Recusa de login de usuário desativado ou de empresa desativada” com o teste de aceite da matriz PAR.
+usuarios-acesso-003;B-LEG-M11-05;Entrega ou prova a paridade de “Segundo fator TOTP (Google Authenticator) opcional após o login” com o teste de aceite da matriz PAR.
+usuarios-acesso-004;B-LEG-M11-05;Entrega ou prova a paridade de “Esqueci a senha: link por e-mail válido por 1 hora” com o teste de aceite da matriz PAR.
+usuarios-acesso-005;B-LEG-M11-05;Entrega ou prova a paridade de “Trocar a própria senha pelo menu” com o teste de aceite da matriz PAR.
+usuarios-acesso-006;B-LEG-M11-05;Entrega ou prova a paridade de “Sessão: página exige usuário logado, Desconectar” com o teste de aceite da matriz PAR.
+usuarios-acesso-007;B-LEG-M11-04;Entrega ou prova a paridade de “Empresa de acesso do usuário (matriz/filial) fixada no cadastro” com o teste de aceite da matriz PAR.
+usuarios-acesso-008;B-LEG-M11-03;Entrega ou prova a paridade de “Menu lateral montado pelo perfil (letra S na posição 0)” com o teste de aceite da matriz PAR.
+usuarios-acesso-009;B-LEG-M11-03;Entrega ou prova a paridade de “Cadastrar e editar perfil de acesso com letras S/N por ação” com o teste de aceite da matriz PAR.
+usuarios-acesso-010;B-LEG-M11-03;Entrega ou prova a paridade de “Botões de ação da tela liberados por posição do perfil (incluir/alterar/excluir)” com o teste de aceite da matriz PAR.
+usuarios-acesso-011;B-LEG-M11-06;Entrega ou prova a paridade de “Listar e procurar usuários” com o teste de aceite da matriz PAR.
+usuarios-acesso-012;B-LEG-M11-06;Entrega ou prova a paridade de “Incluir usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-013;B-LEG-M11-06;Entrega ou prova a paridade de “Alterar usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-014;B-LEG-M11-06;Entrega ou prova a paridade de “Excluir usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-015;B-LEG-M11-05;Entrega ou prova a paridade de “Ativar e desativar o acesso do usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-017;B-LEG-M11-07;Entrega ou prova a paridade de “Liberar Lançamento: exceção de prazo por um dia, com motivo” com o teste de aceite da matriz PAR.
+usuarios-acesso-019;B-LEG-M11-07;Entrega ou prova a paridade de “Permissão individual do usuário para imprimir boleto (us_emite_bloq)” com o teste de aceite da matriz PAR.
+usuarios-acesso-024;B-LEG-M11-04;Entrega ou prova a paridade de “Cadastro de Pátios” com o teste de aceite da matriz PAR.
+usuarios-acesso-032;B-LEG-M11-04;Entrega ou prova a paridade de “Veículos autorizados a transportar, com validade e renovação” com o teste de aceite da matriz PAR.
+usuarios-acesso-033;B-LEG-M11-04;Entrega ou prova a paridade de “Cadastro de Departamentos e departamento do usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-034;B-LEG-M11-07;Entrega ou prova a paridade de “Cadastro de Status das Notificações” com o teste de aceite da matriz PAR.
+usuarios-acesso-035;B-LEG-M11-07;Entrega ou prova a paridade de “Controle de Notificações (lista com código, data e situação)” com o teste de aceite da matriz PAR.
+usuarios-acesso-036;B-LEG-M11-07;Entrega ou prova a paridade de “Avisos internos ao usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-037;B-LEG-M11-05;Entrega ou prova a paridade de “Log do sistema (login e liberação de lançamento)” com o teste de aceite da matriz PAR.
+usuarios-acesso-040;B-LEG-M11-07;Entrega ou prova a paridade de “Dashboard: entradas, entradas no mês, em pátio, retirados e gráfico de 12 meses, no escopo do usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-044;B-LEG-M11-04;Entrega ou prova a paridade de “Filial: empresa ligada a uma matriz, acessada pelo usuário” com o teste de aceite da matriz PAR.
+usuarios-acesso-047;B-LEG-M11-07;Entrega ou prova a paridade de “Proposta comercial de integração” com o teste de aceite da matriz PAR.
+usuarios-acesso-048;B-LEG-M11-07;Entrega ou prova a paridade de “Gestão de token de integração” com o teste de aceite da matriz PAR.
+cadastros-2-014;B-LEG-M11-07;Mapeia “Lançamento Simplificado de Estoque (balanço) (ProdLancaEstoque.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+cadastros-2-016;B-LEG-M11-08;Mapeia “ZM Pro - Cadastro (cadastro público de empresa) (cadastronovoZmPro.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+tela-principal-001;B-LEG-M11-07;Mapeia “Veículos em Pátio (modo A da grade principal) (inicio.php?tpd=A -> pagInicial_Patio.php (include quando em_ramo=3, inicio.php:17) + services/viewListaVeiculosPatio.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+tela-principal-039;B-LEG-M11-07;Mapeia “Consultar Base BIN (consulta externa do cadastro do veículo) (pagInicial_Patio.php (consultaBIN, gravarConsultaBIN) + services/consultaAPI.php, gravarConsultaBIN.php, gravaTokenBIN.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-001;B-LEG-M11-07;Mapeia “Dashboard (dash.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-002;B-LEG-M11-05;Mapeia “Login (e Desconectar) (login.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-003;B-LEG-M11-05;Mapeia “Token (segundo fator) (validaLogin.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-004;B-LEG-M11-05;Mapeia “Token (cópia) (validaLogin2.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-005;B-LEG-M11-05;Mapeia “Recuperar a Senha (atualizarSenha.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-006;B-LEG-M11-05;Mapeia “Trocar Senha (trocarSenha.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-007;B-LEG-M11-06;Mapeia “Perfil de Usuários (CadPerfil.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-010;B-LEG-M11-06;Mapeia “Log do Sistema (item de menu) ((sem arquivo: href='#'))” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-011;B-LEG-M11-06;Mapeia “logs (lista de log, modelo) (logs.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-012;B-LEG-M11-08;Mapeia “AdmPerfil (perfil de outro produto) (AdmPerfil.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-013;B-LEG-M11-08;Mapeia “Gerar Token (empresa) (token.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-014;B-LEG-M11-08;Mapeia “Login Estoque (loginLancaEstoque.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-015;B-LEG-M11-08;Mapeia “Notas de Serviço (cópia da tela de usuários) (nota.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-016;B-LEG-M11-08;Mapeia “Vendas (FatVendas.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-017;B-LEG-M11-08;Mapeia “Condicionais (FatCondic.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-018;B-LEG-M11-08;Mapeia “Nota de Saída (FatNotaSaida.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+usuarios-fiscal-dash-019;B-LEG-M11-08;Mapeia “Compras (Nota de Entrada) (FatNotaEntrada.php)” para tela ERP, ajuste aprovado ou acervo, sem descartar o legado.
+E-041;B-LEG-M11-03;Reconcilia “CadPerfil.php grava perfil” com o contrato ERP e preserva o registro original quando não operacional.
+E-067;B-LEG-M11-05;Reconcilia “CadUsuarios.php grava log” com o contrato ERP e preserva o registro original quando não operacional.
+E-110;B-LEG-M11-05;Reconcilia “atualizarSenha.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+E-151;B-LEG-M11-05;Reconcilia “login.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+E-158;B-LEG-M11-08;Reconcilia “nota.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+E-190;B-LEG-M11-08;Reconcilia “token.php grava empresas” com o contrato ERP e preserva o registro original quando não operacional.
+E-191;B-LEG-M11-05;Reconcilia “trocarSenha.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+E-192;B-LEG-M11-05;Reconcilia “validaLogin.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+E-193;B-LEG-M11-05;Reconcilia “validaLogin2.php grava usuarios” com o contrato ERP e preserva o registro original quando não operacional.
+S-034;B-LEG-M11-05;Reconcilia “E-mail de recuperação de senha” com o contrato ERP e preserva o registro original quando não operacional.
+usuarios.us_id;B-LEG-M11-02;Transforma usuarios.us_id conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_nome;B-LEG-M11-02;Transforma usuarios.us_nome conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_cod;B-LEG-M11-02;Transforma usuarios.us_cod conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_fantasia;B-LEG-M11-02;Transforma usuarios.us_fantasia conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_senha;B-LEG-M11-02;Transforma usuarios.us_senha conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_id_depto;B-LEG-M11-02;Transforma usuarios.us_id_depto conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_depto;B-LEG-M11-02;Transforma usuarios.us_depto conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_status;B-LEG-M11-02;Transforma usuarios.us_status conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_nivel;B-LEG-M11-02;Transforma usuarios.us_nivel conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_func;B-LEG-M11-02;Transforma usuarios.us_func conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_empresa;B-LEG-M11-02;Transforma usuarios.us_empresa conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_empresa_acesso;B-LEG-M11-02;Transforma usuarios.us_empresa_acesso conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_email;B-LEG-M11-02;Transforma usuarios.us_email conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_patio;B-LEG-M11-02;Transforma usuarios.us_patio conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_setor;B-LEG-M11-02;Transforma usuarios.us_setor conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_delegacia;B-LEG-M11-02;Transforma usuarios.us_delegacia conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_auto_socorro;B-LEG-M11-02;Transforma usuarios.us_auto_socorro conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_apagado;B-LEG-M11-02;Transforma usuarios.us_apagado conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_oculto;B-LEG-M11-02;Transforma usuarios.us_oculto conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_liberar;B-LEG-M11-02;Transforma usuarios.us_liberar conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_autoridade;B-LEG-M11-02;Transforma usuarios.us_autoridade conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_uop;B-LEG-M11-02;Transforma usuarios.us_uop conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_motorista;B-LEG-M11-02;Transforma usuarios.us_motorista conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_id_s2p;B-LEG-M11-02;Transforma usuarios.us_id_s2p conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_key;B-LEG-M11-02;Transforma usuarios.us_key conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_recuperar_senha;B-LEG-M11-02;Transforma usuarios.us_recuperar_senha conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_date_rec_senha;B-LEG-M11-02;Transforma usuarios.us_date_rec_senha conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+usuarios.us_emite_bloq;B-LEG-M11-02;Transforma usuarios.us_emite_bloq conforme o mapa de usuário, preservando original e correspondência no abraço de mãe.
+CAP:C01 Ver veículos em pátio;B-LEG-M11-03;Mapeia “C01 Ver veículos em pátio” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C02 Registrar e confirmar a entrada do v;B-LEG-M11-03;Mapeia “C02 Registrar e confirmar a entrada do veículo, com DF-e e fotos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C03 Vistoria: ficha de avaliação e check;B-LEG-M11-03;Mapeia “C03 Vistoria: ficha de avaliação e checklist” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C04 Alterar o lançamento;B-LEG-M11-03;Mapeia “C04 Alterar o lançamento” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C05 Alterar itens e valores cobrados;B-LEG-M11-03;Mapeia “C05 Alterar itens e valores cobrados” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C06 Alterar o status do veículo;B-LEG-M11-03;Mapeia “C06 Alterar o status do veículo” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C07 Alterar a data de entrada;B-LEG-M11-03;Mapeia “C07 Alterar a data de entrada” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C08 Calcular débitos;B-LEG-M11-03;Mapeia “C08 Calcular débitos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C09 Liberar o veículo ao proprietário, s;B-LEG-M11-03;Mapeia “C09 Liberar o veículo ao proprietário, solicitar liberação e consultar pagamento” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C10 Liberar por ordem judicial;B-LEG-M11-03;Mapeia “C10 Liberar por ordem judicial” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C11 Imprimir termos (condutor, oficina, ;B-LEG-M11-03;Mapeia “C11 Imprimir termos (condutor, oficina, liberação e compromisso)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C12 Dar saída para outro destino e envia;B-LEG-M11-03;Mapeia “C12 Dar saída para outro destino e enviar para leilão” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C13 Emitir nota do veículo liberado;B-LEG-M11-03;Mapeia “C13 Emitir nota do veículo liberado” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C14 Estornar ou reabrir o lançamento;B-LEG-M11-03;Mapeia “C14 Estornar ou reabrir o lançamento” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C15 Excluir o lançamento;B-LEG-M11-03;Mapeia “C15 Excluir o lançamento” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C16 Ver as listas de liberados, outros d;B-LEG-M11-03;Mapeia “C16 Ver as listas de liberados, outros destinos e oficial de justiça” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C17 Ver a lista de liberados por leilão;B-LEG-M11-03;Mapeia “C17 Ver a lista de liberados por leilão” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C18 Analisar veículos em pátio (só usuár;B-LEG-M11-03;Mapeia “C18 Analisar veículos em pátio (só usuário que não é autoridade)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C19 Ver o painel;B-LEG-M11-03;Mapeia “C19 Ver o painel” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C20 Receber o alarme de novos chamados;B-LEG-M11-03;Mapeia “C20 Receber o alarme de novos chamados” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C21 Veículos a apresentar: ver, incluir,;B-LEG-M11-03;Mapeia “C21 Veículos a apresentar: ver, incluir, baixar, notificar, reemitir termo e excluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C22 Veículos a notificar: ver e incluir;B-LEG-M11-03;Mapeia “C22 Veículos a notificar: ver e incluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C23 Cadastro de status das notificações;B-LEG-M11-03;Mapeia “C23 Cadastro de status das notificações” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C24 Controle de notificações: ver, inclu;B-LEG-M11-03;Mapeia “C24 Controle de notificações: ver, incluir, editar e excluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C25 Contas a receber: ver, incluir, edit;B-LEG-M11-03;Mapeia “C25 Contas a receber: ver, incluir, editar e excluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C26 Baixar conta a receber (registrar re;B-LEG-M11-03;Mapeia “C26 Baixar conta a receber (registrar recebimento)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C27 Contas recebidas: ver e manter;B-LEG-M11-03;Mapeia “C27 Contas recebidas: ver e manter” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C28 Contas a pagar: ver, incluir, editar;B-LEG-M11-03;Mapeia “C28 Contas a pagar: ver, incluir, editar e excluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C29 Baixar conta a pagar (registrar paga;B-LEG-M11-03;Mapeia “C29 Baixar conta a pagar (registrar pagamento)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C30 Contas pagas: ver e manter;B-LEG-M11-03;Mapeia “C30 Contas pagas: ver e manter” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C31 Documentos fiscais: ver, atualizar s;B-LEG-M11-03;Mapeia “C31 Documentos fiscais: ver, atualizar situação e imprimir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C32 Cancelar nota fiscal;B-LEG-M11-03;Mapeia “C32 Cancelar nota fiscal” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C33 Excluir documento fiscal;B-LEG-M11-03;Mapeia “C33 Excluir documento fiscal” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C34 Itens de cobrança (tabela de preços);B-LEG-M11-03;Mapeia “C34 Itens de cobrança (tabela de preços)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C35 Preço por setor (planilha de valores;B-LEG-M11-03;Mapeia “C35 Preço por setor (planilha de valores do setor)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C36 Planilha de custos do pátio e do aut;B-LEG-M11-03;Mapeia “C36 Planilha de custos do pátio e do auto-socorro” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C37 Setores;B-LEG-M11-03;Mapeia “C37 Setores” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C38 Pátios;B-LEG-M11-03;Mapeia “C38 Pátios” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C39 Autos socorros (prestadores de guinc;B-LEG-M11-03;Mapeia “C39 Autos socorros (prestadores de guincho)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C40 UOP (unidades operacionais da autori;B-LEG-M11-03;Mapeia “C40 UOP (unidades operacionais da autoridade)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C41 Reboques (equipamentos de guincho);B-LEG-M11-03;Mapeia “C41 Reboques (equipamentos de guincho)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C42 Motoristas;B-LEG-M11-03;Mapeia “C42 Motoristas” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C43 Autoridades;B-LEG-M11-03;Mapeia “C43 Autoridades” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C44 Veículos autorizados a transportar;B-LEG-M11-03;Mapeia “C44 Veículos autorizados a transportar” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C45 Tipos de veículo;B-LEG-M11-03;Mapeia “C45 Tipos de veículo” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C46 Fornecedores;B-LEG-M11-03;Mapeia “C46 Fornecedores” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C47 Caixas e bancos;B-LEG-M11-03;Mapeia “C47 Caixas e bancos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C48 Históricos bancários;B-LEG-M11-03;Mapeia “C48 Históricos bancários” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C49 Centros de custo;B-LEG-M11-03;Mapeia “C49 Centros de custo” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C50 Origem das contas;B-LEG-M11-03;Mapeia “C50 Origem das contas” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C51 Usuários: ver, incluir, editar e exc;B-LEG-M11-03;Mapeia “C51 Usuários: ver, incluir, editar e excluir” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C52 Transformar usuário em motorista;B-LEG-M11-03;Mapeia “C52 Transformar usuário em motorista” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C53 Liberar o usuário para lançar fora d;B-LEG-M11-03;Mapeia “C53 Liberar o usuário para lançar fora do prazo (no dia, com motivo e log)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C54 Ver os perfis de usuário;B-LEG-M11-03;Mapeia “C54 Ver os perfis de usuário” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C55 Incluir e editar perfis de usuário;B-LEG-M11-03;Mapeia “C55 Incluir e editar perfis de usuário” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C56 Departamentos;B-LEG-M11-03;Mapeia “C56 Departamentos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C57 Empresas clientes do sistema (só na ;B-LEG-M11-03;Mapeia “C57 Empresas clientes do sistema (só na empresa de código 1)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C58 Ver o menu Relatórios;B-LEG-M11-03;Mapeia “C58 Ver o menu Relatórios” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C59 Relatório de remoções e guarda;B-LEG-M11-03;Mapeia “C59 Relatório de remoções e guarda” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C60 Relatório de entrada e saída de veíc;B-LEG-M11-03;Mapeia “C60 Relatório de entrada e saída de veículos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C61 Relatório de faturamento;B-LEG-M11-03;Mapeia “C61 Relatório de faturamento” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C62 Relatório de faturamento mensal;B-LEG-M11-03;Mapeia “C62 Relatório de faturamento mensal” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C63 Relatório de recebimentos;B-LEG-M11-03;Mapeia “C63 Relatório de recebimentos” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C64 Relatório de estatísticas;B-LEG-M11-03;Mapeia “C64 Relatório de estatísticas” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C65 Relatório de serviços por veículo;B-LEG-M11-03;Mapeia “C65 Relatório de serviços por veículo” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C66 Relatório de estoque do pátio;B-LEG-M11-03;Mapeia “C66 Relatório de estoque do pátio” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C67 FAQ (dúvidas): ver e manter;B-LEG-M11-03;Mapeia “C67 FAQ (dúvidas): ver e manter” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C68 Movimentar leilão (no velho, qualque;B-LEG-M11-03;Mapeia “C68 Movimentar leilão (no velho, qualquer usuário da empresa que gerencia leilão)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C69 Ações da lista sem trava de perfil (;B-LEG-M11-03;Mapeia “C69 Ações da lista sem trava de perfil (fotos, detalhes, visualizar lançamento, ofícios, dados do proprietário, recibo de pagamento)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C70 Emitir CT-e (conforme flag da empres;B-LEG-M11-03;Mapeia “C70 Emitir CT-e (conforme flag da empresa)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C71 Menus sem trava de perfil (notas de ;B-LEG-M11-03;Mapeia “C71 Menus sem trava de perfil (notas de saída e entrada, ordem de serviço, edital de notificação, manuais, proposta comercial, trocar senha)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C72 Restrição por setor do usuário (us_s;B-LEG-M11-03;Mapeia “C72 Restrição por setor do usuário (us_setor: só altera veículo do próprio setor, 0 = todos)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:C73 Usuário de autoridade: liberar veícu;B-LEG-M11-03;Mapeia “C73 Usuário de autoridade: liberar veículo, autorizar liberação e reparo, estornar liberação (us_autoridade)” para chave de módulo, tela e ação no backend, com teste de permissão e 403.
+CAP:S01 Cidades (grupo abandonado);B-LEG-M11-03;Registra “S01 Cidades (grupo abandonado)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S02 Empresas, grupo antigo (abandonado);B-LEG-M11-03;Registra “S02 Empresas, grupo antigo (abandonado)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S03 Ramos de atividade (grupo abandonado;B-LEG-M11-03;Registra “S03 Ramos de atividade (grupo abandonado)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S04 Notas (nota.php): $me_nota nunca é m;B-LEG-M11-03;Registra “S04 Notas (nota.php): $me_nota nunca é montada” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S05 Letras de Contas Recebidas que nenhu;B-LEG-M11-03;Registra “S05 Letras de Contas Recebidas que nenhuma tela lê” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S06 Estornar conta paga;B-LEG-M11-03;Registra “S06 Estornar conta paga” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S07 Tipos de documentos (link morto e le;B-LEG-M11-03;Registra “S07 Tipos de documentos (link morto e letras sem uso)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S08 Incluir documento fiscal (Novo comen;B-LEG-M11-03;Registra “S08 Incluir documento fiscal (Novo comentado)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S09 Excluir perfil e excluir empresa cli;B-LEG-M11-03;Registra “S09 Excluir perfil e excluir empresa cliente (Excluir comentado)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S10 Acesso fiscal (nome sugere);B-LEG-M11-03;Registra “S10 Acesso fiscal (nome sugere)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S11 Leilão (a string é pe_leilao + 'SSS';B-LEG-M11-03;Registra “S11 Leilão (a string é pe_leilao + 'SSS' e o menu não confere a letra)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S12 Bloquear veículo na entrada;B-LEG-M11-03;Registra “S12 Bloquear veículo na entrada” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAP:S13 Log do sistema (link morto);B-LEG-M11-03;Registra “S13 Log do sistema (link morto)” como letra sem efeito, sem conceder acesso, e preserva a origem no acervo.
+CAT:Consulta;B-LEG-M11-03;Materializa “Consulta (papel novo (mais próximo support, jaccard 0.15, +2 -9))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Consulta gerencial;B-LEG-M11-03;Materializa “Consulta gerencial (papel novo (mais próximo field_dispatcher, jaccard 0.28, +1 -30))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Operador de pátio;B-LEG-M11-03;Materializa “Operador de pátio (papel novo (mais próximo technician, jaccard 0.14, +7 -37))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Liberação;B-LEG-M11-03;Materializa “Liberação (papel novo (mais próximo technician, jaccard 0.15, +9 -36))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Supervisor de pátio;B-LEG-M11-03;Materializa “Supervisor de pátio (papel novo (mais próximo technician, jaccard 0.15, +11 -36))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Gestor de unidade;B-LEG-M11-03;Materializa “Gestor de unidade (papel novo (mais próximo manager, jaccard 0.29, +6 -99))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Gestor de unidade (usuário de autoridade);B-LEG-M11-03;Materializa “Gestor de unidade (usuário de autoridade) (papel novo (mais próximo manager, jaccard 0.28, +6 -101))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Financeiro;B-LEG-M11-03;Materializa “Financeiro (papel novo (mais próximo finance, jaccard 0.17, +4 -51))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Administrador da organização;B-LEG-M11-03;Materializa “Administrador da organização (papel existente + permissões novas (mais próximo tenant_admin, jaccard 1.0, +0 -0))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: anular lançamento;B-LEG-M11-03;Materializa “Complemento: anular lançamento (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: estornar liberação;B-LEG-M11-03;Materializa “Complemento: estornar liberação (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: emitir nota do veículo;B-LEG-M11-03;Materializa “Complemento: emitir nota do veículo (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: documentos fiscais (ver e cancelar);B-LEG-M11-03;Materializa “Complemento: documentos fiscais (ver e cancelar) (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: ver documentos fiscais;B-LEG-M11-03;Materializa “Complemento: ver documentos fiscais (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: contas a pagar e a receber (lançar títulos);B-LEG-M11-03;Materializa “Complemento: contas a pagar e a receber (lançar títulos) (complemento novo (soma a uma categoria principal) (mais próximo finance, jaccard 0.05, +3 -59))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: gestão de usuários;B-LEG-M11-03;Materializa “Complemento: gestão de usuários (complemento novo (soma a uma categoria principal) (mais próximo support, jaccard 0.07, +3 -10))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: notificar e veículos a apresentar;B-LEG-M11-03;Materializa “Complemento: notificar e veículos a apresentar (complemento novo (soma a uma categoria principal) (mais próximo manager, jaccard 0.01, +0 -141))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: veículos autorizados a transportar;B-LEG-M11-03;Materializa “Complemento: veículos autorizados a transportar (complemento novo (soma a uma categoria principal) (mais próximo field_dispatcher, jaccard 0.02, +2 -41))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Complemento: relatórios gerenciais;B-LEG-M11-03;Materializa “Complemento: relatórios gerenciais (complemento novo (soma a uma categoria principal) (mais próximo auditor, jaccard 0.0, +0 -57))” como categoria ou complemento auditado, com telas e grants exatos.
+CAT:Prefeitura/autoridade (portal);B-LEG-M11-03;Materializa “Prefeitura/autoridade (portal) (fora do RBAC: credencial do portal da autoridade (existe só na API), com ações novas)” como categoria ou complemento auditado, com telas e grants exatos.

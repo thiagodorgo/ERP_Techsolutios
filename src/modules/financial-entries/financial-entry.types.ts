@@ -26,6 +26,7 @@ export type FinancialEntryActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  readonly deniedPermissions?: readonly Permission[];
 };
 
 export type FinancialEntry = {
@@ -38,6 +39,7 @@ export type FinancialEntry = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
@@ -55,6 +57,16 @@ export type FinancialEntry = {
   readonly deletedAt?: Date;
 };
 
+// B-LEG-M04-03c (R6.3) — `details` ALLOWLISTADO da repetição VERDADEIRA (mesmo ator, mesma ação). Só
+// a repetição verdadeira leva `details`; a colisão opaca de R6.4/R6.5 vai SEM `details`. `entry` é o
+// MESMO corpo que o 201 devolveu (serializado por toFinancialEntryDto, §2.8: sem tenant_id, sem
+// client_action_id, sem deleted_at). `reversed` = há estorno ativo desse lançamento (R6.7).
+export type FinancialEntryReplayDetails = {
+  readonly replayed: true;
+  readonly reversed: boolean;
+  readonly entry: Readonly<Record<string, unknown>>;
+};
+
 // title_id/reversal_of NÃO entram pelo create público (avulso). title_id vem só da liquidação
 // (payTitle); reversal_of vem só do estorno (reverse). reconciled nasce false (Ω4-5).
 export type CreateFinancialEntryInput = {
@@ -66,6 +78,7 @@ export type CreateFinancialEntryInput = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
@@ -73,6 +86,7 @@ export type CreateFinancialEntryInput = {
   readonly clientActionId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  readonly reserveAccount?: boolean;
 };
 
 // PATCH — editáveis: category/description. IMUTÁVEIS pós-create: amount/direction/account/occurred_at/
@@ -108,6 +122,9 @@ export type ListFinancialEntryInput = {
   readonly accountId?: string;
   readonly direction?: string;
   readonly category?: string;
+  // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, por igualdade, aplicado no servidor (o
+  // bloco de meio clicável). Só leitura: não toca create/update/reconcile nem o agregado dos cards.
+  readonly paymentMethod?: string;
   readonly reconciled?: boolean;
   readonly divergenceType?: string;
   readonly occurredFrom?: Date;
@@ -169,6 +186,73 @@ export type FinancialAccountBalance = {
   readonly in: number;
   readonly out: number;
   readonly balance: number;
+};
+
+// B-LEG-M04-04 F1 — extrato com SALDO CORRENTE por linha e totais do recorte (A2). `saldo_corrente_cents`
+// de cada linha = opening_balance_cents + Σ(in) − Σ(out) sobre TODOS os lançamentos ATIVOS até a linha, na
+// ordem occurred_at ASC, id ASC, ANTES de filtro/paginação. `ordering` (`asc` default | `desc`) inverte SÓ a
+// exibição — o saldo de cada linha continua o acumulado cronológico.
+export const FINANCIAL_STATEMENT_ORDERINGS = ["asc", "desc"] as const;
+export type FinancialStatementOrdering = (typeof FINANCIAL_STATEMENT_ORDERINGS)[number];
+
+export type FinancialStatementInput = {
+  readonly tenantId: string;
+  readonly accountId: string;
+  // Datas CIVIS do negócio (YYYY-MM-DD, BUSINESS_TIMEZONE), inclusivas.
+  readonly from?: string;
+  readonly to?: string;
+  readonly direction?: string;
+  readonly reconciled?: boolean;
+  readonly divergenceType?: string;
+  readonly paymentMethod?: string;
+  readonly category?: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly ordering: FinancialStatementOrdering;
+};
+
+export type FinancialStatementAccount = {
+  readonly id: string;
+  readonly name: string;
+  readonly currency: string;
+  readonly isActive: boolean;
+  readonly openingBalance: number;
+};
+
+export type FinancialStatementItem = {
+  readonly entry: FinancialEntry;
+  readonly saldoCorrenteCents: number;
+};
+
+export type FinancialStatementTotals = {
+  readonly inflowCents: number;
+  readonly outflowCents: number;
+  readonly netCents: number;
+  readonly count: number;
+};
+
+// Página bruta devolvida pelo reader (sem a resolução da conta nem o `closing` derivado da última linha
+// exibida — ambos ficam no serviço). `accountBalanceCents` é o saldo COMPLETO da conta (E-4/G-2, campo
+// SEPARADO); `boundaryBalanceCents` é o saldo imediatamente antes do limite inferior da janela (o `opening`
+// inteiro no opening, sem `from`), usado pelo `closing` quando a página vem vazia.
+export type FinancialStatementPage = {
+  readonly items: readonly FinancialStatementItem[];
+  readonly totals: FinancialStatementTotals;
+  readonly total: number;
+  readonly accountBalanceCents: number;
+  readonly boundaryBalanceCents: number;
+};
+
+export type FinancialStatementResult = {
+  readonly account: FinancialStatementAccount;
+  readonly openingBalanceCents: number;
+  readonly items: readonly FinancialStatementItem[];
+  readonly totals: FinancialStatementTotals;
+  readonly closingBalanceCents: number;
+  readonly accountBalanceCents: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly total: number;
 };
 
 export class FinancialEntryError extends Error {

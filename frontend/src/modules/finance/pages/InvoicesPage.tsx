@@ -1,69 +1,124 @@
-import type { CSSProperties } from "react";
-import { FileText, ShieldCheck, ArrowRight } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useScreenAppearance } from "../../appearance";
+import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
+import { EMPTY_FISCAL_FILTER, type FiscalDetailState, type FiscalDocumentsViewModel, type FiscalFilter } from "../fiscal-documents/components/fiscal-documents.shared";
+import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
+import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
+import { FiscalDocumentsViewC } from "../fiscal-documents/components/FiscalDocumentsViewC";
+import { canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
+import { getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
+import type { FiscalDocument, FiscalDocumentDetail } from "../fiscal-documents/fiscal-documents.types";
+import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
 
-// "Faturas" (sc invoices). A emissao de NF-e exige INTEGRACAO FISCAL EXTERNA (certificado digital
-// A1/A3 + autorizacao na SEFAZ) — parada estrutural declarada em docs/scale-roadmap.md (Onda 2/9),
-// fora do v1 e so apos a ativacao cloud. Ate la NAO ha dado real de nota fiscal: por CLAUDE.md §2.8 /
-// D-007 esta tela NAO fabrica NF-e, valores nem contadores. Mostra o estado honesto da parada e
-// aponta para as Cobrancas (titulos a receber REAIS) para o usuario nao ficar sem caminho.
+// B-NFSE-TELA (F2) — a tela canônica "Documentos fiscais" em `/finance/documentos-fiscais` (a rota antiga
+// `/finance/invoices` redireciona para cá). Substitui a parada fiscal de antes: a NFS-e já existe no servidor (F1, PR 917).
+// É o CONTÊINER das 3 aparências aprovadas (`useScreenAppearance("documentos-fiscais")`, referência
+// `screen-refs/nfse-3opcoes.reference.html`), no molde da tela-modelo `ChequesPage`/`WorkOrdersPage`: chama a rota UMA
+// vez por filtro/página, guarda o filtro e entrega dados a uma view PURA. Trocar de aparência não repete a chamada.
+// Estados §7: carregando, vazio, erro, acesso não permitido (rota guardada por `fiscal_documents:read`; 403 do servidor),
+// desatualizado. Emitir é na ficha do processo. F5: o detalhe da linha atualiza a situação, cancela e arquiva (cada botão só
+// com a `capability` do servidor); depois de cada ação a tela relê o detalhe e a lista, e só a leitura MAIS NOVA de cada
+// nota vale (a resposta atrasada de um pedido antigo nunca apaga o dado de agora).
 
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
+export const FISCAL_DOCUMENTS_APPEARANCE_KEY = "documentos-fiscais";
+const PAGE_SIZE = 25;
 
-export function InvoicesPage() {
-  const navigate = useNavigate();
+export function FiscalDocumentsPage() {
   const { can } = usePermissions();
-  // O atalho para Cobrancas so aparece para quem pode abrir a tela de titulos (mesma permissao do guard
-  // de /finance/charges). Sem ela, o pop-up nao oferece um botao para uma rota que o perfil nao acessa.
-  const canReadTitles = can("financial_titles:read");
+  const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
+  const canRead = canReadFiscalDocuments({ has: can });
+
+  const [filter, setFilter] = useState<FiscalFilter>(EMPTY_FISCAL_FILTER);
+  const [page, setPage] = useState(1);
+  const query = useMemo(() => ({ page, pageSize: PAGE_SIZE, status: filter.status, yardId: filter.yardId, archived: filter.archived }), [page, filter]);
+  const list = useFiscalDocuments(query, { enabled: canRead });
+  const context = list.context;
+
+  const [yards, setYards] = useState<readonly { readonly id: string; readonly name: string }[]>([]);
+  const canReadYards = can("yard:read");
+  useEffect(() => {
+    if (!canReadYards || !context.tenantId) return;
+    let alive = true;
+    void listYardsFromApi(context, { search: "", isActive: "all", limit: 100 }).then((data) => {
+      if (alive) setYards(data.items.map((yard) => ({ id: yard.id, name: yard.name })));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [canReadYards, context]);
+
+  const refresh = list.refresh;
+  useAutoRefresh((background) => void refresh(background), { enabled: canRead });
+
+  const [details, setDetails] = useState<Readonly<Record<string, FiscalDetailState>>>({});
+  // Só a leitura MAIS NOVA de cada nota vale: a resposta atrasada de uma abertura antiga, que chega depois da releitura
+  // de uma ação, não apaga o detalhe de agora.
+  const detailTickets = useRef(new Map<string, number>());
+  const loadDetail = useCallback(
+    async (documentId: string): Promise<FiscalDocumentDetail | null> => {
+      const ticket = (detailTickets.current.get(documentId) ?? 0) + 1;
+      detailTickets.current.set(documentId, ticket);
+      const latest = () => detailTickets.current.get(documentId) === ticket;
+      setDetails((current) => ({ ...current, [documentId]: { loading: true, detail: current[documentId]?.detail ?? null, failed: false } }));
+      try {
+        const detail = await getFiscalDocument(context, documentId);
+        if (latest()) setDetails((current) => ({ ...current, [documentId]: { loading: false, detail, failed: false } }));
+        return detail;
+      } catch {
+        if (latest()) setDetails((current) => ({ ...current, [documentId]: { loading: false, detail: current[documentId]?.detail ?? null, failed: true } }));
+        return null;
+      }
+    },
+    [context],
+  );
+  const onOpen = useCallback((document: FiscalDocument) => loadDetail(document.id), [loadDetail]);
+
+  // Depois de TODA ação (feita, recusada ou de resultado desconhecido) a tela relê a lista e o detalhe do servidor.
+  const [notice, setNotice] = useState<FiscalNotice | null>(null);
+  // A janela de cancelar/arquivar é da página: a nota pode sair da lista (filtro ligado) sem levar o resultado junto.
+  const [dialog, setDialog] = useState<FiscalActionDialogState | null>(null);
+  const onChanged = useCallback(
+    async (documentId: string): Promise<FiscalReread> => {
+      const [reread, detail] = await Promise.all([refresh(true), loadDetail(documentId)]);
+      return { detail, listRead: reread !== null, listed: reread === null || reread.items.some((item) => item.id === documentId) };
+    },
+    [refresh, loadDetail],
+  );
+
+  const model: FiscalDocumentsViewModel = {
+    list,
+    filter,
+    onFilter: (next) => {
+      setPage(1);
+      setFilter(next);
+    },
+    page,
+    pageSize: PAGE_SIZE,
+    onPage: setPage,
+    yards,
+    details,
+    onOpen: (document) => void onOpen(document),
+    onRetry: () => void refresh(false),
+    context,
+    onChanged,
+    notice,
+    onNotice: setNotice,
+    onDialog: setDialog,
+  };
 
   return (
-    <div style={{ color: "#0F172A" }}>
-      {/* header */}
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18, gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A" }}>Faturas</div>
-          <div style={{ fontSize: 13, color: "#64748B", marginTop: 2 }}>Emissão de nota fiscal eletrônica (NF-e)</div>
-        </div>
-        <button
-          type="button"
-          disabled
-          title="Requer integração fiscal (certificado + SEFAZ), disponível após a ativação cloud."
-          style={{ padding: "9px 14px", background: "#F1F5F9", border: "1px solid #E2E8F0", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#94A3B8", cursor: "not-allowed", fontFamily: "inherit" }}
-        >
-          Emitir NF-e
-        </button>
-      </div>
-
-      {/* estado honesto de parada fiscal — sem numeros fabricados (D-007 / §2.8) */}
-      <div style={{ ...card, padding: 28, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 14 }}>
-        <div style={{ width: 56, height: 56, borderRadius: 14, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <ShieldCheck size={28} />
-        </div>
-        <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>Integração fiscal necessária</div>
-        <p style={{ fontSize: 13.5, color: "#475569", maxWidth: 560, lineHeight: 1.6, margin: 0 }}>
-          A emissão de NF-e depende de <strong>integração fiscal externa</strong> — certificado digital (A1/A3) e
-          autorização junto à <strong>SEFAZ</strong>. Esse serviço fica disponível <strong>após a ativação cloud</strong> e
-          não faz parte desta versão. Até lá, esta tela não exibe notas fiscais para não apresentar dados que ainda não existem.
-        </p>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#94A3B8" }}>
-          <FileText size={15} />
-          <span>O faturamento da OS fica na aba Financeiro de cada ordem de serviço. Os títulos a receber ficam no Financeiro, em A receber.</span>
-        </div>
-        {canReadTitles && (
-          <button
-            type="button"
-            onClick={() => navigate("/finance/charges")}
-            style={{ marginTop: 4, display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 16px", background: "#2563EB", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer", fontFamily: "inherit" }}
-          >
-            Ver cobranças <ArrowRight size={15} />
-          </button>
-        )}
-      </div>
-    </div>
+    <>
+      {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
+    </>
   );
 }
 
-export default InvoicesPage;
+/** Nome antigo do arquivo (a rota `/finance/invoices` agora só redireciona). */
+export const InvoicesPage = FiscalDocumentsPage;
+
+export default FiscalDocumentsPage;

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "faq_items",
+      "classification": "force-with-nullable-tenant",
+      "reason": "B-LEG-M12-10: dúvidas globais (tenant_id NULL) valem para todas as organizações e as da organização só para ela; a policy FORCE lê global + próprio tenant, e a criação global exige papel de plataforma no serviço antes do repositório.",
+      "decisionRef": "prisma/migrations/20261201210000_add_faq_and_reference_documents/migration.sql"
+    },
+    {
+      "table": "reference_documents",
+      "classification": "force-with-nullable-tenant",
+      "reason": "B-LEG-M12-10: manuais globais (tenant_id NULL) e da organização coexistem sob a mesma policy FORCE global-ou-organização; leitura ampla por faq:read, sem rota de escrita.",
+      "decisionRef": "prisma/migrations/20261201210000_add_faq_and_reference_documents/migration.sql"
+    }
+  ]
+}

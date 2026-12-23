@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-11-tenant-admin-presentations-rbac",
+  "reason": "Veiculos a apresentar: tenant_admin recebe as 4 chaves por lista explicita (decisao do dono M05-08 = A); super_admin e platform_admin seguem bloqueados (403). Fecha PP-M0508-TENANT-ADMIN-APRESENTACOES.",
+  "decisionRef": "decisoes-dono.md:1393 (M05-08 tenant_admin nas apresentacoes = A)",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "presentation:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios.presentations" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "presentation:manage" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "presentation:void" }
+  ]
+}

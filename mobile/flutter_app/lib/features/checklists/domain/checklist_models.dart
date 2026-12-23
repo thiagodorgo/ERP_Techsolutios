@@ -56,7 +56,7 @@ enum MobileChecklistRunStatus {
 
   String get label => switch (this) {
     MobileChecklistRunStatus.inProgress => 'Em andamento',
-    MobileChecklistRunStatus.completed => 'Concluido',
+    MobileChecklistRunStatus.completed => 'Concluído',
     MobileChecklistRunStatus.incomplete => 'Incompleto',
   };
 }
@@ -66,6 +66,7 @@ enum MobileChecklistRunStatus {
 enum MobileChecklistRunKind {
   collection,
   delivery,
+  yardEntry,
 
   /// Fase que ESTA versão do app não reconhece (valor futuro do backend —
   /// ex.: o eixo `role` da aplicabilidade, `generic`). Existe para que valor
@@ -78,6 +79,7 @@ enum MobileChecklistRunKind {
   String get apiValue => switch (this) {
     MobileChecklistRunKind.collection => 'collection',
     MobileChecklistRunKind.delivery => 'delivery',
+    MobileChecklistRunKind.yardEntry => 'custody_yard',
     // Marcador local de "não reconhecido". Nunca é enviado ao backend como
     // fase real, e a persistência local nunca o grava por cima de uma fase
     // conhecida (guarda em DriftChecklistLocalStore.saveRun).
@@ -87,6 +89,7 @@ enum MobileChecklistRunKind {
   String get label => switch (this) {
     MobileChecklistRunKind.collection => 'Coleta',
     MobileChecklistRunKind.delivery => 'Entrega',
+    MobileChecklistRunKind.yardEntry => 'Entrada no pátio',
     MobileChecklistRunKind.unknown => 'Fase não identificada',
   };
 
@@ -97,6 +100,7 @@ enum MobileChecklistRunKind {
   static MobileChecklistRunKind fromApiValue(String? v) => switch (v) {
     'collection' => MobileChecklistRunKind.collection,
     'delivery' => MobileChecklistRunKind.delivery,
+    'custody_yard' => MobileChecklistRunKind.yardEntry,
     _ => MobileChecklistRunKind.unknown,
   };
 
@@ -119,6 +123,7 @@ enum MobileChecklistRunKind {
     'collection' => MobileChecklistRunKind.collection,
     'generic' => MobileChecklistRunKind.collection,
     'delivery' => MobileChecklistRunKind.delivery,
+    'custody_yard' => MobileChecklistRunKind.yardEntry,
     null => MobileChecklistRunKind.collection,
     _ => MobileChecklistRunKind.unknown,
   };
@@ -239,7 +244,7 @@ class MobileChecklistAnswer {
       observationText != null;
 
   String get displayValue {
-    if (boolValue != null) return boolValue! ? 'Sim' : 'Nao';
+    if (boolValue != null) return boolValue! ? 'Sim' : 'Não';
     if (choiceValue != null) return choiceValue!;
     if (multiChoiceValues != null) return multiChoiceValues!.join(', ');
     if (numberValue != null) return numberValue!.toString();

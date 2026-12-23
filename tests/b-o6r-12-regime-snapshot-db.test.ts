@@ -34,6 +34,7 @@ if (!connectionString) {
   const { ChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaJurisdictionRepository, PrismaJurisdictionRepository } = await import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js");
   const { JurisdictionService } = await import("../src/modules/jurisdiction/jurisdiction.service.js");
+  const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
   const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
   const { ReleaseService } = await import("../src/modules/release/release.service.js");
   const { PrismaNotificationRepository } = await import("../src/modules/impound/impound.notifications-prisma.repository.js");
@@ -67,6 +68,9 @@ if (!connectionString) {
     const tenant = await admin.tenant.create({ data: { name: `B12 ${marca}`, slug: `b12-${marca}`, modules: [...modules] } });
     tenantsCriados.push(tenant.id);
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "B12", email: `b12-${marca}@example.com` } });
+    // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+    await admin.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+      VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
     const profile = await admin.jurisdictionProfile.create({
       data: {
         tenant_id: tenant.id,
@@ -91,16 +95,23 @@ if (!connectionString) {
   }
 
   const impound = new ImpoundService(new RlsPrismaImpoundRepository(admin));
-  const jurisdiction = new JurisdictionService(new RlsPrismaJurisdictionRepository(admin));
+  const jurisdiction = new JurisdictionService(new RlsPrismaJurisdictionRepository(admin), new RlsUserAccessScopeRepository(admin));
 
   // Abre o processo pelo caminho de produção (ImpoundService → requireProfileRegime → INSERT → gatilho) e o põe
   // em custódia com entrada em t0.
   async function abrir(c: Cenario, t0?: Date): Promise<string> {
+    // B-LEG-M12-12 — o pátio é obrigatório na entrada manual (RN-PP-016); pátio sintético da organização.
+    const yard = await admin.yard.create({ data: { tenant_id: c.tenantId, name: `Pátio ${c.profileId.slice(0, 8)}`, address: "Rua Sintética, 1" } });
     const processo = await impound.create(c.actor as never, {
       profile_id: c.profileId,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
       unidentified_reason: "Aguardando vistoria de recepção",
+      vehicle_brand: "Fiat",
+      vehicle_model: "Uno",
+      vehicle_color: "Prata",
+      removal_document_number: "REM-2026-0001",
+      yard_id: yard.id,
     });
     if (t0) await admin.impoundProcess.update({ where: { id: processo.id }, data: { entered_at: t0, status: "ACTIVE_CUSTODY" } });
     return processo.id;
@@ -158,6 +169,7 @@ if (!connectionString) {
           "impound_processes",
           "audit_logs",
           "user_role_assignments",
+          "user_access_scopes",
           "jurisdiction_profiles",
           "service_catalog",
         ]) {
@@ -192,10 +204,31 @@ if (!connectionString) {
     );
     const colunas = await admin.$queryRawUnsafe<Array<{ column_name: string; is_nullable: string }>>(
       `SELECT column_name, is_nullable FROM information_schema.columns
-        WHERE table_schema='public' AND table_name='impound_processes' AND column_name LIKE 'regime_%'`,
+        WHERE table_schema='public' AND table_name='impound_processes' AND column_name LIKE 'regime_%'
+        ORDER BY column_name`,
     );
-    assert.equal(colunas.length, 9);
-    assert.ok(colunas.every((col) => col.is_nullable === (col.column_name === "regime_daily_service_catalog_id" ? "YES" : "NO")));
+    // B-LEG-M03-03a — às nove colunas deste bloco somam-se as quatro do retrato da diária por data (as duas regras
+    // de data NOT NULL e os termos F/C, DECIMAL(20,6) nulos quando o perfil não tem serviço de diária). A lista é
+    // explícita por nome e nulidade: nenhuma asserção foi afrouxada, ela ficou mais estrita.
+    assert.deepEqual(
+      colunas.map((col) => `${col.column_name}=${col.is_nullable}`),
+      [
+        "regime_auction_edict_business_days=NO",
+        "regime_auction_eligible_day=NO",
+        "regime_daily_cap=NO",
+        "regime_daily_date_midnight_rule=NO",
+        "regime_daily_date_overnight_rule=NO",
+        "regime_daily_free_allowance=YES",
+        "regime_daily_model=NO",
+        "regime_daily_quantity_cap=YES",
+        "regime_daily_service_catalog_id=YES",
+        "regime_entry_composition_required=NO",
+        "regime_notice_edict_day=NO",
+        "regime_owner_notif_days=NO",
+        "regime_release_requirements=NO",
+        "regime_scope=NO",
+      ],
+    );
   });
 
   test("B-O6R-12 C17 + E1.9′: sob o papel de runtime o carimbo grava o regime certo; escrita cruzada dá 23503", async () => {
@@ -329,7 +362,7 @@ if (!connectionString) {
 
   test("B-O6R-12 C20: liberação iniciada depois da edição usa os requisitos da abertura", async () => {
     const c = await semear("lib");
-    const processId = await abrir(c, new Date(Date.now() - 3 * MS_PER_DAY));
+    const processId = await abrir(c, new Date(Date.now() - 12 * 60 * 60 * 1000));
     await editar(c, {
       release_requirements: [
         { code: "crlv", label: "CRLV", required: true },
@@ -337,8 +370,13 @@ if (!connectionString) {
       ],
     });
     const cobranca = new ChargeService(new RlsPrismaChargeRepository(admin), resolverQueAnota().resolver);
-    const liberacao = new ReleaseService(new RlsPrismaReleaseRepository(admin), new RlsPrismaImpoundRepository(admin), (t, p) =>
-      cobranca.getReleaseChargeState(t, p),
+    const liberacao = new ReleaseService(
+      new RlsPrismaReleaseRepository(admin),
+      new RlsPrismaImpoundRepository(admin),
+      (t, p, now) => cobranca.getReleaseChargeState(t, p, now),
+      (t, p, now, actorId) => cobranca.accrueProcess(t, p, now, actorId),
+      undefined,
+      { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
     );
     const view = await liberacao.start({ tenantId: c.tenantId, userId: c.userId }, processId, {});
     assert.deepEqual(

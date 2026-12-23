@@ -45,8 +45,8 @@ const PAPEIS = [
   "support",
 ] as const;
 type Papel = (typeof PAPEIS)[number];
-type Gate = "G1" | "G1b" | "G4";
-const GATES: readonly Gate[] = ["G1", "G1b", "G4"];
+type Gate = "G1" | "G1b" | "G4" | "G6" | "G7" | "G9";
+const GATES: readonly Gate[] = ["G1", "G1b", "G4", "G6", "G7", "G9"];
 const MOTIVOS_DE_BLOQUEIO = new Set(["permission_required", "module_not_enabled"]);
 
 type Bootstrap = {
@@ -227,6 +227,89 @@ async function chamarG1b(token: string, alvo: { runId: string; componentId: stri
   });
 }
 
+// B-LEG-M02-03c — G6: a lista estreita de custódias do pátio (GET, decidido por status como G1/G4).
+async function chamarG6(token: string) {
+  return gate.chamar("GET", "/api/v1/mobile/yard-processes", { token });
+}
+
+// G7: a AÇÃO de criação da vistoria de entrada (`checklist.yard_run_create`), decidida pelo resultado como G1b.
+// O payload aceito pela rota é só `process_id` + `phase: "entry"` (B-LEG-M02-03b, T-07).
+async function chamarG7(token: string, processId: string, clientActionId: string) {
+  return gate.chamar("POST", "/api/v1/mobile/sync/checklist-actions", {
+    token,
+    body: {
+      client_batch_id: `g7-lote-${clientActionId}`,
+      actions: [
+        {
+          client_action_id: clientActionId,
+          type: "checklist.yard_run_create",
+          local_created_at: "2026-12-12T03:00:00.000Z",
+          payload: { process_id: processId, phase: "entry" },
+        },
+      ],
+    },
+  });
+}
+
+// B-J5-ITENS-ENTRADA F2 — G8 já é a pré-entrada do guincho. G9 mede o
+// POST real da composição: 403 bloqueia no módulo/permissão; qualquer outro
+// status prova que os dois portões foram ultrapassados. O processo aleatório
+// evita gravar cobrança durante o censo.
+async function chamarG9(token: string) {
+  return gate.chamar("POST", `/api/v1/impound-processes/${randomUUID()}/entry-charges`, {
+    token,
+    body: {
+      client_action_id: randomUUID(),
+      items: [{ service_catalog_id: randomUUID(), informed_quantity: "1.00" }],
+    },
+  });
+}
+
+// Semeia uma custódia ACTIVE_CUSTODY com modelo TRUCK publicado para a fase de entrada, pelo caminho real de
+// cadastro + o registro de pátio do repositório em memória (o mesmo singleton que o app usa em memória). Sem
+// concessão de recorte o serviço em memória é ORGANIZATION-wide (`resolveScope`), então o processo é alcançável
+// por qualquer papel da organização: o que decide o G7 é a chave `impound:yard_checklist_create`, não o recorte.
+async function semearCustodiaDePatio(tokenAdmin: string, orgId: string): Promise<string> {
+  const { getMemoryImpoundChecklistLinkRepositoryForTests } = await import(
+    "../src/modules/impound/impound.checklist-link.service.js"
+  );
+  const repo = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const criado = await gate.chamar("POST", "/api/v1/tenant/checklists", {
+    token: tokenAdmin,
+    body: {
+      name: "Vistoria de pátio do gate (B-LEG-M02-03c)",
+      type: "custom",
+      schema: { vehicleInspectionType: "TRUCK" },
+      components: [
+        {
+          componentKey: "condition_note",
+          type: "observation",
+          label: "Condition note",
+          required: true,
+          config: {},
+          validationRules: {},
+          visibilityRules: {},
+        },
+      ],
+    },
+  });
+  assert.equal(criado.status, 201, `modelo de pátio: ${JSON.stringify(criado.body)}`);
+  const publicado = await gate.chamar("POST", `/api/v1/tenant/checklists/${criado.body.data.id}/publish`, {
+    token: tokenAdmin,
+    body: { expectedUpdatedAt: criado.body.data.updatedAt },
+  });
+  assert.equal(publicado.status, 200, `publicação do modelo de pátio: ${JSON.stringify(publicado.body)}`);
+  repo.registerYardTemplateForTests(orgId, "TRUCK", "custody_yard", publicado.body.data.id as string);
+  const processId = randomUUID();
+  repo.registerYardProcessForTests(orgId, processId, "TRUCK", {
+    status: "ACTIVE_CUSTODY",
+    hasServiceOrder: false,
+    vehiclePlate: "GATE0C03",
+    yardId: randomUUID(),
+  });
+  return processId;
+}
+
 async function medirTudo(): Promise<Medicao> {
   const papeis: Matriz["papeis"] = {};
   const brutos: Medicao["brutos"] = {};
@@ -243,6 +326,11 @@ async function medirTudo(): Promise<Medicao> {
     const r4 = await chamarG4(ator.token);
     const idG1b = `g1b-${papel}-${randomUUID()}`;
     const g1b = decidirPorAcao(`${papel}/G1b`, await chamarG1b(ator.token, await novaRun(tokenAdmin, alvoDoDespacho), idG1b), idG1b);
+    const r6 = await chamarG6(ator.token);
+    const idG7 = `g7-${papel}-${randomUUID()}`;
+    const custodia = await semearCustodiaDePatio(tokenAdmin, ator.org.id);
+    const g7 = decidirPorAcao(`${papel}/G7`, await chamarG7(ator.token, custodia, idG7), idG7);
+    const r9 = await chamarG9(ator.token);
 
     papeis[papel] = {
       bootstrap,
@@ -250,9 +338,12 @@ async function medirTudo(): Promise<Medicao> {
         G1: decidirPorStatus(`${papel}/G1`, r1),
         G1b: g1b.libera,
         G4: decidirPorStatus(`${papel}/G4`, r4),
+        G6: decidirPorStatus(`${papel}/G6`, r6),
+        G7: g7.libera,
+        G9: decidirPorStatus(`${papel}/G9`, r9),
       },
     };
-    brutos[papel] = { G1: bruto(r1), G1b: g1b.bruto, G4: bruto(r4) };
+    brutos[papel] = { G1: bruto(r1), G1b: g1b.bruto, G4: bruto(r4), G6: bruto(r6), G7: g7.bruto, G9: bruto(r9) };
   }
 
   // R2.1 — os casos de módulo, sempre com o administrador da organização (tem toda chave; só o módulo decide).
@@ -263,6 +354,9 @@ async function medirTudo(): Promise<Medicao> {
     { nome: "G4_so_approvals", gate: "G4", modulos: ["approvals"] },
     { nome: "G4_so_work_orders", gate: "G4", modulos: ["work_orders"] },
     { nome: "G4_nenhum", gate: "G4", modulos: semModulo("approvals").filter((m) => m !== "work_orders") },
+    { nome: "G6_sem_modulo", gate: "G6", modulos: semModulo("patios") },
+    { nome: "G7_sem_modulo", gate: "G7", modulos: semModulo("tenant_checklist") },
+    { nome: "G9_sem_modulo", gate: "G9", modulos: semModulo("patios") },
   ];
   const modulos: Matriz["modulos"] = {};
   for (const caso of casos) {
@@ -270,14 +364,24 @@ async function medirTudo(): Promise<Medicao> {
     const bootstrap = normalizarBootstrap(caso.nome, await gate.chamar("GET", "/api/v1/mobile/bootstrap", { token: ator.token }));
     let libera: boolean;
     let registro: Bruto;
-    if (caso.gate === "G1") {
-      const r = await chamarG1(ator.token);
+    if (caso.gate === "G1" || caso.gate === "G6" || caso.gate === "G9") {
+      const r = caso.gate === "G1"
+        ? await chamarG1(ator.token)
+        : caso.gate === "G6"
+          ? await chamarG6(ator.token)
+          : await chamarG9(ator.token);
       libera = decidirPorStatus(caso.nome, r);
       registro = bruto(r);
     } else if (caso.gate === "G4") {
       const r = await chamarG4(ator.token);
       libera = decidirPorStatus(caso.nome, r);
       registro = bruto(r);
+    } else if (caso.gate === "G7") {
+      // Sem o módulo a ação não chega ao corpo: o gate de módulo responde 403 antes. Alvo inexistente basta.
+      const id = `${caso.nome}-${randomUUID()}`;
+      const d = decidirPorAcao(caso.nome, await chamarG7(ator.token, randomUUID(), id), id);
+      libera = d.libera;
+      registro = d.bruto;
     } else {
       // Sem o módulo a run não nasce (a rota da run também é do módulo); a ação vai com alvo inexistente, e o gate
       // de módulo responde antes do corpo. Um 200 aqui cairia em "outro desfecho" e derrubaria a medição.
@@ -317,9 +421,23 @@ test("T2 — a matriz papel × gate medida no servidor é a da fixture versionad
   const versionada = readFileSync(FIXTURE, "utf8").replace(/\r\n/g, "\n");
   assert.deepEqual(JSON.parse(versionada), JSON.parse(atual), "a fixture diverge do servidor; regenere com UPDATE_MOBILE_GATE_FIXTURE=1");
   assert.equal(Object.keys(matriz.papeis).length, 9);
-  assert.equal(Object.keys(matriz.modulos).length, 5);
+  assert.equal(Object.keys(matriz.modulos).length, 8);
   for (const papel of PAPEIS) {
     assert.deepEqual(Object.keys(matriz.papeis[papel].libera).sort(), [...GATES].sort());
+  }
+});
+
+test("B-LEG-M12-07 — a fixture mobile acompanha as permissões de financeiras por papel", async () => {
+  const { matriz } = await medir();
+  const versionada = JSON.parse(readFileSync(FIXTURE, "utf8")) as Matriz;
+  const apenasFinanceiras = (permissions: readonly string[]) => permissions.filter((key) => key.startsWith("financial_institutions:"));
+
+  for (const papel of PAPEIS) {
+    assert.deepEqual(
+      apenasFinanceiras(versionada.papeis[papel].bootstrap.permissions),
+      apenasFinanceiras(matriz.papeis[papel].bootstrap.permissions),
+      `${papel}: a fixture deve refletir exatamente as permissões de financeiras calculadas pelo servidor`,
+    );
   }
 });
 
@@ -339,13 +457,35 @@ test("T2 · R2.1 — módulo: qualquer um de approvals/work_orders libera o G4; 
   const { matriz, brutos } = await medir();
   assert.equal(matriz.modulos.G4_so_approvals.libera, true);
   assert.equal(matriz.modulos.G4_so_work_orders.libera, true);
-  for (const nome of ["G4_nenhum", "G1_sem_modulo", "G1b_sem_modulo"]) {
+  for (const nome of ["G4_nenhum", "G1_sem_modulo", "G1b_sem_modulo", "G6_sem_modulo", "G7_sem_modulo"]) {
     const caso = matriz.modulos[nome];
     assert.equal(caso.libera, false, `${nome}: libera`);
     const r = brutos[nome][caso.gate];
     assert.equal(r.status, 403, `${nome}: status`);
     assert.equal(r.reason, "module_not_enabled", `${nome}: motivo`);
   }
+});
+
+// B-LEG-M02-03c — G6 (leitura da lista) e G7 (ação de criação), papel a papel, pela MESMA matriz da fixture.
+test("T2-G6 — a lista de pátio abre para quem tem impound:read; finance não lê", async () => {
+  const { matriz, brutos } = await medir();
+  assert.equal(matriz.papeis.operator.libera.G6, true, "operator: G6");
+  assert.equal(matriz.papeis.field_technician.libera.G6, true, "field_technician: G6");
+  assert.equal(matriz.papeis.finance.libera.G6, false, "finance: G6");
+  assert.equal(brutos.finance.G6.status, 403);
+  assert.equal(brutos.finance.G6.reason, "permission_required");
+});
+
+test("T2-G7 — só quem tem impound:yard_checklist_create cria; operator é recusado na ação", async () => {
+  const { matriz, brutos } = await medir();
+  assert.equal(matriz.papeis.field_technician.libera.G7, true, "field_technician: G7");
+  assert.equal(matriz.papeis.tenant_admin.libera.G7, true, "tenant_admin: G7");
+  assert.equal(matriz.papeis.operator.libera.G7, false, "operator: G7");
+  assert.equal(brutos.field_technician.G7.status, 200);
+  assert.equal(brutos.field_technician.G7.balde, "accepted");
+  assert.equal(brutos.operator.G7.status, 200);
+  assert.equal(brutos.operator.G7.balde, "rejected");
+  assert.equal(brutos.operator.G7.motivoDaAcao, "permission_required");
 });
 
 // ── J-561, C3-01: o arnês do `platform_admin` da prova com perfil real (Emenda 2, E2.2) está no repositório ────────

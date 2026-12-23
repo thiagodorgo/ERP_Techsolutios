@@ -9,12 +9,13 @@ import {
   type IntentStatus,
   type PaymentMethod,
 } from "./impound-payment.types.js";
+import { detectM03PaymentBoundaryViolation, maskRawPanInFreeText } from "../charging/m03-payment-boundaries.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Campos aceitos no corpo do POST da cobrança on-line (v3 §6.1). Campo desconhecido → 400 `unknown_field`: o corpo não
 // carrega organização, valor, conta, `split` nem nada que o servidor decide sozinho.
-const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods"]);
+const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods", "clientActionId"]);
 
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";
@@ -31,10 +32,30 @@ export type CreateIntentBody = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly methods: readonly PaymentMethod[];
+  readonly clientActionId?: string;
 };
 
 export function parseCreateIntentBody(body: unknown): CreateIntentBody {
   const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  // B-LEG-M03-09a — a fronteira de pagamento barra ANTES da allowlist e de qualquer escrita: cartão bruto e baixa
+  // agrupada multimeio nunca viram intenção/referência/fila. `methods` segue sendo opção do checkout. Cartão vence.
+  const violation = detectM03PaymentBoundaryViolation(record); // M03-09 hosted boundary
+  if (violation === "hosted_checkout_required") {
+    throw new ImpoundPaymentError(
+      422,
+      "ONLINE_PAYMENT_INVALID",
+      "hosted_checkout_required",
+      "Use o checkout hospedado; dados de cartão não são aceitos.", // M03-09 neutral hosted
+    );
+  }
+  if (violation === "grouped_multimeans_historical_only") {
+    throw new ImpoundPaymentError(
+      422,
+      "ONLINE_PAYMENT_INVALID",
+      "grouped_multimeans_historical_only",
+      "Baixa agrupada multimeio é histórica; use o checkout hospedado para um pagamento.",
+    );
+  }
   for (const key of Object.keys(record)) {
     if (!CREATE_BODY_FIELDS.has(key)) {
       throw new ImpoundPaymentError(400, "ONLINE_PAYMENT_INVALID", "unknown_field", "The request body has a field that is not accepted.");
@@ -44,11 +65,27 @@ export function parseCreateIntentBody(body: unknown): CreateIntentBody {
     payerName: parsePayerName(record.payerName),
     payerDocument: parsePayerDocument(record.payerDocument),
     methods: parseMethods(record.methods),
+    clientActionId: parseClientActionId(record.clientActionId),
   };
 }
 
+// B-LEG-M03-05a (plano §6 T-16, fluxo 017) — chave de idempotência do cliente: 1..120 caracteres,
+// espelha o CHECK `impound_payment_intents_client_action_chk`. `undefined`/`null` = sem idempotência.
+export function parseClientActionId(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (normalized.length < 1 || normalized.length > 120) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "client_action_id_invalid", "clientActionId must have between 1 and 120 characters.");
+  }
+  return normalized;
+}
+
 export function parsePayerName(value: unknown): string {
-  const normalized = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  // EM-R3 Camada B — PAN escrito como nome do pagador é MASCARADO (nunca recusado): só os 4 últimos ficam.
+  const masked = typeof value === "string" ? maskRawPanInFreeText(value) : value; // M03-09 mask payerName
+  const normalized = typeof masked === "string" ? masked.trim().replace(/\s+/g, " ") : "";
   if (normalized.length < 3 || normalized.length > 120) {
     throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "payer_name_invalid", "payerName must have between 3 and 120 characters.");
   }

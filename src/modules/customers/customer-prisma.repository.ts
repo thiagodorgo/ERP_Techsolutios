@@ -77,6 +77,14 @@ export class PrismaCustomerRepository implements CustomerRepository {
     return customer ? mapCustomerRecord(customer) : undefined;
   }
 
+  async findByDocument(tenantId: string, document: string): Promise<Customer[]> {
+    const records = await this.client.customer.findMany({
+      where: { tenant_id: tenantId, document },
+      orderBy: [{ created_at: "desc" }],
+    });
+    return records.map(mapCustomerRecord);
+  }
+
   async update(input: UpdateCustomerInput): Promise<Customer | undefined> {
     const updated = await this.client.customer.updateManyAndReturn({
       where: {
@@ -115,6 +123,10 @@ export class RlsPrismaCustomerRepository implements CustomerRepository {
 
   findById(tenantId: string, customerId: string): Promise<Customer | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCustomerRepository(tx).findById(tenantId, customerId));
+  }
+
+  findByDocument(tenantId: string, document: string): Promise<Customer[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCustomerRepository(tx).findByDocument(tenantId, document));
   }
 
   update(input: UpdateCustomerInput): Promise<Customer | undefined> {

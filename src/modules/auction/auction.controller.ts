@@ -3,10 +3,147 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto } from "./auction.dto.js";
+import { toAuctionPickupProjectionDto, toAuthorizePickupDto, toRecordPickupDto, toReplacePickupDto } from "./auction.dto.js";
+import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto } from "./auction.dto.js";
+import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
+import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
+
+export class AuctionEventController {
+  constructor(
+    private readonly resolveService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
+    private readonly resolveAuctionService?: AuctionServiceResolver,
+  ) {}
+
+  async create(request: Request) {
+    const result = await (await this.resolveService()).create(requireTenantContext(request), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, { action: "auction.event.created", resourceType: "auction_event",
+      resourceId: result.event.id, outcome: "success", severity: "info", metadata: { version: 1 } });
+    return { status: result.created ? 201 : 200, body: toAuctionEventDto(result.event) };
+  }
+  async list(request: Request) {
+    const result = await (await this.resolveService()).list(requireTenantContext(request), request.query);
+    return { body: { items: result.items.map(({ event, lotCount }) => ({ ...toAuctionEventDto(event), lot_count: lotCount })), total: result.total } };
+  }
+  async get(request: Request) {
+    const result = await (await this.resolveService()).get(requireTenantContext(request), readRouteParam(request.params.eventId));
+    return { body: { ...toAuctionEventDto(result.event), changes: result.changes.map(toAuctionEventChangeDto) } };
+  }
+  async update(request: Request) {
+    const event = await (await this.resolveService()).update(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.event.updated", resourceType: "auction_event",
+      resourceId: event.id, outcome: "success", severity: "info", metadata: { version: event.version } });
+    return { body: toAuctionEventDto(event) };
+  }
+  async cancel(request: Request) {
+    const event = await (await this.resolveService()).cancel(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.event.cancelled", resourceType: "auction_event",
+      resourceId: event.id, outcome: "success", severity: "warning", metadata: { version: event.version } });
+    return { body: toAuctionEventDto(event) };
+  }
+  async addLot(request: Request) {
+    const result = await (await this.resolveService()).addLot(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, { action: "auction.event.lot_added", resourceType: "auction_lot",
+      resourceId: result.lot.id, outcome: "success", severity: "info", metadata: { eventId: result.lot.eventId } });
+    return { status: result.created ? 201 : 200, body: toAuctionLotDto(result.lot) };
+  }
+  async listLots(request: Request) {
+    const result = await (await this.resolveService()).listLots(requireTenantContext(request), readRouteParam(request.params.eventId), request.query);
+    return { body: { items: result.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted)), total: result.total } };
+  }
+  // B-LEG-M06-02 — GET /auction-events/:eventId/eligible
+  async listEligible(request: Request) {
+    const actor = requireTenantContext(request);
+    const q = request.query as Record<string, unknown>;
+    const offset = typeof q.offset === "string" ? Math.max(0, parseInt(q.offset, 10) || 0) : 0;
+    const limit = typeof q.limit === "string" ? Math.min(200, Math.max(1, parseInt(q.limit, 10) || 50)) : 50;
+    const query = {
+      plate: typeof q.plate === "string" ? q.plate : undefined,
+      vehicle_type_id: typeof q.vehicle_type_id === "string" ? q.vehicle_type_id : undefined,
+      process_id: typeof q.process_id === "string" ? q.process_id : undefined,
+      offset,
+      limit,
+    };
+    const result = await (await this.resolveService()).listEligible(actor, readRouteParam(request.params.eventId), query);
+    return { body: result };
+  }
+  // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
+  async addLots(request: Request) {
+    const actor = requireTenantContext(request);
+    const body = request.body ?? {};
+    const result = await (await this.resolveService()).addLots(actor, readRouteParam(request.params.eventId), body);
+    for (const item of result.items) {
+      if (item.created) {
+        await recordRequestAuditBestEffort(request, {
+          action: "auction.event.lot_added",
+          resourceType: "auction_lot",
+          resourceId: item.lot.id,
+          outcome: "success",
+          severity: "info",
+          metadata: { eventId: item.lot.eventId, batch: true },
+        });
+      }
+    }
+    const canProject = actor.permissions.includes("charging:project");
+    return {
+      status: result.created_count > 0 ? 201 : 200,
+      body: {
+        items: result.items.map((item) => toAuctionLotMassItemDto(item.lot, item.created, canProject)),
+        created_count: result.created_count,
+        skipped_count: result.skipped_count,
+      },
+    };
+  }
+  async summary(request: Request) {
+    const body = await (await this.resolveService()).summary(requireTenantContext(request), request.query);
+    return { body };
+  }
+  async publish(request: Request) {
+    const event = await (await this.resolveService()).publish(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.event.published", resourceType: "auction_event",
+      resourceId: event.id, outcome: "success", severity: "info", metadata: { version: event.version } });
+    return { body: toAuctionEventDto(event) };
+  }
+
+  // B-LEG-M06-04 — resultado em lote (tela + record_result + transition). §2.8: só eventId/count/rounds no audit.
+  async recordResults(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).recordResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.result.recorded", resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
+      metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount } });
+    return { status: 207, body: toRecordResultsDto(result) };
+  }
+
+  // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.
+  async importResults(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).importResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.result.imported", resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId),
+      outcome: result.status === "INTERRUPTED" ? "failure" : "success",
+      severity: result.status === "INTERRUPTED" ? "warning" : "info",
+      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount, rejected_count: result.rejectedCount } });
+    // R2-1886: 201 primeira execução totalmente aplicada; 200 replay; 207 PARTIAL (mistura); 500 INTERRUPTED.
+    const status = !result.created ? 200 : result.status === "COMPLETE" ? 201 : result.status === "PARTIAL" ? 207 : 500;
+    return { status, body: toImportResultsDto(result) };
+  }
+
+  // B-LEG-M06-04 — retirada de lote (tela + manage + transition). §2.8: só lotId no audit.
+  async withdrawLot(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).withdrawLot(actor, readRouteParam(request.params.eventId), readRouteParam(request.params.lotId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.lot.withdrawn", resourceType: "auction_lot",
+      resourceId: readRouteParam(request.params.lotId), outcome: "success", severity: "warning",
+      metadata: { lotId: readRouteParam(request.params.lotId) } });
+    return { body: toWithdrawLotDto(result) };
+  }
+}
 
 export class AuctionController {
   constructor(private readonly resolveService: AuctionServiceResolver) {}
@@ -14,7 +151,55 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: { ...toAuctionViewDto(view, canAppraise), ...toAuctionPickupProjectionDto(view.pickupState) } };
+  }
+
+  // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
+  async authorizePickup(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.authorizePickup(actor, processId, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup_authorized",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { authorizationId: result.authorization.id, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toAuthorizePickupDto(result) };
+  }
+
+  // B-LEG-M06-05a — saída física pelo arrematante (AUCTION_CLOSED→TRANSFERRED_OUT). Corpo ignorado.
+  async recordPickup(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.recordPickup(actor, processId);
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { pickupId: result.pickup.id, exitId: result.pickup.processExitId, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toRecordPickupDto(result) };
+  }
+
+  // B-LEG-M06-05a — correção da autorização antes da saída (outro aprovador, concessão individual, motivo).
+  async replacePickupAuthorization(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.replacePickupAuthorization(actor, processId, readRouteParam(request.params.authorizationId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup_authorization_replaced",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "warning",
+      metadata: { authorizationId: result.authorization.id, revokedAuthorizationId: result.revocation.revokedAuthorizationId, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toReplacePickupDto(result) };
   }
 
   async markEligible(request: Request) {
@@ -178,7 +363,7 @@ export class AuctionController {
     return { body: toAuctionViewDto(view, canAppraise) };
   }
 
-  // Ω5P PR-13b — INADIMPLÊNCIA (impound:transition, art. 42). AUCTIONED→LOTTED (reintegração; NÃO descongela).
+  // Ω5P PR-13b — INADIMPLÊNCIA (impound:transition, art. 42). AUCTIONED→LOTTED (reintegração; descongela o legado congelado).
   async defaultAuction(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.defaultAuction(actor, readRouteParam(request.params.processId), request.body ?? {});
@@ -209,6 +394,49 @@ export class AuctionController {
     return { body: toAuctionViewDto(view, canAppraise) };
   }
 
+  async recordDesertedAfterLot(request: Request) {
+    const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
+    const view = await service.recordDesertedAfterLot(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.attempt_deserted_after_lot",
+      resourceType: "impound_process",
+      resourceId: readRouteParam(request.params.processId),
+      outcome: "success",
+      severity: "warning",
+      metadata: { round: readAuditRound(request.body), status: view.status, strikeCount: view.strikeCount },
+    });
+    return { body: toAuctionViewDto(view, canAppraise) };
+  }
+
+  async relotForResale(request: Request) {
+    const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
+    const view = await service.relotForResale(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.relotted",
+      resourceType: "impound_process",
+      resourceId: readRouteParam(request.params.processId),
+      outcome: "success",
+      severity: "warning",
+      metadata: { status: view.status },
+    });
+    return { body: toAuctionViewDto(view, canAppraise) };
+  }
+
+
+  async withdrawSettled(request: Request) {
+    const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
+    const view = await service.withdrawSettled(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.withdraw_settled",
+      resourceType: "impound_process",
+      resourceId: readRouteParam(request.params.processId),
+      outcome: "success",
+      severity: "warning",
+      metadata: { status: view.status },
+    });
+    return { body: toAuctionViewDto(view, canAppraise) };
+  }
+
   private async resolveServiceWithActor(request: Request) {
     const actor = requireTenantContext(request);
     const canAppraise = (actor.permissions ?? []).includes("auction:appraise");
@@ -223,4 +451,10 @@ function readAuditReason(body: unknown): string | null {
   const normalized = typeof value === "string" ? value.trim() : "";
   if (!normalized) return null;
   return normalized.slice(0, 500);
+}
+
+function readAuditRound(body: unknown): number | null {
+  const record = body as { readonly round_number?: unknown; readonly roundNumber?: unknown } | null | undefined;
+  const value = record?.round_number ?? record?.roundNumber;
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
 }

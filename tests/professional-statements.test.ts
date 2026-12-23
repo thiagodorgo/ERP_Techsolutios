@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 import {
   createMemoryOperatorProfileService,
   resetOperatorProfileRuntimeForTests,
@@ -81,6 +84,34 @@ test("[MUL-01] createForSource lança fine/debit (amount REAL) e é idempotente 
     assert.equal(second.length, 1);
     assert.equal(second[0]?.groupId, groupId, "reprocessar não cria grupo novo");
     assert.equal((await service.findActiveBySource(actor, "fine", fineId)).length, 1, "só 1 parcela ativa após 2 chamadas");
+  });
+});
+
+test("B-GRV-EXTRATO-AJUSTE-REENVIO: em memória, a mesma chave devolve o ajuste gravado; outro dado é recusado; retirar libera a chave", async () => {
+  await withStatementService(async ({ service, actor, operatorProfileId }) => {
+    const body = {
+      operator_profile_id: operatorProfileId,
+      direction: "debit",
+      description: "Adiantamento",
+      amount: 100,
+      installment_total: 3,
+      first_due_date: "2027-01-10",
+      client_action_id: randomUUID(),
+    };
+    const first = await service.createAdjustmentOrReplay(actor, body);
+    const again = await service.createAdjustmentOrReplay(actor, body);
+    assert.deepEqual([first.replayed, again.replayed], [false, true]);
+    assert.deepEqual(again.group, first.group);
+    await assert.rejects(service.createAdjustmentOrReplay(actor, { ...body, amount: 200 }), { statusCode: 409, reason: "client_action_conflict" });
+    await assert.rejects(service.createAdjustmentOrReplay({ ...actor, userId: randomUUID() }, body), { statusCode: 409, reason: "client_action_conflict" });
+
+    const ledger = await service.getStatement(actor, { operatorProfileId });
+    assert.deepEqual([ledger.total, ledger.summary.currentBalance], [3, -100], "o desconto conta uma vez");
+
+    await service.removeGroup(actor, first.group[0]!.groupId);
+    const relaunched = await service.createAdjustmentOrReplay(actor, body);
+    assert.equal(relaunched.replayed, false);
+    assert.notEqual(relaunched.group[0]!.groupId, first.group[0]!.groupId);
   });
 });
 

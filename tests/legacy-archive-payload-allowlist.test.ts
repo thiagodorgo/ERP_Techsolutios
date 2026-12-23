@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  LEGACY_CREDENTIAL_REMOVED,
+  LegacyArchiveDtoError,
+  toLegacyArchiveRecordDto,
+} from "../src/modules/legacy-archive/legacy-archive.dto.js";
+
+const baseRecord = {
+  id: "record-synthetic-001",
+  tenant_id: "tenant-synthetic-a",
+  source_system: "patio_legacy",
+  source_table: "token",
+  source_key: "opaque-source-key",
+  record_class: "historical",
+  period_state: "closed",
+  business_date: new Date("2026-01-02T03:04:05.000Z"),
+  payload: { id: 1, nome: "Integração sintética", ativo: true },
+  payload_schema_version: "token@1",
+  content_ref: "private-content-reference",
+  integrity_sha256: "a".repeat(64),
+  import_batch_id: "batch-synthetic-001",
+  imported_at: new Date("2026-02-03T04:05:06.000Z"),
+  created_by: "actor-synthetic-001",
+  updated_by: "actor-synthetic-001",
+  created_at: new Date("2026-02-03T04:05:06.000Z"),
+  updated_at: new Date("2026-02-03T04:05:06.000Z"),
+};
+
+test("B-LEG-M14-03 P1: DTO expõe somente a allowlist pública", () => {
+  const dto = toLegacyArchiveRecordDto(baseRecord);
+  const serialized = JSON.stringify(dto);
+
+  assert.deepEqual(Object.keys(dto).sort(), [
+    "businessDate",
+    "id",
+    "importedAt",
+    "payload",
+    "payloadSchemaVersion",
+    "periodState",
+    "recordClass",
+    "sourceTable",
+  ]);
+  for (const forbidden of [
+    "tenant_id",
+    "source_key",
+    "content_ref",
+    "integrity_sha256",
+    "import_batch_id",
+    "created_by",
+  ]) {
+    assert.equal(serialized.includes(forbidden), false, `campo interno vazou: ${forbidden}`);
+  }
+});
+
+test("B-LEG-M14-03 P2: credencial antiga usa somente o literal aprovado", () => {
+  const dto = toLegacyArchiveRecordDto(baseRecord);
+
+  assert.equal(dto.payload.token, LEGACY_CREDENTIAL_REMOVED);
+  assert.equal(dto.payload.token, "credencial removida");
+  assert.equal(JSON.stringify(dto).includes("private-content-reference"), false);
+});
+
+test("B-LEG-M14-03 P3: credencial de config é redigida sem destruir campo comum", () => {
+  const dto = toLegacyArchiveRecordDto({
+    ...baseRecord,
+    source_table: "config",
+    payload_schema_version: "config@1",
+    payload: { id: 1, contador: 27 },
+  });
+
+  assert.equal(dto.payload.token_check_tudo, LEGACY_CREDENTIAL_REMOVED);
+  assert.equal(dto.payload.contador, 27);
+});
+
+test("B-LEG-M14-12: corpo do webhook só aparece como rótulo na projeção", () => {
+  const dto = toLegacyArchiveRecordDto({
+    ...baseRecord,
+    source_table: "webhook",
+    payload_schema_version: "webhook@1",
+    payload: { wh_id: 1, wh_referencia: "referencia-sintetica" },
+  });
+  assert.equal(dto.payload.wh_resposta, LEGACY_CREDENTIAL_REMOVED);
+  assert.equal(JSON.stringify(dto).includes("access_token"), false);
+});
+
+test("B-LEG-M14-03 P4: conteúdo proibido aninhado falha fechado sem ecoar o valor", () => {
+  const sentinel = "synthetic-sensitive-sentinel";
+  let caught: unknown;
+  try {
+    toLegacyArchiveRecordDto({
+      ...baseRecord,
+      source_table: "teste",
+      payload_schema_version: "teste@1",
+      payload: { te_id: 1, te_inicio: { storage_key: sentinel } },
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  assert.ok(caught instanceof LegacyArchiveDtoError);
+  assert.equal(caught.code, "invalid_legacy_archive_dto");
+  assert.equal(caught.message.includes(sentinel), false);
+});
+
+test("B-LEG-M14-03 P5: versão de payload divergente falha antes de serializar", () => {
+  assert.throws(
+    () => toLegacyArchiveRecordDto({ ...baseRecord, payload_schema_version: "token@999" }),
+    (error: unknown) => error instanceof LegacyArchiveDtoError && error.reason === "payload_schema_version_mismatch",
+  );
+});

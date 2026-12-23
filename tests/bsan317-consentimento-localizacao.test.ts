@@ -89,6 +89,7 @@ async function harness() {
     manager: as(randomUUID(), "manager"),
     repo: fl.getMemoryFieldLocationRepositoryForTests(),
     profiles: op.createMemoryOperatorProfileService(),
+    profilesRepo: op.getMemoryOperatorProfileRepositoryForTests(),
     events,
     close: async () => {
       unsubscribe();
@@ -121,9 +122,19 @@ function point(extra: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 async function createProfile(h: Harness, userId: string, consent: boolean, admin: Headers = h.adminA): Promise<string> {
-  const created = await h.req("/api/v1/operator-profiles", admin, "POST", { user_id: userId, tracking_consent: consent });
+  const created = await h.req("/api/v1/operator-profiles", admin, "POST", { user_id: userId });
   assert.equal(created.status, 201, `arranjo: o gestor cadastra o profissional (${JSON.stringify(created.body)})`);
-  return created.body.data.id as string;
+  const profileId = created.body.data.id as string;
+  if (consent) {
+    const granted = await h.profilesRepo.applyHolderConsentGrant({
+      tenantId: h.tenantA,
+      profileId,
+      decidedAt: new Date(Date.now() + 1_000),
+      updatedBy: userId,
+    });
+    assert.equal(granted?.status, "applied", `arranjo: aceite do titular no repositório (${JSON.stringify(granted)})`);
+  }
+  return profileId;
 }
 
 async function readProfile(h: Harness, profileId: string, admin: Headers = h.adminA): Promise<any> {
@@ -422,10 +433,17 @@ test("[B16] gate de módulo: organização sem field_operations → aceite 403 m
   try {
     const org = gate.criarOrganizacao(TODOS_OS_MODULOS.filter((module: string) => module !== "field_operations"));
     const tech = randomUUID();
-    await op.createMemoryOperatorProfileService().create(
+    const b16Profile = await op.createMemoryOperatorProfileService().create(
       { tenantId: org.id, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["operator_profiles:create"] } as never,
-      { user_id: tech, tracking_consent: true },
+      { user_id: tech },
     );
+    const b16Grant = await op.getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({
+      tenantId: org.id,
+      profileId: b16Profile.id,
+      decidedAt: new Date(Date.now() + 1_000),
+      updatedBy: tech,
+    });
+    assert.equal(b16Grant?.status, "applied", JSON.stringify(b16Grant));
     const token = await gate.token({ tenantId: org.id, userId: tech, roles: ["field_technician"] });
 
     const accepted = await gate.chamar("POST", ACCEPT_ROUTE, { token, body: decision() });
@@ -676,12 +694,20 @@ test("[B23b] Emenda 1.1 (CR17R2E-01): o gestor salva o formulário com tracking_
       return super.update(input);
     }
   }
-  const service = new OperatorProfileService(new RaceRepository());
+  const repo = new RaceRepository();
+  const service = new OperatorProfileService(repo);
   const created = await service.create(
     { tenantId, userId: managerId, roles: ["manager"], permissions: ["operator_profiles:create"] } as never,
-    { user_id: holderId, tracking_consent: true },
+    { user_id: holderId },
   );
   profileId = created.id;
+  const grant = await repo.applyHolderConsentGrant({
+    tenantId,
+    profileId: created.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: holderId,
+  });
+  assert.equal(grant?.status, "applied", JSON.stringify(grant));
 
   const saved = await service.update(manager, profileId, { phone: "11999990000", tracking_consent: true });
   const final = await service.get(manager, profileId);
@@ -717,12 +743,20 @@ test("[T-17-CADASTRO-mem] Emenda 1.8 (E17-01): o TITULAR salva o formulário com
       return super.update(input);
     }
   }
-  const service = new OperatorProfileService(new RaceRepository());
+  const repo = new RaceRepository();
+  const service = new OperatorProfileService(repo);
   const created = await service.create(
     { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["operator_profiles:create"] } as never,
-    { user_id: holderId, tracking_consent: true },
+    { user_id: holderId },
   );
   profileId = created.id;
+  const grant = await repo.applyHolderConsentGrant({
+    tenantId,
+    profileId: created.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: holderId,
+  });
+  assert.equal(grant?.status, "applied", JSON.stringify(grant));
 
   const saved = await service.update(holder, profileId, { phone: "11999990000", tracking_consent: true });
   const final = await service.get(holder, profileId);
@@ -949,7 +983,14 @@ test("[T-17-TOCTOU-mem] a revogação que chega dentro da escrita, antes de pers
   const manager = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["operator_profiles:create"] } as const;
   const profileRepository = new InMemoryOperatorProfileRepository();
   const profiles = new OperatorProfileService(profileRepository);
-  const profile = await profiles.create(manager as never, { user_id: tech.userId, tracking_consent: true });
+  const profile = await profiles.create(manager as never, { user_id: tech.userId });
+  const grant = await profileRepository.applyHolderConsentGrant({
+    tenantId,
+    profileId: profile.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: tech.userId,
+  });
+  assert.equal(grant?.status, "applied", JSON.stringify(grant));
   const written = new InMemoryFieldLocationRepository((t: string, u: string) => profileRepository.trackingConsentNow(t, u));
 
   let revokedInsideTheWrite = false;
@@ -994,7 +1035,14 @@ test("[T-17-ACEITE-VELHO-mem] Emenda 1.7 (C16-01): o aceite velho, com a revoga�
   const manager = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["operator_profiles:create"] } as const;
   const repo = new opRepo.InMemoryOperatorProfileRepository();
   const profiles = new op.OperatorProfileService(repo);
-  await profiles.create(manager as never, { user_id: tech.userId, tracking_consent: true });
+  const profile = await profiles.create(manager as never, { user_id: tech.userId });
+  const grant = await repo.applyHolderConsentGrant({
+    tenantId,
+    profileId: profile.id,
+    decidedAt: new Date(Date.now() + 1_000),
+    updatedBy: tech.userId,
+  });
+  assert.equal(grant?.status, "applied", JSON.stringify(grant));
   await pause(20);
   const body = (d: Date) => ({ decided_at: d.toISOString(), client_action_id: randomUUID(), text_version: TEXT_VERSION });
   const plain = new fl.FieldLocationService(new flRepo.InMemoryFieldLocationRepository(() => undefined), async () => profiles);

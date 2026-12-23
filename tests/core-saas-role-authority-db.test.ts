@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { PLATFORM_ROLES } from "../src/modules/core-saas/permissions/catalog.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-01 ciclo 2 (R-B-O6R-01-ciclo1, B-4) — o caminho PRISMA (o de produção) ganha o teste que
@@ -104,18 +105,10 @@ if (!connectionString) {
       // criou — numa base seedada (backend-postgres, dev local) a linha pré-existe e fica
       // intocada. O 201 do manager prova que o 403 dos papéis de plataforma vem da ALLOWLIST,
       // não de "papel inexistente".
-      const managerGlobal = await client.role.findFirst({
-        where: { key: "manager", tenant_id: null },
-        select: { id: true },
-      });
+      const managerGlobal = await ensureSharedGlobalRole(client, { key: "manager", name: "Manager", scope: "system" });
 
-      if (!managerGlobal) {
-        createdGlobalManagerRoleId = (
-          await client.role.create({
-            data: { key: "manager", name: "Manager", scope: "system" },
-            select: { id: true },
-          })
-        ).id;
+      if (managerGlobal.created) {
+        createdGlobalManagerRoleId = managerGlobal.id;
       }
 
       // No job `backend-postgres` (CORE_SAAS_PERSISTENCE=prisma) o middleware persistente IGNORA
@@ -236,6 +229,7 @@ if (!connectionString) {
       // assignments antes de users/roles; roles antes do tenant). Nunca curinga em base viva.
       if (tenantId) {
         await client.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+        await client.userCreationLog.deleteMany({ where: { tenant_id: tenantId } });
         await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
         await client.$executeRawUnsafe(
           "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",
@@ -254,10 +248,10 @@ if (!connectionString) {
 
       // A linha global de `manager` só é removida se ESTA execução a criou (banco sem seed);
       // os assignments que a referenciavam são deste tenant e já caíram acima.
+      // (13/12) `manager` é chave PROVISIONADA: a linha global é catálogo compartilhado entre as suítes `-db`
+      // paralelas e NÃO sai mais aqui — outra suíte pode tê-la provisionado em cima (helpers/shared-global-roles.ts).
       if (createdGlobalManagerRoleId) {
-        await client.role.deleteMany({
-          where: { id: createdGlobalManagerRoleId, tenant_id: null },
-        });
+        await dropDisposableGlobalRoles(client, [createdGlobalManagerRoleId]);
       }
 
       await client.$disconnect();

@@ -1,5 +1,11 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { FinancialUowContext } from "../financial-uow/index.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import type { AccrualSuspension } from "./charge.accrual.js";
+import type { RemovalCatalogResolver } from "../authority/authority-removal.repository.js";
+import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import type { ScopedPublishedResolver } from "../tariffs/tariff-resolution.js";
+import type { RemovalTariffTieBreakRecorder } from "./charge-removal-tariff.js";
 
 export type ChargeActorContext = {
   readonly tenantId: string;
@@ -16,7 +22,7 @@ export type ChargeActorContext = {
 export const CHARGE_KINDS = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 
-export const ACCRUAL_RUN_STATUSES = ["running", "completed", "failed"] as const;
+export const ACCRUAL_RUN_STATUSES = ["running", "partial", "completed", "failed"] as const;
 export type AccrualRunStatus = (typeof ACCRUAL_RUN_STATUSES)[number];
 
 // Encargo do ledger. Money = string canônica "0.00" (Decimal(12,2)); refDate = "YYYY-MM-DD" (legenda local).
@@ -33,9 +39,18 @@ export type ProcessCharge = {
   readonly totalAmount: string;
   readonly currency: string;
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
+  readonly serviceCatalogName?: string | null;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
+  readonly capBaseQuantity?: string;
+  readonly clientActionId?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;
   readonly settlementNote?: string;
+  readonly capReached?: boolean;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   readonly createdAt: Date;
@@ -50,6 +65,9 @@ export type DailyAccrualRun = {
   readonly processedCount: number;
   readonly accruedCount: number;
   readonly errorCount: number;
+  // B-GRV-VARREDURA-DIARIA-500 — quantos processos faltavam quando a volta parou e em quantas fatias ela foi feita.
+  readonly remainingCount?: number;
+  readonly sliceCount: number;
   readonly startedAt: Date;
   readonly finishedAt?: Date;
   readonly createdAt: Date;
@@ -72,33 +90,129 @@ export type CreateManualChargeInput = {
   readonly currency: string;
   readonly refDate?: string; // "YYYY-MM-DD" — ADJUSTMENT: data corrigida
   readonly adjustmentOfChargeId?: string;
+  // B-LEG-M03-03b: proveniência do item do catálogo (opcional — manual sem item segue como hoje)
+  readonly serviceCatalogId?: string;
+  readonly billingMode?: string;
+  readonly informedQuantity?: string;
+  readonly franchiseApplied?: string;
+  readonly capApplied?: string;
   readonly actorId?: string;
+  readonly occurredAt: Date;
+  // B-LEG-M03-03r — o ator autenticado da rota: com ele, o repositório decide o recorte de pátio SOB a trava do
+  // processo (guarda na transação). Ausente só nos ramos de SISTEMA (motor, jobs), que seguem a via de hoje.
+  readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
+};
+
+export type CreateRemovalChargeInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly clientActionId: string;
+  readonly serviceCatalogId: string;
+  readonly tariffId: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+  readonly actorId: string;
   readonly occurredAt: Date;
 };
 
-// Acumulação de UMA diária faltante (motor → repo). period_seq é a chave de idempotência.
-export type AccrueDailyChargeInput = {
+export interface RemovalChargePort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
+}
+
+export type RemovalUnitContext = {
+  readonly charges: RemovalChargePort;
+  readonly resolveCatalog: RemovalCatalogResolver;
+  readonly tariffRepo: Pick<TariffRepository, "findApplicable" | "list">;
+  readonly scopedResolver: ScopedPublishedResolver;
+  readonly recordTieBreak: RemovalTariffTieBreakRecorder;
+  /**
+   * B-LEG-M03-03r — trava o processo (FOR UPDATE) e decide o recorte de pátio do ator NA transação da unidade,
+   * antes do replay e de qualquer escrita; as travas ficam até o fim da unidade. Os runners do produto (Prisma e
+   * memória) fornecem; opcional só para dublês de teste antigos que montam o contexto à mão.
+   */
+  readonly lockProcessAndAssertScope?: (actor: ChargeActorContext, processId: string) => Promise<void>;
+};
+
+export interface RemovalUnitRunner {
+  run<T>(tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T>;
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+}
+
+export class RemovalDuplicateActionError extends Error {
+  constructor() {
+    super("Removal client action already exists.");
+    this.name = "RemovalDuplicateActionError";
+  }
+}
+
+type AccrueDailyChargeBase = {
   readonly tenantId: string;
   readonly processId: string;
-  readonly periodSeq: number;
   readonly refDate: string; // "YYYY-MM-DD"
   readonly unitAmount: string; // canonical "0.00"
   readonly tariffId?: string;
+  readonly serviceCatalogId?: string;
   readonly currency: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+// Acumulação de UMA diária faltante (motor → repo). A-01: o ordinal LÓGICO do período devido (duePeriodSeq +
+// ocorrência daquela refDate no horizonte) é SEPARADO do ordinal FÍSICO do ledger (period_seq), que o repo aloca
+// sob o lock do processo (max+1). A cobertura é o líquido positivo por refDate — DAILY zerada por estorno não
+// cobre período. O ramo periodSeq é a via histórica de chamada DIRETA ao repo (ordinal físico = chave de
+// idempotência); o motor só usa o ramo duePeriodSeq.
+export type AccrueDailyChargeInput =
+  | (AccrueDailyChargeBase & {
+      readonly duePeriodSeq: number;
+      readonly refDateOccurrence: number;
+      readonly periodSeq?: undefined;
+    })
+  | (AccrueDailyChargeBase & {
+      readonly periodSeq: number;
+      readonly duePeriodSeq?: undefined;
+      readonly refDateOccurrence?: undefined;
+    });
 
 export type AccrueDailyChargeResult = {
   readonly created: boolean;
   readonly charge?: ProcessCharge;
 };
 
+
+// B-LEG-M03-03b — resolvedor de metadados do catálogo (free_allowance, quantity_cap) para R-1 e R-2.
+// Injetado no ChargeService; o repositório memory provê stub, o Prisma lê de service_catalog.
+export type ServiceCatalogMetaResolver = (input: {
+  readonly tenantId: string;
+  readonly serviceCatalogId: string;
+}) => Promise<{ readonly freeAllowance: number | null; readonly quantityCap: number | null } | undefined>;
+
+// B-LEG-M03-03b (R-9) — diária SIMULADA até a data pedida: ainda não lançada, sem id, unitário = tarifa da entrada.
+export type ProjectedDailyLine = {
+  readonly kind: "DAILY";
+  readonly periodSeq: number;
+  readonly refDate: string;
+  readonly quantity: string;
+  readonly unitAmount: string;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly projected: true;
+};
+
+export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
+
 // Contexto de acumulação de um processo (juntando impound_processes + jurisdiction_profiles + yards.timezone).
 // enteredAt undefined ⇒ processo ainda não entrou (t0 ausente) → nada acumula. frozenAt ⇒ T_stop.
 export type AccrualContext = {
   readonly tenantId: string;
   readonly processId: string;
+  // Situação do processo, lida junto do resto. `frozenAt` NÃO diz que a liberação está aberta: quem já saiu também o guarda.
+  readonly processStatus?: string;
   readonly enteredAt?: Date;
   readonly frozenAt?: Date;
   readonly timezone: string;
@@ -106,6 +220,20 @@ export type AccrualContext = {
   readonly model: DailyModel;
   readonly cap: DailyCap;
   readonly dailyServiceCatalogId?: string;
+  readonly branchId?: string;
+  readonly vehicleCategory?: string;
+  readonly suspensions: readonly AccrualSuspension[];
+  // B-LEG-M03-03a (R-6) — as quatro colunas do retrato do processo (congeladas na abertura pelo gatilho;
+  // processo anterior à migração ⇒ false/NULL, conta como hoje). F/C são a parte inteira lida pelo motor.
+  readonly dailyDateMidnightRule?: boolean;
+  readonly dailyDateOvernightRule?: boolean;
+  readonly dailyFreeAllowance?: number | null; // F — regime_daily_free_allowance
+  readonly dailyItemCap?: number | null; // C — regime_daily_quantity_cap
+  // B-LEG-M03-CONFERENCIA-PERIODO — só em processo mapeado do sistema antigo (o só promovido do arquivo segue sem os
+  // dois até a P2). legacyHold = a conferência não está "conferido" com resposta: nenhuma diária é lançada nem débito
+  // quitado. legacyBilledThrough: undefined = não veio do antigo; null = o antigo não cobrou nada (ou ainda parado).
+  readonly legacyHold?: boolean;
+  readonly legacyBilledThrough?: string | null;
 };
 
 export type AccrueProcessResult = {
@@ -120,16 +248,37 @@ export type ChargeStatementCap = {
   readonly cap: DailyCap;
   readonly capCount: number | null; // teto em diárias (null = ilimitado)
   readonly nDue: number; // devidas pelo tempo decorrido
+  readonly nCharged: number; // depois da franquia da diária (R-6): max(0, nDue − F)
   readonly nAccrue: number; // efetivamente devidas (min(nDue,cap))
   readonly capReached: boolean;
+  // B-LEG-M03-03a (R-6) — termos congelados no retrato (parte inteira); null = sem termo.
+  readonly dailyFreeAllowance: number | null;
+  readonly dailyItemCap: number | null;
 };
 
 export type ChargeStatement = {
+  // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
+  readonly underReview?: true;
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
-  readonly subtotals: ReadonlyArray<{ readonly kind: ChargeKind; readonly total: string }>;
+  // B-LEG-M03-03b (R-8): paid/balance por tipo, calculados no servidor (ADJUSTMENT dobra no líquido da linha que
+  // aponta; a linha do tipo ADJUSTMENT traz paid/balance "0.00" para não contar o ajuste duas vezes).
+  readonly subtotals: ReadonlyArray<{ readonly kind: ChargeKind; readonly total: string; readonly paid: string; readonly balance: string }>;
   readonly total: string;
+  readonly paidTotal: string; // R-8: Σ líquido das exigíveis quitadas
+  readonly balance: string; // R-8: = getPublicSummary().totalDueCents (um só valor de débito em todas as superfícies)
+  readonly asOfSource: ChargeStatementAsOfSource; // R-9
+  // R-9 (só com ?asOf): diárias simuladas até a data; nada é gravado.
+  readonly projection?: {
+    readonly lines: readonly ProjectedDailyLine[];
+    readonly total: string;
+    readonly balance: string;
+    readonly blocked?: "no_current_tariff";
+    // B-LEG-M03-CONFERENCIA-PERIODO — a causa, quando é a conferência do sistema antigo. Fica num campo próprio porque o
+    // leilão só recusa o lote ao ler o valor conhecido de `blocked`: um valor novo ali passaria com saldo incompleto.
+    readonly blockedBy?: "legacy_billed_period_unconfirmed";
+  };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))
   // C3 — sinaliza inconsistência OBSERVÁVEL: nº de DAILY persistidas > nAccrue projetado (congelamento retroativo /
@@ -154,6 +303,18 @@ export type SettleProcessInput = {
   readonly note?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LEG-M03-04a — alocação parcial EXPLÍCITA: quando presente, a quitação carimba SOMENTE estas linhas
+  // exigíveis (sempre validadas pelo serviço contra as linhas pendentes do servidor); undefined = total.
+  readonly onlyChargeIds?: readonly string[];
+};
+
+export type ReverseDailyChargesInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly estornos: readonly EstornoInstruction[]; // DAILYs a estornar (service-computed; idempotente no repo)
+  readonly description: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
 };
 
 export type SettleResult = {
@@ -173,6 +334,11 @@ export type ReleaseChargeState = {
   readonly overAccruedDailyIds: readonly string[]; // DAILYs além do teto (asOf=min(now,frozen_at)) que EXIGEM estorno
   readonly persistedDailyCount: number; // nº de DAILY no ledger
   readonly nDueNow: number; // nDue (uncapped, time-based) AT now — freeze-retroactive se < persistedDailyCount
+  readonly nAccrueAtFreeze: number; // nAccrue (capado) em asOf=min(now,frozen_at)
+  readonly dailyShortfall: number; // max(0, nAccrueAtFreeze - persistedDailyCount)
+  readonly exigibleCount: number; // nº de linhas exigíveis (kind <> ADJUSTMENT)
+  readonly enteredAt?: Date;
+  readonly frozenAt?: Date;
 };
 
 export class ChargeError extends Error {
@@ -185,4 +351,386 @@ export class ChargeError extends Error {
     super(message);
     this.name = "ChargeError";
   }
+}
+
+// B-LEG-M03-03b — lançamento COM item do catálogo (POST …/charges com serviceCatalogId). O serviço resolve a
+// tarifa, a modalidade e os termos do catálogo; o REPOSITÓRIO lê a base do teto SOB a trava do processo e aplica
+// R-1 a R-3 por applyItemTerms (charge.item-terms.ts) na MESMA transação em que grava a linha.
+export type CreateChargeWithItemInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly serviceCatalogId: string;
+  readonly tariffId?: string;
+  readonly billingMode: "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
+  readonly informedQuantity: string; // "0.00" — a quantidade digitada (AMOUNT: "1.00")
+  readonly franchise: string | number | null; // service_catalog.free_allowance (NULL = não configurado)
+  readonly itemCap: string | number | null; // service_catalog.quantity_cap (NULL = não configurado)
+  readonly unitAmount: string; // "0.00" — tarifa vigente na entrada (AMOUNT: o valor digitado)
+  readonly currency: string;
+  readonly description?: string;
+  readonly refDate?: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+  // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação); ausente nos ramos de SISTEMA.
+  readonly scopeActor?: ChargeActorContext;
+  // B-GRV-COBRANCA-MANUAL-REENVIO — chave do envio e impressão digital do pedido (só no lançamento à mão com chave).
+  readonly manualActionId?: string;
+  readonly manualRequestHash?: string;
+};
+
+// B-GRV-COBRANCA-MANUAL-REENVIO — identidade do envio de um lançamento à mão. Não entra em DTO, evento nem auditoria.
+export type ManualChargeKey = {
+  readonly manualActionId: string;
+  readonly manualRequestHash: string;
+};
+
+/** A cobrança já gravada com a chave, com o que decide se o envio é o mesmo. */
+export type StoredManualCharge = {
+  readonly charge: ProcessCharge;
+  readonly createdBy?: string;
+  readonly manualRequestHash: string;
+};
+
+export type SubmitManualChargeResult = { readonly charge: ProcessCharge; readonly replayed: boolean };
+
+export type EntryCompositionReceipt = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exempt: boolean;
+  readonly exemptionReason?: string;
+  readonly chargeIds: readonly string[];
+  readonly createdAt: Date;
+};
+
+export type RegisterEntryCompositionInput = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exemptionReason?: string;
+  readonly charges: readonly CreateChargeWithItemInput[];
+  // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação, antes do replay).
+  readonly scopeActor?: ChargeActorContext;
+};
+
+export type RegisterEntryCompositionResult = {
+  readonly receipt: EntryCompositionReceipt;
+  readonly charges: readonly ProcessCharge[];
+  readonly idempotentReplay: boolean;
+};
+
+// ── B-LEG-M03-04a — ATO de quitação manual no balcão (fluxo 015; plano B-LEG-M03-04 §3) ─────────────────
+// UMA transação RLS por ato: período (advisory SHARED) → FOR UPDATE do processo → recálculo/congelamento do
+// M03-03 → UM título/UM recebimento pela unidade financeira → carimbo só nas linhas realmente pagas →
+// ato append-only com snapshot IMUTÁVEL do recibo. Falhou qualquer passo ⇒ NADA fica gravado.
+
+/** Porta mínima do ledger que o ato usa DENTRO da unidade (repo ligado ao tx no Prisma; singleton em memória). */
+export interface SettlementChargePort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
+  settleProcess(input: SettleProcessInput): Promise<SettleResult>;
+}
+
+/** Recorte do processo travado (FOR UPDATE) que o ato precisa: status do corte de leilão + identificação do pagador. */
+export type SettlementProcessRef = {
+  readonly status: string;
+  readonly ownerName?: string;
+  readonly driverName?: string;
+  readonly vehiclePlate?: string;
+  // B-LEG-M03-03r — o pátio e a autoridade lidos SOB a trava (o recorte decide sobre eles, nunca sobre o portão).
+  readonly yardId?: string | null;
+  readonly profileId?: string;
+};
+
+/**
+ * B-GRV-PATIO-INTEGRACOES — o que a guarda na transação devolve: a conta cadastrada do pátio do processo, lida da
+ * MESMA linha de `yards` que ela trava `FOR SHARE` até o fim da transação. `null` = processo sem pátio ou pátio sem
+ * conta: a baixa de dinheiro recusa (sem fallback para outra conta da organização).
+ */
+export type ChargeLockedYardScope = {
+  readonly yardFinancialAccountId: string | null;
+};
+
+/** Linha do recibo: o que foi pago por linha do ledger neste ato (allowlist — sem PII além do que o impresso exige). */
+export type ManualSettlementReceiptLine = {
+  readonly chargeId: string;
+  readonly kind: ChargeKind;
+  readonly refDate?: string;
+  readonly description?: string;
+  readonly amount: string; // líquido da linha cobrado neste ato (canônico "0.00")
+};
+
+/**
+ * Recibo ESTRUTURADO e VERSIONADO (receipt_snapshot). Reimpressão lê o snapshot e NUNCA recalcula (A-07).
+ * §allowlist: sem tenant_id, token, bucket, path, base64 ou segredo. settledTotal/settledCount/estornoCount/
+ * chargeIds espelham a resposta legada do settle para o replay devolver o MESMO corpo.
+ */
+export type ManualSettlementReceiptV1 = {
+  readonly version: 1;
+  readonly settlementId: string;
+  readonly processId: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string; // valor REALMENTE recebido (canônico "0.00")
+  readonly currency: string;
+  readonly partyName: string; // pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado"
+  readonly paidAt: string; // ISO
+  readonly lines: readonly ManualSettlementReceiptLine[];
+  readonly settledTotal: string; // Σ net do ledger APÓS o ato (campo legado)
+  readonly settledCount: number;
+  readonly estornoCount: number;
+  readonly chargeIds: readonly string[]; // ids carimbados neste ato (campo legado)
+  readonly note?: string;
+};
+
+// ── B-LEG-M03-04b (F2b) — recibo v2: a fotografia dos dados que o sistema JÁ tem, congelada no ato ───────────
+// Timbre = processo → pátio → filial (Branch), uma resolução só. Sem pátio ou sem filial a quitação SEGUE e o
+// timbre sai todo nulo (EM-F2B-SEM-FILIAL, D-DONO-1812-QUITACAO-SEM-FILIAL-SEGUE). `branchId` e
+// `logoAttachmentId` são referências INTERNAS do JSON (para a rota binária do logo congelado) e nunca entram no
+// DTO, no log nem na auditoria.
+export type ManualSettlementReceiptLetterhead = {
+  readonly branchId: string | null;
+  readonly logoAttachmentId: string | null;
+  readonly legalName: string | null; // Branch.name (campos 2 e 32)
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly phone: string | null;
+  readonly email: string | null; // Branch.company_email
+  readonly cnpj: string | null; // Branch.cnpj (campo adicional aprovado)
+};
+
+export type ManualSettlementReceiptPayer = {
+  readonly role: "PAYER" | "OWNER" | null; // null = nome congelado no processo, sem documento
+  readonly name: string;
+  readonly documentType: string | null;
+  readonly document: string | null;
+};
+
+export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
+  readonly quantity: string;
+  readonly quantityCap: string | null;
+  readonly unitAmount: string;
+  readonly billingMode: string | null;
+  readonly periodSeq: number | null;
+};
+
+export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version" | "lines"> & {
+  readonly version: 2;
+  readonly issuedAt: string; // = impound_manual_settlements.created_at
+  readonly lines: readonly ManualSettlementReceiptLineV2[];
+  readonly letterhead: ManualSettlementReceiptLetterhead;
+  readonly payer: ManualSettlementReceiptPayer;
+  readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
+  readonly call: { readonly origin: string; readonly removalDocumentNumber: string | null };
+  readonly vehicle: {
+    readonly type: string | null;
+    readonly plate: string | null;
+    readonly brand: string | null;
+    readonly model: string | null;
+    readonly color: string | null;
+    readonly chassis: string | null;
+    readonly renavam: string | null;
+  };
+  readonly billingPeriod: { readonly start: string | null; readonly end: string | null };
+};
+
+/** União versionada: v1 (anterior à F2b) continua legível sem backfill; todo recibo novo nasce v2. */
+export type ManualSettlementReceipt = ManualSettlementReceiptV1 | ManualSettlementReceiptV2;
+
+/** Fontes vivas lidas DENTRO da unidade do ato (mesma transação, depois da trava do processo). */
+export type SettlementReceiptSources = {
+  readonly process: {
+    readonly enteredAt: Date | null;
+    readonly originAuthority: string;
+    readonly removalDocumentNumber: string | null;
+    readonly vehicleTypeName: string | null;
+    readonly vehicleCategory: string | null;
+    readonly vehiclePlate: string | null;
+    readonly vehicleBrand: string | null;
+    readonly vehicleModel: string | null;
+    readonly vehicleColor: string | null;
+    readonly vehicleChassis: string | null;
+    readonly vehicleRenavam: string | null;
+  };
+  readonly yardTimezone: string | null;
+  /** Filial do pátio do processo; null = sem pátio ou pátio sem filial. */
+  readonly branch: ManualSettlementReceiptLetterhead | null;
+  readonly payer: { readonly role: "PAYER" | "OWNER"; readonly snapshot: { readonly displayName: string; readonly documentType: string; readonly documentKey?: string } } | null;
+  /** Limite de quantidade do catálogo por service_catalog_id (null = sem limite configurado). */
+  readonly catalogQuantityCaps: Readonly<Record<string, string | null>>;
+};
+
+/** Resultado do ato: recibo + se ele é REPLAY (mesmo tenant/ator/client_action_id + mesmo fingerprint). */
+export type ManualSettlementActResult = {
+  readonly kind: "settlement";
+  readonly replayed: boolean;
+  readonly receipt: ManualSettlementReceipt;
+};
+
+/**
+ * Ato de RECONCILIAÇÃO (devido ZERO) — B-LEG-M03-04a. Não resta linha pagável, mas há exigível NÃO quitada
+ * (DAILY sobre-acumulada com líquido ≠ 0, ou linha zerada por ADJUSTMENT). Nenhum dinheiro muda de mão:
+ * sem título, sem recebimento, sem conta e sem recibo gravado (`impound_manual_settlements` exige
+ * title_id/entry_id NOT NULL e CHECK amount > 0). O ato faz só o que o legado fazia — estorno residual
+ * (ADJUSTMENT append-only), carimbo settled_* e 1 evento SETTLEMENT na cadeia — e é a ÚNICA rota que
+ * alcança o gate de liberação nesse estado (reconciliationConsistent + debtsSettled): sem ela o processo
+ * cuja única pendência é sobre-acumulada nunca sairia do pátio (impound-payments L16: "a baixa manual
+ * reconcilia como hoje").
+ */
+export type ManualSettlementReconciliationResult = {
+  readonly kind: "reconciliation";
+  readonly processId: string;
+  readonly settledTotal: string;
+  readonly settledCount: number;
+  readonly estornoCount: number;
+  readonly chargeIds: readonly string[];
+  readonly note?: string;
+};
+
+export type ManualSettlementResult = ManualSettlementActResult | ManualSettlementReconciliationResult;
+
+export type StoredManualSettlementLine = {
+  readonly chargeId: string;
+  readonly amount: string;
+};
+
+/** O ato como está gravado (impound_manual_settlements + lines). */
+export type StoredManualSettlement = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string;
+  readonly paidAt: Date;
+  readonly receipt: ManualSettlementReceipt;
+  readonly lines: readonly StoredManualSettlementLine[];
+  readonly createdAt: Date;
+};
+
+export type InsertManualSettlementInput = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly titleId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly paymentMethod: string;
+  readonly amount: string;
+  readonly paidAt: Date;
+  readonly receipt: ManualSettlementReceipt;
+  readonly lines: readonly StoredManualSettlementLine[];
+  readonly createdBy: string;
+  /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
+  readonly createdAt?: Date;
+};
+
+/**
+ * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002
+ * aborta a transação inteira; o serviço relê o vencedor FORA da tx e decide replay (fingerprint igual) ou 409.
+ */
+export class ManualSettlementDuplicateActionError extends Error {
+  constructor(readonly constraint: string) {
+    super(`Manual settlement unique violation: ${constraint}`);
+    this.name = "ManualSettlementDuplicateActionError";
+  }
+}
+
+/** Depósito do ato, ligado à transação corrente (nunca abre tx própria). */
+export interface ManualSettlementStore {
+  insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
+  findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — atos do processo, do mais novo para o mais antigo (`paid_at` desc, `id` desc). */
+  listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
+}
+
+/** B-LEG-M03-04d — item da lista de recibos: só o que a tela mostra na linha (sem organização, ator ou snapshot). */
+export type SettlementReceiptListItem = {
+  readonly id: string;
+  readonly paidAt: Date;
+  readonly amount: string;
+  readonly currency: string;
+  readonly paymentMethod: string;
+};
+
+/**
+ * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
+ * período in-tx), o ledger ligado ao MESMO tx e o depósito do ato. `findProcessForUpdate` trava o processo
+ * ANTES de qualquer row lock financeiro (ordem global: advisory → processo → título).
+ */
+export type SettlementUnitContext = {
+  readonly fin: FinancialUowContext;
+  readonly charges: SettlementChargePort;
+  readonly settlements: ManualSettlementStore;
+  findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
+  /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
+  // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
+  assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
+  /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
+  assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
+  /** F2b — fotografia do recibo v2: processo, pátio/fuso, filial/timbre, pagador e limites, lidos NESTA transação. */
+  loadReceiptSources(tenantId: string, processId: string, catalogIds: readonly string[]): Promise<SettlementReceiptSources>;
+  /**
+   * F2b — marca o logo da filial como retido pelo recibo (merge de `metadata.retainedForManualSettlementReceipt`,
+   * preservando as demais chaves) NA MESMA transação do snapshot. Devolve false se o anexo não está disponível
+   * (inexistente, apagado ou não armazenado): o recibo então sai sem logo.
+   */
+  retainReceiptLogo(tenantId: string, attachmentId: string): Promise<boolean>;
+};
+
+/** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
+export interface SettlementUnitRunner {
+  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
+  /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
+  findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — leitura tenant-scoped dos atos de um processo, para a lista de recibos. */
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
+}
+
+export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;
+
+// ── B-LEG-M03-03r — unidade de LEITURA de dinheiro de um ator (ledger e memória de cálculo) ─────────────────────
+// Processo FOR SHARE → pátio FOR SHARE → ator FOR SHARE → recorte decidido NA transação; a consulta ao ledger
+// acontece DENTRO dela, com as travas seguras até a última leitura (nenhuma referência ao ledger sai da unidade).
+export interface ChargeLedgerReadPort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
+  getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
+  findManualChargeByAction(tenantId: string, manualActionId: string): Promise<StoredManualCharge | undefined>;
+}
+
+export type ChargeActorReadScope = {
+  readonly charges: ChargeLedgerReadPort;
+  /** Decide o recorte de pátio do ator sobre o processo travado (404 uniforme fora dele). */
+  assertActorInScope(): Promise<void>;
+};
+
+export interface ChargeActorReadUnitRunner {
+  run<T>(
+    actor: ChargeActorContext,
+    processId: string,
+    notFound: () => ChargeError,
+    work: (scope: ChargeActorReadScope) => Promise<T>,
+  ): Promise<T>;
 }

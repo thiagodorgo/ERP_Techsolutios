@@ -5,6 +5,7 @@ import {
   periodClosedError as entryPeriodClosedError,
   titleRestoreConflictError,
 } from "../financial-entries/financial-entry.repository.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
   FinancialTitleError,
   createDefaultFinancialTitleService,
@@ -317,7 +318,7 @@ export class ChequeService {
     const occurredAt = new Date();
     const competencia = deriveCompetencia(occurredAt);
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, (ctx) =>
+    return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
       this.moveMoneyInUnit(ctx, actor, current, {
         fromStatus: "deposited",
         toStatus: "cleared",
@@ -329,7 +330,7 @@ export class ChequeService {
         attach: (entryId) => ctx.cheques.attachClearingEntry(actor.tenantId, current.id, entryId, actor.userId),
         transitionExtras: { clearedEntryId: null },
       }),
-    );
+    ));
   }
 
   // DEVOLVER (bounce). deposited→bounced: sem caixa (nunca compensou) — CAS simples, fora da unidade.
@@ -365,7 +366,7 @@ export class ChequeService {
       const occurredAt = new Date();
       const competencia = deriveCompetencia(occurredAt);
       const uow = await this.resolveUow();
-      return uow.run(actor.tenantId, (ctx) =>
+      return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
         this.moveMoneyInUnit(ctx, actor, current, {
           fromStatus: "cleared",
           toStatus: "bounced",
@@ -377,7 +378,7 @@ export class ChequeService {
           attach: (entryId) => ctx.cheques.attachBounceEntry(actor.tenantId, current.id, entryId, actor.userId),
           transitionExtras: { bounceReason: reason },
         }),
-      );
+      ));
     }
 
     // registered/bounced/cancelled → devolver é ilegal.
@@ -406,12 +407,16 @@ export class ChequeService {
     },
   ): Promise<Cheque> {
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
+    // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
+    // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
+    if (cheque.titleId !== undefined) await ctx.titles.findByIdForUpdate(actor.tenantId, cheque.titleId);
 
     const reserved = await ctx.cheques.transition({
       tenantId: actor.tenantId,
       chequeId: cheque.id,
       fromStatus: input.fromStatus,
       toStatus: input.toStatus,
+      expectedTitleId: cheque.titleId ?? null,
       ...(input.transitionExtras ?? {}),
       updatedBy: actor.userId,
     });
@@ -431,6 +436,7 @@ export class ChequeService {
       description: input.description,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+      reserveAccount: true,
     });
 
     if (reserved.titleId !== undefined) {
@@ -616,7 +622,7 @@ const memoryAccountReader: AccountReader = {
   async findAccount(tenantId, accountId): Promise<FinancialAccountRef | undefined> {
     const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
     if (!account) return undefined;
-    return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+    return { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
   },
 };
 

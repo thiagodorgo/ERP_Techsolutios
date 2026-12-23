@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToString } from "react-dom/server";
+import { PurchaseOrdersContent } from "../src/modules/fleet/purchasing/pages/PurchaseOrdersPage";
+import { canPurchaseOrderAction, PURCHASE_ORDER_PERMISSIONS } from "../src/modules/fleet/purchasing/permissions";
+
+const order = { id: "po-1", title: "Filtros", supplierName: "Fornecedor", status: "submitted", createdAt: "2026-12-21T00:00:00Z", items: [{ id: "i-1", description: "Filtro", quantity: "2.000", unitValue: "19.90" }] };
+test("[CA-08] pedidos e ações não aparecem sem a mesma permissão da rota", () => {
+  assert.equal(PURCHASE_ORDER_PERMISSIONS.read, "purchase_orders:read");
+  assert.equal(canPurchaseOrderAction([], PURCHASE_ORDER_PERMISSIONS.read), false);
+  const denied = renderToString(<PurchaseOrdersContent items={[order]} permissions={[]} />);
+  assert.doesNotMatch(denied, /Editar|Enviar|Aprovar|Rejeitar|Receber/);
+  const approver = renderToString(<PurchaseOrdersContent items={[order]} permissions={[PURCHASE_ORDER_PERMISSIONS.approve]} />);
+  assert.match(approver, /Aprovar/); assert.match(approver, /Rejeitar/); assert.doesNotMatch(approver, /Receber/);
+});
+test("[CA-08] c1 não mostra ação Receber para nenhum papel", () => {
+  for (const permissions of [[], Object.values(PURCHASE_ORDER_PERMISSIONS)]) assert.doesNotMatch(renderToString(<PurchaseOrdersContent items={[order]} permissions={permissions} />), /Receber/);
+});

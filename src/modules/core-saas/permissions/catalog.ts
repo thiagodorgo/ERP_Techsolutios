@@ -1,3 +1,16 @@
+import {
+  FLEET_SCREEN_PERMISSION_KEYS,
+  LEGACY_ACCESS_PERMISSION_KEYS,
+  LEGACY_ACCESS_ROLE_KEYS,
+  LEGACY_ACCESS_ROLE_PERMISSIONS,
+  type LegacyAccessRole,
+} from "./legacy-access.catalog.js";
+import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
+
+// B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
+const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
+const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
+
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
   "platform:cloud-charge-rules:read",
@@ -28,13 +41,46 @@ export const PERMISSION_CATALOG = [
   "platform:modules:manage",
   "platform:users:create_admin",
   "platform:health:read",
+  // B-LEG-M14-03 — arquivo consultável do sistema antigo. As chaves futuras de importação/promoção
+  // só entram quando suas funções existirem; estas sete correspondem ao leitor entregue agora.
+  "legacy_archive:read",
+  "legacy_archive:read_financial",
+  "legacy_archive:export",
+  // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (pergunta 12 do M14,
+  // decidida na recomendação): OUTRO administrador da organização aprova; por herança do catálogo,
+  // recebem tenant_admin e os dois papéis de plataforma (o serviço recusa identidade de plataforma).
+  "legacy_archive:promote",
+  "legacy_archive:read_yard",
+  "legacy_archive:read_people",
+  "legacy_archive:read_access_log",
+  "legacy_archive:read_media",
+  // B-LEG-M14-04 — consulta tenant-scoped de lote/mapa no console da plataforma. O prefixo
+  // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
+  // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
+  "platform:legacy-import:read",
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  "platform:legacy-import:run",
+  // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
+  // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
+  // B-LEG-M14-06 — área de espera tenant-scoped; leitura/tela separadas do ato de decidir.
+  "legacy_import:read",
+  "legacy_import:hold_resolve",
+  "legacy_import:read_holds",
+  "legacy_import:read_reconciliation",
+  "legacy_import:write",
+  // B-LEG-M14-14 (D-DONO-1812-PERMISSOES-LEGADO, decisoes-dono.md:2000) — o administrador da
+  // organização executa a carga do legado na própria organização. Nasce bloqueada para super_admin e platform_admin.
+  "legacy_import:run",
+  // B-GRV-MIGRACAO-MIDIA — envio da virada (banco e mídia) por link temporário multipart (decisoes-dono.md:1742).
+  // Nasce BLOQUEADA para super_admin e platform_admin (LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED); só tenant_admin a
+  // recebe, por inserção nominal; a rota exige também requireRole("tenant_admin").
+  "legacy_import:media_upload",
   "tenant.manage",
   "users.manage",
   "users.read",
   "users:read",
-  // B-USERS-CONCESSAO-PAINEL — conceder e retirar so o papel organization_view, sem users.manage.
-  // tenant_admin herda pelo filtro nao-platform, super_admin/platform_admin pelo catalogo inteiro,
-  // e manager por linha explicita em ROLE_PERMISSIONS.
+  // B-USERS-CONCESSAO-PAINEL — conceder e retirar SÓ o papel `organization_view`, sem `users.manage`. Dos três
+  // administradores, só `tenant_admin` (ADMIN_EXPLICIT_GRANTS, decisoes-dono.md:1216); `manager` por linha explícita.
   "users:grant_organization_view",
   "roles.manage",
   "audit.read",
@@ -71,11 +117,20 @@ export const PERMISSION_CATALOG = [
   "teams:create",
   "teams:update",
   "service_catalog:read",
+  // B-LEG-M12-07 — financeiras (credor do veículo financiado): read amplo; manage = gestão/operação.
+  "financial_institutions:read",
+  "financial_institutions:manage",
   "price_tables:read",
   "branches:read",
   "suppliers:read",
   "operator_profiles:read",
   "tags:read",
+  "vehicle_types:read",
+  "vehicle_types:manage",
+  "document_types:read",
+  "document_types:manage",
+  "holidays:read",
+  "holidays:manage",
   "pois:read",
   "tariffs:read",
   // Ω5P PR-01 (D-Ω5P-YARD-03) — Pátios/áreas/vagas (cadastro físico do local de guarda). Distribuição espelha
@@ -84,10 +139,16 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
   "jurisdiction:read",
+  // B-LEG-M12-01 — catalogo geografico (municipios/UF + CEP). geographic:read = todos os papeis logados;
+  // geographic:manage = admins (tenant_admin via filtro nao-platform; super_admin/platform_admin via catalogo integral).
+  // A tela usa screen:registry.cities, ja derivada pelo catalogo canonico de telas do M11-03 abaixo.
+  "geographic:read",
+  "geographic:manage",
   // Ω5P PR-05 (D-Ω5P-IMP-05) — Custódia (processo + eventos hash-encadeados + FSM). read AMPLO (= yard:read);
   // create/update/transition = gestão+admins. impound:transition é EIXO PRÓPRIO (dirigir a FSM = ato jurídico/
   // probatório, ≠ corrigir metadado). impound:manage NÃO existe (sem rota/guard = permissão morta).
   "impound:read",
+  "impound:read_dashboard",
   // Ω5P PR-07 (D-Ω5P-CHG) — Encargos/motor de diárias (ledger amount-imutável). charging:read = MESMA distribuição
   // ampla de impound:read (ver ledger + memória de cálculo). charging:update/:delete/:manage NÃO existem (ledger
   // append-only; DIÁRIA é acumulada pelo SISTEMA/job; correção = ADJUSTMENT via charging:create).
@@ -131,6 +192,9 @@ export const PERMISSION_CATALOG = [
   "price_tables:update",
   "branches:update",
   "suppliers:update",
+  // B-FROTA-COMPRAS fatia (a) — marcar/desmarcar oficina e editar especialidades do fornecedor. Nasce BLOQUEADA:
+  // fora de DEFAULT_ADMIN_PERMISSIONS (nenhum administrador a herda) e sem grão por papel; só concessão explícita.
+  "suppliers:workshop",
   "operator_profiles:update",
   "tags:update",
   "pois:update",
@@ -140,9 +204,19 @@ export const PERMISSION_CATALOG = [
   "impound:update",
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
+  "impound:hold",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
+  // B-LEG-M10-04b — canal estreito do guincho: registrar a vistoria de entrada e as fotos de chegada.
+  // NÃO nasce em nenhum papel (o administrador concede por indivíduo, com motivo e vigência).
+  "impound:record_entry_inspection",
+  // B-LEG-M02-06b — capacidades estreitas por etapa. Não reutilizar a chave de tela como autorização de escrita.
+  "impound:photos_upload_documents",
+  "impound:photos_upload_repairs",
+  // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
+  // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
+  "impound:yard_checklist_create",
   "impound:allocate",
   // Ω5P PR-09 (D-Ω5P-NOTIF-03) — registrar EMISSÃO/DISPENSA de notificações legais (ato probatório do rito do
   // art. 328). Distribuição espelha impound:transition/inspect (gestão+admins). A DUE-marking é do SISTEMA (job).
@@ -157,6 +231,14 @@ export const PERMISSION_CATALOG = [
   // distribuição gestão+admins = impound:transition (NÃO finance/inventory/support/campo). As transições da máquina de
   // venda (prep/lot/sale/close/default/reclaim) REUSAM impound:transition; só o registro/leitura da avaliação exige esta.
   "auction:appraise",
+  "auction:reclaim",
+  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Por papel só tenant_admin, manager e os gestores/supervisor do
+  // legado (B-PERM-LEILAO-ENVIO-ADMIN, decisoes-dono.md:1963); fora de DEFAULT_ADMIN_PERMISSIONS (plataforma nunca).
+  "auction:send_lot",
+  // B-LEG-M06-05a (decisoes-dono.md:1129, ideia 5 de :1140) — corrigir a autorização de retirada do arrematante.
+  // Chave INDIVIDUAL: nasce no catálogo e na tabela de permissões com ZERO grants (nenhum papel, perfil ou
+  // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
+  "auction:pickup_authorization_revoke",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -169,8 +251,23 @@ export const PERMISSION_CATALOG = [
   "work_order_financials:update",
   "financial_accounts:update",
   "financial_titles:update",
+  // B-LEG-M04-02a (decisão do dono, Q7 opção B) — granularidade do Financeiro. `financial_titles:<ação>`
+  // continua sendo a chave GERAL (vale para os dois lados); `financial_receivables:<ação>` e
+  // `financial_payables:<ação>` valem só para o seu lado. Excluir vira chave PRÓPRIA (não é mais `update`).
+  // Concessão: admins por herança do catálogo; `finance`/`legacy_finance` recebem só a geral de excluir;
+  // o complemento "lançar títulos" NÃO exclui. Nenhum perfil pronto carrega um lado sozinho (isso é do M11-07).
+  "financial_titles:delete",
+  "financial_receivables:read",
+  "financial_receivables:create",
+  "financial_receivables:update",
+  "financial_receivables:delete",
+  "financial_payables:read",
+  "financial_payables:create",
+  "financial_payables:update",
+  "financial_payables:delete",
   "professional_statements:update",
   "financial_entries:update",
+  "financial_entries:reverse",
   // B-SAN3-12a (§4.4, decisão do dono 24/10: "admin, mas deve existir a opcao do financeiro receber esse privilegio")
   // — DESFAZER conciliação. Concessão: tenant_admin (herança, filtro não-`platform:`) e super_admin/platform_admin
   // (catálogo integral); `finance` NÃO — recebe só por política da organização (`finance.unreconcile_delegated_to_finance`).
@@ -202,6 +299,7 @@ export const PERMISSION_CATALOG = [
   "damages:read",
   "damages:create",
   "damages:update",
+  "damages:approve_discount",
   "inventory_items:read",
   "inventory_items:create",
   "inventory_items:update",
@@ -211,6 +309,14 @@ export const PERMISSION_CATALOG = [
   "cycle_counts:create",
   "purchase_orders:read",
   "purchase_orders:create",
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra (ler, criar/editar/enviar, decidir). Nascem BLOQUEADAS: fora de
+  // DEFAULT_ADMIN_PERMISSIONS (PURCHASE_QUOTE_BORN_BLOCKED) e sem grão por papel; só concessão explícita por pessoa.
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
   "field_location:read",
   "field_location:send",
   "field_location:history",
@@ -227,6 +333,10 @@ export const PERMISSION_CATALOG = [
   "invoices:read",
   "payments:read",
   "reports:read",
+  SCREEN_REPORTS_PROCESS_MOVEMENTS,
+  SCREEN_REPORTS_REMOVALS,
+  "reports:money:read",
+  "reports:export",
   "commissions:read",
   "commissions:read_own",
   "commissions:manage_policy",
@@ -257,6 +367,9 @@ export const PERMISSION_CATALOG = [
   "finance.manage",
   "finance.read",
   "finance:read",
+  // B-LEG-M07-01 — configuração fiscal versionada. A leitura inclui somente DTOs
+  // allowlisted; a referência da credencial do cofre nunca atravessa a API.
+  "fiscal_config:manage",
   "notifications:read",
   "notifications:update",
   // Ω4C PR-04 (D-Ω4C-NOTIF-RBAC) — criar/gerir/broadcast notificações AGENDADAS (PRIVADA/PÚBLICA/PERSONALIZADA).
@@ -305,9 +418,155 @@ export const PERMISSION_CATALOG = [
   // administrativo" sendo ato mais sensível que o próprio merge (vehicle_identity:merge, que tenant_admin/
   // manager também têm).
   "platform:vehicle-identity-unmerge:manage",
+  "parties:read",
+  "parties:read_personal",
+  "parties:create",
+  "parties:update",
+  "parties:merge",
+  // B-LEG-M09-01 — fundação de remoção e prestadores: unidade da autoridade, veículo/reboque de
+  // prestador e motorista terceirizado. As chaves nascem com a fundação (precedente parties:* do
+  // M08-01); os guards de tela entram nos blocos 02/03/06. Distribuição: admins (catálogo integral /
+  // filtro não-platform) + perfis legados no mapa abaixo.
+  "authority_units:read",
+  "authority_units:create",
+  "authority_units:update",
+  "provider_vehicles:read",
+  "provider_vehicles:create",
+  "provider_vehicles:update",
+  "tow_drivers:read",
+  "tow_drivers:create",
+  "tow_drivers:update",
+  "parties:external_lookup",
+  // B-LEG-M08-07 — dados do emitente e conta de remessa sao administracao da organizacao;
+  // o cadastro de transportadores autorizados tambem atende o complemento legado especifico.
+  "organization_legal:manage",
+  "parties:bank_account_manage",
+  "parties:screen_authorized_transporters",
+  // B-LEG-M10-01a — canal do app do guincho e as três telas do app (D-MIG-PERMISSAO-POR-TELA;
+  // D-DONO-1611-APP-SO-GUINCHO). Distribuição: super_admin/platform_admin (catálogo inteiro) e
+  // tenant_admin (filtro não-platform:) herdam por construção; field_technician e technician recebem
+  // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
+  // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
+  "mobile:tow:access",
+  "mobile:tow:intake",
+  "screen:mobile.workOrders",
+  "screen:mobile.towExecution",
+  "screen:mobile.towInspection",
+  "parties:update_address",
+  // B-LEG-M02-12 (12a) — tela de emissão/impressão dos termos do ato (PLANO/B-LEG-M02-12 §4.4). Nasce
+  // BLOQUEADA PARA TODOS os papéis, inclusive super_admin/platform_admin/tenant_admin: entra no catálogo
+  // como DELEGATED_ONLY (concessão individual, com motivo e vigência), ZERO linhas em role_permissions.
+  "screen:patios:termos:imprimir",
+  // B-LEG-M05-08a — Veículos a apresentar (repasse-leilao-023/024/025). Chaves NOVAS que nascem BLOQUEADAS para
+  // super_admin e platform_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
+  // tenant_admin foi LIBERADO por decisão explícita do dono (decisoes-dono.md:1393, M05-08 = A) via a lista
+  // PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin — os demais papéis recebem por concessão explícita.
+  "presentation:read",
+  "presentation:manage",
+  "presentation:void",
+  "screen:patios.presentations",
+  ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
+
+export const M01_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "impound:hold",
+  "impound:void",
+  "release:revert",
+]);
+const M01_ADMIN_ROLES = new Set<Role>(["super_admin", "platform_admin", "tenant_admin"]);
+export function applyM01AdminBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => M01_ADMIN_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !M01_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
+// B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` nasce bloqueada para super_admin e platform_admin, no efetivo
+// FINAL (papel, união de papéis e grant `allow`). tenant_admin é liberado por decisão do dono (decisoes-dono.md:1742)
+// e NÃO entra nos papéis bloqueados: papel misto super_admin+tenant_admin continua bloqueado porque basta um papel
+// bloqueado entre os do ator. Os born-blocks existentes (apresentação, M01) ficam intocados.
+export const LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "legacy_import:media_upload",
+]);
+export const LEGACY_MEDIA_UPLOAD_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export function applyLegacyMediaUploadBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => LEGACY_MEDIA_UPLOAD_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
+// B-J4-FINANCEIRO-DIA (plano-B-J4-FINANCEIRO-DIA, EMENDA R2) — `financial_entries:reverse` (Estornar) nasce
+// bloqueada para super_admin e platform_admin no efetivo FINAL (papel, união de papéis e grant `allow`).
+// Alex mantém o direito (decisoes-dono.md:1204-1206: "Só Admin da org mantém"): tenant_admin, finance e
+// legacy_finance ficam intocados — os dois últimos por lista explícita de papel de negócio. super_admin/
+// platform_admin respondem 403. Papel misto: ver D-DONO-2012-ESTORNO-PAPEL-MISTO logo abaixo (com tenant_admin,
+// finance ou legacy_finance o estorno fica). O par persistente é entregue pela migração DELETE correspondente.
+export const FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "financial_entries:reverse",
+]);
+export const FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+// D-DONO-2012-ESTORNO-PAPEL-MISTO (20/12, resposta (b)): papel de plataforma SOZINHO não estorna, nem com allow
+// individual; JUNTO com um papel da organização que tem o estorno por papel (tenant_admin, finance, legacy_finance)
+// o estorno fica — a regra do B-SEG-PERM (T-R7-BORN). Papel de plataforma não tira o que o papel da organização dá.
+export const FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES: ReadonlySet<Role> = new Set<Role>(["tenant_admin", "finance", "legacy_finance"]);
+export function applyFinancialEntriesReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  if (roles.some((role) => FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
+// Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
+// organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
+export const DELEGATED_ONLY_PERMISSIONS = [
+  "impound:record_entry_inspection",
+  "screen:patios:termos:imprimir",
+  "fiscal_documents:refresh",
+  "fiscal_documents:cancel",
+  "fiscal_documents:archive_rejected",
+] as const;
+
+// B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
+// nenhum papel. super_admin e platform_admin recebem o catálogo MENOS essas chaves; tenant_admin deriva.
+// B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
+// e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
+// B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
+// (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
+// B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA na
+// herança de super_admin e platform_admin (a decisão do desconto é só do administrador da organização);
+// tenant_admin a recebe por inserção nominal em `TENANT_ADMIN_PERMISSIONS` (ver abaixo).
+// B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas (CA-08): nenhum administrador as deriva.
+export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
+]);
+
+export const PURCHASE_ORDER_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
+]);
+
+export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
+  (key) =>
+    !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
+    key !== "legacy_import:write" &&
+    key !== "legacy_import:run" &&
+    !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
+    !M01_ADMIN_BORN_BLOCKED.has(key) &&
+    key !== "damages:approve_discount" &&
+    key !== "mobile:tow:intake" &&
+    key !== "auction:send_lot" &&
+    key !== "auction:pickup_authorization_revoke" &&
+    key !== "users:grant_organization_view" &&
+    key !== "suppliers:workshop" &&
+    !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
+    !PURCHASE_ORDER_BORN_BLOCKED.has(key),
+);
+
+function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {
+  const fleetScreens = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+  return permissions.filter((permission) => !fleetScreens.has(permission));
+}
 
 export const STANDARD_ROLES = [
   "super_admin",
@@ -330,11 +589,16 @@ export const LEGACY_ROLES = [
   "support",
 ] as const;
 
-// B-USERS-CONCESSAO-PAINEL — papel ADICIONAL: nao e funcao, e concessao. So alarga a LEITURA de OS de quem ja
-// tem papel de campo e nao da chave nem escrita.
+// B-USERS-CONCESSAO-PAINEL — papel ADICIONAL: não é função, é concessão. Só alarga a LEITURA de OS de quem já tem papel
+// de campo; não dá chave nem escrita. Entra só pela rota estreita `/users/:userId/organization-view`.
 export const ADDITIONAL_ROLES = ["organization_view"] as const;
 
-export const DEFAULT_ROLES = [...STANDARD_ROLES, ...LEGACY_ROLES, ...ADDITIONAL_ROLES] as const;
+export const DEFAULT_ROLES = [
+  ...STANDARD_ROLES,
+  ...LEGACY_ROLES,
+  ...LEGACY_ACCESS_ROLE_KEYS,
+  ...ADDITIONAL_ROLES,
+] as const;
 
 export const ORGANIZATION_VIEW_ROLE = "organization_view" as const satisfies Role;
 
@@ -377,6 +641,24 @@ export const ROLE_AUTHORITY = {
   field_technician: "tenant",
   auditor: "tenant",
   support: "tenant",
+  legacy_consultation: "tenant",
+  legacy_management_consultation: "tenant",
+  legacy_yard_operator: "tenant",
+  legacy_release_operator: "tenant",
+  legacy_yard_supervisor: "tenant",
+  legacy_unit_manager: "tenant",
+  legacy_unit_authority_manager: "tenant",
+  legacy_finance: "tenant",
+  legacy_complement_void_impound: "tenant",
+  legacy_complement_revert_release: "tenant",
+  legacy_complement_issue_fiscal_document: "tenant",
+  legacy_complement_manage_fiscal_documents: "tenant",
+  legacy_complement_read_fiscal_documents: "tenant",
+  legacy_complement_manage_financial_titles: "tenant",
+  legacy_complement_manage_users: "tenant",
+  legacy_complement_notify_presentations: "tenant",
+  legacy_complement_transport_authorizations: "tenant",
+  legacy_complement_management_reports: "tenant",
   organization_view: "tenant",
 } as const satisfies Record<Role, "platform" | "tenant">;
 
@@ -415,6 +697,19 @@ export function isTenantAssignableRole(role: string): role is TenantAssignableRo
   return tenantAssignableRoleSet.has(normalizeRole(role));
 }
 
+// B-PERM-LEILAO-ENVIO-ADMIN R2 (Q-LEILAO-2 do dono, 19/12) — chaves que um ator com papel de PLATAFORMA só obtém pela
+// FONTE PAPEL de um papel da ORGANIZAÇÃO. Nem allow individual nem linha de role_permissions do próprio papel de
+// plataforma as entregam. Quem não tem papel de plataforma não é afetado (o allow individual segue valendo).
+export const ORG_ROLE_SOURCE_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(["auction:send_lot"]);
+export function orgRoleSourceOnlyViolations(
+  effective: readonly string[],
+  roles: readonly string[],
+  orgRoleSourcePermissions: ReadonlySet<string>,
+): string[] {
+  if (!roles.some((role) => isPlatformRole(role))) return [];
+  return effective.filter((key) => ORG_ROLE_SOURCE_ONLY_PERMISSIONS.has(key) && !orgRoleSourcePermissions.has(key));
+}
+
 export class RoleNotAssignableError extends Error {
   readonly statusCode = 403;
   readonly code = "FORBIDDEN";
@@ -442,14 +737,362 @@ export type RoleDefinition = {
   readonly permissions: readonly Permission[];
 };
 
-const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
-  (permission) => !permission.startsWith("platform:"),
-) as Permission[];
+// B-LEG-M05-08a (R-1866, em-1915, EMENDA 2) — "permissão nova nasce BLOQUEADA para os administradores".
+// DUAS fontes de decisão, e só estas: as chaves bloqueadas e os papéis bloqueados. O catálogo de papel (filtro
+// abaixo), o resolvedor persistente e o modo memória consomem o MESMO predicado; nada de segunda lista.
+export const PRESENTATION_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "presentation:read",
+  "presentation:manage",
+  "presentation:void",
+  "screen:patios.presentations",
+]);
+
+// tenant_admin foi LIBERADO (decisoes-dono.md:1393, M05-08 = A): super_admin e platform_admin seguem fail-closed.
+export const PRESENTATION_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>([
+  "super_admin",
+  "platform_admin",
+]);
+
+// Predicado absoluto: qualquer papel bloqueado entre os papéis do ator bloqueia as 4 chaves no efetivo FINAL,
+// venha a chave do papel, da união com outro papel ou de grant `allow` (permanente ou temporário).
+export function isPresentationBornBlockedActor(roles: readonly string[]): boolean {
+  return roles.some((role) => PRESENTATION_BORN_BLOCKED_ROLES.has(role as Role));
+}
+
+// Função única que aplica o born-block a uma lista de permissões. Sem papel bloqueado devolve a lista intacta.
+export function applyPresentationBornBlock<T extends string>(
+  permissions: readonly T[],
+  roles: readonly string[],
+): T[] {
+  if (!isPresentationBornBlockedActor(roles)) return [...permissions];
+  return permissions.filter(
+    (permission) => !PRESENTATION_ADMIN_BORN_BLOCKED.has(permission as unknown as Permission),
+  );
+}
+
+const withoutPresentationAdminKeys = (permissions: readonly Permission[]): Permission[] =>
+  permissions.filter((permission) => !PRESENTATION_ADMIN_BORN_BLOCKED.has(permission));
+
+// B-LEG-M10-05p — inserção nominal ancorada (nunca append). Localiza a âncora exata, lança se ela
+// estiver ausente ou se a chave já existir, e constrói a lista por slice antes/depois da âncora.
+function insertAfter(
+  permissions: readonly Permission[],
+  key: Permission,
+  after: Permission,
+): Permission[] {
+  const anchor = permissions.indexOf(after);
+  if (anchor === -1) throw new Error(`insertAfter: âncora ausente "${after}"`);
+  if (permissions.includes(key)) throw new Error(`insertAfter: chave duplicada "${key}"`);
+  return [...permissions.slice(0, anchor + 1), key, ...permissions.slice(anchor + 1)];
+}
+
+// B-PERM-LEILAO-ENVIO-ADMIN — `auction:send_lot` por papel SÓ para tenant_admin (decisoes-dono.md:1963, decisão 18,
+// confirmada pelo dono em 19/12: "O administrador da organização deve poder enviar lote para leilão").
+// Continua fora de DEFAULT_ADMIN_PERMISSIONS: super_admin e platform_admin seguem sem a chave.
+function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "auction:send_lot", "auction:reclaim");
+}
+
+// B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
+// tenant_admin, por nome.
+function withTenantAdminOrganizationView(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "users:grant_organization_view", "users:read");
+}
+
+function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "purchase_orders:approve", "purchase_orders:create");
+}
+
+// B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
+// tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
+// B-J4-FINANCEIRO-DIA — no trem de 20/12 (D-DONO-2012-ESTORNO-PAPEL-MISTO), `financial_entries:reverse` volta a ser
+// herdada de DEFAULT_ADMIN_PERMISSIONS (na posição do catálogo, logo após `financial_entries:update`) e o portão de
+// fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminOrganizationView(withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
+  insertAfter(
+    insertAfter(
+      insertAfter(
+        insertAfter(
+          withoutPresentationAdminKeys(
+            DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+          ),
+          "damages:approve_discount",
+          "damages:update",
+        ),
+        "legacy_import:write",
+        "legacy_import:read_reconciliation",
+      ),
+      "legacy_import:media_upload",
+      "legacy_import:write",
+    ),
+    "legacy_import:run",
+    "legacy_import:write",
+  ),
+)));
+
+// Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
+// (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
+// A ordem de cada lista é a de apensar ao FIM da lista do papel (o evento RBAC `grant` sem `after`).
+const PRESENTATION_READ_KEYS = ["presentation:read", "screen:patios.presentations"] as const;
+const PRESENTATION_MANAGE_KEYS = [...PRESENTATION_READ_KEYS, "presentation:manage"] as const;
+const PRESENTATION_VOID_KEYS = [...PRESENTATION_MANAGE_KEYS, "presentation:void"] as const;
+export const PRESENTATION_PERMISSIONS_BY_ROLE = {
+  tenant_admin: [...PRESENTATION_VOID_KEYS],
+  manager: ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"],
+  operator: [...PRESENTATION_READ_KEYS],
+  legacy_consultation: [...PRESENTATION_READ_KEYS],
+  legacy_management_consultation: [...PRESENTATION_READ_KEYS],
+  legacy_yard_operator: [...PRESENTATION_READ_KEYS],
+  legacy_release_operator: [...PRESENTATION_READ_KEYS],
+  legacy_yard_supervisor: [...PRESENTATION_MANAGE_KEYS],
+  legacy_unit_manager: [...PRESENTATION_VOID_KEYS],
+  legacy_unit_authority_manager: [...PRESENTATION_VOID_KEYS],
+  legacy_complement_notify_presentations: [...PRESENTATION_MANAGE_KEYS],
+} as const satisfies Partial<Record<Role, readonly Permission[]>>;
+
+const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["parties:read"],
+  legacy_management_consultation: ["parties:read"],
+  legacy_yard_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_release_operator: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_yard_supervisor: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+  ],
+  legacy_unit_manager: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+    "parties:update_address",
+    "parties:merge",
+  ],
+  legacy_unit_authority_manager: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:create",
+    "parties:update",
+    "parties:update_address",
+    "parties:merge",
+  ],
+  legacy_finance: ["parties:read", "parties:read_personal", "parties:create"],
+  legacy_complement_notify_presentations: [
+    "parties:read",
+    "parties:read_personal",
+    "parties:update_address",
+  ],
+  legacy_complement_transport_authorizations: [
+    "parties:screen_authorized_transporters",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_yard_operator: ["parties:external_lookup"],
+  legacy_yard_supervisor: ["parties:external_lookup", "parties:update_address"],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+// B-LEG-M09-01 — fundação de remoção: leitura para consulta/operação; gestão de reboque e motorista
+// para supervisor e gestores; o complemento "Veículos autorizados a transportar" ganha o cadastro
+// de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
+// dos gestores (authority_credentials:manage segue só admins).
+const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
+  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read"],
+  legacy_yard_supervisor: [
+    "authority_units:read",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_unit_authority_manager: [
+    "authority_units:read",
+    "authority_units:create",
+    "authority_units:update",
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+    "tow_drivers:read",
+    "tow_drivers:create",
+    "tow_drivers:update",
+  ],
+  legacy_finance: ["provider_vehicles:read", "tow_drivers:read"],
+  legacy_complement_transport_authorizations: [
+    "provider_vehicles:read",
+    "provider_vehicles:create",
+    "provider_vehicles:update",
+  ],
+} as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
+
+const legacyAccessRolePermissions = Object.fromEntries(
+  LEGACY_ACCESS_ROLE_KEYS.map((role) => [
+    role,
+    [
+      ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
+      ...(PARTY_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof PARTY_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+      ...(EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE[role as keyof typeof EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE] ?? []),
+    ],
+  ]),
+) as unknown as Record<LegacyAccessRole, readonly Permission[]>;
+
+legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
+  ...(LEGACY_ACCESS_ROLE_PERMISSIONS.legacy_complement_transport_authorizations as readonly Permission[]),
+  ...M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+  ...PARTY_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
+];
+
+// B-LEG-M13-02 — telas de relatório de pátio para os papéis do sistema antigo do §4.2. O legado não tem
+// "reports:read"; as telas entram logo após o último relatório de pátio do perfil (reports:yard_removals).
+const LEGACY_REPORT_SCREEN_ROLES = [
+  "legacy_consultation",
+  "legacy_management_consultation",
+  "legacy_yard_operator",
+  "legacy_release_operator",
+  "legacy_yard_supervisor",
+  "legacy_unit_manager",
+  "legacy_unit_authority_manager",
+] as const satisfies readonly LegacyAccessRole[];
+
+for (const role of LEGACY_REPORT_SCREEN_ROLES) {
+  const permissions = [...legacyAccessRolePermissions[role]];
+  const reportsAnchor = permissions.indexOf("reports:yard_removals");
+  if (reportsAnchor < 0) throw new Error(`Perfil sem relatórios de pátio para ancorar as telas: ${role}`);
+  permissions.splice(reportsAnchor + 1, 0, SCREEN_REPORTS_PROCESS_MOVEMENTS, SCREEN_REPORTS_REMOVALS);
+  legacyAccessRolePermissions[role] = permissions;
+}
+
+// B-LEG-M05-08a — as 4 chaves de apresentação entram ao FIM da lista de cada perfil legado aprovado.
+for (const role of LEGACY_ACCESS_ROLE_KEYS) {
+  const grants = (PRESENTATION_PERMISSIONS_BY_ROLE as Partial<Record<Role, readonly Permission[]>>)[role];
+  if (grants) legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], ...grants];
+}
+
+for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const) {
+  legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
+}
+
+// B-SEG-PERM-NOVA-BLOQUEADA — filtro de herança admin (R7.3).
+export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
+
+export const ALL_ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "platform_admin", "tenant_admin"];
+
+export type AdminExplicitGrant = {
+  permission: string;
+  roles: readonly AdminRole[];
+  decisionRef: string;
+};
+
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202)$/;
+
+export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "screen:patios.presentations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "legacy_import:media_upload", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1742" },
+  { permission: "impound:read_dashboard", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_judicial_removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_other_destinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
+  { permission: "legacy_import:run", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
+  { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
+  { permission: "screen:registry.providerVehicles", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1970" },
+  { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
+  { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },
+  // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
+  { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+];
+
+export const ADMIN_POST_MARK_WITHDRAWN = [
+  { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+] as const;
+
+export function isAdminRole(role: string): role is AdminRole {
+  return role === "super_admin" || role === "platform_admin" || role === "tenant_admin";
+}
+
+const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
+
+export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
+}
+
+{
+  const seen = new Set<string>();
+  for (const grant of ADMIN_EXPLICIT_GRANTS) {
+    if (seen.has(grant.permission)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: chave duplicada ${grant.permission}`);
+    }
+    seen.add(grant.permission);
+    for (const role of grant.roles) {
+      if (!isAdminRole(role)) {
+        throw new Error(`ADMIN_EXPLICIT_GRANTS: papel fora dos três admins em ${grant.permission}: ${role}`);
+      }
+    }
+    if (!ADMIN_GRANT_REF_REGEX.test(grant.decisionRef)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: referência fora do regex em ${grant.permission}: ${grant.decisionRef}`);
+    }
+  }
+}
+
+export const ADMIN_ROLE_PERMISSIONS_UNGATED = {
+  super_admin: withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+  tenant_admin: withoutFleetScreenPermissions([
+    ...TENANT_ADMIN_PERMISSIONS,
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin,
+  ]),
+  platform_admin: insertAfter(
+    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+    "legacy_import:write",
+    "legacy_import:read_reconciliation",
+  ),
+} as const;
 
 export const ROLE_PERMISSIONS = {
-  super_admin: PERMISSION_CATALOG,
-  tenant_admin: TENANT_ADMIN_PERMISSIONS,
+  super_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin.filter((permission) => isAdminPermissionAllowedForRole("super_admin", permission)),
+  tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
+    "faq:read",
+    "faq:manage",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: manager = read).
     "billing:read",
     "dashboard:read",
@@ -464,6 +1107,10 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
+    "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
     // Ω4C PR-04 — manager cria/gere notificações agendadas (gestão).
@@ -494,14 +1141,35 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
+    "financial_institutions:manage",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "document_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "screen:patios:processo:fotos",
+    // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
+    // pelo catálogo integral; os perfis de pátio do legado recebem via YARD_WORK.
+    "impound:read_other_destinations",
+    "impound:read_judicial_removals",
+    "impound:read_dashboard",
     "charging:read",
+    "charging:project",
+    "charging:reverse_settlement",
+    "impound_payments:cancel",
+    "impound_payments:read",
+    "impound_payments:requery",
+    "screen:billing_catalog",
+    "screen:financial_receipt_detail",
+    "screen:impound_charges",
+    "screen:impound_online_payment",
+    "screen:impound_settlement",
     "service_quotes:read",
     "work_order_financials:read",
     "financial_accounts:read",
@@ -532,6 +1200,12 @@ export const ROLE_PERMISSIONS = {
     "release:approve",
     // Ω5P PR-13b — gestão registra/lê a avaliação sigilosa do leilão (art. 28; = impound:transition).
     "auction:appraise",
+    "auction:manage",
+    "auction:pickup",
+    "auction:record_result",
+    "auction:reclaim",
+    // B-PERM-LEILAO-ENVIO-ADMIN — decisão 18 + R1 (gestor envia)
+    "auction:send_lot",
     // Ω-VID PR-04 — gestão pode mergear identidades de veículo de terceiro (D-Ω-VID-01, aprovado pela junta).
     "vehicle_identity:merge",
     "service_quotes:create",
@@ -542,15 +1216,27 @@ export const ROLE_PERMISSIONS = {
     "suppliers:update",
     "operator_profiles:update",
     "tags:update",
+    "vehicle_types:manage",
+    "document_types:manage",
+    "holidays:manage",
     "pois:update",
     "tariffs:update",
     "yard:update",
     "jurisdiction:update",
     "impound:update",
+    "impound:correct_entry_date",
+    "late_entry:grant",
     "impound:transition",
     "impound:inspect",
+    "impound:photos_upload_documents",
+    "impound:photos_upload_repairs",
+    "screen:patios:processo:fotos:invalidar",
     "impound:allocate",
     "impound:notify",
+    "parties:read",
+    "parties:read_personal",
+    "parties:external_lookup", // B-LEG-M01-13g manager
+    "screen:registry.parties",
     "service_quotes:update",
     "service_quotes:approve",
     "work_order_financials:update",
@@ -582,7 +1268,13 @@ export const ROLE_PERMISSIONS = {
     // Reports (RBAC_MATRIX "Reports and analytics" dá escopo de relatório a todos os papéis).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:update",
+    "purchase_orders:receive",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    "screen:reports.removals",
+    "reports:money:read",
+    "reports:export",
     "field_location:read",
     "field_location:history",
     "field_operator:read",
@@ -618,8 +1310,21 @@ export const ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
+    "cost_centers:read",
+    "cost_centers:create",
+    "cost_centers:update",
+    "financial_categories:read",
+    "financial_categories:create",
+    "financial_categories:update",
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.manager,
+    "impound:hold",
   ],
   technician: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (RBAC_MATRIX "Reports and analytics" dá escopo de relatório a todos os papéis).
     "reports:read",
@@ -634,13 +1339,17 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -667,8 +1376,17 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   field_dispatcher: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (escopo de relatório a todos os papéis). NÃO recebe purchase_orders (Purchasing=none p/ despacho).
     "reports:read",
@@ -680,13 +1398,18 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
+    "financial_institutions:manage",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -717,6 +1440,10 @@ export const ROLE_PERMISSIONS = {
     "notifications:create",
   ],
   viewer: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
     "dashboard:read",
     "users.read",
     "os.read",
@@ -730,13 +1457,17 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -769,8 +1500,15 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: PERMISSION_CATALOG,
+  platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
+    "legacy_archive:read",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
     "dashboard:read",
     "os.manage",
     "os.read",
@@ -786,13 +1524,21 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
+    "financial_institutions:manage",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "parties:external_lookup",
+    "screen:patios:processo:fotos",
+    "impound:photos_upload_repairs",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -825,7 +1571,10 @@ export const ROLE_PERMISSIONS = {
     // de requisição×aprovação. Reports (escopo de relatório a todos os papéis).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:update",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    SCREEN_REPORTS_REMOVALS,
     "work_orders:read",
     // B-SAN3-04a (A6) — RBAC_MATRIX.md:45 "create/edit": o Operador CRIA a OS (docs/03-atores-papeis.md:268, V/C/E;
     // o front já lhe oferecia "Nova OS" pelo alias os.manage — o backend passa a dizer o mesmo).
@@ -839,6 +1588,8 @@ export const ROLE_PERMISSIONS = {
     // Ω-ACESSO — o Operador opera o Mapa Operacional (despacha e acompanha campo): lê as localizações.
     "field_location:read",
     "field_dispatch:read",
+    // B-MAPA-OPERADOR-ALOCA (D-DONO-1512-OPERADOR-ALOCA) — o Operador aloca OS no Mapa (cria despacho atribuído).
+    "field_dispatch:create",
     "field_dispatch:update",
     "commissions:read_own",
     "expense_report:read_own",
@@ -851,12 +1602,31 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:create",
     "checklist_runs:update",
     "checklist_runs:complete",
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.operator,
   ],
   finance: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:export",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_media",
+    "legacy_import:read",
+    "legacy_import:read_holds",
+    "legacy_import:read_reconciliation",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
     "billing:read",
     "finance.manage",
     "finance.read",
+    "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
+    // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
+    "screen:billing_catalog",
+    "screen:financial_receipt_detail",
     "os.read",
     // B-SAN3-04a — P1/P2 do dono (D-SAN3-PLANO-OPCAO-B; CE-3/CE-5): RBAC_MATRIX.md:45 OS = read; :38 Clientes = read;
     // :41 Serviços = read. O Financeiro lê OS (fatura na aba da OS — B-SAN3-25) e monta orçamento.
@@ -885,7 +1655,10 @@ export const ROLE_PERMISSIONS = {
     // PR-SCALE-1 — Pedidos de Compra: finance consulta (RBAC_MATRIX "Purchasing"=budget-check) → só read;
     // Reports (finance-scoped).
     "purchase_orders:read",
+    "purchase_orders:approve",
     "reports:read",
+    "reports:money:read",
+    "reports:export",
     "commissions:read",
     "commissions:calculate",
     "commissions:approve",
@@ -907,6 +1680,8 @@ export const ROLE_PERMISSIONS = {
     "professional_statements:read",
     "financial_entries:read",
     "cheques:read",
+    "document_types:read",
+    "holidays:read",
     // Ω4-6 — a tesouraria LÊ e FECHA a competência; reopen (desfazer o controle) fica só com admins.
     "financial_period:read",
     "financial_period:close",
@@ -922,11 +1697,28 @@ export const ROLE_PERMISSIONS = {
     "work_order_financials:update",
     "financial_accounts:update",
     "financial_titles:update",
+    // B-LEG-M04-02a — a tesouraria opera contas, títulos e baixas (PLANO/M04.md:305): exclui pela chave
+    // PRÓPRIA, não mais pela de editar. Os lados continuam cobertos pela geral.
+    "financial_titles:delete",
     "professional_statements:update",
     "financial_entries:update",
+    "holidays:manage",
+    "financial_entries:reverse",
     "cheques:update",
+    // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
+    "cost_centers:read",
+    "cost_centers:create",
+    "cost_centers:update",
+    "financial_categories:read",
+    "financial_categories:create",
+    "financial_categories:update",
+    "document_types:manage",
   ],
   inventory: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
     "inventory.manage",
     "inventory.read",
     // F7a (Estoque core): inventory é DONO do estoque — gerencia itens e movimenta
@@ -943,6 +1735,7 @@ export const ROLE_PERMISSIONS = {
     // → read+create; Reports (inventory-scoped).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:receive",
     "reports:read",
     "os.read",
     "notifications:read",
@@ -955,6 +1748,10 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:read",
   ],
   field_technician: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
     "dashboard:read",
     // PR-SCALE-1 — Reports (field-scoped na RBAC_MATRIX). NÃO recebe purchase_orders (Purchasing=none p/ campo).
     "reports:read",
@@ -963,19 +1760,27 @@ export const ROLE_PERMISSIONS = {
     "notifications:read",
     "notifications:update",
     "customers:read",
+    // B-LEG-M02-01 / C03 — capacidade estreita: só a porta server-driven de vistoria do pátio.
+    "impound:yard_checklist_create",
+    "screen:patios:processo:fotos",
+    "impound:photos_upload_documents",
     "vehicles:read",
     "teams:read",
     "service_catalog:read",
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1012,8 +1817,23 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:update",
     "checklist_runs:complete",
     "checklist_runs:acknowledge",
+    // B-LEG-M10-01a — o app do guincho e as suas três telas (D-DONO-1611-APP-SO-GUINCHO).
+    "mobile:tow:access",
+    "screen:mobile.workOrders",
+    "screen:mobile.towExecution",
+    "screen:mobile.towInspection",
   ],
   auditor: [
+    "faq:read",
+    "screen:ajuda:duvidas",
+    "screen:ajuda:manuais",
+    "geographic:read",
+    "legacy_archive:read",
+    "legacy_archive:read_financial",
+    "legacy_archive:read_yard",
+    "legacy_archive:read_people",
+    "legacy_archive:read_access_log",
+    "legacy_archive:read_media",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: auditor = read).
     "billing:read",
     "dashboard:read",
@@ -1028,6 +1848,7 @@ export const ROLE_PERMISSIONS = {
     "os.read",
     "inventory.read",
     "finance.read",
+    "fiscal_documents:read",
     "notifications:read",
     "customers:read",
     "vehicles:read",
@@ -1036,13 +1857,17 @@ export const ROLE_PERMISSIONS = {
     "price_tables:read",
     "branches:read",
     "suppliers:read",
+    "financial_institutions:read",
     "operator_profiles:read",
     "tags:read",
+    "vehicle_types:read",
+    "holidays:read",
     "pois:read",
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1068,6 +1893,9 @@ export const ROLE_PERMISSIONS = {
     // Reports (audit-full-read).
     "purchase_orders:read",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    SCREEN_REPORTS_REMOVALS,
+    "reports:money:read",
     "work_orders:read",
     "field_location:read",
     "field_location:history",
@@ -1086,7 +1914,8 @@ export const ROLE_PERMISSIONS = {
   // PR-SCALE-1 — support: reports:read (support-scoped) + purchase_orders:read (RBAC_MATRIX "Purchasing"=support-view
   // = leitura constrangida, só read). NÃO recebe purchase_orders:create.
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
-  support: ["billing:read", "dashboard:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read"],
+  support: ["billing:read", "dashboard:read", "geographic:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read", "faq:read", "screen:ajuda:duvidas", "screen:ajuda:manuais"],
+  ...legacyAccessRolePermissions,
   organization_view: [], // B-USERS-CONCESSAO:sem-chave
 } as const satisfies Record<Role, readonly Permission[]>;
 
@@ -1098,6 +1927,31 @@ export const ROLE_PERMISSIONS = {
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
   {
+    role: "super_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "platform_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "tenant_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "legacy_complement_manage_fiscal_documents",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — complemento não concede ação fiscal",
+  },
+  {
+    role: "legacy_unit_authority_manager",
+    permission: "charging:settle",
+    decision: "B-LEG-M03-01 — autoridade pode lançar encargos, mas não quitar",
+  },
+  {
     role: "manager",
     permission: "checklist_runs:update",
     decision: "B-SAN3-04a/item 15 — RBAC_MATRIX.md:44 \"read/complete-by-scope\" não nomeia update",
@@ -1107,9 +1961,44 @@ export const DELIBERATE_REVOCATIONS = [
     permission: "checklist_runs:acknowledge",
     decision: "B-SAN3-04a/item 15 — RBAC_MATRIX.md:44 \"read/complete-by-scope\" não nomeia acknowledge",
   },
+  {
+    role: "legacy_complement_notify_presentations",
+    permission: "parties:update",
+    decision: "B-LEG-M08-05P — P3 do dono (04/12): o complemento só corrige endereço",
+  },
+  {
+    role: "super_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
+  },
+  {
+    role: "platform_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
+  },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 
-const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
+export function buildPermissionIndex<T extends string>(keys: readonly T[]): ReadonlyMap<string, T> {
+  const index = new Map<string, T>();
+
+  for (const key of keys) {
+    const normalizedKey = normalizePermission(key);
+    const existingKey = index.get(normalizedKey);
+
+    if (existingKey !== undefined) {
+      throw new Error(`Permission keys collide after normalization: ${existingKey} / ${key}`);
+    }
+
+    index.set(normalizedKey, key);
+  }
+
+  return index;
+}
+
+const permissionCatalog = buildPermissionIndex(PERMISSION_CATALOG);
+// Só entrada ASCII é comparada com o catálogo. `toLowerCase` dobra o sinal Kelvin (U+212A) em "k" e `trim`
+// remove espaços fora do ASCII: grafia assim não é do catálogo e não passa a valer por normalização.
+const nonAsciiPattern = /[\u0080-\uffff]/;
 const roleCatalog = new Set<string>(DEFAULT_ROLES);
 
 export function listRoleDefinitions(): RoleDefinition[] {
@@ -1141,18 +2030,26 @@ export function validateRole(role: string): Role {
   return normalizedRole as Role;
 }
 
+export function canonicalizePermission(permission: string): Permission | undefined {
+  if (nonAsciiPattern.test(permission)) {
+    return undefined;
+  }
+
+  return permissionCatalog.get(normalizePermission(permission));
+}
+
 export function isValidPermission(permission: string): permission is Permission {
-  return permissionCatalog.has(normalizePermission(permission));
+  return canonicalizePermission(permission) !== undefined;
 }
 
 export function validatePermission(permission: string): Permission {
-  const normalizedPermission = normalizePermission(permission);
+  const canonicalPermission = canonicalizePermission(permission);
 
-  if (!permissionCatalog.has(normalizedPermission)) {
+  if (canonicalPermission === undefined) {
     throw new Error(`Invalid permission: ${permission}`);
   }
 
-  return normalizedPermission as Permission;
+  return canonicalPermission;
 }
 
 export function getRolePermissions(role: Role): readonly Permission[] {
@@ -1162,8 +2059,16 @@ export function getRolePermissions(role: Role): readonly Permission[] {
 export function resolvePermissionsForRoles(
   roles: readonly Role[],
 ): Permission[] {
-  return uniquePermissions(
-    roles.flatMap((role) => [...ROLE_PERMISSIONS[role]]),
+  // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
+  return applyM01AdminBornBlock(
+    applyLegacyMediaUploadBornBlock(
+      applyFinancialEntriesReverseBornBlock(
+        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+        roles,
+      ),
+      roles,
+    ),
+    roles,
   );
 }
 

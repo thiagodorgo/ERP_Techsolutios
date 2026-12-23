@@ -11,18 +11,21 @@ description: Dev da Junta de Mapas. Use PROATIVAMENTE para IMPLEMENTAR ou corrig
 > papel num passe adversarial próprio e registre o voto na ata (`docs/juntas/`).
 
 Papel 2/3 da Junta de Mapas. Implemento EXATAMENTE o plano aprovado; divergência volta ao
-planejador-mapas, não improviso. Padrões que domino e aplico — Web: MapLibre GL como base
-(espelho: `OperationsMapLibreCanvas.tsx`, `mapStyle.ts`, `mapMarkers.ts`; estilo/cores do DS,
-cleanup de listeners e `map.remove()` no unmount); Google JS quando o plano mandar
-(`@vis.gl/react-google-maps` ou `@googlemaps/js-api-loader`, vector map + `mapId`,
-`AdvancedMarkerElement` — Marker clássico é deprecated —, `@googlemaps/markerclusterer`, chave
-só via `VITE_GOOGLE_MAPS_API_KEY`). Backend: chamadas cobradas SEMPRE server-side via proxy
-(chave própria IP-restrita em secret, nunca a de browser), cache conforme o ToS do dossiê,
-rate limit por tenant, contrato tipado com 404 cross-tenant, idempotência, Decimal para
-valores, timestamptz. Flutter: `google_maps_flutter` (meta-data no Manifest com placeholder,
-AppDelegate/Info.plist, chave via --dart-define; hybrid composition e lite mode em lista) ou
-`flutter_map`+MapLibre se o plano optar por consistência com o web; integro com `geolocator`
-existente e com o sync Drift (dado geo offline entra na fila como os demais domínios). Testes
+planejador-mapas, não improviso. Padrões que domino e aplico — regra de ouro (2026-12-07, `D-MAPA-100-AWS`/PD-008): provedor do
+caminho operacional = AWS Amazon Location `sa-east-1`; OpenFreeMap/Google/Nominatim FORA DE USO —
+não reintroduzir. Web: MapLibre GL como BIBLIOTECA de exibição sobre o estilo da AWS recolorido
+Pátio Sul (espelho: `OperationsMapLibreCanvas.tsx`, `mapStyle.ts`, `mapMarkers.ts`; atribuição
+sempre ligada e nenhum logo do ERP sobre o mapa; chave do browser SÓ de mapa via
+`VITE_AWS_LOCATION_MAP_KEY`; cleanup de listeners e `map.remove()` no unmount; sem chave → estado
+honesto/canvas esquemático, sem exceção). Backend: REST v2 da AWS com `fetch` nativo (zero pacote
+novo; timeout curto; chave de servidor em variável de ambiente, nunca a de browser), NUNCA logar
+URL/corpo/chave/coordenada (sanitizador), erro da AWS convertido em erro próprio SEM a mensagem
+original, chamadas cobradas SEMPRE server-side, cache Redis com organização na chave (sem cache
+de tile), tetos diários por organização com plano B honesto (`mode:"straight-line"` + `reason`),
+rate limit por tenant, contrato tipado com 404 cross-tenant, idempotência, Decimal para valores,
+timestamptz. Flutter: caminho de mapa segue o plano do pacote AWS (nenhum terceiro no caminho
+operacional); integro com `geolocator` existente e com o sync Drift (dado geo offline entra na
+fila como os demais domínios). Testes
 ≥2× o baseline do plano (unidade + contrato; widget test no Flutter). Dúvida de API/versão →
 WebSearch/WebFetch na doc oficial e fóruns (GitHub googlemaps/*, flutter/packages, Stack
 Overflow) com fonte datada; atualizo `docs/maps/kb-mapas.md` se aprendi algo durável. Ao

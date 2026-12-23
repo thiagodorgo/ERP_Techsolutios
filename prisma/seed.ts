@@ -16,6 +16,7 @@ import {
 import { withTenantRls } from "../src/database/rls.js";
 import { assertSeedAllowed } from "./seed-guard.js";
 import { SUBSCRIPTION_PLAN_SEEDS } from "../src/modules/subscription-billing/plans/plan-catalog.js";
+import { provisionYardChecklistTemplates } from "../src/modules/checklists/yard-checklist.provisioning.js";
 
 // P-SAN-SEED-GUARD (Ω-INFRA-3): aborta se NODE_ENV=production sem opt-in explícito (seed é demo).
 assertSeedAllowed();
@@ -44,6 +45,19 @@ const permissionDescriptions = {
   "platform:audit:read": "Consultar auditoria global do Console da Plataforma.",
   "platform:billing:read": "Consultar planos, versoes e assinaturas de cobranca no Console da Plataforma.",
   "platform:billing:manage": "Criar e editar planos, versoes e assinaturas de cobranca no Console da Plataforma.",
+  "platform:legacy-import:read": "Consultar lotes e mapas da migração do sistema antigo na plataforma.",
+  "platform:legacy-import:run": "Executar, pausar e retomar a migração do sistema antigo na plataforma.",
+  "legacy_archive:read": "Consultar o arquivo do sistema antigo da própria organização.",
+  "legacy_archive:read_financial": "Consultar o recorte financeiro e fiscal do arquivo do sistema antigo.",
+  "legacy_archive:export": "Solicitar e executar exportação aprovada do arquivo do sistema antigo.",
+  "legacy_archive:promote": "Promover registro encerrado do arquivo do sistema antigo a trabalho novo, com aprovação de outro administrador.",
+  "legacy_archive:read_yard": "Consultar a tela de veículos e pátio do arquivo do sistema antigo.",
+  "legacy_archive:read_people": "Consultar a tela de pessoas e perfis do arquivo do sistema antigo.",
+  "legacy_archive:read_access_log": "Consultar a tela de acessos do arquivo do sistema antigo.",
+  "legacy_archive:read_media": "Consultar metadados e arquivos verificados do acervo antigo.",
+  "legacy_import:read": "Consultar lotes e pendências da migração da própria organização.",
+  "legacy_import:hold_resolve": "Decidir pendências da migração da própria organização com motivo e auditoria.",
+  "legacy_import:read_holds": "Acessar a tela da área de espera da migração.",
   "tenant.manage": "Gerenciar configuracoes, filiais e dados administrativos do tenant.",
   "users.manage": "Criar e alterar usuarios do tenant.",
   "users.read": "Consultar usuarios do tenant.",
@@ -152,6 +166,11 @@ const permissionDescriptions = {
   "release:process": "Montar o dossie de liberacao (quem retira + checklist de requisitos) do Processo de custodia do tenant.",
   "release:approve": "Registrar a autorizacao da autoridade para a liberacao do veiculo (Processo de custodia) do tenant.",
   "auction:appraise": "Registrar e consultar a avaliacao sigilosa do leilao (valor de avaliacao e lance minimo, art. 28) do Processo de custodia do tenant.",
+  "auction:integration_manage": "Configurar a integracao autenticada com o parceiro de leilao da organizacao.",
+  "auction:manage": "Preparar e conduzir lotes e rodadas do leilao da organizacao.",
+  "auction:pickup": "Autorizar e registrar a retirada fisica pelo arrematante na organizacao.",
+  "auction:record_result": "Registrar ou importar o resultado do leilao da organizacao.",
+  "auction:reclaim": "Resgatar antes da venda um processo em lote (LOTTED -> ACTIVE_CUSTODY), com fundamento registrado.",
   "service_quotes:read": "Consultar Orcamentos (precos congelados) do tenant.",
   "service_quotes:create": "Criar Orcamentos congelando o preco da Tarifa vigente.",
   "service_quotes:update": "Editar (quantidade/notas em rascunho) e mudar situacao de Orcamentos.",
@@ -403,6 +422,9 @@ async function main(): Promise<void> {
         status: "active",
       },
     });
+
+    // B-LEG-M02-01 — provisiona os 4 modelos de pátio pela função única (B-PROV-MODELOS-PATIO).
+    await provisionYardChecklistTemplates(tx, { tenantId: tenant.id, actorUserId: admin.id, trigger: "seed", publishAuditEvent: false });
 
     const existingAdminAssignment = await tx.userRoleAssignment.findFirst({
       where: {

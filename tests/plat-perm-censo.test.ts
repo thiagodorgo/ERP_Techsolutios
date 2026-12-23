@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
+import { buildRbacContract, contractPaths } from "../scripts/census-contracts.mjs";
+
 // -----------------------------------------------------------------------------------------------
 // B-PLAT-PERMISSAO (item 72 do portão; plano §4.2 + Emenda 1 §3/§4 + Emenda 2 §1/§2) — GUARD DE CENSO das rotas da
 // plataforma, sobre o app REAL em memória (o walk de tests/helpers/route-walk.ts; o censo de scripts/plat-perm-censo.mjs).
@@ -11,8 +13,7 @@ import test, { after } from "node:test";
 //   (ii)  toda rota sob /api/v1/platform: 403 `platform_actor_required` sem ator; 403 `platform_permission_required` com
 //         papel de organização. Rota de plataforma nascida sem portão fica vermelha.
 //   (iii) toda permissão do instantâneo ∈ PERMISSION_CATALOG.
-//   (iv)  os papéis de organização (derivados do catálogo: autoridade `tenant`) têm 0 chave `platform:` no catálogo (torna a MP-2
-//         equivalente por invariante).
+//   (iv)  todos os papéis de organização do contrato têm 0 chave `platform:` no catálogo.
 //   (v)   camadas `use` COM caminho sob o prefixo: a allowlist literal é `/api/v1/platform` com 1 camada (o
 //         `attachAuthenticatedActor` de src/app.ts, sem portão); toda outra só passa com portão na 1ª camada.
 //   (v′)  camadas `use` SEM caminho (middleware/handler, não roteador) sob o prefixo: allowlist literal e VAZIA.
@@ -36,7 +37,7 @@ const ATOR_ORGANIZACAO = { "x-user-id": "plat-perm-censo", "x-role": "auditor", 
 const SUPER_ADMIN_LEGADO = { "x-user-id": "plat-perm-censo", "x-role": "super_admin" };
 
 const censo: any = await import("../scripts/plat-perm-censo.mjs");
-const { PERMISSION_CATALOG, ROLE_PERMISSIONS, PLATFORM_ROLES, TENANT_ASSIGNABLE_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
+const { PERMISSION_CATALOG, ROLE_PERMISSIONS, PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
 const amb = await censo.subirApp();
 after(() => amb.fechar());
 
@@ -44,6 +45,7 @@ const percurso = amb.percurso;
 const rotasPlataforma = percurso.rotas.filter((r: any) => PLATFORM_PREFIX.test(r.path));
 const catalogo = new Set<string>(PERMISSION_CATALOG);
 const instantaneo = JSON.parse(readFileSync(censo.INSTANTANEO, "utf8")) as Record<string, string>;
+const rbacAprovado = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
 
 test("(i) uma rota, UM portão: toda rota sob /api/v1/platform tem exatamente 1 `platformPermission` na pilha (R1)", () => {
   assert.ok(rotasPlataforma.length > 0, "o walk achou rotas sob o prefixo");
@@ -81,15 +83,14 @@ test("(iii) toda permissão do instantâneo está no PERMISSION_CATALOG", () => 
   assert.deepEqual(fora, []);
 });
 
-test("(iv) os papéis de organização (derivados do catálogo) têm 0 chave `platform:` no catálogo", () => {
+test("(iv) todos os papéis de organização aprovados têm 0 chave `platform:` no catálogo", () => {
   const plataforma = new Set<string>(PLATFORM_ROLES);
   const organizacao = Object.entries(ROLE_PERMISSIONS as Record<string, readonly string[]>).filter(([role]) => !plataforma.has(role));
-  // B-USERS-CONCESSAO-PAINEL (Emenda 2, E2-2) — o número é DERIVADO do catálogo (autoridade `tenant` em ROLE_AUTHORITY), não um
-  // literal; todo papel que não é de plataforma tem autoridade de organização, e o "Visão da organização" está entre eles.
-  const autoridadeOrganizacao = [...(TENANT_ASSIGNABLE_ROLES as readonly string[])].sort();
-  assert.deepEqual(organizacao.map(([role]) => role).sort(), autoridadeOrganizacao, "papéis de organização = autoridade tenant");
-  assert.equal(organizacao.length, autoridadeOrganizacao.length, `${autoridadeOrganizacao.length} papéis de organização no catálogo`);
-  assert.ok(organizacao.some(([role]) => role === "organization_view"), "organization_view é papel de organização");
+  assert.deepEqual(
+    organizacao.map(([role]) => role).sort(),
+    [...rbacAprovado.TENANT_ASSIGNABLE_ROLES].sort(),
+    "as identidades dos papéis de organização vêm do contrato independente; a ordem é presa no teste do contrato",
+  );
   const comPlataforma = organizacao
     .map(([role, perms]) => [role, perms.filter((p) => p.startsWith("platform:")).length] as const)
     .filter(([, n]) => n > 0);

@@ -2,8 +2,11 @@ import { Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { TablePager } from "../../../../components/patterns";
+import { SETTLED_PAYMENT_METHOD_OTHER, type PaymentMethodSettlement } from "../../dashboard/financial-summary.types";
 import { EntryDetail } from "../../entries/components/EntryDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
+import { paymentMethodLabel } from "../../entries/useFinanceActions";
+import { formatBRL } from "../../titles/financial-titles.adapter";
 import type { FinanceiroViewModel } from "./FinanceiroViewA";
 
 // B-SAN3-12c — peças das aparências B e C (`financeiro-baixa-conta-conciliacao-3opcoes.reference.html`): a barra de
@@ -62,6 +65,54 @@ export function AnalyticCard({ title, hint, className, children }: { readonly ti
       </div>
       {children}
     </article>
+  );
+}
+
+// B-LEG-M13-08 (08a) — blocos de MEIO DE PAGAMENTO liquidado na competência corrente, as mesmas nas três aparências
+// (D-PADRAO-BLOCOS-CLICAVEIS). Cada um dos SEIS meios do allowlist é um <button> clicável (teclado/foco nativos) que
+// filtra o extrato por aquele meio NO SERVIDOR; "Outro" (dado legado) aparece como resumo NÃO clicável (P-R1850-1 parada).
+// O dinheiro (`net`) vem pronto do servidor — a view não soma (F8). `settled` ausente (E4-A) degrada SÓ este bloco.
+export function PaymentMethodSettlementBlocks({
+  settled,
+  activeMethod,
+  onPick,
+}: {
+  readonly settled: readonly PaymentMethodSettlement[] | undefined;
+  readonly activeMethod: string | null;
+  readonly onPick: (method: string) => void;
+}) {
+  if (!settled) {
+    return <p className="financeiro-bc__unavailable">Resumo por meio de pagamento indisponível.</p>;
+  }
+  return (
+    <div className="pat-os-tabs" role="group" aria-label="Liquidado por meio de pagamento — clique para filtrar o extrato" style={{ flexWrap: "wrap" }}>
+      {settled.map((item) => {
+        const net = formatBRL(item.net);
+        if (item.paymentMethod === SETTLED_PAYMENT_METHOD_OTHER) {
+          return (
+            <span key="outro" className="pat-os-tab" aria-disabled="true" aria-label={`Outro: líquido ${net} em ${item.entryCount} lançamentos (resumo, sem filtro)`} style={{ cursor: "default", opacity: 0.75 }}>
+              Outro
+              <b style={{ marginLeft: 6 }}>{net}</b>
+            </span>
+          );
+        }
+        const label = paymentMethodLabel(item.paymentMethod);
+        const pressed = activeMethod === item.paymentMethod;
+        return (
+          <button
+            key={item.paymentMethod}
+            type="button"
+            className={pressed ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+            aria-pressed={pressed}
+            aria-label={`${label}: líquido ${net} em ${item.entryCount} lançamentos — filtrar o extrato por este meio`}
+            onClick={() => onPick(item.paymentMethod)}
+          >
+            {label}
+            <b style={{ marginLeft: 6 }}>{net}</b>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -142,10 +193,14 @@ export function EntryPanel({
         accountName={accountName}
         canReconcile={model.access.reconcile}
         canUnreconcile={model.policy.canUnreconcile}
+        canReverse={model.access.reverse}
+        canDelete={model.access.deleteEntry}
         busy={model.entryBusyId === entry.id}
         message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
         onReconcile={onReconcile}
         onUnreconcile={() => model.onUnreconcile(entry)}
+        onReverse={() => model.onReverse(entry)}
+        onDelete={() => model.onDeleteEntry(entry)}
       />
       {panel ? <div className="financeiro-bc__inline-form">{panel}</div> : null}
       {children}

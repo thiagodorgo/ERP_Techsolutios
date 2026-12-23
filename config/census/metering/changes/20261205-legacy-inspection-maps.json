@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-15a-legacy-inspection-maps",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M02-15a.",
+  "decisionRef": "prisma/migrations/20261205170000_legacy_inspection_map/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "legacy_inspection_maps"
+    }
+  ]
+}

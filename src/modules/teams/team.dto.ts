@@ -13,6 +13,7 @@ export function toTeamDto(team: Team) {
   return {
     id: team.id,
     name: team.name,
+    type: team.type,
     leaderUserId: team.leaderUserId ?? null,
     status: team.status,
     notes: team.notes ?? null,
@@ -31,6 +32,7 @@ export function toTeamListDto(result: ListTeamsResult) {
     items: result.items.map((team) => ({
       id: team.id,
       name: team.name,
+      type: team.type,
       leaderUserId: team.leaderUserId ?? null,
       status: team.status,
       isActive: team.isActive,

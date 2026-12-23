@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-05-payout-profiles",
+  "reason": "B-LEG-M05-05 F2 cria o perfil de repasse do patio e as partes dele com RLS forcado por tenant; entram no censo de medicao.",
+  "decisionRef": "B-LEG-M05-05",
+  "operations": [
+    { "kind": "include", "table": "yard_payout_profiles" },
+    { "kind": "include", "table": "yard_payout_profile_shares" }
+  ]
+}

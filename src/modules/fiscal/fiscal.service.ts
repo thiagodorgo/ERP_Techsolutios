@@ -1,0 +1,268 @@
+import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
+import type { PrismaClient } from "@prisma/client";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
+import { FiscalError, type FiscalActor, type FiscalConfiguration, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
+import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
+import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
+import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
+import type { NfseIssuerContext } from "./nfse-issuer.port.js";
+
+type Raw = Record<string, unknown>;
+
+export interface FiscalGroupAuthorizer {
+  assertManager(actor: FiscalActor, groupId: string): Promise<void>;
+}
+
+export class DenyFiscalGroupAuthorizer implements FiscalGroupAuthorizer {
+  async assertManager(): Promise<void> {
+    throw new FiscalError(403, "FORBIDDEN", "not_group_manager", "Only the economic group manager may change group fiscal configuration.");
+  }
+}
+
+export interface FiscalYardAuthorizer {
+  assertAccess(actor: FiscalActor, yardId: string): Promise<void>;
+  // Escopo para a listagem global: sem o fallback grosseiro de gerente de grupo — a tela lista somente o
+  // que o escopo persistido (user_access_scopes) concede, direto de resolveActorAccessScope.
+  resolveAccessScope(actor: FiscalActor): Promise<EffectiveUserAccessScope>;
+  // B-SEG-ROTAS-ESCOPO-PATIO: a mesma regra de assertAccess, em lote, para a leitura da
+  // configuração. Autorizador sem o método esconde toda regra YARD (fail-closed).
+  accessibleYardIds?(actor: FiscalActor, yardIds: readonly string[]): Promise<ReadonlySet<string>>;
+}
+
+export class DenyFiscalYardAuthorizer implements FiscalYardAuthorizer {
+  async assertAccess(): Promise<void> {
+    throw new FiscalError(403, "FORBIDDEN", "yard_scope_forbidden", "The actor cannot change fiscal configuration for this yard.");
+  }
+
+  async resolveAccessScope(): Promise<EffectiveUserAccessScope> {
+    return { organizationWide: false, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
+  }
+}
+
+export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly scopes = new RlsUserAccessScopeRepository(prisma),
+    private readonly marks = new PrismaGroupManagerMarksReader(prisma),
+    private readonly clock: FiscalClock = systemFiscalClock,
+  ) {}
+
+  async resolveAccessScope(actor: FiscalActor): Promise<EffectiveUserAccessScope> {
+    return resolveActorAccessScope(this.scopes, actor);
+  }
+
+  async assertAccess(actor: FiscalActor, yardId: string): Promise<void> {
+    if ((await this.accessibleYardIds(actor, [yardId])).has(yardId)) return;
+    return new DenyFiscalYardAuthorizer().assertAccess();
+  }
+
+  async accessibleYardIds(actor: FiscalActor, yardIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (yardIds.length === 0) return new Set<string>();
+    const scope = await resolveActorAccessScope(this.scopes, actor);
+    const inScope = new Set(yardIds.filter((yardId) => canAccessScopedResource(scope, { yardId })));
+    const remaining = yardIds.filter((yardId) => !inScope.has(yardId));
+    if (remaining.length === 0) return inScope;
+    if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") return inScope;
+    const managerMarks = await this.marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
+    const managedGroupIds = managerMarks.filter((mark) => mark.revokedAt === null).map((mark) => mark.groupId);
+    if (managedGroupIds.length === 0) return inScope;
+    const managerDay = fiscalMembershipDay(this.clock());
+    const viaGroup = await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
+      const [yards, membership] = await Promise.all([
+        tx.yard.findMany({ where: { tenant_id: actor.tenantId, id: { in: remaining } }, select: { id: true } }),
+        tx.economicGroupMember.findFirst({
+          where: {
+            tenant_id: actor.tenantId,
+            group_id: { in: managedGroupIds },
+            valid_from: { lte: managerDay },
+            OR: [{ valid_to: null }, { valid_to: { gt: managerDay } }],
+          },
+          select: { id: true },
+        }),
+      ]);
+      return membership === null ? [] : yards.map((yard) => yard.id);
+    });
+    return new Set([...inScope, ...viaGroup]);
+  }
+}
+
+export interface FiscalOrgAuthorizer {
+  assertOrganizationWide(actor: FiscalActor): Promise<void>;
+}
+
+export class AllowMemoryFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  async assertOrganizationWide(): Promise<void> {}
+}
+
+export class DenyFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  async assertOrganizationWide(): Promise<void> {
+    throw new FiscalError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may change tenant fiscal configuration.");
+  }
+}
+
+// Emissor TENANT vale para a organização inteira: recurso sem dimensão só passa com grant
+// ORGANIZATION (canAccessScopedResource é fail-closed). A produção liga este autorizador em
+// createDefaultFiscalService; o default inerte segue a convenção AllowMemoryFiscalYardAuthorizer
+// (memória/dev não tem escopo persistido em user_access_scopes).
+export class PrismaFiscalOrgAuthorizer implements FiscalOrgAuthorizer {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly scopes = new RlsUserAccessScopeRepository(prisma),
+  ) {}
+
+  async assertOrganizationWide(actor: FiscalActor): Promise<void> {
+    const scope = await resolveActorAccessScope(this.scopes, actor);
+    if (!canAccessScopedResource(scope, {})) return new DenyFiscalOrgAuthorizer().assertOrganizationWide();
+  }
+}
+
+export class FiscalService {
+  constructor(
+    private readonly repository: FiscalRepository,
+    private readonly groupAuthorizer: FiscalGroupAuthorizer = new DenyFiscalGroupAuthorizer(),
+    private readonly yardAuthorizer: FiscalYardAuthorizer = new DenyFiscalYardAuthorizer(),
+    private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
+  ) {}
+
+  list(actor: FiscalActor) {
+    return this.repository.list(actor.tenantId);
+  }
+
+  // Leitura de GET /fiscal/configuration (B-SEG-ROTAS-ESCOPO-PATIO): regra YARD só do pátio que o
+  // ator alcança; quem só gerencia (sem fiscal_documents:read) vê apenas as regras YARD dele.
+  async listConfigurationForActor(actor: FiscalActor): Promise<FiscalConfiguration> {
+    const readsWholeConfiguration = actor.permissions.includes("fiscal_documents:read");
+    const configuration = await this.list(actor);
+    const yardIds = [...new Set(configuration.taxRules.filter((rule) => rule.scopeType === "YARD").map((rule) => rule.yardId!))];
+    const visibleYards = this.yardAuthorizer.accessibleYardIds ? await this.yardAuthorizer.accessibleYardIds(actor, yardIds) : new Set<string>();
+    const scoped: FiscalConfiguration = {
+      ...configuration,
+      taxRules: configuration.taxRules.filter((rule) => (rule.scopeType === "YARD" ? visibleYards.has(rule.yardId!) : true)),
+    };
+    if (readsWholeConfiguration) return scoped;
+    return { ...scoped, serviceClassifications: [], issuerSettings: [], taxRules: scoped.taxRules.filter((rule) => rule.scopeType === "YARD") };
+  }
+
+  createServiceClassification(actor: FiscalActor, body: Raw) {
+    return this.repository.createServiceClassification({
+      tenantId: actor.tenantId,
+      createdBy: actor.userId,
+      ...parseServiceClassification(body),
+    });
+  }
+
+  async createTaxRule(actor: FiscalActor, body: Raw) {
+    const parsed = parseTaxRule(body);
+    if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
+    if (parsed.scopeType === "YARD") await this.yardAuthorizer.assertAccess(actor, parsed.yardId!);
+    return this.repository.createTaxRule({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
+  }
+
+  async createIssuerSetting(actor: FiscalActor, body: Raw) {
+    const parsed = parseIssuerSetting(body);
+    if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
+    if (parsed.scopeType === "TENANT") await this.orgAuthorizer.assertOrganizationWide(actor);
+    return this.repository.createIssuerSetting({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
+  }
+
+  async resolveIssuerSetting(actor: FiscalActor): Promise<TenantFiscalSetting> {
+    const configuration = await this.list(actor);
+    const group = configuration.issuerSettings.filter((setting) => setting.scopeType === "GROUP");
+    if (group.length > 0) return singleCurrentIssuerSetting(group);
+    const local = configuration.issuerSettings.filter((setting) => setting.scopeType === "TENANT");
+    if (local.length > 0) return singleCurrentIssuerSetting(local);
+    throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+  }
+
+  async resolveDocumentIssuer(tenantId: string, issuerSettingId: string, requireActive = false): Promise<NfseIssuerContext> {
+    const setting = await this.repository.findIssuerSettingById(tenantId, issuerSettingId);
+    if (!setting || !setting.issuerDocument || !setting.issuerMunicipalityCode) {
+      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (requireActive && (setting.status !== "ACTIVE" || !setting.credentialSecretRef || (setting.effectiveFrom && setting.effectiveFrom > today) || (setting.effectiveTo && setting.effectiveTo <= today))) {
+      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "The original issuer setting is not active for dispatch.");
+    }
+    if (!setting.credentialSecretRef) {
+      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
+    }
+    return {
+      issuerSettingId: setting.id,
+      document: setting.issuerDocument,
+      municipalityCode: setting.issuerMunicipalityCode,
+      credentialSecretRef: setting.credentialSecretRef,
+    };
+  }
+}
+
+// Dinheiro em centavos + percentual decimal convertido para milionésimos: nenhum float participa.
+export function calculateIssCents(
+  baseAmountCents: bigint,
+  rule: Pick<FiscalTaxRule, "status" | "approvedBy" | "approvedAt" | "regime" | "ratePercent" | "effectiveFrom" | "effectiveTo">,
+  businessDate: string,
+): bigint {
+  if (baseAmountCents < 0n) throw new FiscalError(400, "INVALID_FISCAL_AMOUNT", "negative_amount", "Amount must not be negative.");
+  if (rule.status !== "ACTIVE" || !rule.approvedBy || !rule.approvedAt) {
+    throw new FiscalError(422, "FISCAL_RULE_PENDING", "approved_rule_required", "An approved fiscal rule is required.");
+  }
+  if (!isIsoCalendarDate(businessDate) || (rule.effectiveFrom && rule.effectiveFrom > businessDate) || (rule.effectiveTo && rule.effectiveTo <= businessDate)) {
+    throw new FiscalError(422, "FISCAL_RULE_PENDING", "effective_rule_required", "An effective fiscal rule is required.");
+  }
+  if (rule.regime === "3") return 0n;
+  const rateMillionths = decimalToMillionths(rule.ratePercent);
+  const denominator = 100_000_000n;
+  return (baseAmountCents * rateMillionths + denominator / 2n) / denominator;
+}
+
+// Só versão ACTIVE substitui outra e, entre as não substituídas, ACTIVE tem preferência: DRAFT é
+// versão futura e não derruba o emissor vigente (nenhuma versão nasce ativa — RBAC_MATRIX). DRAFT
+// única segue resolvida (resolver estrutural, A03 mergeado). ACTIVE+ACTIVE sem supersedes segue 409.
+function singleCurrentIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
+  const supersededIds = new Set(settings.filter((setting) => setting.status === "ACTIVE").flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
+  const current = settings.filter((setting) => !supersededIds.has(setting.id));
+  const active = current.filter((setting) => setting.status === "ACTIVE");
+  const pool = active.length > 0 ? active : current;
+  if (pool.length !== 1) {
+    throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_issuer_setting", "Issuer configuration is ambiguous.");
+  }
+  return pool[0]!;
+}
+
+function decimalToMillionths(value: string): bigint {
+  if (!/^(?:100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/.test(value)) {
+    throw new FiscalError(400, "INVALID_FISCAL_RATE", "invalid_rate", "Fiscal rate is invalid.");
+  }
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+}
+
+const memoryRepository = new InMemoryFiscalRepository();
+let prismaService: Promise<FiscalService> | undefined;
+
+export function createMemoryFiscalService(): FiscalService { return new FiscalService(memoryRepository); }
+export function getMemoryFiscalRepositoryForTests(): InMemoryFiscalRepository { return memoryRepository; }
+export function resetFiscalRuntimeForTests(): void { memoryRepository.reset(); prismaService = undefined; }
+export async function createDefaultFiscalService(): Promise<FiscalService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryFiscalService();
+  prismaService ??= import("../../database/prisma.js").then(({ prisma }) => {
+    const marks = new PrismaGroupManagerMarksReader(prisma);
+    const authorizer: FiscalGroupAuthorizer = {
+      async assertManager(actor, groupId) {
+        if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") {
+          return new DenyFiscalGroupAuthorizer().assertManager();
+        }
+        // O ator já veio do middleware; a checagem acima apenas estreita o tipo
+        // para a porta do painel, sem reconstruir (e portanto sem forjar) o JWT.
+        const managerMarks = await marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
+        if (!managerMarks.some((mark) => mark.groupId === groupId && mark.revokedAt === null)) {
+          return new DenyFiscalGroupAuthorizer().assertManager();
+        }
+      },
+    };
+    return new FiscalService(new RlsPrismaFiscalRepository(prisma), authorizer, new PrismaFiscalYardAuthorizer(prisma), new PrismaFiscalOrgAuthorizer(prisma));
+  });
+  return prismaService;
+}

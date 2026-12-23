@@ -1,0 +1,96 @@
+import { Router, type Response } from "express";
+
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import type { PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { FiscalController, type FiscalServiceResolver } from "./fiscal.controller.js";
+import { FiscalDocumentController, type FiscalDocumentServiceResolver } from "./fiscal-document.controller.js";
+import { createDefaultFiscalService } from "./fiscal.service.js";
+import { createDefaultFiscalDocumentService } from "./fiscal-document.service.js";
+
+export const FISCAL_PERMISSIONS = { read: "fiscal_documents:read", manage: "fiscal_config:manage" } as const;
+
+export const FISCAL_DOCUMENT_ISSUE_PERMISSION = "fiscal_documents:issue" as const;
+export const FISCAL_DOCUMENT_SCREEN_PERMISSION = "screen:patios:processo:nfse" as const;
+export const FISCAL_DOCUMENT_REFRESH_PERMISSION = "fiscal_documents:refresh" as const;
+export const FISCAL_DOCUMENT_CANCEL_PERMISSION = "fiscal_documents:cancel" as const;
+export const FISCAL_DOCUMENT_ARCHIVE_PERMISSION = "fiscal_documents:archive_rejected" as const;
+
+export function createFiscalRouter(
+  resolveService: FiscalServiceResolver = createDefaultFiscalService,
+  resolveDocumentService: FiscalDocumentServiceResolver = createDefaultFiscalDocumentService,
+  resolveAuthorization?: PersistentAuthorizationResolver,
+): Router {
+  const router = Router();
+  const controller = new FiscalController(resolveService);
+  const documentController = new FiscalDocumentController(resolveDocumentService);
+  router.use(tenantContextMiddleware);
+  router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
+  router.get("/fiscal/configuration", requireAnyPermission([FISCAL_PERMISSIONS.read, FISCAL_PERMISSIONS.manage]), handleAsyncRoute(async (request, response) => send(response, await controller.list(request))));
+  router.post("/fiscal/service-classifications", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createService(request))));
+  router.post("/fiscal/tax-rules", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createTaxRule(request))));
+  router.post("/fiscal/issuer-settings", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createIssuerSetting(request))));
+  // B-LEG-M07-02a — NFS-e por encargo do pátio. Path de 5 segmentos: sem colisão com charging
+  // (/charges, /charges/statement, /charges/settle) nem release (/release/*); este router monta DEPOIS
+  // deles em src/app.ts e antes do catch-all de /api/v1 (ordem conferida no censo san3-18).
+  router.post(
+    "/impound-processes/:processId/charges/:chargeId/nfse",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.issue(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/charges/:chargeId/nfse",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
+  );
+  router.get(
+    "/fiscal/documents",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.list(request))),
+  );
+  router.get(
+    "/fiscal/documents/:documentId",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
+  );
+  router.post(
+    "/fiscal/documents/:documentId/refresh",
+    requirePermission(FISCAL_DOCUMENT_REFRESH_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.refresh(request))),
+  );
+  router.post(
+    "/fiscal/documents/:documentId/cancel",
+    requirePermission(FISCAL_DOCUMENT_CANCEL_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.cancel(request))),
+  );
+  router.post(
+    "/fiscal/documents/:documentId/archive",
+    requirePermission(FISCAL_DOCUMENT_ARCHIVE_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.archive(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/charges/:chargeId/nfse/pdf",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      const result = await documentController.fetchPdf(request);
+      await sendVerifiedFile(response, result.file);
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/fiscal-documents",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.listForProcess(request))),
+  );
+  router.get(
+    "/fiscal/process-summaries",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.summarizeForProcesses(request))),
+  );
+  return router;
+}
+
+function send(response: Response, result: { status?: number; data: unknown }): void { response.status(result.status ?? 200).json({ data: result.data }); }

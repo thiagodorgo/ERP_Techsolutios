@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-10a-checklist-reopen-actions",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M02-10a (recibo durável do ato de reabrir uma vistoria).",
+  "decisionRef": "prisma/migrations/20261208011500_add_checklist_reopen_actions/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "checklist_reopen_actions"
+    }
+  ]
+}

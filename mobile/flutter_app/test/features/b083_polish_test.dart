@@ -1,5 +1,3 @@
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -225,7 +223,7 @@ void main() {
       expect(find.text('Todas'), findsWidgets);
       expect(find.text('Agendadas'), findsOneWidget);
       expect(find.text('Em campo'), findsOneWidget);
-      expect(find.text('Concluidas'), findsOneWidget);
+      expect(find.text('Concluídas'), findsOneWidget);
     });
 
     testWidgets('5. tab Agendadas filtra scheduled/dispatched', (tester) async {
@@ -280,7 +278,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Concluidas'));
+      await tester.tap(find.text('Concluídas'));
       await tester.pump();
 
       expect(find.textContaining('OS-B083-done'), findsOneWidget);
@@ -291,29 +289,32 @@ void main() {
   // ── 3. WorkOrderDetailScreen — stepper ──────────────────────────────────
 
   group('WorkOrderDetailScreen — stepper', () {
-    testWidgets('8. stepper exibe todos os labels de etapa', (tester) async {
-      await tester.pumpWidget(
-        _wrapWo(
-          const WorkOrderDetailScreen(workOrderId: 'det1'),
-          seed: [_wo(id: 'det1')],
-          // B-GUI-FID1 — as etapas moram na aparência B do detalhe ("Prazo e etapas à vista"), com acento.
-          extra: [
-            screenAppearanceProvider(
-              kDetalheOsAppearanceKey,
-            ).overrideWithValue(const AsyncValue.data(AppAppearance.b)),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Agendada'), findsWidgets);
-      expect(find.text('Em rota'), findsWidgets);
-      expect(find.text('No local'), findsWidgets);
-      expect(find.text('Em atendimento'), findsWidgets);
-      expect(find.text('Concluída'), findsWidgets);
+    // B-APP-TEMAS: o detalhe tem um layout só (o da antiga opção A), sem o
+    // bloco de etapas da B; cada etapa aparece no selo da situação, com acento.
+    testWidgets('8. o detalhe mostra a etapa da OS no selo, com acento', (
+      tester,
+    ) async {
+      const etapas = {
+        WorkOrderStatus.scheduled: 'A INICIAR',
+        WorkOrderStatus.enRoute: 'EM ROTA',
+        WorkOrderStatus.arrived: 'NO LOCAL',
+        WorkOrderStatus.inService: 'EM ATENDIMENTO',
+        WorkOrderStatus.completed: 'CONCLUÍDA',
+      };
+      for (final MapEntry(key: status, value: selo) in etapas.entries) {
+        final id = 'det-${status.name}';
+        await tester.pumpWidget(
+          _wrapWo(
+            WorkOrderDetailScreen(workOrderId: id),
+            seed: [_wo(id: id, status: status)],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(selo), findsWidgets, reason: status.name);
+      }
     });
 
-    testWidgets('9. botoes Checklist / Mapa presentes', (tester) async {
+    testWidgets('9. botao Checklist presente; Mapa ausente', (tester) async {
       await tester.pumpWidget(
         _wrapWo(
           const WorkOrderDetailScreen(workOrderId: 'det2'),
@@ -322,16 +323,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // B-GUI-FID1 — a vistoria mora em "Mais desta OS" (abaixo do fold) e o "Mapa" na barra fixa.
+      // B-GUI-FID1 — a vistoria mora em "Mais desta OS" (abaixo do fold).
       await tester.scrollUntilVisible(
         find.byKey(const Key('detalhe-os-vistoria')),
         300,
       );
       expect(find.byKey(const Key('detalhe-os-vistoria')), findsOneWidget);
-      expect(find.byKey(const Key('work-order-map-action')), findsOneWidget);
-      // "Mapa" agora aparece também como aba da barra inferior (Início/OS/Mapa/…),
-      // por isso findsWidgets em vez de findsOneWidget.
-      expect(find.text('Mapa'), findsWidgets);
+      // O botão "Mapa" e a aba da barra inferior saíram com a emenda
+      // B-APP-ABRIR-GPS/EM-SEM-MAPA.
+      expect(find.byKey(const Key('work-order-map-action')), findsNothing);
+      expect(find.text('Mapa'), findsNothing);
     });
   });
 
@@ -351,9 +352,9 @@ void main() {
       await tester.pumpWidget(_wrapWo(const NewWorkOrderScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.text('Titulo *'), findsOneWidget);
+      expect(find.text('Título *'), findsOneWidget);
       expect(find.text('Cliente *'), findsOneWidget);
-      expect(find.text('Endereco de atendimento *'), findsOneWidget);
+      expect(find.text('Endereço de atendimento *'), findsOneWidget);
       expect(find.text('Prioridade *'), findsOneWidget);
     });
 
@@ -364,12 +365,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Botao fica na borda inferior — garantir visibilidade antes de tocar
-      await tester.ensureVisible(find.text('Criar ordem de servico'));
+      await tester.ensureVisible(find.text('Criar ordem de serviço'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Criar ordem de servico'));
+      await tester.tap(find.text('Criar ordem de serviço'));
       await tester.pump();
 
-      expect(find.text('Campo obrigatorio'), findsWidgets);
+      expect(find.text('Campo obrigatório'), findsWidgets);
     });
   });
 
@@ -525,11 +526,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Relatorio preenchido'), findsOneWidget);
+      expect(find.text('Relatório preenchido'), findsOneWidget);
       expect(find.text('Itens adicionados'), findsOneWidget);
-      expect(find.text('Recibos obrigatorios'), findsOneWidget);
-      expect(find.text('Dentro da politica'), findsOneWidget);
-      expect(find.text('Status valido para envio'), findsOneWidget);
+      expect(find.text('Recibos obrigatórios'), findsOneWidget);
+      expect(find.text('Dentro da política'), findsOneWidget);
+      expect(find.text('Status válido para envio'), findsOneWidget);
     });
 
     testWidgets('21. relatorio sem itens bloqueia botao de submissao', (

@@ -104,12 +104,14 @@ GET  /api/v1/field-locations/history
 
 Consentimento de localização (B-SAN3-17, contrato `mobile_location_consent@2026-11.b-san3-17`, itens 18 e 52):
 
+- no app de guincho, para quem tem `field_location:send`, o aviso vigente, a permissão durante o uso, a localização exata e a localização do aparelho ligada são condição para abrir qualquer rota protegida; sem a permissão, o portão não se aplica;
+
 - a posição do app só é gravada para quem tem cadastro de Profissional com o consentimento registrado: sem cadastro (ou com id que não é UUID), `422 operator_profile_required`; sem consentimento, `422 tracking_consent_required`; a validação (`400`) vem antes; na recusa nada é gravado nem publicado;
 - a rota móvel grava sempre a origem `mobile` e recusa `source` do cliente com `400 invalid_source`;
 - o técnico registra e revoga o PRÓPRIO consentimento: `POST /mobile/location-consent` (`field_location:send`) e `POST /mobile/location-consent/revoke` (só o ator com papel; núcleo no gate de módulo). Corpo `{decided_at, client_action_id, text_version}`; `200 {granted, granted_at, client_action_id, status, profile_updated_at}`. A organização e o usuário vêm sempre do ator;
 - ordem: a revogação sempre se aplica e não é recusada por data; um aceite com `decided_at` não posterior ao `updated_at` de um perfil sem consentimento é `superseded` (nada gravado). A idempotência é de ESTADO;
 - leitores ao vivo (`/field-locations/latest` e o detalhe da OS): a posição enviada pelo app só aparece enquanto o dono dela consente; a viatura (`traccar`) segue a D6 e continua. O histórico (`/field-locations/history`) fica para quem tem `field_location:history`;
-- o cadastro (o formulário de Profissionais) desliga o consentimento e nunca o liga, nem para o próprio titular: ligar é só pelo aceite do titular no app (`D-ORQ-568-CONSENTIMENTO-SO-PELO-APP`). `PATCH` com `true` num perfil desligado dá `422` (`tracking_consent_holder_only` a quem não é o titular, `tracking_consent_app_only` ao titular); num perfil ligado, não escreve o campo;
+- o cadastro (o formulário de Profissionais) desliga o consentimento e nunca o liga, nem para o próprio titular: ligar é só pelo aceite do titular no app (`D-ORQ-568-CONSENTIMENTO-SO-PELO-APP`). Vale na criação e na edição: `POST` ou `PATCH` com `true` num perfil desligado dá `422` (`tracking_consent_holder_only` a quem não é o titular, `tracking_consent_app_only` ao titular) — na criação nada é gravado; sem `tracking_consent` (ou `false`), o cadastro nasce desligado e sem carimbo; num perfil ligado, o `PATCH` não escreve o campo;
 - sob rajada do mesmo titular, a posição e a decisão de consentimento esperam na fila dele por até 3 s; passou disso, ou o banco não deu a trava a tempo, `503 field_location_busy`: nada é gravado, e o app repete. O banco ocupado na leitura do perfil, que vem antes da fila, também dá esse `503`;
 - o app só zera o consentimento e apaga o não enviado com GPS numa recusa de DOMÍNIO da decisão, com o código e o motivo próprios: `400 FIELD_LOCATION_INVALID` (`invalid_date`, `invalid_client_action_id`, `invalid_text_version`), `403 FORBIDDEN` (`permission_required`, `role_required`, `tenant_required`) e `422 FIELD_LOCATION_PROFILE_REQUIRED`. O `400` genérico, os `5xx` e o tempo esgotado deixam a decisão pendente, e nada é apagado.
 
@@ -179,4 +181,4 @@ Matriz aplicada:
 - evoluir rotas e eventos de campo para roteirizacao assistida;
 - validar piloto Android real em dispositivo fisico antes de qualquer ampliacao operacional;
 - avaliar geofencing, roteirizacao e provider externo de mapa somente se aprovados;
-- manter opt-in, captura manual e controles de privacidade antes de qualquer evolucao de coleta.
+- manter o aviso explícito, a captura somente em primeiro plano e os controles de privacidade antes de qualquer evolução de coleta.

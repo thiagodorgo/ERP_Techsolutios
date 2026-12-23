@@ -66,6 +66,10 @@ export type AuctionView = {
   readonly maxAttempts: number;
   readonly strikesRemaining: number;
   readonly status: ImpoundStatus;
+  readonly resalePending: boolean;
+  readonly custodySeq: number;
+  // Por que quem está lendo não pode confirmar o pagamento (hoje, só por ter registrado o arremate). null = pode.
+  readonly closeBlockedReason: string | null;
   readonly attempts: readonly AuctionAttemptDto[];
   readonly edicts: readonly AuctionEdictDto[];
 };
@@ -74,6 +78,7 @@ export type AuctionView = {
 // Registro do edital da rodada (impound:transition). edictReference OBRIGATÓRIA (piso de designação REAL).
 export type EdictInput = {
   readonly roundNumber: number;
+  readonly classification: AuctionClassification;
   readonly edictReference: string;
   readonly edictPlatform?: string;
   readonly publishedAt?: string;
@@ -87,6 +92,10 @@ export type EdictInput = {
 export type DesertedAttemptInput = {
   readonly roundNumber: number;
   readonly notes?: string;
+};
+
+export type DesertedAfterLotInput = DesertedAttemptInput & {
+  readonly custodySeq: number;
 };
 
 // Avaliação SIGILOSA (auction:appraise, art. 28) — appraisal_amount + min_bid_amount na designação da rodada.
@@ -127,6 +136,188 @@ export type ScrapGatePrecondition = {
   readonly label: string;
   readonly detail: string;
   readonly satisfied: boolean;
+};
+
+// ── B-LEG-M06-01 (01c) — Leilão administrativo como OBJETO (tela /patios/leiloes, 3 aparências) ───────────────
+// Espelha os DTOs do servidor 01c-0 (src/modules/auction: toAuctionEventDto, toAuctionEventChangeDto,
+// toAuctionLotWithProcessDto, AuctionEventSummary) e o funil (impound: AuctionFunnelResult). A UI NÃO reimplementa
+// regra: todo número vem do resumo/funil do servidor; a tela só molda, filtra (no servidor) e mostra "—" sem dado.
+
+// Situação do leilão NA TELA (texto + cor): o servidor conhece DRAFT/PUBLISHED/CANCELLED; "Data já passou" é
+// derivada na tela (PUBLISHED com data do leilão antes de hoje, fuso de São Paulo).
+export type AuctionEventStatus = "DRAFT" | "PUBLISHED" | "CANCELLED";
+export type AuctionEventSituation = "draft" | "published" | "passed" | "cancelled";
+export type AuctionEventWindow = "next_30";
+// Filtro de classificação da lista: uma das 3 classes ou "none" (sem classificação).
+export type AuctionEventClassificationFilter = AuctionClassification | "none";
+
+// Linha da lista (GET /auction-events → items[]). classificationPending = classe antiga sem correspondência aprovada.
+export type AuctionEventListItem = {
+  readonly id: string;
+  readonly branchId: string | null;
+  readonly branchName: string | null;
+  readonly name: string;
+  readonly auctionOn: string; // yyyy-mm-dd
+  readonly edictOn: string | null; // yyyy-mm-dd
+  readonly classification: AuctionClassification | null;
+  readonly classificationLabel: string | null;
+  readonly legacyClassificationLabel: string | null;
+  readonly classificationPending: boolean;
+  readonly status: AuctionEventStatus;
+  readonly version: number;
+  readonly publishedAt: string | null;
+  readonly cancelledAt: string | null;
+  readonly cancelledReason: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly lotCount: number | null;
+};
+
+// Uma alteração da trilha do leilão (GET /auction-events/:id → changes[]). actorId é id interno → NUNCA renderizado.
+export type AuctionEventChange = {
+  readonly id: string;
+  readonly version: number;
+  readonly reason: string | null;
+  readonly createdAt: string;
+};
+
+// Detalhe do leilão (lista + histórico de alterações).
+export type AuctionEventDetail = AuctionEventListItem & {
+  readonly changes: readonly AuctionEventChange[];
+};
+
+// Linha do lote do leilão (GET /auction-events/:id/lots → items[]). process ausente/restrito → sem placa (recorte).
+export type AuctionLotRow = {
+  readonly id: string;
+  readonly processId: string;
+  readonly classification: AuctionClassification | null;
+  readonly classificationLabel: string | null;
+  readonly status: string;
+  readonly processRestricted: boolean;
+  readonly plate: string | null;
+  readonly vehicleLabel: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly enteredAt: string | null;
+  readonly restrictionAlerts: readonly string[];
+};
+
+// Resumo do servidor (GET /auction-events/summary). Espelha AuctionEventSummary; null em qualquer número = "—".
+export type AuctionEventSummary = {
+  readonly today: string;
+  readonly active: number | null;
+  readonly cancelled: number | null;
+  readonly draft: number | null;
+  readonly published: number | null;
+  readonly passed: number | null;
+  readonly next30: number | null;
+  readonly next7: number | null;
+  readonly noClassification: number | null;
+  readonly lotsUpcoming: number | null;
+  readonly createdLast30: number | null;
+  readonly publishedLast7: number | null;
+  readonly byMonth: readonly { readonly month: string; readonly events: number; readonly lots: number }[];
+  readonly byClassification: readonly { readonly classification: AuctionClassification | null; readonly events: number }[];
+  readonly branches: readonly { readonly id: string | null; readonly name: string | null; readonly events: number }[];
+  readonly calendar: { readonly month: string; readonly days: readonly { readonly date: string; readonly auctions: number; readonly edicts: number }[] };
+  readonly nextEvent:
+    | {
+        readonly id: string;
+        readonly name: string;
+        readonly auctionOn: string;
+        readonly edictOn: string | null;
+        readonly publishedAt: string | null;
+        readonly status: AuctionEventStatus;
+        readonly classification: AuctionClassification | null;
+        readonly lotCount: number | null;
+        readonly restrictionAlertCount: number | null;
+      }
+    | null;
+};
+
+// Funil dos veículos (GET /impound-processes/auction-funnel). stages na ordem do rito; count null = "—".
+export type AuctionFunnelSummary = {
+  readonly stages: readonly { readonly status: ImpoundStatus; readonly count: number | null }[];
+  readonly total: number | null;
+  readonly eligibleWithoutLot: {
+    readonly total: number | null;
+    readonly byVehicleType: readonly { readonly vehicleTypeId: string | null; readonly name: string | null; readonly count: number }[];
+  };
+};
+
+// Linha da aba "Veículos no funil" (GET /impound-processes?queue=auction). activeAuctionEvent vem do DTO do impound.
+export type AuctionFunnelProcessRow = {
+  readonly id: string;
+  readonly plate: string | null;
+  readonly vehicleLabel: string;
+  readonly vehicleTypeName: string | null;
+  readonly status: ImpoundStatus;
+  readonly statusLabel: string;
+  readonly auctionEventName: string | null;
+  readonly enteredAt: string | null;
+  readonly daysInYard: number | null;
+  readonly originAuthority: string;
+};
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — a linha da aba "Liberados por leilão" (processos AUCTION_CLOSED). Sem proprietário
+// (dado pessoal fica no dossiê) e sem "saída": `releasedAt` só existe depois da entrega ao arrematante (M06-05).
+export type AuctionReleasedRow = {
+  readonly id: string;
+  readonly plate: string | null;
+  readonly sealNumber: string | null;
+  readonly vehicleLabel: string;
+  readonly auctionEventName: string | null;
+  readonly enteredAt: string | null;
+  readonly daysInYard: number | null;
+  readonly originAuthority: string;
+  readonly statusLabel: string;
+  readonly sectorUop: string | null;
+};
+
+// Filtros da lista (viram querystring do GET /auction-events). page/limit do paginador.
+export type AuctionEventFilters = {
+  readonly situation?: AuctionEventSituation;
+  readonly window?: AuctionEventWindow;
+  readonly classification?: AuctionEventClassificationFilter;
+  readonly branchId?: string;
+  readonly auctionOnFrom?: string;
+  readonly auctionOnTo?: string;
+  readonly onDate?: string;
+  readonly search?: string;
+  readonly sort?: string;
+  readonly order?: "asc" | "desc";
+  readonly includeCancelled?: boolean;
+  readonly page?: number;
+  readonly limit?: number;
+};
+
+// Corpos das ações (snake_case montado no service). client_action_id dá idempotência à criação.
+export type CreateAuctionEventInput = {
+  readonly name: string;
+  readonly auctionOn: string;
+  readonly edictOn?: string | null;
+  readonly classification?: AuctionClassification | null;
+  readonly branchId?: string | null;
+  readonly clientActionId: string;
+};
+
+export type UpdateAuctionEventInput = {
+  readonly expectedVersion: number;
+  readonly name?: string;
+  readonly auctionOn?: string;
+  readonly edictOn?: string | null;
+  readonly classification?: AuctionClassification | null;
+  readonly branchId?: string | null;
+  readonly reason?: string;
+};
+
+export type CancelAuctionEventInput = {
+  readonly expectedVersion: number;
+  readonly reason: string;
+};
+
+export type PublishAuctionEventInput = {
+  readonly expectedVersion: number;
+  readonly edictOn?: string | null;
 };
 
 // Estágio do painel (PURO) — orquestra a UI por process.status (espelha resolveReleaseStage).

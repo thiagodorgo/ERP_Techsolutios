@@ -4,10 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Chip, Input, Modal, Select, Tabs } from "../../../../components/ui";
 import { EntityAttachmentsTab } from "../../../attachments";
 import { PayableToggle } from "../../../finance/payable-source";
+import { listSuppliersFromApi } from "../../../registry/suppliers/suppliers.service";
+import type { SupplierItem } from "../../../registry/suppliers/suppliers.types";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
 import {
   MAINTENANCE_TYPE_OPTIONS,
   formatMaintenanceDate,
+  formatOdometerSuggestion,
   getMaintenanceStatusLabel,
   getMaintenanceStatusTone,
   getMaintenanceTypeLabel,
@@ -47,7 +50,9 @@ const FIELD_ID: Record<string, string> = {
   scheduledFor: "maintenance-field-scheduled-for",
   odometer: "maintenance-field-odometer",
   supplier: "maintenance-field-supplier",
+  supplierId: "maintenance-field-supplier-id",
   nextDueAt: "maintenance-field-next-due-at",
+  nextDueOdometer: "maintenance-field-next-due-odometer",
 };
 
 const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 0, total: 0, itemCount: 0 };
@@ -96,14 +101,6 @@ function toDateValue(iso: string | null | undefined): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function formatOdometer(value: number): string {
-  return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(value);
-}
-
-function suggestionSourceLabel(source: OdometerSuggestion["source"]): string {
-  return source === "fuel_log" ? "em um abastecimento" : "em uma manutenção anterior";
-}
-
 export function MaintenanceFormModal({
   order,
   vehicles,
@@ -112,6 +109,7 @@ export function MaintenanceFormModal({
   canDeleteAttachments = false,
   canLaunchPayable = false,
   canRemovePayable = false,
+  canLinkSupplier = false,
   onClose,
   onSaved,
 }: {
@@ -122,6 +120,8 @@ export function MaintenanceFormModal({
   readonly canDeleteAttachments?: boolean;
   readonly canLaunchPayable?: boolean;
   readonly canRemovePayable?: boolean;
+  // `suppliers:read`: com a chave, a ordem pode se ligar a um fornecedor do cadastro; sem ela, segue só o texto livre.
+  readonly canLinkSupplier?: boolean;
   readonly onClose: () => void;
   readonly onSaved: (saved?: MaintenanceOrder) => void;
 }) {
@@ -135,9 +135,14 @@ export function MaintenanceFormModal({
   const [scheduledFor, setScheduledFor] = useState(toDateTimeLocalValue(order?.scheduledFor));
   const [odometer, setOdometer] = useState(order?.odometer != null ? String(order.odometer) : "");
   const [supplier, setSupplier] = useState(order?.supplier ?? "");
+  const [supplierId, setSupplierId] = useState(order?.supplierId ?? "");
+  const [supplierOptions, setSupplierOptions] = useState<readonly SupplierItem[]>([]);
   // Ω4C PR-06 — próxima manutenção (por tempo → nextDueAt). A notificação agendada é SEMPRE privada (decidido no
   // backend): não há seletor de visibilidade — broadcast tenant-wide exige notifications:create pela rota do motor.
   const [nextDueAt, setNextDueAt] = useState(toDateValue(order?.nextDueAt));
+  const [nextDueOdometer, setNextDueOdometer] = useState(
+    order?.nextDueOdometer != null ? String(order.nextDueOdometer) : "",
+  );
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<MaintenanceOrderField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -200,6 +205,35 @@ export function MaintenanceFormModal({
     };
   }, [context, vehicleId]);
 
+  // Fornecedores do cadastro para o vínculo tipado: só com `suppliers:read`. Oficinas primeiro; inativos só se já
+  // forem o vínculo atual. Falha de leitura deixa a lista vazia e o texto livre continua valendo.
+  useEffect(() => {
+    if (!canLinkSupplier) return;
+    let alive = true;
+    void listSuppliersFromApi(context, { search: "", isActive: "all", limit: 200 }).then((data) => {
+      if (!alive) return;
+      const visible = data.items.filter((item) => item.isActive || item.id === order?.supplierId);
+      visible.sort((left, right) => Number(right.isWorkshop) - Number(left.isWorkshop) || left.name.localeCompare(right.name, "pt-BR"));
+      setSupplierOptions(visible);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [canLinkSupplier, context, order?.supplierId]);
+
+  function handleSupplierLink(nextId: string) {
+    setSupplierId(nextId);
+    const picked = supplierOptions.find((item) => item.id === nextId);
+    if (picked) setSupplier(picked.name);
+  }
+
+  function resolveSupplierIdForPayload(): string | null | undefined {
+    if (!canLinkSupplier) return undefined;
+    if (supplierId) return supplierId;
+    // Sem seleção: na edição de uma ordem que já tinha vínculo, `null` desfaz; senão não manda o campo.
+    return order?.supplierId ? null : undefined;
+  }
+
   function buildDraft(): MaintenanceOrderDraft {
     return {
       vehicleId: vehicleId.trim(),
@@ -210,6 +244,7 @@ export function MaintenanceFormModal({
       odometer: parseIntStrict(odometer),
       supplier: supplier.trim() || undefined,
       nextDueAt: nextDueAt.trim() ? new Date(nextDueAt).toISOString() : undefined,
+      nextDueOdometer: parseIntStrict(nextDueOdometer),
     };
   }
 
@@ -233,8 +268,10 @@ export function MaintenanceFormModal({
       scheduledFor: draft.scheduledFor,
       odometer: draft.odometer,
       supplier: draft.supplier,
+      supplierId: resolveSupplierIdForPayload(),
       // Próxima manutenção: com data, o backend cria a notificação agendada (sempre PRIVADA — sem visibilidade no payload).
       nextDueAt: draft.nextDueAt,
+      nextDueOdometer: draft.nextDueOdometer,
     };
 
     setSaving(true);
@@ -469,8 +506,7 @@ export function MaintenanceFormModal({
             {showSuggestion && odometerSuggestion ? (
               <div style={suggestionStyle} aria-live="polite">
                 <span>
-                  Encontramos uma leitura de <strong>{formatOdometer(odometerSuggestion.suggestedOdometer)} km</strong>{" "}
-                  {suggestionSourceLabel(odometerSuggestion.source)}. Deseja preencher?
+                  Encontramos uma leitura de <strong>{formatOdometerSuggestion(odometerSuggestion)}</strong>. Deseja preencher?
                 </span>
                 <Button
                   type="button"
@@ -489,6 +525,23 @@ export function MaintenanceFormModal({
               </div>
             ) : null}
           </div>
+          {canLinkSupplier && supplierOptions.length > 0 ? (
+            <div>
+              <Select
+                id={FIELD_ID.supplierId}
+                label="Fornecedor do cadastro"
+                value={supplierId}
+                onChange={(event) => handleSupplierLink(event.target.value)}
+              >
+                <option value="">Sem vínculo (só o nome abaixo)</option>
+                {supplierOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.isWorkshop ? `${item.name} (oficina)` : item.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
           <Field
             id={FIELD_ID.supplier}
             label="Fornecedor"
@@ -511,6 +564,16 @@ export function MaintenanceFormModal({
             onChange={setNextDueAt}
             error={fieldErrors.nextDueAt}
             helper="Ao salvar com data, um lembrete privado é agendado para a próxima manutenção."
+          />
+          <Field
+            id={FIELD_ID.nextDueOdometer}
+            label="Próxima manutenção por quilometragem"
+            value={nextDueOdometer}
+            onChange={setNextDueOdometer}
+            error={fieldErrors.nextDueOdometer}
+            inputMode="numeric"
+            maxLength={9}
+            helper="Limiar em km para alertar toda a organização."
           />
         </div>
 

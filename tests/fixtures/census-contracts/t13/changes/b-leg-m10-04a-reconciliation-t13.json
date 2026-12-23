@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M10-04a-t13",
+  "reason": "Nove consultas novas de reconciliação histórica, todas no tx de withTenantRls e filtradas pela organização.",
+  "decisionRef": "src/database/rls.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readInitialHistoricalKinds\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInitialHistoricalKinds usa o tx de withTenantRls e filtra tenant_id, registro, tabela e coluna antes da escrita; preserva o kind da assinatura histórica pendente quando a origem está ausente. T-12 da 15b e T04A-10 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readMediaParity\ttx.attachment\tattachment.findFirst\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readMediaParity recebe o tx da callback de withTenantRls; attachment.findFirst filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readMediaParity\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readMediaParity recebe o tx da callback de withTenantRls; historicalAttachment.findFirst filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.checklistRun\tchecklistRun.findMany\tchecklist_runs\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; checklistRun.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.checklistRunAnswer\tchecklistRunAnswer.findMany\tchecklist_run_answers\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; checklistRunAnswer.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; historicalAttachment.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; historicalRecord.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.impoundProcessChecklistLink\timpoundProcessChecklistLink.findMany\timpound_process_checklist_links\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; impoundProcessChecklistLink.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.readInspectionParity\ttx.legacyInspectionMap\tlegacyInspectionMap.findMany\tlegacy_inspection_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInspectionParity recebe o tx da callback de withTenantRls; legacyInspectionMap.findMany filtra por tenant_id na releitura pós-escrita, antes do commit. T04A-05/06/10-db e M04A-01/02/03 exercitam o recibo."
+    }
+  ]
+}

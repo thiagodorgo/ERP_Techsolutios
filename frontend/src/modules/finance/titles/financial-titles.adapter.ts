@@ -34,6 +34,17 @@ const STATUS_TONE: Record<FinancialTitleStatus, StatusTone> = {
   cancelled: { bg: "#F1F5F9", color: "#64748B" },
 };
 
+// B-LEG-M04-10 — a ORIGEM do título em linguagem de negócio (§3: nunca o valor cru). Origem que a tela não conhece vira
+// "Outra origem"; título sem origem não tem rótulo.
+const SOURCE_LABEL: Readonly<Record<string, string>> = {
+  impound_process: "Quitação de pátio",
+};
+
+export function getTitleSourceLabel(sourceType: string | null | undefined): string | null {
+  if (!sourceType) return null;
+  return SOURCE_LABEL[sourceType] ?? "Outra origem";
+}
+
 export function getTitleStatusLabel(status: FinancialTitleStatus): string {
   return STATUS_LABEL[status];
 }
@@ -130,6 +141,8 @@ function adaptFinancialTitle(input: unknown): FinancialTitle | null {
     competencia: readString(item, ["competencia"]) ?? "",
     accountId: readNullableString(item, ["accountId", "account_id"]),
     workOrderId: readNullableString(item, ["workOrderId", "work_order_id"]),
+    sourceType: readNullableString(item, ["sourceType", "source_type"]),
+    sourceId: readNullableString(item, ["sourceId", "source_id"]),
     overdue: readBoolean(item, ["overdue"]) ?? false,
     active: readBoolean(item, ["active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),

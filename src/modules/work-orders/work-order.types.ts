@@ -4,6 +4,8 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { WorkOrderChecklistLinkInput } from "./work-order-checklists.types.js";
 // B-SAN3-26 — `import type` pela mesma razão: work-order.checkin.ts importa o WorkOrderError daqui.
 import type { CheckinVerdict } from "./work-order.checkin.js";
+// B-LEG-M10-03 (G-1/R4.4) — tipo do payload normalizado da pré-entrada (idempotência + contrato).
+import type { TowIntakePayload } from "./work-order.tow-intake.js";
 
 export const WORK_ORDER_STATUSES = [
   "open",
@@ -111,6 +113,24 @@ export const WORK_ORDER_MUTATION_SCOPE = {
   inventory: "no_mutation",
   auditor: "no_mutation",
   support: "no_mutation",
+  legacy_consultation: "no_mutation",
+  legacy_management_consultation: "no_mutation",
+  legacy_yard_operator: "no_mutation",
+  legacy_release_operator: "no_mutation",
+  legacy_yard_supervisor: "no_mutation",
+  legacy_unit_manager: "no_mutation",
+  legacy_unit_authority_manager: "no_mutation",
+  legacy_finance: "no_mutation",
+  legacy_complement_void_impound: "no_mutation",
+  legacy_complement_revert_release: "no_mutation",
+  legacy_complement_issue_fiscal_document: "no_mutation",
+  legacy_complement_manage_fiscal_documents: "no_mutation",
+  legacy_complement_read_fiscal_documents: "no_mutation",
+  legacy_complement_manage_financial_titles: "no_mutation",
+  legacy_complement_manage_users: "no_mutation",
+  legacy_complement_notify_presentations: "no_mutation",
+  legacy_complement_transport_authorizations: "no_mutation",
+  legacy_complement_management_reports: "no_mutation",
   organization_view: "no_mutation", // B-USERS-CONCESSAO:mutacao
 } as const satisfies Record<Role, "tenant_wide" | "assigned_only" | "no_mutation">;
 
@@ -148,7 +168,7 @@ export function actorMutatesAssignedOnly(actor: WorkOrderActorContext): boolean 
 //                   do dono (18/11, D-DONO-1811-71-MESMA-REGRA e D-DONO-1811-71-VISAO-SO-COM-PERMISSAO): sem a concessão
 //                   de um superior, o técnico que acumula um desses vê só as OS e os despachos dele em TODA leitura; o
 //                   módulo próprio do outro papel (a Auditoria, `GET /audit-events`) não passa por este mapa e segue como é.
-//                   A concessao e o papel `organization_view` ("Visao da organizacao"), dado por quem tem `users:grant_organization_view`.
+//                   A concessão é o papel `organization_view` ("Visão da organização"), dado por quem tem `users:grant_organization_view`.
 // `satisfies Record<Role,…>`: papel novo sem entrada reprova o `npm run check` (o idioma do 07a).
 export const WORK_ORDER_READ_SCOPE = {
   super_admin: "tenant_wide",
@@ -164,6 +184,24 @@ export const WORK_ORDER_READ_SCOPE = {
   inventory: "nao_alarga",
   auditor: "nao_alarga",
   support: "nao_alarga",
+  legacy_consultation: "nao_alarga",
+  legacy_management_consultation: "nao_alarga",
+  legacy_yard_operator: "nao_alarga",
+  legacy_release_operator: "nao_alarga",
+  legacy_yard_supervisor: "nao_alarga",
+  legacy_unit_manager: "nao_alarga",
+  legacy_unit_authority_manager: "nao_alarga",
+  legacy_finance: "nao_alarga",
+  legacy_complement_void_impound: "nao_alarga",
+  legacy_complement_revert_release: "nao_alarga",
+  legacy_complement_issue_fiscal_document: "nao_alarga",
+  legacy_complement_manage_fiscal_documents: "nao_alarga",
+  legacy_complement_read_fiscal_documents: "nao_alarga",
+  legacy_complement_manage_financial_titles: "nao_alarga",
+  legacy_complement_manage_users: "nao_alarga",
+  legacy_complement_notify_presentations: "nao_alarga",
+  legacy_complement_transport_authorizations: "nao_alarga",
+  legacy_complement_management_reports: "nao_alarga",
   organization_view: "tenant_wide", // B-USERS-CONCESSAO:leitura
 } as const satisfies Record<Role, "tenant_wide" | "assigned_only" | "nao_alarga">;
 
@@ -190,7 +228,7 @@ function readScopeForRole(role: string, modulo: WorkOrderReadModule): "tenant_wi
  * para nenhum lado (suporte, estoque, financeiro, visualizador e auditor não escopam sozinhos e não alargam o técnico). Resolução por
  * UNIÃO, como `resolvePermissionsForRoles`: um papel `tenant_wide` basta para ler a organização inteira. Papel fora
  * do mapa não conta como `tenant_wide` (fail-closed: `[field_technician, desconhecido]` fica escopado); `roles: []`
- * (chamador interno) não cai no escopo, pelo mesmo motivo do 07a. Para os 14 papéis do catálogo, isto coincide com
+ * (chamador interno) não cai no escopo, pelo mesmo motivo do 07a. Sem a exceção do módulo, isto coincide com
  * "todos os papéis são assigned_only".
  */
 export function actorReadsAssignedOnly(actor: WorkOrderActorContext, modulo: WorkOrderReadModule = "os"): boolean {
@@ -231,6 +269,11 @@ export type WorkOrder = {
   // Ω3F-2a — campos dinâmicos por tipo (socorro {plate,vehicle,color}; residencial {access_code,object,
   // description}). §2.8: access_code é SENSÍVEL — vive aqui (payload funcional), NUNCA em metadata/log.
   readonly serviceDetails?: Record<string, unknown>;
+  // B-LEG-M09-04a — campos do CHAMADO importados na OS originada pela autoridade (aditivos/opcionais).
+  readonly occurrenceType?: string;
+  readonly removalTowType?: string;
+  readonly removalRequestedAt?: Date;
+  readonly authorityUnitId?: string;
   readonly priority: WorkOrderPriority;
   readonly status: WorkOrderStatus;
   readonly assignedOperatorId?: string;
@@ -418,6 +461,18 @@ export type SystemRemovalWorkOrderInput = {
   readonly tenantId: string;
   readonly plate: string; // normalizada (maiúsculas/alfanumérica) — a mesma chave anti-spam da solicitação
   readonly serviceCatalogId: string; // catálogo de remoção resolvido server-side (D-Ω5P-AUTH-06); nunca do corpo
+  // B-LEG-M09-04a — campos do contrato E-204 copiados para a OS na mesma transação (server-side).
+  readonly serviceAddress?: string;
+  readonly serviceCity?: string;
+  readonly serviceState?: string;
+  readonly serviceLatitude?: number;
+  readonly serviceLongitude?: number;
+  readonly occurrenceType?: string;
+  readonly removalTowType?: string;
+  readonly removalRequestedAt?: Date;
+  readonly authorityUnitId?: string | null;
+  readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string };
+  readonly vehicleQuantity?: number;
 };
 
 export type UpdateWorkOrderInput = Partial<
@@ -524,6 +579,38 @@ export type CancelWorkOrderWithFinancialDecisionResult = {
   readonly workOrder: WorkOrder;
   readonly fromStatus: WorkOrderStatus;
 };
+
+// B-LEG-M10-03 (G-1/R4.4) — o recibo durável da pré-entrada. Chave composta por tenant + usuário + ação do
+// cliente: a mesma `client_action_id` reenviada pelo mesmo usuário é idempotente; por OUTRO usuário ou tenant
+// é outra ação. O `payload_hash` é a impressão digital canônica do payload normalizado.
+export type TowIntakeReceipt = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly payloadHash: string;
+};
+
+// B-LEG-M10-03 (G-1/R4.4) — a conclusão com pré-entrada como UNIDADE no repositório (status + serviceDetails +
+// evento num só commit). O repositório trava a OS (`FOR UPDATE`), relê o recibo/a situação e aplica tudo ou nada.
+export type RunTowIntakeCompletionUnitInput = {
+  readonly tenantId: string;
+  readonly workOrderId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly payloadHash: string;
+  readonly parsed: TowIntakePayload;
+  readonly assertCompletable: (fromStatus: WorkOrderStatus) => void;
+  readonly event: { readonly message: string; readonly metadata: JsonRecord };
+  // B-LEG-M10-03 (G-1/R4.4) — o pedido de validação da conclusão nasce DENTRO da unidade (status + serviceDetails +
+  // evento + aprovação + recibo num commit só): a falha dele reverte a conclusão inteira (prova DB04).
+  readonly approvalRequest: { readonly requestedByUserId: string; readonly pendingReason: string };
+};
+
+// `fromStatus` é a situação lida SOB A TRAVA, como no cancelamento (§4.4). O replay sob a trava devolve
+// `outcome: "already_applied"` com a OS como ficou no commit original (sem reescrever nada).
+export type RunTowIntakeCompletionUnitResult =
+  | { readonly outcome: "completed"; readonly workOrder: WorkOrder; readonly fromStatus: WorkOrderStatus }
+  | { readonly outcome: "already_applied"; readonly workOrder: WorkOrder; readonly fromStatus: WorkOrderStatus };
 
 // Ω1b-2 — grava a coordenada geocodificada + metadados do cache na OS (tenant-scoped).
 export type UpdateWorkOrderGeocodeInput = {
@@ -688,6 +775,17 @@ export function workOrderNotAssignedError(wasPreviouslyAssigned = false): WorkOr
 // do papel de campo) lançam ESTE erro, e o texto do alheio não tem como divergir do inexistente.
 export function workOrderNotFoundError(): WorkOrderError {
   return new WorkOrderError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+}
+
+// B-LEG-M10-03 (G-1/R4.4) — a `client_action_id` já foi aplicada com OUTRO payload (hash canônico difere). 409:
+// o sync traduz para `conflict`, sem escrita. Repetir a MESMA ação seria `already_applied`, nunca isto.
+export function towIntakePayloadMismatch(): WorkOrderError {
+  return new WorkOrderError(
+    409,
+    "MOBILE_SYNC_CONFLICT",
+    "tow_intake_payload_mismatch",
+    "client_action_id was already applied with a different tow intake payload.",
+  );
 }
 
 // O tipo de conflito que os lotes do app devolvem ao ex-técnico (`conflicts[]`), e quem decide o que fazer com o

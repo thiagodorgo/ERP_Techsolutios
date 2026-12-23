@@ -10,11 +10,36 @@ import type {
 } from "../financial-entries/financial-entry.repository.js";
 import type { FinancialEntry } from "../financial-entries/financial-entry.types.js";
 import type {
+  FinancialAbatementRepository,
+  InMemoryFinancialAbatementRepository,
+} from "../financial-entries/financial-abatement.repository.js";
+import type { FinancialAbatement } from "../financial-entries/financial-abatement.types.js";
+import type {
   FinancialPeriodCloseRepository,
   FinancialTitleRepository,
   InMemoryFinancialTitleRepository,
 } from "../financial-titles/financial-title.repository.js";
+import type {
+  FinancialTitleLaunch,
+  FinancialTitleLaunchRepository,
+  InMemoryFinancialTitleLaunchRepository,
+} from "../financial-titles/financial-title-launch.repository.js";
+import type {
+  FinancialTitleChange,
+  FinancialTitleChangeRepository,
+  InMemoryFinancialTitleChangeRepository,
+} from "../financial-titles/financial-title-change.repository.js";
 import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
+import type {
+  CustomerRepository,
+  InMemoryCustomerRepository,
+} from "../customers/customer.repository.js";
+import type { Customer } from "../customers/customer.types.js";
+import type {
+  InMemorySupplierRepository,
+  SupplierRepository,
+} from "../suppliers/supplier.repository.js";
+import type { Supplier } from "../suppliers/supplier.types.js";
 import type {
   InMemoryWorkOrderFinancialItemRepository,
   WorkOrderFinancialItemRepository,
@@ -58,13 +83,24 @@ import type { WorkOrderFinancialItem } from "../work-order-financials/work-order
 
 export interface FinancialUowContext {
   readonly titles: FinancialTitleRepository;
+  // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
+  // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
+  readonly launches: FinancialTitleLaunchRepository;
+  // B-LEG-M04-02c (§3.8) — o histórico de negócio NA MESMA unidade da alteração: se a linha de
+  // histórico falha, a alteração não acontece (A20); se a alteração falha, o histórico some junto.
+  readonly titleChanges: FinancialTitleChangeRepository;
   readonly entries: FinancialEntryRepository;
+  readonly abatements: FinancialAbatementRepository;
   // B-O6R-02 F5 (Ω6R-DIN-003) — cheques na MESMA unidade: clear/bounce fazem transição (CAS) +
   // lançamento + vínculo juntos; falha → o cheque volta ao estado anterior PELO BANCO (rollback).
   readonly cheques: ChequeRepository;
   // B-SAN3-02 (D4, D-SAN3-02-TITULO-COMPLEMENTAR (3)) — itens do Financeiro da OS na MESMA unidade: o faturamento
   // trava os itens faturáveis (FOR UPDATE), cria o título e carimba os itens juntos; falha → nada persiste.
   readonly workOrderItems: WorkOrderFinancialItemRepository;
+  // B-LEG-M04-01 (A-02) — cadastro rápido de pessoa na MESMA unidade do título: cliente/fornecedor
+  // ligados ao mesmo tx; falha posterior do título desfaz a pessoa criada (nunca os wrappers RLS).
+  readonly customers: CustomerRepository;
+  readonly suppliers: SupplierRepository;
   /**
    * DIN-008 — trava SHARED de (tenant, period) + re-check de isPeriodClosed DENTRO da unidade.
    * Período fechado → lança `onClosed(period)` e a unidade inteira desfaz.
@@ -81,9 +117,18 @@ export type FinancialUowResolver = () => Promise<FinancialUnitOfWork>;
 
 export type MemoryFinancialUowDeps = {
   readonly titles: InMemoryFinancialTitleRepository;
+  // B-LEG-M04-02b — OPCIONAL para não quebrar os chamadores anteriores do dublê; ausente, o
+  // contexto expõe um fail-closed (qualquer uso lança). A produção (memória) sempre fornece.
+  readonly launches?: InMemoryFinancialTitleLaunchRepository;
+  // B-LEG-M04-02c — mesmo idioma do `launches`: opcional para não quebrar os chamadores anteriores
+  // do dublê; ausente, o contexto expõe um fail-closed (qualquer uso lança).
+  readonly titleChanges?: InMemoryFinancialTitleChangeRepository;
   readonly entries: InMemoryFinancialEntryRepository;
+  readonly abatements?: InMemoryFinancialAbatementRepository;
   readonly cheques: InMemoryChequeRepository;
   readonly workOrderItems: InMemoryWorkOrderFinancialItemRepository;
+  readonly customers: InMemoryCustomerRepository;
+  readonly suppliers: InMemorySupplierRepository;
   readonly periodCloses: FinancialPeriodCloseRepository;
 };
 
@@ -96,15 +141,31 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
     return this.withTenantMutex(tenantId, async () => {
       // UNDO-LOG por JOURNAL: um por repositório, escopado ao tenant desta unidade.
       const titleJournal = new TenantRowJournal(this.deps.titles, tenantId);
+      const launchJournal = this.deps.launches ? new TenantRowJournal(this.deps.launches, tenantId) : undefined;
+      const titleChangeJournal = this.deps.titleChanges ? new TenantRowJournal(this.deps.titleChanges, tenantId) : undefined;
       const entryJournal = new TenantRowJournal(this.deps.entries, tenantId);
+      const abatementJournal = this.deps.abatements ? new TenantRowJournal(this.deps.abatements, tenantId) : undefined;
       const chequeJournal = new TenantRowJournal(this.deps.cheques, tenantId);
       const workOrderItemJournal = new TenantRowJournal(this.deps.workOrderItems, tenantId);
+      const customerJournal = new TenantRowJournal(this.deps.customers, tenantId);
+      const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
       const ctx: FinancialUowContext = {
         titles: journaledTitles(this.deps.titles, titleJournal),
+        launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
+        titleChanges:
+          this.deps.titleChanges && titleChangeJournal
+            ? journaledTitleChanges(this.deps.titleChanges, titleChangeJournal)
+            : missingTitleChangeRepository(),
         entries: journaledEntries(this.deps.entries, entryJournal),
+        abatements:
+          this.deps.abatements && abatementJournal
+            ? journaledAbatements(this.deps.abatements, abatementJournal)
+            : missingAbatementsRepository(),
         cheques: journaledCheques(this.deps.cheques, chequeJournal),
         workOrderItems: journaledWorkOrderItems(this.deps.workOrderItems, workOrderItemJournal, tenantId),
+        customers: journaledCustomers(this.deps.customers, customerJournal),
+        suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         assertPeriodOpenShared: async (period, onClosed) => {
           // Memória não tem advisory lock — o mutex por tenant serializa as UNIDADES entre si (e só
           // isso: escrita direta no repositório não passa por ele). Aqui fica o re-check, que é a
@@ -119,10 +180,15 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         return await work(ctx);
       } catch (error) {
         // Ordem inversa da escrita, como antes; cada journal só mexe nos ids que a unidade tocou.
+        titleChangeJournal?.rollback();
         workOrderItemJournal.rollback();
         chequeJournal.rollback();
+        abatementJournal?.rollback();
         entryJournal.rollback();
         titleJournal.rollback();
+        supplierJournal.rollback();
+        customerJournal.rollback();
+        launchJournal?.rollback();
         throw error;
       }
     });
@@ -202,8 +268,28 @@ export const TITLE_REPO_KIND = {
   findActiveByWorkOrder: "read",
   findActiveBySource: "read",
   findByIdForUpdate: "read",
+  // B-LEG-M04-02b (§3.4/§3.6) — leituras novas: títulos do lançamento (replay), janela da chave
+  // legada (E1-3) e o maior documento numérico (next-document).
+  listByLaunch: "read",
+  findFirstByClientActionId: "read",
+  findMaxNumericDocument: "read",
   reset: "test_reset",
 } as const satisfies Record<keyof FinancialTitleRepository, UowMemberKind>;
+
+// B-LEG-M04-02b — lançamentos: claim é a ÚNICA escrita (só-inserção; findByKey/findById leem).
+export const LAUNCH_REPO_KIND = {
+  claim: "write",
+  findByKey: "read",
+  findById: "read",
+  reset: "test_reset",
+} as const satisfies Record<keyof FinancialTitleLaunchRepository, UowMemberKind>;
+
+// B-LEG-M04-02c — histórico do título: só-inserção. `record` é a ÚNICA escrita; `listByTitle` lê.
+export const TITLE_CHANGE_REPO_KIND = {
+  record: "write",
+  listByTitle: "read",
+  reset: "test_reset",
+} as const satisfies Record<keyof FinancialTitleChangeRepository, UowMemberKind>;
 
 export const ENTRY_REPO_KIND = {
   create: "write",
@@ -213,10 +299,18 @@ export const ENTRY_REPO_KIND = {
   list: "read",
   findById: "read",
   findActiveReversalOf: "read",
+  hasYardSettlement: "read",
   findByIdForUpdate: "read",
   sumByAccount: "read",
   reset: "test_reset",
 } as const satisfies Record<keyof FinancialEntryRepository, UowMemberKind>;
+
+export const ABATEMENT_REPO_KIND = {
+  create: "write",
+  findActiveBySettlementEntry: "read",
+  findActiveByTitle: "read",
+  reset: "test_reset",
+} as const satisfies Record<keyof FinancialAbatementRepository, UowMemberKind>;
 
 export const CHEQUE_REPO_KIND = {
   create: "write",
@@ -326,6 +420,98 @@ function journaledTitles(base: InMemoryFinancialTitleRepository, journal: Tenant
     findActiveByWorkOrder: (tenantId, workOrderId, direction) => base.findActiveByWorkOrder(tenantId, workOrderId, direction),
     findActiveBySource: (tenantId, sourceType, sourceId, direction) => base.findActiveBySource(tenantId, sourceType, sourceId, direction),
     findByIdForUpdate: (tenantId, financialTitleId) => base.findByIdForUpdate(tenantId, financialTitleId),
+    // B-LEG-M04-02b — leituras novas: delegação pura (nenhuma escreve, nada a journalar).
+    listByLaunch: (tenantId, launchId) => base.listByLaunch(tenantId, launchId),
+    findFirstByClientActionId: (tenantId, actorUserId, clientActionId) => base.findFirstByClientActionId(tenantId, actorUserId, clientActionId),
+    findMaxNumericDocument: (tenantId, direction) => base.findMaxNumericDocument(tenantId, direction),
+  };
+}
+
+// B-LEG-M04-02b — lançamentos: só-inserção. O claim que criou a linha journala a before-image
+// (undefined = não existia); claim que perdeu a chave não escreveu nada e não journala.
+function journaledLaunches(
+  base: InMemoryFinancialTitleLaunchRepository,
+  journal: TenantRowJournal<FinancialTitleLaunch>,
+): FinancialTitleLaunchRepository {
+  return {
+    claim: async (input) => {
+      const created = await base.claim(input);
+      if (created) journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    findByKey: (tenantId, createdBy, clientActionId) => base.findByKey(tenantId, createdBy, clientActionId),
+    findById: (tenantId, launchId) => base.findById(tenantId, launchId),
+  };
+}
+
+// Fail-closed para deps sem `launches` (chamadores antigos do dublê): qualquer uso lança em vez de
+// operar sem journal (o ataque que o ciclo 2 do B-O6R-02 mediu).
+function missingLaunchesRepository(): FinancialTitleLaunchRepository {
+  const fail = async (): Promise<never> => {
+    throw new Error("financial uow: the launches repository was not provided by the caller");
+  };
+  return { claim: fail, findByKey: fail, findById: fail };
+}
+
+// B-LEG-M04-02c — histórico: só-inserção, então o `record` que criou a linha journala a before-image
+// (undefined = não existia) e o rollback da unidade apaga exatamente o que ela gravou.
+function journaledTitleChanges(
+  base: InMemoryFinancialTitleChangeRepository,
+  journal: TenantRowJournal<FinancialTitleChange>,
+): FinancialTitleChangeRepository {
+  return {
+    record: async (input) => {
+      const created = await base.record(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    listByTitle: (tenantId, titleId, limit) => base.listByTitle(tenantId, titleId, limit),
+  };
+}
+
+// Fail-closed para deps sem `titleChanges` (chamadores antigos do dublê): qualquer uso lança em vez
+// de gravar histórico fora do journal (o ataque que o ciclo 2 do B-O6R-02 mediu).
+function missingTitleChangeRepository(): FinancialTitleChangeRepository {
+  const fail = async (): Promise<never> => {
+    throw new Error("financial uow: the titleChanges repository was not provided by the caller");
+  };
+  return { record: fail, listByTitle: fail };
+}
+
+function journaledCustomers(base: InMemoryCustomerRepository, journal: TenantRowJournal<Customer>): CustomerRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    update: async (input) => {
+      await journal.rememberById(input.customerId, (id) => base.findById(input.tenantId, id));
+      return base.update(input);
+    },
+    list: (input) => base.list(input),
+    findById: (tenantId, customerId) => base.findById(tenantId, customerId),
+    findByDocument: (tenantId, document) => base.findByDocument(tenantId, document),
+  };
+}
+
+function journaledSuppliers(base: InMemorySupplierRepository, journal: TenantRowJournal<Supplier>): SupplierRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined); // não existia
+      return created;
+    },
+    update: async (input) => {
+      await journal.rememberById(input.supplierId, (id) => base.findById(input.tenantId, id));
+      return base.update(input);
+    },
+    list: (input) => base.list(input),
+    findById: (tenantId, supplierId) => base.findById(tenantId, supplierId),
+    findByDocument: (tenantId, document) => base.findByDocument(tenantId, document),
+    // B-LEG-M09-03a-v — a criação rápida passa pela regra única do cadastro; a linha criada entra no
+    // journal para o rollback da unidade financeira desfazê-la.
+    withAccessUnit: (actor, fn) => base.withAccessUnit(actor, fn, { onCreated: (id) => journal.remember(id, undefined) }),
   };
 }
 
@@ -351,9 +537,32 @@ function journaledEntries(base: InMemoryFinancialEntryRepository, journal: Tenan
     list: (input) => base.list(input),
     findById: (tenantId, financialEntryId) => base.findById(tenantId, financialEntryId),
     findActiveReversalOf: (tenantId, originalEntryId) => base.findActiveReversalOf(tenantId, originalEntryId),
+    hasYardSettlement: (tenantId, entryId) => base.hasYardSettlement(tenantId, entryId),
     findByIdForUpdate: (tenantId, financialEntryId) => base.findByIdForUpdate(tenantId, financialEntryId),
     sumByAccount: (tenantId, accountId) => base.sumByAccount(tenantId, accountId),
   };
+}
+
+function journaledAbatements(
+  base: InMemoryFinancialAbatementRepository,
+  journal: TenantRowJournal<FinancialAbatement>,
+): FinancialAbatementRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined);
+      return created;
+    },
+    findActiveBySettlementEntry: (tenantId, entryId) => base.findActiveBySettlementEntry(tenantId, entryId),
+    findActiveByTitle: (tenantId, titleId) => base.findActiveByTitle(tenantId, titleId),
+  };
+}
+
+function missingAbatementsRepository(): FinancialAbatementRepository {
+  const fail = async (): Promise<never> => {
+    throw new Error("financial uow: the abatements repository was not provided by the caller");
+  };
+  return { create: fail, findActiveBySettlementEntry: fail, findActiveByTitle: fail };
 }
 
 function journaledCheques(base: InMemoryChequeRepository, journal: TenantRowJournal<Cheque>): ChequeRepository {
@@ -460,17 +669,24 @@ export function resetFinancialUowRuntimeForTests(): void {
 
 async function createFinancialUnitOfWork(): Promise<FinancialUnitOfWork> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    const [titleModule, entryModule, chequeModule, workOrderItemModule] = await Promise.all([
+    const [titleModule, entryModule, chequeModule, workOrderItemModule, customerModule, supplierModule] = await Promise.all([
       import("../financial-titles/financial-title.service.js"),
       import("../financial-entries/financial-entry.service.js"),
       import("../cheques/cheque.service.js"),
       import("../work-order-financials/work-order-financial.service.js"),
+      import("../customers/customer.service.js"),
+      import("../suppliers/supplier.service.js"),
     ]);
     return createMemoryFinancialUnitOfWork({
       titles: titleModule.getMemoryFinancialTitleRepositoryForTests(),
+      launches: titleModule.getMemoryFinancialTitleLaunchRepositoryForTests(),
+      titleChanges: titleModule.getMemoryFinancialTitleChangeRepositoryForTests(),
       entries: entryModule.getMemoryFinancialEntryRepositoryForTests(),
+      abatements: entryModule.getMemoryFinancialAbatementRepositoryForTests(),
       cheques: chequeModule.getMemoryChequeRepositoryForTests(),
       workOrderItems: workOrderItemModule.getMemoryWorkOrderFinancialRepositoryForTests(),
+      customers: customerModule.getMemoryCustomerRepositoryForTests(),
+      suppliers: supplierModule.getMemorySupplierRepositoryForTests(),
       periodCloses: titleModule.getMemoryFinancialPeriodCloseRepositoryForTests(),
     });
   }

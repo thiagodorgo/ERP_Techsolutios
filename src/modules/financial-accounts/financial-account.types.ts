@@ -40,6 +40,8 @@ export type ListFinancialAccountInput = {
   readonly tenantId: string;
   readonly includeInactive: boolean;
   readonly kind?: string;
+  // B-LEG-M04-01 — busca textual (nome/banco/número/documento), contrato do "procurar" (financeiro-014).
+  readonly search?: string;
   readonly limit: number;
   readonly offset: number;
 };

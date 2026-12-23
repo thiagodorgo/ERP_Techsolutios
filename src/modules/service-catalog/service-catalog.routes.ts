@@ -6,6 +6,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ServiceCatalogController, type ServiceCatalogServiceResolver } from "./service-catalog.controller.js";
 import { createDefaultServiceCatalogService } from "./service-catalog.service.js";
+import { M03_SCREEN_PERMISSIONS } from "../charging/m03-access.contract.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -30,6 +31,7 @@ export function createServiceCatalogRouter(
 
   router.get(
     "/service-catalog",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
@@ -38,6 +40,7 @@ export function createServiceCatalogRouter(
 
   router.post(
     "/service-catalog",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.create),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
@@ -46,6 +49,7 @@ export function createServiceCatalogRouter(
 
   router.get(
     "/service-catalog/:serviceId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
@@ -54,6 +58,7 @@ export function createServiceCatalogRouter(
 
   router.patch(
     "/service-catalog/:serviceId",
+    requirePermission(M03_SCREEN_PERMISSIONS.billingCatalog),
     requirePermission(SERVICE_CATALOG_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));

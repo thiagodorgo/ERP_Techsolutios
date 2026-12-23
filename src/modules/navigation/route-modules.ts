@@ -50,7 +50,13 @@ export const NUCLEO_API: readonly string[] = [
   "billing",
   "attachments",
   "dashboard",
+  "geo",
   "webhooks",
+  "legacy-archive",
+  "faq",
+  "reference-documents",
+  "legacy-import",
+  "fiscal",
 ];
 
 // P3(a) do dono — a LEITURA (GET/HEAD) dos cadastros que a OS e as telas usam fica liberada para toda organização;
@@ -65,9 +71,15 @@ export const READ_CORE_PREFIXES: readonly string[] = [
   "/service-catalog",
   "/price-tables",
   "/tariffs",
+  "/document-types",
+  "/vehicle-types",
   "/tags",
   "/pois",
   "/operator-profiles",
+  "/parties",
+  "/geo",
+  "/geographic-codes",
+  "/holidays",
 ];
 
 // Primeiro segmento → conjunto de módulos (qualquer-de). Lista explícita, sem curinga: um prefixo novo
@@ -75,10 +87,15 @@ export const READ_CORE_PREFIXES: readonly string[] = [
 export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> = {
   "work-orders": ["work_orders"],
   "financial-accounts": ["finance"],
+  "cost-centers": ["finance"],
+  "financial-categories": ["finance"],
   "financial-titles": ["finance"],
   "financial-entries": ["finance"],
+  "financial-settlements": ["finance"],
   "financial-periods": ["finance"],
   "financial-summary": ["finance"],
+  "financial-institutions": ["finance", "patios"],
+  "group-panel": ["finance"],
   "cheques": ["finance"],
   "commissions": ["finance"],
   "professional-statements": ["finance"],
@@ -90,6 +107,9 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "cycle-counts": ["inventory"],
   "fuel-logs": ["vehicles"],
   "maintenance-orders": ["vehicles"],
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra da frota: mesmo módulo da manutenção (Frota).
+  "purchase-quotes": ["vehicles"],
+  "purchase-orders": ["vehicles"],
   "fines": ["vehicles"],
   "insurance-policies": ["vehicles"],
   "damages": ["vehicles"],
@@ -99,20 +119,35 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
+  "auction-events": ["patios"],
+  "impound-presentations": ["patios"],
+  "impound-late-entry-grants": ["patios"],
+  "impound-qr": ["patios"],
+  "impound-notifications": ["patios"],
+  "letter-cadastros": ["patios"],
+  "impound-inspection-review": ["patios"],
   "patios": ["patios"],
+  "provider-vehicles": ["patios"],
+  "tow-drivers": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
+  "authority-units": ["patios"],
   "price-tables": ["master_data", "patios"],
   "telemetry": ["telemetry"],
   "branches": ["master_data"],
   "service-catalog": ["master_data"],
   "tariffs": ["master_data"],
   "tags": ["master_data"],
+  "vehicle-types": ["master_data"],
+  "document-types": ["master_data"],
+  "geographic-codes": ["master_data"],
+  "holidays": ["master_data"],
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],
-  "vehicles": ["master_data"],
+  "vehicles": ["vehicles"],
   "customers": ["customers"],
+  "parties": ["customers", "suppliers", "patios", "finance"],
   "suppliers": ["suppliers"],
   "approvals": ["approvals", "work_orders"],
   "notifications": ["notifications"],
@@ -127,7 +162,26 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
 // novo sob eles nasce SEM CLASSE.
 export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/bootstrap", nucleo: true },
+  // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
+  // comercial do módulo geral de aprovações.
+  { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
+  // B-LEG-M14-03P — pedido e execução criam trabalho vivo de custódia; ambos exigem Pátios.
+  // A leitura GET do arquivo permanece NÚCLEO pelo prefixo `legacy-archive` acima.
+  { method: "POST", pattern: "/approvals/legacy-archive-promotions", modules: ["patios"] },
+  { method: "POST", pattern: "/legacy-archive/records/:recordId/promotions", modules: ["patios"] },
   { pattern: "/operations/work-orders-timeseries", nucleo: true },
+  // B-LEG-M13-01 — o catálogo de escopos é infraestrutura comum; o relatório financeiro e seus arquivos dependem
+  // do módulo Financeiro. Padrões específicos evitam classificar futuros relatórios operacionais como financeiros.
+  { pattern: "/reports/scopes", nucleo: true },
+  { pattern: "/reports/financial-titles", modules: ["finance"] },
+  { pattern: "/reports/process-movements", modules: ["patios"] },
+  { pattern: "/reports/removals", modules: ["patios"] },
+  { pattern: "/reports/exports", modules: ["finance"] },
+  // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
+  { pattern: "/reports/stock", modules: ["finance"] },
+  // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
+  // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
+  { pattern: "/reports/notification-edicts", modules: ["patios"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },
@@ -142,6 +196,14 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklist-runs", modules: ["tenant_checklist"] },
   { pattern: "/mobile/sync/checklist-actions", modules: ["tenant_checklist"] },
+  // B-LEG-M02-03a — as duas LEITURAS móveis da vistoria de pátio têm o processo de custódia como autoridade
+  // (a lista é de custódias do recorte do ator; a disponibilidade cruza custódia e modelo publicado), como as
+  // rotas web `yards`/`impound-processes` acima: classe `{patios}`, aprovada pelo dono na opção A de
+  // Q-03a-modulos (D-DONO-0512-Q03A-MODULOS-A). O POST de sync acima permanece `{tenant_checklist}`; com Pátios
+  // isolado a organização LÊ, mas não sincroniza. `method: "GET"` + padrão COMPLETO porque o casamento é por
+  // prefixo de segmentos: um padrão curto alargaria rotas futuras.
+  { method: "GET", pattern: "/mobile/yard-processes", modules: ["patios"] },
+  { method: "GET", pattern: "/mobile/yard-checklists/:processId/available", modules: ["patios"] },
   { pattern: "/mobile/sync/work-order-actions", modules: ["work_orders"] },
   // R-A5 — o mesmo qualquer-de do `generic_evidence_upload` do bootstrap (mobile.routes.ts).
   { pattern: "/mobile/evidence-uploads", modules: ["work_orders", "field_operations"] },
@@ -153,6 +215,8 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/technician/stock", modules: ["inventory"] },
   { pattern: "/mobile/sync/inventory-actions", modules: ["inventory"] },
   { pattern: "/mobile/sync/expense-actions", modules: ["expense_management"] },
+  // B-APP-ACEITE-DESPACHO — a resposta do técnico ao despacho é da Operação de Campo, como `/operations/dispatches`.
+  { pattern: "/mobile/sync/dispatch-actions", modules: ["field_operations"] },
   { pattern: "/mobile/telemetry", modules: ["telemetry"] },
 ];
 

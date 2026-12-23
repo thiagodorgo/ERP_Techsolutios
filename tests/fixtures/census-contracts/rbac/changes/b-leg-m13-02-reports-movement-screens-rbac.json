@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-02-reports-movement-screens",
+  "reason": "Telas dos relatorios de Entrada e Saida e de Remocoes/Guarda (B-LEG-M13-02, fatia 02a): as duas chaves de tela entram apos reports:read nos papeis novos e apos reports:yard_removals nos perfis legados de patio, na ordem aprovada no §4.2.",
+  "decisionRef": "B-LEG-M13-02",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:read"
+    },
+    {
+      "kind": "grant",
+      "role": "auditor",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:reports.processMovements",
+      "after": "reports:yard_removals"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:reports.removals",
+      "after": "screen:reports.processMovements"
+    }
+  ]
+}

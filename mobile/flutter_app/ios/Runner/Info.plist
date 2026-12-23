@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Usamos sua localização somente com o app aberto, quando você tocar em Enviar localização agora, para registrar o ponto operacional da OS.</string>
+	<string>A localização é condição para usar o app. Ela é usada só com o app aberto, para o mapa do despacho, o trajeto e a quilometragem do seu trabalho.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

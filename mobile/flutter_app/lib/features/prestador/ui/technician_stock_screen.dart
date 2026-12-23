@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_error.dart';
 import '../../../shared/ui/erp_components.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/prestador_repository.dart';
@@ -418,7 +418,7 @@ class _TechnicianStockScreenState extends ConsumerState<TechnicianStockScreen> {
       leading: Icon(
         Icons.inventory_2_outlined,
         size: 20,
-        color: MobilePill.colorsFor(PillTone.neutral).$2,
+        color: MobilePill.colorsFor(PillTone.neutral, context.psCores).$2,
       ),
       title: item.name,
       meta: ' · ${item.sku} · ${_formatQty(item.available)} ${item.unit}',
@@ -521,7 +521,7 @@ class _StockDetail extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
               ),
@@ -589,7 +589,7 @@ class _DetailField extends StatelessWidget {
             fontSize: 10,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.5,
-            color: ErpMobileTheme.inkFaint,
+            color: context.psCores.textoMudo,
           ),
         ),
         const SizedBox(height: 2),
@@ -601,7 +601,7 @@ class _DetailField extends StatelessWidget {
             fontFamily: mono ? 'monospace' : null,
             fontSize: mono ? 12.5 : 13,
             fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
-            color: ErpMobileTheme.ink,
+            color: context.psCores.texto,
           ),
         ),
       ],

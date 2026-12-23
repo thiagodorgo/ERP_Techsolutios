@@ -11,7 +11,7 @@ export type Appearance = (typeof APPEARANCES)[number];
 export const APPEARANCE_STORAGE_PREFIX = "techsol.aparencia";
 
 /** Padrão por tela (D-APARENCIA-RESPOSTAS (b)): B em Pátios, A nas demais até o dono escolher. */
-export const SCREEN_DEFAULT_APPEARANCE: Readonly<Record<string, Appearance>> = Object.freeze({ patios: "B" });
+export const SCREEN_DEFAULT_APPEARANCE: Readonly<Record<string, Appearance>> = Object.freeze({ patios: "B", "credenciais-autoridade": "B" });
 
 export type AppearancePrefs = Readonly<Record<string, Appearance>>;
 

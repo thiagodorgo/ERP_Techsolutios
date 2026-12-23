@@ -37,6 +37,15 @@ export function parseName(value: unknown): string {
   return assertNonEmptyString(value, "name", 160);
 }
 
+export function parseOptionalTeamType(value: unknown): "operational" | "administrative" | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (normalized !== "operational" && normalized !== "administrative") {
+    throw new TeamError(400, "TEAM_INVALID", "invalid_type", "type must be operational or administrative.");
+  }
+  return normalized;
+}
+
 export function parseOptionalStatus(value: unknown): string | undefined {
   return boundedOptionalString(value, "status", 0, 40);
 }

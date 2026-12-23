@@ -8,6 +8,11 @@ export type DamageGravidade = "leve" | "moderada" | "grave";
 // Ω4C PR-09 — "Tipo de Dano" (enum-app em inglês, rótulo PT-BR na fronteira: Interno/Externo/Ambos).
 export type DamageTipo = "internal" | "external" | "both";
 
+// B-FROTA-DANO-APROVACAO (§4.1/§4.3) — situação da DECISÃO do desconto. `legacy` = dano pré-migração
+// (comportamento antigo); `no_driver` = em garagem/sem motorista; `pending` = proposta aguardando a decisão;
+// `approved`/`rejected` = decidido pelo administrador. Alimenta o selo da linha (CA-16) e a trava do formulário.
+export type DamageDiscountStatus = "legacy" | "no_driver" | "pending" | "approved" | "rejected";
+
 // Ω4C PR-09 — disposição DERIVADA do backend: `statement` = há profissional responsável atribuído (com o
 // desconto lançado no extrato quando há valor a cobrar); `none` = sem responsável. §2.8: o nome do
 // responsável NÃO vem no DTO — é resolvido no front pela lista de Profissionais, JAMAIS a CNH.
@@ -51,6 +56,16 @@ export type Damage = {
   // no extrato desse profissional (RN-EXT-01). `null` = sem responsável.
   readonly responsibleOperatorProfileId: string | null;
   readonly disposition: DamageDisposition;
+  // B-FROTA-DANO-APROVACAO (CA-14/§4.5) — situação da decisão + PROPOSTA de quem registrou. `discountProposed*`
+  // é SEMPRE a proposta; o LANÇADO (após aprovação com ajuste) vive só em `statementDebit.*`. Campos de decisão
+  // são permitidos (allowlist), nunca `discountDecisionActionId`/`tenantId`.
+  readonly discountStatus: DamageDiscountStatus;
+  readonly discountProposedAmount: number | null;
+  readonly discountProposedInstallments: number | null;
+  readonly discountProposedFirstDueDate: string | null;
+  readonly discountDecidedBy: string | null;
+  readonly discountDecidedAt: string | null;
+  readonly discountDecisionReason: string | null;
   readonly data: string;
   readonly gravidade: DamageGravidade;
   readonly descricao: string;
@@ -67,9 +82,40 @@ export type Damage = {
   readonly statementDebit: DamageStatementDebit | null;
   readonly isActive: boolean;
   readonly attachments: DamageAttachment[];
+  // B-FROTA-DANO-APROVACAO F2 (CA-16) — quem registrou o dano (só no DETALHE `GET /:id`; ausente na lista).
+  // A tela usa para DESLIGAR "Cobrar do motorista"/"Não cobrar" para o registrante; o servidor decide (403).
+  readonly createdBy?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
+
+// B-FROTA-DANO-APROVACAO F2 (§4.3) — corpo de `POST /damages/:id/discount-decision`. `client_action_id` é gerado
+// UMA vez por decisão aberta (o reenvio usa o mesmo, replay idempotente). Dinheiro vai como string decimal.
+export type DamageDiscountDecisionPayload =
+  | {
+      readonly client_action_id: string;
+      readonly decision: "charge";
+      readonly amount: string;
+      readonly installment_total: number;
+      readonly first_due_date: string;
+    }
+  | { readonly client_action_id: string; readonly decision: "waive"; readonly reason: string };
+
+export type DamageDiscountDecisionResult = {
+  readonly damage: Damage;
+  readonly statementDebit: DamageStatementDebit | null;
+};
+
+// Rascunho do "Cobrar do motorista" — vem da PROPOSTA de quem registrou e pode ser ajustado.
+export type DamageDiscountChargeDraft = {
+  readonly amount: string;
+  readonly installmentTotal: string;
+  readonly firstDueDate: string;
+  readonly confirmed: boolean;
+};
+
+// Filtros dos blocos/lista pela decisão do desconto (rótulo de UI, nunca o token técnico).
+export type DamageDiscountFilter = "aguardando" | "aprovada" | "nao_cobrado" | "sem_motorista";
 
 export type DamagePagination = {
   readonly limit: number;
@@ -84,6 +130,8 @@ export type DamageData = {
   readonly pagination: DamagePagination;
   readonly source: DamageSource;
   readonly fallbackReason?: string;
+  // F2 (§7) — a consulta respondeu 403: "acesso não permitido".
+  readonly forbidden?: boolean;
 };
 
 // Filtro de situação lógica (compatível com a dense-list: all/active/inactive → is_active).
@@ -128,6 +176,8 @@ export type DamageDraft = {
   readonly responsibleAmount?: number;
   readonly responsibleInstallmentTotal?: number;
   readonly responsibleFirstDueDate?: string;
+  // B-FROTA-DANO-APROVACAO (CA-01) — `true` = "Em garagem — sem motorista" (anula motorista e proposta).
+  readonly inGarage?: boolean;
 };
 
 export type DamageCreatePayload = {
@@ -148,6 +198,8 @@ export type DamageCreatePayload = {
   readonly responsibleAmount?: number;
   readonly responsibleInstallmentTotal?: number;
   readonly responsibleFirstDueDate?: string;
+  // B-FROTA-DANO-APROVACAO (CA-01) — `true` = "Em garagem — sem motorista" (anula motorista e proposta).
+  readonly inGarage?: boolean;
   readonly isActive?: boolean;
 };
 

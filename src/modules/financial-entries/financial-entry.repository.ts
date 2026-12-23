@@ -7,6 +7,9 @@ import type {
   CreateFinancialEntryInput,
   FinancialEntry,
   FinancialEntryAggregateItem,
+  FinancialStatementInput,
+  FinancialStatementItem,
+  FinancialStatementPage,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconcileFinancialEntryInput,
@@ -26,6 +29,10 @@ export interface FinancialEntryRepository {
   // do estorno. B-O6R-02: a rede de banco passou a existir — índice único PARCIAL
   // financial_entries_reversal_of_active_key (migração 20260869000000), backstop do FOR UPDATE do estorno.
   findActiveReversalOf(tenantId: string, originalEntryId: string): Promise<FinancialEntry | undefined>;
+  // B-GRV-ESTORNO-QUITACAO — este lançamento nasceu da quitação de um veículo no pátio? Obrigatória de propósito:
+  // opcional, a ausência dela viraria passagem livre no estorno. Vive aqui (e não numa porta nova) para valer fora e
+  // dentro da transação da exclusão sem abrir segunda conexão.
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean>;
   // B-O6R-02 F4 (Ω6R-DIN-002) — SELECT ... FOR UPDATE do lançamento ORIGINAL dentro da transação do
   // estorno: serializa estornos concorrentes do mesmo original (o 2º bloqueia aqui e o re-check de
   // reversão ativa, DENTRO da tx, o mata com 409 — inclusive concorrente). No InMemory é findById
@@ -43,11 +50,35 @@ export interface FinancialEntryAggregateReader {
   aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]>;
 }
 
-// Leitor da Conta financeira (surrogate da FK composta): resolve moeda/atividade/saldo de abertura da
+// B-LEG-M04-03c (R6.2) — leitor do detentor da chave de idempotência da baixa. FORA do contrato
+// `FinancialEntryRepository` de propósito, no molde do `FinancialEntryAggregateReader` (Ω4-4): a
+// releitura roda DEPOIS do rollback da unidade, pelo repositório base (estado commitado), nunca pelo
+// `ctx.entries` journalado. Implementado pelo InMemory e pelos dois Prisma.
+export interface FinancialEntryReplayReader {
+  findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined>;
+}
+
+// B-LEG-M04-04 F1 — leitor do extrato com saldo corrente por linha (A2). FORA do contrato
+// `FinancialEntryRepository` de propósito (leitura de relatório, não membro da unidade de trabalho), no
+// molde do `FinancialEntryAggregateReader`. Devolve a página bruta: itens cronológicos com
+// `saldoCorrenteCents` (acumulado ANTES de filtro/paginação), totais do recorte, `total` (COUNT separado,
+// devolve linha mesmo em página vazia), `accountBalanceCents` (saldo COMPLETO da conta, E-4) e
+// `boundaryBalanceCents` (saldo antes do limite inferior da janela — o serviço deriva `closing` com ele
+// quando a página vem vazia). Implementado pelo InMemory e pelo Rls Prisma.
+export interface FinancialStatementReader {
+  listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage>;
+}
+
+// Leitor da Conta financeira (surrogate da FK composta): resolve nome/moeda/atividade/saldo de abertura da
 // conta que recebe/paga. InMemory lê o repositório de Contas (mesmo singleton do Ω4-1); Prisma consulta
 // financial_accounts dentro da RLS. undefined ⇒ conta inexistente para o tenant.
 export type FinancialAccountRef = {
   readonly id: string;
+  readonly name: string;
   readonly currency: string;
   readonly isActive: boolean;
   readonly openingBalance: number;
@@ -74,6 +105,15 @@ export function invalidAccountReferenceError(): FinancialEntryError {
   );
 }
 
+export function invalidFinancialCategoryReferenceError(): FinancialEntryError {
+  return new FinancialEntryError(
+    400,
+    "FINANCIAL_ENTRY_INVALID",
+    "invalid_financial_category_reference",
+    "The referenced financial category is not an active, visible HISTORICO category for this tenant.",
+  );
+}
+
 export function accountInactiveError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_inactive", "The referenced financial account is inactive.");
 }
@@ -94,6 +134,13 @@ export function periodClosedError(competencia: string): FinancialEntryError {
 // Replay do MESMO pagamento (mesmo client_action_id do título) → 409 (rede do índice parcial de idempotência).
 export function duplicatePaymentError(): FinancialEntryError {
   return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "duplicate_payment", "A payment with this client action id already exists for this title.");
+}
+
+// B-LEG-M04-03c (R6.4/R6.5) — colisão que NÃO é a repetição do mesmo ator/ação (outro ator, outro
+// valor/conta/meio/data, lançamento antigo sem created_by, ou leitura de classificação falha/ausente).
+// O conflito é OPACO: nunca `details` (não revela lançamento, ator nem organização do detentor).
+export function clientActionConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "A payment with this client action id conflicts with another payment for this title.");
 }
 
 // Estornar o MESMO lançamento 2× → 409 (idempotência por reversal_of).
@@ -166,6 +213,18 @@ export function chequeEntryImmutableError(): FinancialEntryError {
   );
 }
 
+// B-GRV-ESTORNO-QUITACAO — QUITAÇÃO DO PÁTIO NÃO SE DESFAZ PELO FINANCEIRO. Medido: o estorno era aceito, o caixa
+// devolvia o dinheiro, o título reabria e a custódia seguia quitada, com a saída do veículo liberada. Vale nas duas
+// rotas e para qualquer papel; a mensagem não aponta outra porta porque ainda não existe.
+export function yardSettlementEntryImmutableError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "yard_settlement_entry_immutable",
+    "An entry created by a yard settlement cannot be deleted or reversed from the financial module.",
+  );
+}
+
 // B-SAN3-12a (§4.6) — o estado de conciliação mudou entre a leitura do cliente e a gravação (CAS de 0 linhas).
 export function reconciliationStaleError(): FinancialEntryError {
   return new FinancialEntryError(
@@ -176,7 +235,7 @@ export function reconciliationStaleError(): FinancialEntryError {
   );
 }
 
-export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader {
+export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader, FinancialStatementReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -203,6 +262,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     };
     this.entries.set(entry.id, entry);
     return entry;
+  }
+
+  async hasAnyEntries(tenantId: string, accountId: string): Promise<boolean> {
+    return [...this.entries.values()].some((entry) => entry.tenantId === tenantId && entry.accountId === accountId);
   }
 
   async list(input: ListFinancialEntryInput): Promise<ListFinancialEntryResult> {
@@ -293,6 +356,13 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     );
   }
 
+  // B-GRV-ESTORNO-QUITACAO — importação na hora do uso (idioma de `cheque-link-reader.ts`): o módulo de cobrança
+  // importa o financeiro, e um import estático fecharia ciclo. É o MESMO depósito que a quitação grava.
+  async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
+    const { getMemoryManualSettlementStoreForTests } = await import("../charging/charge.repository.js");
+    return getMemoryManualSettlementStoreForTests().hasEntry(tenantId, entryId);
+  }
+
   // B-O6R-02 F4 — no InMemory a leitura travada é o próprio findById (mutex por tenant do runner de
   // memória serializa a unidade; não há tupla mudando por baixo).
   async findByIdForUpdate(tenantId: string, financialEntryId: string): Promise<FinancialEntry | undefined> {
@@ -343,6 +413,71 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       .map(([key, bucket]) => toAggregateItem(input.groupBy === "none" ? null : key, bucket.count, bucket.inflow, bucket.outflow));
   }
 
+  // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha. UMA passada cronológica (occurred_at ASC,
+  // id ASC) calcula o acumulado sobre TODOS os ativos; os filtros decidem SÓ quais linhas voltam e os
+  // totais, e a paginação é aplicada no fim. Centavos por entrada: Math.round(roundMoney(amount) * 100) —
+  // componentes arredondados ANTES de somar (R1/R2, paridade com balance()).
+  async listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage> {
+    const centsOf = (amount: number): number => Math.round(roundMoney(amount) * 100);
+    const signedOf = (entry: FinancialEntry): number => (entry.direction === "in" ? centsOf(entry.amount) : -centsOf(entry.amount));
+
+    const chronological = [...this.entries.values()]
+      .filter(
+        (entry) => entry.tenantId === input.tenantId && entry.accountId === input.accountId && entry.deletedAt == null,
+      )
+      .sort(
+        (left, right) =>
+          left.occurredAt.getTime() - right.occurredAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+      );
+
+    let running = openingBalanceCents;
+    const withSaldo: FinancialStatementItem[] = chronological.map((entry) => {
+      running += signedOf(entry);
+      return { entry, saldoCorrenteCents: running };
+    });
+    const accountBalanceCents = running;
+
+    // Saldo imediatamente antes do limite inferior da janela: opening + Σsigned dos ativos com data civil
+    // < from (monotônico na ordem cronológica → break no primeiro ≥ from é seguro). Sem `from` = opening.
+    let boundaryBalanceCents = openingBalanceCents;
+    if (input.from !== undefined) {
+      for (const item of withSaldo) {
+        if (deriveBusinessDate(item.entry.occurredAt) >= input.from) break;
+        boundaryBalanceCents = item.saldoCorrenteCents;
+      }
+    }
+
+    const filtered = withSaldo.filter((item) => {
+      const entry = item.entry;
+      if (input.direction !== undefined && entry.direction !== input.direction) return false;
+      if (input.reconciled !== undefined && entry.reconciled !== input.reconciled) return false;
+      if (input.divergenceType !== undefined && entry.divergenceType !== input.divergenceType) return false;
+      if (input.paymentMethod !== undefined && entry.paymentMethod !== input.paymentMethod) return false;
+      if (input.category !== undefined && entry.category !== input.category) return false;
+      const day = deriveBusinessDate(entry.occurredAt);
+      if (input.from !== undefined && day < input.from) return false;
+      if (input.to !== undefined && day > input.to) return false;
+      return true;
+    });
+
+    const total = filtered.length;
+    let inflowCents = 0;
+    let outflowCents = 0;
+    for (const item of filtered) {
+      if (item.entry.direction === "in") inflowCents += centsOf(item.entry.amount);
+      else outflowCents += centsOf(item.entry.amount);
+    }
+
+    const ordered = input.ordering === "desc" ? [...filtered].reverse() : filtered;
+    return {
+      items: ordered.slice(input.offset, input.offset + input.limit),
+      totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
+      total,
+      accountBalanceCents,
+      boundaryBalanceCents,
+    };
+  }
+
   reset(): void {
     this.entries.clear();
   }
@@ -360,6 +495,22 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       if (entry.tenantId === tenantId) this.entries.delete(id);
     }
     for (const row of rows) this.entries.set(row.id, { ...row });
+  }
+
+  // B-LEG-M04-03c (R6.2) — o leitor devolve o LANÇAMENTO (o privado abaixo devolve booleano), com o
+  // MESMO filtro: organização + título + chave + lançamento ativo. Nunca atravessa organização.
+  async findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return [...this.entries.values()].find(
+      (entry) =>
+        entry.tenantId === tenantId &&
+        entry.titleId === titleId &&
+        entry.clientActionId === clientActionId &&
+        entry.deletedAt == null,
+    );
   }
 
   private findActiveByClientAction(tenantId: string, titleId: string, clientActionId: string): boolean {
@@ -387,6 +538,11 @@ export function toAggregateItem(bucket: string | null, count: number, inflow: nu
   const roundedIn = roundMoney(inflow);
   const roundedOut = roundMoney(outflow);
   return { bucket, count, inflow: roundedIn, outflow: roundedOut, net: roundMoney(roundedIn - roundedOut) };
+}
+
+/** B-GRV-FIN-DEADLOCK — o banco desfez a gravação por conflito em todas as tentativas (`runLedgerWrite`). */
+export function ledgerConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
 }
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {

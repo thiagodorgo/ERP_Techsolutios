@@ -5930,7 +5930,7 @@ Decisões declaradas pelo orquestrador (§A6) no diário fora do repositório; o
 ## D-DONO-1811-APP-ORG-Q1-Q4 (2026-11-18 10:29 SP) — as respostas Q1 a Q4 do plano B-APP-ORG (itens 69 e 70)
 
 - **Fato (decisão do dono, respostas por seletor):** Q1 **avisa e deixa trocar** com ações pendentes (ficam na organização certa e saem quando ele volta); Q2 **dados já enviados ficam, separados** por organização e pessoa; Q3 **lista completa** de organizações no login, sem busca; Q4 **"Entrar em outra organização"** para a não vinculada (nada religado sozinho).
-- **Efeito:** todas as recomendações do plano `B-APP-ORG` (itens 69 e 70) foram aceitas. *(A Q3 foi refeita em 18/11 10:46: com mais de 3 organizações, o servidor responde sem lista, de propósito, contra enumeração; a pergunta "Manter a segurança" — até 3 organizações o app mostra a lista e, com mais, pede o código — volta ao dono.)*
+- **Efeito:** todas as recomendações do plano `B-APP-ORG` (itens 69 e 70) foram aceitas. *(A Q3 foi refeita em 18/11 10:46: com mais de 3 organizações, o servidor responde sem lista, de propósito, contra enumeração; a pergunta "Manter a segurança" — até 3 organizações o app mostra a lista e, com mais, pede o código — volta ao dono.)* *(Superada em 20/11 pela `D-DONO-2011-APP-ORG-ATIVA-NA-WEB`: o guincheiro não escolhe a organização no app. Ver `C-APP-ORG-69-70-SENTIDO-MUDOU`.)*
 
 ## D-DONO-1811-CLAUDE-UMA-TAREFA (2026-11-18 10:29 SP) — o Claude faz a orquestração e uma tarefa de cada vez até sexta
 
@@ -6087,3 +6087,2030 @@ Decisões declaradas pelo orquestrador (§A6) no diário fora do repositório; o
 - **Fato (decisão do dono):** o dono confirmou em 19/11 que "o 72 fica pronto antes da Fase 6 da AWS" (a fase que cria o 1º administrador da plataforma).
 - **Efeito:** o `B-PLAT-PERMISSAO` deixa de ser item do portão (`D-DONO-1711-72-FORA-DO-PORTAO`), segue como pendência ALTA (`P-PLATAFORMA-PERMISSAO-IGNORADA`) e vira **pré-requisito obrigatório** da Fase 6 da AWS.
 - **Trilha afetada:** `PLANO_SAN3.md` permanece com 71 itens; o gate do portão não muda; muda a ordem de execução na trilha AWS (Fase 6 só começa após o fechamento da pendência).
+
+## D-DONO-2011-RITMO (2026-11-20 09:55 e 10:28 SP) — até 4 tarefas do Claude ao mesmo tempo, nenhum braço parado, e cobrir quem cai com nível alto
+
+- **Fato (palavras do dono):** *"claude, vc eh minha maior ajuda. fazer ate 4 tarefas ao mesmo tempo e nao deixe seus bracos sem tarefa"*; *"vamos aproveitar seus limites renovados"*; *"como sempre, vc cobre quem cair"*; e, às 10:28, *"pode cobrir quem falha com nivel alto e ensine aos seus bracos a trabalhar corretamente"*.
+- **Leitura do orquestrador, declarada (§A6):** são até 4 subagentes Claude, além da orquestração, e cada braço livre recebe tarefa. Antes de todo mandato, os lançadores entregam um caderno de lições dos braços, fora do repositório, com cada regra ligada ao erro real que a criou.
+- **Também no dia:** às 16:10 SP, a ordem *"tenho pressa vamos focar no 60"* e *"forca total ate onde o pc aguentar"*. Efeito: a triagem da J-608 foi antecipada (ata `J-608-b-ass-08c3`).
+
+## D-DONO-2011-ACESSO-POR-MODULO (2026-11-20 15:15 e 15:20 SP) — o mesmo mecanismo da Visão da organização, módulo por módulo
+
+- **Pedido do dono (15:15):** *"eu queria esse mesmo mecanismo por modulo [...] qualquer papel vai ter as opcoes padrao para aquele papel ativadas, as outras todas desativadas"*.
+- **Respostas do dono às 4 perguntas (15:20, no chat):** *"1 ja conserta; 2 ok; 2 ok ma o gestor do cliente ver tudu(ele eh o dono ou gerente do cliente), pode ate fazer as tarefas do financeiro numa eventualidade e com justificativa na hora da ativacao mas o financeiro nas atribuicoes dele eh o padrao; 4 ok"*.
+- **Leitura do orquestrador, declarada (§A6):**
+  - Q1: os acessos extras por módulo nascem já com os 2 níveis (ver e alterar).
+  - Q2: o padrão do perfil não se desliga individualmente.
+  - Q3: concedem o administrador e o gestor, e o gestor só o que ele tem. O gestor (dono ou gerente da organização) vê tudo por padrão e pode ativar o módulo financeiro (alterar) numa eventualidade, com justificativa obrigatória na ativação, registrada na auditoria. Leitura: ele pode ativar para si mesmo; a confirmar no plano. O financeiro continua sendo o padrão do perfil Financeiro.
+  - Q4: o bloco atual (`B-USERS-CONCESSAO-PAINEL`) segue, e o bloco novo `B-USERS-ACESSO-POR-MODULO` generaliza o interruptor para todos os módulos.
+- **Modelo do plano:** Fable, no topo. O dono: *"o fable esta disponivel pra demandas indicadas a ele, use-o com moderacao"*.
+
+## D-DONO-2011-RESPOSTAS (2026-11-20 15:45 SP) — as 3 maquetes do dia aprovadas e as perguntas menores pela recomendação
+
+- **Fato (palavras do dono, no chat):** *"1 esta ox, mas desde que so apareca a tela com varias organizacoes se tiver mais de uma cadastrada e com acesso, se tiver somente uma pula essa tela. 2 a visao ja pedi conserto e ja esta no padrao. 3 completo. 4 vou contigo. siga"*.
+- **Leitura do orquestrador, declarada (§A6), casando a lista das 3 maquetes com o item 4:**
+  1. As 3 opções das telas Entrar e Seleção de organização (`B-APP-ORG`) estão APROVADAS, com uma condição: a Seleção só aparece se a pessoa tem MAIS DE UMA organização cadastrada e com acesso. Com uma só, a tela é pulada. *(Superada em 20/11 pela `D-DONO-2011-APP-ORG-ATIVA-NA-WEB`; ver `C-APP-ORG-69-70-SENTIDO-MUDOU`.)*
+  2. As 3 opções da Visão da organização estão APROVADAS. O mecanismo por módulo segue no `B-USERS-ACESSO-POR-MODULO`.
+  3. As 3 opções da tela de operação da cobrança estão APROVADAS.
+  4. Todas as perguntas menores seguem a recomendação:
+     - Q3-bis = O1 (o código da organização);
+     - `dusers-q1` = (a): não precisa entrar de novo;
+     - `dusers-q2` = (a): a matriz diz que o Suporte vê o painel;
+     - `dusers-q3` = (a): as 3 aparências da tela inteira num bloco próprio;
+     - `dmod-q1` = (a): ver primeiro; *(substituída em 20/11 ~22:55 por (b), ver e alterar de uma vez, confirmada pela `D-DONO-2111-RESPOSTAS-13` item 3)*
+     - `dmod-q2` = (a): o gestor liga para si com motivo, e tudo fica registrado. Soma-se a pendência do bloco que avisa ou impede a mesma pessoa nas duas etapas;
+     - `dmod-q3` = (a): fica ligado até desligar;
+     - `dmod-q4` = (a): a migração da chave "conceder acesso por módulo" está AUTORIZADA.
+- A AWS segue com o dono.
+
+## C-APP-ORG-Q3-REFEITA (registro de CONFLITO, §A2, 2026-11-20) — a Q3 do B-APP-ORG: "lista completa" × "refeita ao dono"
+
+- **Os dois lados:** o mandato da Emenda 1 do plano `B-APP-ORG` dizia que a Q3 era "lista completa no login, sem busca" (`D-DONO-1811-APP-ORG-Q1-Q4`). O registro do orquestrador dizia que, às 10:46 de 18/11, ela foi refeita ao dono como "Manter a segurança" (até 3 organizações, a lista; com mais, pede o código).
+- **O que a emenda fez:** não escolheu lado. Aplicou o padrão "sem resposta" do plano: um texto que diz a verdade, sem mudar o servidor. Levou ao dono o fato medido (o servidor não lista acima de 3) como Q3-bis.
+- **Estado:** RESOLVIDO pela `D-DONO-2011-RESPOSTAS`, item 4: Q3-bis = O1, o código da organização, num bloco próprio depois do `B-APP-ORG`, com junta completa (autenticação). Ligar o item 4 à Q3-bis é leitura do orquestrador, declarada.
+
+## D-08C3-EMENDA3 (2026-11-20 ~16:24 SP) — os 3 arquivos fora do PERMITIDO do B-ASS-08c3 ficam autorizados
+
+- **Fato:** a Emenda 3 do plano do `B-ASS-08c3`, escrita pelo orquestrador na triagem antecipada da J-608, autoriza os 3 arquivos que a C3 achou fora do PERMITIDO (C3-608-01 a 03). Triagem do §C7 item 10(3): não grave e simples, resolvido por emenda, sem reverter código necessário.
+  - `statements/statement.prisma-runtime.ts`: o `saveCredit` grava `amount` (+2 linhas, do conserto do B2-1). Sem a linha, o `CR-PARCIAL-db` falha.
+  - `providers/provider-config.enable-state.typecheck.ts` (novo): é o teste de tipo do EN6t, que só vive em `src/`.
+  - `tests/ass-08-outbox.test.ts` (+72 −1): regressão extra. A única linha removida é um `import` trocado; nenhuma asserção sai.
+- **Efeito:** o PERMITIDO do plano (§8) passa a incluir os 3 caminhos.
+- **Limite declarado:** a autorização veio depois do código (a C3 anotou isso como nota). Ata `J-608-b-ass-08c3`.
+
+## D-USERS-CONCESSAO-EMENDA3 (2026-11-20 ~21:05 SP) — o guarda da matriz entra no PERMITIDO do B-USERS-CONCESSAO-PAINEL
+
+- **Fato:** a verificação `verif-usrcon-fim-cx` (Codex 2, Sol) deu NÃO CONFERIDO só por escopo: `tests/san3-04a-matriz-x-catalogo-guard.test.ts` (+4 −3), sem achado de comportamento e com CI verde.
+- **Por quê:** a Q2 = (a) do dono (`D-DONO-2011-RESPOSTAS`) muda a célula l.34 × support da matriz de qualificada para `read`, e o próprio guarda manda remover a entrada morta. A Emenda 3 do plano autoriza o arquivo como efeito mecânico necessário da Q2. Triagem: não grave e simples. Nada foi afrouxado, e o vermelho-controle (a matriz antiga com o guarda novo) dá `not ok 4 - [B]`.
+- **Efeito no registro:** a `P-SAN3-04A-SUPPORT-SEM-POLITICA` segue aberta, sem a célula l.34, que sai no merge do PR #614.
+- **Divergência registrada (§A2) no apenso da pendência:** a emenda diz que ficam "as outras 2 (l.33 e l.43)", mas o guarda do ramo mantém 6 entradas com essa pendência.
+
+## D-DONO-2011-COMISSAO-FABLE (2026-11-20 ~20:10 SP) — o plano do motor de comissão abre no Fable
+
+- **Fato (palavras do dono):** perguntado se o plano do cálculo de comissão podia abrir no Fable, respondeu *"pode ir de fable"*. É o motor que nunca existiu, da pendência `P-COMISSAO-MOTOR-E-POLITICA`.
+- **Efeito:** o plano `B-COMISSAO-MOTOR` foi escrito por `plan-comissao-fable` (planejador-mestre, Fable, topo), fora do repositório. É bloco de dinheiro, com junta completa. As perguntas de regra vão ao dono com recomendação.
+
+## D-DONO-2011-COMISSAO-TELAS (2026-11-20 ~20:15 SP) — o guincheiro vê a própria comissão no app; a web tem uma página de comissões com BI
+
+- **Fato (palavras do dono):** *"a comissão do guincheiro, ele vai poder ver a dele próprio no app de campo. E ... na web, os operador, o administrador, quem tiver acesso, vai ver as comissões dele numa página própria de comissões, naquele mesmo estilo. Uma lista com todos uns gráficos para ficar bonito. Você sabe que eu gosto de BI no negócio. Clicando na linha lá correspondente ao guincheiro, abre lá uns detalhezinhos, as comissões dele, o que é que tem para receber, quanto foi pago no mês e tal, e tem um botão lá para ver o histórico mais completo."*
+- **Leitura do orquestrador, declarada (§A6):** o app mostra só as comissões da própria pessoa. A web ganha uma página de comissões no padrão `D-PADRAO-BLOCOS-CLICAVEIS`, com gráficos de BI: blocos clicáveis e linha que abre o detalhe do guincheiro (comissões, a receber, pago no mês e o botão "histórico completo"). Quem vê sai da `RBAC_MATRIX.md`. A página tem 3 opções (`D-TELAS-TRES-OPCOES`).
+
+## D-DONO-2011-COMISSAO-A-E-B (2026-11-20 ~20:20 SP) — a comissão do guincheiro se define no cadastro do usuário e no módulo de Comissões
+
+- **Fato (palavras do dono):** *"Na hora de cadastrar o usuário como guicheiro, vai se poder definir o valor da comissão dele. Ou, na aba, no módulo lá de comissões,"* e, em seguida, *"a comissão do guicheiro vai poder ser definida no cenário A e no cenário B."*
+- O cenário A é o cadastro do usuário (perfil de guincheiro ou técnico de campo); o B é o módulo de Comissões.
+- **Leitura do orquestrador, declarada (§A6):** é um dado só, a regra individual, editável pelas duas telas com a mesma permissão, a mesma validação, auditoria com justificativa e histórico. Mudar a regra não reescreve o que já foi calculado.
+
+## D-DONO-2011-COMISSAO-PADRAO-ZERO (2026-11-20 ~20:22 SP) — a comissão nasce zero, em percentual ou valor fixo
+
+- **Fato (palavras do dono):** *"Com relação ao percentual ou valor fixo, isso a priori vai ser definido como zero, mas vai ter como se alterar ou no cadastro de novos usuários ou no módulo de comissões."*
+- **Leitura do orquestrador, declarada (§A6):** a regra nasce zero para todo guincheiro. O sistema aceita percentual e valor fixo, escolhidos por pessoa, editáveis no cadastro e no módulo de Comissões (`D-DONO-2011-COMISSAO-A-E-B`).
+
+## D-DONO-2011-COMISSAO-P1-P4 (2026-11-20 ~20:40 SP) — as respostas às 4 perguntas do plano B-COMISSAO-MOTOR
+
+- **Fato (palavras do dono):** *"1 ok; 2 antes de pagar, o sistema recalcula sozinho. Depois de paga, vira saldo a ser resarcido no proximo pagamento ou na falta de pagamento o financeiro decide.; 3 manter as permissões de hoje e acrescentar que ninguém define a própria comissão. exceto o gestor que mexe em tudo; 4 o valor total da OS (bruto a receber)"*.
+- **Como entram** (registro do orquestrador e §E1.1 da Emenda 1 do plano):
+  - P1 = (b): a comissão vira "a receber" quando a OS concluída é validada.
+  - P2: antes de pagar, o sistema recalcula sozinho. Depois de paga, a diferença vira saldo compensado no próximo pagamento; sem próximo pagamento, o financeiro decide. Muda o desenho, pela Emenda 1.
+  - P3: ficam as permissões de hoje, e ninguém define a própria comissão, exceto o gestor, que mexe em tudo. Muda a trava, pela Emenda 1.
+  - P4: a base é o valor total da OS (bruto a receber).
+- **Leituras do planejador, declaradas (§A6, Emenda 1 §E1.1 e §E1.6):**
+  - A diferença para mais também vai como crédito no próximo pagamento.
+  - "Próximo pagamento" é a próxima liquidação que tenha comissão daquele guincheiro.
+  - "O financeiro decide" são três atos com justificativa: cobrar ou quitar agora, ou baixar.
+  - A exceção da trava vale para `manager` e também para `tenant_admin`, `super_admin` e `platform_admin` ("quem pode o mais pode o menos"). Se o dono quiser só o gestor, é uma linha.
+
+## D-DONO-2011-COMISSAO-SALDO-NEGATIVO (2026-11-20 ~21:12 SP) — o saldo do guincheiro pode ficar negativo; o pagamento nunca é negativo
+
+- **Fato (palavras do dono):** *"Eu penso o seguinte: se o guicheiro ficou devendo, o saldo dele na conta é zero, pode ficar negativo sim. Ele vai ficar devendo a casa."*
+- **Leitura do orquestrador, declarada (§A6):** o pagamento do mês não sai negativo, ou seja, não se tira dinheiro do guincheiro no pagamento. O que não cabe fica como saldo negativo visível na conta dele (ele deve à casa), e a próxima comissão abate esse saldo. Sem próximo pagamento, o financeiro decide.
+- **Como entra:** Emenda 1.1 do plano `B-COMISSAO-MOTOR`.
+  - O saldo negativo não tem piso nem prazo, e é abatido do mais antigo ao mais novo.
+  - A dívida não abatida aparece no módulo de Comissões e no app, não no extrato do profissional. A Emenda 1.1 previa abrir `P-COMISSAO-SALDO-NO-EXTRATO` (BAIXA) para levá-la ao extrato. A Emenda 1.3 dispensa essa pendência, pela `D-DONO-2011-COMISSAO-DIVIDA-NO-EXTRATO`, e ela não abre.
+
+## D-DONO-2011-COMISSAO-SALDO-SO-SINAL (2026-11-20 ~21:30 SP) — o saldo negativo aparece só com o sinal, sem "deve à casa"
+
+- **Fato (palavras do dono):** *"nao precisa mostrar "o app mostra "Saldo: −R$ X · deve à casa" o deve a cesa, so o sinal de negativo."*
+- **Efeito:** o saldo negativo aparece só com o sinal (por exemplo, "Saldo: −R$ 50,00"), sem o texto "deve à casa", no app e na web. Vale para a Emenda 1.1 do `B-COMISSAO-MOTOR`, para o `B-COMISSAO-WEB` e para o `B-GUI-07`. Na liquidação, o texto fica "A pagar agora: R$ 0,00 · saldo −R$ X".
+- **Como entra:** Emenda 1.2 do plano, escrita pelo orquestrador. Ela muda só o texto das telas; servidor, contas e testes de dinheiro não mudam. O `state` técnico que o servidor devolve (ex.: `owes`) nunca aparece na tela (§3).
+- **Leitura do orquestrador, declarada (§A6):** o indicador web "Devem à casa" também perde o texto e passa a algo como "Saldo negativo" (quantos guincheiros e a soma). O rótulo final se confirma na maquete das 3 opções.
+
+## D-DONO-2011-COMISSAO-DIVIDA-NO-EXTRATO (2026-11-20 ~21:35 SP) — a dívida só vai ao extrato quando é consolidada, já como desconto; a exceção é a baixa da dívida perdida
+
+- **Fato (palavras do dono):** *"Sobre a dívida que ainda não abatida, aparece no modo de comissões e no app. Mas não no extrato profissional. Vamos partir da premissa que o módulo comissões, que alimenta o extrato do profissional, e essa dívida, essa pendência, não está consolidada ainda no módulo comissões. Quando tiver consolidada, vai para o extrato profissional, mas já reduzindo o valor que ele teria que receber corretamente. Salvo quando o administrativo validar essa dívida e falar que o guicheiro deixou de trabalhar no pátio e não se tem mais contato com ele."*
+- **Efeito (Emenda 1.3 do plano `B-COMISSAO-MOTOR`):**
+  - O desenho da Emenda 1.1 fica confirmado. A dívida em aberto vive no módulo de Comissões e aparece no app; vai ao extrato do profissional só quando é consolidada num pagamento, já como desconto no valor a receber.
+  - A `P-COMISSAO-SALDO-NO-EXTRATO` **não abre**.
+  - A exceção é a baixa da dívida perdida (o guincheiro saiu e não há contato). É a ação "baixar" da rota com `commissions:adjust` da Emenda 1, com justificativa obrigatória e auditoria; o saldo vai a zero sem lançamento no extrato. O motivo "o guincheiro saiu, sem contato" entra como opção da justificativa.
+  - Testes: entra uma mutação nova, em que a baixa sem justificativa tem de ser recusada.
+- **Leitura do orquestrador, declarada (§A6):** "o administrativo" é quem já tem a permissão de ajuste, ou seja, o administrador e o financeiro, a confirmar com o dono. Se ele quiser outro papel, a mudança é uma linha do catálogo e da matriz.
+- **Emendas do texto das telas e da dívida:** a 1.2 (`D-DONO-2011-COMISSAO-SALDO-SO-SINAL`) e a 1.3 (esta).
+
+## D-DONO-2011-COMISSAO-MIGRACAO-INDICES (2026-11-20 ~21:12 SP) — autorizada a migração dos 4 índices únicos parciais do motor de comissão
+
+- **Fato (palavras do dono):** *"pode fazer a migração pequena, que só cria 4 índices no banco."*
+- **Efeito:** está AUTORIZADA a migração aditiva `<data>_commission_engine_uniques` (§E1.9 da Emenda 1 do `B-COMISSAO-MOTOR`). São só os 4 índices únicos parciais, com `BEGIN;`/`COMMIT;`, sem `CONCURRENTLY`; nada em `schema.prisma`, nada apagado. O rollback é o `DROP INDEX` dos quatro.
+- **Como entra:** Emenda 1.1 do plano. A migração vai no PR1, e a `P-COMISSAO-REGRA-SEM-INDICE` não abre.
+
+## CRIT-COMISSAO-CX3 (2026-11-20 20:54 SP) — a 1ª crítica do plano B-COMISSAO-MOTOR: VOLTA, e a decisão por defeito
+
+- **Crítica:** `crit-comissao-cx3` (critico-adversarial, GPT-5.6 Sol, nível menor, outra casa que o autor Fable). Foi por execução em worktree próprio, sobre a `origin/main` `769f29d6`.
+- **Veredito:** **VOLTA**, com 13 defeitos:
+  - 7 graves incondicionais: D-COM-01 a 06 e D-COM-08;
+  - 3 altos: D-COM-09 a 11;
+  - 3 condicionais às alternativas que o dono não escolheu: D-COM-07, 12 e 13.
+- **Decisão por defeito** (Emenda 1 do plano, §E1.2; cada achado re-medido na `origin/main` antes de aceitar): **10 aceitos** (um em parte), **0 recusados**, **3 caem** pelas respostas do dono.
+  - D-COM-01 aceito: uma comissão viva por OS, com trava exclusiva da linha da OS e índices únicos parciais (agora autorizados).
+  - D-COM-02 aceito: espaço reservado do motor, que a rota antiga recusa.
+  - D-COM-03 aceito: a liquidação relê a base sob a trava da OS.
+  - D-COM-04 aceito: a liquidação de cada guincheiro vira uma transação.
+  - D-COM-05 aceito: predicado explícito de organização em toda consulta, com teste sob conexão que ignora o isolamento e mutação.
+  - D-COM-06 aceito: a rota antiga não é segunda porta, e a trava da própria comissão fica num ponto só.
+  - D-COM-07 cai: o dono respondeu "manter as permissões de hoje".
+  - D-COM-08 aceito em parte: abre `src/modules/professional-statements/**` no mínimo; `work-order-financials/**` continua proibido.
+  - D-COM-09 aceito: `tests/job-worker-bootstrap.test.ts` entra no PERMITIDO.
+  - D-COM-10 aceito: a suíte inteira roda no fim de cada fatia, e o bloco é partido em dois PRs.
+  - D-COM-11 aceito: a F0 ganha as medições que faltavam e roda antes de qualquer código.
+  - D-COM-12 cai: P1 = (b).
+  - D-COM-13 cai: P4 = o valor total da OS.
+- **Próximo passo:** a Emenda 1 vai a uma segunda crítica em outra casa.
+
+## D-DONO-2011-UMA-TELA-POR-LOTE (2026-11-20 ~22:00 SP) — telas novas por lote, com saída de uma tela
+
+- **Falas do dono (verbatim):** *"as telas que faltam você vai passar um lote para mim, por exemplo, lote do estoque, aí eu beleza, aí a gente vai tela por tela definindo quais itens e o que mostrar nessas telas, para você só ter que fazer uma tela ao invés de três"*; e *"[as] que tem as três aparências aprovadas, vamos manter. Isso vai servir só para as novas. Vale também para o app. Claro, tem que deixar na ordem. A ordem dos lotes tanto faz."*.
+- **Regra (4 linhas):**
+  - Para telas sem 3 aparências aprovadas (web e app), o orquestrador apresenta ao dono um lote por módulo em artefato com estado atual, desenho aprovado e recomendação de itens por tela (mostrar, indicadores, filtros e abertura ao clique), com resposta tela a tela no seletor.
+  - Cada tela nova sai UMA, no padrão do sistema (§4 itens 1 a 6); não há maquete de 3 opções nem entrega de 3 aparências para essas telas.
+  - Telas que já têm 3 aparências aprovadas ficam como estão, com seletor de aparência por usuário.
+  - "Tem que deixar na ordem" é leitura declarada do orquestrador para manter a tela arrumada no padrão do sistema; a ordem dos lotes é do orquestrador; lote e tela seguem `D-DESIGN-SO-CLAUDE`.
+- **Atualização de decisões:** atualiza `D-TELAS-TRES-OPCOES`, `D-APARENCIA-POR-USUARIO` e `D-TELAS-SAEM-COM-TRES` só para as telas novas.
+
+## Registro de 20/11 (fim da noite) e 21/11 — redator `reg-2111-cl` (Claude Opus, nível menor, declarado)
+
+As entradas abaixo vêm do registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`), das emendas do `B-APP-ORG` e do `B-GRUPO-GESTOR` (`~/erp-pausa-2026-10-03/planos/`) e das verificações em `~/erp-pausa-2026-10-03/revisoes/`. As horas são de São Paulo. Onde o redator deu um ID que o registro não trazia, ele diz isso na entrada.
+
+## D-APP-ORG-A8A (2026-11-20 ~21:55 SP) — o B-APP-ORG entrega a opção padrão de Entrar e de Seleção de organização
+
+- **Fato:** a Emenda 1 §A8 do plano `B-APP-ORG` mandava gravar esta linha em `decisoes.md` antes do merge: *"B-APP-ORG entrega a opção padrão de Entrar e Seleção de organização; a B e a C vão para o AP-5 (Emenda 1 §4.2)"*. A Emenda 1.6.1 (orquestrador) mudou o caminho: a linha entra pelo PR de registro, e não pelo ramo do bloco, para não conflitar com o #615, que estava aberto.
+- **Efeito:** a linha fica registrada aqui. A falta dela no head do #613 não bloqueou a junta J-613 (C3.F3 da Emenda 1.6.1).
+- **Nota do redator:** a tela Seleção de organização sai do app no `B-APP-ORG-2` (ver `C-APP-ORG-69-70-SENTIDO-MUDOU`, abaixo). O AP-5 só vale para o que restar dela.
+
+## D-DONO-2011-TRACCAR-MVP-DEZ (2026-11-20 ~22:05 SP) — o Traccar de ponta a ponta com prioridade alta, no início de dezembro
+
+- **Fato (palavras do dono):** *"Claude também cria um artefato para o tracar, para a gente terminar a configuração do tracar de ponta a ponta e isso tem uma alta prioridade. Esse sistema tem que ficar pronto no início de dezembro. O MVP tem que estar pronto no início de dezembro. Isso tem uma importância alta."*
+- **Efeito:** o plano comprimido `plano-TRACCAR-MVP-DEZ` (Fable, fora do repositório) foi escrito às 22:35, com 6 perguntas ao dono no seletor. Ele depende de a conta AWS sair da verificação.
+- **Depois:** a `D-DONO-2111-RESPOSTAS-13` (itens 11 e 12) respondeu duas dessas perguntas, e a `D-DONO-2111-RECORTE-MVP` tirou o Traccar do MVP mínimo: ele vem logo depois.
+
+## D-DONO-2011-ROTAS-NO-MAPA (2026-11-20 ~22:40 SP) — distância e tempo do técnico até o chamado no mapa operacional
+
+- **ID dado pelo redator:** o registro traz o pedido sem ID.
+- **Fato (palavras do dono):** *"um artefato com sua análise para fazer a distância e o tempo de deslocamento do técnico até o chamado na página do mapa operacional. Colocar algum API paga ou um modelo open source que funcione com um padrão bem elevado ... Usar serviço da AWS, pegar um SDK privado para tentar fazer acontecer esse negócio."*
+- **Efeito:** a pesquisa (agente-pesquisador-web) recomendou o Amazon Location Routes, que exige o mapa base da AWS e não se mistura com dado ODbL. As 4 perguntas foram ao seletor. Por ser serviço pago, ele precisa de PD e de junta unânime de 5 antes de ligar (§C7.1).
+- **Depois:** a Q7 do recorte do MVP (`D-DONO-2111-RECORTE-MVP-RESPOSTAS`) pôs a rota de rua no MVP.
+
+## C-APP-ORG-69-70-SENTIDO-MUDOU (registro de CONFLITO, §A2, 2026-11-20 ~22:55 SP; no chat, `C-APP-ORG-SEM-ESCOLHA`) — o guincheiro não escolhe a organização no app
+
+- **Os dois lados:**
+  - a decisão F (a) de 17/11, a `D-DONO-1811-APP-ORG-Q1-Q4` e a `D-DONO-2011-RESPOSTAS` (item 1: *"1 esta ox, mas desde que so apareca a tela com varias organizacoes se tiver mais de uma cadastrada e com acesso"*) pediam que o guincheiro escolhesse e trocasse de organização no app. É o que o #613 entregou;
+  - às 22:55 de 20/11 o dono disse: *"o guicheiro, ele, quando for fazer login no app de campo, ele não vai escolher a organização. A organização quem vai escolher é o operador da web, quem deu acesso para ele. Isso vem do back-end. Isso ele não escolhe."*
+- **Como foi tratado:** o orquestrador registrou o conflito sem consolidar, segurou o merge do #613 e perguntou ao dono. A resposta está na `D-DONO-2011-APP-ORG-ATIVA-NA-WEB`.
+- **Resolução:** vale a mais nova, porque é decisão explícita do dono (§A1). As anteriores ficam no registro, marcadas como superadas, sem apagar (Emenda 1.7 §6). O código do #613 fica como base, e os itens 69 e 70 mudam de critério e não fecham com ele.
+
+## D-DONO-2011-APP-ORG-ATIVA-NA-WEB (2026-11-20 ~22:58 e ~23:01 SP) — o app entra direto nas organizações que a web ativou
+
+- **Fato (palavras do dono):** às 22:58, *"A"* (uma organização ativa por vez, escolhida na web). Às 23:01: *"Só um detalhe, o operador da web pode selecionar mais de uma organização para o guincheiro, para ele receber o chamado de mais de uma organização. Chamados e comissões, né?"*
+- **Efeito:** o guincheiro pode estar ativo em várias organizações ao mesmo tempo, escolhidas na web, e recebe os chamados e as comissões de todas. O app não escolhe: entra direto. Resolve o `C-APP-ORG-69-70-SENTIDO-MUDOU`.
+- **Leitura do orquestrador, declarada (§A6):** a forma das 23:01 é a opção C (todas juntas), não a A pura. Ela vale com esta forma.
+- **Como entra:** Emenda 1.7 do plano `B-APP-ORG` (Fable): o #613 mergeia como base, e o `B-APP-ORG-2` (app) e o `B-APP-ORG-2S` (servidor) entregam os itens 69 e 70 com o critério novo. A tela Seleção de organização sai do app (`P-APP-ORG-ESCOLHA-SAI`).
+- **Acesso por módulo:** na mesma conversa, a resposta `dmod-q1 = b` (ver e alterar de uma vez) substituiu a leitura anterior ("ver" primeiro). A `D-DONO-2111-RESPOSTAS-13` (item 3) a confirmou.
+
+## D-DONO-2011-GESTOR-DO-GRUPO (2026-11-20 ~23:10 a ~23:35 SP) — o gestor dos pátios de um grupo, com um painel próprio e prioridade altíssima
+
+- **Fato (palavras do dono, 23:10; íntegra em `~/erp-pausa-2026-10-03/planos/req-B-GRUPO-GESTOR.md`):** *"o gestor da organização é um gestor global de todos os pátios. Ele é um sócio majoritário de todos os pátios ... pode dar permissão a quem for, é tipo o usuário master ... Cada organização tem suas contas. E isso vai no caixa de cada organização. E o gestor vê os dados financeiros só daquela organização e vê de todas ... Vamos ter que criar uma tela para o gestor, para ele ver todas as organizações ... e pode selecionar uma e ver essas coisas só de uma. Documento que vamos precisar dessa tela para o gestor dos pátios. Não tem nada a ver com o gestor da plataforma, no caso eu, o dono."*
+- **Prioridade (`D-DONO-2011-GESTOR-GRUPO-PRIORIDADE`, 23:14):** *"E as telas que eu falei do gestor, da plataforma, que ele pode ver os dados financeiros do grupo e individualmente de cada pátio, elas têm a prioridade altíssima. Tem que sair antes de tudo."* **Leitura do orquestrador, declarada (§A6):** "do gestor" é o gestor do grupo das 23:10, e a 1ª entrega é o painel só de leitura com o financeiro.
+- **APIs do grupo (23:16):** *"Mais uma coisa, a API de pagamento e a API de nota fiscal do grupo é uma só. E vai ser compartilhada com todos os pátios daquele grupo."* Confirma a `D-CNPJ-UNICO-FILIAIS-DOIS-MODOS` (02/11). Hoje a configuração do provedor é global da plataforma, o que vira a `P-GRUPO-PROVEDOR-COMPARTILHADO`.
+- **Resposta `dgrp-q4` (23:35):** *"o gestor do grupo ele vai gerir os patos. O gestor da plataforma, o Cloud billing, vai gerir a plataforma"*. **Leitura do orquestrador, declarada (§A6):** são dois papéis separados; o gestor do grupo não vê a cobrança da plataforma. A `D-DONO-2111-RESPOSTAS-13` (item 7) confirmou que o grupo é o mesmo cadastro (`EconomicGroup`).
+- **Como entra:** plano `B-GRUPO-GESTOR` (Fable) com as Emendas 1, 2, 3 e 3.1, fora do repositório. É junta completa e não cria papel novo no catálogo. Pendência `P-GRUPO-GESTOR-PAINEL`.
+- **Depois:** a `D-DONO-2111-BLOQUEANTES-PRIMEIRO` pôs os itens 69 e 70 na frente do painel.
+
+## D-DONO-2011-GUINCHEIRO-UM-LOGIN (2026-11-20 ~23:35 SP) — o guincheiro tem um login só
+
+- **Fato (palavras do dono, resposta `dapp17-q2`):** *"nao vai ser possivel um guincheiro com varios logins juntar todos, ele vai ter que escolher um e a operacao lhe dar acesso aos chamados dos patios por esse login"*.
+- **Efeito:** a operação de cada pátio dá a esse mesmo login o acesso aos chamados do pátio. Não existe juntar contas no app. Substitui a recomendação "Adicionar organização" da Emenda 1.7 (Q2).
+
+## D-DONO-2011-EMAIL-UNICO-NO-GRUPO (2026-11-20 ~23:38 SP) — dentro de um grupo, um e-mail é um usuário só
+
+- **Fato (palavras do dono):** *"No mesmo grupo não vai ser possível criar mais de um usuário com o mesmo e-mail. Tipo assim, eu vou criar login para e técnico de campo. Eu crio o login se ele tiver o login com o mesmo e-mail em outro pátio do mesmo grupo, não vai ser possível criar esse login."*
+- **Efeito:** a criação é recusada quando o e-mail já tem login noutro pátio do mesmo grupo; o caminho é dar acesso ao login que existe.
+- **Leitura do orquestrador, declarada (§A6):** fora do grupo, a regra de hoje continua. A recusa não revela dado do outro pátio além de "este e-mail já tem acesso no grupo".
+- **Depois:** a `D-DONO-2111-TRAVA-EMAIL-ANTES` pôs a trava antes dos itens 69 e 70.
+
+## D-DONO-2011-CRIACAO-CANCELA-O-MAIS-NOVO (2026-11-20 ~23:42 e ~23:46 SP) — na corrida de criação com o mesmo e-mail, a mais nova é cancelada
+
+- **Fato (palavras do dono):** às 23:42, *"Na hora da criação de um usuário, vai gerar um log. Esse log vai gerar um ID. Esse ID é único. Mediante esse ID, quem tiver o ID mais moderno ele é cancelado. Entendeu minha ideia?"* O orquestrador propôs uma trava por chave no banco; às 23:46 o dono escolheu: *"Cancela o mais novo."*
+- **Efeito:** as duas criações ficam registradas com ID único e ordenado, e a mais nova é cancelada. O desenho tem de fechar a janela em que os dois logins existem: o login recém-criado só fica utilizável depois da conferência, e a senha do cancelado nunca é entregue. Substitui a proposta da trava do orquestrador.
+- **Como entra:** a tabela do registro de criações (Emenda 1.7.2), autorizada pela `D-DONO-2111-RESPOSTAS-13` (item 1).
+
+## D-DONO-2011-LOGIN-DO-GRUPO (2026-11-20 ~23:52 SP; corrigida em 21/11 ~00:05; SUBSTITUÍDA em 21/11 ~11:05) — quem decide desativar o técnico de mais de um pátio
+
+- **Fato (palavras do dono, 23:52):** *"A senha figa com o gestor, o patio vai pedir para desativar o tecnico, como ele esta em mais de um patio a decisao vai para o gestor. se so tiver em um patio, o patio que decide. isso gera mais alguns componentes na pagina do gestor"*.
+- **Correção (21/11 ~00:05):** *"Eu não estou gostando desse texto com a senha com o gestor do grupo, que na verdade não é a senha, o poder de decisão fica com o gestor do grupo, né? Ele que decide se faz ou se não faz a desvinculação do técnico."* A senha e o login continuam do técnico; o que ficava com o gestor do grupo era o poder de decisão sobre a desvinculação.
+- **Substituída** pela `D-DONO-2111-PATIO-COMANDA-O-SEU` (D1): cada pátio ativa e desativa só para si. As pendências do #613 que citam esta decisão (`pendencias.md`, apensos de 20/11) leem-se com a D1.
+
+## D-DONO-2111-RESPOSTAS-13 (2026-11-21 ~00:30 SP) — as 13 perguntas da noite
+
+- **Fato (palavras do dono):** *"1ok; 2 ok; 3 b; 4 b; 5a; 6b; 7a; 8a, 9a; 10a; 11b; 12a; 13 ainda esperando"*.
+- **Efeito, item a item:**
+  1. autorizada a migração do `B-APP-ORG-2S`: o modo de vínculo "concessão" e a tabela do registro de criações (Emenda 1.7.2);
+  2. autorizada a migração da 2ª entrega do `B-GRUPO-GESTOR`: as tabelas do gestor do grupo e dos pedidos de desativação. Os pátios de cada grupo continuam cadastrados pela plataforma;
+  3. acesso por módulo: (b) ver e alterar de uma vez. O que "alterar" quer dizer em Cadastros e Pátios é pergunta ao dono antes do dev;
+  4. Painel do Grupo: (b) só com o papel "Gestor do grupo", e a 1ª entrega passa a incluir o papel (Emenda 2);
+  5. (a) quem marca o "Gestor do grupo" é a plataforma;
+  6. (b) tudo já, inclusive o SLA e os funcionários;
+  7. (a) o grupo do painel é o mesmo cadastro (`EconomicGroup`), com papéis e telas separados da plataforma;
+  8. (a) o lote do Painel do Grupo aprovado (8 itens, ajustados ao que o servidor tem);
+  9. (a) guincheiro em várias organizações: dentro do grupo no MVP; fora do grupo, depois;
+  10. (a) "ativo no pátio" é o usuário ativo de hoje;
+  11. Traccar P2: (b) a porta abre antes, só com os 2 aparelhos cadastrados à mão;
+  12. Traccar P3: (a) a frota sempre visível vem como 2ª entrega, logo depois do MVP;
+  13. AWS: ainda em verificação.
+
+## D-DONO-2111-RECORTE-MVP (2026-11-21 ~00:21 e ~00:45 SP) — o mínimo do MVP
+
+- **Fato (palavras do dono):** *"vamos terminar os bloqueantes configurar a AWS aí você vai priorizar o que eu pedi primeiro, o painel do gestor ... e a gente vai fazer um recorte do sistema para o MVP ... Mas o app de campo, o mapa de chamado, e o pátio tem que estar 100%, tem que estar funcionando. Esse é o mínimo do MVP"* e *"[o Traccar] não vai estar no MVP mínimo, mas o painel de alocação de chamado, o mapa operacional, vai ter que estar conversando com o celular e com as rotas tracejadas, tudo no padrão. A rota tracejada somente na parte web. O app de campo eu estou pensando como é que nós vamos fazer, que tem que aprontar ele e ele está 100% com a estrada que nós temos hoje."* E às 00:21: *"Documenta essa conversa. Amanhã de manhã, a primeira coisa que vamos fazer é planejar isso, beleza?"*
+- **Leitura do orquestrador, declarada (§A6):** a ordem é os bloqueantes do portão, a AWS, o Painel do gestor do grupo e o recorte. O MVP mínimo é: (1) o app de campo funcionando 100% com a estrutura de hoje; (2) o mapa operacional e o painel de alocação conversando com o celular do guincheiro, com a rota tracejada e o tempo, só na web; (3) o pátio 100%. O Traccar sai do MVP mínimo. Até a conta AWS, a linha reta tracejada de hoje é o plano B das rotas.
+- **Depois:** as respostas das 12:31 (`D-DONO-2111-RECORTE-MVP-RESPOSTAS`).
+
+## D-DONO-2111-BLOQUEANTES-PRIMEIRO (2026-11-21 ~10:00 SP) — os itens 69 e 70 antes de tudo
+
+- **Fato (palavras do dono):** *"e os bloqueantes que a gente vinha matando? O número 60, já foi feito. Tá faltando só o os 69 e o 70. Como é que tá? Eu quero concluir os bloqueantes primeiro. Vamos nessa."* E às ~11:07: *"vamos fechar os bloqueantes do portao, ALTA PRIORIDADE"*.
+- **Leitura do orquestrador, declarada (§A6):** os braços vão primeiro para o 69 e o 70 (`B-APP-ORG-2` e `B-APP-ORG-2S`). O Painel do gestor do grupo segue com a capacidade que sobrar, e o recorte do MVP vale depois dos bloqueantes.
+
+## D-DONO-2111-COMISSAO-NO-70 (2026-11-21 ~10:55 SP; pergunta D7) — a comissão entra no item 70
+
+- **Fato (palavras do dono):** *"a comissão saiu do critério do 70. Sem eu decidir, pode [botar] ela. Comissão entra no 70. A aba comissões no app com um bloco por pátio. Sobre rotas que já existem."*
+- **Efeito:** o critério do 70 mantém "cada chamado, envio e comissão aparece com a organização dele" (Emenda 1.7 §6). A aba Comissões entra no `B-APP-ORG-2`, com um bloco por pátio, sobre as rotas que já existem (`GET /commissions/calculations/mine` e `/statements/my-summary`). Fecha o achado CA18-01 da crítica da Emenda 1.8.
+
+## D-DONO-2111-TRAVA-EMAIL-ANTES (2026-11-21 ~10:56 SP; pergunta D5) — a trava do e-mail único entra antes, já valendo
+
+- **Fato (palavras do dono):** *"No CA18-02, a trava entra antes. Tem que entrar já valendo essa trava."*
+- **Efeito:** o registro de criações e o e-mail único no grupo (Emenda 1.7.2, desenho do dono de 20/11) entram antes do 69 e do 70, já valendo no merge. Os achados CA17-03 e CA17-04 voltam ao caminho crítico. A Emenda 1.8.1 (Fable) foi escrita com a D5 e a D7.
+
+## D-DONO-2111-DECISAO-E-LIMITE (2026-11-21 ~10:57 SP) — a decisão do dono é LIMITE do plano
+
+- **Fato (palavras do dono):** *"O que é que está acontecendo que eu falo uma coisa e você decide por outro caminho? Como aconteceu aí no CA18."*
+- **Causa, declarada pelo orquestrador:** a Emenda 1.8 (Fable) cortou a comissão do critério do 70 e adiou a trava do e-mail único, duas regras do dono, com "sem resposta, vale a recomendação". O orquestrador repassou e recomendou adiar. Minutos depois repetiu o padrão no pedido da Emenda 1.8.1 ("valem as recomendações"): esse trabalho foi parado antes de escrever qualquer coisa e relançado com a regra no prompt.
+- **Regra:** a decisão do dono é LIMITE do plano. Nenhum plano corta, adia ou relaxa uma decisão dele para caber em data. Se a regra custa caro, pergunta-se ANTES, com o custo, e até a resposta vale a regra dele. Recomendação nunca vira padrão sobre decisão do dono. Pergunta aberta fica parada, e o código que depende dela espera.
+- **Como entra:** no contrato, §A2 do `CLAUDE.md` e o espelho no `AGENTS.md`, neste PR de registro. Fora do repositório, na memória do orquestrador e nas lições injetadas nos lançadores dos braços.
+
+## D-DONO-2111-PATIO-COMANDA-O-SEU (2026-11-21 ~11:05 SP; perguntas D1, D3-1, D3-2 e D6) — cada pátio ativa e desativa só para si
+
+- **Fato (palavras do dono):** *"d1 = Vamos fazer o seguinte, cada pátio pode ativar ou desativar aquele usuário. Só vai ser possível fazer login no pátio que for ativado. Se o usuário tiver mais de um pátio, cada pátio só comanda as ações dele. Por exemplo, se o pátio norte desativar o técnico, Ele ainda fica habilitado no pátio centro. d3-1 a; d3-2 a; d6 a"*.
+- **Efeito:**
+  - **D1** substitui a `D-DONO-2011-LOGIN-DO-GRUPO` (e a correção das 00:05). Desativar no pátio que criou o login não derruba os outros, então o login tem de sobreviver à desativação do pátio de origem. Entra no 69 e no 70, e o dono foi avisado do custo;
+  - **D3-1 = a:** os e-mails do pátio que sai do grupo param de contar na hora;
+  - **D3-2 = a:** os acessos entre o pátio que sai e os que ficaram caem na hora (vira a fatia `B-APP-ORG-2S-c`);
+  - **D6 = a:** o e-mail do desativado não fica livre; reativa-se o login.
+- **Como entra:** Emenda 1.8.1 (Fable). A D1 sai pela cópia da credencial na concessão, sem migração além das duas autorizadas, medida em Postgres. O orquestrador conferiu contra o registro que nenhuma regra do dono foi cortada.
+
+## D-DONO-2111-P1-P2-P3-SENHA (2026-11-21 ~12:31 e ~12:33 SP) — a senha do técnico de mais de um pátio
+
+- **ID do conjunto dado pelo redator;** os três IDs abaixo são do registro.
+- **Fato (palavras do dono, 12:31):** *"p3 sim; p2 [v]ale nos dois, mas tem que ter os criterios para senha provisoria como tempo de validade e etc; ; p1 a"*. E às 12:33, sobre os critérios propostos: *"1 ok; 2 ok o resto ok"*.
+- **`D-DONO-2111-P3-UMA-SENHA`:** um login e uma senha em todos os pátios. O pátio que desativou continua mandando, e o técnico, ao voltar, entra com a senha atual.
+- **`D-DONO-2111-P2-PROVISORIA-VALE-NOS-DOIS`:** dar acesso a um login com senha provisória é permitido, e ela vale nos dois pátios, com critérios. Os critérios aprovados às 12:33: validade de 24 h; serve só para trocar a senha; invalida quando o técnico troca; gerada pelo sistema e mostrada uma vez; 5 tentativas; auditoria sem o valor.
+- **`D-DONO-2111-P1-QUALQUER-PATIO-REDEFINE`:** qualquer pátio em que o técnico está ativo redefine a senha, e a provisória vale em todos. O dono foi avisado de que isso desfaz a `D-USERS-1` para esse técnico (a proteção contra tomada de conta entre organizações). A mitigação são os critérios da P2 e a auditoria.
+- **Como entra:** Emenda 1.8.3 (Fable), sem migração nova (as 24 h saem do `password_updated_at`). As 4 leituras que o planejador levou ao dono estão nas `D-DONO-2111-P2-LEITURA1` a `LEITURA4`.
+
+## D-DONO-2111-RECORTE-MVP-RESPOSTAS (2026-11-21 ~12:31 a ~12:35 SP) — as respostas Q1 a Q8 do recorte do MVP e o SLA
+
+- **ID dado pelo redator;** `D-DONO-2111-Q5-PATIO-LIBERA` é do registro.
+- **Fato (palavras do dono, 12:31):** *"sla ok. Recorte do MVP na recomendacao, q3 ja entra; q4 ja [n]o mvp; q5 o gestor pode ate fazer alguma coisa, dando o acesso a ele ou a outro ususario, mas no padrao ele nao entra em operacao.; q6 web; q7 rota de rua"*. E às 12:35: *"o pátio libera o veículo. Lembrando que o gestor tem controle total da plataforma, ele pode dar acesso a quem ele quiser ou a ele mesmo para liberar um veículo."* (a transcrição chegou como "ou pato libera"; leitura do orquestrador, declarada: "o pátio").
+- **Efeito:**
+  - **SLA do Painel do Grupo:** tempo de chegada, da abertura ao "No local", com a média do mês. Fecha a pergunta do `B-GRUPO-GESTOR`;
+  - **Q1 e Q8:** já respondidas pelo 69 e pelo 70;
+  - **Q2:** devolve ao despacho (a recomendação);
+  - **Q3:** o push entra já no MVP;
+  - **Q4:** o pagamento on-line pelo gateway entra já no MVP. É serviço externo pago: PD e junta unânime de 5 (§C7.1);
+  - **Q5 (`D-DONO-2111-Q5-PATIO-LIBERA`):** liberar o veículo é ação do pátio. No padrão, quem tem é o operador. O gestor tem controle total e pode dar a permissão de liberar a qualquer usuário, inclusive a si; no padrão, ele não entra na operação. A permissão de liberar é atribuível pelo gestor, e não fixa num papel. A divisão recomendada vale: o operador recebe, faz a vistoria e a vaga; o financeiro dá a baixa;
+  - **Q6:** pela web;
+  - **Q7:** rota de rua (Amazon Location; depende da AWS; serviço pago, PD e junta de 5).
+- **"o resto ok" (12:33):** a PD e a junta de 5 para o gateway (Q4) e para o Amazon Location (Q7), e o MVP mínimo para cerca da metade de dezembro, a replanejar depois dos bloqueantes.
+
+## D-DONO-2111-BRACOS-DO-DIA (2026-11-21 ~12:38 a ~18:24 SP) — os braços liberados em 21/11
+
+- **Fato (palavras do dono):** às 12:38, *"Hoje você está liberado para usar o Azure, o Codex Conta4 você pode usar até às 22h10. O DeepSeek pode usar, eu vou colocar mais saldo. O Argon, vamos deixar desligado hoje. E Claude, você mesmo, eu vou colocar crédito agora no DeepSeek."* Às 12:39: *"O codex eu pedi para usar a conta 4 para deixar mais ou menos do mesmo limite das outras contas até a conta 1 voltar. Não use as outras contas nem com moderação. Use somente a conta 4 do codex."* Às 12:42: *"O DeepSeek tem mais limite hoje. Pode usar ele com tarefas mais pesadas e tal."*
+- **Mudanças ao longo do dia:**
+  - 13:32: *"aumenta o ritmo. Eu quero que você entre na jogada programando orquestrando, cobrindo quem cair. Eu quero 69 e o 70 o mais rápido possível."* O Claude entrou no dev em ramos próprios;
+  - 13:33: *"aumentar o ritmo ate onde pc aguentar, pode usar o braco que tiver limite e botar pra moer"*. **Leitura do orquestrador, declarada (§A6):** isto libera também as contas 2 e 3 do Codex, o que muda a regra das 12:39; o dono foi avisado e pode desfazer;
+  - 14:29: *"usar antigravity argon"*, o que desfaz o "Argon desligado hoje". Pela `D-GEMINI-SEGUNDO-REVISOR`, o Argon entra só como segundo revisor, com o achado conferido antes de valer;
+  - 16:11: o Azure liberado sem freio, com o teto em dólar e a trava no lançador mantidos (`D-DONO-1811-AZURE-TETO-180`);
+  - 18:24: o DeepSeek recarregado.
+- **Vale só para 21/11.**
+- **Fato medido no dia, não decisão:** o modelo `gpt-5.3-codex` não roda nas contas ChatGPT do Codex; só pela API (o braço do Azure).
+
+## D-DONO-2111-RITMO-69-70 (2026-11-21 ~14:08 SP) — mais ritmo e mais segurança no 69 e no 70
+
+- **ID dado pelo redator.**
+- **Fato (palavras do dono):** *"não estou sentindo firmeza … Bote para moer. Pode usar tudo … quantos agentes o computador permitir … O que é que pode ser adiantado? Os prazos … não estão legais. Quero mais proatividade, rapidez, e segurança em tudo que foi entregue."*
+- **Efeito (leitura do orquestrador, declarada, §A6):** as fatias que não dependiam umas das outras abriram em paralelo. A meta passou a ser todo o dev até domingo 22/11 à noite, as juntas na segunda 23, o conserto na terça 24, e os merges e as provas E-69 e E-70 na quarta 25: o 69 e o 70 em 25 e 26/11 (antes, 29/11). Com a CPU em 100%, os devs rodam só os testes da fatia, e a suíte inteira no fim.
+
+## D-DONO-2111-TELA-COMISSOES (2026-11-21 ~14:06 SP) — a aba Comissões do app, pela recomendação
+
+- **Fato (palavras do dono):** *"Claude, as perguntas que fizeste sobre o app do guincheiro, eu estou de acordo com tudo que você recomendou."*
+- **Efeito (as 4 recomendações da proposta da tela):**
+  1. a aba fica em Finanças, com a troca Despesas | Comissões;
+  2. "A receber" e "Pago no mês" ficam fora agora, com o lugar reservado;
+  3. o total do mês NÃO conta comissão recusada nem estornada;
+  4. 3 últimos lançamentos e "Ver todos", com o filtro pelo indicador e pela barra.
+- **Como entra:** Emenda 1.8.3.5 (orquestrador, medida em `commission-prisma.repository.ts:381-387` e `commission.types.ts:11-18`): o resumo exclui `rejected` e `reversed`. **Leitura declarada:** vale também para o resumo da web, porque é a mesma função. A tela segue `D-DONO-2011-UMA-TELA-POR-LOTE` (uma tela, no padrão; tela-modelo `expense_list_screen.dart`).
+
+## D-DONO-2111-E1 (2026-11-21 ~18:41 SP) — como criar os 2 pátios da prova E-69/E-70
+
+- **Fato:** resposta do dono no chat: **(a)**.
+- **Efeito:** para a prova E-69/E-70, um script do ensaio cria SÓ os 2 pátios, num banco descartável. Todo o resto (o grupo, os usuários, o acesso dado pela web, os chamados e as comissões) vai pela API e pelas telas de verdade.
+- **Por quê a pergunta:** não há caminho de produto para criar 2 organizações no mesmo banco. `POST /api/v1/platform/tenants` grava num repositório em memória, e o único caminho que grava no banco recusa base que não esteja virgem (medido pelos ensaios do dia). O defeito antigo vira um bloco próprio, depois (apenso de 21/11 em `P-SAN3-06B-TENANTS-BACKEND-EM-MEMORIA`).
+
+## D-DONO-2111-P2-LEITURA1 a LEITURA4 (2026-11-21 ~18:42 a ~18:45 SP) — as 4 leituras da Emenda 1.8.3 §2.4, confirmadas
+
+- **Fato:** respostas do dono no chat, uma por vez: **(a), (a), (a), (a)**.
+- **`D-DONO-2111-P2-LEITURA1` (18:42):** 5 tentativas erradas bloqueiam por 15 min, o bloqueio que já existe (`LOGIN_LOCKOUT_MINUTES`).
+- **`D-DONO-2111-P2-LEITURA2` (18:43):** os critérios da provisória (24 h, só para trocar, gerada pelo sistema, 5 tentativas) valem para TODA provisória, na criação e na redefinição.
+- **`D-DONO-2111-P2-LEITURA3` (18:45):** a P1 (a), qualquer pátio redefine, vale só dentro do grupo. A conta `religacao` de outra empresa fica de fora e mantém a própria senha.
+- **`D-DONO-2111-P2-LEITURA4` (18:45):** nos outros pátios, a auditoria da redefinição mostra o NOME DO PÁTIO que redefiniu, não a pessoa. O registro completo, com o ator, fica no pátio que redefiniu.
+- **Leitura do orquestrador, declarada (Emenda 1.8.3.2):** as 5 tentativas contam por pessoa, somando todos os pátios.
+
+## D-DONO-2111-1813-LEITURAS (2026-11-21 ~19:20 SP) — as 2 leituras da Emenda 1.8.3.13 §8, confirmadas
+
+- **Fato:** resposta do dono no chat: **(a)**.
+- **Efeito:**
+  1. a provisória vencida grava `temporary_credential_pending: true`, e a concessão leva a marca;
+  2. o vínculo `desvinculo` conta como nascimento do login, para a origem.
+
+## D-DONO-2111-BOTAO-38 (2026-11-21 ~19:22 SP) — o "Redefinir senha" do diálogo da web tem 38 px
+
+- **Fato:** resposta do dono no chat: **(a)**.
+- **Efeito:** o botão "Redefinir senha" do diálogo "Editar usuário" (web, tela Usuários) usa 38 px, a altura do `.ui-button` dos outros botões do diálogo, pela `D-TELAS-SEGUEM-O-PADRAO`. Os 44 px ficam para o alvo de toque do app. O estilo do botão perde o `minHeight: 44`, e o teste W-BTN passa a afirmar 38. Entra na integração do servidor (`B-APP-ORG-2S`).
+- **De onde veio:** a verificação da fatia S3 pôs o botão em 44 px e deixou a ressalva (os outros botões do modal têm 38 px).
+
+## C-612-MAQUETE-Q1B (registro de CONFLITO, §A2, 2026-11-20 ~22:50 SP; resolvido) — a frase da maquete da cobrança × a Q1 (b) do item 60
+
+- **ID dado pelo redator;** o conflito está na Emenda 2 item 6 do plano `B-ASS-10c-OPERACAO` (fora do repositório) e na nota C3-03 da junta J-612.
+- **Os dois lados:** a maquete aprovada da tela de operação da cobrança dizia que a nota emitida sem pagamento *"precisa ser cancelada"*, frase da época da Q1 (a). O item 60 vale com a Q1 (b): a nota fica e o contador é avisado.
+- **Resolução:** vale a Q1 (b), que é a regra do dono, sobre o texto da maquete (§A1: regra de negócio vence o protótipo). A tela segue a Q1 (b) (testes T-R5-1 e T-R5-2), e o conserto da junta (`80b883cd`) alinhou a frase da referência versionada `platform-cobranca-3opcoes.reference.html`. Ata: `omega/juntas/J-612-b-ass-10c-operacao.md`.
+
+## D-DONO-2211-J2S-CADEIRAS-CLAUDE (2026-11-22 01:13 SP) — todas as cadeiras de junta ficam no Claude
+
+- **Fato (palavras do dono):** *"nao, faca vc as cadeiras da junta do servidor (J-2S)"*; em seguida, *"todas"*.
+- **Efeito:** inspetor e cadeiras da J-2S e das juntas seguintes ficam no Claude, com identidades novas e sem cruzamento, declarado por ordem do dono. Pré-revisão e conferência continuam em outra casa quando houver crédito.
+
+## D-DONO-2211-REDIS-LIMPAR (2026-11-22 09:53 SP) — limpar a fila de teste do Redis local
+
+- **Fato (palavras do dono):** *"pode sim, coloque pra rodar no ci do github"*.
+- **Efeito executado:** antes da limpeza houve `BGSAVE`; foram removidas as chaves de teste antigas e a fila pendente foi reconstruída somente com ids ainda existentes. O Redis vivo não volta a ser terreno de teste.
+
+## D-DONO-2211-TESTES-NO-CI (2026-11-22 09:53 SP) — suíte inteira no CI
+
+- **Fato (palavras do dono):** *"pode sim, coloque pra rodar no ci do github"*.
+- **Leitura do orquestrador, declarada (§A6):** suíte inteira no CI do GitHub; localmente, somente o teste pontual do achado, com Postgres e Redis próprios.
+
+## D-DONO-2211-CI-NO-GITHUB-PRIMEIRO (2026-11-22 14:41 SP) — GitHub é a primeira opção para todo CI
+
+- **Fato (palavras do dono):** *"todo ci rodar no github como primeira opcao"*; antes, *"ci faz pelo github"*.
+- **Efeito:** suíte, regressões e confirmação final rodam primeiro no GitHub. O roteiro local de CI inteiro só entra se o GitHub estiver indisponível, e a exceção fica registrada.
+
+## D-DONO-2211-GEMINI-TETO-20 (2026-11-22 11:20 SP) — Gemini CLI como segundo revisor, com teto total
+
+- **Fato (palavras do dono):** *"use o gemini cli com uns modelos para lhe ajudar, teto 20 reias"*.
+- **Efeito:** Gemini permanece segundo revisor, somente leitura, e todo achado precisa de conferência por outro modelo. O teto é total para a tarefa, não por chamada.
+
+## D-DONO-2211-PATIO-LIVRO-A (2026-11-22 10:44 SP) — livro calcula o devido antes da liberação
+
+- **Fato (resposta do dono no artefato):** *"opção (a)"*.
+- **Efeito:** o sistema calcula o devido, lança as diárias faltantes e só libera o veículo com tudo pago; isenção exige registro de gestor.
+
+## D-DONO-2211-PATIO-P2-RECUSA (2026-11-22 11:03 SP) — livro vazio recusa a liberação
+
+- **Fato (resposta do dono no artefato):** *"P2 = recusa"*.
+- **Efeito:** sem cobrança lançada, o veículo não sai até registro do gestor.
+
+## D-DONO-2211-PATIO-P3-I (2026-11-22 11:03 SP) — isenção fica no próprio livro
+
+- **Fato (resposta do dono no artefato):** *"P3 = (i)"*.
+- **Efeito:** isenção grava diárias a 0,00 no próprio livro, com motivo e autor, sem migração.
+
+## D-DONO-2211-PATIO-P4-II (2026-11-22 14:36 SP) — leilão e reciclagem em bloco próprio
+
+- **Fato (resposta do dono no artefato):** *"P4 = (ii)"*.
+- **Efeito:** `B-PATIO-LEILAO-DIARIAS` fecha as diárias devidas antes de congelar arremate ou reciclagem, para que a cascata credite o devido.
+
+## D-DONO-2211-LEILAO-P5 (2026-11-22 15:54 SP) — custódia completa antes do leilão
+
+- **Fato (palavras do dono):** *"o veiculo sem diaria, sem documentos de custodia nao vai para leilao, para acontecer o leilao todos os passos da custodia do veiculo tem que estarem descritos em sua documentação, casos omissos o adm do patio trata"*.
+- **Efeito:** sem tarifa de diária, ou sem a custódia completa documentada, arremate e reciclagem são recusados. O administrador completa a falta; não há dispensa automática.
+
+## D-DONO-2211-LEILAO-P6-P7 (2026-11-22 17:20 SP) — remoção não é creditada duas vezes; diária segue até o pagamento
+
+- **Fato (respostas do dono no artefato):** *"P6 = (i)"* e *"P7 = (ii)"*. Nota: *"se o dono do veiculo pagou o veiculo nem vai para ieilao, o paramento tem que ser quitado ate 24 horas do inicio do leilao"*.
+- **Efeito:** remoção já paga não volta a ser creditada na cascata; diária só para quando o pagamento do arremate é confirmado. O corte temporal foi substituído pela decisão P10 abaixo.
+
+## D-DONO-2211-LEILAO-P10 (2026-11-22 18:09 SP) — emissão da lista é o corte da quitação
+
+- **Fato (palavras do dono):** *"apos a lista do leilao de veiculos ser emitida, nao sera mais possivel a quitacao do debito, foi para leilao..."*.
+- **Efeito:** antes da emissão da lista, quitar retira o veículo; depois, não há mais quitação e o veículo segue ao leilão. Substitui o corte de 24 horas mencionado na P6.
+
+## D-DONO-2211-LEILAO-P8-P9-P11 (2026-11-22 18:17 SP) — documentação mínima, sem dispensa, e resgate administrativo
+
+- **Fato (respostas do dono na janela):** *"P8 = (ii)"*, *"P9 = (i)"* e *"P11 = (i)"*.
+- **Efeito:** documentado significa diárias lançadas, vistoria de recepção com fotos, pátio atribuído e remoção lançada; o administrador completa o que falta, sem dispensar; o resgate `LOTTED → ACTIVE_CUSTODY` continua e exige alçada administrativa.
+
+## D-DONO-2211-LEILAO-P11-GESTOR (2026-11-22 18:39 SP) — o gestor também pode resgatar em último caso
+
+- **Fato (palavras do dono):** *"o gestor tbm faz, em ultimo caso"*.
+- **Efeito:** o resgate depois do lote vale para Administrador e Gestor, como exceção registrada com motivo; os perfis de plataforma mantêm a alçada prevista.
+
+## D-DONO-2211-GRUPO-JANELA-A (2026-11-22 18:15 SP) — opção A para Gestores do grupo
+
+- **Fato (palavras do dono):** *"escolho a"*.
+- **Efeito:** o menu do Painel entra no PR de integração; a janela Gestores do grupo fica em PR próprio (`B-GRUPO-GESTOR-1c`), com servidor S1/S2 e junta completa. O esboço A foi aprovado sem nota de mudança.
+
+## D-DONO-2211-ARGON-ANTIGRAVITY (2026-11-22 19:06 SP) — usar o Argon pelo Antigravity
+
+- **Fato (palavras do dono):** *"usar o argon pelo antigravity"*.
+- **Efeito:** o Argon usa a cota da assinatura pelo Antigravity, separado do teto da API. Continua valendo `D-GEMINI-SEGUNDO-REVISOR`: entra somente como segundo revisor e todo achado precisa ser conferido por outro modelo.
+
+## D-DONO-2211-AVISAR-ARTEFATO-REGISTRO (2026-11-22 19:26 SP) — evento relevante é avisado e publicado no mesmo passo
+
+- **Fato (palavras do dono):** *"avise e ja ponha no artefato, documente e publicite isso"*.
+- **Leitura do orquestrador, declarada (§A6):** todo evento relevante — merge, veredito de porteiro, conferência ou resposta do dono — entra no mesmo passo em um aviso curto no chat, no artefato de estado republicado, no painel inteiro e no registro pendente que alimenta o PR de registro.
+
+## C-1B-PERMISSAO-JANELA (registro de CONFLITO, §A2, 2026-11-22) — quem pode abrir a janela Gestores do grupo
+
+- **Os dois lados:** o mandato da Emenda 1b dizia *"quem pode abrir: a permissão das rotas, `platform:users:create_admin`"*. A `main` lista com `platform:billing:read` e marca e desmarca com `platform:users:create_admin` (`RBAC_MATRIX.md` l.160-163, arquivo-base, fonte 2 do §A1), e a Emenda 3 §1 já decidira que a janela abre em modo de leitura com `platform:billing:read`.
+- **Como foi tratado:** o planejador seguiu a `main` e a Emenda 3 (Emenda 1b §3.2) e registrou a divergência sem consolidar. A janela ficou para o `B-GRUPO-GESTOR-1c` (`D-DONO-2211-GRUPO-JANELA-A`); o 1b não a entrega.
+- **status:** ABERTO, a resolver no plano do `B-GRUPO-GESTOR-1c` · **gravidade:** registro (§A2), sem efeito no produto enquanto a janela não existe.
+- **critério de encerramento:** o plano do `B-GRUPO-GESTOR-1c` declara quem abre a janela (leitura com `platform:billing:read`, ou só com `platform:users:create_admin`), e a escolha fica registrada aqui como resolução.
+- **Dono:** o orquestrador, no plano do `B-GRUPO-GESTOR-1c`. Fechar a janela só para quem tem `create_admin` é uma linha no front e não fere o servidor, que segue como autoridade. Origem do registro: achado A1 do `porteiro-627`; registrado por `dev-628-fix2-cl` (Claude Opus).
+
+## D-DONO-2211-COMISSAO-NO-MVP (2026-11-22 21:45 SP) — motor de comissões no MVP
+
+- **Fato (palavras do dono):** *"claude o motor de comissoes nao pode ficar fora do mvp, como os guincheiros vao trabalhar?"*.
+- **Efeito:** `B-COMISSAO-MOTOR`, `B-COMISSAO-SALDO` e a página web de Comissões entram no MVP mínimo. Às 21:46, o dono disse *"calma"*; o desenvolvimento foi interrompido antes de criar ramo ou código, sem revogar a entrada no MVP.
+
+## D-DONO-2211-LEILAO-RAPIDO (2026-11-22 21:49 SP) — leilão entra rápido
+
+- **Fato (palavras do dono):** *"o leilao, tem que entrar rapido"*.
+- **Efeito:** o leilão vem antes dos blocos de comissão, sem pular testes, pré-revisão, junta completa nem os demais gates de dinheiro.
+
+## D-DONO-2311-COMISSAO-DEPOIS-DO-LEILAO (2026-11-23 00:08 SP) — comissão começa depois do leilão
+
+- **Fato (palavras do dono):** *"quando a comissão começa (recomendo logo depois do leilão);sim"*.
+- **Efeito:** `B-COMISSAO-MOTOR` começa quando o leilão estiver na `main`, sem retirar braço do conserto do leilão.
+
+## D-DONO-2311-REVENDA-NO-MVP (2026-11-23 00:08 SP) — revenda do leilão no MVP
+
+- **Fato (palavras do dono):** *"se a revenda no leilão entra no MVP (recomendo que sim).sim"*.
+- **Efeito:** o caminho de revenda após inadimplência entra no MVP em bloco próprio, `B-LEILAO-REVENDA`, depois que o leilão estiver na `main`.
+
+## D-DONO-2311-CLAUDE-SO-ORQUESTRA (2026-11-23 08:09 SP) — Claude somente na orquestração
+
+- **Fato (palavras do dono):** *"vc hoje so na orquestracao e tarefas selecionadas por mim"*.
+- **Efeito:** durante o dia 23/11/2026, Claude e seus subagentes somente orquestram ou executam tarefas escolhidas pelo dono; os demais trabalhos seguem para braços externos ou aguardam escolha expressa.
+
+## D-DONO-2311-CLAUDE-LIMITE-REDUZIDO (2026-11-23 10:43 SP) — Claude com limite reduzido
+
+- **Fato (palavras do dono):** *"claude esta com limite reduzidoa priori so orquestracao e verificacao com cautela para nao estourar o limite, sendo coisa de mais passa pra outra ia"*.
+- **Efeito:** durante o dia 23/11/2026, Claude e seus subagentes fazem só orquestração e verificação leve; o trabalho pesado vai para outra IA. A junta do leilão, com banco e corrida, fica na DeepSeek.
+
+## D-DONO-2311-DIARIA-AUDIO (2026-11-23 11:46 SP) — o áudio vale como padrão da diária
+
+- **Fato (palavras do dono):** *"O áudio vale como padrão. Pode seguir na sua recomendação. O sistema tem um teto de 6 meses e o áudio fala em 180. O que está valendo é o áudio. Também não sei a carência de 60 dias já instalado. Também eu não sei. Procure. E você pode fazer até uma tarefa. Uso de DeepSeek e o Azure para regularizar isso o mais rápido possível."*
+- **Efeito:** a regra do áudio vira padrão: (R1) no período em leilão não se cobra diária; (R2) se o veículo volta ao pátio sem venda, a diária volta; (R3) o teto é de 180 diárias, regra geral para qualquer edital ou pátio, valendo o áudio e não os 6 meses do sistema; (R4) a elegibilidade começa em 60 dias. A R4 já existia na `main` desde 27/07 (#294).
+- **Respostas P12 a P15 (12:06 e 12:09):** P12 = o período sem diária começa na preparação, no envio ao leiloeiro do lote (transição `AUCTION_ELIGIBLE` → `AUCTION_PREP`); P13 = o teto de 180 vale para tudo, inclusive o contrato particular; P14 = sim, tira-se a diária lançada desde o início do período de leilão; P15 = o administrador decide um a um pela lista, sem devolução automática.
+
+## D-DONO-2311-AWS-PASSO-A-PASSO (2026-11-23 12:17 SP) — AWS só com autorização, passo a passo
+
+- **Fato (palavras do dono):** *"na aws vc so mexe com autorizacao minha, vamos fazer passo a passo"*.
+- **Efeito:** todo comando que cria, altera ou apaga algo na AWS espera a autorização do dono, um passo por vez. A leitura sem custo, para medir, continua livre. Nenhum agente roda comando na AWS por conta própria.
+
+## D-DONO-2311-AWS-SEM-JUNTA (2026-11-23 12:24 SP) — PD e junta dispensadas, excepcionalmente, para a AWS
+
+- **Fato (palavras do dono):** *"Claude, seguinte, excepcionalmente nessa pesquisa não preciso usar a junta, a pesquisa do custo da AWS, não preciso usar a junta. É porque não vai ter concorrência, a gente vai usar esse e pronto, tá entendendo?"*
+- **Efeito:** a PD e a junta de 5 da contratação da AWS ficam dispensadas, como exceção e só para a AWS. No lugar delas valem a autorização do dono a cada passo e o custo do roteiro, mostrado antes de cada passo. A pesquisa de custo também fica dispensada, por não haver alternativa a comparar.
+
+## D-DONO-2311-DEV-LEILAO-DEEPSEEK (2026-11-23 12:27 SP) — dev do leilão na DeepSeek
+
+- **Fato (palavras do dono):** *"no leilao de acordo"*.
+- **Efeito:** o dev da Emenda 11/11.1 vai para a DeepSeek; a conferência vai para o Azure; a junta completa do leilão fica na DeepSeek, com identidades novas e sem cruzamento. Continua valendo a regra de 03/11: sem limite nas outras casas, qualquer um verifica.
+
+## D-DONO-2311-AWS-DESLIGAR-DIARIO (2026-11-23 12:45 SP) — a infra da AWS é desligada todo dia
+
+- **Fato (palavras do dono):** *"Claude, lembrando que essa infraestrutura que a gente vai fazer, a gente no final do desenvolvimento vai desligar ela todos os dias, viu?"*
+- **Efeito:** durante o desenvolvimento, a infra é desligada no fim de cada dia para economizar. Desligam: a API, o antivírus, o rastreador, os bancos e a NAT. Não desligam: o balanceador, o cache, os IPs, os segredos e os logs. O roteiro de desligar e ligar fica como pendência do orquestrador.
+
+## D-DONO-2311-AZURE-TETO-ZERADO (2026-11-23 14:38 SP) — contagem do Azure zerada e teto redefinido
+
+- **Fato (pedido do dono, sem o valor por regra de repositório público):** o dono mandou zerar toda a contagem do Azure e redefinir o teto dele.
+- **Efeito executado:** o histórico de gastos do Azure foi preservado em arquivo próprio; o teto do Azure (AZ e AZC) foi redefinido para o novo valor pedido, e a contagem foi zerada.
+
+## D-DONO-2311-AZURE-CONTAGEM-REGRESSIVA (2026-11-23 14:39 SP) — o teto do Azure conta de forma regressiva, sem margem
+
+- **Fato (pedido do dono, sem o valor por regra de repositório público):** o dono pediu que o teto do Azure contasse de forma regressiva até acabar o uso, zerando tudo.
+- **Efeito executado:** a margem foi zerada no AZ e no AZC, e o teto passou a contar de forma regressiva. A trava só barra lançamento novo; uma execução em curso pode passar do teto pelo custo dela mesma, então os lançamentos do Azure vão com mandato curto.
+
+## D-DONO-2311-LEGADO-SO-ANALISE (2026-11-23 15:00 SP) — banco legado só em análise
+
+- **Fato (palavras do dono):** *"o banco que eu pedi para você analisar, que você está analisando com o codex, é o banco do sistema legado que nós vamos substituir e não é para mexer nesse banco nem jogar para cima do ERP ainda, viu?"*
+- **Efeito:** o banco legado fica só em análise, fora do repositório. Nenhuma carga em banco nenhum até o dono mandar. Os dumps originais seguem intocados.
+
+## D-DONO-2311-EMENDA2-REVENDA-OPUS (2026-11-23 19:10 SP) — Emenda 2 da revenda no Opus
+
+- **Fato (palavras do dono):** *"Não rodar emenda 2 da revenda no Fable. Usar o Opus.utra Code."*
+- **Efeito:** a Emenda 2 do `B-LEILAO-REVENDA` foi atribuída a uma identidade nova no Opus, por ordem explícita do dono, em vez do modelo de topo previsto no contrato.
+
+## D-DONO-2411-REVENDA-ESPERA-SEM-DIARIA (2026-11-24 09:58 SP) — espera da revenda continua sem diária
+
+- **Fato (palavras do dono):** *"enquanto esta em leilao fica sem diaria sendo cobrada. nao havendo venda no leilao o carro volta para o patio e sera cobrada o valor das diarias, limitando a 180 dias totais que podem serem cobradas diarias no patio"*.
+- **Efeito:** a espera da revenda após inadimplência ainda é tempo de leilão e não cobra diária. Sem venda, o veículo volta ao pátio, a diária volta a correr e o total cobrável continua limitado a 180 dias.
+
+## D-DONO-2411-AWS-LIGADA-HOJE (2026-11-24 10:12 SP) — AWS ligada durante o dia
+
+- **Fato (palavras do dono):** *"deixar ligada hoje"* e *"desligar à noite"*.
+- **Efeito:** a AWS fica ligada durante o desenvolvimento de 24/11 e é desligada à noite pelo roteiro autorizado. A continuação da implantação espera a troca dos servidores de nome e a validação do DNS.
+
+## D-DONO-2411-DESERTO-NO-MVP (2026-11-24 10:45 SP) — leilão sem venda entra no MVP
+
+- **Fato (palavras do dono):** *"sim, num bloco curto do leilão logo depois da revenda (o sistema registra o leilão sem venda e devolve o veículo ao pátio, com a diária voltando até 180)"*.
+- **Efeito:** nasce o bloco curto `B-LEILAO-DESERTO`, depois da revenda, para registrar o leilão sem venda, devolver o veículo ao pátio e retomar a diária dentro do teto total.
+
+## D-DONO-2411-LEGADO-ESPERA-AWS (2026-11-24 10:45 SP) — legado espera a AWS
+
+- **Fato (palavras do dono):** *"esperar a AWS terminar, como estava"*.
+- **Efeito:** a migração do sistema legado permanece parada até a conclusão da AWS. Nenhuma análise, resposta ou mapeamento do banco do cliente entra no repositório.
+
+## D-DONO-2411-REVENDA-COMISSAO-PARALELO (2026-11-24 10:45 SP) — revenda e comissão em paralelo
+
+- **Fato (palavras do dono):** *"as duas em paralelo, cada uma num braço ... com junta própria cada uma"*.
+- **Efeito:** `B-LEILAO-REVENDA` e `B-COMISSAO-MOTOR` seguem em paralelo, em braços separados, e cada bloco conserva sua própria revisão e junta.
+
+## D-DONO-2411-AZURE-20 (2026-11-24 11:26 SP) — novo teto do Azure
+
+- **Fato (palavras do dono, sem o valor por regra do repositório público):** *"apague toda regra de limite do azure"* e *"a cada uso, retire do saldo e mostre o valor"*.
+- **Efeito:** a contagem anterior foi arquivada e a contagem vigente recomeçou zerada; a trava passa a respeitar o novo teto, sem margem, e o saldo é mostrado ao dono a cada uso.
+
+## D-DONO-2411-AZURE-COBRE-CLAUDE (2026-11-24 12:44 SP) — Azure cobre o Claude
+
+- **Fato (palavras do dono):** *"coloque o azure lhe cobrindo agora, onde for possivel, vc fica so na orquestracao. o azure esta num loop aparentemente, verificar"*.
+- **Efeito:** o estado aparente de tarefa viva do Azure foi conferido e corrigido. Onde for possível, o Azure cobre a execução e o Claude fica somente na orquestração; os trabalhos em curso obedecem às regras de passagem de estado e de verificação independente.
+
+## D-DONO-2411-REVENDA-K3-JUNTO (2026-11-24 16:28 SP) — o defeito antigo da avaliação entra no conserto da revenda
+
+- **Fato (palavras do dono):** *"O defeito antigo da avaliação entra no conserto da revenda?  sim."*
+- **Efeito:** vale a variante (a) da E2.4.1-K3: a avaliação, em qualquer estado, é recusada no edital de uma rodada que já tem resultado, pela mesma `isRoundNotNew`. Depois do conserto, só a C1 (dinheiro e diária) se refaz, com os 3 itens da K3.2. A `P-LEILAO-AVALIACAO-RODADA-COM-RESULTADO` fecha neste conserto, e não num bloco próprio.
+
+## D-DONO-2411-DESERTO-TRAVA-MESMO-BLOCO (2026-11-24 16:28 SP) — a trava do leilão sem venda fica no mesmo bloco
+
+- **Fato (palavras do dono):** *"O leilão sem venda: a trava fica no mesmo bloco ou num bloco seguinte? No mesmo bloco."*
+- **Efeito:** a recusa de preparar ou lotear uma rodada que já tem resultado fica no bloco `B-LEILAO-DESERTO`, e não num bloco seguinte. O D3 da crítica do plano do leilão sem venda fica resolvido pelo dono.
+
+## D-DONO-2411-REVENDA-K5-A1 (2026-11-24 17:13 SP) — avaliação da rodada fica fechada depois do resultado
+
+- **Fato (palavras do dono):** *"Revenda (K5): depois do resultado, a avaliação da rodada fica fechada? sim"*.
+- **Efeito:** vale a E2.4.2-K5.2, a (a1). A rodada com resultado fica fechada para avaliação, e a tela explica por quê; antes do resultado, a correção segue como hoje. Sai a (a2), com a tabela nova, a permissão nova e a emenda própria.
+
+## D-DONO-2411-DESERTO-D7-A (2026-11-24 17:13 SP) — recusar o registro tardio do resultado de rodada mais antiga
+
+- **Fato (palavras do dono):** *"Leilão sem venda (D7): recusar o registro tardio do resultado de uma rodada mais antiga? sim"*.
+- **Efeito:** vale a F3b da Emenda 2 do plano do leilão sem venda: resultado só em rodada nova, com 4 recusas, LD14, LD15 e 4 mutações. Custo aceito: um veículo com rodadas registradas fora de ordem perde o caminho da sucata.
+
+## D-DONO-2411-DNS-NA-AWS (2026-11-24 17:19 SP) — todo registro de DNS na AWS; o provedor antigo não muda
+
+- **Fato (regra do responsável do cliente, relida pelo dono; sem nome de provedor nem de domínio):** a partir de 24/11, todo registro de DNS se faz na AWS, e nada muda no provedor antigo, que permanece como está.
+- **Efeito:** a zona do provedor antigo fica intocada; registros novos e ajustes de DNS do domínio do cliente passam a ser feitos na AWS.
+
+## D-DONO-2411-ORG-REAL-COM-TELA (2026-11-24 18:26 SP) — bloco da organização real, com tela da plataforma
+
+- **Fato (palavras do dono):** *"(A) Fazer o bloco que grava as organizações no banco (o B-SAN3-18)... com tela para a plataforma criar, ja com as lacunas vistas no banco do sistema antigo superadas"*.
+- **Correção do dono (18:28):** *"opa, se ligue que ha o grupo, o qual eh a matriz das filiais(organizacoes. estou correto?"*.
+- **Efeito:** nasce o `B-PLAT-ORG-REAL` (criar, editar e suspender organização, mais o 1º administrador, com tela da plataforma), cobrindo as lacunas do banco antigo. O grupo é a matriz das filiais: cada filial é uma organização, e dentro dela ficam os pátios físicos. O banco antigo continua intocado.
+
+## D-DONO-2411-AZURE-COBRE-RODADA (2026-11-24 18:32 SP) — o Azure cobre quem cair nesta rodada
+
+- **Fato (palavras do dono):** *"azure cobre quem cair nessa rodada"*.
+- **Efeito:** nesta rodada, um agente que cair por limite, saldo ou parada é retomado na hora no Azure, em identidade nova de sucessor. O saldo do Azure respeita o teto, e o custo é mostrado ao dono; a cadeira coberta pelo Azure fica sem cruzamento com o dev, por ordem do dono.
+
+## D-DONO-2411-GEMINI-CLI-TETO-10 (2026-11-24 18:33 SP) — Gemini CLI entra com teto para cobrir ou fazer trabalho
+
+- **Fato (palavras do dono, sem o valor por regra do repositório público):** *"use o gemini cli"*, com um teto em dólar para cobrir alguém ou fazer trabalhos.
+- **Efeito:** o Gemini CLI entra como braço com um teto global em dólar a partir de agora, para cobrir queda e fazer trabalho; o custo e o saldo são mostrados ao dono a cada uso. Continuam valendo os limites do contrato: o Gemini é só segundo revisor e não faz design.
+
+## D-DONO-2411-ORG-P1-P7 (2026-11-24 18:53 SP) — respostas do plano da organização real
+
+- **Fato (palavras do dono):** *"p1=a. p2=a; p3=a, p4=ja autorizo, p5=tudo, p7= pode ate existir com autorizacao do gestor do grupo"*.
+- **Efeito:** P1 = cada pátio físico vira uma filial (organização) dentro do grupo; P2 = cada filial tem a própria assinatura; P3 = só nome e grupo são obrigatórios na criação; P4 = dados da matriz no cadastro do grupo, autorizada; P5 = a suspensão corta tudo; P7 = a mesma pessoa pode administrar várias filiais, com autorização do gestor do grupo.
+
+## D-DONO-2411-ORG-PM1-PM3 (2026-11-24 19:20 SP) — respostas finais da organização real
+
+- **Fato (palavras do dono):** *"A, A, SIM, sim"*, respondendo à PM1, à PM2, à PM3 e à confirmação do gestor, nessa ordem.
+- **Efeito:** PM1 = a diária durante a suspensão continua devida e é lançada na reativação; PM2 = a mensalidade e o aviso de pagamento continuam na filial suspensa; PM3 = autorizada a migração aditiva da tabela de pedidos do `B-GRUPO-ADMIN-FILIAIS`; gestor = pode autorizar a si mesmo para administrar várias filiais.
+
+## D-DONO-2411-ORG-LOTE-E-QM4 (2026-11-24 19:50 SP) — o lote da tela da organização real aprovado e a QM4 respondida
+
+- **Fato (palavras do dono):** *"sim"* (19:50, ao lote da tela) e, para a QM4, a nota literal: *"o fluxo eh criar grupo, depois organizacao. uma organizacao so nasce se tiver um grupo"* (19:53).
+- **Efeito:** a maquete do lote da tela vai para `screen-refs/` no PR-b. Para a QM4, vale criar o grupo antes da organização: uma organização só nasce se tiver um grupo; o item `group` não entra em `setup.missing[]`, e o C12 se escreve assim.
+
+## D-DONO-2411-ORG-QM1-QM3 (2026-11-24 19:54 SP) — respostas QM1, QM2 e QM3 da organização real
+
+- **Fato (respostas do dono, pelo seletor do Estado):** QM1 = (b); QM2 = (b); QM3 = não.
+- **Efeito:** QM1 = a linha abre o detalhe logo abaixo, no padrão de `D-PADRAO-BLOCOS-CLICAVEIS` (muda o §5.2 do plano; +3 a 4 h no PR-b). QM2 = o nome é único só dentro do grupo (a trava de nome é grupo + nome normalizado; o C10 prova os dois lados). QM3 = os planos mantêm os nomes do cadastro (o PR-b alinha a tela de módulos ao cadastro, sem tradução própria). O PR-a não tem mais trava.
+
+## D-DONO-2411-ORG-E13-ARGON (2026-11-24 ~21:00 SP) — o Argon escreve a Emenda 1.3, e a crítica fica com outra casa
+
+- **Fato (palavras do dono, no chat):** *"(d) O Argon escreve a emenda, e a crítica fica com outra casa"*.
+- **Efeito:** a Emenda 1.3 do plano do `B-PLAT-ORG-REAL` (só a barreira do teste de corrida C10) foi escrita pelo Argon, e a crítica ficou com outra casa. Exceção declarada à leitura de que plano é escrito pelo Claude: o Claude estava com limite baixo e a cota de terceiros do Antigravity tinha acabado. A emenda foi provada por execução num banco próprio antes de gravada, e a hipótese sobre a barreira se confirmou.
+
+## D-DONO-2511-APP-WEB-CLOUDFRONT (2026-11-25 ~10:45 SP) — o app web é servido pelo CloudFront
+
+- **Fato (palavras do dono, sobre o app web):** *"Eu quero usar o Claude Front mesmo"* (o CloudFront, como o dono se referiu).
+- **Efeito:** a Fase 4 do roteiro da AWS segue pelo CloudFront, que é a escolha do roteiro (bucket privado como origem, HTTPS próprio e cópia perto do usuário), e não pela alternativa de servir o app pelo balanceador que já existe. O dono pediu o texto do que foi feito e do erro que tinha bloqueado o passo, para repassar ao responsável do cliente; foi entregue no chat, sem identificador.
+
+## D-DONO-2511-CLAUDE-SO-ORQUESTRA-REFORCO (2026-11-25 11:23 SP) — reforço: o Claude só orquestra, sem subagente
+
+- **Fato (palavras do dono):** *"pare. vc so pode orquestrar"*.
+- **Reforço anterior, sem id próprio (2026-11-24 ~19:57 SP):** *"vc so na orquestracao ou comandos meus. limite baixo"* (reforço da `D-DONO-2411-AZURE-COBRE-CLAUDE`).
+- **Efeito:** reforça a `D-DONO-2311-CLAUDE-SO-ORQUESTRA`: o Claude fica somente na orquestração e não sobe subagente sem o "pode" do dono. Na prática, o revisor de telas da J-641 (subagente) foi parado no meio, os processos dele foram mortos, o registro do worktree removido e o parecer parcial marcado SEM PARECER, para a cadeira C3 não esperá-lo nem usá-lo como veredito; a C3 mediu o painel pelo próprio item 3. Lição registrada: nenhum subagente do Claude sem autorização do dono.
+
+## D-DONO-2511-JUNTA-641-CODEX6 (2026-11-25 ~14:20 SP) — as cadeiras da J-641 vão para os Codex, com identidade nova
+
+- **Fato (palavras do dono):** *"Códex 6 com identidade nova"*.
+- **Efeito:** com a DeepSeek indisponível, as 3 cadeiras da J-641 tinham caído (o inspetor já tinha dado LIBERADO e o parcial estava gravado). Elas passam aos Codex como sucessoras pelo P3 — cada sucessor re-executa a evidência do caído —, com identidade nova. A conta 6 foi a do dev do bloco, e o dono a autorizou a votar; o cruzamento é declarado na ata e em cada voto. Leitura do orquestrador, declarada como tal: a cadeira C2 foi para a conta 7, sem relação com o bloco, para não enfileirar as 3 numa conta só.
+
+## D-DONO-2511-JUNTA-642-DEEPSEEK (2026-11-25 ~16:15 SP) — as cadeiras da J-642 na DeepSeek
+
+> **Id dado pelo redator do registro:** o REGISTRO gravou a decisão sem id. Ela entra aqui porque muda a composição de uma junta e ajusta a `D-DONO-2211-J2S-CADEIRAS-CLAUDE` para este caso (§A2, sem consolidação silenciosa).
+
+- **Fato (palavras do dono):** *"Claude, DeepSeek no grau. Vamos a ele?"* (a DeepSeek tinha sido recarregada).
+- **Efeito:** o inspetor e as 3 cadeiras da J-642 rodam na DeepSeek, no lugar do Claude Opus que o §12 do plano previa pela regra de 22/11. Ajusta a `D-DONO-2211-J2S-CADEIRAS-CLAUDE` para esta junta, declarado na base da J-642. Cruzamento declarado: o plano é do Claude e as Emendas 1.3 a 1.3.2 são do Argon; o código é do Codex (contas 6 e 7) e do Argon; a DeepSeek não escreveu nada.
+
+## D-DONO-2511-QWEN-BRACO-2-3 (2026-11-25 ~18:30 SP) — o Qwen entra como braço, com 2 a 3 tarefas em paralelo
+
+- **Fato (palavras do dono):** *"instale a extensao oficial"* (a extensão do Qwen no editor), *"os dados do Qwen"* (o Qwen no painel) e *"Claude, seu limite com o qwen é 2 a 3 tarefas."*.
+- **Efeito:** o Qwen entra como braço de trabalho, por assinatura (modelo de topo da casa, nível menor declarado), com perfil próprio e a chave fora do repositório, só em variável de usuário. Exceção à regra de uma tarefa por braço: até 2 a 3 tarefas em paralelo, só para o Qwen. O painel do orquestrador passa a mostrar o Qwen no padrão das outras IAs (nome, limite da assinatura, o que faz e a meta), dentro da assinatura. Estreou na auditoria do achado grave da J-642 e nas críticas do plano do `B-AUTH-LOGIN-PLATAFORMA` e da Emenda 1.2.
+
+## D-DONO-2511-USUARIO-COM-PAPEL (2026-11-25 ~19:04 SP) — cadastro de usuário só com papel definido
+
+- **Fato (palavras do dono):** *"pode ler o banco de produção pelo túnel e a pergunta do [Qwen] é não fazer nada, mas os usuários quando forem cadastrados tem que ter os papéis definidos, critério para cadastro"*.
+- **Efeito:** o cadastro de usuário só acontece com o papel definido, na mesma transação; sem papel, o ato é recusado e nada é gravado. Vira critério de aceite do cadastro, para a Emenda 1.4 do `B-PLAT-ORG-REAL` e para o bloco `B-AUTH-LOGIN-PLATAFORMA`. A pergunta opcional da auditoria do #642 (responder um 503 próprio quando os papéis globais não estão provisionados) não entra, pela resposta do dono. A leitura do banco de produção pelo túnel foi autorizada e feita só em leitura, com a transação desfeita no fim: os papéis globais existem em produção, e o risco de a 1ª organização real falhar por falta de papel não existe.
+
+## D-DONO-2511-COBRANCA-AGENDADA (2026-11-25 ~20:00 SP) — a Cobrança da plataforma: o canal e os 2 quadros, agendados sem data
+
+> **Nota de rastreabilidade:** a fonte gravou esta decisão com o texto "vai no próximo registro"; o #643 fechou antes dela, e ela entra neste registro.
+
+- **Fato (palavras do dono, sobre a tela da Cobrança da plataforma):** *"agenda isso aí, deixa documentado, depois nós vamos fazer"*.
+- **Efeito:** ficam agendados, sem data: (1) **ligar o canal de cobrança** — o provedor de pagamento e nota, conta e credenciais no cofre de segredos e webhooks; serviço externo pago continua pedindo decisão do dono antes (`P-ASS-CANAL-DESLIGADO`); (2) **os 2 quadros "ainda não vem do servidor"** da Cobrança: "Cobranças por forma" (`P-ASS10C-FORMA-DA-COBRANCA`) e "Demonstrativos por mês e situação" (a série mensal no servidor; pendência nova `P-COBRANCA-DEMONSTRATIVOS-POR-MES`, dono: um bloco de backend pequeno). O aviso das 2 organizações fictícias sai com o PR #642.
+
+## D-DONO-2511-MARCA-PATIOSUL (2026-11-25 ~20:05 SP) — o nome do sistema é Pátio Sul ERP e as cores seguem os logos
+
+- **Fato (palavras do dono):** *"O nome do sistema vai ser Pátio Sul agora, Pátio Sul ERP"*; *"o sistema vai ter que ser mudado as cores para ficar com os logos"*; *"É interessante nós termos três modelos de cores do sistema. Num seletor, que vai ser possível trocar as aparências."*
+- **Efeito:** o nome do sistema passa a ser **Pátio Sul ERP**. As cores do sistema mudam para acompanhar os logos da marca, e o sistema passa a ter 3 modelos de cor num seletor — encaixa no `D-APARENCIA-POR-USUARIO` (aparência pessoal em Configurações) e no `D-TELAS-SAEM-COM-TRES`. Medido: a marca hoje está concentrada em `frontend/src/brand/` (18 arquivos no web, 5 no app, 7 no backend). Os arquivos-base de design ainda descrevem a paleta antiga ("azul industrial") contra esta decisão — conflito §A2 registrado, não consolidado, e pendência `P-MARCA-DESIGN-SYSTEM`.
+
+## D-DONO-2511-QWEN-MAQUETE-LOGIN (2026-11-25 20:10 SP) — exceção do dono: o Qwen monta as maquetes do login
+
+- **Fato (palavras do dono, ordem direta):** *"Você vai pedir para que o qwen montar a tela de login seguindo as cores dos logos das imagens. Pode tirar o botão Google, que não estamos usando. Peça para o qwen montar a tela de login do app web e a tela de login do app mobile. Fazer essas duas maquetes. Seja bem detalhista nos prompts."*
+- **Efeito:** exceção do dono à regra "design só no Claude" (`D-DESIGN-SO-CLAUDE`): as maquetes do login do app web e do app mobile são montadas pelo Qwen, como HTML estático fora do repositório, com o nome Pátio Sul ERP, as cores dos logos, sem o botão "Entrar com Google", os 3 modelos de cor com seletor, os estados obrigatórios (inclusive a escolha da organização e a troca de senha), cada logo só sobre fundo da mesma cor (os PNG não têm transparência), contraste AA e o quadro de fora da tela. Em 25/11 20:12 o dono passou o contexto da página pública de login do sistema que o cliente usa hoje (*"pega o contexto"*; baixada só a página e as imagens, sem login e sem banco), e as duas maquetes foram relançadas com essa referência: preferir o logo transparente sobre fundo escuro ou colorido, uma das 3 paletas conversando com a identidade atual e o português corrigido.
+
+## D-DONO-2511-AUTH-E1-RESPOSTA-A (2026-11-25 20:39 SP) — a leitura do catálogo de produção autorizada, só leitura
+
+> **Id dado pelo redator do registro:** a resposta chegou pelo artefato de perguntas (`auth-e1-p1` = A), sem id próprio na fonte.
+
+- **Fato:** o dono respondeu **A** à pergunta do plano do `B-AUTH-LOGIN-PLATAFORMA`: autoriza ler o catálogo de produção agora, só as 2 consultas do pré-voo, somente leitura; qualquer escrita pede um novo "pode".
+- **Efeito:** a leitura foi feita em 25/11 21:51 pelo túnel, só leitura (`BEGIN READ ONLY … ROLLBACK`; túnel fechado no fim e porta conferida fechada): a conexão do próprio app tem o contexto de organização vazio; as tabelas `users`, `local_auth_credentials`, `auth_identities`, `auth_identity_links` e `auth_identity_link_events` estão com segurança de linha ligada **e forçada**, com dono administrativo, e o papel de runtime não é dono nem membro do dono; `tenants` sem segurança de linha, como o modelo prevê. **Conclusão medida:** a produção ESTÁ com a trava de isolamento das migrações, e a hipótese "tabelas sem a trava forçada" (a que explicaria o 200 com a saúde "inativo") NÃO vale para a produção; a causa da saúde "inativo" continua em apuração (`P-AUTH-HEALTH-LOGIN-SEM-ORG-INATIVO`). Os passos seguintes do pré-voo (definição, dono e configuração da função, políticas, papéis e privilégios no esquema), também só leitura, esperam um novo "pode" do dono.
+
+## D-DONO-2511-MARCA-BOTAO-ENTRAR (2026-11-25 20:56 SP) — o botão do login diz "Entrar"
+
+- **Fato (palavras do dono, respondendo à pergunta 1 das maquetes):** *"1 entrar"*.
+- **Efeito:** o botão de confirmação do login diz "Entrar", no web e no celular.
+
+## D-DONO-2511-MARCA-APARENCIA-PADRAO-C (2026-11-25 20:56 SP) — a aparência de fábrica é a C (Grafite)
+
+- **Fato (palavras do dono, respondendo à pergunta 2 das maquetes):** *"2 c"*.
+- **Efeito:** a aparência de fábrica é a C, Grafite; cada usuário troca a sua em Configurações quando o seletor existir (`P-APARENCIA-POR-USUARIO`). As 2 maquetes do login, que abriam na A, foram ajustadas para abrir na C.
+
+## D-DONO-2511-MARCA-LOGO-SEM-SITE (2026-11-25 20:56 SP) — pedir o logo horizontal sem a linha do site
+
+- **Fato (palavras do dono, respondendo à pergunta 3 das maquetes):** *"3 pedir a versão sem o site e, até ela chegar, usar o logo como está"*.
+- **Efeito:** pedir à marca uma versão do logo horizontal sem a linha do site e, até ela chegar, usar o logo como está. Pendência nova `P-MARCA-LOGO-SEM-SITE` (dono: o dono, que pede à marca).
+
+## D-DONO-2511-MARCA-ABERTURA-ICONE (2026-11-25 20:56 SP) — a abertura do app usa o ícone
+
+- **Fato (palavras do dono, respondendo à pergunta 4 das maquetes):** *"4 icone"*.
+- **Efeito:** a abertura do app usa o ícone do caminhão num quadrado escuro, nas 3 aparências.
+
+## D-DONO-2511-MARCA-CORES-NO-SISTEMA-TODO (2026-11-25 21:46 SP) — as 3 aparências de cor valem para o sistema todo
+
+- **Fato:** o dono respondeu **sistema** à pergunta `marca-w4` no artefato.
+- **Efeito:** as 3 aparências de cor valem para o sistema todo, como preferência pessoal de cada usuário em Configurações (`D-APARENCIA-POR-USUARIO`, `D-TELAS-SAEM-COM-TRES`).
+
+## D-DONO-2511-MARCA-TELAS-AZUIS-PELOS-TOKENS (2026-11-25 21:46 SP) — as telas azuis passam para a marca nova pelos tokens
+
+- **Fato:** o dono respondeu **tokens** à pergunta `marca-w5` no artefato.
+- **Efeito:** as telas que já têm as 3 aparências em azul passam para a marca nova pela base de cores (tokens), sem refazer o desenho. Depois, a emenda do `DESIGN_SYSTEM.md`, da biblioteca de componentes e da skill de UI/UX — `P-MARCA-DESIGN-SYSTEM`.
+
+## D-DONO-2511-CONTA-BLOQUEADA-DEPOIS-DA-ORG (2026-11-25 21:46 SP) — "Conta bloqueada" só depois da escolha da organização
+
+- **Fato:** o dono respondeu **sim** à pergunta `marca-w6` no artefato.
+- **Efeito:** o estado "Conta bloqueada" do login aparece só depois da escolha da organização, nunca antes.
+
+## D-DONO-2511-MARCA-C-CARTAO-GRAFITE (2026-11-25 21:46 SP) — na aparência C, o cartão do formulário é grafite
+
+- **Fato:** o dono respondeu **grafite** à pergunta `marca-w7` no artefato.
+- **Efeito:** na aparência C, o cartão do formulário é grafite na web e no celular (na web estava branco; a divergência foi achada na conferência das maquetes e ajustada).
+
+## D-DONO-2511-LOGIN-ORG-PELO-SERVIDOR (2026-11-25 21:46 SP) — no login, o servidor resolve a organização
+
+- **Fato (palavras do dono, sobre a pergunta `marca-w3`):** *"Foi decidido que quem faz login não escolhe a organização. o servidor que concedia o acesso, o guincheiro nao ver organizacao, so recebe os chamados. os outros perfis que tem usuario habilitados em mais de uma organizacao sao os que esta regra poderia ser aplicada"*.
+- **Efeito:** no login, o servidor resolve a organização. O guincheiro nunca vê escolha de organização (no app, a tela de escolha sai); a escolha só pode existir para os outros perfis com usuário habilitado em mais de uma organização — para esses, fica aberto se a lista é simples ou rica. A maquete do celular perdeu o estado "Escolha da organização"; a web manteve a escolha só para perfis habilitados em mais de uma organização, com nota.
+
+## D-DONO-2711-PLANO-RETOMADA-APROVADO (2026-11-27 12:10 SP) — o plano de retomada aprovado
+
+> **Id dado pelo redator do registro:** a aprovação veio no chat, sem id próprio na fonte.
+
+- **Fato (palavras do dono):** em 27/11 09:43, *"Você caiu por limite, passou um dia dormindo, agora eu quero retornar. […] Faça um plano e me retorne. Não comece nada sem minha [autorização]."*; em 09:58, *"pomece a fase 0"*; em 12:10, *"aprovo"* (o plano de retomada, fases 1 a 4).
+- **Efeito:** a retomada acontece em fases. A fase 0 (só medição e limpeza) foi feita às 10:04: a conferência do ajuste das maquetes do login, a limpeza da rodada (bancos descartáveis e worktrees mortos), o checklist do roteiro e o artefato de estado atualizados. As fases 1 a 4 do plano de retomada foram aprovadas às 12:10; nada foi lançado antes da autorização do dono.
+
+## D-PLANOS-MODULOS-PORTA-REAL (2026-11-27 17:45 SP) — a plataforma liga e desliga área de organização SEM assinatura, com trilha; com assinatura, quem manda é o plano
+
+- **Fato (decisão do dono):** em 27/11/2026, às 17:45 (São Paulo), na página de decisões, a pergunta `modulos-p1` do plano do `B-PLANOS-MODULOS` — a P1: como ligar só Ordens de Serviço na primeira organização real, sem assinatura — foi respondida **A**. Transcrição do orquestrador no mandato do dev, declarada (§A6): a porta `PATCH /platform/tenants/:id/modules` grava de verdade só para organização SEM assinatura, com trilha; com assinatura segue 409.
+- **O que a opção A diz (plano do bloco, §1):** a plataforma liga e desliga área de organização sem assinatura, com trilha; com assinatura em vigor, quem manda é o plano; o pacote completo vem com a assinatura, que substitui a lista inteira quando chega; nenhum mapa de código trava Ordens de Serviço ou Pátios em plano nenhum; sem banco novo. As opções B (campo "plano" na organização, fora da assinatura), C (pôr a organização numa assinatura, que é cobrança) e D (o script de provisionamento de 11/11, que liga tudo em todas) ficaram fora.
+- **Substitui a `D-B-SAN3-18-PORTA-DE-MODULO` no ponto do 409:** o 409 `module_change_requires_subscription` fica só para organização com assinatura em vigor (`valid_to` nulo ou no futuro). O motivo da recusa de 11/11 — "uma porta real exige o console de organizações persistido" — caiu no #642, que pôs o console no banco.
+- **Efeito no código (`B-PLANOS-MODULOS`):** o mapa de código `modulesByPlan` sai (ele tratava toda organização como do plano inicial e mostrava "bloqueado pelo plano" sem plano nenhum); a leitura de módulos diz `disabled` sem assinatura e `blocked_by_plan` só com assinatura; o validador recusa corpo fora da forma (400) e chave fora do catálogo, inclusive apelido (422), e nunca transforma corpo inválido em lista vazia; a escrita é uma transação só, com a trilha em `platform_audit_logs` (`organization.modules_changed`) e em `audit_logs` da organização (`tenant.modules_changed`). Nenhuma rota, permissão, tabela ou migração nova; a permissão segue `platform:modules:manage`.
+- **Leituras do plano, declaradas (§A6) e mantidas:** L1 — a lista ligada à mão é substituída quando a assinatura é atribuída (provado no D7 de `tests/planos-modulos-porta-db.test.ts`); L3 — em modo memória o console e o gate usam armazéns diferentes (`P-PLANOS-MODULOS-MEMORIA-DOIS-ARMAZENS`).
+- **Para o item 27:** depois da publicação, a primeira organização real, sem assinatura, recebe só Ordens de Serviço por esta porta, pelo roteiro do plano (§9). O roteiro é ato do orquestrador, fora deste PR.
+- **Ajustes de terreno medidos pelos devs, registrados aqui para não serem silenciosos (§A2):**
+  - Emenda 1 do plano (medida pelo `dev-planos-modulos-qw`): a 1ª instrução da transação é o contexto de RLS da organização e o `FOR UPDATE` vem logo depois — o ratchet `tests/san3-05-acessos-de-plataforma-guard.test.ts` só absolve o `tx` com o setter primeiro. O invariante (a assinatura é lida depois do contexto, na mesma transação) não muda.
+  - Achado do `dev-planos-cl`, que **pede emenda**: o plano limita `tests/san3-05-leituras-de-plataforma-db.test.ts` às 2 etiquetas (l.149-150), mas etiqueta FORCE sem cenário deixa o T11e vermelho ("FORCE enumerado != diferenciais executados") e etiqueta `SEM-FORCE` com tabela FORCE deixa o T11g vermelho. As 2 rotas de módulos ganharam etiqueta `FORCE-POR-TENANT` E um cenário próprio no laço do T11 (super × papel sem bypass): a organização com assinatura recusa 409 e a sem assinatura grava, com a trilha. Se a emenda não vier, a volta é tirar o cenário e as 2 etiquetas.
+  - Nota do orquestrador ao plano (27/11 19:26): pela `D-DONO-1611-SUITES-REGRA-FIXA` (regra do dono, acima do PROIBIDO do plano), a suíte `-db` nova `tests/planos-modulos-porta-db.test.ts` entra no fim da lista `SUITES=` do job `backend-postgres` de `.github/workflows/ci.yml`, só essa linha e o comentário de praxe; o resto de `.github/**` segue PROIBIDO.
+## D-EVIDENCIA-DURAVEL (2026-11-27 17:45 SP) — a foto do app vai para o armazenamento durável, e produção não sobe sem ele
+
+> **Id dado pelo plano do bloco** `B-EVIDENCIA-DURAVEL` (Fable, com a Emenda 1 e a nota do orquestrador sobre o `reset`, fora do repositório). Registro escrito pelo dev do bloco (`dev-evidencia-cl`, Claude Opus 5.5, declarado).
+
+- **Fato:** o dono mandou abrir o bloco em 27/11 17:45 (o plano registra a palavra: "abrir"), na recomendação que ele já tinha aprovado, nas palavras do plano: "o mesmo armazenamento dos anexos, com trava de boot que recusa produção sem ele". Fecha a `P-UPLOAD-ARMAZENAMENTO-EFEMERO` (GRAVE): a foto ia para o diretório temporário do servidor e sumia no reinício, depois de a rota responder `stored` e o app apagar a cópia dele.
+- **Desenho:** a foto grava pelo provedor da D-014 (o mesmo dos anexos de OS; S3 em produção), com a organização do ATOR no primeiro segmento da chave, a OS só do recibo do servidor (e só quando o recibo é da OS), e o usuário e o código da evidência no nome do objeto, para o bloco do índice religar. A rota só responde `stored` depois de o provedor confirmar; falha do provedor, ou produção sem armazenamento durável, responde 503 `evidence_storage_unavailable`, e o app mantém a foto. Antivírus antes da gravação, como já era. A trava de boot `G-STORAGE-DURAVEL` (sem válvula) recusa produção sem o S3 durável, para os 6 tipos de envio; a regra é uma só (`src/config/storage-durability.ts`), a mesma do portão do comprovante (#525). Sem tabela nova, sem variável nova na AWS (o P0 do orquestrador, só leitura, conferiu a definição de tarefa em 27/11 18:38).
+- **Leituras do planejador, declaradas (§A6), que o dono pode desfazer numa linha:** (1) a trava vale para os 6 tipos de envio, não só para a evidência; (2) o compose de validação local aponta para o S3 com bucket marcador e deixa de gravar anexo em disco (a alternativa seria uma chave que desliga a trava, que é o defeito com outro nome); (3) a versão do contrato do upload não muda; (4) o metadado em memória (`P-EVIDENCIA-METADADO-EM-MEMORIA`) não segura o item 27.
+- **Leitura do orquestrador, declarada (§A6), a partir da medição do dev (P-DEV-1):** o `reset` dos testes apaga a raiz em texto configurada, zera a trilha e o scanner e MANTÉM a costura, porque os 4 arnês antigos configuram e logo depois chamam o `reset`, antes do envio. O "depois limpa a costura" do plano fica superado neste ponto.
+- **Pendências novas:** `P-EVIDENCIA-METADADO-EM-MEMORIA` (GRAVE, dono `B-EVIDENCIA-INDICE`), `P-STORAGE-FORCE-PATH-STYLE-COERCE` (BAIXA) e `P-KPI-REFERENCIA-PROVEDOR-EVIDENCIA` (BAIXA); apenso na `P-SYNC-OS-RECIBO-EM-MEMORIA`.
+
+## D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO (2026-11-27 13:1x SP) — o login aprovado: a Grafite com o cartão branco
+
+> **Id dado no registro de fora do repositório (pelo orquestrador) e adotado pelo redator desta entrada (`dev-marca-cl`), declarado:** a aprovação veio no chat, com duas imagens, sem id.
+
+- **Fato (palavras do dono, com as duas imagens da tela de login: a web no computador e a web a 390 px):** *"essas telas foram aprovadas, temos que bolar mais duas na mesma vibe, as aprovadas + uma branca + uma preta, nada com o icone preto destonando no meio do fundo branco"*.
+- **Efeito:** a tela de login aprovada é a aparência C (Grafite) da maquete `login-web-patiosul.antes-ajuste.html` (fora do repositório): fundo `#3A3E3E`, o painel da marca em degradê grafite com a brasa e o filete, e o cartão BRANCO (`#FFFFFF`). Ficam aceitos os detalhes da maquete aprovada: o rótulo "E-mail", o recado ao administrador no "Esqueci minha senha" e a lista simples de organizações. **Supera** a `D-DONO-2511-MARCA-C-CARTAO-GRAFITE` (25/11, cartão grafite), porque a imagem aprovada tem o cartão branco (conflito C5 da `C-MARCA-LOGIN-SIDEBAR`, abaixo). A referência versionada é `docs/claude-code-handoff/screen-refs/login-patiosul.reference.html`, com o logo sem a linha do site (conflito C4).
+
+## D-DONO-2711-LOGIN-MAIS-BRANCA-E-PRETA (2026-11-27 13:1x SP; aprovadas às 16:46:54) — mais duas cores no login: a Branca e a Preta
+
+> **Id dado no registro de fora do repositório (pelo orquestrador) e adotado pelo redator desta entrada (`dev-marca-cl`), declarado.**
+
+- **Fato (palavras do dono, a mesma mensagem):** *"temos que bolar mais duas na mesma vibe, as aprovadas + uma branca + uma preta, nada com o icone preto destonando no meio do fundo branco"*. As duas foram montadas na maquete `login-v2-patiosul.html` (fora do repositório; aparências 2 e 3) e aprovadas pelo dono na página de decisões, resposta `login-v2-aprova` = "as-duas" (16:46:54).
+- **Efeito:** o login sai com as 3 cores do sistema: Grafite (de fábrica, `D-DONO-2511-MARCA-APARENCIA-PADRAO-C`), Branca e Preta. O cartão é branco nas três; mudam o fundo, o painel da marca e o logo. Na Branca, o logo de letras pretas entra sem moldura, misturado ao fundo claro (resposta `login-v2-q2`). As 3 são cores do SISTEMA, não 3 desenhos de tela (reconciliação com a `D-DONO-2011-UMA-TELA-POR-LOTE`: conflito C14, abaixo). Os valores de cada cor estão no `DESIGN_SYSTEM.md`, seção "Marca Pátio Sul ERP".
+
+## D-DONO-2711-SIDEBAR-MODELO-VIDEO (2026-11-27 14:2x SP) — a sidebar desta fase é a do vídeo aprovado
+
+> **Id dado no registro de fora do repositório (pelo orquestrador) e adotado pelo redator desta entrada (`dev-marca-cl`), declarado.**
+
+- **Fato (palavras do dono; o caminho da pasta vai abreviado):** *"em ~\Downloads\erp existe modelo.sidebar.mp4 com o modelo da sibebar aprovada para essa fase, verifique as telas de login aprovadas, estude o esquema de cores do sistema antigo, e faca uma maquete das telas da plataforma com esses novos engedientes, faca do login ate as telas da plataforma, quero ver como fica, analise a sidebar e suas divisoes, seus grupos de acoes, quero participar das decisoes de divisao destes botoes"*.
+- **Efeito:** o vídeo `modelo.sidebar.mp4` (7,7 s, 288 × 624; fora do repositório) é o modelo aprovado da sidebar nesta fase: painel de vidro escuro, solto da borda; em cima, o nome, o sino com contador e o botão de recolher; quem entrou e a busca; grupos com rótulo pequeno; a tela atual numa faixa de cor cheia; contadores vermelhos; o Sair no fim, no grupo geral; recolhida, um trilho de ícones. Os quadros do vídeo NÃO entram no repositório (produto de terceiro, com foto de pessoa). A maquete das telas da plataforma nesse modelo foi montada por um Claude (`D-DESIGN-SO-CLAUDE`), fora do repositório. O contrato foi emendado nos dois espelhos (§4 e §11 item 7): conflitos C1 e C2, abaixo.
+
+## D-DONO-2711-DIVISAO-DOS-BOTOES-COM-O-DONO (2026-11-27 14:2x SP) — a divisão dos botões da sidebar se decide com o dono
+
+> **Id dado no registro de fora do repositório (pelo orquestrador) e adotado pelo redator desta entrada (`dev-marca-cl`), declarado.**
+
+- **Fato (palavras do dono, a mesma mensagem):** *"analise a sidebar e suas divisoes, seus grupos de acoes, quero participar das decisoes de divisao destes botoes"*.
+- **Efeito:** os grupos e os botões da sidebar não são decididos pelo orquestrador nem pelo planejador: vão ao dono como pergunta. Foram as 9 perguntas `sb-01` a `sb-09`, respondidas em 27/11 entre 16:11 e 16:14 (`D-DONO-2711-MARCA-RESPOSTAS`, abaixo).
+
+## D-DONO-2711-LEGADO-ADIADO (2026-11-27, até 16:24 SP) — o banco legado fica para depois; o login novo e a sidebar vão para o que está em produção
+
+> **Id dado no registro de fora do repositório (pelo orquestrador) e adotado pelo redator desta entrada (`dev-marca-cl`), declarado:** a decisão veio no chat, sem id. Naquele registro, a segunda frase tem também o id `D-DONO-2711-LOGIN-E-SIDEBAR-EM-PRODUCAO`; aqui as duas frases ficam numa entrada só, porque são uma mensagem só.
+
+- **Fato (palavras do dono; o vocativo do início foi omitido):** *"o legado vamos adiar. Vamos fazer o login novo e a sidebar no que nós já temos em produção."*; e, às 16:50, *"respondi às perguntas lá no artefato. Vamos deixar o banco legado por fora. Vamos tratar esses assuntos primeiro."*
+- **Efeito:** o plano de adequação ao banco legado fica adiado: as 9 perguntas dele e a crítica independente saíram da fila de decisões, e nenhum bloco do legado começa até a ordem do dono. O login novo (as 3 cores) e a sidebar do vídeo vão para o sistema que já está em produção. **Leitura do orquestrador, declarada (§A6):** "em produção" é o web; o app de campo (Flutter) fica como próximo passo. Daí nasce o bloco `B-MARCA-LOGIN-SIDEBAR`.
+
+## D-DONO-2711-MARCA-RESPOSTAS (2026-11-27 16:10 a 16:47 SP) — as 13 respostas do login e da sidebar
+
+> **Id dado pelo redator desta entrada (`dev-marca-cl`), declarado:** as respostas vieram pela página de decisões do dono (fora do repositório; só o dono grava), cada uma com o id da pergunta e a hora; a fonte não deu id ao conjunto.
+
+- **Fonte:** a página de decisões do dono, transcrita pelo orquestrador no registro de fora do repositório e no plano do `B-MARCA-LOGIN-SIDEBAR` (Emenda 1). Às 16:50 o dono avisou: *"respondi às perguntas lá no artefato."*
+- **As respostas, com a hora de São Paulo:**
+
+| Pergunta | O que decide | Resposta do dono | Hora |
+|---|---|---|---|
+| `login-v2-aprova` | a Branca e a Preta | "as-duas": aprovadas a Branca e a Preta | 16:46:54 (versão 2 da resposta) |
+| `login-v2-q1` | o "(aprovada)" no seletor | "sem": os rótulos ficam "Grafite", "Branca" e "Preta" | 16:46:58 (versão 2) |
+| `login-v2-q2` | o logo na Branca | "pretas": o logo de letras pretas, sem moldura, até vir o logo certo | 16:10:34 |
+| `login-v2-q3` | o logo na abertura do app | "inteiro": o logo inteiro na abertura do app de campo | 16:10:43 |
+| `sb-01` | os grupos do menu da plataforma | "A", por assunto | 16:11:06 |
+| `sb-02` | as 4 telas sem dado | "esconder" (ver a nota abaixo) | 16:12:39 |
+| `sb-03` | a cor do item ativo | "amarelo" | 16:12:49 |
+| `sb-04` | a busca e o sino | "sidebar" | 16:13:11 |
+| `sb-05` | o nome e o Sair | "topo": o nome em cima e o Sair no fim | 16:13:37 |
+| `sb-06` | quais botões têm contador | os 4: "org, cob, saude e sino" | 16:13:55 |
+| `sb-07` | a sidebar solta ou colada | "flutua": solta da borda | 16:14:06 |
+| `sb-08` | o nome "Cloud Billing" | "custo": o rótulo na tela passa a "Custo da nuvem" | 16:14:14 |
+| `sb-09` | as cores do banco antigo | "print": o dono manda um print do sistema antigo | 16:14:31 |
+
+- **A `sb-02`:** a resposta é "esconder", com a nota literal do dono *"mostrar um seletor para a e b"*. A pergunta de confirmação da nota está aberta no cartão `sb-02-seletor` da página de decisões, sem resposta (conflito C15, abaixo).
+- **O que as outras respostas mudam (plano do bloco, Emenda 1):** `login-v2-q3` é do bloco do app de campo e não muda o web. `sb-01`: o menu do console da plataforma por assunto (Início, Clientes, Dinheiro, Sistema; o Sair à parte, no grupo Geral); no shell da organização, os grupos de hoje ficam. `sb-03`: o item ativo em amarelo `#FDC300`, com texto `#1A1A1A`. `sb-04`: a barra de cima sai, e a busca e o sino vão para a sidebar. `sb-06`: só entra contador com número real (regra C11): o das organizações aguardando ativação e o ponto da saúde entram; a cobrança vencida e o sino do console viram `P-PLAT-CONTADOR-COBRANCA-VENCIDA` e `P-PLAT-AVISOS-SEM-FONTE`. `sb-07`: a sidebar solta, de vidro, com o conteúdo num cartão claro. `sb-08`: a troca do rótulo vai num PR próprio e pequeno; a rota, as chaves técnicas e o nome dos arquivos não mudam. `sb-09`: nenhum código agora; se o print mostrar cor diferente, entra uma emenda só de valores de token.
+
+## C-MARCA-LOGIN-SIDEBAR (registro de CONFLITO, §A2, 2026-11-27) — os 17 conflitos do plano do `B-MARCA-LOGIN-SIDEBAR`
+
+> **Id dado pelo redator desta entrada (`dev-marca-cl`), declarado.** No registro de fora do repositório, os conflitos C1 e C2 apareciam como `C-SIDEBAR-MODELO-2711`. Fonte: o plano do bloco (fora do repositório; seção 3, conflitos C1 a C11, e Emenda 2, conflitos C12 a C17) e a nota do orquestrador de 27/11 18:07.
+
+- **Regra aplicada (§A2):** todos os lados ficam registrados antes de consolidar; onde a decisão do dono resolve, vale a decisão do dono (§A1); o que está aberto fica aberto.
+
+| # | De um lado | Do outro | Como fica |
+|---|---|---|---|
+| C1 | `CLAUDE.md` e `AGENTS.md`, §4: "sidebar 236px (navy) + topbar 60px" | `D-DONO-2711-SIDEBAR-MODELO-VIDEO` (vidro grafite, solto da borda) e a resposta `sb-04` = "sidebar" (sem barra de cima) | Vale a decisão do dono. **Emendado neste registro**, nos dois espelhos, com o mesmo texto |
+| C2 | `CLAUDE.md` e `AGENTS.md`, §11 item 7: "grupos e ordem exatos (PRINCIPAL / PLATAFORMA…), item ativo azul sólido, ícone e texto brancos" | o modelo aprovado e as respostas `sb-01` (grupos por assunto) e `sb-03` (ativo amarelo) | **Emendado neste registro**: grupos conforme a referência aprovada; ativo em faixa amarela cheia, com texto escuro |
+| C3 | o contrato: os contadores permanecem com a sidebar recolhida | o código de hoje esconde o contador na recolhida (`frontend/src/layouts/AppShell.tsx`) | Desvio que já existia; o modelo novo mostra o contador no trilho. Conserta a fatia S1 do bloco |
+| C4 | `D-DONO-2511-MARCA-LOGO-SEM-SITE`: "até ela chegar, usar o logo como está" | o repositório é público, e o logo traz o endereço do site do cliente | Entra o logo **recortado**, sem a linha do site; só nisso difere da imagem aprovada. Relato do orquestrador (não é citação do dono): o dono leu o aviso às ~16:28 e não se opôs. Fecha com `P-MARCA-LOGO-SEM-SITE` |
+| C5 | `D-DONO-2511-MARCA-C-CARTAO-GRAFITE` (25/11): cartão grafite | `D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO` (27/11): cartão branco | Vale a mais nova; a de 25/11 está **superada** |
+| C6 | `docs/claude-code-handoff/screen-refs/README.md`: o único login das referências é o `login.png` | a imagem aprovada em 27/11 | Exceção no índice das referências e no §11, **neste registro**: o login web tem como referência `login-patiosul.reference.html` |
+| C7 | `DESIGN_SYSTEM.md` ("deep industrial blue") e a skill `ui-ux-pro-max` ("Paleta fixa: azul industrial profundo") | a marca nova | É a `P-MARCA-DESIGN-SYSTEM`. **Neste registro**: a base e a skill, nos dois espelhos de skills. A pendência continua aberta para o resto |
+| C8 | §4 item 7: toda tela sai com 3 aparências (A, B e C) por usuário | no login, as 3 são cores do SISTEMA (Grafite, Branca e Preta), e antes do login não há usuário | **Leitura do planejador, declarada (§A6):** no login, as 3 aparências são as 3 cores de `D-DONO-2511-MARCA-PATIOSUL`. A escolha fica no navegador (uma guarda do aparelho e uma pessoal); guardar no servidor é bloco posterior |
+| C9 | a maquete da sidebar: item de 40 px, botões de 32 e 24 px | o alvo de toque de 44 px | Produção usa 44 px de área de clique; diferença pequena, declarada |
+| C10 | a maquete monta os itens do menu como botões | em produção são links, e o e2e os procura como link | Ficam links; a aparência é a mesma |
+| C11 | a maquete mostra números de exemplo nos contadores | a regra do sistema: contador só com dado real; zero não aparece | Só número real. Sem fonte, sem contador |
+| C12 | o plano: editar o guarda `san3-06b` sobe para junta, em qualquer fatia | a Emenda 1 do plano editava o guarda numa fatia de revisão reforçada | Erro da Emenda 1, corrigido na Emenda 2: a mudança grande do guarda só existe na fatia do seletor (S2b), em **junta completa**, e só se a resposta do cartão `sb-02-seletor` pedir o seletor |
+| C13 | `CLAUDE.md`, regras da AWS: ato irreversível ou com custo na AWS segue o roteiro e, em produção, a junta de 5 (§C7.1) | o plano dispensava a junta de 5 na publicação, por leitura do planejador | **Ninguém escolhe um lado.** A pergunta foi ao dono no cartão `c13-publicacao` (27/11). O primeiro passo da publicação que toca a AWS espera a resposta |
+| C14 | `D-DONO-2011-UMA-TELA-POR-LOTE` (20/11): tela nova sai UMA, sem as 3 aparências | as 3 cores do login | **Reconciliação:** as 3 cores do login se sustentam na aprovação direta do dono em 27/11 (`D-DONO-2711-LOGIN-MAIS-BRANCA-E-PRETA`) e na `D-DONO-2511-MARCA-PATIOSUL` ("três modelos de cores do sistema"): são cores do SISTEMA, não 3 desenhos de tela. A regra de 20/11 continua valendo para as telas novas: a sidebar sai UMA (o modelo do vídeo), sem 3 opções |
+| C15 | a resposta `sb-02` ("esconder"), com a nota "mostrar um seletor para a e b" | a leitura "a = esconder, b = Em breve, por usuário", que não tem evidência literal (as opções da pergunta eram esconder, breve e normal) | **Dúvida aberta, não decisão.** Espera o cartão `sb-02-seletor`. Antes da resposta, nenhuma decisão do seletor e nenhuma exceção ao §11 item 2 entram no registro |
+| C16 | o plano: o web de produção vai por S3 e CloudFront (roteiro da AWS, passo 4.7) | um segundo caminho versionado: `frontend/fly.production.toml` ("INERTE até ativação") e o passo "Deploy Web (Fly production)" do workflow de produção | Não medido qual está no ar. O primeiro passo da publicação confere, sem tocar a AWS, antes de qualquer envio |
+| C17 | o plano: editar o guarda `san3-06b` sobe para junta | a resposta `sb-01` = "A" muda o nome do primeiro grupo do menu da plataforma, e uma linha do guarda crava o nome antigo (`PRINCIPAL`) | **Decidido pelo orquestrador em 27/11 18:07 (leitura declarada, §C7 item 10(2)):** a fatia S2 fica em revisão reforçada só se o diff do guarda for um único trecho, de 1 linha, que troca só esse nome, e se a trava automática não acusar banco, permissão, autenticação, isolamento nem escrita financeira; se uma das duas falhar, sobe para junta completa. A 2ª rodada da crítica do plano validou a leitura |
+
+- **status:** C1, C2, C5, C6 e C7 (na parte da base e da skill) resolvidos neste registro; C3, C9, C10 e C11 se resolvem nas fatias de tela do bloco; C4 aberto até o logo sem o site; C8 e C14 reconciliados por leitura declarada; C12 e C17 decididos; **C13 e C15 ABERTOS, com o dono**; C16 conferido no primeiro passo da publicação.
+
+## D-DONO-2711-PLANO-LEGADO (2026-11-27 13:2x SP) — o dono pede o plano de adequação do projeto ao banco de dados legado
+
+> **Entrada criada no conserto do #654 (`reg-2711b-fix-qw`) para resolver a referência pendurada — achados F18 e H6 da revisão `rev-654-cl`.** O ID já era citado pela `D-DONO-2711-LEGADO-ADIADO`, mas não tinha entrada em ref nenhuma: `git grep` dá **0** na base `f657162be`, **0** no head dos PRs abertos da noite e **1** no head `41abc1320` (a própria citação). **A fala do dono é de 13:2x, ANTES da l.5960, onde começa a janela do mandato do redator original** — por isso a entrada não nasceu na 1ª redação, e o ID ficou prometendo o que não existia. Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.5957, e l.6017 para a publicação).
+
+- **Fato (palavras do dono):** *"lembra do banco de dados que eu pedi para fazer um estudo e deixar fora do repo? Eu quero que você volte lá e faça um plano para adequar o nosso projeto àquele banco de dados. Faça um artefato me mostrando com imagens, com gráfico, com análise do que vai ser impactado como vai ser feito, quais são os planos, quais são as opções e me retorna o cronograma"*.
+- **O que muda:** nasce o plano de adequação do projeto ao banco de dados legado, com um artefato para o dono: a cobertura por área, o uso de cada campo nas telas antigas, o impacto em linguagem de dono, as 3 opções com faixa de horas e risco, os **18 blocos** num diagrama de dependências, o cronograma bloco a bloco de **30/11/2026 a 19/03/2027** e as perguntas. O trabalho vai todo **fora do repositório**: só a estrutura e as contagens, NUNCA dumps com valores, e nenhuma carga no banco legado.
+- **Entrega:** o artefato foi publicado às **15:03**, com as somas travadas pelo script de montagem (226 de 1.616 campos, 33 de 80 tabelas e 1.002.928 linhas; 472 a 760 h; 125 telas). Faltava a crítica independente do plano antes do 1º bloco `B-LEG`.
+- **Estado:** **ADIADO** pela `D-DONO-2711-LEGADO-ADIADO` (16:24). As 9 perguntas `leg-p01` a `leg-p09` e a crítica independente (`critica-legado`) saem da fila de decisões e voltam quando o dono retomar. **Nenhum bloco `B-LEG` começa sem ordem dele.**
+
+## D-DONO-2711-QWEN-LE-CODIGO (2026-11-27 13:51 SP) — a leitura de código vai primeiro para o Qwen
+
+- **Fato (palavras do dono):** *"o qwen eh especialista em ler codigo! so um lembrete para os proximos acionamentos"*.
+- **O que muda:** nos próximos acionamentos, a tarefa de LEITURA de código vai primeiro para o braço Qwen. O mapa do legado que já estava lançado seguiu na DeepSeek (o lembrete é para os próximos, não para o que estava em voo). Gravado na memória de trabalho como `feedback-qwen-le-codigo`.
+
+## D-DONO-2711-SIDEBAR-MODELO-VIDEO (2026-11-27 14:2x SP) — o vídeo `modelo.sidebar.mp4` é o modelo aprovado da sidebar nesta fase
+
+- **Fato (palavras do dono, com o caminho abreviado para `~` como ele enviou):** *"em ~\Downloads\erp existe modelo.sidebar.mp4 com o modelo da sibebar aprovada para essa fase, verifique as telas de login aprovadas, estude o esquema de cores do sistema antigo, e faca uma maquete das telas da plataforma com esses novos engedientes, faca do login ate as telas da plataforma, quero ver como fica, analise a sidebar e suas divisoes, seus grupos de acoes, quero participar das decisoes de divisao destes botoes"*.
+- **O que muda:** o vídeo (7,7 s, 288×624) passa a ser o modelo aprovado da sidebar nesta fase. O que o vídeo mostra, medido quadro a quadro: painel de vidro escuro, solto da borda; no topo, o nome, o sino com contador e o botão de recolher; a foto e o nome de quem entrou, e a busca; 3 grupos com rótulo pequeno (MENU 6, DISCOVERY 2, GENERAL 2); a tela atual numa faixa de cor cheia; contadores vermelhos; o Sair no fim, no grupo geral; recolhida, um trilho de ícones. A maquete das telas da plataforma foi montada a partir dele, das telas de login aprovadas e das cores do sistema antigo (contadas no código do sistema em PHP: `#279B2D` salvar, `#BF0000` cancelar, `#DE0000` alerta, `#0034CF`, `#FEC200` marca, `#FAE3C3` campo obrigatório).
+- **Conflito §A2 REGISTRADO, NÃO CONSOLIDADO — `C-SIDEBAR-MODELO-2711`:** o `CLAUDE.md` manda sidebar azul-marinho (§4) e botão ativo azul sólido (§11, item 7), e o modelo aprovado troca as duas cores. Nenhum lado foi escolhido em silêncio: a emenda do contrato (nos dois espelhos, `CLAUDE.md` e `AGENTS.md`) e do `DESIGN_SYSTEM.md` vai pela `P-MARCA-DESIGN-SYSTEM`, depois das respostas do dono às 9 perguntas da sidebar (`sb-01` a `sb-09`). **Atualização de 28/11 (conserto do #654):** as 9 respostas vieram de 16:11 a 16:14 de 27/11, e a emenda do contrato nos dois espelhos e os tokens `--ps-*` no `DESIGN_SYSTEM.md` entraram na `main` pelo #647 (squash `599cdd6548d`, merge às 00:18:52 de 28/11), com o "pode tudo" do dono das 23:28 (`D-DONO-2711-PODE-TUDO`): o conflito foi consolidado por esse ato, e não segue aberto. **Retirada no conserto do #654 (achado F14 da revisão `rev-654-cl`):** o fecho anterior desta entrada ("enquanto isso, valem o modelo aprovado para a maquete e o contrato para o que já está no ar") era regra SEM fonte e sem rótulo de leitura declarada; sai do registro.
+- **Nota de higiene (repositório público):** o tema do sistema antigo mudava por ramo, em 6 campos do banco legado (`background_color`, `nav_bar`, `side_bar`, `cor_texto_bar`, `cor_titulo_tela`, `background_img`). Esses campos NÃO foram lidos (regra do banco legado) e viraram a pergunta `sb-09`.
+
+## D-DONO-2711-DIVISAO-DOS-BOTOES-COM-O-DONO (2026-11-27 14:2x SP) — a divisão dos botões e dos grupos da sidebar se decide com o dono
+
+- **Fato (palavras do dono):** *"quero participar das decisoes de divisao destes botoes"* (na mesma fala do modelo de vídeo, acima).
+- **O que muda:** a divisão dos botões e a composição dos grupos da sidebar não são decisão do orquestrador nem do planejador: saem como pergunta ao dono (as 9 perguntas `sb-01` a `sb-09` da página de decisões), com recomendação declarada em cada uma, e só entram no código depois da resposta.
+
+## D-DONO-2711-LEGADO-ADIADO (2026-11-27 16:24 SP) — o plano do banco legado fica adiado
+
+- **Fato (palavras do dono, com o vocativo elidido por higiene de repositório público):** *"[…], o legado vamos adiar. Vamos fazer o login novo e a sidebar no que nós já temos em produção."* (medido às 16:24:42).
+- **O que muda:** o plano de adequação do banco legado (pedido às 13:2x, `D-DONO-2711-PLANO-LEGADO`; artefato publicado às 15:03, com 18 blocos, cronograma de 30/11/2026 a 19/03/2027 e as somas travadas pelo script de montagem) fica ADIADO. As 9 perguntas `leg-p01` a `leg-p09` e a crítica independente do plano (`critica-legado`, negada **UMA** vez pelo modo automático, no lançamento das 15:08-15:11 — as **duas** negações registradas no dia são do cartão `kpi-636`, às 15:11-15:13 e às 16:50; achado F07 da revisão `rev-654-cl`) saem da fila de decisões e voltam quando o dono retomar. **Nenhum bloco `B-LEG` começa.** A migração do legado só anda por ordem dele (ver `D-DONO-2711-CONCLUIR-E-AVISAR-ANTES-DE-EMENDAR`).
+
+## D-DONO-2711-LOGIN-E-SIDEBAR-EM-PRODUCAO (2026-11-27 16:24 SP) — o login novo e a sidebar do vídeo vão para o sistema que já está em produção
+
+- **Fato (palavras do dono):** *"Vamos fazer o login novo e a sidebar no que nós já temos em produção."* (na mesma fala do adiamento do legado).
+- **O que muda:** o login novo (as aparências Grafite, Branca e Preta — a Branca e a Preta **aprovadas** às 16:46, cartão `login-v2-aprova` = **as-duas**) e a sidebar do modelo de vídeo entram no sistema que já está no ar, pelo bloco `B-MARCA-LOGIN-SIDEBAR` (fatias G, L, S e P). **Leitura do orquestrador, declarada como tal (§A6):** "em produção" é o web (S3 e CloudFront, publicado por build da `main`, como no passo 4.7 de 25/11); o app de campo (Flutter) fica como próximo passo. A fatia G é a emenda do contrato e do `DESIGN_SYSTEM.md`, com o conflito `C-SIDEBAR-MODELO-2711` registrado.
+
+## D-DONO-2711-LEITURA-PRODUCAO-LIBERADA (2026-11-27 17:46 SP) — leitura no banco de produção está liberada; só informar
+
+- **Fato (resposta do dono na página de decisões, cartão `auth-e1-p2` = **a**, 17:46:27, com a nota literal):** *"leitura no banco em producao esta liberado, so informe"*.
+- **O que muda:** consulta de SÓ LEITURA no banco do ERP em produção não pede mais o "pode" do dono: faz e informa depois. **Escrita e AWS seguem com o "pode" do dono** (a exceção é só leitura). Substitui, neste ponto, a `D-DONO-2511-AUTH-E1-RESPOSTA-A` (que autorizava apenas as 2 consultas do pré-voo). Gravada na memória de trabalho como `feedback-leitura-producao-liberada`. **Atualização de 00:29 de 28/11, dentro do corte deste registro (conserto do #654):** o dono estendeu a liberação para **verificar na AWS** — *"Você precisar de autorização para verificar alguma coisa na AWS, você tem."* Describe, list, get, logs, S3 só list/head, saúde e túnel para ler não pedem mais o "pode": faz e informa depois. **Mudança na AWS continua com o "pode" do dono.** A mesma memória de trabalho foi atualizada.
+
+## D-DONO-2711-CARTOES-ITEM27 (2026-11-27 16:53 a 18:21 SP) — as respostas dos cartões que destravaram o item 27
+
+- **Fato (respostas do dono na página de decisões, com a hora medida de cada uma):**
+  - `item-27` = **api** (a resposta do dono veio até **16:50**; **16:53:55** é a hora em que a execução começou, e não a da resposta — achado F13 da revisão `rev-654-cl`; reconfirmado às 17:45): o envio real em produção é executado pela API pelo orquestrador, e não pelo dono no app. O roteiro está fora do repositório (`revisoes/san3/item27-2711.txt` e, à noite, `revisoes/san3/roteiro-item27-noite/`).
+  - `modulos-apucarana` = **so-os** (17:19:34; reconfirmado às 17:45): a 1ª organização real fica com SÓ Ordens de Serviço ligada agora; o pacote completo vem com a assinatura. Palavras do dono no chat: *"foi respondido no artefato. Dane o aço."*
+  - `qwen-modelo` = **qwen4** (18:21:23): as próximas tarefas do braço Qwen passariam ao qwen4-max. **SUPERADA** pela `D-DONO-2711-QWEN-38-PADRAO` (~22:45); o dono releu o cartão sem mudança às 22:08:34.
+  - `qwen-deepseek-pico` = **sim** (18:21:28): no pico, a DeepSeek entra pelo plano do Qwen (braço `QD`, deepseek-v4-pro), uma tarefa por vez, somando no teto do Qwen e antes da fila externa.
+  - `evidencia-indice` = **abrir** (18:21:08): aberto o bloco `B-EVIDENCIA-INDICE` (o índice e a tela da evidência; o metadado hoje vive só na memória do servidor, `P-EVIDENCIA-METADADO-EM-MEMORIA`, GRAVE). O plano nasce depois da crítica do `B-EVIDENCIA-DURAVEL`, porque o índice usa a chave de objeto que esse bloco define.
+- **Já estavam na `main` (conferido por `git grep`, não duplicadas aqui):** `modulos-p1` = **A** (17:45:20), registrada como `D-PLANOS-MODULOS-PORTA-REAL`; e `evidencia-duravel` = **abrir** (17:45:41), registrada como `D-EVIDENCIA-DURAVEL`.
+- **O que muda:** o item 27 do portão pôde ser executado em produção na noite de 27/11 (22:47–23:10) e foi FECHADO — ver a linha do item 27 em `docs/revisoes/SAN3/PLANO_SAN3.md` e as divergências em `D-ITEM27-DIVERGENCIAS-2711`.
+- **Nota de higiene (repositório público):** o id do cartão dos módulos mantém o nome da cidade dado pelo dono à 1ª filial de teste; o nome completo da organização, o slug, o id e o e-mail do administrador ficam FORA do repositório. **Achado H2 da revisão `rev-654-cl`, declarado (§A6):** a revisão apontou que este id leva ao repositório público parte do nome da organização de teste do 1º cliente, propôs uma forma neutra e registrou que **quem decide manter é o dono**. **O id fica como está, por decisão do dono** comunicada no mandato de conserto do #654. Não é credencial nem dado pessoal, e a escolha é declarada, não escondida.
+
+## D-DONO-2711-CONCLUIR-E-AVISAR-ANTES-DE-EMENDAR (2026-11-27 18:2x SP) — concluir o que está em voo, dizer que concluiu, e esperar a ordem
+
+- **Fato (palavras do dono, com o vocativo elidido por higiene de repositório público):** *"[…], eu quero que você conclua essas tarefas para nós fazer o plano de migração do banco e sair ajustando tela por tela. Esse sistema vai estar pronto daqui a 15 dias. Vamos matar as 700 horas que você falou, mais o resto do sistema, até dia 15. Em 15 dias nós vamos fazer isso. Para isso, vamos usar o DeepSeek e Qwen para nos ajudar."* E, logo depois: *"Não, […], você não vai seguir para o banco em migração agora. Você vai concluir, dizer que concluiu. Aí eu vou ordenar o que você vai fazer."* (registro gravado às 18:25:48).
+- **O que muda:** o orquestrador NÃO emenda a migração do banco legado por conta própria. Ele termina o que está em voo (o item 27 com os módulos, a foto durável e o índice dela; o #644; o PR-b; o login e a sidebar; o KPI quando houver o comando do dono), **avisa "concluído" e espera a ordem seguinte**. O prazo de 15 dias e o uso da DeepSeek e do Qwen ficam registrados como INTENÇÃO do dono para o que ele ordenar depois — não como autorização para começar. Reforça a `D-DONO-2711-LEGADO-ADIADO` e a `D-EMENDA-ANTES-DO-CODIGO` (decisão nova no meio do bloco vira emenda escrita e revisada antes do código).
+
+## D-DONO-2711-QWEN-TETO-5 (2026-11-27 18:2x SP) — o Qwen pode fazer de 4 a 5 tarefas
+
+- **Fato (palavras do dono):** *"O qwen pode fazer de 4 a 5 tarefas agora."* (registro gravado às 18:27:08).
+- **O que muda:** o teto de tarefas vivas do plano do Qwen passa de 2–3 para **5**, somando os braços `QW` (Qwen) e `QD` (DeepSeek pelo plano do Qwen). Substitui, neste número, a `D-DONO-2511-QWEN-BRACO-2-3`. O cruzamento de casas (§C7 item 11) continua acima do teto: quem escreveu não julga.
+
+## D-DONO-2711-PROPORCAO-QWEN-DEEPSEEK (2026-11-27 18:3x SP) — puxar mais Qwen do que DeepSeek; ~70/30
+
+- **Fato (palavras do dono, com o vocativo elidido):** *"[…]. Puxe mais um Qwen do que o deepseek. 60-40"* e, logo depois, *"pode ate aumentar mas um pouco a ia do alibaba"* (medido às 18:33; gravado na memória às 18:34:38 e 18:35:2x).
+- **O que muda:** na distribuição das tarefas vivas dos braços externos, mirar **60% no Qwen e 40% na DeepSeek** pela primeira fala; pela segunda, **a leitura do orquestrador, declarada como tal (§A6), é ~70% Qwen e ~30% DeepSeek**, sempre dentro do teto de 5 tarefas do Qwen (`D-DONO-2711-QWEN-TETO-5`). **O cruzamento de casas vem ANTES da proporção**: se a tarefa é julgar trabalho de uma casa, ela vai para outra, ainda que isso desequilibre o percentual.
+
+## D-DONO-2711-CARTOES-NOITE (2026-11-27 22:06 a 22:08 SP) — migração do índice autorizada, tela depois e confirmação na lista vazia
+
+> **Achado de processo, declarado:** o orquestrador só leu estas respostas às 23:21, porque não releu a página de decisões durante a publicação da noite. Regra que fica: **a página de decisões se relê a cada turno ativo.**
+
+- **Fato (respostas do dono na página de decisões):**
+  - `indice-migracao` = **autorizo** (22:06:35), com as palavras: *"Autorizo a migração, com (1) e (2) como recomendado"*. É a **autorização NOMINAL** para a tabela `mobile_evidences`, no texto da §E1.7 do plano do `B-EVIDENCIA-INDICE`: o endereço interno do objeto fica numa coluna que nenhuma resposta mostra, e apagar uma OS com evidência passa a ser **RECUSADO**. Destrava a F1 (a migração) e a F2b.
+  - `indice-tela` = **servidor-agora** (22:07:17): o servidor do índice vai agora; a TELA da evidência entra no lote de telas de Ordens de Serviço, definida com o dono (não nasce avulsa).
+  - `modulos-lista-vazia` = **confirmar** (22:08:26): antes de salvar a lista vazia, a tela de módulos pede confirmação ("Desligar todos os módulos desta organização?"). **O servidor não muda**; o ajuste vai para o conserto do #646, que é o PR da mesma página.
+  - **Releituras sem mudança:** `kpi-636` = **a** (o comando de re-rodar a rodada antiga continua sendo do dono — ver a lição dos braços de 27/11), `qwen-deepseek-pico` = **sim** e `qwen-modelo` = **qwen4** (22:08:34, já superado pela diretriz das ~22:45).
+- **O que muda:** a migração do índice da evidência está autorizada por nome; a tela fica para o lote de telas de OS; a tela de módulos ganha a confirmação antes de desligar tudo.
+
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C28, item 5) — o cartão `modulos-lista-vazia`, nas palavras dele (sem as marcas de negrito e com as aspas internas simples):** o título era *"Módulos da organização: salvar sem nenhum módulo desliga tudo. Pedir confirmação antes?"*, e o texto, *"Com o #648 na main (21:08), a plataforma liga e desliga os módulos de uma organização sem assinatura. Na tela de módulos do console da plataforma, se alguém desmarcar todos e salvar, o servidor aceita a lista vazia e desliga todos os módulos daquela organização, sem pedir confirmação. Não é erro de código: é uma decisão de produto que ainda não foi tomada."* Às 22:08:26 de 27/11 o dono escolheu `confirmar`, *"Pedir confirmação antes de salvar a lista vazia"* (a favor: *"evita o desligamento por engano; o servidor não muda"*; contra: *"um clique a mais quando for de propósito"*), que era a recomendada, porque *"é o mais barato e não mexe no servidor: a tela só pergunta 'Desligar todos os módulos desta organização?' antes de enviar."* As outras opções eram `recusar` (*"Recusar a lista vazia: toda organização fica com pelo menos 1 módulo"*), `deixar` (*"Deixar como está"*) e `outra`. **Como a Emenda 1.7 a aplica (E1.7.5):** a pergunta aparece sempre que a lista a salvar está vazia, mesmo que o servidor já não tenha módulo ligado (leitura literal da decisão, declarada pelo planejador); o texto é exatamente *"Desligar todos os módulos desta organização?"*, com os botões "Cancelar" e "Desligar todos"; o servidor não muda; e isso resolve o item 3 da `P-PLAT-ORG-MODULOS-TELA-RESTOS`.
+## D-DONO-2711-QWEN-38-PADRAO (2026-11-27 22:4x SP) — qwen3.8-max é o padrão; o 4 max só para tarefa extrema
+
+- **Fato (palavras do dono):** *"uma diretriz para o uso do qwen, o 4 max so para tarefas extremas, usar o 3.8 max no geral"*.
+- **O que muda:** **substitui a resposta `qwen-modelo` = qwen4** (18:21). No cadastro de braços, o `QW` volta ao qwen3.8-max e nasce o braço `Q4` (qwen4-max), que só é acionado para tarefa extrema. **Leitura do orquestrador, declarada como tal (§A6):** "extrema" é a crítica ou a cadeira de junta de um bloco de dinheiro, segurança, permissão ou perda de dado; a 2ª tentativa depois de o 3.8 falhar; ou o plano de topo coberto pelo Qwen. **O motivo vai no registro a cada uso do Q4.** A F3 do índice da evidência, lançada às 22:13 no 4 Max (antes da diretriz), terminou nele. Gravada na memória de trabalho como `feedback-qwen-38-padrao-4max-extremo`.
+
+## D-ITEM27-DIVERGENCIAS-2711 (2026-11-27 23:10 SP) — as 4 divergências declaradas do fechamento do item 27 (§A2)
+
+> Registro obrigatório do §A2: nenhuma divergência foi consolidada em silêncio. O item 27 fecha com as 5 partes do critério escrito provadas por comando (C6 do roteiro da noite); as 4 divergências abaixo são entre o que um documento de referência esperava e o que o produto medido fez, e ficam declaradas com a evidência de cada uma. Diário fora do repositório: `revisoes/san3/roteiro-item27-noite/diario.md` (D57 a D88), `conferencias.md` (C0 a C6) e `evidencia-item27.txt`.
+
+- **(a) 422 × 415 no EICAR pela API.** O roteiro de publicação na nuvem (§3b.6) espera que o arquivo de teste de vírus volte **422 `scanner_infected`**; o produto devolve **415** (duas vezes pela OS no passo o4: `unsupported_media_type` e `content_unrecognized`; e uma vez pelo app no passo m3), porque **o filtro de tipo vem ANTES do antivírus** — o antivírus nunca vê o EICAR pela API. Os dois planos de bloco (`B-PLANOS-MODULOS` §9.4 e `B-EVIDENCIA-DURAVEL` §11.2) valem e esperam 415. **Evidência:** a detecção do antivírus em si foi provada **direto no clamd** (C0: EICAR volta `Eicar-Test-Signature FOUND` e o limpo volta `OK`) e segue provada nos testes do adaptador e no job `antivirus` do CI (8 casos). **Continua SEM prova em produção:** a recusa 422 do antivírus num arquivo que passe pelo filtro de tipo.
+- **(b) a data da base do antivírus.** O critério diz "base de hoje ou de ontem". A base em produção é a **28194**, que é **a mais nova publicada** (medido no registro DNS de `current.cvd.clamav.net` às 23:09), mas foi **publicada em 25/11** — não é "de hoje". **Retirada no conserto do #654 (achado F14 da revisão `rev-654-cl`):** o fecho anterior desta divergência ("vale o substantivo do critério — a base mais nova que existe —, não a data") era regra SEM fonte e sem rótulo de leitura declarada, escolhia um lado de uma divergência que este registro declara sem consolidar (§A2) e contraria o código de produção, que mede a idade da base e **recusa pela data** (ver `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`).
+- **(c) o `freshclam` só no boot.** Depois do boot do contêiner do antivírus (12:30), **não houve checagem nova do `freshclam` no log**: uma versão nova da base só chegaria com o reinício do contêiner. Vira a pendência **`P-CLAMAV-FRESHCLAM-SO-NO-BOOT`** (**ALTA** — gravidade revista pelo achado F03 da revisão `rev-654-cl`; era MÉDIA na 1ª redação), sem segurar o item 27. **A consequência tem prazo:** o código mede a idade da base a cada envio (`src/modules/evidence/clamav-scanner.ts:153-180`, com cache de 60 s) e devolve `signatures_stale` quando ela passa de `CLAMAV_MAX_DB_AGE_HOURS`, cujo padrão em produção é **72 h** (`src/config/env.ts:909-910`); o portão do upload traduz a falha em `scanner_unavailable`, que vira **503**. Com a base 28194 de **25/11 06:26:59 UTC**, o upload em produção volta a falhar fechado por volta das **03:27 de 28/11 (São Paulo)**, se a base não mudar.
+- **(d) a trilha da organização sem ator.** A trilha `tenant.modules_changed`, gravada na organização, sai **sem ator**, enquanto a trilha equivalente da plataforma (`organization.modules_changed`) tem o ator. Vira a pendência **`P-ITEM27-TRILHA-ORG-SEM-ATOR`** (BAIXA, **a verificar** — o achado é de leitura do banco em produção na C5, não de execução de teste).
+- **Correção dita ao dono (honestidade da entrega):** o orquestrador tinha dito ao dono que o passo m3 provaria a recusa pelo antivírus. **Isso não procede** — o m3 prova o filtro de tipo (415). A correção foi dita ao dono e fica registrada aqui.
+
+## D-DONO-2711-PODE-TUDO (2026-11-27 23:28 SP) — o "pode tudo" responde 3 cartões e autoriza as emendas do contrato e os merges da noite
+
+> **Entrada criada no conserto do #654 (`reg-2711b-fix-qw`) pelo achado F10 da revisão `rev-654-cl`:** esta decisão estava fora da 1ª redação porque o redator leu a fonte com 6539 linhas, e o fato está na l.6541. Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.6541 a l.6549).
+
+- **Fato (palavras do dono, às 23:28, logo depois da lista do que dependia dele):** *"pode tudo"*.
+- **Leitura do orquestrador, declarada ao dono no chat e reproduzida aqui como está na fonte:**
+  - (1) o "pode" para as **4 emendas do contrato** no #647 (`CLAUDE.md` e `AGENTS.md` espelhados: o shell sem barra de cima, com a pele do vídeo; o item ativo em faixa amarela; o "Custo da nuvem"; a referência nova do login) e para os **merges do #647, do #650 e do #651**;
+  - (2) o cartão **`c13-publicacao`**, respondido pelo "pode" do dono, **sem junta de 5**: o "pode" a cada passo da publicação do login novo já está dado — o orquestrador mostra e confere cada passo e para em qualquer desvio;
+  - (3) o cartão **`sb-02-seletor`**, na recomendação: cada usuário escolhe entre esconder e "Em breve";
+  - (4) o **comando do KPI** (re-rodar a rodada `45450098084`): o orquestrador tenta **UMA vez**, com a `main` parada. Se o modo automático barrar de novo, ele **não contorna e devolve ao dono**.
+- **NÃO incluído:** desligar a AWS. A API nova está no ar, e o desligamento só acontece com uma ordem explícita.
+- **O que muda:** os cartões `c13-publicacao` e `sb-02-seletor` e o comando do KPI **saem da fila do que espera o dono**. Com esta autorização o #647 entrou na `main` às 00:18:52 de 28/11 (as 4 emendas do contrato nos dois espelhos e os tokens `--ps-*` no `DESIGN_SYSTEM.md`). Às 23:39 o dono se despediu e a noite seguiu autônoma, com este "pode tudo".
+
+## D-ORQUESTRADOR-DESVIOS-2711 (2026-11-27 21:20 e 21:39 SP) — os 2 desvios do orquestrador (só o desvio 2 tem lição gravada na fonte)
+
+> Registro próprio, como pede o §A6 (não esconder conflito) e a regra de rastreabilidade. Nenhum dos dois desvios foi consolidado em silêncio: os dois foram medidos e remediados. **Só o desvio 2 tem lição gravada na fonte** (achado F08 da revisão `rev-654-cl`): o desvio 1 tem o achado e o remédio, sem lição, e a lição que a 1ª redação atribuía a ele foi retirada por não ter fonte.
+
+- **(1) O dev do #646 foi lançado ANTES da crítica da emenda (21:03).** A Emenda 1.6 do plano do PR-b exige crítica antes do código (aceite E1.6.5; §C7 item 11(4); `D-EMENDA-ANTES-DO-CODIGO`), e em bloco de junta completa essa crítica usa o corpo do `critico-adversarial`, com worktree próprio e execução. As 2 verificações do fluxo que estavam no ar executaram comandos, mas **os prompts delas não citam o `critico-adversarial`** (`grep -c` no script do fluxo dá 0) e, pelo aceite da própria E1.6.5, **não contam como essa crítica**. **Remédio:** a crítica `crit-e16-qw` foi lançada às 21:21:07 (corpo do `critico-adversarial`, worktree próprio no head `32a1be403`, por execução; aceite do prompt medido: `grep -c critico-adversarial` = 2 e `grep -ci worktree` = 4) e deu **SEGUE** às 21:44:28 (0 ALTO, 2 MEDIO, 4 BAIXO, nenhum mudando código). O dev seguiu porque o código já existia (3 commits locais entre 21:14 e 21:19); como a crítica não pediu mudança de código, **o desvio de ordem fecha sem retrabalho**. **Lição:** a fonte NÃO registra lição para este desvio — só o achado e o remédio. A 1ª redação deste registro trouxe aqui uma lição inventada e atribuída ao orquestrador como gravada, mais a regra "dev só lança depois da crítica do papel certo"; as duas foram retiradas no conserto do #654 (achado F08 da revisão `rev-654-cl`). Registrar a lição que este desvio sugere é ato do orquestrador, e não do redator.
+- **(2) O ramo remoto do #648 que o merge não apagou (21:08 → 21:39).** O `gh pr merge --delete-branch` **falhou ao apagar o ramo local** (ele estava num worktree) e **não apagou o remoto**. Às 21:08 o orquestrador mediu `git ls-remote … | wc -l` = **1** e **leu errado**, como se o ramo tivesse sumido. Quem apontou foi o porteiro pós-merge (`porteiro-648-qd`, LIBERADO COM RESSALVA). **Conserto às 21:39:29:** o head remoto foi conferido (`c53d70d6f`, o mesmo do PR mergeado), o ramo foi apagado com `git push origin --delete`, e o `ls-remote` passou a dar **0**. **Lição (gravada e aplicada no mesmo dia):** remover o worktree do ramo **ANTES** do `gh pr merge --delete-branch`; depois do merge, o `ls-remote` tem de dar **0** — 1 quer dizer que o ramo existe. Aplicada no #649: o worktree saiu antes do merge, o ramo local foi apagado e o remoto caiu no merge (`ls-remote` = 0).
+
+## D-DONO-2811-KPI-CONCLUIR-O-MARCO (2026-11-28 00:3x SP) — o dono autoriza concluir o marco de KPI: "Claude pode matar os KPI"
+
+> **Registro depois do corte do PR #654.** O PR de registro anterior cobriu a fonte até a l.6591; esta fala está na l.6592 e é a primeira entrada depois do corte. Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.6592 a l.6599).
+
+- **Fato (palavras do dono, no chat, às 00:3x de 28/11):** *"Claude pode matar os KPI."* Na fala dele, **"matar" é concluir** — o mesmo verbo de "matar o item 27".
+- **Leitura declarada do orquestrador (§A6), reproduzida como está na fonte:** concluir o **marco de KPI de 24 a 27/11**, parado desde a tarde, com **autorização expressa no chat para re-rodar o CI do merge do #636**. O modo automático tinha barrado o comando quando a escolha vinha só do cartão `kpi-636`; com a fala no chat, aceitou.
+- **O estado medido às 00:34, na hora da leitura:** o ramo `chore/kpi-marco-2026-11-27` (head `30f57f34b`) tinha o parcial da tarde — 280 blocos contados e as descrições do #634 ao #642 conferidas. A rodada `45450098084` (o merge do #636) estava na tentativa 5, `cancelled` às 17:12 pela concorrência.
+- **A concorrência que obriga a `main` parada:** o CI da `main` usa o grupo `ci-<workflow>-<evento>-<ref>` com `cancel-in-progress`. A re-execução de uma rodada antiga e um merge novo **se cancelam um ao outro** — foi o que cancelou a tentativa 5 em 27/11.
+- **O plano de 4 passos que a fala destravou:** (1) esperar o CI do #647 na `main` terminar e re-executar a rodada do #636 com a `main` parada, sem merge até ela acabar — um vigia foi lançado às 00:35 para isso; (2) a proposta das entregas novas (#645, #648, #649 e #644) ficou com um braço lançado às 00:35:34; (3) depois do #654 na `main` (o item 27 marcado), um redator de outra casa terminaria o marco pelos scripts `kpi-history-append.mjs`, `kpi-check-refs.mjs` e os `tests/kpi-*`; (4) a revisão e o merge.
+- **Relação com o congelamento (`D-GOV-PROPORIONAL`, §C7 item 8(5)):** o congelamento segue valendo para PR de código — PR nenhum atualiza `Kpis/*`. O **marco** é o instrumento próprio, separado, e foi ele que o dono autorizou concluir.
+- **O que mudou (medido neste PR):** a re-execução do #636 arrancou às **00:47:13** (tentativa 6) com a `main` parada e fechou **VERDE** à 01:1x. O marco foi concluído pelo redator no **PR #658** e entrou na `main` às **06:35:40** de 28/11 (squash `201c50389`), com **285 blocos** e o vendável em **100% (71 de 71)**. O loop de KPI (`D-KPI-LOOP-NAO-ESQUECER`) está em dia: o último marco é o de 28/11.
+
+## D-ORQUESTRADOR-2811-RERUN-655-UMA-VEZ (2026-11-28 03:54 SP) — re-executar UMA vez o job que falhou da rodada do merge do #655, com a `main` parada
+
+> **Decisão do orquestrador, com leitura declarada (§A6).** Registra-se aqui porque ela excepciona, de forma limitada e medida, a lição dos braços de 27/11 sobre re-executar rodada antiga — lição que é para os BRAÇOS, e que deixa a decisão com quem orquestra. Fonte: registro do orquestrador fora do repositório (l.6827 a l.6830, l.6868, l.6897).
+
+- **O que a decidiu:** às 03:51:10 o redator do marco de KPI parou com a parada certa do mandato — o `kpi-history-append` não achou rodada `ci` verde de push para o merge `cbd08e3e` do #655: a única tentativa (`46109434399`) tinha caído no **H4g** de `tests/sec-log-http.test.ts`, teste instável que já existia, na mesma árvore do head verde. Ele não forçou, não editou o script e não re-executou CI. Sem rodada verde, o marco não passava do #655.
+- **A decisão (03:54):** re-executar **UMA vez só** o job que falhou da rodada `46109434399` — `gh run rerun 46109434399 --failed` —, **com a `main` parada**. Fundamento declarado: o "pode matar os KPI" do dono (`D-DONO-2811-KPI-CONCLUIR-O-MARCO`) cobre fechar o marco, e a lição de 27/11 deixa a decisão de re-executar com o orquestrador, nunca com o braço.
+- **As travas que a decisão levou junto:** (1) até a re-execução terminar, **nada entra na `main`** — o merge do #657 esperou, porque um push novo cancelaria a re-execução (é a concorrência do `cancel-in-progress`); (2) se o modo automático barrasse o comando, ele **ficaria com o dono**, sem contorno; (3) UMA vez, sem segunda tentativa.
+- **Execução e resultado (medidos):** o comando rodou às **04:11:32**, com a `main` parada — 0 rodada em curso e 0 na fila, e a rodada do merge do #654 (`46117611782`) tinha fechado `success` às 04:11:13. Re-executaram só o job `backend`, que tinha caído no H4g, e o `docker`, que depende dele. A **tentativa 2 fechou `success` às 04:44:11**; a flutuação não se repetiu. O merge do #655 passou a ter rodada `ci` verde de push e o redator continuou do #655.
+- **Por que isto não reabre a lição de 27/11:** naquela data a re-execução de uma rodada antiga foi cancelada por merges seguintes e derrubou o CI de dois PRs. Aqui a causa foi eliminada na origem — a `main` ficou parada durante toda a re-execução — e o comando foi único, com hora de início e de fim medidas. Depois do merge do #657 (`549d5803d`, 05:14:37), que é justamente o conserto do H4g, a rodada da `main` não tem mais essa flutuação.
+
+## D-ORQUESTRADOR-LEITURAS-2811 (2026-11-28 02:43 a 05:20 SP) — as 5 leituras declaradas da madrugada, cada uma com o que ela autorizou
+
+> **Todas são LEITURAS do orquestrador, declaradas como tal (§A6) — não são decisão do dono.** Cada uma está registrada no momento em que foi feita; este bloco as reúne para que fiquem auditáveis. Itens 16 a 21 da §2c da conferência de completude da madrugada de 28/11. Fonte: registro do orquestrador fora do repositório (l.6690, l.6767, l.6851, l.6892 a l.6894, l.6956).
+
+- **(1) 02:43 — o ultracode ligado é a opção do dono por orquestração com vários agentes.** Ao lançar o fluxo de pesquisa sobre a base do antivírus parada (pela regra da dúvida, §C7.3), o orquestrador declarou: com o ultracode ligado na sessão, vale a opção do dono por orquestração com vários agentes; **sem ele, valeria a regra de 25/11** de não lançar subagente sem o "pode" do dono. Foi o que autorizou os 5 agentes da pesquisa (3 pesquisadores web, 1 síntese e 1 verificação adversarial, concluída às 03:36). **O que ela NÃO autoriza:** mudar infraestrutura na nuvem, que segue pedindo o "pode" do dono (ver `D-ORQUESTRADOR-2811-CARTOES-ABERTOS`, cartão `antivirus-idade`).
+- **(2) 03:18 — o marco de KPI cobre até a hora da gravação, não só até 27/11.** Ao lançar a proposta do KPI das entregas de 28/11, o orquestrador declarou que o marco cobre **tudo o que entrou na `main` desde o #635 até a hora da gravação**. Motivo: assim o painel não fica com buraco — os blocos e o vendável 71/71 batem com a `main`, e a evidência do item 27 entra pelo #654. **Resultado medido:** o marco que entrou no #658 é o de **24 a 28/11**, com 285 blocos.
+- **(3) 04:00 — o Claude não assume o código do #646, porque o dono escolheu o Codex.** O dev do conserto do #646 caiu pelo limite às 03:58:32, com 9 arquivos sem commit. **Onde essa queda ficou gravada — leitura do orquestrador, declarada como tal (§A6), no lugar da promessa de série:** a fonte diz "P6: a queda vai para a série" (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md` l.6847). A série do P6 é a das JUNTAS — os 36 arquivos `agent-orchestration/omega/juntas/votos/<JUNTA>/00-quedas.md` da `main` —, e esta é a queda de um DEV que bateu no limite de uso da conta, não a de uma junta; ela não entra naquela série. Está gravada FORA do repositório, em 3 lugares: **(i)** o registro de agentes do orquestrador, `~/erp-pausa-2026-10-03/ferramentas/agentes-vivos.tsv` l.2514 (a linha de 28/11 do dev caído: "CAIU às 03:58 no limite de uso da conta 1", com a J0 `5e077d227` feita e a F1 parcial sem commit); **(ii)** a crônica, `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md` l.6846-6847 (o que ficou sem commit nem registro — 9 arquivos e 1 teste novo — e que a gravação de PARADA não saiu porque o limite cortou antes); **(iii)** o diário do sucessor, `~/erp-pausa-2026-10-03/revisoes/plat-org/dev-plat-org-b-e17-cx5.md` l.1 e l.10, que mediu e guardou o parcial do caído (`parcial-cx1.diff`, 44.357 bytes, mais os 2 testes não rastreados), também fora do repositório. Ao lançar o sucessor às 04:00:07, o orquestrador declarou que **não passaria o código para outra casa**: o cartão `plat-org-quem` foi respondido pelo dono com **codex**, e a escolha do dono é limite, não sugestão. O sucessor foi lançado na conta 5 do Codex, e a conta 2 (que voltava cheia às 04:49) ficaria de reserva se a 5 acabasse — foi o que aconteceu às 04:21:53.
+- **(4) 04:33 — os 2 MEDIO da 2ª crítica da Emenda E2 viraram requisito SEM nova rodada.** A 2ª e última rodada da crítica da E2 deu SEGUE às 04:31:46 com 0 ALTO, 2 MEDIO e 0 BAIXO, e as 2 rodadas que o corpo do crítico permite estavam esgotadas. Em vez de reabrir rodada, o orquestrador transformou os 2 MEDIO em requisito: a **nota E2.8**, acrescentada ao fim do plano (cópia da versão anterior guardada fora do repositório), pôs no caso `T-STO-db-8` uma semente com a hora do aparelho em outro mês e uma mutação que o dev mede e a conferência confere; e a **versão 18 da página de decisões** (04:34) corrigiu a frase do mês no cartão `indice-rateio`, que afirmava mais do que se mediu. **Os 2 requisitos:** travar por aceite que a hora do aparelho (`local_created_at`) não entra no rateio, e dizer no cartão só o que foi medido.
+- **(5) 05:20 — a Emenda E3 não é decisão do dono (precedente §A1.3).** O dev da F4 do índice parou antes de mexer fora do PERMITIDO, como manda a lição nova, e registrou 3 saídas sem escolher. A Emenda E3 escolheu a saída (a) — pôr só a l.252 de `tests/wo-leitura-scope-db.test.ts` no PERMITIDO, com a contagem 19 → 21 — e o orquestrador declarou que **isso não vai ao dono**: nenhuma regra de produto, permissão ou dinheiro muda, e há o precedente do §A1.3. A emenda proibiu de forma explícita derivar a contagem ou tirar as rotas R19/R20, que seria afrouxar a guarda. A conferência de outra casa deu SEGUE às 05:34:29 sem achado, e a E3 foi aplicada às 06:34:16 (head `54a364bae`).
+
+## D-ORQUESTRADOR-2811-CARTOES-ABERTOS (2026-11-28, madrugada) — as 5 perguntas que seguem abertas ao dono, o que cada uma segura e o que vale até a resposta
+
+> **Nenhuma das 5 está respondida.** Todas foram abertas na madrugada de 28/11 na página de decisões, fora do repositório (`~/erp-pausa-2026-10-03/decisoes-2711/decisoes.src.html`): `antivirus-idade` (versão 14, 03:38, corrigida na 16 às 03:56), `indice-rateio` (versão 12, 02:30; texto mínimo na 15, antes das 03:45; texto literal da Revisão 2 na 17, 04:21; a frase do mês corrigida na 18, 04:34), `plano-troca-tela` e `admin-quando` (ambos citados no registro às 02:13) e `esc-dialogos` (versão 13, 02:31). Item 23 da §2c da conferência de completude: os 5 ids têm **0 ocorrência** em `agent-orchestration/controle/` e no `status-geral.md` da `main`.
+>
+> **O que está em cada cartão abaixo é a RECOMENDAÇÃO de quem planejou, rotulada como recomendação — NÃO é decisão.** Pela regra das lições dos braços de 21/11, decisão do dono é limite e nunca sugestão: pergunta aberta fica parada, e o trecho de código que depende dela espera. Nenhum destes cartões foi respondido por leitura declarada do orquestrador.
+
+- **(1) `antivirus-idade` — URGENTE. Subir o limite de idade da base do antivírus?**
+  - **O que segura:** pela conta (cálculo, não medição — medir pediria um envio de teste em produção, que é escrita), desde **~03:27 de 28/11** todo envio de arquivo em produção é recusado, pelo app e pelo portal, com falha fechada. A causa é externa: o fornecedor parou de publicar a base diária depois da versão **28194**, de 25/11 — medido às 02:40 em 3 fontes públicas dele e confirmado por pesquisa com 47 fatos, dos quais 44 confirmados, 2 derrubados e 1 sem acesso (`PD-ANTIVIRUS-BASE-PARADA-2026-11-28`, em `docs/omega-pd.md`). Reiniciar o contêiner não resolve.
+  - **Não há perda de dado (LIDO no código, não medido em produção):** o portão responde 503; o app preserva a foto no aparelho e reenvia depois (B-108); no portal o usuário continua com o arquivo. Nas duas opções não há perda — na que deixa fechado, o trabalho espera.
+  - **Opções:** (A) subir o limite para **168 h**, provisório e com a volta escrita para 72 h assim que o serviço carregar uma base acima da 28194, com conferência diária de que a versão carregada é a anunciada pelo fornecedor; (B) deixar fechado até o fornecedor publicar.
+  - **RECOMENDAÇÃO (não é decisão):** **A**. 168 h é a régua do próprio fornecedor (o aviso de base com 7 dias) e teria passado pelas paradas medidas (~48 h em 03 a 05/11/2026 e ~85 h em 14 a 17/11/2025). Não existe base mais nova que a nossa: fechar não protege mais, só para o trabalho. Contra: um arquivo com ameaça que só a base seguinte pegaria entraria agora — risco pequeno, porque as últimas bases do mês quase não trouxeram assinatura nova.
+  - **Até a resposta:** o portão segue fechado. **A opção A pede duas coisas do dono:** o `aws login` (a sessão expirou às 00:46) e o "pode" para mudar a infraestrutura — o limite é configuração do serviço, mas a troca leva uma receita nova do serviço na nuvem, e mudança na nuvem segue pedindo o "pode" (`D-DONO-2711-PODE-TUDO` não a cobria, porque o problema surgiu depois). O pedido foi dito no chat às 00:48 e por aviso no celular às 01:45.
+  - **Liga-se a:** `P-CLAMAV-IDADE-PELA-PUBLICACAO` (o conserto do critério, que é desenho) e `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`.
+- **(2) `indice-rateio` — o espaço das fotos do app entra no rateio do custo da nuvem?**
+  - **O que segura:** **só o merge do PR #653**, que segue em rascunho até a `D-INDICE-RATEIO`. O resto do bloco anda (a F4, a E3 e as rotas de leitura já foram entregues).
+  - **Como nasceu:** para fechar uma guarda de censo (todo modelo com tamanho de arquivo precisa estar no inventário de armazenamento), o dev pôs a tabela nova das evidências no inventário do rateio. São 3 arquivos fora do PERMITIDO do plano, e o efeito é de **dinheiro**: a cobrança de nuvem da organização é gerada a partir do rateio. O dev declarou e pediu emenda, mas o mandato mandava PARAR; o orquestrador tratou como desvio de escopo às 02:28, abriu o cartão e a Emenda E2 escreveu as duas saídas, com aceite e mutações, antes de o código ser aceito (`D-EMENDA-ANTES-DO-CODIGO`).
+  - **O que vale nas DUAS escolhas:** a linha inteira de cada evidência no banco (códigos, datas, situação e até 16 KB do que o app manda junto) conta no espaço de banco da organização, como toda tabela — pesa na parte de banco do rateio e no espaço do fechamento da assinatura. A escolha (a) ou (b) é **só sobre o tamanho das FOTOS** na parte de armazenamento do rateio. A parte de arquivos da franquia não muda (ver `P-EVIDENCIA-FORA-DA-FRANQUIA`).
+  - **Opções:** (a) **sim**, as fotos entram no rateio — na (a), a foto conta pelo mês em que a evidência foi registrada no servidor, como os outros anexos, e pesa em todo rateio desse mês que rodar depois de o arquivo chegar (quando o rateio roda em produção **ainda não foi medido**; outra regra vira emenda antes do código); (b) **não por agora**, ficam fora com a exceção declarada na guarda e entram junto com a franquia, no bloco de assinatura que tocar o medidor.
+  - **RECOMENDAÇÃO (não é decisão):** **(a)** — o rateio divide o custo real da nuvem, e o espaço que a foto ocupa é custo real. Contra: muda a parte de cada organização nos rateios seguintes (os já gravados não mudam).
+  - **Até a resposta:** o #653 não entra na `main`; o resto do bloco anda.
+- **(3) `plano-troca-tela` — onde se troca o plano de quem JÁ tem plano?**
+  - **O que segura:** **não segura o conserto do #646.** Até a resposta, nada troca plano por tela (falha fechada).
+  - **Como nasceu:** a revisão do #646 achou defeito grave — na tela de cadastro, um clique trocava o plano cobrado e **apagava o contrato negociado** (o preço próprio, o vencimento e a nota). A Emenda 1.7 faz essa tela só ligar plano em quem **não tem**. Com isso, nenhuma tela do sistema troca plano de quem já tem, e isso é decisão de produto.
+  - **Opções:** (a) uma tela própria de contrato, em bloco próprio, com junta completa; (b) a troca entra na página de detalhe da organização, num bloco seguinte; (c) fica só com a operação técnica, sem tela, por enquanto.
+  - **RECOMENDAÇÃO (não é decisão):** **(a)** — mexer em contrato é dinheiro: merece tela própria, mostrando o plano atual, o preço negociado, o vencimento e a nota, com confirmação, e passa por junta completa.
+  - **Até a resposta:** a troca de plano fica com a operação técnica, sem tela.
+- **(4) `admin-quando` — o botão "Criar administrador" some quando a organização já tem um?**
+  - **O que segura:** **não segura o conserto do #646.** Se a resposta for esconder, entra por uma emenda de uma linha.
+  - **Como nasceu:** a maquete aprovada mostra o botão em toda organização que não é de sistema; o plano antigo o restringia a quem está sem administrador, e **isso nunca foi perguntado ao dono**. O conserto do #646 segue a maquete: o botão aparece sempre, desligado na organização que não está ativa.
+  - **Opções:** (a) fica como na maquete — o botão aparece sempre, desligado se a organização não estiver ativa; (b) o botão some quando já há administrador ativo, e o segundo se cria pela tela de usuários da organização.
+  - **RECOMENDAÇÃO (não é decisão):** **(b)** — o primeiro administrador nasce aqui; os seguintes, na tela de usuários, onde se gerencia a equipe. Contra: muda a maquete aprovada.
+  - **Até a resposta:** vale a maquete — o botão aparece sempre.
+- **(5) `esc-dialogos` — o Esc deve fechar o diálogo, como na maquete aprovada?**
+  - **O que segura:** **não segura o #646.** Até a resposta, o sistema fica como está.
+  - **Como nasceu:** lendo o código, o plano do conserto do #646 achou que a peça de diálogo da biblioteca **não trata tecla nenhuma** — então o Esc não fecha nenhum diálogo que a usa, inclusive os 5 da tela de organizações, enquanto a maquete aprovada fecha. É assim desde 26/05, anterior ao bloco. **O comportamento foi LIDO no código e ainda não foi conferido no navegador** (declarado no cartão).
+  - **Opções:** (a) um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez; (b) entra no próximo PR da tela de organizações (PR-c), junto da pendência do Esc no painel; (c) fica como está.
+  - **RECOMENDAÇÃO (não é decisão):** **(a)** — o defeito é da peça, não da tela: consertando a peça, todos os diálogos ganham o Esc e nenhuma tela precisa repetir o conserto. Fechar com Esc é o que o teclado e os leitores de tela esperam de um diálogo. Contra: é um bloco a mais, pequeno.
+  - **Até a resposta:** o Esc continua sem fechar os diálogos, como hoje.
+- **Outras esperas citadas na madrugada, que NÃO são destes 5 cartões:** o `aws login` também segura a publicação do login novo, do passo P3 ao P6 (os passos P0a, P0b, P0c, P1 e P2 estão feitos — ver a seção de 28/11 no `status-geral.md`); o banco legado e o plano de 15 dias seguem adiados, à espera da ordem do dono (`D-DONO-2711-LEGADO-ADIADO`); e **desligar a infraestrutura na nuvem só com ordem explícita**, porque o "pode tudo" das 23:28 de 27/11 não inclui isso.
+
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C28, item 7) — o cartão (4), `admin-quando`, nasce de um conflito, registrado aqui (§A2):** a maquete que o dono aprovou em 24/11 mostra "Criar administrador" em toda organização que não é de sistema, desligado na suspensa, com o título "Reative a organização para criar administrador"; o plano do bloco o restringia a quem está sem administrador ativo (uma linha escrita na E1.2, depois da aprovação do lote, e repetida no contrato da tela), e essa restrição nunca foi levada ao dono. **Vale a maquete** (C05 da Emenda 1.7): o botão existe em toda organização que não é de sistema, para quem tem `platform:users:create_admin`, e fica desligado na que não está ativa. A restrição do plano fica parada até a resposta do cartão. A primeira versão da Emenda 1.7 tinha aplicado a restrição, que é a opção (b) do cartão; a Revisão 1 desfez isso, porque recomendação não vira padrão. Pela leitura do código da `main` (não executada nesta parte), a criação só é recusada em organização que não está ativa (`inactive_tenant`), e não por já haver administrador: a crítica mediu o 400 na suspensa, e o 2º administrador numa organização ativa fica para o roteiro de navegador da conferência (passo 11-bis do G2).
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C28, item 9) — quando e por onde as perguntas da E1.7.10 foram ao dono:** os cartões (3) `plano-troca-tela`, (4) `admin-quando` e (5) `esc-dialogos` são as perguntas 1, 2 e 3 da E1.7.10 da Emenda 1.7. As perguntas 1 e 2 entraram na página de decisões na **versão 11, à 01:18 de 28/11**; a pergunta 3, na **versão 13, às 02:31**, logo depois de a Revisão 2.1 achar que o Esc não fecha os diálogos (registro do orquestrador fora do repositório, `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.6617 e l.6670). As três seguem abertas, sem padrão provisório, e nenhuma segura o conserto do #646. **Divergências declaradas (§A2):** (a) a abertura desta entrada diz que `plano-troca-tela` e `admin-quando` foram "citados no registro às 02:13"; a fonte dá 01:18, na versão 11. Vale a fonte, e a linha de cima não é editada. (b) A E1.7.10 mandava levar as perguntas "no artefato Estado, pelo seletor, antes do passo 0"; o meio registrado é a página de decisões, com o seletor de cada cartão, e a versão 11 (01:18) saiu logo depois do lançamento da crítica do passo 0 (01:17:52, l.6618). Nenhuma das duas diferenças muda o que as perguntas seguram.
+- **apenso (2026-11-28, Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C28, item 10) — o cartão (5), `esc-dialogos`, nasce de um conflito, registrado aqui (§A2):** a maquete aprovada fecha o diálogo com Esc; a peça de diálogo da biblioteca (o `Modal` de `frontend/src/components/ui/index.tsx`) não trata tecla nenhuma, e por isso nenhum dos 5 diálogos da tela de organizações fecha com Esc (fato N7 da Emenda 1.7; leitura de código, ainda não medida no navegador). Medido pelo planejador no `139cdfdda` e na `599cdd654`, e pelo redator na `80e9fc4ba`: `git grep -c -i -E "escape|keydown"` em `frontend/src/components/ui` e `frontend/src/layouts` não acha nada; o `Modal` sem tecla vem do commit `fb0ea65ba` (26/05/2026), e o PR não toca o arquivo. **Nada muda no PR-b:** o conserto mora na biblioteca, que o PR-b é proibido de tocar e que serve a todo diálogo do sistema; pôr um ouvinte de tecla em cada diálogo seria criar fora da biblioteca o que é dela (§4, item 3 do contrato). O Esc saiu da promessa da E1.7.5 e não ganhou teste, porque um teste dele nasceria verde e nenhuma mutação o mataria. A pergunta 3 fica aberta com o dono, e o fato entra como linha nova na `P-PLAT-ORG-ESC-NO-PAINEL`.
+
+### Apenso de 2026-11-28 — respostas do dono aos cartões `plano-troca-tela`, `admin-quando` e `esc-dialogos`
+
+As três respostas abaixo completam no repositório o registro que faltava à C3-04 da junta do #646. O texto entre aspas é o texto literal do cartão escolhido pelo dono; quem registra não escolhe nem reescreve a decisão.
+
+- **15:14:46 — `plano-troca-tela` = (a):** *"Uma tela própria de contrato, em bloco próprio, com junta completa"*. O #646 continua sem trocar plano, falhando fechado; a tela e o seu bloco são trabalho próprio.
+- **15:15:12 — `admin-quando` = (b):** *"O botão some quando já há administrador ativo; o segundo se cria pela tela de usuários da organização"*. Esta resposta supera o apenso do item 7 do C28, que dizia **"Vale a maquete"**, e o trecho **"Até a resposta"** do cartão (4), que dizia que o botão aparecia sempre. O #646 implementa a opção (b) desde o commit `d3b71c430`, pela Emenda 1.10.
+- **15:15:34 — `esc-dialogos` = (a):** *"Um bloco próprio da biblioteca dá o Esc a todos os diálogos de uma vez"*. **Leitura do orquestrador, declarada (§A6):** o foco dos diálogos — A-13 da Emenda 1.9 — vai para o mesmo bloco próprio da biblioteca, junto do Esc.
+- **Superação explícita:** a frase **"Nenhuma das 5 está respondida"** ficou superada para estes três cartões. Os outros dois também têm registro posterior próprio nesta mesma página: `antivirus-idade` em `D-DONO-2811-ANTIVIRUS-168H-PROVISORIO` e `indice-rateio` em `D-INDICE-RATEIO`; este apenso não altera nenhuma dessas duas decisões.
+
+## D-ORQUESTRADOR-DESVIOS-2811 (2026-11-27 23:52 a 2026-11-28 06:1x SP) — os 10 itens que restam da §5 da fonte: 9 erros (7 com a lição, 2 sem lição escrita na fonte) e 1 fato sem rótulo de erro
+
+> **Registro próprio, como pedem o §A6 (não esconder conflito) e a regra de rastreabilidade.** A fonte é a §5 da conferência de completude da madrugada de 28/11, que lista 12 itens (11 erros e 1 fato, o 12º, sem rótulo de erro). **Os 2 primeiros NÃO se repetem aqui, porque já estão na `main`:** o das respostas do dono lidas com 1h15 de atraso (22:06–22:08, lidas às 23:21) está no achado de processo declarado de `D-DONO-2711-CARTOES-NOITE`, e o do m3 dito ao dono como prova da recusa do antivírus (23:10) está na divergência (a) de `D-ITEM27-DIVERGENCIAS-2711`. Os 2 desvios de 21:03 e de 21:08, anteriores à janela, estão em `D-ORQUESTRADOR-DESVIOS-2711`. Restam os 10 abaixo.
+>
+> **Onde a fonte NÃO escreve lição, isto está dito em cada item** — pelo precedente do achado F08 da revisão `rev-654-cl`: registrar como gravada uma lição que a fonte não gravou é fato falso.
+
+- **(3) 23:52, ferramenta — o resolvedor de pasta de sessão trocou de pasta sozinho.** O vigia que lê o status dos braços ficaria cego para 3 deles. **Lição e conserto (gravados na fonte):** fixar a variável de ambiente da pasta de sessão no início da sessão, antes de lançar braço ou vigia. Virou a pendência **`P-SESSAO-DIR-TROCA-SOZINHA`**, registrada neste PR — o erro está DENTRO do corte do #654, mas não entrou nele. Nenhum id de pasta vai para o repositório (higiene do repositório público).
+- **(4) 00:18, achado às 01:15 — o merge do #647 com `--delete-branch` apagou a base do #650 e do #651, e o GitHub fechou os dois PRs.** Os dois eram empilhados sobre o ramo do #647; o GitHub fecha o PR cuja base some. **Conserto (medido):** às 01:16 foram abertos o **#655** (no lugar do #650) e o **#656** (no lugar do #651), contra a `main`, com o mesmo título e corpo e uma nota do motivo; os PRs fechados ganharam comentário apontando o substituto; os ramos ficaram intactos e a junção foi verificada (0 linha perdida). **Lição (gravada):** antes de `gh pr merge --delete-branch`, rodar `gh pr list --base <ramo>` e, havendo PR dependente, redirecioná-lo com `gh pr edit <N> --base main` **ANTES** do merge. Aplicada no mesmo dia: os merges do #655, do #656, do #657 e do #658 conferiram os dependentes antes.
+- **(5) 00:42, lido às 01:15 — o fim de um braço de junção foi visto 33 minutos depois**, porque o vigia demorou a avisar durante um turno longo. **Lição (gravada):** conferir o status dos braços **direto**, entre um passo e outro, sem depender só do vigia.
+- **(6) 01:44, achado às 02:28 e às 02:45 — o mandato de um dev do índice mandou "atualizar o inventário pelo procedimento do teste" SEM emenda, e 5 arquivos saíram do PERMITIDO**, entre eles 2 do rateio do custo da nuvem (dinheiro) e 3 censos que a tabela nova força. O dev seguiu o mandato; o plano mandava PARAR e pedir emenda. **Conserto:** a **Emenda E2** do plano, escrita antes de a junta aceitar o código (`D-EMENDA-ANTES-DO-CODIGO`), com as duas saídas do rateio, os 3 censos com limite e mutação, e o erro declarado; o cartão `indice-rateio` foi ao dono. **Lição (gravada e dada aos braços):** conserto que pede mexer fora do PERMITIDO **para antes do código**, e a emenda vem antes.
+- **(7) antes das 03:45 — o rótulo de hora de uma versão da página de decisões foi digitado sem medir.** A versão 15 saiu rotulada "03:47" antes dessa hora. **Lição:** a fonte **NÃO escreve uma**; registra que a regra que já existe vale — **hora se mede**, não se digita.
+- **(8) 04:45 — o worktree e o ramo local do #657 foram removidos ANTES de o merge passar, e o merge foi recusado porque o PR estava `BEHIND`.** Sem perda: o remoto ficou intacto. **Conserto (medido):** `gh pr update-branch 657` às 04:45:38 gerou o head novo `2d7771715`, conferido como igual nos 4 arquivos do PR; o merge saiu às 05:14:37 **pela ordem certa** — comando próprio, sem `--delete-branch`, `MERGED` conferido, e só então o apagamento do remoto. **Lição (gravada):** conferir o `mergeStateStatus` (diferente de `BEHIND`) antes de remover worktree e ramo, **ou** limpar só depois de o `gh pr merge` confirmar.
+- **(9) 04:54 — a F2 do #646 foi lançada com a pré-condição velha** (o mandato, escrito às 04:24, mandava parar se o CI da F1 estivesse vermelho; às 04:46 o vermelho já tinha sido classificado como o RV17 do arnês, alheio ao bloco). O dev **parou certo**, pelo mandato, e nenhum arquivo foi tocado. Custo: cerca de 4 minutos e uma consulta; relançado às 05:00:37 com a pré-condição atualizada. **Lição:** **já existia** — a premissa do mandato se mede no disparo, não na hora em que ele é escrito.
+- **(10) 05:20, achado às 06:12 — 2 vigias "parados" com TaskStop continuaram vivos como processos** e consumiram os avisos de 05:26 (o fim da F3 do #646) e de 05:37 (o fim da conferência da E3), escrevendo numa saída que ninguém lia. Custo: cerca de **45 minutos parados** nesses 2 eventos. **Lição (gravada):** **nunca rodar vigia em dobro** e **nunca parar vigia com TaskStop**, porque o processo filho sobrevive e rouba o aviso — deixar o vigia sair sozinho no próximo fim; e conferir entre um passo e outro pelo arquivo de status de cada braço.
+- **(11) ~06:1x, ferramenta — a 1ª espera de conta disponível saiu cedo**, porque o verificador aceitava 95% de uso como disponível; foi corrigido. **Lição:** a fonte **NÃO escreve uma**.
+- **(12) 00:23 a 02:22 — o artefato de estado e o painel ficaram parados por cerca de 2 horas.** A fonte registra isto como **FATO, sem rótulo de erro e sem lição**: o estado v300 só saiu às 02:22. Repete-se aqui como fato, não como erro classificado.
+
+## D-DONO-2811-ANTIVIRUS-168H-PROVISORIO (2026-11-28 ~07:26 SP) — o dono autoriza o provisório do antivírus: o limite de idade da base sobe de 72 h para 168 h, com volta
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7034 a l.7041 e l.7105 a l.7109). É a **opção A do cartão `antivirus-idade`**, aberto na madrugada em `D-ORQUESTRADOR-2811-CARTOES-ABERTOS`; o cartão saiu da fila às 07:56–07:59 como "respondido no chat", com aviso no topo (l.7079). **Nenhum nome de recurso de nuvem entra neste registro** (repositório PÚBLICO — Parte B §2 item 8 e `P-REPO-NOMES-DE-RECURSO-NA-MAIN`): dizem-se **"a receita da API"** e **"o serviço da API"**, sem nome nem número.
+
+- **A fala do dono (literal, ~07:26 de 28/11):** *"podde fazer a provisorio"* — isto é, **a opção A do antivírus**: o limite de idade da base do antivírus sobe de **72 h para 168 h**, de forma **provisória e com volta**. A grafia é a do dono, **sem correção editorial**: a fonte foi consertada às **12:15 de 28/11**, porque a 1ª versão daquela linha trazia a fala corrigida (*"pode fazer o provisório"*), por erro do orquestrador.
+- **O que foi lido antes de escrever (07:26:59 e 07:27:12):** há **1 cluster e 2 serviços** — o do antivírus na **revisão 3** e o da API na **revisão 5**; o da API estável (**1/1, `COMPLETED`**). A revisão 5 tem **`CLAMAV_MAX_DB_AGE_HOURS = 72`** declarado, com **18 variáveis e 9 segredos** (os valores não foram mostrados) e `NODE_ENV=production`.
+- **O que foi aplicado, e quando (07:27 a 07:30):**
+  - **07:27:27 — a revisão 6 da receita da API foi registrada.** A comparação por máquina deu **exatamente 1 diferença** em relação à revisão 5: **a variável em 168**.
+  - **07:27:40 — o serviço da API passou à revisão 6.** **07:30:20 — estável:** 1 implantação, `COMPLETED`; a tarefa nova, `RUNNING` e `HEALTHY`, desde **07:28:31**. **A API respondeu 200 às 07:29 e às 07:30.**
+  - Os JSON da receita, com os valores de ambiente, **foram apagados depois do uso**.
+- **A medida dos logs (leitura liberada): desde 03:00, 0 eventos** de `signatures_stale`, `evidence_scan_failed`, `scanner_unavailable`, `evidence/upload` e `attachments` — **ninguém tentou enviar arquivo enquanto o portão esteve fechado**. Conferido de novo às **08:16–08:19**: nos logs da API **desde 07:28, 0** de cada um dos mesmos 5 eventos; as **~1741 linhas** com "scan" são **"Job completed."** (nível 30, informativo), amostradas em 400.
+- **A base do fornecedor NÃO mudou:** às 08:16–08:19 o DNS do fornecedor tinha sido atualizado às **08:00**, mas a daily **segue em 28194** — ainda não há base nova, e a volta para 72 h continua esperando.
+- **A VOLTA — pendência `P-CLAMAV-VOLTA-72H`, registrada neste PR:** quando o DNS `current.cvd.clamav.net` mostrar uma daily **acima da 28194** e o antivírus a carregar, **o serviço da API volta à revisão 5**, com o **"pode" do dono**. O comando: `aws ecs update-service --task-definition <família>:5`. Enquanto os 168 h valerem, **o orquestrador confere a versão no DNS a cada sessão**.
+- **Armadilha medida (fica para quem repetir a leitura):** no Git Bash o nome do grupo de log começa com `/` e o MSYS o converte em caminho do Windows, o que dá `InvalidParameterException`; é preciso **`MSYS_NO_PATHCONV=1`**.
+- **O que esta decisão NÃO é:** não fecha **`P-CLAMAV-IDADE-PELA-PUBLICACAO`** (ALTA) — o critério de idade medido pela data de PUBLICAÇÃO segue como está; os 168 h são **provisórios** e só afastam o fechamento do portão enquanto o fornecedor não publica base nova. Também não toca `P-CLAMAV-FRESHCLAM-SO-NO-BOOT`.
+
+## D-DONO-2811-TOPO-QWEN4 (2026-11-28 ~08:07 SP) — o topo sai do Fable e vai para o Qwen 4 Max, pelo braço externo; o Fable fica guardado
+
+> Fonte: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7096 a l.7103 (e l.7146 e l.7153 a l.7164, pela cota). Entra no contrato — **`CLAUDE.md` e `AGENTS.md`, §C7 item 6 — neste mesmo PR**, espelhado; até aqui o contrato dizia Fable.
+
+- **A fala do dono (literal, ~08:07 de 28/11):** *"economizar fable, trocar  por qwen4"*.
+- **O que muda:** o **papel de topo do §C7.6 sai do Fable e vai para o Qwen 4 Max** (braço `Q4`), pelo **braço externo**. Isso cobre **o plano de bloco novo, a emenda com decisão de desenho e a auditoria do topo depois de junta (§C7 item 10(5))**. **O Fable fica guardado.**
+- **As 4 leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:**
+  1. **o cruzamento continua:** o plano do Q4 é criticado por **outra casa** (Claude Opus ou Codex), **nunca** pelo Qwen 3.8 nem pelo 4 Max;
+  2. **tela continua só no Claude**, em Opus (`D-DESIGN-SO-CLAUDE`);
+  3. **se o Qwen 4 faltar, o topo cai para o Opus, declarado;**
+  4. **o subagente `planejador-mestre` não é invocado**, porque o frontmatter dele fixa o Fable. **O corpo dele serve de base ao mandato do Q4.**
+- **Em curso, como a fonte registra:** nada roda em Fable agora (a referência de tela é Opus). As memórias de trabalho foram atualizadas: `project-fable-suspenso-0211` e `feedback-qwen-38-padrao-4max-extremo`.
+- **A decisão não rodou na manhã de 28/11 (fato, não revogação):** às **09:37** a cota do mês do plano do Qwen esgotou e **o Qwen 4 ficou sem cota** — valeu a **leitura 3**, declarada às 08:08: **o topo caiu para o Opus, declarado**. Com a cota nova que o dono comprou (~11:08), **o topo continua no Qwen 4**, como ele decidiu às 08:07 (`D-DONO-2811-QWEN-COTA-NOVA`).
+- **Nada foi apagado:** a **escada de fallback do §C7 item 6-bis** e o **frontmatter `model: fable`** do `planejador-mestre` continuam escritos como estavam; a leitura 4 é justamente a de que esse subagente **não é invocado**, e quem invoca passa a montar o mandato do Q4 a partir do corpo dele. A linha da tabela de níveis conserva o Fable, com a data em que valia.
+
+## D-DONO-2811-QWEN-COTA-NOVA (2026-11-28 09:37 e ~11:08 SP) — a cota do mês do plano do Qwen esgotou e o dono escolheu "Comprar mais cota"
+
+> Fonte: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7137 a l.7146 e l.7153 a l.7164. **Higiene (repositório PÚBLICO):** a chave nova fica **FORA do repositório, na máquina do orquestrador**. Este registro **não** traz a chave, nem parte dela, nem prefixo, nem nome de variável de ambiente, nem caminho de arquivo de configuração.
+
+- **09:37 — A COTA DO MÊS DO PLANO DO QWEN ESGOTOU.** Medido por chamada mínima ao serviço: **HTTP 429 `Throttling.AllocationQuota`**, *"Your token-plan 1-month quota has been exhausted. The quota will reset at 12-26 16:00:00 UTC"* — ou seja, **voltaria em 26/12 às 13:00 SP**. O serviço responde (o `/models` dá **200 em ~1 s**), mas **recusa todo modelo do plano**: Qwen 3.8, Qwen 4 e o DeepSeek pelo plano.
+- **Os 5 braços do plano pararam por volta das 08:52** (o log de todos parado em `ERROR: Reconnecting... 1/5`), e o orquestrador só viu às **09:32**, 40 minutos depois — erro e lição em `D-ORQUESTRADOR-DESVIOS-2811-MANHA`, item 1.
+- **09:36 — os 5 foram encerrados pelo orquestrador**, depois de medir o parcial de cada um:
+  - `dev-indice-f5-qw` (**#653**): a **F5 empurrada, `3a38dbba6`**. O CI dela tem o **push verde** e o **pull_request vermelho só no RV16** (o 42883 do `teardown`, o modo conhecido que o #659 conserta), com **1535 testes e 1 falha**;
+  - `dev-teardown-sp-qw` (**#659**): **o ajuste empurrado, `5c3a82271`**, com o **CI verde nas 2 rodadas** (46140088544 push e 46140091852 pull_request). **Faltou o passo 10, o corpo do PR, que não cita o savepoint**;
+  - `rerev-660-qd`: **nada medido**;
+  - `conf-ref-646-qw`: **só o esqueleto do parecer**;
+  - `emenda3-marca-s1-q4`: **nada escrito**, e o plano da marca **não foi tocado** (não há `.antes-emenda3`).
+- **~11:08 — o dono respondeu às 2 perguntas** (o seletor ficou aberto das **~09:38 às ~11:08**):
+  - na **"Cobertura"** escolheu **"Comprar mais cota"**;
+  - no **"Topo"** mandou, no campo livre, **uma chave nova do plano**.
+- **Leitura do orquestrador, declarada (§A6):** a cota nova **devolve o Qwen**, e **o topo continua no Qwen 4**, como o dono decidiu às 08:07 (`D-DONO-2811-TOPO-QWEN4`).
+- **11:08–11:10 — a instalação, sem o valor aparecer:** a chave nova foi instalada **na máquina do orquestrador, FORA do repositório**, e **o valor nunca foi impresso nem gravado em arquivo**; o teste mínimo deu **HTTP 200 no qwen3.8-max e no qwen4-max**. A pedido do dono (literal: *"faca tambem login na extencao aqui"*), às **11:10** a extensão de código do editor recebeu a mesma chave, e a cópia anterior foi guardada ao lado; a extensão só a usa numa sessão nova dela, e o editor **não foi recarregado**, para não derrubar a sessão em curso.
+- **11:11 — os 4 sucessores do Qwen foram lançados, cada um com identidade nova:** `rerev-660-qd2`, `conf-ref-646-qw2`, `emenda3-marca-s1-q4b` e `dev-teardown-sp2-qw`. **Às 11:16 os 4 escreviam no log, sem erro.** No mesmo minuto, a **F4 do #646 seguiu no Codex 2** (`dev-plat-org-b-e17-f4c-cx2`), conta que estava livre desde 09:52 e ociosa pela espera da pergunta.
+- **Os outros braços na mesma hora (fato de cobertura, como a fonte o escreve):** Codex sem cota até 09:49 (conta 2), 11:53 (3), 12:51 (5), 13:14 (1) e 14:41 (4, na semana); o Azure com US$ 1,40; a DeepSeek direta com US$ 0,96; o OpenRouter e a Kimi zerados; o Antigravity com Claude e GPT em 0% até 01/12 e o Gemini livre, só como 2º revisor.
+
+## D-ORQUESTRADOR-2811-PLANO-QWEN-TERMOS (2026-11-28, ~11:1x SP) — o horário e os termos do plano do Qwen, como fato medido nas páginas oficiais
+
+> **Registro de FATO, não decisão do dono (§A1).** O **id é do redator deste registro** (leitura declarada, §A6): a fonte não nomeia este item. Fonte: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7165 a l.7169. O dono pediu o melhor horário (literal: *"acesse https://modelstudio.console.alibabacloud.com/... e vaja o melhor horario"*); **a página exige login** e a sessão não tem nenhum navegador conectado (nem o navegador embutido, nem o computer-use). Vale aqui o que **as páginas públicas oficiais do fornecedor, atualizadas em novembro de 2026**, dizem. **As 4 fontes oficiais, com o link de cada uma** (entraram na fonte às **12:31 de 28/11**, porque a 1ª versão daquela linha não as trazia — é o achado **R661-04** da revisão `rev-661-cx2`, consertado neste PR): [Token Plan usage and quota](https://www.alibabacloud.com/help/en/model-studio/token-plan-usage-quota), [Token Plan Personal overview](https://www.alibabacloud.com/help/en/model-studio/token-plan-personal-overview), [Token Plan FAQ](https://help.aliyun.com/en/model-studio/token-plan-personal-faq) e [o blog do Token Plan for Individual](https://modelstudio.alibabacloud.com/intl/blog/model-studio-token-plan-individual/). Citação literal e verificável, como pede a lição dos braços de 28/11; a 1ª versão deste registro publicou os fatos sem os links e a pergunta ficou gravada no diário do redator (P1) — ela foi respondida pelo orquestrador, que pôs os links na fonte.
+
+- **Fora de pico: das 22:00 às 08:00 UTC+8 = 11:00 às 21:00 SP**, com o **qwen3.8-max a 60% de desconto** e o **`deepseek-v4-pro-0813` a 50%**.
+- **O qwen4-max não tem desconto** — o modelo do topo (`D-DONO-2811-TOPO-QWEN4`) fica fora da janela de preço.
+- **A cota é mensal e volta no dia da assinatura** — **sem janela de 5 horas nem semanal**. É a cota que esgotou às 09:37 e que o dono recomprou (~11:08): `D-DONO-2811-QWEN-COTA-NOVA`.
+- **Termos de uso, com a citação literal:** o plano é **só para uso interativo**, e é **proibido** em *"automation scripts, custom application backends, or any non-interactive batch call scenarios"*, **sob pena de suspensão ou de banimento da chave**.
+- **O risco foi dito ao dono** (fato que a fonte registra). **Nada aqui decide nem relaxa:** o enquadramento do uso dos braços nestes termos é do dono, e enquanto ele não disser outra coisa o plano segue como está, com o risco declarado.
+
+## D-ORQUESTRADOR-DESVIOS-2811-MANHA (2026-11-28 07:40 a 12:31 SP) — os 6 erros do orquestrador da manhã, cada um com a lição como a fonte a escreve
+
+> Registro próprio, como pedem o §A6 (não esconder conflito) e a regra de rastreabilidade; continua `D-ORQUESTRADOR-DESVIOS-2811` (os 10 itens da madrugada). **O id é do redator deste registro** (leitura declarada, §A6): a fonte não nomeia este conjunto. Fontes: `~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7059 a l.7233, e `~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md`, l.19 e l.87. **Onde a fonte NÃO escreve lição, isto está dito em cada item** — pelo precedente do achado F08 da revisão `rev-654-cl`: registrar como gravada uma lição que a fonte não gravou é fato falso.
+
+- **(1) 08:52 → 09:32 — 40 minutos sem ver os 5 braços travados.** Os 5 braços do plano do Qwen pararam por volta das **08:52** (o log de todos parado em `ERROR: Reconnecting... 1/5`), e o orquestrador **só viu às 09:32, 40 minutos depois, porque o vigia só acorda com `fim`**. **Lição (gravada na fonte, l.7138):** *"braço parado em reconexão não escreve `fim`; a idade do log tem de ser medida a cada volta, e não só quando o vigia acorda."* **Conserto (medido, l.7170):** o vigia ganhou o **alarme de braço travado** (`~/erp-pausa-2026-10-03/ferramentas/vigia-bracos.sh`, com backup `.bak-2811`): **acorda quando um braço ainda em `inicio` fica 25 min ou mais sem mexer no log**.
+- **(2) a hora do merge do #657 foi escrita antes de medir, e corrigida em seguida.** O PR de registro **#660** escreveu o merge do #657 às **05:14:45**; a revisão independente `rev-660-cx5` mediu **05:14:37** (achado **R660-03**, BAIXO, 08:01). **Conserto (medido às 08:42, `reg-2811-fix-qw`, head `9f9cb4c63`, ENTREGA-CONCLUIDA):** a hora errada estava em **3 arquivos, não em 1**. **Lição:** a fonte da manhã **NÃO escreve uma** para este item; a lição gravada está nas lições dos braços (`~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md` l.87, de 28/11, PR #660): *"Hora também se copia do comando (`gh pr view <n> --json mergedAt`), nunca de memória: o #657 saiu 8 segundos adiantado."*
+- **(3) 07:40–07:50 — o roteiro de retomada não servia mais, e foi consertado.** Classificação declarada: a fonte registra isto como **conserto de ferramenta do orquestrador**, sem rótulo de erro. O roteiro (`~/erp-pausa-2026-10-03/ferramentas/retomada.sh`, fora do repositório) tinha **3 defeitos**: **(a)** lia o estado na **7ª coluna**, mas **1868 das linhas** têm o estado na **2ª**; **(b)** o laço lia a **entrada padrão**, e a lista parava no meio — agora ele lê pelo **descritor 3**; **(c)** percorria as **2540 linhas**, com **232 entradas antigas** sem "concluido", estourava os **5 minutos** e não chegava às vivas — agora olha **só hoje e ontem** e conta as ignoradas. **Depois do conserto, roda em 41 s e mostra só o que vive.** 11 entradas de 27 e 28/11 foram fechadas no registro de agentes como concluídas ou substituídas, e o backup ficou em `agentes-vivos.tsv.bak-2811-0750`. **Lição:** a fonte **NÃO escreve uma** — registra os defeitos, o conserto e a medida.
+- **(4) 11:24 — o verificador de junção foi usado num squash.** No merge do **#660**, o `verifica-juncao.sh` **não serve para squash, porque espera 2 pais, e deu falso alarme**. **O que valeu, medido:** a **comparação de árvores** — a árvore do squash `80e9fc4ba` é **idêntica** à do head conferido (`0454f2efa471`, com o pai igual à base do PR), em **5 arquivos**. **Lição:** a fonte **NÃO escreve uma**; ela registra a regra que vale no lugar da ferramenta — **em squash, vale a comparação de árvores**.
+- **(5) 12:15 — a fala do dono sobre o antivírus foi gravada CORRIGIDA na fonte, em vez de literal.** Às **07:32** a crônica trazia a fala do dono **corrigida** (*"pode fazer o provisório"*), e não o que ele escreveu. **Conserto (medido):** às **12:15** a fonte foi consertada para a **literal**, *"podde fazer a provisorio"*, **com uma nota na própria linha**; é a literal que está agora neste registro, nos **3 lugares** em que a fala aparece (`controle/decisoes.md`, `controle/pendencias.md` e `docs/status-geral.md`). Achado **R661-01** (MEDIO) da revisão `rev-661-cx2` do **#661**. **Lição:** a fonte **NÃO escreve uma**; vale a que já está gravada em `~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md` **l.19** — *"Citação é literal e verificável: só ponha entre aspas o que um `grep -n` acha no arquivo citado, com o caminho e a linha."*
+- **(6) 12:31 — os fatos dos termos do plano do Qwen foram gravados SEM a evidência (os links oficiais).** A 1ª versão da linha da fonte dizia só *"As páginas públicas oficiais da Alibaba (atualizadas em novembro de 2026)"*, **sem o link de cada página**; o registro publicou o horário, os descontos, a cota e os termos **sem a evidência verificável**. A revisão registrou ainda, sobre o redator, que ele **declarou a ausência no diário (P1) em vez de parar e gravar a pergunta**, como mandava o mandato dele. **Conserto (medido):** às **12:31** os **4 links oficiais entraram na fonte**, e é com eles que a entrada `D-ORQUESTRADOR-2811-PLANO-QWEN-TERMOS` está agora. Achado **R661-04** (MEDIO) da mesma revisão. **Lição:** a fonte **NÃO escreve uma**; vale a mesma de (5) — `~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md` **l.19** (citação literal **e verificável**).
+
+## D-DONO-2811-MAPA-SEM-TITULO (2026-11-28, entre 12:28 e 12:30 SP) — o Mapa Operacional fica SEM título visível, como no desenho de agosto; resolve o conflito `D-MAPA-PIXEL` × `sb-04`
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7226). **O id é o que a fonte dá.** A pergunta foi feita ao dono **com o desenho de cada opção**, e o **conflito abaixo foi registrado ANTES da pergunta** (§A2 — sem consolidação silenciosa). O conflito nasceu na **Emenda 3 da fatia S1 da marca**, que quis tornar visível o `h1` de `/operations/map`, e na **crítica de outra casa** a essa emenda (**VOLTA** às 12:22: 1 ALTO, 5 MEDIO e alguns BAIXO).
+
+- **A fala do dono (literal, entre 12:28 e 12:30 de 28/11):** *"Sem título, como o seu desenho"* — **é a opção que ele escolheu** entre as opções que a pergunta levou, cada uma com o seu desenho.
+- **O que decide:** o **Mapa Operacional fica SEM título visível**, como no desenho de agosto. **O item amarelo na sidebar mostra onde a pessoa está**, e o **`h1` para leitor de tela continua** — a acessibilidade não sai junto com o título visível.
+- **O conflito registrado antes da pergunta (§A2): `D-MAPA-PIXEL` × `sb-04`.**
+  - **De um lado, `D-MAPA-PIXEL`** (2026-08-06, `controle/decisoes.md` **l.1111**), **item 3 — "Chrome da página (J-MAPAS-6/Ω1)"** (l.1127): *page-heading*, SummaryCards, barra de filtros e params de URL `status|team|stale|q` **saem** do Mapa Operacional. É o lado do **desenho que o próprio dono fez** e que aquela decisão manda recriar **"pixel a pixel"**. A crítica registrou que **a Emenda 3 não citou esta decisão**.
+  - **Do outro, a resposta `sb-04`** do dono (`controle/decisoes.md` **l.6914**, 27/11 às **16:13:11**): "a busca e o sino" → **"sidebar"**, isto é, o shell **sem barra de cima** — é o mesmo lado que o **C1** de `C-MARCA-LOGIN-SIDEBAR` registra (`sb-04` = "sidebar", sem barra de cima). Sem topbar, o lugar do título da página deixou de ser óbvio, e a Emenda 3 propôs o `h1` compacto visível no mapa.
+  - **Como fica:** **vale a decisão do dono** (§A1) — **sem título visível**. **Leitura deste redator, declarada (§A6):** a resposta confirma o lado `D-MAPA-PIXEL` — o "desenho de agosto" é o protótipo que aquela decisão manda recriar; e a `sb-04` **continua valendo** para a busca e o sino na sidebar, nada nela muda.
+- **O que esta decisão resolve:** o achado **ALTO** da crítica de outra casa à Emenda 3 (12:22) — com a linha literal, o título do mapa ficava **sem recuo** (x **236** e y **60**, contra **24/24** nas Aprovações) e, no shell da S1, **caía no canto do cartão e sob a área do botão "Recolher menu"**. Sem título visível, **o achado perde o objeto**. **A revisão 1 da Emenda 3** (`emenda3r1-marca-s1-q4`, o **topo** — `D-DONO-2811-TOPO-QWEN4`), lançada às **12:33**, carrega esta decisão e **cada achado da crítica decidido**.
+- **O que esta decisão NÃO é (leitura deste redator, declarada, §A6):** a fonte dá a decisão **só para o Mapa Operacional**. Ela **não alcança** a outra rota da Emenda 3 (`/approvals`, onde o `div` vira `h1`), **não muda** as Telas Padronizadas de `D-OS-CABECALHO-PADRONIZADO` — que seguem com o cabeçalho delas — e **não revoga** a `sb-04`.
+
+## D-DONO-2811-QWEN-MESMO-NIVEL (2026-11-28, recebida antes das 15:01:39 SP) — o Qwen fica no mesmo nível do Claude e do Codex
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7373 a l.7381) e a memória de trabalho `feedback-qwen-mesmo-nivel-claude-codex-2811`. **A fala é transcrita LITERAL, com os erros de digitação** — a lição de 28/11 é que a fonte não escreve uma fala corrigida (`D-ORQUESTRADOR-DESVIOS-2811-MANHA`, item 5).
+
+- **A fala do dono (literal, recebida ANTES das 15:01:39 de 28/11, hora medida):** *"o Qwen fica no mesmo nivel do claude e codex"*.
+- **O contexto (fato):** ela respondia ao estado do estudo Qwen × DeepSeek, em que a pergunta "quem verifica quando o Claude não pode" tinha na mesa o Codex, o Azure ou o DeepSeek. O estudo tratava o Qwen como braço **abaixo** do Claude e do Codex na hora de verificar; o dono o pôs **no mesmo nível**.
+- **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:**
+  1. **o Qwen é uma casa inteira, par do Claude e do Codex.** No cruzamento "um faz, o outro verifica" (§C7 item 11, `D-UM-FAZ-OUTRO-VERIFICA`), o Qwen **verifica** o Claude e o Codex e **é verificado** por eles, em **todo papel** que os dois ocupam: plano, crítica, dev, pré-revisão, conferência, cadeira, inspetor e porteiro;
+  2. **nos níveis do §C7 item 6, o Qwen 4 Max é o TOPO** (`D-DONO-2811-TOPO-QWEN4`, 28/11 08:07) **e o Qwen 3.8 Max é o nível menor**, como o Opus e o Sol;
+  3. **continuam valendo:** o 4 Max só em tarefa extrema e no topo; o horário barato e os termos do plano (`D-ORQUESTRADOR-2811-PLANO-QWEN-TERMOS`); o design só no Claude (`D-DESIGN-SO-CLAUDE`); o Gemini nunca revisor único (`D-GEMINI-SEGUNDO-REVISOR`);
+  4. **a regra de 22/11 (as cadeiras da junta no Claude, `D-DONO-2211-J2S-CADEIRAS-CLAUDE`) NÃO muda por esta frase** — ela é do dono, e as cadeiras continuam no Claude até ele dizer outra coisa.
+- **O que esta decisão muda no contrato:** o §C7 item 6 do `CLAUDE.md` e do `AGENTS.md` ganha um **parágrafo datado** com esta decisão e com a `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`, com a frase de prevalência escrita. **Nada foi apagado** (§A2): a prevalência **se escreve**, não se apaga.
+- **Nada conflita com o repositório (§A2):** o Qwen não aparece na tabela de níveis do §C7 item 6 como casa própria — a tabela tem as colunas "Claude Code" e "Codex", e o Qwen entra pelo **braço externo** (é assim que a `D-DONO-2811-TOPO-QWEN4` já o trata). Esta decisão registra o Qwen como **par** dessas duas casas, sem reescrever a tabela.
+
+## D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO (2026-11-28, entre 15:06:52 e 15:13:24 SP) — os modelos de TOPO só em problema pontual de alta gravidade, e o esforço de todo braço ajustado para baixo
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7404 a l.7418) e a memória de trabalho `feedback-topo-e-esforco-so-alta-gravidade-2811`. **As duas falas são transcritas LITERAIS, com os erros de digitação e sem pontuação que o dono não escreveu.**
+
+- **As falas do dono (literais, em DUAS mensagens):**
+  - recebida **entre 15:06:52 e 15:12:46** (medidos): *"E ajuste o uso o esforço dos modelos, inclusive o seu, o framework, os modelos de topo, é só para problemas pontuais de alta gravidade."*
+  - recebida **entre 15:12:46 e 15:13:24**: *"onde eu disse framework, entenda Fable."*
+- **A segunda mensagem corrige o alcance da primeira (fato):** onde a primeira diz "o framework", leia-se **Fable**. O Fable é, portanto, **nomeado como modelo de topo** por esta decisão, junto com o Qwen 4 Max e o GPT-6 Astra.
+- **O contexto (fato):** o estudo Qwen × DeepSeek mediu os braços **quase sempre em esforço alto** (Qwen 3.8: 34 de 49; Qwen 4: 25 de 25; DeepSeek pelo plano: 4 de 4; **nenhum em baixo**), inclusive no registro, contra a regra de 14/10. E o topo (o Qwen 4 desde as 08:07, antes o Fable) estava indo para **toda emenda e todo plano**. O dono quer gastar **menos cota e menos modelo caro**.
+- **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:**
+  1. **os modelos de TOPO — o Fable, o Qwen 4 Max e o GPT-6 Astra — só entram em problema pontual de ALTA GRAVIDADE.** Conta como tal o defeito que **perde dado**, **vaza entre organizações**, **quebra permissão** ou **erra dinheiro**, ou a **decisão de desenho que trava um conserto desses**. Não entra em plano de rotina, emenda de rotina, nem em toda reprovação de junta. **Plano e emenda de rotina vão ao nível menor** (o Qwen 3.8 Max, o Codex Sol ou o Opus), com crítica de outra casa;
+  2. **o esforço padrão de TODO braço é o médio**, que é o piso do lançador (decisão de 02/11); **o alto só entra em problema grave, declarado** no lançamento e no registro; o baixo, onde o lançador deixar; **nunca se passa esforço alto por hábito**;
+  3. **"inclusive o seu": os subagentes e os fluxos do Claude rodam em esforço médio e com menos agentes**, e fluxo com várias lentes só quando o risco pede. O esforço da conversa principal do Claude é escolhido pelo dono na ferramenta dele; o orquestrador não o muda por dentro.
+- **O que esta decisão muda (PREVALÊNCIA ESCRITA, nada apagado — §A2):**
+  - **a `D-TOPO-NO-PLANO-E-EM-TODA-REPROVACAO`** (2026-10-10, §C7 item 6): o topo **deixa de ser obrigatório no plano inicial de todo bloco e em TODA reprovação de junta**; passa a entrar **só no problema pontual de alta gravidade**;
+  - **o alcance da decisão das 08:07 de 28/11 (`D-DONO-2811-TOPO-QWEN4`)**: o topo **continua sendo o Qwen 4 Max** — o que muda é **QUANDO** ele entra, nunca **quem** é. O parágrafo "PREVALÊNCIA DESTA DECISÃO SOBRE O TEXTO ANTIGO" daquela decisão continua valendo para o Fable guardado;
+  - **a "auditoria do topo" do §C7 item 10(5)** e o replanejamento do protocolo de dificuldade (§C7.4) passam a ser chamados **só quando o problema é pontual e de alta gravidade**.
+- **Aplicado na hora (fato):** às **15:13** o fluxo do estudo foi **parado** — os 4 verificadores rodavam no **esforço máximo herdado** — e as evidências parciais foram guardadas. O fluxo foi **retomado do mesmo run**, com os verificadores e o 2º conserto em **esforço médio**. O braço lançado em esforço **alto às 14:28**, antes da decisão, **terminou como estava**, declarado. A Emenda 1.9, lançada às **15:15:57**, já saiu em **Qwen 3.8, nível menor, esforço médio**.
+- **O que esta decisão NÃO é (leitura deste redator, declarada, §A6):** ela **não revoga** o cruzamento "um faz, o outro verifica" (§C7 item 11), **não revoga** o design só no Claude, **não abre** o topo a modelo fora da tabela do §C7 item 6 e **não muda** a escada de fallback do item 6-bis.
+- **Destinos:** o §C7 item 6 do `CLAUDE.md` e do `AGENTS.md` (parágrafo datado, com as duas falas literais e a prevalência) e as memórias de trabalho do orquestrador.
+
+## D-DONO-2811-JUNTA-TRES-CADEIRAS-SEM-PORTEIRO (2026-11-28, entre 16:02:38 e 16:07:10 SP) — junta sempre com 3 cadeiras, uma votação só, conserto apenas dos achados das vermelhas, sem conferência antes e sem porteiro depois
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7434 a l.7450), a memória de trabalho `feedback-junta-tres-cadeiras-sem-porteiro-2811` e o mandato `~/erp-pausa-2026-10-03/prompts/gov-2811-juntas-qw.md`. **As falas são transcritas LITERAIS, com os erros de digitação** ("megeou", "tira-las").
+
+- **A fala do dono (literal, recebida DEPOIS das 16:02:38):** *"Claude, vamos simplificar a arquitetura dessas juntas. É o seguinte, junta é com três cadeiras somente, independente se é dinheiro ou não. Por exemplo, as cadeiras estão voltando duas cadeiras aprovaram, a terceira achou problemas, a correção vai em cima dos achados da terceira cadeira, corrigiu, testou, segue o fluxo. Não volta mais para o começo, tá entendendo? E por nós estar usando CI/CD, aqui vamos excluir o porteiro. Não é necessário o porteiro. Fez os testes ali na junta, megeou, segue o fluxo. Consegue me entender? Sim ou não? Me faça uma proposta sem mexer nos arquivos ainda."*
+- **As respostas dele à proposta do orquestrador (literais):**
+  - recebida **antes das 16:06:53**: *"O inspetor, que confere o terreno antes da junta: vira um checklist meu, por comando. As conferências antes da junta tira-las. A crítica do plano, manter só nos blocos de dinheiro e de permissão"*;
+  - recebida **entre 16:06:53 e 16:07:10**: *"pode fazer"*.
+- **O contexto (fato):** o **#646** acumulou plano, **2 críticas**, **2 conferências**, emendas e uma **junta de 5 cadeiras** com inspetor e porteiro. O dono quer **velocidade**, com o **CI e a junta como prova**. Ele pediu a proposta **antes de mexer nos arquivos**, e a aprovou.
+- **A proposta que o dono aprovou.** Ela é o **texto do orquestrador** — **leitura do orquestrador, declarada (§A6)**, e o dono pode desfazê-la — transcrita aqui **item por item**, no sentido:
+  1. **Quando há junta:** continua como hoje. A **trava** manda para junta o bloco que mexe com **dinheiro, vazamento entre organizações, permissão, perda de dado ou porta externa**. **O resto tem 1 revisor mais o CI.**
+  2. **A junta tem SEMPRE 3 cadeiras**, cada uma com uma competência. **Acaba a divisão em 4 ou 5.** Se o bloco tem muito a medir, **cada cadeira leva mais itens**, e a evidência continua sendo gravada aos poucos (**P1**).
+  3. **Uma votação só:**
+     - **as 3 verdes: merge**;
+     - **alguma vermelha:** um **dev que não achou** conserta **SÓ os achados das cadeiras vermelhas**, com **teste que fica vermelho sem o conserto**. Um **verificador de outro modelo** roda os comandos de cada achado, confere o **CI inteiro** e confere que o conserto **ficou dentro dos achados**. Se o conserto passou disso, **volta ao dev para encolher, e a junta não volta**. Com isso verde, vem o merge;
+     - **as cadeiras verdes não são refeitas, e a junta não volta ao começo.**
+  4. **O inspetor de terreno vira um CHECKLIST DO ORQUESTRADOR, por comando, antes da junta:** o **CI do objeto concluído**, **um worktree e um banco descartável por cadeira que mede**, **nenhuma afirmação de ata anterior herdada como fato**, e a **inelegibilidade por nome**. **Não há mais agente inspetor.**
+  5. **Saem as conferências antes da junta.** A própria junta **é** a conferência. A **pré-revisão de roteiro fixo antes da junta também sai** — **leitura do orquestrador, declarada**, porque ela é uma conferência antes da junta.
+  6. **A crítica do plano fica SÓ nos blocos de dinheiro e de permissão.**
+  7. **O porteiro sai.** No lugar, um **checklist do orquestrador, por comando, logo depois do merge**: a **árvore do merge igual à do objeto testado**, o **CI da `main`**, a **limpeza** (§C5) e o **registro**.
+  8. **O que continua:** quem acha não conserta (§C7.4-bis); o verificador de outro modelo (§C7 item 11); **P1 a P8**; as paradas irredutíveis (§C7.5); e a **trava automática do nível** (§C7 item 10(2)).
+- **O que esta decisão muda, por extenso (PREVALÊNCIA ESCRITA, nada apagado — §A2):**
+  - **§C2 item 8 (`D-PORTEIRO-POS-MERGE`, 2026-08-12):** o agente `porteiro-pos-merge` **deixa de nascer e de ser chamado**; o **corpo do agente fica onde está** (`.claude/agents/` e o espelho `.agents/agents/`). No lugar do parecer dele, o **checklist pós-merge do orquestrador**. A etapa 8 do ciclo de vida passa a ser o checklist;
+  - **§C7 item 1 (quórum "≥3", "unânime com 5 agentes") e item 1-ter(b) (quórum por risco):** a junta passa a ter **sempre 3 cadeiras**, inclusive nos blocos de dinheiro, segurança, permissão e perda de dado. **A unanimidade de 5 para as decisões críticas do item 1 não é alcançada por esta decisão** — o dono falou de **junta de bloco**, e a decisão crítica (produção, dependência nova, serviço externo pago) segue como está até ele dizer outra coisa. **Leitura deste redator, declarada (§A6):** nada aqui presume a resposta do dono — se ele quiser que a unanimidade de 5 das decisões críticas também caia, é preciso que ele diga;
+  - **§C7 item 1-bis (`D-INSPETOR-TERRENO-JUNTA`, 2026-08-24):** o agente `inspetor-de-terreno-da-junta` **deixa de ser chamado**; os itens que ele conferia **viram checklist do orquestrador, por comando**. **Nenhum dos critérios dele foi descartado** — o que muda é **quem** os mede e **como** (checklist, não agente);
+  - **§C7 item 4 (protocolo de dificuldade, auditoria da máquina no ciclo 3) e item 9 (`D-JUNTA-SO-CADEIRA-VERMELHA`):** **não há mais ciclo seguinte por reprovação de cadeira**. O fluxo é **uma votação, um conserto, uma verificação, merge**. O item 9 continua valendo **dentro** desse fluxo único (só a cadeira vermelha é refeita, e só nos dois casos que ele lista — agora lidos como **volta ao dev**, não como re-junta);
+  - **§C7 item 8 (`D-GOV-PROPORCIONAL`) e item 10 (`D-JUNTA-FLUXO-RAPIDO`):** a **trava** e os **três níveis** continuam; **saem** a **pré-revisão** do fluxo (10(3), passo 1), o **"merge, depois porteiro"** (10(3), passo 6) e as **conferências antes da junta**; a **auditoria do topo** (10(5)) só no problema pontual de alta gravidade, pela `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`;
+  - **§C7 item 11 (`D-UM-FAZ-OUTRO-VERIFICA`):** a **pré-revisão com roteiro fixo** (11(5)) **não roda antes da junta**. O cruzamento (11(1)) e o **verificador de outro modelo** (11(2)) **continuam inteiros**;
+  - **§10 (Definition of Done):** o passo da limpeza **deixa de esperar o porteiro** — a limpeza pós-merge (§C5) e o checklist do orquestrador fecham o bloco.
+- **O que NÃO muda (fato, medido no texto do contrato):** quem acha não conserta (§C7.4-bis); P1 a P8; as paradas irredutíveis (§C7.5); a trava automática do nível (10(2)); a varredura de segurança no fim (10(6)); o "aceite na forma real" (11(3)); a regra das cadeiras no Claude (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`), que o dono não tocou nesta fala; e a proporcionalidade de KPI/registro do item 8(3) a 8(5).
+- **Risco assumido, declarado (é o risco que o dono aceitou ao pedir velocidade):** sem o porteiro, **quem entrega o merge confere o próprio merge**, por checklist e por comando; e sem as conferências antes da junta, **o primeiro olhar independente sobre o objeto é a cadeira**. A mitigação que sobra é o **CI inteiro**, o **checklist do terreno**, o **verificador de outro modelo** e o **checklist pós-merge**.
+- **Aplicado aos blocos em andamento (leitura do orquestrador, declarada):** no **#646**, depois dos consertos da leva 1 e da Emenda 1.9 **não há reconferência** — vai direto à junta de 3 cadeiras, com o checklist do terreno, e sem porteiro depois; a crítica da Emenda 1.8 **segue**, porque o bloco é de **dinheiro e de permissão** (item 6 da proposta). No **#653**, depois da fatia de código vai direto à junta de 3 cadeiras, a pré-revisão fica sem uso e as C1 a C4 do plano viram 3 cadeiras.
+- **Noticiado (ordem do dono, literal: *"documente e noticie a todos os envolvidos"*):** as memórias de trabalho do orquestrador, o arquivo de lições injetado em todo mandato de braço (`~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md`), o artefato de estado, o painel e este registro.
+- **Destino no contrato:** §C7 **item 12** novo do `CLAUDE.md` e do `AGENTS.md`, com as falas literais, a proposta aprovada e a frase de prevalência. **O texto antigo FICA inteiro** (§A2): a prevalência se escreve, não se apaga.
+
+## D-DONO-2811-ESCADA-MODELOS-ESFORCO (2026-11-28, recebida depois das 16:21:12 SP) — a escada de modelos e de esforço: 3.8 médio, 3.8 máximo, Qwen 4 médio, Qwen 4 máximo — com o Codex e o Claude no mesmo desenho
+
+> Fonte: registro do orquestrador fora do repositório (`~/erp-pausa-2026-10-03/REGISTRO-PENDENTE.md`, l.7462 a l.7469) e a memória de trabalho `feedback-topo-e-esforco-so-alta-gravidade-2811` (seção "A escada de escalonamento"). **A fala é transcrita LITERAL, com os erros de digitação** ("eh", "demanda pontuais", "fucionar").
+
+- **A fala do dono (literal, recebida DEPOIS das 16:21:12, no chat):** *"Você só vai usar o Qwen4 max em demanda pontuais e de extrema gravidade semelhante e na mesma categoria do fable, o uso normal eh o 3.8 medium, com um pouco mais de demanda usa o 3.8 max, ainda mais demanda aciona o 4 medium e depois o 4 max. documente isso, o codex e o claude vao fucionar assim tambem"*.
+- **A ESCADA.** **Leitura do orquestrador, declarada como tal (§A6), que o dono pode desfazer — não faz parte da fala literal do dono:** sobe-se um degrau **só quando o de baixo não basta**, e a subida **se declara** no lançamento e no registro. Quem roda num degrau **não sobe sozinho**: se a tarefa pedir mais, **grava e para** (a mesma leitura está repetida, como leitura, no item 4 da lista abaixo).
+
+  | Degrau | Qwen | Codex | Claude |
+  |---|---|---|---|
+  | **1. uso normal** | Qwen 3.8, esforço médio | Sol, esforço médio | Opus, esforço médio |
+  | **2. um pouco mais de demanda** | Qwen 3.8, esforço máximo | Sol, esforço máximo | Opus, esforço máximo |
+  | **3. ainda mais demanda** | Qwen 4, esforço médio | Astra, esforço médio | Fable, esforço médio |
+  | **4. extrema gravidade, pontual** | Qwen 4, esforço máximo | Astra, esforço máximo | Fable, esforço máximo |
+
+- **O contexto (fato):** esta fala é a **resposta do dono ao conflito do cartão `qwen-modelo`**, que o orquestrador registrou pelo §A2 em vez de resolver em silêncio. Às **15:15:42** o dono clicou **`qwen-modelo` = "qwen4"** de novo (a mesma escolha de 27/11 18:21:23, já superada pela `D-DONO-2711-QWEN-38-PADRAO` das ~22:45 e relida sem mudança às 22:08:34). Aquela resposta **conflitava** com a `D-DONO-2711-QWEN-38-PADRAO` (*"o 4 max so para tarefas extremas, usar o 3.8 max no geral"*) e com a `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO` (15:10). **A pergunta foi ao dono; esta fala é a resposta.**
+- **Ela REFINA a `D-DONO-2811-TOPO-SO-ALTA-GRAVIDADE-E-ESFORCO`, e não a revoga:** aquela decisão dizia **quem** é o topo e **quando** ele entra; esta dá a **ordem de subida** entre os dois — o **nível menor em esforço médio é o degrau 1**, e os **"modelos de topo" são os degraus 3 e 4**, com o **degrau 4 restrito à extrema gravidade pontual** (perda de dado, vazamento entre organizações, permissão quebrada, dinheiro errado). Todo o resto daquela decisão continua valendo inteiro.
+- **Ela RESOLVE o cartão `qwen-modelo`:** o **"qwen4" clicado às 15:15:42 NÃO é o padrão.** O padrão é o **degrau 1** (Qwen 3.8, esforço médio), e o Qwen 4 entra **só pelos degraus 3 e 4, na ordem**. Fica assim confirmado, com a ordem escrita, o que a `D-DONO-2711-QWEN-38-PADRAO` já dizia.
+- **Leituras do orquestrador, declaradas como tal (§A6), que o dono pode desfazer:**
+  1. **"max" é o ESFORÇO, não o modelo** — os dois Qwen se chamam Max, e a fala alterna modelo e esforço (medium e max em cada um dos dois). É o maior nível que o modelo e o lançador aceitam. **Hoje o lançador aceita até `high`**, e o Qwen 3.8 documenta `xhigh` como o máximo dele: **aceitar o `xhigh` é um ajuste técnico do lançador, a fazer**;
+  2. **as colunas do Codex e do Claude são o mapeamento que o dono mandou** (*"o codex e o claude vao fucionar assim tambem"*), com o **Astra** no lugar do Qwen 4 e o **Fable** no topo do Claude;
+  3. **os degraus 3 e 4 são os "modelos de topo"** da decisão das 15:10, e o **degrau 4 é a "extrema gravidade"** dela;
+  4. **quem roda num degrau não sobe sozinho** — se a tarefa pedir mais, **grava e para**; a subida é declarada por quem lança.
+- **O que NÃO muda (fato):** a **escada de FALLBACK do §C7 item 6-bis** (esgotado o topo, cai para o substituto autorizado e DECLARA) é **outra coisa** e continua inteira — esta é a escada de **subida por demanda**; o cruzamento "um faz, o outro verifica" (§C7 item 11); o Qwen como casa par do Claude e do Codex (`D-DONO-2811-QWEN-MESMO-NIVEL`); o design só no Claude (`D-DESIGN-SO-CLAUDE`); o Gemini nunca revisor único (`D-GEMINI-SEGUNDO-REVISOR`); a junta de 3 cadeiras sem porteiro (`D-DONO-2811-JUNTA-TRES-CADEIRAS-SEM-PORTEIRO`); e a regra das cadeiras no Claude (`D-DONO-2211-J2S-CADEIRAS-CLAUDE`). **Nenhum texto antigo foi apagado** (§A2).
+- **Aplicado na hora (fato):** o que já estava rodando continua como foi lançado, declarado. No registro do orquestrador, o lançamento seguinte — o dev da S1 do lote de telas, Claude Opus em esforço médio — já sai marcado como **"degrau 1"**.
+- **Destinos:** o §C7 item 6 do `CLAUDE.md` e do `AGENTS.md` (acrescentado ao parágrafo datado de 28/11 à tarde, com a fala literal e a tabela), o item 8 do arquivo de lições dos braços (`~/erp-pausa-2026-10-03/prompts/LICOES-DOS-BRACOS.md`), as memórias de trabalho do orquestrador e este registro. **Ajuste técnico pendente:** o lançador aceitar `xhigh`.
+
+## D-PLAT-ORG-B-E16-SUBTITULO-DA-MAQUETE (2026-11-27 SP) — no subtítulo da lista de organizações vale a maquete aprovada
+
+- **Conflito §A2 registrado (Emenda 1.6 do `B-PLAT-ORG-REAL`, PR #646):** a referência `docs/claude-code-handoff/screen-refs/platform-nova-organizacao.reference.html` divergia da maquete do lote aprovada pelo dono em 24/11 no subtítulo da lista (`Cadastros, grupos e situação das organizações clientes.` contra `Cadastros e situação das organizações clientes, filiais de cada grupo`); vale a maquete aprovada, e a página, a referência e o fluxo e2e passam a usar o texto dela.
+
+## Registro da Emenda 1.7 do `B-PLAT-ORG-REAL` (PR #646, 2026-11-28) — redator `reg-e17-red-cl` (Claude Opus, nível menor, declarado)
+
+As entradas abaixo são as do C28 da Emenda 1.7 do plano do `B-PLAT-ORG-REAL` (fora do repositório, `~/erp-pausa-2026-10-03/planos/emenda-1.7-plat-org-b.md`). O texto é do ofício do orquestrador, e o dev o gravou sem mudar uma palavra. Os itens 5, 7, 9 e 10 do C28 não estão aqui: o que eles registram já estava na `main`, e eles entraram como linha nova no fim de `D-DONO-2711-CARTOES-NOITE` (item 5) e de `D-ORQUESTRADOR-2811-CARTOES-ABERTOS` (itens 7, 9 e 10). As horas são de São Paulo.
+
+## D-PLAT-ORG-B-E17-MARCA-E-APARENCIAS (2026-11-28 SP) — a tela de organizações sai com uma composição só, nas três aparências de cor do sistema; as bases de cor são da marca
+
+- **Reconciliação registrada (§A2), que a E1.5.1 do plano do `B-PLAT-ORG-REAL` manda registrar no PR-b (#646):** de um lado, `D-DONO-2011-UMA-TELA-POR-LOTE` (tela nova sai UMA, sem maquete de 3 opções nem entrega de 3 aparências); do outro, as três aparências de cor do sistema, pessoais de cada usuário (`D-DONO-2511-MARCA-CORES-NO-SISTEMA-TODO`). A E1.2 do plano prometia entregar uma aparência só; a E1.5.1 (27/11) resolveu pela decisão superior do mandato: **uma composição aprovada** (a maquete do lote, que o dono aprovou em 24/11), compatível com as **três aparências de cor do sistema**, sem desenhar layouts B e C e sem escolher paleta.
+- **De quem é cada parte:** a troca de marca, as cores do logo e o mecanismo comum que aplica as três bases são da `P-MARCA-DESIGN-SYSTEM`. O PR-b usa só tokens que já existem, não muda o valor deles, não cria seletor local e não grava preferência de organização.
+- **Dependência de aceite visual (donos: a `P-MARCA-DESIGN-SYSTEM` e o orquestrador):** com as três bases aprovadas e a preferência pessoal no ar, confere-se a mesma tela nas três, sem recarregar os dados nem perder filtro. Até lá, **o PR-b não declara entregues as três aparências pessoais nem o tema escuro** (Emenda 1.7, E1.7.1 e lacuna 11 da E1.7.6), e o corpo do PR diz isso (C29). Isto não revoga nem adia a decisão do dono: é a dependência do bloco de marca que ele já nomeou.
+
+## D-PLAT-ORG-B-E17-DESVIO-REFERENCIA-DE-TELA (2026-11-28 SP) — a referência de tela do PR-b nasceu de um dev do Codex, contra a `D-DESIGN-SO-CLAUDE`; o conserto é do Claude
+
+- **Desvio registrado (Nota 1 do orquestrador à Emenda 1.6 do plano do `B-PLAT-ORG-REAL`, item 6, 27/11 21:03):** a referência `docs/claude-code-handoff/screen-refs/platform-nova-organizacao.reference.html` nasceu no commit `3bd9050ed` (fatia B5, 27/11 17:38), do dev das fatias B1 a B5, `dev-plat-org-b-cx` (Codex GPT-5.6 Sol). A E1.5.5 do plano dizia que o Claude adapta a maquete aprovada e deposita a referência, e tela é só do Claude (`D-DESIGN-SO-CLAUDE`). **Dono do desvio: o orquestrador.** O desvio não segurou o PR.
+- **O conserto (C24 da Emenda 1.7):** a pré-revisão do #646 mediu 3 defeitos na referência (P646-24): o diálogo abre cobrindo a tela; o `<script>` da página não roda (`SyntaxError`), e nada abre nem fecha; em 390 px a página rola de lado. Quem refaz é uma identidade de tela do Claude, `ref-646-cl` (Claude Opus), em worktree próprio, sem commit nem push: o arquivo foi entregue fora do repositório às 08:43 de 28/11 (hash `286f01903ae19c5c6a040dec7e009107f63d972c`). A conferência por comando, antes do commit, é de outra casa (`conf-ref-646-qw`, Qwen; a primeira parou sem parecer, e a sucessora `conf-ref-646-qw2`, lançada às 11:11, deu SEGUE às 11:49, sem achado e com o hash conferido; o dev gravou o arquivo no commit `0926b0f3a`, só com a referência, e o blob é o mesmo `286f0190…`). O dev grava o arquivo conferido sem mudar um byte, num commit só dele; a conferência visual contra a maquete é do orquestrador, e a junta julga (Emenda 1.7, E1.7.9, passos 8 a 8c).
+- **Cruzamento, declarado na Emenda 1.7 (E1.7.8):** no C24, o autor e o conferente visual são do Claude, porque tela é só do Claude; o cruzamento que existe é o da conferência por comando.
+
+## D-PLAT-ORG-B-E17-INDICADORES-DA-MAQUETE (2026-11-28 SP) — nos indicadores da lista de organizações vale a maquete: quatro, com "Usuários totais"
+
+- **Conflito §A2 registrado (Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C12):** a E1.5.3 do plano e a T3 falam em "três indicadores clicáveis"; a maquete do lote, aprovada pelo dono em 24/11, tem quatro e a nota de receita, e o quadro dela diz: "'Usuários totais' vira o indicador que ordena a lista". A base também tinha o cartão, e o PR o tinha tirado (P646-12 da pré-revisão do #646). **Vale a maquete**, porque é a decisão do dono; a E1.5 fica emendada neste ponto.
+- **Efeito:** volta o quarto indicador, "Usuários totais", depois de "Cadastro incompleto". O valor é a soma das contagens de usuários das organizações clientes do recorte de busca e grupo; se alguma contagem do recorte for desconhecida, o valor é "—", porque soma parcial não se apresenta como total. O clique liga e desliga a ordem por usuários, do maior para o menor (`ordem=usuarios` no endereço), e o chip "Ordenado por: usuários" a desfaz.
+
+## D-PLAT-ORG-B-E17-ICONE-FUNDO-VALE-A-E155 (2026-11-28 SP) — no fundo do ícone dos indicadores vale a E1.5.5 até a marca: só token que existe, sem cor literal
+
+- **Conflito §A2 registrado (Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, E1.7.1 e C21, subitem 2):** a maquete aprovada pinta o fundo do ícone de cada indicador com `var(--success-soft)`, `var(--danger-soft)`, `var(--warning-soft)`, `var(--primary-soft)` e `var(--violet-soft)`; a E1.5.5 do plano só admite token "já existente e medido" e proíbe, neste PR, cor literal e paleta derivada do logo. Nenhum dos cinco tokens existe no front: 0 ocorrência em `frontend/src` na `main` `80e9fc4ba` e no ramo `b52b9ed83` (medido pelo redator deste registro).
+- **Como fica:** vale a E1.5.5 até a marca. O PR-b dá a cada indicador a dica própria da maquete e **não** o fundo colorido do ícone, que fica para a `P-PLAT-ORG-ICONE-FUNDO-DA-MAQUETE`.
+- **Terreno que andou, declarado:** a Emenda 1.7 media 0 `--ps-` em `frontend/src/styles` (na `599cdd654`). Na `80e9fc4ba` são 86, desde o #655, e o `:root` de `frontend/src/styles/tokens/tokens.css` ganhou quatro tokens de fundo: `--ps-grafite-fundo`, `--ps-ok-fundo`, `--ps-perigo-fundo` e `--ps-aviso-fundo`. O comentário do arquivo diz que eles são "SÓ ACRÉSCIMO: nenhum token acima muda (repintar o sistema inteiro é o bloco das telas azuis pelos tokens)". **Leitura do redator, declarada (§A6):** usar a paleta da marca no fundo do ícone seria a "paleta derivada do logo" que a E1.5.5 proíbe neste PR, e o conflito segue como está.
+
+## D-PLAT-ORG-B-E17-EMENDA (2026-11-28 00:03 a 03:06 SP) — a Emenda 1.7 do plano do `B-PLAT-ORG-REAL`: o conserto único do PR-b (#646) depois da pré-revisão
+
+- **Por quê:** a pré-revisão do #646 deu VOLTA no head `139cdfdda`, com 15 ALTO, 10 MEDIO e 6 BAIXO dentro do bloco, todos os ALTO e MEDIO reproduzidos por identidade independente. Pelo §C7 item 10(3), é triagem e um conserto só.
+- **Quem e como (declarado na emenda):** autor `plan-646-e17` (planejador-mestre, Claude Fable 5.2, o modelo de topo, sem fallback). Verificação de outra casa, pelo corpo do `critico-adversarial`, em worktree próprio e por execução: a 1ª rodada, `crit-e17-q4` (Qwen 4 Max), deu **VOLTA** às 01:42 (1 ALTO, 2 MEDIO e 3 BAIXO); a 2ª e última, `crit2-e17-q4`, deu **SEGUE** às 02:52, sem ALTO. Houve quatro revisões no mesmo arquivo, e onde uma mais nova diverge de um trecho anterior, vale a mais nova: a Revisão 1 (as 24 lacunas da conferência de cobertura `cob-646-e17`), a 2 (os 6 achados da 1ª crítica), a 2.1 (os 5 pontos da `cob2-646-e17`) e a 2.2 (os 2 da 2ª crítica). A versão que vale tem md5 `c2b858daad49cc745099216f4b18735e` (1759 linhas, gravada às 03:06), fora do repositório, em `~/erp-pausa-2026-10-03/planos/emenda-1.7-plat-org-b.md`, com as quatro versões anteriores guardadas ao lado.
+- **A triagem (E1.7.1):** consertam agora os 4 graves: P646-01 (perde dado: depois de uma leitura que falhou ou atrasou, um PUT com campos nulos apagava os dados da empresa), P646-02 (erra dinheiro: um clique trocava o plano cobrado e apagava o contrato negociado), P646-03 (erra dinheiro: a vigência nascia na data UTC, um dia à frente das 21:00 às 23:59 de São Paulo) e P646-04 (quebra permissão, latente: a tela oferecia ação de escrita a quem só lê). Os outros 27 achados de dentro do bloco, não graves e simples, entram na mesma leva, e a tabela em tela estreita também (C33). **Regra do planejador, declarada (§A6):** nenhum achado do tipo "a tela diverge da maquete aprovada" vai para pendência por tamanho, porque a maquete é decisão do dono; só vira pendência o que depende de outro bloco já nomeado ou é anterior ao bloco e mora em arquivo PROIBIDO.
+- **O que entra além dos consertos:** a decisão do dono sobre a lista vazia de módulos (E1.7.5; `D-DONO-2711-CARTOES-NOITE`). O servidor não muda: `src/**` segue PROIBIDO no PR-b.
+- **O que a emenda registra (C28):** 6 pendências novas, 2 apensos em pendências que já existem, 2 INFO, 2 pendências que saem de carona e nascem fechadas, e 3 perguntas ao dono, sem padrão provisório (E1.7.10; os cartões `plano-troca-tela`, `admin-quando` e `esc-dialogos`). **Nenhuma recomendação virou padrão:** o C02 falha fechado pela regra que já existia no plano, e o C05 segue a maquete aprovada.
+- **Estimativa, não medição:** de 49 a 64 h de trabalho de agente.
+
+## D-PLAT-ORG-B-E17-SUSPENDER-E-O-PR-D (2026-11-28 SP) — o diálogo de suspender fica com o texto de hoje; a composição da maquete vem com o PR-d
+
+- **Conflito §A2 registrado (Emenda 1.7 do `B-PLAT-ORG-REAL`, PR #646, C06, Revisão 1):** de um lado, o diálogo de suspender da maquete aprovada: a lista "Suspender corta tudo desta filial, agora" (a equipe, o portal do proprietário, o portal da autoridade, os rastreadores, os avisos e as rotinas automáticas), em que 5 dos 6 itens levam a marca "vem no PR-d"; o aviso de que os veículos no pátio não poderão ser liberados; e o botão "Suspender e cortar tudo". Do outro, o T8 do plano, que pede um aviso de que a suspensão impede o acesso e encerra as sessões daquela organização, e o fato de que o corte dos portais, dos rastreadores, dos avisos e das rotinas só chega no PR-d.
+- **Como fica no PR-b:** ao suspender, o texto do diálogo **não muda** (a frase de hoje cumpre o T8), e o botão passa de "Confirmar" a "Suspender", na variante de perigo da biblioteca; ao reativar, entra o texto literal da maquete, sem o trecho que ela mesma marca como do PR-d. Escrever agora o diálogo da maquete seria afirmar o que o servidor ainda não faz. A composição dele vai com o PR-d: `P-PLAT-ORG-DIALOGO-SUSPENDER-DA-MAQUETE`.
+- **O aviso dos veículos:** ele não leva a marca "PR-d", mas fala do proprietário e da autoridade, cujos portais só param no PR-d; por leitura do planejador, declarada na emenda, não entra agora. Entra por emenda escrita se alguém medir na `main` que a liberação de veículo de organização suspensa já é recusada nos três caminhos (equipe, proprietário e autoridade); até este registro, ninguém mediu.
+- A primeira versão da Emenda 1.7 atribuía à maquete um texto que não era dela; a Revisão 1 corrigiu.
+## D-EVIDENCIA-INDICE (2026-11-27 18:21:08 SP; migração autorizada 22:06:35) — o índice durável da evidência do app: o metadado sai da memória, vai para tabela com RLS e fica legível por OS
+
+> **Id dado pelo plano do bloco** `B-EVIDENCIA-INDICE` (planejador-mestre, com o Ajuste 1 e as Emendas E1, E2 e E3, fora do repositório). Registro escrito pelo dev da fatia F6 (`dev-indice-f6-qw`, Qwen 3.8 Max, nível menor, declarado), que mediu cada afirmação no código do ramo `feat/evidencia-indice`.
+
+- **Fato (a fala do dono, com a hora medida):** o cartão `evidencia-indice` foi respondido com **abrir** às **18:21:08** de 27/11 — registrado em `D-DONO-2711-CARTOES-ITEM27`: aberto o bloco `B-EVIDENCIA-INDICE` (o índice e a tela da evidência), porque o metadado vivia só na memória do servidor (`P-EVIDENCIA-METADADO-EM-MEMORIA`, GRAVE). O plano nasce depois da crítica do `B-EVIDENCIA-DURAVEL`, porque o índice usa a chave de objeto que esse bloco define.
+- **Autorização NOMINAL da migração (já registrada, não duplicada aqui):** cartão `indice-migracao` = **autorizo** às **22:06:35** de 27/11, com as palavras do dono *"Autorizo a migração, com (1) e (2) como recomendado"* — está em `D-DONO-2711-CARTOES-NOITE`. É a autorização da tabela `mobile_evidences` no texto exato da §E1.7 do plano: **(1a)** o endereço interno do objeto fica em coluna que nenhuma resposta, trilha ou log mostra; **(1b)** apagar uma OS que tem evidência é **RECUSADO** pelo banco. Conferido no ramo: `prisma/migrations/20261127000000_add_mobile_evidences/migration.sql` (`BEGIN;` l.9 · `COMMIT;` l.107 · `ENABLE ROW LEVEL SECURITY` l.100 · `FORCE ROW LEVEL SECURITY` l.101 · política `mobile_evidences_tenant_isolation` l.102-105) e o modelo `MobileEvidence` em `prisma/schema.prisma:3127`.
+- **A tela (cartão `indice-tela` = `servidor-agora`, 22:07:17):** o servidor do índice vai agora; a TELA da evidência entra no lote de telas de Ordens de Serviço, definida com o dono — não nasce avulsa. Fica como `P-EVIDENCIA-SEM-TELA`.
+- **Desenho (medido no ramo, com a fonte de cada afirmação):**
+  - **A tabela:** `mobile_evidences`, RLS `ENABLE`+`FORCE` por organização, `BEGIN`/`COMMIT` no próprio arquivo, tudo-ou-nada. As cercas de dado ficam NO BANCO: teto de **16384 bytes** do metadado (`mobile_evidences_metadata_chk`, l.45-46), nomes de chave proibidos em qualquer nível e sem diferenciar maiúsculas (`mobile_evidences_metadata_keys_chk`, l.48-50), código de 1 a 255 caracteres (l.35), chave de armazenamento dentro da organização da linha (l.71) e arquivo de até 10 MB (l.73).
+  - **A escrita:** o sync grava pelo repositório (`src/modules/mobile/mobile-evidence-sync.ts`), e o repositório é resolvido por `CORE_SAAS_PERSISTENCE` — `prisma` (produção) com RLS forçado, senão em memória (`:115-124`). O upload liga o arquivo à linha (`src/modules/mobile/mobile-evidence-upload.ts`), com o ramo do reenvio DEPOIS do portão e do antivírus e ANTES do `provider.save` (`:302-326`): o antivírus roda em todo envio, inclusive no reenvio.
+  - **A leitura:** 2 rotas em `src/modules/work-orders/work-order.routes.ts` (`:255-261` a lista, `:264-270` o download), serviço `work-order-evidence.service.ts`, DTO em allowlist positiva `work-order-evidence.dto.ts:24-50`. Egresso por stream no servidor (`sendVerifiedFile`, `:303-311`), SEM URL assinada, tipo re-derivado dos bytes, sempre `attachment` + `nosniff`, e a chave conferida contra a organização DA LINHA antes de qualquer leitura (`assertStorageKeyWithinTenant`, `work-order-evidence.service.ts:98-101`).
+  - **Permissão: NENHUMA nova.** As 2 rotas usam `work_orders:read`, a mesma que já governa a lista e o download de anexo de OS; o catálogo de permissões não muda. O escopo por objeto é a porta `getForRead`, a mesma das leituras do `B-WO-LEITURA` (marcadores `B-WO-LEITURA:evidencia-lista` e `B-WO-LEITURA:evidencia-download`): OS alheia, de outra organização ou inexistente respondem o MESMO 404. Uma linha nova no `RBAC_MATRIX.md`.
+  - **Contratos publicados:** `API_CONTRACTS.md` §3.5.3 (as 2 rotas, a allowlist, os reasons novos, o teto, a expressão e as 23 formas recusadas, o residual declarado) e as duas seções da evidência em `docs/mobile-sync-contracts.md`; o parágrafo do B-108 em `docs/api.md`.
+- **Leituras declaradas (§A6), que o dono pode desfazer numa linha:** (1) a posição da evidência só aparece para quem tem `field_location:read` e some, sem erro, para os demais (`work-order-evidence.dto.ts:57-71`; `work-order-evidence.controller.ts:17,36`) — a posição é dado de localização de uma pessoa e o sistema já tem a permissão que governa ler posição; (2) a evidência de escopo `field` (sem OS) é guardada e ainda não tem rota de leitura — vira `P-EVIDENCIA-CAMPO-SEM-LEITOR`; (3) o servidor recusa mais nomes de campo perigosos do que recusava, e a lista do serviço é sempre igual ou maior que a do banco. **O teto de 16384 bytes NÃO está nesta lista:** ele está TAMBÉM na migração, e mudar o número depois pede migração nova com nova autorização nominal.
+- **Conflito RESOLVIDO (§A2, sem consolidação silenciosa) — `C-EVIDENCIA-INDICE-CHAVE-NA-TABELA`:** o mandato original deste plano punha a "storage key" entre o que NUNCA entraria na tabela, e a migração cria a coluna `storage_key`. **Esclarecimento do orquestrador, autor do mandato (27/11/2026, entre 19:10 e 19:19; leitura declarada por ele, §A6), na §E1.2 do plano:** o §2.8 do contrato proíbe **expor** essas coisas em resposta pública ou em metadado de auditoria; **não** proíbe a coluna interna. As tabelas de anexo do sistema guardam `storage_key`, e o provedor não sabe listar. **Fica valendo a escolha do plano:** `storage_provider` e `storage_key` em colunas internas, nunca expostos em DTO, trilha ou log. O que protege a coluna: o DTO em allowlist positiva (caso L6, U8, mutação MU9) e a allowlist da trilha. A escolha 1a continua À VISTA do dono como fato — depois de aplicada, só muda com migração nova.
+- **O que segue ABERTO e segura o merge — `D-INDICE-RATEIO` (cartão `indice-rateio`):** se os bytes das fotos do app entram no rateio do custo da nuvem. Está registrado em `D-ORQUESTRADOR-2811-CARTOES-ABERTOS`, item (2), com as opções (a) e (b), a recomendação rotulada como recomendação, e o que vale nas DUAS saídas. **Pergunta aberta: nenhuma saída foi escolhida, e este registro NÃO escolhe** (decisão do dono é limite, nunca sugestão). **O que vale nas duas saídas, medido:** a linha inteira de cada evidência no banco (códigos, datas, situação e até 16 KB do que o app manda junto) conta no espaço de banco da organização, como toda tabela; e a trava `git diff --quiet 399edae54 HEAD` sobre os 4 caminhos do rateio segue saindo **0** — `src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts`, `src/modules/cloud-cost-allocation/cloud-cost-allocation.repository.ts`, `tests/san3-05-leituras-de-plataforma-db.test.ts` e `tests/san3-03-basis-census.test.ts`.
+- **Pendências:** FECHA `P-EVIDENCIA-METADADO-EM-MEMORIA` (GRAVE) no merge deste bloco. Abrem: `P-EVIDENCIA-SEM-TELA` (MÉDIA), `P-EVIDENCIA-CAMPO-SEM-LEITOR`, `P-EVIDENCIA-TRILHA-EM-MEMORIA`, `P-EVIDENCIA-OBJETO-ORFAO`, `P-EVIDENCIA-LISTA-SEM-PAGINACAO`, `P-EVIDENCIA-SHA-DECLARADO-NAO-CONFERIDO`, `P-CHECKLIST-RECIBOS-EM-MEMORIA` e `P-DOCS-UPLOAD-PROVEDOR-LOCAL-DEFASADO` — as duas últimas carregam os itens (4) e (5) da pendência fechada, para nada se perder em silêncio (§A2). **Já estavam na `main`, conferido por `grep`, não duplicadas aqui:** `P-EVIDENCIA-FORA-DA-FRANQUIA`, `P-SAN305-T11G-SEM-COMPLETUDE` e `P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE`.
+- **Erro de processo da §E2.1, as DUAS partes — já registrado na `main`, não duplicado aqui:** (i) o mandato do orquestrador que mandou atualizar o inventário SEM emenda escrita, e (ii) o braço que aplicou em vez de parar. Estão em `D-ORQUESTRADOR-2811-CARTOES-ABERTOS`, item (2), bloco "Como nasceu", e em `D-ORQUESTRADOR-DESVIOS-2811`, item (6). A lição está gravada fora do repositório, em `prompts/LICOES-DOS-BRACOS.md`, entrada de 28/11 (#653).
+- **KPI:** não tocado — congelado por `D-GOV-PROPORCIONAL` (§C3, item 8(5)).
+
+## D-INDICE-RATEIO (2026-11-28 13:19 a 13:40 SP) — as fotos e assinaturas do app ENTRAM no rateio do custo de nuvem: saída (a) do cartão `indice-rateio`
+
+> **Decisão do DONO, registrada como manda o item 4 do bloco "Até o dono responder" da §E2.3 do plano do `B-EVIDENCIA-INDICE`** (Emenda E2, com as revisões [E2.r1] e [E2.r2]). Registro escrito pelo dev desta fatia, `dev-indice-rateio-qw` (Qwen 3.8 Max, nível menor, declarado), que mediu cada comando deste registro no ramo `feat/evidencia-indice`, head `b24a69cb0`. Quem registra não escolhe nada: a escolha é do dono e está entre aspas; o resto é medição, com o comando e a saída.
+
+- **A escolha, literal: "(a) Sim, entram (Recomendado)".** Vale, por extenso, a **saída (a)** da §E2.3: os bytes dos arquivos das evidências do app (foto e assinatura) ENTRAM na base `storage_bytes_current` do rateio do custo da nuvem, pela MESMA regra dos outros anexos — `"mobile_evidences"` no fim de `STORAGE_INVENTORY_MODELS` e a 5ª consulta `tx.mobileEvidence.groupBy` no fim do `Promise.all`, com `by: ["tenant_id"]`, `where: { ...storageWhere, deleted_at: null }` e `_sum: { size_bytes: true }`. **Meio e hora:** o dono respondeu no chat da sessão, entre **13:19 e 13:40 de 28/11** (horário de São Paulo), à pergunta que lhe foi feita com o texto do cartão `indice-rateio`. É a resposta que faltava ao item (2) de `D-ORQUESTRADOR-2811-CARTOES-ABERTOS` e ao último item de `D-EVIDENCIA-INDICE`.
+- **O que o dono viu antes de escolher (1 de 2) — o 2º canal, na redação da Revisão 2 [E2.r2], que diz "a linha inteira" e não "TEXTO", literal:** *"Nas duas escolhas, a linha inteira de cada evidência no banco (não a foto) conta no espaço de banco da organização, como toda tabela: pesa na parte de banco do rateio do custo de nuvem e no espaço do fechamento da assinatura. A linha inteira são todos os campos do registro: códigos, datas, situação e os dados que o app manda junto (até 16 KB por evidência), e não só o texto digitado. A escolha (a) ou (b) é só sobre o tamanho das FOTOS na parte de armazenamento do rateio."*
+- **O que o dono viu antes de escolher (2 de 2) — a frase do mês em que a foto pesa, que o cartão traz junto da saída (a) [E2.r2], literal:** *"Na escolha (a), a foto pesa a partir do mês em que a evidência foi registrada no servidor, mesmo que o arquivo tenha chegado depois: uma evidência registrada em 31 de janeiro, com o arquivo chegando em 1º de fevereiro, já pesa no rateio de janeiro. É a mesma regra dos outros anexos do sistema. Se você quiser outra regra (contar pelo mês em que o arquivo chegou), diga na resposta: isso vira emenda do plano antes do código."*
+- **O critério de período, por extenso (fato de desenho da §E2.3, travado por aceite):** a evidência pesa pelo **`created_at`** — a hora em que o REGISTRO da evidência chegou ao servidor —, e não pelo `stored_at` (a hora em que o ARQUIVO chegou). É o mesmo objeto `storageWhere` das 4 tabelas de anexo (`src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts:471`): `created_at` até o fim do período. Na prática é o que a frase do mês acima diz ao dono: uma evidência registrada em 31 de janeiro, com o arquivo chegando em 1º de fevereiro, pesa no rateio de janeiro. **Contar pelo `stored_at` seria resposta fora de (a) e (b) e viraria emenda do plano antes do código (`D-EMENDA-ANTES-DO-CODIGO`); não foi pedida.** O critério fica preso pelo caso `T-STO-db-8` e pelas mutações E2-A6, E2-A7 e E2-A8.
+- **O que a escolha NÃO muda (medido, e vale nas duas saídas):** o total do custo da nuvem não muda — muda a FATIA de cada organização (quem manda mais foto pelo app paga parte maior do armazenamento, e as outras, menor). Só linha `stored` pesa: o `CHECK` da migração `20261127000000_add_mobile_evidences` garante `size_bytes` nulo fora de `stored`. A parte de ARQUIVOS da franquia de armazenamento não muda — `METERING_ATTACHMENT_MODELS` segue com as 4 tabelas de anexo (`P-EVIDENCIA-FORA-DA-FRANQUIA`). E o 2º canal (a linha inteira da evidência contando no espaço de BANCO da organização) vale nas duas saídas: esta escolha não o liga nem o desliga.
+- **Efeito imediato:** cai a espera do item 1 de "Até o dono responder" — o PR #653 não está mais preso À PERGUNTA. Ele segue em rascunho até o aceite da saída (a) estar verde por inteiro; tirar do rascunho e mergear é do orquestrador, não deste registro.
+- **Aceite da saída (a) — os comandos do §E2.3 e do DoD da §E2.4, medidos neste head (`b24a69cb0`), com as saídas literais:**
+
+```text
+# (A) numstat de tres pontos dos 2 arquivos de dinheiro e do censo 3 — espera do plano: EXATAMENTE 3 linhas (10 2 no -prisma.repository.ts, 5 0 no repository.ts, 3 1 no censo 3)
+$ git diff --numstat origin/main...HEAD -- src/modules/cloud-cost-allocation/ tests/san3-05-leituras-de-plataforma-db.test.ts
+10	2	src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts
+5	0	src/modules/cloud-cost-allocation/cloud-cost-allocation.repository.ts
+3	1	tests/san3-05-leituras-de-plataforma-db.test.ts
+EXIT=0
+# => VERDE: 3 linhas, iguais às esperadas
+
+# (B) numstat dos censos da §E2.2 — espera do plano: 7 1 e 3 1
+$ git diff --numstat origin/main...HEAD -- tests/san3-05-acessos-de-plataforma-guard.test.ts tests/san3-05-runtime-role-guard-db.test.ts
+7	1	tests/san3-05-acessos-de-plataforma-guard.test.ts
+3	1	tests/san3-05-runtime-role-guard-db.test.ts
+EXIT=0
+# => VERDE: 7 1 e 3 1
+
+# (C) numstat contra o 399edae54 — espera do plano: EXATAMENTE 1 linha, 1 1 cloud-cost-allocation.repository.ts (a troca do comentario)
+$ git diff --numstat 399edae54 HEAD -- src/modules/cloud-cost-allocation/
+(saida vazia)
+EXIT=0
+# => VERMELHO: saida vazia. A troca do comentario da saida (a) nao esta no ramo neste head — ver o estado do codigo e a contradicao, abaixo
+
+# (D) quiet contra o 399edae54 no repositorio prisma e no censo 3 — espera do plano: sai 0
+$ git diff --quiet 399edae54 HEAD -- src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.ts tests/san3-05-leituras-de-plataforma-db.test.ts
+(saida vazia)
+EXIT=0
+# => VERDE: sai 0
+
+# (E) a trava dos 4 caminhos (item 2 de Ate o dono responder) — espera do plano: sai 0
+$ git diff --quiet 399edae54 HEAD -- src/modules/cloud-cost-allocation/ tests/san3-05-leituras-de-plataforma-db.test.ts tests/san3-03-basis-census.test.ts
+(saida vazia)
+EXIT=0
+# => VERDE: sai 0 — os 2 arquivos do rateio, o censo 3 e a guarda C-6 seguem byte a byte como no 399edae54
+
+# (F) stat do subscription-billing — espera do plano: so metering/censored-tables.ts, 1 linha
+$ git diff --stat origin/main...HEAD -- src/modules/subscription-billing/
+ src/modules/subscription-billing/metering/censored-tables.ts | 1 +
+ 1 file changed, 1 insertion(+)
+EXIT=0
+# => VERDE: so o censored-tables.ts, 1 insertion
+
+# (G) quiet do cloud-charges (PROIBIDO inteiro) — espera do plano: sai 0
+$ git diff --quiet origin/main...HEAD -- src/modules/cloud-charges/
+(saida vazia)
+EXIT=0
+# => VERDE: sai 0
+
+# (H) o grep do comentario da saida (a) — espera do plano: 1
+$ grep -cF "e a parte de ARQUIVOS da franquia não muda neste bloco." src/modules/cloud-cost-allocation/cloud-cost-allocation.repository.ts
+0
+EXIT=1
+$ grep -n "franquia de armazenamento não muda neste bloco" src/modules/cloud-cost-allocation/cloud-cost-allocation.repository.ts
+85:  // METERING_ATTACHMENT_MODELS declara medir, e a franquia de armazenamento não muda neste bloco.
+# => VERMELHO: o comentario novo da 0 (a ancora antiga segue na l.85, com 1 ocorrencia). Mesma causa do (C)
+# (I) os 3 comandos do inspetor sobre ESTE registro — forma do plano: git show <head>:agent-orchestration/controle/decisoes.md | grep ...
+#     medidos aqui no arquivo de trabalho JA com a entrada dentro; o commit leva para a ref o mesmo byte, e o dev repetiu os 3 na ref depois do commit (diario, item 2)
+$ git show <head>:agent-orchestration/controle/decisoes.md | grep -c "D-INDICE-RATEIO"                    (espera: 1 ou mais)
+6
+$ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE-RATEIO" | grep -cE "saída \((a|b)\)"     (espera: 1 ou mais)
+8
+$ git show <head>:agent-orchestration/controle/decisoes.md | grep -A15 "D-INDICE-RATEIO" | grep -c "created_at"     (espera: 1 ou mais)
+3
+# => VERDES: 6 / 8 / 3
+```
+
+- **Estado do código neste head, declarado como FATO (2 dos comandos acima estão vermelhos, e os 2 têm a mesma causa):** a saída (a) pede UMA edição de código nos 2 arquivos de dinheiro — a troca da linha de comentário do `cloud-cost-allocation.repository.ts`, de "e a franquia de armazenamento não muda neste bloco" para "e a parte de ARQUIVOS da franquia não muda neste bloco" — e pede os casos que são o teste-dono da mudança de dinheiro: `C-7` em `tests/san3-03-basis-census.test.ts` e `T-STO-db-6`, `T-STO-db-7` e `T-STO-db-8` em `tests/san3-03-derived-basis-db.test.ts`, com o ajudante da semente recebendo `created_at` e `stored_at` e a limpeza com `mobileEvidence.deleteMany` antes das FKs `RESTRICT`. Nada disso está no ramo neste head: o numstat contra o `399edae54` vem vazio, o `grep` do comentário novo dá 0 (a âncora antiga segue na l.85, 1 ocorrência) e a busca por `C-7`, `T-STO-db-6`, `T-STO-db-7`, `T-STO-db-8` e `storedEvidence` nos 2 arquivos de teste não acha nenhuma ocorrência. **Este registro não os aplica**, e o motivo é a contradição do item seguinte.
+- **Contradição medida entre duas ordens desta fatia, registrada sem escolher nenhuma (§A2, §A6):** o aceite da saída (a) só fica verde com a troca do comentário aplicada (numstat `1 1` contra o `399edae54` e `grep` = 1); a trava do item 2 de "Até o dono responder" — `git diff --quiet 399edae54 HEAD` sobre os 4 caminhos, que o mandato desta fatia manda conferir que continua saindo 0 — só sai 0 com os 2 arquivos do rateio, o censo 3 e a guarda `C-6` byte a byte como no `399edae54`. As duas não podem ficar verdes ao mesmo tempo no mesmo head. Pela lição dos braços de 21/11 (entre duas ordens que se contradizem, vale a que manda PARAR) e pela regra de que decisão de dinheiro não se toma por leitura declarada, **nenhum arquivo de dinheiro foi tocado aqui**: a trava segue saindo 0 (comando E, acima). **O que fecha o aceite é a fatia de código da saída (a)** — a troca do comentário, o `C-7`, o `T-STO-db-6`, o `T-STO-db-7`, o `T-STO-db-8` e as 36 mutações do DoD —, tudo dentro do PERMITIDO da §E2.3; a partir dela, a trava dos 4 caminhos passa a sair 1 POR DESENHO e o que vale é o numstat `1 1`.
+- **Pendências da saída (a) que o DoD da §E2.4 lista — conferidas por `git grep` na `origin/main` (`80e9fc4ba`) e neste head, as três JÁ registradas em `controle/pendencias.md`, nenhuma duplicada aqui:** **(1)** `P-SAN305-T11G-SEM-COMPLETUDE` (BAIXA; o censo T11g não confere completude da lista contra o que a rota lê) — 1 ocorrência nos dois lados; **(2)** `P-RATEIO-PERIODO-POR-TABELA-SEM-TESTE` (BAIXA; o filtro PRÓPRIO de cada uma das outras 3 consultas de anexo segue sem teste) — 1 ocorrência nos dois lados; **(3)** o item do comentário defasado DENTRO da `P-EVIDENCIA-FORA-DA-FRANQUIA` (MÉDIA), que a entrada traz como "acrescentado pela Emenda E2 (só se o dono escolher a saída (a) do cartão `indice-rateio`): o comentário de `src/modules/subscription-billing/metering/metering.types.ts:9` passa a estar defasado — o inventário do rateio teria 5 tabelas e o medidor de arquivos, 4". **Com esta decisão a condição está satisfeita e o item passa a valer**, sem mudar o dono (o bloco de assinatura que tocar o medidor, único que pode editar o arquivo, PROIBIDO para este bloco). A `P-EVIDENCIA-FORA-DO-RATEIO`, que é da saída (b), **NÃO é criada**: segue citada apenas como irmã na entrada da franquia.
+- **Índice de pendências:** `controle/pendencias-indice.md` é GERADO por `agent-orchestration/controle/gerar-indice-pendencias.py` e não é digitado. Como esta fatia não alterou nenhuma entrada de `controle/pendencias.md`, rodar o gerador de novo não deixa diff (medido, item 3 do diário do dev).
+- **KPI:** não tocado — congelado por `D-GOV-PROPORCIONAL` (§C3, item 8(5)).
+
+# D-DONO-0412-LOCALIZACAO-PRE-REQUISITO (2026-12-04) — localização é condição para entrar no app de guincho
+
+- **decisão do dono:** a localização é pré-requisito de uso para a pessoa alcançada por `field_location:send`; atualiza o item 1 (C1) de `REGISTRO-B-SAN3-17-CONFLITOS` para o celular em serviço.
+- **respostas P1–P6 (TRANSCRIÇÃO ERRADA de 04/12 — não vale; o texto fica como estava, e a correção de 05/12 está logo abaixo):** todas na alternativa (a): a fila de trabalho continua guardada; a chave geral desligada abre as configurações de localização; quem não tem a permissão não passa pelo portão; localização aproximada bloqueia; nenhum envio em segundo plano; uma aparência com tokens Pátio Sul.
+- **execução:** bloco `B-LOC-GATE-APP`; aviso versionado `2026-12.b-loc-gate.v1`; somente quatro rotas ficam fora do portão: `/splash`, `/login`, `/change-password`, `/location-gate`.
+
+### Correção de 2026-12-05 — `P-742-DECISOES-TRANSCRICAO` (achado C2-02 da junta do #742, médio, registro)
+
+> Redator `reg-0512-cl-215` (Claude Opus 5.5, nível normal, declarado), no PR de registro `B-REG-0412`. O que estava escrito
+> fica na linha marcada acima, sem apagar. **Por que mudou:** a junta do #742 (cadeira C2) comparou a linha "respostas P1–P6"
+> com a fonte, a emenda global da localização (fora do repositório, linhas 27–44), e achou P1, P5 e P6 com outro sentido; nesta
+> correção, conferindo P2, P3 e P4 contra a mesma fonte, a P3 e a P2 também estavam imprecisas. Comando da junta:
+> `git diff origin/main...e07dd40cd -- agent-orchestration/controle/decisoes.md | grep '^+'`.
+
+- **Palavras do dono (04/12 ~11:21 SP):** *"O consentimento de localização, tanto para o app de guincho quanto para o app de polícia, eles devem ser pré-requisito para iniciar o sistema. Sem a autorização de localização, beleza, a gente tem que pedir autorização ao usuário, mas sem autorização ele não entra no sistema. A gente tem que pedir por causa da LGPD, não é isso??"*
+- **Resposta do dono às 11:22, sobre a base legal:** *"Contrato / função pública (Recomendado)"*. App de guincho: execução do contrato com o prestador (LGPD art. 7 V); app da autoridade: execução de política pública / competência legal (art. 7 III e art. 23); aviso em destaque de que a localização é condição de uso (art. 9 §3). Atualiza a resposta 6.1 = (a) de 13–14/11 (`REGISTRO-B-SAN3-17-CONFLITOS`, C1) para o celular em serviço; o registro do aceite do aviso continua, mas o texto deixa de chamar de "consentimento livre".
+- **Respostas P1–P8 do plano do `B-LOC-GATE-APP` (04/12 ~12:10 SP), todas na recomendação — a transcrição certa:**
+  - **P1 = (a):** o trabalho já guardado no celular **continua sendo ENVIADO** com o app bloqueado; só não se captura localização nova. **Conflito §A2 registrado e resolvido pelo dono:** a emenda dizia que a fila "sincroniza quando a localização voltar"; vale a resposta P1 — o trabalho sobe, e é a localização nova que espera.
+  - **P2 = (a):** a chave geral de localização do aparelho desligada **também bloqueia** (tela com "Ligar a localização").
+  - **P3 = (a):** o portão **barra só os perfis de campo que enviam localização** (hoje, todo guincheiro).
+  - **P4 = (a):** exige localização **exata**; a aproximada não entra.
+  - **P5 = (a):** na revogação, as localizações capturadas e não enviadas são apagadas, como hoje; **trabalho nunca é apagado**.
+  - **P6 = (a):** quem aceitou o aviso antigo **aceita uma vez o novo** ("condição de uso"), por nova versão do texto.
+  - **P7 = (a)** (recomendado) e **P8** (conferir o contrato do prestador antes de ligar em produção) não bloqueiam o código.
+- **Fecha** a `P-742-DECISOES-TRANSCRICAO` (pendência da migração, fora do repositório) no merge deste PR.
+
+## Registro de 05/12 — B-REG-0412: as decisões do dono de 03 a 05/12 (redator `reg-0512-cl-215`, Claude Opus 5.5, nível normal, declarado)
+
+> Fonte das palavras do dono: o registro de decisões do estudo da migração e as emendas globais, fora do repositório
+> (`~/erp-pausa-2026-10-03/legado-patio/estudo-2911/decisoes-dono.md` e `.../EXEC/emendas/EM-GLOBAL-*.md`). As palavras vão
+> literais, entre aspas, com os erros de digitação e de ditado por voz. O que é leitura do orquestrador está marcado como
+> "leitura declarada" (§A6). As que entram no contrato estão no item 13 do §C7 (`CLAUDE.md` e o espelho `AGENTS.md`), no
+> mesmo PR. Nada foi apagado: as versões superadas ficam escritas, marcadas como tal.
+> **Repositório público:** ficam fora daqui chaves, caminhos com nome de usuário, e-mails (inclusive o endereço do
+> remetente do sistema), valores de conta, percentuais de uso e nomes de pessoa.
+
+## D-DONO-0312-TOPO-ESTUDA-TODA-REPROVACAO (2026-12-03 ~08:35 SP; ampliada ~10:50) — SUPERADA em 04/12 pela D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA e pela D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA
+
+- **Palavras do dono:** *"Quando um bloco não for aprovado, coloca o modelo de topo investigando sua falha. O que aconteceu? Como é que se deve consertar aquela falha e tal. Uma análise preliminar com modelo de topo. Um estudo."* E, às ~10:50: *"Não existe de um PR voltar 210 vezes... Voltou a segunda vez, já é para fazer um estudo com modelo de topo e ver o que está acontecendo. E montar um plano para que ela volte corrigida de verdade."*
+- **O que valeu de 03/12 a 04/12 22:50:** todo PR em VOLTA passava primeiro por um estudo da falha no topo (GPT-6 Astra), com 6 partes (o que aconteceu, causa raiz, gravidade, conserto com teste vermelho, como evitar, bateria); o conserto, por outro agente, seguia o estudo; quem estuda não conserta.
+- **Por que está superada:** desde 04/12 22:50–22:53 o estudo da falha é de **2 modelos normais**, independentes e de casas diferentes; o topo entra na VOLTA só no **plano e no dev do conserto** (ver as duas decisões abaixo e o item 13(c) do §C7). Nunca tinha chegado ao repositório; entra aqui só como histórico.
+
+## D-DONO-0312-TESTE-INSTAVEL-MORRE (2026-12-03 16:20 SP) — teste instável não vira pendência: morre no bloco de arnês aberto no mesmo dia
+
+- **Palavras do dono:** *"os testes instáveis do 708 tem que morrer. Não pode sobrar pendência para frente. É igual às telas. Não vamos deixar lixo para trás. Vamos limpar tudo, deixar tudo redondinho."*
+- **Regra:** todo mandato que acha teste que falha sem diff registra a prova (teste, arquivo:linha, job, log) no diário e marca uma linha `INSTAVEL:`; o orquestrador o põe no bloco de arnês aberto **no mesmo dia**.
+- Rerun pode destravar o PR em curso, mas **nunca encerra o assunto**: o teste instável é consertado, não esquecido.
+- **Conserto proibido:** `sleep`, timeout maior, retry, skip ou asserção removida. **Leitura declarada:** o conserto é barreira determinística (rendezvous), como o contrato já pede para arnês concorrente.
+- **No contrato:** item 13(f) do §C7. **Exceção nominal:** a `D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA`, abaixo.
+
+## D-DONO-0312-CLAUDE-APROVA-LOTES-DE-TELA (2026-12-03 ~12:20 e ~12:27 SP) — o Claude aprova os lotes de tela, num artefato com o porquê; o dono revisa na correção
+
+- **Palavras do dono (~12:20):** *"Claude, só um detalhe dessas telas. A sidebar, aprovada, já está em produção, é outro estilo, viu? E tudo que você aprovar pode seguir, não precisa de eu estar falando não. A gente já vai para correção quando tudo estiver pronto. Eu quero que você deixe no mais alto padrão, num padrão que a gente vinha trabalhando. [...] Não se esquecer da sidebar que entrou no sistema todinho. O padrão está aprovado e está em produção. Pode olhar lá. No AWS."*
+- **Palavras do dono (~12:27):** *"Agora é importante você criar uns artefatos igual esse que você me mostrou para aprovação. [...] E nos artefatos você dizer por que você aprova ou não aprova aquilo ali. [...] Eu quero ver. Eu não quero que você faça no escuro. Mas também eu não quero que você fique me perguntando direto. Fez, me mostra. Fez, me mostra. Não precisa da minha aprovação, eu quero ver."*
+- **O que muda:** o Claude aprova cada **lote de tela** e o libera para o dev, sem esperar o dono. Cada aprovação sai num artefato com a decisão item a item (APROVADO, APROVADO COM RESSALVA ou NÃO APROVADO) e 1 ou 2 linhas de porquê; o link vai ao dono, sem pergunta ("fez, mostra"). O dono revisa na fase de correção, com tudo pronto.
+- **Shell das telas:** o que está em produção (a sidebar da marca, PR #663). Nenhuma maquete ou tela usa outra sidebar.
+- **O que fica:** a maquete continua só no Claude (`D-DESIGN-SO-CLAUDE`); decisão de negócio nova, dinheiro, permissão e serviço externo pago continuam com o dono e a junta. **Leitura declarada:** a delegação vale para o que a tela mostra.
+- **No contrato:** item 13(g) do §C7, que prevalece sobre o §4 item 7 ("A escolha") só para os lotes de tela.
+
+## D-DONO-0412-TRIAGEM-RIGIDA (2026-12-04 ~09:40 SP) — só achado GRAVE volta o PR
+
+- **Como o dono decidiu:** perguntado como aumentar o ritmo, escolheu, entre 4 opções, **só a "Triagem rígida"** (as outras três ficaram como estavam). Não há fala literal além da escolha; a regra é o texto da opção.
+- **Regra:** vale para toda conferência, verificação e triagem de PR, e aplica à risca o item 10(3) do §C7.
+  1. **Só achado GRAVE volta o PR.** Grave é o que erra dinheiro, quebra permissão, vaza dado entre organizações ou perde dado, sempre com o comando que o reproduz.
+  2. **Médio e simples:** o conserto entra na mesma leva; o verificador não faz nova rodada inteira — roda o comando de cada achado, confere o teste que fica vermelho sem o conserto e confere o CI.
+  3. **Todo o resto** (médio grande, leve, forma, registro, texto) vira **pendência com bloco dono**, e o PR **entra**.
+  4. **Vereditos:** `APROVA`, `APROVA-COM-PENDENCIAS` (com a lista e o bloco dono de cada uma) ou `VOLTA` (só com achado grave).
+  5. O orquestrador faz a triagem final de toda VOLTA: VOLTA sem achado grave vira `APROVA-COM-PENDENCIAS`, e o PR segue para o merge com CI verde.
+- **No contrato:** item 13(e) do §C7.
+
+## D-DONO-0412-MFA-EMAIL-SES (2026-12-04 ~11:32 SP) — SUPERADA na resposta 1 pela D-DONO-0512-MFA-SO-POR-APP
+
+- **O que dizia a resposta 1 (escolhida no seletor, na opção recomendada pelo orquestrador):** nos perfis com 2FA obrigatório, o 2º fator seguia o app autenticador; para quem não era obrigado, ela abria também um código enviado por e-mail como 2º fator. **Esta parte não vale mais: não existe 2º fator por e-mail.**
+- **A resposta 2 continua:** preparar a contratação do Amazon SES, só de envio, sem caixa de resposta. Serviço pago: pesquisa (PD, ≥ 3 fontes) e junta unânime de 5 antes de ligar, e nada criado na AWS nem no DNS sem o "pode" final do dono. O endereço do remetente não se escreve neste repositório.
+
+## D-DONO-0512-MFA-SO-POR-APP (2026-12-05 ~00:15 SP) — o 2º fator é SÓ por app; o e-mail é só para a senha (VIGENTE)
+
+- **Palavras do dono:** *"MFA por e-mail; nós tínhamos definido que Receber e-mail era só receber a senha, resetada ou trocar a senha. Colocar a senha nova. O MFA ficou definido que seria por app. Lembra? Para quando, se o usuário tiver um e-mail invadido, ele não ter acesso ao MFA."*
+- **Regra:** o 2FA é **sempre** pelo app autenticador (TOTP), com os códigos de recuperação, para todos — obrigatórios e opcionais. **Não existe código de 2FA por e-mail.** Motivo do dono: quem invade o e-mail não pode ganhar o 2º fator.
+- **O e-mail (Amazon SES) serve só para a senha:** recuperação, troca, convite para criar a senha e senha provisória do 1º login. **Leitura declarada:** os avisos de segurança e a validação de e-mail da carência de 48 h do 2FA por app continuam, porque não entregam 2º fator.
+- **Supera** a resposta 1 da `D-DONO-0412-MFA-EMAIL-SES`, que fica escrita acima como histórico. A palavra do dono vale sobre a opção que o seletor tinha recomendado.
+- **Bloco:** `B-MFA-EMAIL-SES` passa a ser **`B-EMAIL-SENHA-SES`** (convite, recuperação, troca e senha provisória pelo SES, mais a carência de 48 h do 2FA por app); toca autenticação → junta completa.
+- **Conferido em 05/12:** o #705 (na `main`) já faz o 2FA só por TOTP e usa o e-mail só para convite e recuperação; nada no código precisa ser desfeito. O desvio existiu só no registro de 04/12 11:32.
+
+## D-DONO-0412-ANTIGRAVITY-2REV (2026-12-04 15:35 SP) — o Antigravity como segundo revisor dos PRs da migração
+
+- **Palavras do dono:** *"Vou usar o Gmail como segundo revisor aí"* / *"gemini..."* / *"vamos usar o antigravity como segundo revisor"* (ditado por voz: "Gmail" é o Gemini).
+- **Leitura declarada:** o Antigravity (Gemini) entra como **segundo** revisor de cada PR da migração, em paralelo com o 1º verificador de outra casa. Não substitui o 1º, e o achado dele é conferido antes de valer (`D-GEMINI-SEGUNDO-REVISOR`).
+
+## D-DONO-0412-ALI-API-4-E-RITMO (2026-12-04 15:55 SP) — uma chave nova do Alibaba ("Ali API 4") e trava de ritmo semanal
+
+- **Palavras do dono:** *"pegue essa key do Alibaba [...], chame ela de \"Ali API 4\" e coloque ela qwen/deepseek com ate 6 tarefas paralelas, retire das do codex e uma sua do limite que estipulamos"* / *"Suavize o codex e você. Retire 2 tarefas do codex e uma sua."* / *"Você vai poder lançar até 6 no Alibaba novo."* / *"[...] Temos que ter uma estratégia para você nem o Codex acabarem tudo de uma hora só."* (a frase sobre o consumo da semana fica fora, por ser uso de conta).
+- **Regra:** a chave nova vive só numa variável de ambiente do usuário, fora do repositório; até 6 tarefas somadas nos braços dela; nessa hora o Codex Plus perde 2 tarefas e o Claude perde 1 subagente (ajustados depois pela `D-DONO-0412-MAIS-CADEIRAS`). **Leitura declarada:** "retire 2 tarefas do codex" = o Plus, a única conta com mais de uma tarefa.
+- **Trava de ritmo semanal** no lançador (ferramenta fora do repositório): cada conta Codex só lança abaixo de uma linha de consumo proporcional ao tempo até a renovação; desligá-la é só por ordem do dono.
+
+## D-DONO-0412-CADEIRAS-FIXAS (2026-12-04 15:59 SP) e D-DONO-0412-MAIS-CADEIRAS (16:48 SP) — capacidade do Claude e do Codex Plus
+
+- **Palavras do dono (15:59):** *"Claude, eu quero duas cadeiras suas ajudando permanente no desenvolvimento e você faz as outras tarefas que você acabou de descrever."* / *"2 Permanente do Codex Plus. E a cobertura das contas codecs que porventura estiverem caídas. No máximo, 3 a 4 coberturas."*
+- **Palavras do dono (16:48):** *"Acrescente nos limites mais uma cadeira para você e outra cadeira para o Codex para ajudar no desenvolvimento. Precisamos andar."* e *"O codex 3 tem limite. Use-o."*
+- **Vigente:** Claude com até **5 subagentes**, 3 deles cadeiras fixas de dev; o orquestrador faz o resto (orquestração, telas, planos, emergência). Codex Plus com **3 tarefas fixas + até 4 coberturas** de conta Codex caída. As contas Codex 1 a 6 seguem com uma demanda cada; a conta 3 fica isenta da trava de ritmo. **Leitura declarada:** "3 a 4 coberturas" → teto 4; a cadeira nova do Codex foi para o Plus.
+
+## D-DONO-0412-CODEX-GPT6-SOL (2026-12-04 ~22:29 SP) — o nível normal do Codex passa a ser o GPT-6 Sol
+
+- **Palavras do dono:** *"Vamos aumentar o nível de todos os codecs tanto as contas quanto o plus, para 6.0 Sol."*
+- **Aplicado às 22:32:** o modelo padrão de todas as contas Codex passou de GPT-5.6 Sol para **GPT-6 Sol**. O topo segue **GPT-6 Astra**. Tarefas já em voo terminaram no modelo com que nasceram.
+- **No contrato:** item 13(a) do §C7, que atualiza a linha "Menor" da tabela do §C7.6 e o mapa do espelho Codex do §C7.6-bis ("GPT-5.6 Sol" → "GPT-6 Sol"). Ali a linha do Sol era "derivada da ordem do roster"; agora é **declarada pelo dono**.
+
+## D-DONO-0412-JUNTA-VIRA-TOPO-UNICO (2026-12-04 ~22:36 SP) — SUPERADA às 22:40 e às 22:45
+
+- **Palavras do dono:** *"Vamos alterar a orquestração a junta agora vai ser substituída por um único modelo de topo."*
+- **Respostas no seletor:** (1) o topo da OUTRA casa do dev; (2) as juntas em andamento (#741 e #742) terminam como estão; (3) vale só para a junta completa; (4) sem cota de topo, cai para o normal, declarado. Os itens 2 e 3 continuam valendo nas versões seguintes.
+
+## D-DONO-0412-JUNTA-VIRA-DOIS-TOPOS (2026-12-04 ~22:40 SP) — SUPERADA às 22:45
+
+- **Palavras do dono:** *"o modelo de topo da junta, na verdade, não é um. Vamos fazer com 2. E pode ser da mesma casa que fez codificou o programa. Pode ser da mesma casa do dev, com identidade nova. Dois modelos de topo no lugar das juntas."*
+- **O que fica dela na vigente:** 2 julgadores, identidades novas, a mesma casa do dev permitida, cada um com a lista COMPLETA de itens e sem ver o voto do outro; VOLTA se um achar GRAVE com comando; aprova só se os dois aprovam.
+
+## D-DONO-0412-JUNTA-DOIS-JULGADORES-OPUS-SOL (2026-12-04 ~22:45 SP) — a junta completa é de 2 julgadores NORMAIS (VIGENTE)
+
+- **Palavras do dono:** *"Em vez do fable, vamos usar o Opus 5.5 Ultracode. E em vez do Astra 6.2 no codex, vamos usar o 6.0 sol. nao eh mais topo"*.
+- **Regra:** a junta completa tem **2 julgadores**, com identidades novas: **Claude Opus 5.5 em ultracode** e **Codex GPT-6 Sol**. A mesma casa do dev é permitida. Cada um recebe a lista COMPLETA de itens (inclusive as regras do desenho, uma a uma) e julga sem ver o voto do outro. O PR **volta** se UM dos dois achar GRAVE dentro do bloco, com o comando que o reproduz; **aprova só se os dois aprovarem**. Os julgadores não usam a cota de topo.
+- **Leitura declarada:** o lado Claude roda como um fluxo de vários agentes Opus, com achadores por dimensão e verificação adversarial de cada achado antes do voto.
+- **Alcance:** só a junta completa; a trava automática que decide quem vai à junta (item 10(2) do §C7) não muda; as revisões reforçada e simples seguem com um revisor. As juntas em voo naquela hora (#741 e #742) terminaram no formato antigo.
+- **Confirmação do dono às ~22:47:** *"Vamos usar também o modelo de topo para planejar"* — o plano de bloco ficava no topo. **Superada às 22:53** pela `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA` (o plano da 1ª passada é normal).
+- **No contrato:** item 13(b) do §C7, que prevalece sobre o item 10(1) e o item 12(2) ("3 cadeiras") só na composição da junta completa.
+
+## D-DONO-0412-DEV-NO-TOPO (2026-12-04 ~22:50 SP) — SUPERADA às 22:53 na 1ª passada; vale na VOLTA
+
+- **Palavras do dono:** *"No estudo da falha em toda volta, vamos botar 2 modelos normais, o Opus 5.5 em ultracode ou o GPT 6 Sol. Já o dev, vai ser o modelo de topo, somente o dev. O desenvolvedor, o resto fica nos modelos normais. Beleza?"*
+- **Respostas no seletor:** o plano segue no topo; sem cota de topo, o dev cai para o normal (Opus 5.5 ou GPT-6 Sol), com a troca declarada no diário; os devs já em voo terminam como estão.
+- **O que fica:** é a "arquitetura da VOLTA" a que a decisão seguinte se refere.
+
+## D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA (2026-12-04 ~22:53 SP) — 1ª passada toda no normal; o topo só quando o PR VOLTA (VIGENTE)
+
+- **Palavras do dono:** *"o plano que a gente tinha falado há pouco fica todos no modelo normal. Quando voltar por erro, aí entra essa arquitetura que a gente acabou de fazer com os modelos de topo. [...] A primeira vez entra tudo com o modelo normal. Se voltar, aí já volta com o modelo de topo na mesma arquitetura que a gente tinha feito."*
+- **1ª passada (todo bloco novo):** plano, crítica, dev, integração, verificação e julgamento nos modelos **normais**.
+- **Na VOLTA:** estudo da falha por **2 normais**; **plano e dev do conserto no TOPO**; conferência por normais. Sem cota de topo, cai para o normal, declarado no diário. A cada nova VOLTA do mesmo PR, o topo continua no plano e no dev do conserto. Devs em voo terminaram como estavam.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0412-ALI-TOPO-NORMAL (2026-12-04 ~23:00 SP) — o Alibaba também tem normal e topo
+
+- **Palavras do dono:** *"o Alibaba tem os modelos de topo e os modelos normais. Não é um DeepSeek só não, tem os modelos de DeepSeek. E o Queen também."* (ditado por voz: "Queen" é o Qwen). No seletor: DeepSeek normal = `deepseek-v4-pro`, e "Confirmo" para o mapeamento abaixo.
+- **NORMAL:** Qwen 3.8 Max e DeepSeek V4 Pro. **TOPO (só na VOLTA, plano e dev do conserto):** Qwen 4 Max e DeepSeek V4 Pro 0813. Os quatro dividem a mesma chave e o mesmo teto de tarefas.
+- **No contrato:** item 13(a) do §C7.
+
+## D-DONO-0412-ALI-NO-ESTUDO-DA-FALHA (2026-12-04 ~23:58 SP) — o Alibaba entra no estudo da falha
+
+- **Palavras do dono:** *"Pode colocar o Alibaba para fazer o estudo da falha. Só tem o Opus e o GPT-Sol. O Alibaba também entra com os modelos correspondentes."*
+- **Regra:** o estudo da falha em toda VOLTA é de **2 modelos normais, independentes e de casas diferentes**, escolhidos entre Opus 5.5 em ultracode, GPT-6 Sol, Qwen 3.8 Max e DeepSeek V4 Pro. **Leitura declarada:** "modelos correspondentes" = os normais do Alibaba, porque o estudo é etapa normal. Confirmado ao dono: o topo só entra quando o PR volta.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0512-MESMA-CASA-SEM-LIMITE (2026-12-05 ~00:00 SP) — sem segunda casa com limite, a mesma casa se repete, com contextos separados
+
+- **Palavras do dono:** *"E se faltar limite de uma casa, só pode ser repetida. Com memórias diferentes. Com contextos diferentes para cada agente."*
+- **Regra:** sem segunda casa com limite, os 2 agentes do estudo da falha podem ser da **mesma casa**. Cada um nasce com identidade nova, mandato, diário e worktree próprios; nenhum lê a saída, o diário ou a conversa do outro antes de entregar a sua; o diário de cada um declara qual limite faltou.
+- **Leitura declarada:** é a lógica do cruzamento do item 11(2) do §C7, e vale também para a conferência.
+- **No contrato:** item 13(c) do §C7.
+
+## D-DONO-0512-HC1B-TEMPO-LIMITE-POR-EMENDA (2026-12-05 10:08 SP) — EXCEÇÃO nominal à D-DONO-0312-TESTE-INSTAVEL-MORRE, só no HC1b (PR #747)
+
+- **Palavras do dono:** *"Pode subir o tempo limite do checklist por emenda e pode começar."* (resposta à pergunta do §6 do diário do dev do HC1b, depois de 3 das 25 rodadas do aceite 4 caírem por tempo de parede do arnês).
+- **Leitura declarada:** "checklist" = o arnês do teste do HC1b (a pergunta que estava na mesa). A saída escolhida é a (a): uma **emenda ao plano** do `B-ARNES-HC1B-CARGA` (a Emenda 2), escrita antes do código, que sobe os tempos-limite da PAREDE do arnês em três pontos, e só neles:
+  1. a transação do **teardown** em `tests/helpers/users-seg-desativado-sessao.ts`;
+  2. a transação da **montagem** que estourou o tempo para começar (no mesmo helper ou em `tests/bapporg2s_familia-helper.ts`; fora deles, o dev para e pede nova emenda);
+  3. o `timeout` do **teste** HC1b em `tests/bapporg2s_latencia-db.test.ts`.
+- **O que NÃO muda:** o **teto de 300 ms** do veredito (a asserção do bloco), as amostras, os aquecimentos, as contagens e a mediana do residual. Continuam proibidos `sleep`, retry, skip, `only` e asserção afrouxada.
+- **Conflito registrado (§A2), sem apagar a regra geral:** a `D-DONO-0312-TESTE-INSTAVEL-MORRE` proíbe "timeout maior" como conserto de teste instável. Esta decisão é do dono (fonte 1, §A1) e abre **uma exceção nominal**, restrita aos 3 pontos da Emenda 2 do HC1b. A regra geral continua inteira para todo o resto: a exceção não se estende por analogia a outro teste nem a outro número; outro caso precisa de nova decisão do dono. **Leitura declarada:** a exceção é compatível com o espírito da regra porque o que sobe é o tempo de limpeza e de montagem do arnês, não o que o teste mede.
+- **Fluxo:** emenda escrita antes do código → crítica de outra casa → dev → verificação de outra casa → merge. **Prova exigida pela emenda:** controle de fiação (o tempo novo trocado por 1 deixa o gancho vermelho, restaurado volta verde) e o aceite 4 refeito com 25/25 verdes; vermelho que sobrar é registrado e PARA.
+
+## D-LEG-M10-01a-DIVERGENCIAS (2026-12-05) — divergências §A2 da fatia 01a do B-LEG-M10-01, registradas pelo dev (D-1…D-6)
+
+Fonte: `PLANO/M10.md`, `PLANO/M10-rastreabilidade.csv` e o plano `plano-B-LEG-M10-01.md` (§14.3) com a Emenda 1. Nenhuma foi consolidada em silêncio; D-6 **não tem saída escolhida** e depende de emenda.
+
+- **D-1** — `PLANO/M10.md` §6 põe o item 023 no M10-01; `PLANO/M10-rastreabilidade.csv` põe o 023 (fluxo e tela) no M10-05. Seguido o CSV para o conteúdo (portal com paridade é M10-05); o M10-01 entrega só a garantia de identidade (T-A4).
+- **D-2** — no CSV, os ids de TELA do M10-01 (025, 026, 027, 041, 046) são outras telas (Leilões, Manuais, Consulta pública, Consulta de placa, Vistoria) que não os fluxos de mesmo número. O M10-01 entrega para elas só a classificação de canal e tela; o conteúdo fica com os blocos donos.
+- **D-3** — o §4.2 do M10.md escreveu as chaves de tela como `screen:mobile:work_orders`; a main usa `screen:<id>` com ponto e camelCase (`tests/b-leg-m11-03-screen-access.test.ts` asserta `permission === "screen:" + id`). O plano fez valer o formato da main: `screen:mobile.workOrders`, `screen:mobile.towExecution`, `screen:mobile.towInspection`. **Ver D-6: essa escolha é exatamente o que quebra no modo banco.**
+- **D-4** — o §4.2 do M10.md lista outras chaves novas (`mobile:tow:intake`, `mobile:tow:inspection`, `authority_portal:track_removal`, `vehicle_restrictions:query`, `vehicle_qr:print`, `external_vehicle_status:read` e telas do portal, do pátio, públicas e de relatório). Nenhuma é exigida pelos itens do M10-01; cada uma nasce no bloco que a usa (02 a 06), com a rota que a confere — criar chave sem rota a tornaria órfã (`san3-04a` [órfãs]).
+- **D-5** — "Arquivos prováveis" do M10.md cita `mobile/.../auth/**`; este bloco não toca código Flutter (o app é do M10-07); só regenera a fixture que o teste Flutter lê.
+- **D-6 (NOVA, medida pelo dev da 01a em 2026-12-05) — chave de permissão com letra maiúscula é INVISÍVEL ao resolvedor de RBAC persistente.** `catalog.ts` guarda `const permissionCatalog = new Set<string>(PERMISSION_CATALOG)` (grafia original, case-sensitive) e `isValidPermission` consulta `permissionCatalog.has(normalizePermission(permission))`, com `normalizePermission = permission.trim().toLowerCase()`. Toda chave do catálogo que não seja toda minúscula é, portanto, "inválida" e é descartada pelo `.filter(isValidPermission)` de `persistent-authorization.service.ts`. Medido: `isValidPermission("mobile:tow:access") = true`; `isValidPermission("screen:mobile.workOrders") = false`; `isValidPermission("screen:billing_catalog") = true` (minúscula e existente). Alcance medido no catálogo: **403 chaves, 32 não-minúsculas**; nos grants, **2999, 334 invisíveis**, atingindo `super_admin`/`platform_admin`/`tenant_admin` (32 cada), os 8 perfis `legacy_*` de consulta (29 cada) e `technician`/`field_technician` (3 cada, as deste bloco). Consequência para a 01a: no modo banco — que é o modo de produção e o ponto da fatia (L-3) — `access.screens` seria sempre vazio e `access.home` sempre nulo, e o critério **A6 (T-A6a–d) não é atingível** com a grafia camelCase escolhida pela D-3. Prova por execução: guincheiro real com as 4 chaves concedidas no papel do banco recebe `permissions` efetivas `["mobile:tow:access"]` e `access = { allowed: true, home: null, screens: [] }`. **Saídas possíveis, sem nenhuma escolhida (D-EMENDA-ANTES-DO-CODIGO):** (1) grafia minúscula nas 3 chaves do app — cabe inteiro no PERMITIDO da 01a, mas contradiz o §4.1(1) literal e a D-3, e convive com as camelCase da web; (2) normalizar o conjunto do catálogo (`new Set(PERMISSION_CATALOG.map(normalizePermission))`) — conserta também as 29 chaves de tela da web, mas ultrapassa a edição autorizada em `catalog.ts` ("4 chaves + grants") e muda `actor.permissions` de 13 papéis, com efeito em menu, paridade `san3-04a` braço 1, censos e contratos RBAC; (3) trocar a entrada de `buildMobileAccess` para ler as chaves de tela sem o filtro — contradiz o §4.1(4) e o L-3. **Leitura declarada do dev (§A6):** a saída 1 é a única que fecha a 01a sem tocar em nada além do PERMITIDO; a 2 é a que conserta a causa raiz também para a web e merece bloco próprio. Quem decide é o dono.
+
+## D-DONO-0512-CHAVE-CAIXA-A (2026-12-05 ~21:26 SP) — chave de permissão com maiúscula passa a valer no modo banco, para TODAS as chaves (B-RBAC-CHAVE-CAIXA)
+
+- **Palavras do dono:** *"Confirmo que as perguntas foram dos fornecedores. E estou de acordo com as suas recomendações dessas perguntas agora."* (sobre as 4 perguntas listadas às ~18:21 com recomendação A; a pergunta P-CHAVE-CAIXA tinha recomendação A).
+- **O que a resposta A diz:** um bloco próprio corrige a comparação das chaves de permissão com maiúscula (`isValidPermission`: conjunto do catálogo na grafia original × consulta em minúsculas) **para TODAS as chaves**; é bloco de permissão, logo junta completa. O critério A6 do `B-LEG-M10-01a` espera este bloco.
+- **Leitura do planejador, declarada (§A6):** o desenho é o do §2.1 do plano do `B-RBAC-CHAVE-CAIXA` com a Emenda 1. O conjunto do catálogo vira um índice (chave normalizada → grafia do catálogo), com falha na carga do módulo se duas chaves colidirem depois de normalizar; `canonicalizePermission` devolve a grafia do catálogo e é a única porta de comparação (`isValidPermission` e `validatePermission` a chamam; o cabeçalho de desenvolvimento `x-permissions` também). **Só entrada toda ASCII é comparada com o catálogo:** `toLowerCase` dobra o sinal Kelvin (U+212A) em "k" e `trim` remove 19 espaços fora do ASCII, e a variante não pode passar a valer como a chave do catálogo. Isso deixa o bloco **mais estrito que a base** para entrada com ponto fora do ASCII nas chaves minúsculas (que a base aceitava); nenhuma chave do catálogo usa caractere fora do ASCII. O resolvedor do banco (`persistent-authorization.service.ts`) não muda: entrega a chave como está gravada, e as portas comparam por igualdade exata, então nenhuma permissão nasce por normalização.
+- **Efeito visível, declarado:** no modo banco, os perfis `legacy_*` deixam de receber 403 `screen_permission_required` nas telas cuja chave tem maiúscula, e `super_admin`, `platform_admin` e `tenant_admin` passam a ver "Instituições financeiras" no menu. É o que o catálogo aprovado já concede (o modo memória já se comportava assim).
+- **Pendências abertas pelo bloco:** `P-RBAC-GRAFIA-NAO-CANONICA-PASSA-INERTE`, `P-RBAC-PLATFORM-ADMIN-SEM-CONCESSAO-GLOBAL`, `P-RBAC-TELAS-PLATAFORMA-FORA-DO-CATALOGO`, `P-RBAC-CHAVE-FORA-DO-ASCII-NO-BANCO`, `P-RBAC-PAPEL-FORA-DO-ASCII` (em `pendencias.md`).
+
+## D-DONO-0512-TOPO-NO-PLANO-E-NA-CRITICA (2026-12-05 ~23:28 SP) — plano e crítica do plano no topo já na 1ª passada; dev e verificação no normal
+
+- **Fato (palavras do dono, ditadas por voz):** *"Vamos mudar agora, já documente tudo, já faça PR disso com mais alta prioridade. Agora, o plano do bloco, na primeira passada quem faz é o modelo de topo. A crítica do plano é o modelo de topo também. Aí vem o dev normal, a conferência de verificação normal. Beleza?"*
+- **Efeito:** na 1ª passada, o plano do bloco e a crítica do plano rodam no TOPO (Fable, GPT-6 Astra, Qwen 4 Max ou DeepSeek V4 Pro 0813); o dev, a integração e a conferência/verificação seguem no NORMAL (Opus 5.5, GPT-6 Sol, Qwen 3.8 Max ou DeepSeek V4 Pro). Atualiza, só no plano e na crítica, a `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA` (item 13(c) do §C7). A VOLTA, a junta de 2 julgadores normais e a triagem rígida não mudam. Texto no contrato: §C7 item 14 do `CLAUDE.md`, espelhado no `AGENTS.md`.
+- **Por quê, medido pelo orquestrador em 05/12** (fora do repositório): 22 das 27 voltas do dia foram na crítica ou revisão de emenda do plano, e o topo entrou 24 vezes, quase sempre para refazer plano; as voltas depois do código caíram para 0,08 por tarefa de dev, mas a vazão caiu para 18 PRs e +149 h do plano.
+- **Leituras do orquestrador, declaradas (§A6):** a revisão de emenda de plano é crítica de plano (topo); a crítica é de outra casa que a do plano (item 11); sem cota de topo, cai para o normal declarado; vale para planos e críticas lançados a partir desta decisão, sem refazer o que já foi criticado.
+
+- **Complemento (2026-12-05 ~23:45 SP), palavras do dono:** *"O modelo de topo que vai fazer o plano, ele tem que passar a lista de testes necessários e o checklist para aprovação do que o deve fazer. [...] Ele deve instruir bem o dev para fazer o código de acordo com o que ele está pedindo, fazer os testes, certificar que está fazendo isso, aquilo, deixar o código bem redondinho para a tarefa do dev ser considerada concluída."* Efeito: todo plano do topo traz (a) a lista de testes necessários, com vermelho-controle e mutações literais; (b) o checklist de aprovação da tarefa do dev, que só conta como concluída com ele inteiro marcado, com comando e saída; (c) instruções ao dev. Leitura do orquestrador, declarada: a crítica confere a lista e o checklist, e a verificação usa o checklist como roteiro; plano sem eles volta na crítica. Texto no §C7 item 14.
+
+- **Complemento (2026-12-05 ~23:50 SP):** o dono escolheu o **Fable 5.2** como topo da casa Claude. Ele pediu "Fable 5.0"; o orquestrador informou que a versão disponível no Claude Code é a 5.2 e o dono escolheu a 5.2.
+
+## D-B-LEG-IMPRESSOS-F2A-LEITURA-TERMO (2026-12-06) — leitura declarada da F2a
+
+- **Leitura do bloco, declarada (§A6):** quem pode processar a liberação, dentro da alçada do processo, lê no termo os dados cadastrais que o documento imprime; quem só consulta o processo não lê o termo. A rota exige `impound:read`; o serviço exige também `release:process` e a alçada de pátio ou autoridade. A resposta é uma allowlist e mascara os dados pessoais sem `parties:read_personal`.
+- **Decisão do dono aplicada:** todo membro autenticado da organização pode ler somente o binário do logotipo da própria organização, por filial ou pátio, mesmo sem `branches:read` e fora da alçada operacional. Cadastro, anexo genérico e escrita do logo mantêm os portões anteriores. A organização vem do ator autenticado.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §3.2, §3.3-bis, §3.5 e Emenda 5. F2a implementa apenas servidor e provas; as folhas visuais pertencem às fatias seguintes.
+
+## D-B-LEG-IMPRESSOS-F2B-LEITURAS (2026-12-06) — leituras declaradas da F2b (folha do termo de liberação)
+
+- **Leitura do dev, declarada (§A6):** o "dublê de fetch ganha a resposta do termo" do smoke da liberação foi feito chamando o leitor real do termo contra um `fetch` dublado, e a resposta passa por propriedade ao SSR, porque o smoke usa `renderToString` e não tem dublê de rede.
+- **Leitura do dev, declarada (§A6):** o logo da folha é a `<image>` do timbre da F1 dentro do SVG (mesma caixa de 70 × 70 pt), e não uma `<img>`, porque o plano manda reusar o timbre da F1; o rótulo acessível é `Logo de <razão social>`.
+- **Leitura do dev, declarada (§A6):** valor recebido vazio conta como `0,00` e como total zero (data da saída, sem rodapé de recibo), como o `number_format('')` do acervo.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, §6, §14.3, §14.6, §14.7, E4.1, E4.7 e E5.3. A F2b entra depois do #772 (F2a). As divergências que pedem decisão ficaram como pendência: `P-IMP-F2B-DATA-NO-FUSO-DO-PATIO`, `P-IMP-F2B-ENDERECO-DO-EMITENTE`, `P-IMP-F2B-RODAPE-CORPO` e `P-IMP-F2C-ITENS-COBRADOS`.
+
+## D-B-LEG-IMPRESSOS-F2C-SRV-ITENS (2026-12-06) — itens cobrados no termo: respostas do dono e leituras do dev
+
+- **Respostas do dono aplicadas** (rodada de 06/12, ~15:40 SP; palavras do dono: *"o operador de pátio vê os itens cobrados no termo que eu imprimo? Sim, só o termo. Terceira pergunta. Outra recomendação."*):
+  - **P-F2c-2 = A:** todo perfil que lê o termo (os 9 com `impound:read` e `release:process`) recebe `charges`, inclusive o operador de pátio; nenhuma guarda `charging:read` no termo; as rotas de cobrança (`…/charges`, `…/charges/statement`, `…/charge-comments`) seguem fechadas para ele. `charges` nunca é `null`.
+  - **P-F2c-3 = A:** `showMaxQuantity` segue a sequência executada pelo termo antigo: a quantidade já reduzida pelo teto e só depois a comparação teto < quantidade, nas partes inteiras. No ERP a quantidade gravada no livro já é a reduzida (com o já lançado do mesmo item absorvido em `capBaseFor`), então a coluna quase nunca aparece, como no antigo. Nada de cobrança, total, franquia ou teto muda.
+- **Leituras do dev, declaradas (§A6):**
+  - O plano (E4.2/E4.3) pedia uma emenda de resposta antes do código para as opções A; ela não foi escrita. O dev aplicou a opção A como o plano a descreve (E3.8 e E4.3) e registrou a pendência `P-IMP-F2C-EMENDA-RESPOSTA`. A mutação M-F2c-06 (guarda do cenário B) e a M-F2c-10 (sem literal) não têm âncora sob A; no lugar delas o PR executa duas mutações extras declaradas, que deixam T-F2c-09 e T-F2c-14 vermelhos.
+  - `getTermLedger` devolve `{ lines, dailyItemCap }`; o `dailyCapCut` do plano só servia à opção B e não foi criado.
+  - O leitor de itens roda em `getTerm` depois dos três portões e das leituras da F2a e antes do registro de acesso a dado pessoal: o 409 `term_items_unbalanced` não registra acesso.
+  - Consequência para a F2c-web: sob A o servidor nunca manda `charges: null`; a fixture de itens retidos fica só defensiva.
+- **Fonte e alcance:** plano B-LEG-IMPRESSOS-F2, Emenda 3 (E3.2, E3.5, E3.6), E4.2/E4.3, E5.1/E5.2/E5.4. Só servidor; a folha é da F2c-web.
+
+## D-LEG-M10-01a-D6-RESOLVIDA (2026-12-06) — o D-6 da 01a (chave com maiúscula) foi resolvido fora da fatia; dois "D-6" no mesmo plano
+
+- **Fato:** o D-6 de `D-LEG-M10-01a-DIVERGENCIAS` (chave de permissão com maiúscula invisível ao resolvedor do banco) teve a saída escolhida pelo dono em `D-DONO-0512-CHAVE-CAIXA-A` (bloco próprio para todas as chaves) e o conserto entrou na main pelo #767 (`B-RBAC-CHAVE-CAIXA`). A fatia 01a segue o plano como está escrito (chaves `screen:mobile.*` em camelCase, D-3); nenhuma emenda da 01a foi necessária. A pendência `P-M10-01-CHAVE-TELA-MAIUSCULA` fecha no PR da 01a.
+- **Colisão de nome, registrada (§A2):** a Emenda P-01-P-02-A do plano do `B-LEG-M10-01` também tem um "D-6" (a mensagem de organização suspensa na tela) e um "D-7" (o 403 de foto do portal). São outros itens; quem citar um deles diz de qual lista é (`D-LEG-M10-01a-DIVERGENCIAS` ou PA-3 da Emenda P-01-P-02-A). Os da PA-3 são gravados pelos PRs das fatias 01m e 01p.
+- **Migração da 01a renomeada:** `20261206130100_m10_01a_mobile_tow_access` (a main já tinha o prefixo `20261205120000`); regra do §5.1 do plano.
+
+## Registro de 06/12 — B-REG-0612: as decisões do dono de 05/12 à noite e de 06/12 (redator `reg-0612-cl-714`, Claude Opus 5.5, nível normal, declarado)
+
+> Fonte das palavras do dono: o registro de decisões do estudo da migração, fora do repositório
+> (`~/erp-pausa-2026-10-03/legado-patio/estudo-2911/decisoes-dono.md`), e o texto da esteira com pré-voo
+> (`.../EXEC/ESTEIRA-PREVOO.md`). As palavras vão literais, entre aspas, com os erros de digitação e de ditado por voz. O que
+> é leitura do orquestrador está marcado como "leitura declarada" (§A6). As de orquestração entram no contrato pelo item 15
+> do §C7 (`CLAUDE.md` e o espelho `AGENTS.md`), no mesmo PR. Nada foi apagado: as versões superadas ficam escritas, marcadas
+> como tal. Este é o PR de registro diário da M3 da `D-DONO-0612-ESTEIRA-PREVOO`.
+> **Sobre os IDs das quatro primeiras:** `D-DONO-0612-TERMO-RAZAO-CNPJ-MATRIZ`, `D-DONO-0612-PATIO-SEM-FILIAL-A-E-FILIAL-OBRIGATORIA`,
+> `D-DONO-0612-PATIO-PODE-SER-FILIAL` e `D-DONO-0612-POR-ENQUANTO-UMA-API` levam "0612" por erro de relógio do orquestrador
+> (o relógio sem fuso deu UTC); a data real é **05/12, entre 22:04 e 22:08 SP**. Os IDs ficam como estão porque já foram
+> citados. **Repositório público:** ficam fora daqui chaves, caminhos com nome de usuário, e-mails, valores de conta,
+> percentuais de uso e nomes de pessoa.
+
+## D-DONO-0612-TERMO-RAZAO-CNPJ-MATRIZ (2026-12-05 ~22:04 SP) — o termo imprime a razão social e o CNPJ da MATRIZ, como o sistema velho
+
+- **Palavras do dono:** *"se no sistema velho imprimia o termo com a razão social em empresa, CNPJ da matriz, o novo vai fazer do mesmo jeito, ok?"*
+- **Regra:** confirma e afina a resposta 18 dos impressos (`D-DONO-0512-IMPRESSOS-18-19-A`): o termo imprime a razão social da empresa e o **CNPJ da matriz**, como o velho (`cabecalho.php:55-65`, campos `em_razao` e `em_cnpj_matriz`). **Nunca** o CNPJ da filial (`Branch.cnpj`), mesmo em filial de outra cidade.
+- **Como se aplica:** o plano da F2 dos impressos escolhe, entre os cadastros que já existem, o que guarda a razão social e o CNPJ da matriz da organização, e documenta o critério. Se nenhum cadastro existente for equivalente à matriz, o plano para e pergunta ao dono, com recomendação.
+
+## D-DONO-0612-PATIO-SEM-FILIAL-A-E-FILIAL-OBRIGATORIA (2026-12-05 ~22:05 SP) — resposta A vigente; a "regra nova" foi SUPERADA às ~22:07
+
+- **Palavras do dono:** *"Tabela de preço quando o pátio não tem filial (vem do #762, cadastro de entrada no pátio). Vou na recomendação. Só um adendo. Nenhum pátio vai ser cadastrado sem filial, não. Todo pátio tem que haver uma filial."* E, às ~22:06: *"Anota essa pendência para logo após terminar a migração aqui."*
+- **VIGENTE — `P-M12-12C-FILIAL` = A:** pátio sem filial com setor de tabela própria cobra a tabela do pátio/geral, como o motor já faz (é o que o #762 aplicou). As opções B e C foram descartadas; o motor não muda.
+- **SUPERADA às ~22:07 pela `D-DONO-0612-PATIO-PODE-SER-FILIAL`:** a "regra nova" de que todo pátio tem filial (pátio criado só com filial, filial não removível) e o bloco `B-PATIO-FILIAL-OBRIGATORIA` que a aplicaria. Fato medido na hora (`origin/main` `f27d10a73`): `Yard.branch_id` é opcional no schema e o repositório cria e edita pátio sem filial; isso **continua** assim.
+
+## D-DONO-0612-PATIO-PODE-SER-FILIAL (2026-12-05 ~22:07 SP) — ÚLTIMA FORMA da série: o pátio pode não ter filial e fazer o papel dela (em espera pela decisão das 22:08)
+
+- **Palavras do dono:** *"Não, Claude. Última forma. É o seguinte, um pátio pode não ter uma filial. O pátio pode ser a filial também. Aí ele entra no sistema só como pátio e configura lá as coisas dele como filial. Por exemplo, a API de pagamento, as API de nota fiscal, tudo lá do lado dele. Aí não, detalhe que esse pátio não vê as outras filiais, não vê os outros pátios, não vê nada, só o que for dele mesmo, o que ele for autorizado a ver."*
+- **Regra:** pátio **sem** filial continua permitido, como está na `main`; `P-M12-12C-FILIAL` = A continua. O pátio sem filial faz o papel de filial (configura do lado dele as integrações que a filial configuraria: pagamento, nota fiscal e as demais) e o usuário dele vê só o que é do próprio pátio e o que for autorizado.
+- **Revoga** a "regra nova" da entrada acima; o bloco `B-PATIO-FILIAL-OBRIGATORIA` deixa de existir e dá lugar ao `B-PATIO-COMO-FILIAL`.
+- **Fato medido na hora** (`origin/main` `f27d10a73`, não plano): o escopo de acesso por pátio já existe (`UserAccessScope.yard_id`); a configuração de provedor de pagamento é da plataforma (sem organização, filial nem pátio); a regra fiscal tem pátio e a classificação de serviço tem filial; a configuração fiscal da organização tem `scope_type`.
+- **Conflito a conferir no plano do bloco (§A2), sem decidir aqui:** o termo com o CNPJ da matriz (`D-DONO-0612-TERMO-RAZAO-CNPJ-MATRIZ`) e o CNPJ único de 02/11 × um pátio que configura a própria nota fiscal. O plano pergunta ao dono, com recomendação, se houver conflito.
+- **Em espera:** um minuto depois, a `D-DONO-0612-POR-ENQUANTO-UMA-API` pôs o `B-PATIO-COMO-FILIAL` como ideia futura, sem plano agora.
+
+## D-DONO-0612-POR-ENQUANTO-UMA-API (2026-12-05 ~22:08 SP) — por enquanto nada muda: uma API de pagamento para todos os pátios (VIGENTE)
+
+- **Palavras do dono:** *"Por enquanto, vamos deixar assim mesmo, do jeito que está. Só uma API de pagamento para todos os pátios. Por enquanto, vamos ter só um cliente, só uma filial e vários pátios. E vamos terminar a migração, pelo amor de Deus."*
+- **Agora:** nada muda no sistema; uma API de pagamento para todos os pátios; o cenário real é um cliente, uma filial e vários pátios.
+- **Depois:** o `B-PATIO-COMO-FILIAL` fica como ideia futura, depois da migração, **sem plano agora**. Foco total em terminar a migração.
+
+## D-DONO-0612-ESTEIRA (2026-12-06 ~07:10 SP) — a esteira do dia: qualquer casa faz qualquer papel, com teto de vagas
+
+- **Palavras do dono:** *"o Alibaba também serve de modelo de topo e também pode fazer o plano e a crítica. o Dev pode ser um Claude ou o GPT. Junta dois modelos normais, o dev também modelos normais. A meta aqui é usar no máximo 2 tarefas suas, 2 tarefas A3 do Alibaba e uma do Codex [...] O Codex fica só fazendo uma cadeira por vez."* Aprovada com *"Pode seguir"*.
+- **Regra:** qualquer casa faz qualquer papel. Plano e crítica no topo, de casas diferentes; dev e conferência no normal, de casas diferentes; junta de 2 normais. Uma prateleira de planos prontos alimenta os devs.
+- **Capacidade do dia:** no máximo 2 tarefas Claude, 2 do Alibaba e 1 do Codex (uma cadeira por vez). **Leitura declarada:** é teto de vagas, que muda com o limite de cada casa; por isso fica fora do contrato, como as capacidades de 04/12.
+- **Atualizada às ~15h** pela `D-DONO-0612-TOPO-SO-COM-RISCO`, no que dizia que plano e crítica são sempre de topo.
+
+## D-DONO-0612-TOPO-SO-COM-RISCO (2026-12-06 ~15h SP) — o topo só entra com dinheiro, permissão ou "além do normal"; com o gatilho, só no plano e na crítica
+
+- **Palavras do dono:** *"Modelos de topo só se mexer com dinheiro, com permissão, com coisas além do normal. Normalmente vamos usar os modelos normais."* Aprovou o plano do orquestrador com *"Q1 A e Q2 A"*.
+- **Padrão:** modelo normal em todo papel (Opus 5.5, GPT-6 Sol, Qwen 3.8 Max, DeepSeek V4 Pro).
+- **Gatilho do topo (Q1 = A):** (a) dinheiro; (b) permissão, autenticação ou isolamento entre organizações; (c) "além do normal" = perda de dado no banco, integração ou porta externa nova, ou decisão de desenho nova.
+- **Com o gatilho (Q2 = A):** o topo faz **só o plano e a crítica**. Dev, verificação e junta ficam no normal.
+- **Quem decide o gatilho:** o orquestrador, com 1 linha de motivo no mandato e no diário. A trava por caminho, fail-closed, sobe a fatia sozinha quando o PERMITIDO do plano toca `prisma/**`, autenticação, RBAC/permissões ou os módulos financeiros (financeiro, cobrança, faturamento, caixa). Na dúvida, sobe.
+- **Leitura declarada, sobre a VOLTA:** o plano do conserto vai ao topo só se o defeito grave cair no gatilho; o dev do conserto fica no normal (a Q2 = A aplicada também ao conserto). O estudo da falha continua com 2 normais. Como a triagem rígida só devolve PR por defeito grave, na prática quase todo plano de conserto continua no topo.
+- **Atualiza:** a `D-DONO-0512-TOPO-NO-PLANO-E-NA-CRITICA` (item 14 do §C7: topo em todo plano e toda crítica) e a parte "plano e dev do conserto no topo" da `D-DONO-0412-NORMAL-PRIMEIRO-TOPO-NA-VOLTA` (item 13(c)). O plano do topo continua trazendo a lista de testes, o checklist do dev e as instruções (item 14), e o plano normal também.
+- **Por quê, medido pelo orquestrador** (fora do repositório): em 06/12 saíram 7 PRs até as 15h, cerca da metade dos outros dias.
+- **No contrato:** item 15(a) do §C7.
+
+## D-DONO-0612-RESPOSTAS-TARDE (2026-12-06 ~15:40 SP) — seis respostas do lote da tarde e o login na AWS
+
+- **Palavras do dono:** *"Primeira pergunta, a recomendação. Segunda pergunta, o operador de pátio vê os itens cobrados no termo que eu imprimo? Sim, só o termo. Terceira pergunta. Outra recomendação. Na quarta, né, recomendação também. Quinta, recomendação. Sexta também na recomendação. E vamos fazer um login na AWS. Aceita tudo aí."*
+- **P-F2c-1 = B:** igual ao velho enquanto cabe; quando não cabe, o resto da folha desce (2ª folha se preciso), todos os itens saem e a observação quebra em linhas.
+- **P-F2c-2 = A:** o operador de pátio vê os itens cobrados e a observação **só no termo**; telas e consultas de encargos continuam fechadas para ele.
+- **P-F2c-3 = A:** "Quant.Max." segue a sequência do PHP (compara depois da redução; na prática quase nunca aparece). A aplicação de P-F2c-2 e P-F2c-3 no servidor está na `D-B-LEG-IMPRESSOS-F2C-SRV-ITENS`, acima.
+- **Q-15A-1 = A:** toda organização recebe os 4 modelos de vistoria de pátio ao ser criada ou ao ligar o módulo de pátio, por bloco próprio de provisionamento, repetível. Afinada às 20:59 pela `Q-PROV-1` (`D-DONO-0612-LOTE-21H`): só organização com o módulo de pátio.
+- **P-07B-D4 = A:** "Todos" inclui as rejeitadas não arquivadas; as arquivadas só no filtro explícito (ajuste escrito da A4 / do contrato da 07a antes do código).
+- **Q-CI-HEAP = sim:** autorizado mexer em `.github/workflows/ci.yml` só para dar mais memória ao Node no passo de build do backend (`NODE_OPTIONS=--max-old-space-size=4096`), por PR com revisão simples. **Leitura declarada (06/12 18:57 SP):** o estouro de memória medido acontece no passo "TypeScript check" (`npm run check`, que compila o backend sem emitir), e "passo de build do backend" foi lido como esse passo; o #777 põe a variável só nele. O dono pode desfazer numa linha.
+- **Login na AWS:** o dono faz o login no perfil de ferramentas para a leitura em produção da `P-FISCAL-GRUPO-FUSO-DADO` (só leitura).
+
+## D-DONO-0612-M13-06 (2026-12-06 19:24 SP) — o indicador de pendências financeiras do M13-06
+
+- **Palavras do dono:** *"Q-M13-06-2: são financiamento/gravame ou débitos em aberto; Q-M13-06-1: recomendacao"*.
+- **Q-M13-06-1 = recomendação:** a restrição conta se estava **ativa no fim do período**, e o processo compõe o denominador se **entrou** no período.
+- **Q-M13-06-2:** "Pendências Financeiras" = financiamento/gravame **ou** débitos em aberto. **Leitura declarada:** o indicador conta o processo que tem restrição de financiamento/gravame (`FINANCING`) ou débito em aberto (união, sem contar o processo duas vezes). Se o dono quis outra coisa, corrige-se numa linha.
+
+## D-DONO-0612-CRONOGRAMA-EXTRAS (2026-12-06 19:28 SP) — impressos e PROV entram no cronograma da migração
+
+- **Pergunta:** os impressos e o PROV estavam fora dos 164 blocos do cronograma; como contam? **Resposta do dono:** *"Incluir os dois (Recomendado)"*.
+- **Efeito:** entram 3 blocos: `B-LEG-IMP-F2` (F2a, F2b, F2c-srv, F2c-web; 61–100 h), `B-LEG-IMP-CONF` (F1, F3 a F9; 48–80 h) e `B-LEG-PRV-01` (9–11 h). Total: 167 blocos, 4.905 h.
+- **Leitura declarada:** as horas de F2a, F2b e da CONF são estimativa do orquestrador (os planos não as trazem); F2c (37–60 h) e PROV (9–11 h) vêm dos planos. Fatia mergeada conta peso cheio; fatia com PR aberto, metade. O cronograma vive fora do repositório.
+
+## D-DONO-0612-ESTEIRA-PREVOO (2026-12-06 19:53 SP) — a esteira com pré-voo (M1 a M8), em produção desde ~20:10
+
+- **Palavras do dono:** *"Sim, aprovo. Eu quero que você pause o que está fazendo e coloque isso em prática agora. Faça todas as modificações e retome o desenvolvimento."* Aprovou as quatro perguntas da proposta de orquestração de 06/12: **Q-ORQ-1** (as 8 mudanças M1 a M8), **Q-ORQ-2** (prova de integração por script verde = voto da junta vale no head integrado), **Q-ORQ-3** (registro fora do PR de produto, em 1 PR de registro diário) e **Q-ORQ-4** (lote de perguntas às 10h, 14h, 18h e 21h).
+- **As regras** (texto completo no item 15(b) do §C7):
+  - **M1 pré-voo do plano:** nenhum dev é lançado sem o pré-voo do plano VERDE contra a `origin/main` do momento; o mandato cita a linha do pré-voo (hora e veredito); falta que cabe na M2 vira emenda mecânica; o dev continua obrigado a parar na divergência que o pré-voo não pegar.
+  - **M2 emenda mecânica, sem ciclo de crítica,** só na lista fechada: (a) aplica regra já escrita no contrato ou guarda do repositório; (b) corrige número, caminho, nome de job ou de arquivo; (c) acrescenta ao PERMITIDO um arquivo que uma guarda do repositório exige. Regra de negócio, contrato, permissão ou dinheiro vão ao ciclo normal; na dúvida, ciclo normal.
+  - **M3 registro fora do PR de produto:** o PR de bloco não toca `agent-orchestration/controle/**`, `agent-orchestration/docs/status-geral.md` nem `docs/revisoes/**`; fica no PR o censo gerado que o bloco muda e o `API_CONTRACTS.md` quando o bloco muda contrato. O registro do dia vai em 1 PR de registro diário, aberto antes da parada, com revisão simples (este PR é o de 06/12).
+  - **M4 prova de integração:** quando um PR já julgado recebe a `main`, a ferramenta de prova de integração roda; VERDE e CI verde no head novo = os votos da junta valem para o head novo, inclusive voto `**` (Q-ORQ-2); VERMELHO = conferente de outra casa e revalidação, como antes. A ferramenta só vale depois dos casos-controle registrados no cabeçalho dela.
+  - **M5 radar de merge e CI** (a cada 15 min): PRONTO = CI verde e mergeável, e o orquestrador confere votos e ata e faz o merge; CI velho = o radar fecha e reabre o PR uma vez por head; o radar não faz merge nem escreve em ramo.
+  - **M6 proporção e prateleira:** pelo menos metade das vagas vivas em dev; prateleira de 6 planos com pré-voo VERDE.
+  - **M7 mapa de capacidade:** vagas, crédito e substituto por casa e por papel; na queda de uma casa, relança do mesmo mandato no substituto (retomada P3) em até 15 min.
+  - **M8 perguntas ao dono em lote,** às 10h, 14h, 18h e 21h SP, ou quando o dono pedir; cada pergunta leva a recomendação, o bloco que ela segura e o que segue sem ela; pergunta aberta continua parada.
+- **Leitura declarada:** "pause" = parar os lançamentos novos enquanto se implanta; os agentes vivos seguiram, para não perder trabalho em voo. As ferramentas (pré-voo, prova de integração, radar, mapa de capacidade, lote de perguntas) vivem fora do repositório.
+- **Placar, a julgar 2 dias depois:** horas do plano por dia ≥ 250; merges por dia ≥ 20; devs parados por plano velho ≤ 1; dev entre as conclusões ≥ 40%; tarefas de agente por merge ~3; voltas pós-código por dev ≤ 0,15 (se estourar, desfaz M2 e M4 e fica com as ferramentas).
+- **No contrato:** item 15(b) do §C7. Até o merge deste PR valeu a decisão do dono (fonte 1, §A1).
+
+## D-DONO-0612-LOTE-21H (2026-12-06 20:59 SP) — o lote de perguntas das 21h (M8), respondido pelo seletor
+
+- **Q-PROV-1 = A:** só organização com o módulo de pátio recebe os 4 modelos de vistoria de pátio, ao nascer com o módulo ou quando ele é ligado. É o que o #778 entrega. Afina a `Q-15A-1` da `D-DONO-0612-RESPOSTAS-TARDE`.
+- **P-07A-STATUS-RASCUNHO = A:** `DRAFT` e `UNKNOWN` aparecem em Documentos/Todos e contam como "Em Processamento" na lista, no indicador e no filtro. O T-04f e o rótulo da 07a/07b seguem essa resposta.
+
+## D-DONO-0612-ESPERA-CI (2026-12-06 ~22:05 SP) — quem empurra commit só encerra com o CI concluído e o TAP lido
+
+- **Pergunta do orquestrador** (depois da medição da esteira): o dev passa a só encerrar depois de ler o CI? **Resposta do dono:** *"aplicar a correção do mandato"*.
+- **Regra:** quem empurra commit só grava a conclusão depois que **todos os jobs do CI do último push concluírem** e o **TAP de cada um for lido**. PARCIAL só por limite, PAUSA, divergência do plano ou pergunta do dono; **nunca** por "CI em andamento".
+- **Onde se aplica:** no gerador de mandatos de dev e nas lições de todo braço externo (fora do repositório); mandato escrito à mão repete a regra.
+- **Por quê, medido pelo orquestrador:** 6 de 14 conclusões PARCIAL entre 20:00 e 22:00 de 06/12, quase todas "CI pendente".
+- **No contrato:** item 15(c) do §C7.
+
+## D-DONO-0612-M14-LOTE1 (2026-12-06 ~22:31 SP) — importador do legado: 12 das 26 perguntas, todas na recomendação
+
+- **Pedido do dono:** *"Faça minhas perguntas do importador. Monta o lote com as 12 perguntas."* Perguntadas pelo seletor; as 12 respondidas, todas na recomendação. O texto das opções vive no lote de decisões do M14, fora do repositório.
+- **§1 veículo aberto na virada = C:** união; os concordantes ficam abertos e os divergentes vão para a área de espera, para o gestor.
+- **§2 linhas de teste em produção (2 + 1.796) = B:** preservadas como teste, visíveis no arquivo, fora de todos os totais.
+- **§3 datas impossíveis e 118 abertos sem entrada = B:** data de negócio vazia, original preservado, pendência.
+- **§4 16.651 encerrados sem saída = B:** seguem encerrados, com a saída desconhecida marcada e pendência.
+- **§5 82.095 acessos = B:** ficam no arquivo, na aba "Acessos do sistema antigo"; não viram auditoria do ERP.
+- **§6 dicionários = A:** a versão faz parte da identidade da tradução.
+- **§7 código inativo = A:** traduz histórico, nunca é escolhível em trabalho novo.
+- **§8 identidade do lote = A:** organização + hash do retrato + escopo + versões de transformadores e dicionários.
+- **§9 chaves antigas = A:** exata como veio + auxiliar normalizada só para busca.
+- **§10 mídia faltando na virada = B:** segue com referência "indisponível", pedido formal e prazo; só bloqueia o indispensável. A data-limite antes do ensaio 2 continua aberta.
+- **§11 chave de nuvem exposta = A:** o responsável técnico do sistema velho troca ou desativa a chave antes do ensaio 1, com confirmação escrita.
+- **§14 pendências que impedem a virada = B:** bloqueiam dinheiro não explicado, fiscal e mídia indispensável; o resto segue com aceite escrito, responsável e prazo.
+- **Continuam ABERTAS** (lote 2): §12, §13 e §15 a §26 — 14 perguntas, na `P-M14-LOTE2-PERGUNTAS-ABERTAS` (`pendencias.md`).
+
+## D-MAPA-100-AWS (2026-12-03/04) — caminho operacional de mapa 100% AWS (Amazon Location, sa-east-1); regra de ouro da KB superada
+
+- **Decisão do dono A–D (03/12/2026, ~14:20 SP — palavras do dono:** *"O plano do mapa. Sim. B. Ok. C. Estou de acordo. E D. Começa amanhã."***):** **A** = junta de **3 unânime** para o plano do mapa (no lugar da de 5 do contrato §C7.1, por decisão do dono); **B** = teste real na AWS com teto de gasto, **apagando tudo no fim**; **C** = pesquisa no pesquisador Claude, cadeiras Codex/Claude/DeepSeek, plano do bloco no topo depois da junta; **D** = começa já (04/12), com força total, antes das tarefas novas da migração.
+- **Decisão do dono P1–P10 (04/12/2026, ~06:25 SP — respostas ao §7 do estudo `estudo-mapa-aws-0312`, fora do repo):** **P1** região São Paulo (`sa-east-1`); **P2** recolorir o estilo da AWS nas cores Pátio Sul JÁ (uma aparência só; 1º passo = conferir nos termos se recolorir é permitido — se NÃO for, PARA e volta ao dono); **P3** guincho roteia **como carro**, rótulo "tempo estimado para carro, com trânsito" (revisar se a AWS ligar caminhão no Brasil); **P4** Nominatim: **remover**; **P5** ViaCEP e o botão "Ir para a coleta" **ficam por agora** (exceções declaradas; o teste mede o CEP pela AWS); **P6** chave do servidor agora, **sem pacote novo**; papel IAM quando o servidor estiver na AWS (com junta de dependência); **P7** privacidade **aceita**, aviso atualizado citando a AWS e fornecedores; **P8** tetos aprovados — teste com teto e limite de chamadas; produção com teto mensal por pátio médio, alarmes em 50% e 80%, corte automático para "linha reta" no teto diário (**valores numéricos só fora do repo**, no cofre); **P9** **TUDO JUNTO** no primeiro pacote (mapa base, rota de rua, tempo com trânsito, geocodificação, pedágio e autocomplete; se a estimativa com pedágio passar do teto, avisar o dono antes de ligar); **P10** junta de **3 unânime em todos os blocos do mapa**; dependência nova, se houver, segue 5.
+- **Registro de conflito §A2 (sem consolidação silenciosa):** a regra de ouro de `docs/maps/kb-mapas.md` ("MapLibre GL + OpenFreeMap como base de exibição web; Google Maps Platform entra onde agrega; trocar de provedor geo exige PD + junta de 5 unânime") **contradiz** a decisão do dono de 03/12–04/12 ("tudo pela AWS"). **Vale o dono** (fonte 1, §A1): a regra de ouro foi reescrita no bloco B-MAPA-AWS-00, as seções Google da KB foram marcadas "histórico — fora de uso" (preservadas, não apagadas) e a decisão registrada em PD-008 (`docs/omega-pd.md`). A junta de 5 para trocar de provedor, prevista na regra antiga, foi substituída pela de 3 unânime por decisão explícita do dono (P10) — 5 segue valendo para dependência/pacote novo.
+- **Registro público:** PD-008 em `docs/omega-pd.md` (fontes oficiais AWS datadas de 2026-12-04; sem preço — repo público). **Guarda:** G-SEM-PRECO em `tests/b-mapa-aws-terceiros-guard.test.ts`. **Plano:** `plano-B-MAPA-AWS.md` (fatias F1–F8 + Fatia 0 fora do repo). Preços, tetos e estimativas vivem só fora do repositório (estudo + cofre).
+
+## D-DONO-0712-GRAVES-E-MAPA — parte mapa (2026-12-07, ~19:10 SP) — respostas do dono às perguntas P-MAPA-1..4 do plano do mapa (todas = A)
+
+- **P-MAPA-1 = A:** pedágio **só na rota escolhida** — a do guincho já alocado (Mapa Operacional) e a da aba Mapa da OS; os 3 candidatos e os recálculos de 5 min seguem sem pedágio.
+- **P-MAPA-2 = A:** o aviso novo (posição enviada à AWS, possível processamento fora do Brasil) **exige novo aceite** do guincheiro — a versão do aceite sobe e o app pede o toque uma vez.
+- **P-MAPA-3 = A:** teto **por organização**, com valor = teto por pátio × número de pátios ativos (o orquestrador ajusta no cofre quando um pátio entra ou sai).
+- **P-MAPA-4 = A:** o navegador recebe uma chave **SÓ de mapa** (só desenhar o mapa), restrita ao domínio do ERP, com validade e alarme; a chave que gasta (rota, pedágio, endereço, autocomplete) fica **só no servidor**.
+- **Efeito:** os trechos `ESPERA P-MAPA-n` do plano `plano-B-MAPA-AWS.md` estão **liberados**. Decisão respondida é limite: não reabrir pergunta respondida nem tratar trecho liberado como em espera. Registrado também em `pendencias.md` (fechamento das 4).
+
+## Registro de 07/12 — B-REG-0712: as decisões do dono de 07/12 e três de 05/12 que faltavam (redator: o orquestrador, Claude Opus 5.5, nível normal, declarado)
+
+> Fonte das palavras do dono: o registro de decisões do estudo da migração, fora do repositório (`decisoes-dono.md`, pasta do estudo). As palavras vão literais, entre aspas, com os erros de ditado por voz. O que é leitura do orquestrador está marcado como "leitura declarada" (§A6). Este PR NÃO mexe no contrato (`CLAUDE.md`/`AGENTS.md`): as regras de orquestração de 07/12 entram no §C7 num bloco de governança seguinte, e até lá valem por estas entradas. **Repositório público:** ficam fora daqui chaves e nomes de variável de chave, valores em dinheiro de conta, endereços de página e nomes de pessoa.
+
+## D-DONO-0512-F2-PERGUNTAS-NA-RECOMENDACAO (2026-12-05 ~22:43 SP) — as 3 perguntas do plano da F2 dos impressos, na recomendação
+
+- **Palavras do dono:** *"nais recomendações."* (= "nas recomendações").
+- **P-F2-1 = A:** o título "…APREENDIDO PELA POLÍCIA RODOVIÁRIA FEDERAL" vem de um campo "modelo do termo" no cadastro da filial (e do pátio sem filial), preenchido na migração a partir da empresa do velho; bloco próprio com migração aditiva.
+- **P-F2-2:** substituída dois minutos depois pela entrada abaixo.
+- Registrada agora porque a revisão do #782 (A1-01) achou as três decisões de 05/12 à noite sem registro no repositório.
+
+## D-DONO-0512-LOGO-TODOS-VEEM (2026-12-05 ~22:45 SP) — o logotipo, todo mundo da organização vê
+
+- **Palavras do dono:** *"Logotipo para quem não vê filiais: Claude, deixa de arrudeio, é só um cliente e vários patos do mesmo cliente, o logotipo todo mundo vai poder ver"*.
+- **Efeito:** sem bloco próprio de permissão para o logo; todo usuário da organização vê o logotipo nos impressos, mesmo sem ler filiais. O recorte por organização continua (já citada em `frontend/src/modules/registry/branches/useIssuingBranch.ts:13`).
+
+## D-DONO-0512-ESTUDO-752-POR-2-NORMAIS (2026-12-05 ~23:27 SP) — o estudo da falha do #752 revisto por 2 normais de casas diferentes antes do conserto
+
+- **Palavras do dono:** *"Sim, pode fazer."* (sobre a proposta do orquestrador).
+- **Efeito:** na retomada, antes do dev do conserto do #752, dois revisores de nível normal, de casas diferentes, revisam o estudo e a tabela de achados da Emenda 2 do plano B-LEG-M02-15; o plano do conserto segue do topo. O #752 foi mergeado em 07/12.
+
+## D-DONO-0712-M14-LOTE2 (2026-12-07 ~10:50 SP) — importador do legado: as 14 perguntas restantes do M14
+
+- **Pedido do dono:** *"Pode mandar as perguntas do seletor, da migração, do importador."* Respondidas pelo seletor.
+- §12 registro antigo volta a trabalho = **B** (outro administrador da organização aprova, sem autoaprovação; processo novo ligado ao histórico; efeitos na data aprovada, sem retroativo automático) · §13 retenção = **B** (prazo por classe, com fonte legal ou contratual, ordem registrada e manifesto de eliminação) · §15 portal público = **A** (não mostrar o arquivo antigo na virada) · §16 ensaio 1 = **B** (roda com cenários provisórios; ensaio 2 só com tudo decidido) · §17 go/no-go = **B** (um responsável por área; o administrador do grupo consolida; aceite escrito, datado e auditado) · §18 bloqueio de escrita no velho = **A** · §19 ambiente dos ensaios = **A** (descartável dedicado; capacidade do piloto + 50% acima do pico) · §20 autorização da abertura = **A** (o PR valida o mecanismo; a junta de virada decide abrir) · §21 alçada do rollback = **A** · §22 rollback pós-abertura sem ensaio = **B** (não abrir até o ensaio pós-abertura passar) · §23 reabrir o velho = **A** · §24 credencial antiga do gateway = **A** · §26 primeira semana = **A**.
+- §25 área temporária pós-migração = **B — guardar indefinidamente** (o dono NÃO seguiu a recomendação A). **Leitura declarada:** as cópias de preparação e de mídia não são eliminadas; o bloco que tratava a eliminação (M14-12/13) passa a guardar e proteger.
+- Com isto as 26 perguntas do M14 estão respondidas; fecha a `P-M14-LOTE2-PERGUNTAS-ABERTAS`.
+
+## D-DONO-0712-M14-MIDIA-PRAZO (2026-12-07 ~11:00 SP) — data-limite da mídia antiga
+
+- **Palavras do dono:** *"A data limite para a mídia antiga chegar vai ser daqui a 15 dias."*
+- **Data-limite: 22/12/2026.** **Leitura declarada:** dias corridos; a mídia que não chegar segue o §10 = B (referência preservada como "indisponível", com pedido formal); o ensaio 2 não começa antes dessa data.
+
+## D-DONO-0712-TOKEN-PLAN-6-FABLE-ULTIMO-CASO (2026-12-07 ~15:10 SP) — mais 6 tarefas simultâneas na segunda chave do provedor de IA; o orquestrador só orquestra; topo da casa Claude só em último caso
+
+- **Palavras do dono:** *"Mais 6 tarefas simultâneas com essa chave. Você fica só na orquestração e no máximo fazer um plano com o Fable quando a demanda que a gente ficar fazendo, ficar indo e voltando, aí você já entra, já faz um plano e já manda todo mundo trabalhar, beleza? [...] O plano é em último caso, é porque eu não quero que os planos sejam derrubados."*
+- **Efeito:** a segunda chave ganha 6 vagas (Qwen 3.8 Max, DeepSeek V4 Pro 0813 e Qwen 4 Max só no extremo); o Claude fica só na orquestração; o Fable entra só para o plano de bloco que vai e volta de correção.
+
+## D-DONO-0712-ALI6-8-CADEIRAS (2026-12-07 ~16:58 SP) — a segunda chave sobe para 8 vagas
+
+- **Palavras do dono:** *"Pode aumentar mais 2 cadeiras no ali API 6. Ficar com 8 cadeiras trabalhando igual o ali API 5. Aumenta."*
+
+## D-DONO-0712-CLAUDE-2-CADEIRAS-1H (2026-12-07 ~17:28 SP) — até 2 agentes Claude por uma hora
+
+- **Palavras do dono:** *"Coloque até 2 cadeiras na próxima hora suas. Claude, rodando exclusivamente no Opus .5.5 alto."*
+- **Uso, leitura declarada:** maquetes (design só no Claude) que travavam devs: a do estoque em custódia (M13-03 F2) saiu às ~17:10 SP; e o plano do mapa na AWS.
+
+## D-DONO-0712-CHECKLIST-DO-DEV (2026-12-07 ~17:30 SP) — todo plano traz o checklist do dev; sem checklist feito, a entrega não está concluída
+
+- **Palavras do dono:** *"está sendo feito um checklist do planejador para o dev com tudo que deve conter, umas dicas de como fazer função, a tabela de testes obrigatório, o trabalho só está concluído com o checklist feito"*; *"No plano original já tem que constar o checklist. E o checklist também tem dicas de função, o que deve ser feito, como deve ser feito e como o planejador pensou em fazer isso ou aquilo. Tem que ser bem detalhado para fazer com que o dev não fuja do script."*; *"Pode fazer o que você propôs."*
+- **Regra:** o plano original traz a seção "Checklist do dev" com C1 premissas, C2 arquivo-modelo e funções a reusar, C3 como o planejador pensou (o quê, como, por quê, armadilhas), C4 tabela de testes obrigatórios (ID, nome, arquivo, o que prova, vermelho-controle, job), C5 mutações, C6 censos, C7 bateria e leitura do CI, C8 tabela de entrega, C9 quando parar. Plano antigo que volta a andar ganha o checklist por emenda antes do dev.
+- **Travas do orquestrador (fora do repositório):** o pré-voo do plano recusa plano sem a seção; a trava de conclusão confere a tabela de entrega do dev contra C4/C5 e o CI do PR; sem trava verde a entrega é PARCIAL e não vai a conferência nem a junta.
+
+## D-DONO-0712-GRAVES-E-MAPA (2026-12-07 ~19:10 SP) — as pendências GRAVES logo depois de fechar os PRs; as 4 perguntas do mapa
+
+- **Graves:** *"Já, após fechar os PRs"* — cada braço livre pega uma das pendências graves da lista pós-migração, com plano no molde novo; médias e leves ficam para depois da migração.
+- **Mapa, P-MAPA-1 a 4 = A:** pedágio só na rota escolhida (candidatos e recálculos sem pedágio); novo aceite (o app mostra o aviso uma vez); teto por organização = teto por pátio × pátios ativos; o navegador recebe chave só de mapa, restrita ao domínio, com validade e alarme, e a chave que gasta fica só no servidor.
+
+## D-DONO-0712-LOTE-18H (2026-12-07 ~19:55 SP) — 13 perguntas na recomendação (A)
+
+- **Pedido do dono:** *"Faça todas as perguntas para mim agora, as perguntas de 18 horas e o plano da AWS agora para me responder"*. Respostas pelo seletor, todas A:
+- P-EM749 (M06-02): saldo projetado só para quem pode projetar encargos; para os demais o campo some, sem travar lista nem inclusão · P-C747-01 (M13-03): estoque com saldo só para administrador, gestor, financeiro e auditor · Q-M13-02-1 a 5: filtro "Transferido de Convênio Anterior" depois, com o importador; máscara de dado pessoal na tela e no arquivo; sem valor; conjunto da fila "Em pátio"; o financeiro não recebe as chaves de tela · P-06-1/2: trava do transportador terceiro também na saída para reparo; data informada passada e hoje, recusa futura · Q-M09-04-01 a 03: o despachante atribui nos dois modos; 1 a 20 veículos, uma OS e um reboque; só o pátio/console cancela.
+
+## D-DONO-0712-PODE-TESTE-AWS-MAPA (2026-12-07 ~20:25 SP) — teste do mapa na conta AWS
+
+- **Palavras do dono:** *"Pode testar na AWS."*
+- **Efeito:** autoriza só a Fatia 0 do B-MAPA-AWS (teste com orçamento e alarmes, chaves de validade curta, teto duro de chamadas, limpeza no fim e conferência de custo no dia seguinte). Produção continua dependendo de junta de 3, unânime.
+
+## D-DONO-0712-TOPO-NO-1o-RETORNO (2026-12-07 ~20:26 SP) — retornou, o topo estuda já no primeiro retorno
+
+- **Palavras do dono:** *"pode adotar a regra de topo para entrar no segundo retorno. No segundo retorno não. Retornou, já entra o topo para fazer um plano e ver o que aconteceu. Beleza? A gente não pode deixar isso ficar acontecendo não."*
+- **Regra:** todo PR que retorna (VOLTA de junta, verificação ou conferência; dev PARCIAL; CI vermelho depois de "pronto") passa, antes do conserto, por estudo e plano do topo de outra casa: o que aconteceu, causa, gravidade, conserto com teste vermelho, como evitar. Quem estuda não conserta. Conflito com a main por a main ter andado não é retorno.
+
+## D-DONO-0712-FORCA-TOTAL-1H (2026-12-07 ~22:20 SP) — uma hora de força total nas duas chaves
+
+- **Palavras do dono:** *"Claude, força total na API agora, nas duas. 1 hora de força total. Enquanto tiver espaço no computador, pode lançar agente com demandas."*
+- **Leitura declarada:** até ~23:20 SP o teto de 8 por chave cedeu ao limite da máquina; depois voltou a 8, com recarga só abaixo de 8.
+
+## D-DONO-0712-PADRAO00-Q123-A (2026-12-07 ~23:27 SP) — B-PADRAO-00 na recomendação
+
+- **Palavras do dono:** *"Claude pode ir na recomendação das 3 perguntas do dev."*
+- Q1 = A (os tokens antigos de layout ficam; remoção em bloco próprio de tokens e shell) · Q2 = A (login, troca de senha, seleção de contexto e dashboard ficam na lista congelada, com as exceções documentadas) · Q3 = A (agora só o documento do padrão e a catraca; a citação no contrato e nas skills vai num bloco de governança seguinte).
+
+## D-DONO-0712-2FA-HIERARQUIA-A (2026-12-07 ~23:30 SP) — régua de hierarquia na redefinição do 2º fator
+
+- **Palavras do dono:** *"Recomendação também."*
+- **Regra (B-GRAVE-M11-2FA-RESET, Q1 = A):** quem tem `users.manage` por concessão individual só redefine o 2º fator de alvo com papel MENOR que o seu (403 `target_not_manageable` quando o papel mais alto do alvo é maior ou igual ao do ator); exceção: `tenant_admin` e papel de plataforma.
+
+## D-DONO-0812-FECHA-3-E-DESLIGA (2026-12-08 ~00:07 SP) — pausa de fim de dia
+
+- **Palavras do dono:** *"vamos pausar todos os braços exceto o que os que estão mexendo nos PRs 790, 787, 778. Vamos colocar mais alta prioridade para fechar eles. Fechando eles, proceder o desligamento do computador, salvando tudo, fazendo seu checklist e desligando o computador, ok?"*
+- **Efeito:** os demais braços pausados com nota no diário; o computador desliga, com a autorização do dono, depois que os 3 PRs fecharem e o checklist da parada estiver feito.
+
+## D-DONO-0812-PLANO-E-CRITICA-SEMPRE-NO-TOPO (2026-12-08 ~02:20 SP) — plano e crítica sempre no topo
+
+- **Palavras do dono:** *"Plano e crítica, modelo de topo com checklists e recomendações de função e tudo mais para ajudar o dev, beleza?"*
+- **Regra:** vale da retomada de 08/12. Todo plano de bloco e toda crítica de plano rodam no topo, com ou sem gatilho (supera o item 15(a) só nisso). O plano traz o `## Checklist do dev` (C1 a C9) e `## Recomendações ao dev`. Dev, verificação e junta seguem no nível normal. Contrato: §C7 item 16(a).
+
+## D-DONO-0812-KIMI-VERIFICA-PLANO (2026-12-08 ~15:10 e ~16:25 SP) — verificação do plano pelo Kimi, antes do dev
+
+- **Palavras do dono (15:10):** *"usar esses dois modelos para fazer uma verificação depois do plano, antes de entrar o dev. Somente o melhor em codificação. Se os dois forem bons, os dois entram."*
+- **Resultado da tarefa-teste #497:** Kimi K3.1 (Bedrock) achou 6 dos 8 problemas do gabarito, sem afirmação falsa, e foi aprovado. Devstral 2 achou 0 de 8, com afirmações falsas, e foi reprovado.
+- **Palavras do dono (16:25), depois do resultado:** *"Então vamos usar só o kimi para verificar o plano antes do dev, ele pode dar dicas ao planejador e sugerir melhorias"*
+- **Regra:** só o Kimi verifica o plano, e só lendo. O parecer tem achados (com comando e saída, reexecutados pelo orquestrador antes de valer) e sugestões ao planejador (não seguram o bloco). Achado GRAVE conferido devolve o plano; MÉDIA e BAIXA viram ajuste ou pendência. Verificador sem parecer em 40 min: segue-se sem ele e registra-se (P6). Contrato: §C7 item 16(c).
+
+## D-DONO-0812-FLUXO-DO-PLANO (2026-12-08 ~16:30 SP) — a ordem do plano até o dev
+
+- **Palavras do dono:** *"Vamos fazer assim, o planejador planeja, passa para o Kimi, ele avalia, volta de novo para o planejador faz o planejamento novamente e passa pelo crítico e depois passa pelo Kimi, beleza?"* E, em seguida, *"Quero que já entre em produção essa jogada aí."*
+- **Regra:** plano no topo → Kimi (1ª passada) → o mesmo planejador refaz, aceitando ou recusando cada achado e sugestão com motivo → crítica de topo de outra casa → Kimi (2ª passada, sobre a versão final) → dev. Crítica que devolve volta ao planejador e o fluxo retoma na crítica. Contrato: §C7 item 16(b), espelhado no `AGENTS.md`.
+
+## D-CONSERTA-O-PONTO-E-SEGUE (2026-12-11 ~14:15 SP) — achado básico: conserta o ponto e segue
+
+- **Também citada como** `D-DONO-1112-CONSERTA-O-PONTO-E-SEGUE`.
+- **Palavras do dono:** *"fizemos um teste no PR, deu tudo certo, aí deu vermelho uma documentação e tal, uma documentação está errada, não volta para fazer tudo de novo não, ajeita só aquele ponto e corrige e segue, não faz de novo. Agora, se for alguma coisa grave, dinheiro, permissão, acesso, alguma coisa assim, aí faz o fluxo correto. Sendo coisa básica, erro de prompt, erro de mandato, alguma coisa assim, se foi corrigido, passa por cima e pula, vai para o próximo."* E depois: *"Corrige e segue. Bronca básica."*
+- **As três travas,** propostas pelo orquestrador e aprovadas pelo dono (*"pode implementar isso e força total, eu confio em você"*): (a) a gravidade se decide pelo CAMINHO do arquivo, não pelo rótulo — conserto que toca `prisma/`, `migrations/`, autenticação, permissão, RBAC, RLS, tenant, financeiro/cobrança ou os censos e fixtures de rota e permissão (ex.: `tests/fixtures/o6r07c-classificacao-vias.json`, `tests/fixtures/san3-18-route-modules.json`, `tests/fixtures/wo-leitura-classificacao.json`) vai ao fluxo completo do §C7 item 10, mesmo que chamem de "doc" (é a trava do item 10(2)); (b) o conserto é só do ponto: o diff só toca os arquivos do achado, um verificador de OUTRA casa (item 11) confere só esse delta e o CI inteiro fica verde no head final; diff fora do ponto sobe para o fluxo completo; (c) item sem medição por erro de mandato ou prompt: corrigido o mandato, re-roda-se só o comando daquele item; não consertado vira pendência com dono, e a varredura de segurança final (item 10(6)) continua cobrindo tudo.
+- **Leituras do redator, declaradas (§A6):** "acesso" = autenticação, sessão, RBAC, RLS e isolamento entre organizações; item sem medição que seja de dinheiro, permissão, acesso, isolamento ou perda de dado não vira pendência, é medido antes do merge.
+- **Contrato:** §C7 item 17, espelhado no `AGENTS.md`. Prevalece sobre os itens 9(2)/9(3), 10(4), 12(3), 13(c) e 15(a) só no achado básico; a triagem rígida (13(e)) continua.
+
+## D-FORCA-TOTAL-COM-GUARDA (2026-12-11 ~14:10 SP) — força total não dispensa medir a máquina
+
+- **Palavras do dono:** *"Quando eu digo força total, usar todo a força de trabalho apressar o serviço, isso não tira de você a obrigação de ver a memória e o computador se aguenta a demanda que você está jogando para ele, para não correr o risco do computador travar e a gente perder o trabalho que estamos fazendo. [...] Isso é um guard-rail seu. Você que é o dono dessa premissa."* E: *"documente isso e difunda"*.
+- **Aplicação (do orquestrador, declarada):** só pelos sinais de saúde da máquina, medidos antes de cada lançamento: commit livre ≥ 4 GB (P8(c)), VM do Docker ≤ 8 GB e disco ≥ 10 GB; alerta de memória sempre vivo (alerta morto = não lança até religar); cada agente derruba os seus containers assim que termina a medição; se a medição apertar, o orquestrador para de lançar e avisa o dono. Sem teto fixo de agentes nem de trabalhos Docker, que o dono revogou em 2026-11-10 (`D-AGENTES-ATE-O-LIMITE-1011`).
+- **Contrato:** §C7 item 18, espelhado no `AGENTS.md`. Reforça o P8(c) do item 7; não o revoga.
+
+## Atualização 2026-12-11 — B-REG-1112: as decisões de 11/12 que faltavam no repositório
+
+Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível menor, declarado). Fonte: o registro de decisões do dono que o orquestrador mantém fora do repositório. O #827 já trouxe `D-CONSERTA-O-PONTO-E-SEGUE` e `D-FORCA-TOTAL-COM-GUARDA`; elas não se repetem aqui, só ganham o complemento de citação abaixo. As horas são de São Paulo.
+
+- **Complemento de citação de `D-FORCA-TOTAL-COM-GUARDA`:** a frase de difusão do dono, completa, é *"Documente isso e difunda, noticie para todo mundo."* A entrada acima e o §C7 item 18 traziam a forma curta *"documente isso e difunda"*; o §C7 item 18 do `CLAUDE.md` e do `AGENTS.md` passa a ter a forma completa neste PR (`P-GOV-827-CITACAO-TRUNCADA`).
+- **Complemento de `D-CONSERTA-O-PONTO-E-SEGUE`:** meta do dia dita pelo dono às ~14:10: 20 PRs na `main`.
+
+## D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C (2026-12-11 ~12:20 SP) — Processos, Ficha do processo e Vistoria de pátio sem OS: as 3 opções aprovadas
+
+- **Delegação do dono, literal (11/12):** *"toda a tela que você for conferir, você aprova ou desaprova, mas eu quero ver a tela"* · *"nao vou me meter no seu julgamento, mas quero ver."* · *"posso ate dizer alguma coisa, mas vc que julga"*. E, de 03/12: *"tudo que você aprovar pode seguir"*.
+- **Maquetes do Claude** (`D-DESIGN-SO-CLAUDE`), a partir das telas-modelo e das 3 opções aprovadas de Pátios, da OS no app e da sidebar de produção: `processos-3opcoes.reference.html`, `processo-dossie-3opcoes.reference.html` e `vistoria-patio-sem-os-3opcoes.reference.html` (no repositório pelo #825). As capturas foram enviadas ao dono.
+- **Decisão do Claude, orquestrador:** as 3 opções APROVADAS nas três telas, como aparências pessoais (`D-APARENCIA-POR-USUARIO`, `D-TELAS-SAEM-COM-TRES`); a inicial é a A, a mais fiel à tela que já existe e que vive com o dado que o servidor já tem.
+- **Por quê:** shell e sidebar de produção; indicadores e blocos clicáveis que filtram; linha de uma altura que abre o detalhe embaixo (`D-PADRAO-BLOCOS-CLICAVEIS`); o motivo da restrição em texto além da cor; os estados do §7; PT-BR sem termo técnico; o BI na B; nenhum dado fingido (o quadro de cada opção declara o que falta no backend).
+- **Condições que viram emenda ANTES do código** (`D-EMENDA-ANTES-DO-CODIGO`): (1) M01-04b — "Com restrição ativa" e "Restrição a tratar" exigem contagem de qualquer tipo de restrição no servidor (hoje o filtro `restriction_type` aceita um tipo só); sem ela o número não aparece, e somar consultas por tipo é proibido; (2) M01-04b — os gráficos da B e os painéis da C dependem de agregados que não existem: "sem dado" honesto, ou a fatia de servidor vem antes; (3) M02-03c — o app ainda não chama `GET /mobile/yard-processes`, e a lista do servidor não traz a situação da vistoria nem o nome do pátio e do setor.
+- **Conflito registrado (§A2):** `docs/padrao-de-telas.md` (P2) diz que a tela sai com uma aparência; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` dizem três. Vale o `CLAUDE.md`. Pendência: `P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA`.
+
+## D-CLAUDE-03C-SITUACAO-E-ENTRADA (2026-12-11 ~13:10 SP) — Vistoria de pátio sem OS: blocos da opção C e entrada da lista
+
+- **Decisão de TELA pelo Claude,** sob a delegação do dono de 11/12 (*"vc que julga"*).
+- **Q-03C-SITUACAO:** "A vistoriar" = sem vistoria; "Em andamento" = `in_progress`; "Concluída" = `completed` + `completed_with_divergence` + `pending_acknowledgement`; `cancelled` fica fora dos blocos e a linha mostra "Cancelada". É composição de tela sobre estados que já existem no servidor, sem regra nova. "Aguardando envio" continua estado LOCAL (fila do aparelho), que se sobrepõe ao do servidor na linha.
+- **Q-03C-ENTRADA:** a entrada da lista é um atalho no Início do app, como na maquete aprovada.
+- O dono pode reverter qualquer um dos dois numa linha. Origem: emenda 03c-M (`em-maq-cl-1253`).
+
+## D-CLAUDE-APROVA-MAQUETES-LOTE1-1112 (2026-12-11 ~15:05 SP) — maquetes adiantadas, lote 1: as 3 opções aprovadas
+
+- **Decisão do Claude, por delegação do dono** (*"vc que julga"*), depois do ajuste no ponto (`D-CONSERTA-O-PONTO-E-SEGUE`). As 3 opções aprovadas como aparências por usuário, A como inicial:
+  - `leiloes-3opcoes.reference.html` — APROVADA. Os números fecham entre indicador, gráfico e lista (dezembro: 2 leilões, 28 + 41 = 69 veículos).
+  - `notificacoes-ar-3opcoes.reference.html` (`B-LEG-M08-05`, 05b) — APROVADA. Uma busca só; 9 aguardando = 3 + 2 + 2 + 2 por faixa; detalhe abaixo da linha.
+  - `acervo-legado-3opcoes.reference.html` — APROVADA. Totais fecham (214); sem termo técnico; "Segurança da migração" como aviso.
+- Entraram em `docs/claude-code-handoff/screen-refs/` pelo #833, junto do lote 2.
+
+## D-CLAUDE-APROVA-MAQUETES-LOTE2-1112 (2026-12-11 ~15:20 SP) — maquetes adiantadas, lote 2: as 3 opções aprovadas
+
+- **Decisão do Claude, por delegação do dono** (*"vc que julga"*), depois do ajuste no ponto. As 3 opções aprovadas como aparências por usuário, A como inicial:
+  - `vistoria-correcao-3opcoes.reference.html` — APROVADA. Ressalva para o dev: o painel "Correções no pátio" da C traz o selo "Exemplo" porque a contagem por semana ainda não existe no servidor; na tela de produção ele só entra com o dado real (`P-VISTORIA-CORRECOES-POR-SEMANA`).
+  - `outros-destinos-ordens-judiciais-3opcoes.reference.html` — APROVADA. Todos os totais fecham em 106 (destinos 41 + 23 + 15 + 12 + 9 + 6; meses; faixas de dias; 64 + 42 por pátio).
+  - `nfse-3opcoes.reference.html` — APROVADA. 3 notas = R$ 848,02; com frete e desconto = R$ 934,44 quitados. As cores novas de situação (ciano para "Parada na prefeitura", cinza-escuro para "Sem confirmação") ficam aceitas; o roxo segue reservado a receita.
+- Entraram em `docs/claude-code-handoff/screen-refs/` pelo #833.
+
+## D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO (2026-12-11 ~16:20 SP) — corrige a vistoria de recepção quem vistoria, como no sistema velho
+
+- **Pergunta do orquestrador:** o #824 diz que só gestão e admins corrigem a vistoria de recepção concluída, mas os perfis do legado Operador de pátio, Liberação, Supervisor de pátio e gestão de unidade já têm `impound:inspect` desde 02/12; o operador pode corrigir, ou só a gestão?
+- **Palavras do dono:** *"igual ao velho"*.
+- **Medido no estudo do legado** (fora do repositório, item 026 da conferência de vistoria, fotos e documentos): no sistema velho quem fazia a vistoria a corrigia reenviando-a (`services/salvaVistoria.php:13-30`, `services/recebeVistoria.php:13-41`), e o reenvio sobrescrevia sem rastro.
+- **Aplicação:** a correção da vistoria de recepção concluída fica com quem tem `impound:inspect` (os perfis que vistoriam), como no velho; o código do #824 já é assim. A melhoria do ERP fica: versão nova, motivo obrigatório, autor, nada sobrescrito. Corrige-se o TEXTO do contrato (`API_CONTRACTS.md`, §3.6.4), que dizia "gestão e admins" — feito neste PR (`P-M0210B-TEXTO-PERMISSAO`). **Não muda:** Q5/Q6 (a REABERTURA do checklist do guincheiro pela web é da gestão, e o guincheiro recebe a tarefa).
+
+## D-DONO-1112-M0101-BC1-RECOMENDACAO (2026-12-11 ~16:30 SP) — Outros destinos e Ordens judiciais: nada fica "sem dado"
+
+- **Pergunta:** `P-M01-01-BC-1`, as lacunas de servidor da maquete aprovada de Outros destinos e Ordens judiciais (`B-LEG-M01-01`, fatia 01c).
+- **Palavras do dono:** *"siga a recomendação, priorize nao deixar nada para traz, resolver tudo logo"*.
+- **Aplicação (do orquestrador, declarada):** nada fica como "sem dado". Os itens baratos (filtros por `destination_type`/tipo e por tempo no pátio, o vínculo `origin_process_id` na linha, a flag "termo já emitido") e os agregados dos painéis B e C (série mensal, por vara, por pátio, tendência) entram numa fatia de SERVIDOR própria, a 01b2, depois da 01b (que já está em dev e não é mexida) e antes da 01c (tela). A 01c entrega as 3 aparências com dado real. Somar consultas no navegador continua proibido.
+
+## D-POPUP-PAISAGEM (2026-12-11 ~20:25 SP) — pop-up (modal) em paisagem, tudo à vista, em todo o sistema
+
+- **Origem:** o dono viu a captura da maquete de Pessoas (painel "Registrar pessoa no processo"), que abria como uma tira vertical.
+- **Palavras do dono:** *"O pop-up ... ele está como uma tira na vertical. Eu gostaria que ele ficasse na mesma proporção da tela, em paisagem, com os campos. ... não ia precisar ficar rolando no mouse para chegar no botão de registrar ... Eu quero que ele fique todo, o pop-up que aparecer, fique todo na frente da janela. ... A partir de agora, de quando nós passar novamente, ajeita o que a gente já fez. Mas por enquanto vamos só para frente. ... Tem como a gente padronizar isso daqui para frente e deixar registrado?"*
+- **Regra:**
+  1. Pop-up (modal) de formulário é centralizado e em PAISAGEM (mais largo que alto, na proporção da tela), nunca tira vertical nem gaveta lateral estreita.
+  2. Os campos se distribuem em 2 a 3 colunas; o pop-up inteiro, com o botão de ação, fica visível de uma vez, sem rolar a página nem o pop-up.
+  3. Os botões de ação (Cancelar, Registrar/Salvar) ficam sempre à vista, no rodapé do pop-up.
+  4. **Leitura do orquestrador, declarada (§A6):** "caber" se confere em 1366×768 e em 1440×900; o pop-up ocupa no máximo ~90% da altura e ~90% da largura da janela. Se, mesmo em colunas, o conteúdo não couber, rola só o miolo, com cabeçalho e rodapé fixos: exceção declarada no plano do bloco, nunca padrão.
+  5. Alcance: toda tela e maquete web NOVA a partir de agora. Tela que já existe se ajusta quando for refeita ou tocada de novo ("quando nós passar novamente"); não se abre bloco só para isso agora. A maquete de Pessoas, ainda não implementada, já sai no padrão novo.
+  6. **Leitura do orquestrador, declarada (§A6):** o mobile (Flutter) não entra, porque tela de celular é retrato e vale o padrão do app. O dono pode estender.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, Parte B §4 item 8 e checkbox na §10 (Definition of Done). `DESIGN_SYSTEM.md` e `COMPONENT_LIBRARY.md` não têm seção de Modal; não foram tocados.
+
+## REGISTRO-CONF-4-PROVEDORES (2026-12-12 ~11:15 SP) — CONF-4: no módulo de provedores, a marca de gestor do grupo basta
+
+- **Bloco:** `B-PROVEDORES-POR-PATIO` (emenda E1.2 e E6 do plano). Conflito registrado ANTES de consolidar (§A2); este registro é a premissa da fatia F1, que só começa com ele na `main`. Redator `reg-prov-cl-1406`, Claude Opus 5.5, nível menor, declarado.
+- **O que a matriz diz, medido na `origin/main` `4a5b71bdd`:** `RBAC_MATRIX.md`, seção "Gestor do grupo", linhas 232 a 243 (o plano citava 232-242; a seção termina na 243). Linhas 234-236: a marca *"abre o Painel do grupo; ela não concede permissão de plataforma nem atravessa a RLS. O alcance em cada pátio segue dependendo de conta ativa e das permissões do usuário local."* Linhas 242-243: *"Falta de permissão em um bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis canônicos."* Ou seja: a marca só abre o Painel e deixa a permissão local como exigência.
+- **O que o dono decidiu, mais novo e acima da matriz (§A1):** em 11/12, ao responder as perguntas do plano (P-2, P-2b e P-3, registro de decisões do dono mantido pela esteira, fora do repositório), o dono lembrou: *"não esquecer que o gestor do grupo faz o que quiser."* E respondeu a P-2b (11/12 ~20:45 SP): o gestor do grupo ativa sozinho, sem 2º administrador quando o ator é ele, com trilha de auditoria e aviso aos demais administradores. Isso se apoia na decisão de 01/12 sobre o gestor do grupo, que concede qualquer permissão a si e a qualquer pessoa do grupo, em todos os pátios.
+- **Consolidação:** para PROVEDORES, a marca basta. O gestor do grupo reconhecido pelo servidor cadastra, lê, grava credencial, ativa, marca padrão, aposenta, atribui, encerra e gera a chave do aviso, em todos os pátios da organização, mesmo sem permissão local; e nas operações protegidas aplica sozinho (P-2b, E2.8 do plano). Negação individual local fica sem efeito sobre ele.
+- **Limites (do plano, E1.2):** sem papel novo e sem tabela nova; o reconhecimento é só do servidor, pela identidade do par (organização, usuário) do token, marca viva e grupo VIGENTE hoje da organização ativa; ator por cabeçalho legado, marca retirada, marca de outro grupo, organização fora do grupo, ou campo, papel ou cabeçalho enviado pelo cliente dizendo "sou gestor" = usuário comum. Qualquer erro de leitura = não reconhecido (falha fechada).
+- **Alcance da exceção:** vale SÓ para o módulo de provedores. No resto do produto (Painel do grupo e os demais módulos), a seção "Gestor do grupo" da matriz continua valendo como está.
+- **O que muda e quando:** a matriz ganha, na F1 do bloco, a frase da exceção na seção "Gestor do grupo". Este registro não muda a matriz; só antecede a mudança, como o §A2 exige.
+- **Guarda da F1:** `git grep -c "REGISTRO-CONF-4-PROVEDORES" origin/main -- agent-orchestration/controle/decisoes.md` ≥ 1.
+
+## D-QUEM-ACHA-CONSERTA (2026-12-13 ~04:50 SP) — quem acha pode consertar na hora e seguir o fluxo
+
+- **Origem:** o orquestrador recomendou que quem acha um defeito pudesse consertá-lo na hora, em vez de abrir uma volta inteira. O dono primeiro perguntou sobre o conceito: *"Vamos fazer assim, não tem como, quando deve achar algum defeito, ele mesmo corrigir, perguntar a um ou outro agente como é que faz uma função, qual é a recomendação e tal. É possível ou não é? Só a resposta, não mexe nada."*; depois, confirmando o ganho: *"Tipo assim, no fluxo de uma fatia, a gente, em vez de passar uma hora que achou um defeito, volta para corrigir, não sei o que, o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, quando o orquestrador descreveu o ganho: *"o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e aprovou: *"Tá, salve isso na memória"*. Às 13:50 do mesmo dia o dono aprovou o esquema do dia que a incluía. As horas são de São Paulo.
+- **Regra:** quem acha um defeito — revisor, crítico, julgador ou verificador — pode consertá-lo na hora e seguir o fluxo, com 4 condições:
+  1. entrega um teste que fica vermelho sem o conserto e verde com ele;
+  2. um agente de OUTRA casa confere só o conserto, rodando esse teste e o CI; ninguém aprova o próprio conserto;
+  3. o conserto mexe só nos arquivos do achado; o que for maior volta pelo caminho normal (§C7.4-bis);
+  4. em defeito grave (dinheiro, permissão, vazamento entre organizações, perda de dado), o conferente roda também as mutações do achado.
+- **Medição de 48 h:** quantos consertos, o tempo de cada um e quantos criaram defeito novo; se surgir defeito novo nos temas graves, esses temas voltam ao fluxo antigo (§C7.4-bis).
+- **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou a `D-JUNTA-SEPARACAO-DE-PAPEIS` (17/08: os defeitos nasciam nas correções) fica coberto pela conferência de outra casa, como em `D-UM-FAZ-OUTRO-VERIFICA` (item 11): releitura não pega; execução por quem não escreveu o conserto pega.
+- **Relação com o 4-bis:** onde esta regra divergir do §C7.4-bis (`D-JUNTA-SEPARACAO-DE-PAPEIS`, "quem acha NÃO conserta"), vale esta regra, só dentro das 4 condições acima; fora delas, o 4-bis segue inteiro. O Gemini segue só como segundo revisor, e o design segue só no Claude.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, Parte C §C7 item 19 (lista numerada) e uma linha de ponteiro no §C7.4-bis.
+
+## D-LEG-M10-01M-P01-A (2026-12-13) — login direcionado distingue usuário desativado só depois da senha correta
+
+- **Fonte:** resposta P-01 = A consolidada na Emenda P-01-P-02-A do plano `B-LEG-M10-01`; fatia `01m`.
+- **Contrato:** no login direcionado, senha correta, organização ativa e usuário inativo respondem `403 FORBIDDEN`, `reason: user_inactive`, mensagem fixa e sem `data`. Senha errada e login sem organização continuam no `401 INVALID_CREDENTIALS` uniforme. Organização suspensa (`403 tenant_suspended`) e credencial bloqueada (`423 ACCOUNT_LOCKED`) mantêm precedência.
+- **Web:** o adapter lê `error.reason` e reutiliza por referência `PASSWORD_CHANGE_MESSAGES.user_inactive`; nenhum texto visual novo é criado.
+- **Divergência D-6 registrada (§A2):** o servidor já distinguia organização suspensa, mas a tela web ainda usa a mensagem genérica. A resposta P-01 trata somente do usuário desativado; a mensagem visual da organização suspensa fica em `P-M10-01-TELA-ORG-SUSPENSA`.
+- **Limites:** o fluxo anônimo não revela inatividade; o mobile continua com o dono `B-LEG-M10-07`; não há alteração de serviço, contador, auditoria, 2FA, layout ou CSS.
+
+## D-LEG-M10-01P-P02-A (2026-12-15) — credencial do órgão ganha "pode lançar foto" (P-02 = A, rota dedicada de troca)
+
+- **Fonte:** resposta P-02 = A (`D-DONO-0512-24-NA-RECOMENDACAO`, Emenda P-01-P-02-A; rota dedicada de troca confirmada no Q-01 = A, `D-DONO-1512-Q01-FOTO`); fatia `01p` do plano `B-LEG-M10-01`.
+- **Contrato:** a credencial do órgão ganha `can_upload_photos boolean NOT NULL` — toda credencial que já existe fica `true` (backfill `DEFAULT true` → `SET DEFAULT false` no mesmo `BEGIN`), toda nova nasce `false`. `POST /authority-credentials` aceita `can_upload_photos` (snake ou camel) booleano opcional — ausente grava `false`; não booleano → 400 `can_upload_photos_invalid`. O DTO de gestão (`toAuthorityCredentialDto`, só para o administrador do ERP) expõe `canUploadPhotos`; o login do portal **não** o expõe. A troca fica na rota dedicada `POST /api/v1/authority-credentials/:credentialId/photo-upload` com a mesma permissão `authority_credentials:manage`, corpo exato `{ can_upload_photos: boolean }`, 404 uniforme para inexistente/outra organização e auditoria `authority_credential.photo_upload_changed` allowlisted `{oldValue, newValue}` — nunca senha, hash nem `username`.
+- **Portal:** no `POST /portal/v1/authority/presentations/:processId/:presentationId/repair-photos`, credencial de sessão com `can_upload_photos = false` responde 403 `{code:"FORBIDDEN", reason:"photo_upload_not_allowed", message:"Acesso não permitido."}`, fail-closed **antes** de ler o multipart e **antes** do 404 de vínculo (não revela se a reapresentação existe). Listar e baixar foto não mudam; credencial `SUSPENDED`/`REVOKED` segue 401 `SESSION_INVALID`, que vem antes.
+- **Divergência D-7 registrada (§A2):** o §4.3 do plano dizia "o **mesmo** 403 uniforme do portal". Medido: o serviço de foto não tem 403 — os desfechos dele são `ok`, `created`, `download`, `session_invalid` → 401, `rate_limited` → 429, `not_found` → 404 e `conflict` → 409. O 403 `photo_upload_not_allowed` é desenho novo, declarado no PA-2.
+- **Limites:** `PORTAL_OUTCOMES` ganha `"FORBIDDEN"` (validado só no app, sem CHECK no banco; precedente `CONFLICT` do B-LEG-M02-08). A tela com o interruptor é da `B-LEG-M10-01b` (`P-M10-01P-TELA-FOTO`). `frontend/**`, `mobile/**`, `src/modules/impound/**`, `src/modules/release/**`, `src/modules/auth/**`, `authority-portal.session.ts`, `authority-portal.routes.ts` e toda migração antiga são PROIBIDOS na fatia.
+
+## D-GRV-LEGADO-CONTEUDO (2026-12-18) — texto do acervo com cara de base64 passa; razão nova de pendência M02 não se perde
+
+- **Fonte:** plano `B-GRV-LEGADO-CONTEUDO` (autor Codex) com a Emenda E1 da crítica por execução (Claude); respostas do dono `D-DONO-1812-RESPOSTAS-1045` ("recomendação nas duas") e `D-DONO-1812-RESPOSTAS-MANHA` item 12 (uma carga do legado por vez em cada organização). Fecha `P-M02-15C-TEXTO-COM-CARA-DE-BASE64` e `P-M02-15B-PENDENCIA-PRIMEIRA-VENCE`.
+- **Acervo (item 1 do dono, errata E1-01):** a projeção do acervo deixa de recusar texto só porque ele tem a forma lexical de base64 (descrição longa sem espaço, hash hexadecimal). Base64 cru continua recusado quando a decodificação estrita começa por assinatura de arquivo de lista FECHADA: JPEG, PNG, GIF, PDF, ZIP/Office, RIFF/WEBP, BMP. `data:…;base64,`, chave sensível e JSON serializado com chave sensível seguem recusados, sem ecoar o valor.
+- **Pendência M02 (E1-02/E1-03/E1-04; supera o D7 da `B-LEG-M02-15a` no ponto da razão):** quando a mesma pendência (organização, lote, tabela, origem, código) já existe — a retomada reusa o MESMO lote —, a razão nova é incorporada sem apagar a primeira, sem repetir e na ordem de chegada. Sem razão nova, nada é escrito. O helper é único (`upsertLegacyImportIssuePreservingReasons`, em `legacy-import-issues.service.ts`) e os dois importadores M02 (vistoria e mídia) o chamam.
+- **Pendência já decidida (item 2 do dono):** `resolved`, `accepted` ou `promoted` não é alterada por carga nova. A razão nova fica no histórico da própria pendência: `audit_logs`, entidade `legacy_import_issue`, ação `legacy_import.issue.reason_after_decision`, metadados `{issue_code, state, new_reasons}` (códigos curados `coluna:classe`, nunca texto da linha); o replay não repete. **Leitura do dev, declarada (§A6):** "histórico" = a trilha de auditoria da pendência, onde a decisão humana já é gravada (`legacy_import.issue.decided`); sem migração.
+- **Limites:** prova de duas passagens SEQUENCIAIS (uma carga por vez); corrida simultânea fica com `B-GRV-LEGADO-IDEMPOTENCIA`. Sem migração, rota, permissão ou DTO novo.
+- **Pendências novas com dono:** `P-GRV-CONTEUDO-FISCAL-RAW-BASE64` (o mesmo falso positivo em `fiscal-documents.ts:176,231`; dono: o próximo bloco fiscal do legado) e `P-GRV-CONTEUDO-AUDITORIA-RAZAO` (a troca de razão de pendência ABERTA não grava auditoria própria; dono: M14).
+
+## D-MAIN-FLUIDA (2026-12-19) — a main anda por esteira; fixture de ordem congela e carimbo repetido é barrado antes do merge
+
+- **Fonte:** plano `plano-B-MAIN-FLUIDA.md` (autor do plano + emenda `EM-MF-R1`, Claude Opus 5.5) e crítica `revisoes/crit-mainfluida-1225.md` (DeepSeek V4 Pro). Fecha duas dores do dono: nenhum PR volta a tocar a fixture de ordem de migração, e carimbo de migração repetido deixa de ser descoberto só no teste — é barrado antes do merge.
+- **B-MF-1 (carimbo sem colisão), contrato:** `scripts/migration-apply-order.mjs` passa a devolver `inputOrder = [...piso congelado que existe no disco, ...lexical fora do piso]` e some a leitura de `git log`; a fixture vira `tests/fixtures/migration-entry-order-frozen.json` (`{schemaVersion:2, congeladaEm, inputOrder}`, congelada UMA vez por `--congelar`) e NUNCA mais é reescrita por migração nova. O congelamento dos carimbos repetidos deixa de ser por prefixo e passa a ser por NOME EXATO: `scripts/migration-transaction-guard.mjs` carrega `DIRETORIOS_REPETIDOS_EXATOS` (23 carimbos / 71 nomes, gerado do disco por comando, nunca à mão) e `CARIMBOS_REPETIDOS` passa a ser derivado das chaves dessa lista (uma fonte só). Migração nova nasce de `node scripts/nova-migracao.mjs <slug>`, que usa o alocador (máximo entre o relógio UTC ao segundo, o maior da origin/main + 1 s e o maior dos PRs abertos + 1 s); o guard `node scripts/main-fluida/carimbos.mjs --base origin/main` (C1/C2/C3) roda no job `backend` do CI, fora da main, e derruba o PR com carimbo repetido ou antigo.
+- **Blocos seguintes:** B-MF-2 (esteira: fila, resolvedor, regenerador e pouso), B-MF-3 (censos sem linha disputada), B-MF-4 (`schema.prisma` sem fim de lista, pendente de autorização do dono) e B-MF-5 (CI em fatias, opcional). Cada bloco entra por vagão único até o B-MF-2; depois, todo merge passa por trem.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, §C4 ("migração nova nasce de `node scripts/nova-migracao.mjs <slug>`"); o restante do plano vive em `legado-patio/estudo-2911/EXEC/planos/plano-B-MAIN-FLUIDA.md`.

@@ -61,7 +61,7 @@ function StateHeader() {
     <div className="pat-page-header">
       <div className="pat-page-header__lead">
         <div className="pat-page-header__kicker">Plataforma · custo e margem</div>
-        <h1 className="pat-page-header__title">Cloud Billing</h1>
+        <h1 className="pat-page-header__title">Custo da nuvem</h1>
         <p className="pat-page-header__subtitle">Custo da nuvem e margem por organização</p>
       </div>
     </div>
@@ -225,6 +225,7 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
     onMonth: changeMonth,
     onAction: (action) => {
       if (action.kind === "open-org") navigate(`/platform/tenants/${encodeURIComponent(action.tenantId)}`);
+      else if (action.kind === "open-statement") navigate(`/platform/billing?org=${encodeURIComponent(action.tenantId)}&mes=${action.month}`);
       else if (action.kind === "retry") void reading.reloadAll();
       else setDialog(action);
     },

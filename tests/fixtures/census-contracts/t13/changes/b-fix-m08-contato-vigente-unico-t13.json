@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-fix-m08-contato-vigente-unico-t13",
+  "reason": "Registra no ratchet T13 a chave nova do bloqueio da pessoa na consulta externa (B-FIX-M08-CONTATO-VIGENTE-UNICO, fatia 1): lockPartyTx executa SELECT ... FOR UPDATE da pessoa via $queryRaw como primeira instrução de addMissingContacts, sob o tx de withTenantRls.",
+  "decisionRef": "B-FIX-M08-CONTATO-VIGENTE-UNICO (emenda em-contato-qd8-984)",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/parties/external-lookup/external-lookup-prisma.repository.ts\t-.lockPartyTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-FIX-M08-CONTATO-VIGENTE-UNICO: lockPartyTx é a trava da pessoa exigida pelo §3.2 — um SELECT p.id FROM parties p ... FOR UPDATE via $queryRaw, chamado como PRIMEIRA instrução de addMissingContacts (antes do findMany dos vigentes), para serializar por pessoa toda escrita de party_contacts na consulta externa. O tx vem do callback de withTenantRls (recordResult), com o GUC da organização já setado; o SQL é estático com bind tenant_id/id e não lê nem escreve outra tabela — a forma é a do precedente lockTenantRow (B-PROV-MODELOS-PATIO). Não muda ordem, resultado ordenado nem regra de negócio da escrita (P2 segue na fatia 2, PARADA)."
+    }
+  ]
+}
