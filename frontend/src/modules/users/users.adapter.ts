@@ -140,8 +140,8 @@ export function preserveOrganizationViewRole(selectedRoles: readonly string[], o
 // vistorias e painel, mas não despachos) e a Q1 = (a) do dono (não precisa entrar de novo).
 export const ORGANIZATION_VIEW_ROLE = "organization_view";
 
-// O papel não tem chave nenhuma (medido no catálogo): ele alarga só o que o perfil já mostra. Ordens e despachos seguem o alcance
-// gravado da pessoa (B-SEG-OS-PATIO); aprovações, vistorias e painel ainda não separam por pátio. Por isso a
+// O papel não tem chave nenhuma (medido no catálogo): ele alarga só o que o perfil já mostra. Ordens, despachos, aprovações e
+// painel seguem o alcance gravado da pessoa (B-SEG-OS-PATIO); vistorias ainda não separam por pátio. Por isso a
 // descrição não lista módulos; a lista exata, por perfil, vem de `organizationViewEffect` (tabela medida em
 // `organization-view.reach.ts`). Conferência visual de 20/11: a frase antiga prometia despachos a quem não os vê.
 export const ORGANIZATION_VIEW_DESCRIPTION =
@@ -170,7 +170,7 @@ const MODULE_LABEL: Readonly<Record<OrganizationViewModule, string>> = {
 };
 
 // Os módulos que seguem o alcance gravado da pessoa por pátio.
-const FOLLOWS_YARD: ReadonlySet<OrganizationViewModule> = new Set(["ordens", "despachos"]);
+const FOLLOWS_YARD: ReadonlySet<OrganizationViewModule> = new Set(["ordens", "aprovacoes", "despachos", "painel"]);
 
 function joinPt(items: readonly string[]): string {
   if (items.length <= 1) return items.join("");
@@ -201,7 +201,7 @@ export function organizationViewEffect(roles: readonly string[], granted: boolea
   }
   const { abre, fica } = organizationViewReach(profiles);
   const labels = (modules: readonly OrganizationViewModule[]) => joinPt(modules.map((module) => MODULE_LABEL[module]));
-  // Dois recortes: ordens e despachos param nos pátios da pessoa; o resto ainda aparece da empresa inteira.
+  // Dois recortes: só as vistorias ainda aparecem da empresa inteira; o resto para nos pátios da pessoa.
   const partes = [
     { itens: abre.filter((module) => FOLLOWS_YARD.has(module)), onde: "dos pátios que alcança" },
     { itens: abre.filter((module) => !FOLLOWS_YARD.has(module)), onde: "da empresa inteira" },
