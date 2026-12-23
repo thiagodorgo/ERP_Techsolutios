@@ -501,6 +501,13 @@ class SyncReplayService {
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
             lastSafeError: _expenseConflictText(result.errorCode),
+            // B-APP-PERDA-DE-CAMPO: quando o servidor DEVOLVEU a versão dele no
+            // conflito (payload_mismatch), a versão volta em `result_ref` e a
+            // tela pode oferecer "Versão do gestor"; sem versão (recusa), só
+            // "Enviar de novo" (`isCreationWithoutServerVersion`).
+            payload: result.resultRef != null
+                ? {...action.payload, 'result_ref': result.resultRef}
+                : action.payload,
           ),
           'ignored' => action.copyWith(
             status: SyncStatus.synced,

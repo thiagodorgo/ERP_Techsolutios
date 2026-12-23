@@ -1,4 +1,5 @@
 import '../network/api_contracts.dart';
+import 'sync_action_routing.dart';
 import 'sync_models.dart';
 
 /// Escolha manual do usuário para resolver um conflito de sincronização.
@@ -10,23 +11,72 @@ enum ConflictChoice {
   useServer,
 }
 
-/// A criação de OS em conflito sem OS correspondente no servidor. Não há "versão do gestor" para aceitar: marcá-la como
-/// sincronizada encerraria o único envio, e a leitura seguinte tiraria a OS do aparelho. A saída é reenviar; o mesmo
-/// `client_action_id` impede a OS em dobro.
-bool isWorkOrderCreationWithoutServerVersion(SyncAction action) {
+/// Lista FECHADA dos tipos de ação de CRIAÇÃO cujo envio pode carregar algo que o servidor nunca
+/// recebeu. Nesses tipos, "Versão do gestor" só existe quando o servidor DEVOLVEU a versão dele
+/// (ver [_readServerVersion]); sem versão, a única saída é "Enviar de novo" — o mesmo
+/// `client_action_id` impede o item em dobro. Família/constante NOVA não entra aqui por fora: tem de
+/// ser adicionada de forma deliberada; o teste do bloco percorre esta lista fechada e quebra se um
+/// tipo de criação — ou uma família inteira — nascer sem estar listado.
+const Set<String> creationActionTypes = {
+  // OS.
+  WorkOrderSyncActionTypes.create,
+  // Despesa (relatório, item, envio, comprovante).
+  ExpenseSyncActionTypes.reportCreate,
+  ExpenseSyncActionTypes.itemCreate,
+  ExpenseSyncActionTypes.reportSubmit,
+  ExpenseSyncActionTypes.receiptAttach,
+  // Vistoria: início (yard_run_create) e registros.
+  yardRunCreateActionType,
+  ChecklistSyncActionTypes.runCreate,
+  ChecklistSyncActionTypes.answerUpsert,
+  ChecklistSyncActionTypes.runComplete,
+  ChecklistSyncActionTypes.markerCreate,
+  ChecklistSyncActionTypes.divergenceCreate,
+  ChecklistSyncActionTypes.acknowledgementCreate,
+  ChecklistSyncActionTypes.attachmentAttach,
+  // Itens de cobrança da entrada.
+  EntryChargeSyncActionTypes.compositionCreate,
+  // Evidência.
+  EvidenceSyncActionTypes.workOrderPhoto,
+  EvidenceSyncActionTypes.workOrderSignature,
+  EvidenceSyncActionTypes.workOrderObservation,
+  EvidenceSyncActionTypes.fieldPhoto,
+  EvidenceSyncActionTypes.fieldSignature,
+  EvidenceSyncActionTypes.fieldObservation,
+};
+
+/// A versão que o servidor devolveu num conflito de criação, se houver. Cada família grava em chave
+/// própria: a OS grava `result_ref` (o `server_id` do conflito); a vistoria grava
+/// `conflict_server_id`. Despesa, cobrança e evidência nunca devolvem versão em conflito (refusam
+/// e/ou voltam à fila) — logo, para essas famílias, conflito ⇒ sem versão.
+String? _readServerVersion(SyncAction action) {
+  for (final key in const ['result_ref', 'conflict_server_id']) {
+    final ref = action.payload[key];
+    if (ref is! String) continue;
+    final serverId = ref.trim();
+    if (serverId.isEmpty) continue;
+    if (serverId.toLowerCase().startsWith('wo-local-')) continue;
+    return serverId;
+  }
+  return null;
+}
+
+/// A criação em conflito SEM versão no servidor. Não há "versão do gestor" para aceitar: marcá-la como
+/// sincronizada encerraria o único envio, e a leitura seguinte tiraria o item do aparelho (ou, em
+/// dinheiro, deixaria a cobrança/despesa como "sincronizada" sem nunca ter chegado). A saída é
+/// reenviar; o mesmo `client_action_id` impede o item em dobro.
+bool isCreationWithoutServerVersion(SyncAction action) {
   if (action.status != SyncStatus.conflict ||
-      action.type != WorkOrderSyncActionTypes.create) {
+      !creationActionTypes.contains(action.type)) {
     return false;
   }
-  final ref = action.payload['result_ref'];
-  if (ref is! String) return true;
-  final serverId = ref.trim();
-  return serverId.isEmpty || serverId.toLowerCase().startsWith('wo-local-');
+  return _readServerVersion(action) == null;
 }
 
 /// Aplica a escolha manual a uma ação em conflito, retornando a ação
 /// atualizada. Função pura (não persiste). Ações que não estão em conflito
-/// são retornadas inalteradas.
+/// são retornadas inalteradas. A criação sem versão no servidor RECUSA
+/// "Versão do gestor": retorna a ação inalterada (segue em conflito).
 SyncAction resolveConflictAction(
   SyncAction action,
   ConflictChoice choice, {
@@ -34,7 +84,7 @@ SyncAction resolveConflictAction(
 }) {
   if (action.status != SyncStatus.conflict) return action;
   if (choice == ConflictChoice.useServer &&
-      isWorkOrderCreationWithoutServerVersion(action)) {
+      isCreationWithoutServerVersion(action)) {
     return action;
   }
   return switch (choice) {

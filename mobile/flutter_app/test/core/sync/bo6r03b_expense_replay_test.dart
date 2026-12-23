@@ -248,13 +248,15 @@ void main() {
     );
 
     test(
-      'Versão do gestor num report.create cascateia item e submit',
+      'Versão do gestor num report.create com versão do servidor cascateia item e submit',
       () async {
         final queue = InMemorySyncQueueRepository();
         final report = _action(
           id: 'r1',
           status: SyncStatus.conflict,
-          payload: {'local_id': 'PC-local-1'},
+          // B-APP-PERDA-DE-CAMPO: o conflito carrega a versão do servidor
+          // (payload_mismatch) — só assim "Versão do gestor" é oferecida.
+          payload: {'local_id': 'PC-local-1', 'result_ref': 'server-report-1'},
         );
         await queue.enqueue(report);
         await queue.enqueue(

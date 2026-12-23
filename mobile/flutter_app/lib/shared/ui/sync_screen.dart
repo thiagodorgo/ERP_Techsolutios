@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/network/api_contracts.dart';
 import '../../core/network/connectivity_repository.dart';
@@ -297,7 +298,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               onLeft: () {},
                               onRight: () => _chooseYard(c),
                             )
-                          else if (isWorkOrderCreationWithoutServerVersion(c))
+                          else if (isCreationWithoutServerVersion(c))
                             _ConflictCard(
                               action: c,
                               keyPrefix: 'conflict',
@@ -1021,7 +1022,7 @@ class _ActionRow extends StatelessWidget {
                 // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
                 isYardChoiceConflict(action)
                     ? yardConflictText(action)
-                    : isWorkOrderCreationWithoutServerVersion(action)
+                    : isCreationWithoutServerVersion(action)
                     ? _kCreationNotConfirmed
                     : action.lastSafeError!,
                 style: TextStyle(

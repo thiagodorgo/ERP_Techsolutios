@@ -247,7 +247,8 @@ void main() {
         reason: 'o id recuperado não sobreviveu a reabrir o banco',
       );
 
-      // ── Caso 2 (`ATK_GESTOR`): o `itemCreate` em conflito resolvido pela "Versão do gestor". ──
+      // ── Caso 2 (`ATK_GESTOR`): a "Versão do gestor" sobre um `itemCreate` em conflito SEM versão
+      //    do servidor é RECUSADA (a criação sem versão só reenvia). ──
       final c2 = await _scene(
         queue: InMemorySyncQueueRepository(),
         store: InMemoryExpenseLocalStore(),
@@ -261,6 +262,7 @@ void main() {
         conflicted,
         ConflictChoice.useServer,
       );
+      expect(resolved.status, SyncStatus.conflict);
       expect(resolved.payload['result_ref'], isNull);
       await c2.queue.update(resolved);
 
@@ -274,11 +276,13 @@ void main() {
       expect(c2.server.sentItemCreate, isFalse);
       expect(
         (await c2.action(c2.submitAction!)).status,
-        SyncStatus.synced,
-        reason: 'caso 2: o comprovante prendeu o envio do relatório',
+        SyncStatus.pending,
+        reason:
+            'caso 2: o item em conflito segura o relatório (não vira "submitted" sem o item)',
       );
 
-      // ── Caso 3: a cascata `SUPERSEDED_BY_SERVER` (o relatório resolvido pela "Versão do gestor"). ──
+      // ── Caso 3: a cascata `SUPERSEDED_BY_SERVER` só existe quando o servidor DEVOLVEU a versão
+      //    (payload_mismatch com `result_ref`); o relatório resolvido pela "Versão do gestor". ──
       final c3 = await _scene(
         queue: InMemorySyncQueueRepository(),
         store: InMemoryExpenseLocalStore(),
@@ -289,6 +293,7 @@ void main() {
       final before = reportCreate.copyWith(
         status: SyncStatus.conflict,
         lastErrorCode: 'payload_mismatch',
+        payload: {...reportCreate.payload, 'result_ref': 'srv-rel-1'},
       );
       await c3.queue.update(before);
       final after = resolveConflictAction(before, ConflictChoice.useServer);
