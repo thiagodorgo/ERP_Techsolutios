@@ -90,6 +90,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /auth/identity-links/:id",
     "GET /me",
     "GET /me/tenants",
+    "GET /me/account",
+    "GET /me/preferences",
+    "PATCH /me/preferences",
     "GET /navigation/menu",
     "GET /mobile/bootstrap",
     "POST /mobile/location-consent",
@@ -260,7 +263,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
     reach: [
-      "charging:create", "charging:read", "charging:settle", "impound:read", "screen:financial_receipt_detail",
+      "charging:create", "charging:read", "charging:reverse_settlement", "charging:settle", "impound:read",
+      "screen:financial_receipt_detail",
       "screen:impound_charges", "screen:impound_settlement",
     ],
     evidence: "tests/charging-yard-scope-db.test.ts",
@@ -268,6 +272,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/charges",
     "POST /impound-processes/:processId/charges",
     "GET /impound-processes/:processId/charges/statement",
+    "GET /impound-processes/:processId/charges/settlement-preview",
     "POST /impound-processes/:processId/charges/removal",
     "POST /impound-processes/:processId/charges/settle",
     "GET /impound-processes/:processId/charge-comments",
@@ -278,6 +283,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/settlement-receipts",
     "GET /impound-processes/:processId/settlement-receipt/:id",
     "GET /impound-processes/:processId/settlement-receipt/:id/logo",
+    "POST /impound-processes/:processId/settlement-receipt/:id/reverse",
+  ]),
+  // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
+  ...area({
+    area: "fotos-antigas-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:read"],
+    evidence: "tests/leg-fotos-antigo-processo-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/legacy-photos",
+    "GET /impound-processes/:processId/legacy-photos/:photoId/file",
   ]),
   ...area({
     area: "cobranca-e-quitacao", class: "SEPARA", owner: null,

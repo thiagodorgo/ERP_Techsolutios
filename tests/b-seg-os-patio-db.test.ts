@@ -218,7 +218,7 @@ if (!connectionString) {
     // `medeOk`: a mesma rota responde 200 para quem vê a empresa inteira e para o pátio certo, então o 404 é do recorte.
     const leituras: ReadonlyArray<readonly [string, boolean]> = [
       ["", true], ["/map-start-points", true], ["/timeline", true], ["/attachments", true], ["/evidences", true], ["/comments", true],
-      ["/financial-items", true], ["/audit-logs", true], ["/route", false],
+      ["/audit-logs", true], ["/route", false],
       [`/attachments/${outro}/download`, false], [`/evidences/${outro}/download`, false],
     ];
     const erros: string[] = [];
@@ -235,6 +235,17 @@ if (!connectionString) {
         if (r.status !== 200) erros.push(`devia abrir ${sufixo}: ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`);
       }
     }
+    // Valores da OS: a trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) recusa quem é de um pátio antes de ler a OS, com a mesma
+    // resposta para a dele, a de outro pátio, a de outra organização e a inexistente. A empresa inteira segue abrindo.
+    const valores = await chamar(m, doP1, `/work-orders/${randomUUID()}/financial-items`);
+    assert.deepEqual([valores.status, valores.body.error?.reason], [403, "area_needs_whole_company"]);
+    for (const id of [m.os.p1, m.os.p2, m.os.semUnidade, m.os.fora]) {
+      assert.deepEqual(await chamar(m, doP1, `/work-orders/${id}/financial-items`), valores, id);
+    }
+    const inexistente = await chamar(m, daEmpresa, `/work-orders/${randomUUID()}/financial-items`);
+    assert.equal(inexistente.status, 404);
+    assert.deepEqual(await chamar(m, daEmpresa, `/work-orders/${m.os.fora}/financial-items`), inexistente);
+    assert.equal((await chamar(m, daEmpresa, `/work-orders/${m.os.p2}/financial-items`)).status, 200);
     assert.deepEqual(erros, []);
   });
 

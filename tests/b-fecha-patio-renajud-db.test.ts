@@ -393,19 +393,19 @@ if (!baseUrl) {
       const { id: permission_id } = await ensurePermission(admin as never, key);
       await admin.rolePermission.createMany({ data: [{ role_id: operatorRole.id, permission_id }], skipDuplicates: true });
     }
-    const session = async (roleKey: string, denied?: string): Promise<string> => {
+    const session = async (roleKey: string, denied?: string, yardId?: string): Promise<string> => {
       const email = `reciclagem-${randomUUID()}@example.invalid`;
       const user = await admin.user.create({ data: { tenant_id: A.tenantId, name: roleKey, email, status: "active" } });
       const { id: role_id } = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey } });
       await admin.userRoleAssignment.create({ data: { tenant_id: A.tenantId, user_id: user.id, role_id } });
-      await admin.userAccessScope.create({ data: { tenant_id: A.tenantId, user_id: user.id, scope_type: "YARD", yard_id: P1.yardId, created_by: user.id, updated_by: user.id } });
+      await admin.userAccessScope.create({ data: { tenant_id: A.tenantId, user_id: user.id, ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }), created_by: user.id, updated_by: user.id } });
       if (denied) await admin.userPermissionGrant.create({ data: {
         tenant_id: A.tenantId, user_id: user.id, permission_id: (await ensurePermission(admin as never, denied)).id, effect: "deny",
         starts_at: new Date(Date.now() - 3_600_000), reason: "Negação individual do teste", created_by: user.id, updated_by: user.id,
       } });
       return signAccessToken({ user_id: user.id, tenant_id: A.tenantId, email, roles: [roleKey] });
     };
-    const tokens = { operador: await session("legacy_yard_operator"), "operador sem mudar situação": await session("legacy_yard_operator", "impound:transition"), consulta: await session("legacy_consultation") };
+    const tokens = { operador: await session("legacy_yard_operator"), "operador sem mudar situação": await session("legacy_yard_operator", "impound:transition"), consulta: await session("legacy_consultation"), "operador de um pátio": await session("legacy_yard_operator", undefined, P1.yardId) };
 
     const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     const chave = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
@@ -430,7 +430,8 @@ if (!baseUrl) {
         }
       }
       const FORBIDDEN = "403 permission_required";
-      assert.deepEqual(http, { operador: [DISABLED, DISABLED], "operador sem mudar situação": [FORBIDDEN, FORBIDDEN], consulta: [FORBIDDEN, FORBIDDEN] });
+      const AREA = "403 area_needs_whole_company"; // a trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) recusa antes, sem ler o processo
+      assert.deepEqual(http, { operador: [DISABLED, DISABLED], "operador sem mudar situação": [FORBIDDEN, FORBIDDEN], consulta: [FORBIDDEN, FORBIDDEN], "operador de um pátio": [AREA, AREA] });
       assert.deepEqual(await rows(), before, "nem pela rota");
 
       // A leitura não muda: 404 igual para outra organização, outro pátio e inexistente.
