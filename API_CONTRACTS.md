@@ -782,7 +782,20 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
 - **Leitura:** a lista e o detalhe trazem `yardId` e `yardName` (`null` = sem pátio). Nas respostas de escrita, `yardName`
   não vem: ausente não quer dizer "sem pátio". OS anterior a este contrato, sem pátio próprio, segue o pátio padrão da
   unidade do órgão.
-- **Chamado do órgão:** a OS leva o pátio do chamado ou o padrão ativo da unidade. Sem nenhum, o chamado fica gravado, sem OS.
+- **Chamado do órgão** (contrato `authority_removal_yard@2026-12-23.j1154-g1`): a OS e o chamado levam o pátio do pedido ou o
+  padrão ativo da unidade. Sem nenhum, `POST /portal/v1/authority/removals` responde **422 `YARD_UNAVAILABLE`** ("Pedido NÃO
+  registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.") e **não grava nada**.
+  Sem um único serviço ativo ligado à custódia (nenhum, ou mais de um) → **422 `REMOVAL_UNAVAILABLE`** ("Pedido NÃO registrado:
+  não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho."), também sem gravar. O chamado aberto da
+  mesma placa é encerrado pelo novo pedido quando a OS dele terminou (`DISPATCHED`), foi cancelada ou rejeitada, ou quando não
+  tem OS (`CANCELLED`); com a OS em andamento, o novo pedido é repetido e a resposta segue 200.
+  As recusas dependem só da unidade da credencial e da organização, nunca da placa. Quem tem `authority_credentials:manage` e alcança a empresa
+  inteira recebe um aviso com a placa e o endereço, uma vez por placa e dia.
+- **Pátio da unidade do órgão:** `PATCH /authority-units/:unitId` com `default_yard_id` nulo → 422 `authority_unit_yard_required`;
+  pátio desativado ou de outra organização, na criação e na edição → 422 `yard_not_available`. `PATCH /yards/:yardId` que desativa
+  pátio de unidade com credencial ativa → 409 `yard_serves_authority_units`. Criar e reativar credencial exigem unidade com pátio
+  **ativo** → 400 `authority_unit_required` ou `authority_unit_yard_required`. A credencial do console traz
+  `authorityUnitYard: { "name", "active" } | null`, que o portal nunca recebe.
 - **Fila do app (`work_order.create`):** falta de pátio e pátio indisponível saem em `conflicts[]`, com `conflict_type`
   `yard_required` ou `yard_not_available` e `next_action` `choose_work_order_yard`; os outros itens do lote seguem. A mesma
   ação volta com `payload.yard_id` e o mesmo `client_action_id`. O recibo é durável e gravado com a OS: reenvio igual →

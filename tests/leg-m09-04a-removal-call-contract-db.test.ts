@@ -9,8 +9,8 @@ import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 const connectionString = process.env.DATABASE_URL;
 
 // B-LEG-M09-04a — contrato completo E-204 contra o PostgreSQL VIVO. Só o banco real prova: (a) T-02 chamado
-// completo origina a OS com TODAS as colunas na MESMA transação; (b) T-03 enfileirado persiste tudo sem OS
-// (A-03/A-04, perda de dado GRAVE); (c) T-05 coordenada Decimal(10,7) ida-e-volta exata; (d) T-07
+// completo origina a OS com TODAS as colunas na MESMA transação; (b) T-03 sem catálogo o pedido é
+// recusado sem gravar nada; (c) T-05 coordenada Decimal(10,7) ida-e-volta exata; (d) T-07
 // authority_unit_id vem da CREDENCIAL (nunca do corpo) e é NULL fail-closed sem unidade. O CI é a autoridade.
 
 if (!connectionString) {
@@ -93,11 +93,12 @@ if (!connectionString) {
     }
   });
 
-  test("T-03 enfileirado (sem catálogo) persiste TODOS os campos E-204 — nada é descartado", async () => {
+  test("T-03 sem catálogo o pedido é recusado e nada fica gravado", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: false });
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, null);
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Unidade ${suffix}`);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
     try {
       const { service, sessionFor } = buildService(ctx.tenantId);
       const result = await service.requestRemoval({
@@ -115,22 +116,9 @@ if (!connectionString) {
         }),
         ip: "203.0.113.12",
       });
-      assert.equal(result.kind, "ok");
-
-      const [request] = await selectRequests(client, ctx.tenantId);
-      assert.ok(request, "1 solicitação persistida");
-      assert.equal(request.work_order_id, null, "sem catálogo → enfileirada (work_order_id NULL)");
-      assert.equal(await countWorkOrders(client, ctx.tenantId), 0, "nenhuma OS nasce no enfileirado");
-      assert.equal(request.status, "OPEN");
-      assert.equal(request.address, "Av. Brasil, 500");
-      assert.equal(request.latitude_text, "-22.9035393");
-      assert.equal(request.longitude_text, "-43.2095869");
-      assert.equal(request.tow_type, "GUINCHO");
-      assert.equal(request.occurrence_type, "APREENSÃO");
-      assert.equal(request.city, "Rio de Janeiro");
-      assert.equal(request.state, "RJ");
-      assert.equal(request.vehicle_quantity, 1);
-      assert.deepEqual(request.vehicle_detail, { kind: "MOTOCICLETA", make: "HONDA", model: "CG", note: "Sem placa dianteira" });
+      assert.equal(result.kind, "service_unavailable");
+      assert.deepEqual(await selectRequests(client, ctx.tenantId), [], "nenhuma solicitação gravada");
+      assert.equal(await countWorkOrders(client, ctx.tenantId), 0, "nenhuma OS nasce");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();
@@ -167,7 +155,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e sem unidade é NULL (fail-closed)", async () => {
+  test("T-07 authority_unit_id vem da CREDENCIAL; corpo é ignorado e sem unidade o pedido é recusado (fail-closed)", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix, { withCustodyCatalog: true });
@@ -188,18 +176,17 @@ if (!connectionString) {
         ip: "203.0.113.14",
       });
       assert.equal(withUnit.kind, "ok");
-      assert.equal(withoutUnit.kind, "ok");
+      assert.equal(withoutUnit.kind, "yard_unavailable");
 
       const byPlate = new Map((await selectRequests(client, ctx.tenantId)).map((row) => [row.plate, row] as const));
       const fromUnit = byPlate.get("EEE5E55");
       const fromNoUnit = byPlate.get("FFF6F66");
-      assert.ok(fromUnit && fromNoUnit, "as duas solicitações persistidas");
+      assert.ok(fromUnit, "a solicitação com unidade persistida");
+      assert.equal(fromNoUnit, undefined, "sem unidade não há pátio: nada é gravado, nem com a unidade do corpo");
       assert.equal(fromUnit.authority_unit_id, unitId, "a unidade gravada é a da CREDENCIAL (nunca a do corpo)");
-      assert.equal(fromNoUnit.authority_unit_id, null, "sem unidade na credencial → NULL (fail-closed)");
 
       const osUnit = await selectWorkOrder(client, ctx.tenantId, fromUnit.work_order_id as string);
       assert.equal(osUnit.authority_unit_id, unitId, "a OS herda a unidade da credencial");
-      assert.equal(fromNoUnit.work_order_id, null, "sem unidade não há pátio: o chamado fica na fila, sem OS");
     } finally {
       await teardown(client, ctx.tenantId);
       await client.$disconnect();

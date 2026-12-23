@@ -268,7 +268,7 @@ if (!databaseUrl) {
     }
   });
 
-  test("T-06 o chamado do órgão leva o pátio para a OS e nunca se perde", async () => {
+  test("T-06 o chamado do órgão leva o pátio para a OS e, sem pátio, é recusado", async () => {
     const m = await mundo();
     const { PrismaAuthorityRemovalRepository } = await import("../src/modules/authority/authority-removal.repository.js");
     const repositorio = new PrismaAuthorityRemovalRepository(m.h.client);
@@ -288,9 +288,9 @@ if (!databaseUrl) {
     const antes = await contar(m);
     for (const [plate, authorityUnitId] of [["CCC1C11", m.unidadeSemPatio], ["DDD1D11", m.unidadeInativa], ["EEE1E11", undefined]] as const) {
       const { r, chamado } = await pedir(plate, { authorityUnitId });
-      assert.deepEqual([r.created, r.originated, chamado], [true, false, { status: "OPEN", os: null }], plate);
+      assert.deepEqual([r, chamado], [{ created: false, originated: false, rejected: "yard_unavailable" }, undefined], plate);
     }
-    assert.equal(await contar(m), antes, "nenhuma OS sem pátio");
+    assert.equal(await contar(m), antes, "nem chamado nem OS sem pátio");
   });
 
   test("T-07 app sem pátio vira conflito e o reenvio com pátio entra", async () => {

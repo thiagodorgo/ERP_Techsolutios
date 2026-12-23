@@ -9,7 +9,7 @@ const connectionString = process.env.DATABASE_URL;
 // Ω5P PR-18b — solicitar remoção contra o Postgres VIVO. DB-gated (skip sem DATABASE_URL): o que só o banco real
 // prova — (a) origem ATÔMICA (INSERT solicitação + OS(open) na MESMA tx); (b) SoD end-to-end: completar a OS → o
 // sweep abre 1 ImpoundProcess em RECEPÇÃO (a custódia só na CONCLUSÃO); (c) anti-spam partial-unique 23505; (d)
-// fail-closed do catálogo por SQL real (0 e ≥2 → QUEUED); (e) isolamento cross-tenant sob RLS FORCE. O CI é a
+// fail-closed do catálogo por SQL real (0 e ≥2 → recusado); (e) isolamento cross-tenant sob RLS FORCE. O CI é a
 // autoridade destes testes.
 if (!connectionString) {
   test("authority-removal RLS/integration requires DATABASE_URL and a migrated database", {
@@ -79,7 +79,7 @@ if (!connectionString) {
     }
   });
 
-  test("fail-closed SQL real: 0 catálogo → QUEUED (work_order_id NULL); ≥2 catálogos → QUEUED (NUNCA chuta)", async () => {
+  test("fail-closed SQL real: 0 catálogo → RECUSADO; ≥2 catálogos → RECUSADO (NUNCA chuta); nada é gravado", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     // (a) 0 catálogo de custódia
     const sa = uniq();
@@ -93,18 +93,16 @@ if (!connectionString) {
     try {
       const none = buildService(ctxNone.tenantId);
       const rNone = await none.service.requestRemoval({ authorization: `Bearer ${await none.sessionFor(credNone)}`, body: { plate: "AAA1A11" }, ip: "203.0.113.7" });
-      assert.equal(rNone.kind, "ok");
+      assert.equal(rNone.kind, "service_unavailable");
       const reqNone = await selectRequests(client, ctxNone.tenantId);
-      assert.equal(reqNone.length, 1);
-      assert.equal(reqNone[0].work_order_id, null, "0 catálogo → ENFILEIRADA (sem OS)");
+      assert.equal(reqNone.length, 0, "0 catálogo → nada gravado");
       assert.equal(await countWorkOrders(client, ctxNone.tenantId), 0);
 
       const two = buildService(ctxTwo.tenantId);
       const rTwo = await two.service.requestRemoval({ authorization: `Bearer ${await two.sessionFor(credTwo)}`, body: { plate: "BBB2B22" }, ip: "203.0.113.8" });
-      assert.equal(rTwo.kind, "ok");
+      assert.equal(rTwo.kind, "service_unavailable");
       const reqTwo = await selectRequests(client, ctxTwo.tenantId);
-      assert.equal(reqTwo.length, 1);
-      assert.equal(reqTwo[0].work_order_id, null, "≥2 catálogos → ENFILEIRADA (NUNCA chuta um catálogo)");
+      assert.equal(reqTwo.length, 0, "≥2 catálogos → nada gravado (NUNCA chuta um catálogo)");
       assert.equal(await countWorkOrders(client, ctxTwo.tenantId), 0);
     } finally {
       await teardown(client, ctxNone.tenantId);

@@ -513,7 +513,7 @@ function renderAuthenticated(): void {
 // ── SOLICITAR REMOÇÃO (18b) ──────────────────────────────────────────────────────────────────────────────────────
 // Formulário: placa (obrigatória) → local (opcional) → fundamento (opcional) → confirmação. A sessão JWE do login
 // autoriza (Bearer); o órgão vem da credencial (nunca digitado aqui — anti-spoof).
-function renderRemovalForm(error = ""): void {
+function renderRemovalForm(error = "", typed?: RemovalInput): void {
   if (!root) return;
   viewSeq += 1;
   if (!authoritySession) {
@@ -539,6 +539,12 @@ function renderRemovalForm(error = ""): void {
     placeholder: "Fundamento legal da remoção (opcional)",
   });
   basisInput.setAttribute("aria-label", "Fundamento legal");
+
+  if (typed) {
+    plateInput.value = typed.plate;
+    locationInput.value = typed.location ?? "";
+    basisInput.value = typed.legalBasis ?? "";
+  }
 
   const errorNode = el("p", { class: "form-error", role: "alert" }, [error]);
   const submit = el("button", { class: "btn-primary", type: "submit" }, ["Solicitar remoção"]);
@@ -608,15 +614,19 @@ function runRemoval(input: RemovalInput): void {
       if (err) err.textContent = "Sua sessão expirou. Entre novamente para continuar.";
       return;
     }
+    if (outcome.kind === "not_registered") {
+      renderRemovalForm(outcome.message, input);
+      return;
+    }
     if (outcome.kind === "rate_limited") {
-      renderRemovalForm("Muitas solicitações em pouco tempo. Aguarde alguns minutos e tente novamente.");
+      renderRemovalForm("Muitas solicitações em pouco tempo. Aguarde alguns minutos e tente novamente.", input);
       return;
     }
     if (outcome.kind === "invalid") {
-      renderRemovalForm("Verifique os dados informados e tente novamente.");
+      renderRemovalForm("Verifique os dados informados e tente novamente.", input);
       return;
     }
-    renderRemovalForm("Não foi possível enviar a solicitação. Verifique sua conexão e tente novamente.");
+    renderRemovalForm("Não foi possível enviar a solicitação. Verifique sua conexão e tente novamente.", input);
   });
 }
 
