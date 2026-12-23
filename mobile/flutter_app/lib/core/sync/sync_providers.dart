@@ -217,16 +217,20 @@ final workOrderSyncBatchApiProvider = Provider<WorkOrderSyncBatchApi>((ref) {
   return DioWorkOrderSyncBatchApi(sessionHttpClient(ref, config));
 });
 
-final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>(
-  (ref) {
-    final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
-    return WorkOrderSyncReplayService(
-      queue: ref.watch(replaySyncQueueRepositoryProvider),
-      api: ref.watch(workOrderSyncBatchApiProvider),
-      entityUpdater: buildWorkOrderSyncEntityUpdater(store),
-    );
-  },
-);
+final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>((
+  ref,
+) {
+  final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
+  return WorkOrderSyncReplayService(
+    queue: ref.watch(replaySyncQueueRepositoryProvider),
+    api: ref.watch(workOrderSyncBatchApiProvider),
+    entityUpdater: buildWorkOrderSyncEntityUpdater(store),
+    // Fatia B — foto antiga (sem `local_id`) de OS criada sem internet: o aceite
+    // da criação resolve o `workOrderLocalId` pelo `local_evidence_id` no store.
+    evidenceLocalResolver: (localEvidenceId) async =>
+        (await store.findEvidence(localEvidenceId))?.workOrderLocalId,
+  );
+});
 
 final inventorySyncBatchApiProvider = Provider<InventorySyncBatchApi>((ref) {
   final config = ref.watch(authenticatedApiConfigProvider);

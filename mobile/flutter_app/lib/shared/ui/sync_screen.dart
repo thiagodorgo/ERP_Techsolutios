@@ -353,7 +353,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 : '${_actionLabel(s.type)}: o envio não foi '
                                       'confirmado em ${s.retryCount} tentativas. '
                                       'Tentar de novo devolve este item à fila.'
-                                      '${canDiscardSyncAction(s.type) ? ' Descartar encerra sem novo envio.' : ' Despesas não podem ser descartadas: o lançamento fica guardado até ser enviado.'}',
+                                      '${canDiscardSyncAction(s.type) ? ' Descartar encerra sem novo envio.' : _nonDiscardableMessage(s.type)}',
                             leftLabel: 'Descartar',
                             rightLabel: 'Tentar de novo',
                             showLeft: canDiscardSyncAction(s.type),
@@ -466,7 +466,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                 body: blockedOtherEmployeeExpense
                                     ? '${_actionLabel(l.type)} — Lançamento de outro usuário: só ele pode assumir.'
                                     : '${_actionLabel(l.type)}: lançamento gravado antes da separação por usuário. '
-                                          '${canDiscard ? 'Assumir vincula ao seu usuário; Descartar encerra sem novo envio.' : 'Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.'}',
+                                          '${canDiscard ? 'Assumir vincula ao seu usuário; Descartar encerra sem novo envio.' : _legacyNonDiscardableMessage(l.type)}',
                                 leftLabel: 'Descartar',
                                 rightLabel: 'Assumir',
                                 showLeft: canDiscard,
@@ -557,6 +557,18 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
 const _kCreationNotConfirmed =
     'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+
+/// Fatia A — texto do cartão encalhado quando a ação não oferece "Descartar".
+String _nonDiscardableMessage(String type) =>
+    type == WorkOrderSyncActionTypes.create
+    ? ' Esta OS não pode ser descartada: fica guardada neste aparelho até ser enviada.'
+    : ' Despesas não podem ser descartadas: o lançamento fica guardado até ser enviado.';
+
+/// Fatia A — texto do cartão legado (sem dono) quando a criação de OS não oferece "Descartar".
+String _legacyNonDiscardableMessage(String type) =>
+    type == WorkOrderSyncActionTypes.create
+    ? ' Esta OS não pode ser descartada: toque Assumir para vinculá-la ao seu usuário.'
+    : ' Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.';
 
 /// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
 String _creationConflictBody(SyncAction action, String reason) {

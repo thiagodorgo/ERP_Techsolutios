@@ -68,6 +68,13 @@ typedef WorkOrderSyncEntityUpdater =
       SyncStatus status,
     );
 
+/// Resolve o `workOrderLocalId` de uma evidência de OS a partir do
+/// `local_evidence_id` — usado para mapear FOTOS ANTIGAS (gravadas antes da
+/// correção, sem `local_id` no payload) quando a criação da OS é aceita e o
+/// servidor devolve o id real. Sem resolver, essas fotos ficariam "não prontas".
+typedef WorkOrderEvidenceLocalResolver =
+    Future<String?> Function(String localEvidenceId);
+
 // ── Batch API interface + implementations ────────────────────────────────────
 
 abstract class ExpenseSyncBatchApi {
@@ -1269,16 +1276,19 @@ class WorkOrderSyncReplayService {
     this.maxRetry = 5,
     WorkOrderSyncEntityUpdater? entityUpdater,
     TowIntakeDraftStore? towIntakeDraftStore,
+    WorkOrderEvidenceLocalResolver? evidenceLocalResolver,
   }) : _queue = queue,
        _api = api,
        _entityUpdater = entityUpdater,
-       _towIntakeDraftStore = towIntakeDraftStore;
+       _towIntakeDraftStore = towIntakeDraftStore,
+       _evidenceLocalResolver = evidenceLocalResolver;
 
   final SyncQueueRepository _queue;
   final WorkOrderSyncBatchApi _api;
   final int maxRetry;
   final WorkOrderSyncEntityUpdater? _entityUpdater;
   final TowIntakeDraftStore? _towIntakeDraftStore;
+  final WorkOrderEvidenceLocalResolver? _evidenceLocalResolver;
 
   TowIntakeDraftStore get _intakeDraftStore =>
       _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
@@ -1479,8 +1489,31 @@ class WorkOrderSyncReplayService {
     if (localId == null || serverId.trim().isEmpty) return;
     final actions = await _queue.actionsForTenant(tenantId);
     for (final action in actions) {
-      if (action.type == WorkOrderSyncActionTypes.create ||
-          action.payload['local_id'] != localId ||
+      if (action.type == WorkOrderSyncActionTypes.create) continue;
+
+      // Foto de OS: refere a OS por `work_order_id` (o id REAL). A criação aceita
+      // injeta o id que o servidor devolveu; sem ele a foto fica "não pronta" para
+      // sempre e o arquivo nunca sobe. Vale para a foto nova (com `local_id`) e para
+      // a antiga (só `local_evidence_id`, resolvida pelo store).
+      if (action.type == EvidenceSyncActionTypes.workOrderPhoto) {
+        final photoWorkOrderId = _readBackendWorkOrderId(
+          action.payload['work_order_id'],
+        );
+        if (photoWorkOrderId != null) continue;
+        final ownerLocalId = action.payload['local_id'];
+        final resolved = ownerLocalId == localId
+            ? localId
+            : await _resolveEvidenceLocal(action);
+        if (resolved != localId) continue;
+        await _queue.update(
+          action.copyWith(
+            payload: {...action.payload, 'work_order_id': serverId},
+          ),
+        );
+        continue;
+      }
+
+      if (action.payload['local_id'] != localId ||
           _readBackendWorkOrderId(action.payload['server_id']) != null) {
         continue;
       }
@@ -1488,6 +1521,19 @@ class WorkOrderSyncReplayService {
         action.copyWith(payload: {...action.payload, 'server_id': serverId}),
       );
     }
+  }
+
+  /// Resolve o `workOrderLocalId` de uma foto antiga (sem `local_id` no payload)
+  /// a partir do `local_evidence_id`. Sem resolver cadastrado, a foto antiga não
+  /// é mapeada (e permanece "não pronta", como hoje).
+  Future<String?> _resolveEvidenceLocal(SyncAction action) async {
+    final resolver = _evidenceLocalResolver;
+    if (resolver == null) return null;
+    final localEvidenceId = action.payload['local_evidence_id'];
+    if (localEvidenceId is! String || localEvidenceId.trim().isEmpty) {
+      return null;
+    }
+    return resolver(localEvidenceId.trim());
   }
 
   /// EM-M1003-B-R5 — decide, com o resultado TIPADO do replay (nunca "HTTP 2xx

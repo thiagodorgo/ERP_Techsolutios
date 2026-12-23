@@ -20,6 +20,7 @@ import '../../../core/sync/sync_action_factory.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
+import '../../../core/sync/sync_stalled_resolver.dart';
 import '../../../core/telemetry/telemetry_providers.dart';
 import '../../checklists/data/checklist_local_store.dart';
 import '../../checklists/data/checklist_repository.dart';
@@ -262,6 +263,10 @@ class WorkOrderRepository extends ChangeNotifier {
     // tem lugar no aparelho: sai já no `load()`, sob a trava.
     if (!_allowSeedOrders) {
       await _serial(_purgeFabricatedOrders);
+      // Fatia A — criação de OS descartada ANTES desta correção: se a OS ainda
+      // está no aparelho, a ação volta à fila ("Enviar de novo") com a mesma
+      // `client_action_id` (uma OS só no servidor).
+      await _serial(_resurrectDiscardedWorkOrderCreations);
     }
 
     final stored = await _localStore.loadWorkOrders();
@@ -434,6 +439,37 @@ class WorkOrderRepository extends ChangeNotifier {
     }
     final refreshed = await _localStore.loadWorkOrders();
     _orders = refreshed.where((o) => o.tenantId == tenantId).toList();
+  }
+
+  /// Fatia A — reconciliação da fila antiga: uma criação de OS que foi descartada
+  /// (`synced` + `DISCARDED_BY_TECHNICIAN`) ANTES desta correção volta para a fila
+  /// (`pending`) SE a OS ainda estiver no aparelho. Reusa a MESMA `client_action_id`
+  /// (uma OS só no servidor) e preserva dono e conteúdo do envio.
+  Future<void> _resurrectDiscardedWorkOrderCreations() async {
+    final tenantId = _session.activeTenant.tenantId;
+    final localIds = <String>{
+      for (final row in await _localStore.loadWorkOrders())
+        if (row.tenantId == tenantId) row.localId,
+    };
+    if (localIds.isEmpty) return;
+    for (final action in await _syncQueue.actionsForTenant(tenantId)) {
+      if (action.type != WorkOrderSyncActionTypes.create) continue;
+      if (action.status != SyncStatus.synced ||
+          action.lastErrorCode != syncDiscardedErrorCode) {
+        continue;
+      }
+      final localId = action.payload['local_id'];
+      if (localId is! String || !localIds.contains(localId.trim())) continue;
+      await _syncQueue.update(
+        action.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
+      );
+    }
   }
 
   Future<WorkOrder?> _reloadRow(String localId) async {
@@ -1108,6 +1144,9 @@ class WorkOrderRepository extends ChangeNotifier {
       clientActionId: evidenceLocalId,
       payload: {
         'local_evidence_id': evidenceLocalId,
+        // `local_id` aponta a OS enquanto ela ainda não tem id real: o aceite da
+        // criação injeta `work_order_id` e a foto sobe pelo id devolvido (Fatia B).
+        'local_id': workOrderLocalId,
         if (wo.serverId != null && wo.serverId!.trim().isNotEmpty)
           'work_order_id': wo.serverId!.trim(),
         'kind': 'photo',
