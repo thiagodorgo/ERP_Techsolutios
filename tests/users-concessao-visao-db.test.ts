@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-CONCESSAO-PAINEL (plano §2.3, §4 e §7.3; Emenda 2, E2-3) — a concessão ESTREITA da "Visão da organização" no
@@ -87,21 +88,9 @@ if (!connectionString) {
       const papelGlobal = async (key: string): Promise<string> => {
         const existente = papeis.get(key);
         if (existente) return existente;
-        const id = await admin.$transaction(async (tx) => {
+        const { id: roleId } = await ensureSharedGlobalRole(admin, { key });
+        await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
-          const achado = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-            "SELECT id FROM roles WHERE key = $1 AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
-            key,
-          );
-          const roleId =
-            achado[0]?.id ??
-            (
-              await tx.$queryRawUnsafe<Array<{ id: string }>>(
-                "INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, $1, $2, 'system') RETURNING id",
-                key,
-                `Papel ${key}`,
-              )
-            )[0].id;
           for (const permissao of (ROLE_PERMISSIONS as Record<string, readonly string[]>)[key]) {
             const [{ id: pid }] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
               "INSERT INTO permissions (key, description) VALUES ($1, $1) ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key RETURNING id",
@@ -113,10 +102,9 @@ if (!connectionString) {
               pid,
             );
           }
-          return roleId;
         });
-        papeis.set(key, id);
-        return id;
+        papeis.set(key, roleId);
+        return roleId;
       };
       for (const k of ["tenant_admin", "manager", "field_technician", "support", ORG_VIEW]) await papelGlobal(k);
 
@@ -234,6 +222,11 @@ if (!connectionString) {
       const osX = await http("POST", "/api/v1/work-orders", h(u.gestor), { title: "TITCANX", priority: "urgent" });
       assert.equal(osX.s, 201, `OS-X: ${osX.text}`);
       const osXId = osX.j.data.id as string;
+      // O pátio da OS é o pátio padrão da unidade do órgão ligada a ela: aqui, um pátio da filial de S (OS sem pátio não é lida por
+      // quem tem alcance de filial).
+      const patio = await admin.yard.create({ data: { tenant_id: A, branch_id: filial, name: "Pátio A", address: "Rua Sintética" } });
+      const unidade = await admin.authorityUnit.create({ data: { tenant_id: A, kind: "UOP", name: "Unidade A", default_yard_id: patio.id } });
+      await admin.workOrder.update({ where: { id: osXId }, data: { authority_unit_id: unidade.id } });
       const [{ n: totalDaOrg }] = await sql<{ n: number }>("SELECT count(*)::int AS n FROM work_orders WHERE tenant_id = $1::uuid", A);
       assert.equal(totalDaOrg, 1);
       const rInex = await http("GET", `/api/v1/work-orders/${randomUUID()}`, h(u.S));
@@ -439,7 +432,7 @@ if (!connectionString) {
           db = createPrismaClient(alvoUrl.toString());
           const q = <T = Record<string, unknown>>(texto: string, ...p: unknown[]) => db!.$queryRawUnsafe<T[]>(texto, ...p);
           const [{ id: T }] = await q<{ id: string }>("INSERT INTO tenants (name, slug) VALUES ('ov-descartavel', 'ov-descartavel') RETURNING id");
-          const [{ id: suporte }] = await q<{ id: string }>("INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, 'support', 'Suporte', 'system') RETURNING id");
+          const { id: suporte } = await ensureSharedGlobalRole(db, { key: "support" });
           const [{ id: alvo }] = await q<{ id: string }>("INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'Alvo', 'ov-alvo@example.com') RETURNING id", T);
           await q("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", T, alvo, suporte);
           const servico = servicoNo(db);
@@ -462,7 +455,7 @@ if (!connectionString) {
           assert.deepEqual(await contagens(), antes, "D-PAPEL-AUSENTE: nada gravado");
 
           // D-AUDITA (falha): com o papel provisionado e a gravação da auditoria recusada pelo banco, a concessão se desfaz.
-          await q("INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, $1, 'Visão da organização', 'system')", ORG_VIEW);
+          await ensureSharedGlobalRole(db, { key: ORG_VIEW });
           await db.$executeRawUnsafe(
             "CREATE FUNCTION ov_recusa_auditoria() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'auditoria recusada (teste)'; END $$",
           );

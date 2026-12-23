@@ -9,6 +9,8 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION_NAME = "20261223150007_users_grant_organization_view";
@@ -121,10 +123,7 @@ if (!connectionString) {
     assert.equal(applied[0]?.n, 1);
 
     for (const role of SEEDED_ROLES) {
-      await db.$executeRawUnsafe(
-        `INSERT INTO roles (key, name, scope) VALUES ($1, $1, 'system')`,
-        role,
-      );
+      await ensureSharedGlobalRole(db, { key: role, name: role });
     }
 
     rolePermissionsBeforeApply = await rolePermissionCount();

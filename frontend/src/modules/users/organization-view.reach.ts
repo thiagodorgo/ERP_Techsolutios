@@ -1,5 +1,5 @@
 // B-USERS-CONCESSAO-PAINEL (F5b, conferência visual de 20/11) — o que a "Visão da organização" alarga, MEDIDO e não de
-// memória. O papel `organization_view` não tem chave nenhuma: ele só leva à organização inteira as leituras de OS que o
+// memória. O papel `organization_view` não tem chave nenhuma: ele só alarga, no alcance da pessoa, as leituras de OS que o
 // perfil da pessoa JÁ tem (`WORK_ORDER_READ_SCOPE.organization_view = "tenant_wide"`). Por isso o que a tela promete
 // depende das chaves de leitura de cada perfil, que esta tabela copia do catálogo do servidor
 // (`resolvePermissionsForRoles`, `src/modules/core-saas/permissions/catalog.ts`). O guarda

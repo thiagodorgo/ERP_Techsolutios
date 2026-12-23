@@ -466,13 +466,13 @@ test("F-GESTOR-VE-CONTROLE — users.read + a chave de conceder, sem users.manag
     const description = elements(modal, (el) => el.getAttribute("id") === describedBy)[0];
     assert.equal(
       squash(description).trim(),
-      "Mostra da organização inteira, de todos os pátios, o que o perfil da pessoa já mostra só das ordens de serviço dela. Não dá permissão nova e não muda o que ela pode alterar.",
+      "Mostra, dos pátios que a pessoa alcança, as ordens de serviço que hoje ela só vê quando está escalada. Sem pátio gravado, ela continua vendo só as ordens dela. Não dá permissão nova e não muda o que ela pode alterar.",
     );
     // A descrição não promete módulo nenhum (o papel não tem chave): a lista exata vem do efeito por perfil.
     assert.doesNotMatch(squash(description), /despachos|aprovações|vistorias|painel/);
     assert.match(
       squash(modal),
-      /Hoje vê só as ordens de serviço em que está escalado\. Com a visão, passa a ver da organização inteira as ordens de serviço, as aprovações, as vistorias, os despachos e o painel, sem poder alterá-las\./,
+      /Hoje vê só as ordens de serviço em que está escalado\. Com a visão, passa a ver as ordens de serviço e os despachos dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira, sem poder alterá-las\./,
     );
     assert.match(squash(modal), /Vale a partir do próximo clique; a pessoa não precisa entrar de novo\./, "Q1 = (a)");
     assert.equal(elements(page.host, (el) => el.getAttribute("id") === "user-field-name").length, 0, "o formulário de edição não aparece");
@@ -611,20 +611,20 @@ test("F-TEXTOS — o efeito por perfil (Emenda 1: o técnico vê OS, vistorias e
   // checklist_runs:read e dashboard:read, e NÃO tem field_dispatch:read.
   assert.equal(
     organizationViewEffect(["technician"], true),
-    "Vê da organização inteira as ordens de serviço, as aprovações, as vistorias e o painel. Os despachos, não: o perfil não os mostra. Continua alterando só as ordens de serviço em que está escalado.",
+    "Vê as ordens de serviço dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira. Os despachos, não: o perfil não os mostra. Continua alterando só as ordens de serviço em que está escalado.",
   );
   assert.equal(
     organizationViewEffect(["technician"], false),
-    "Hoje vê só as ordens de serviço em que está escalado. Com a visão, passa a ver da organização inteira as ordens de serviço, as aprovações, as vistorias e o painel, sem poder alterá-las. Os despachos, não: o perfil não os mostra.",
+    "Hoje vê só as ordens de serviço em que está escalado. Com a visão, passa a ver as ordens de serviço dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira, sem poder alterá-las. Os despachos, não: o perfil não os mostra.",
   );
   assert.equal(
     organizationViewEffect(["field_technician"], true),
-    "Vê da organização inteira as ordens de serviço, as aprovações, as vistorias, os despachos e o painel. Continua alterando só as ordens de serviço em que está escalado.",
+    "Vê as ordens de serviço e os despachos dos pátios que alcança; e as aprovações, as vistorias e o painel da empresa inteira. Continua alterando só as ordens de serviço em que está escalado.",
   );
-  assert.equal(organizationViewEffect(["manager"], false), "Para este perfil nada muda: ele já vê a organização.");
-  assert.equal(organizationViewEffect(["support"], true), "Para este perfil nada muda: ele já vê a organização.");
-  assert.equal(organizationViewEffect(["tenant_admin", "field_technician"], true), "Para este perfil nada muda: ele já vê a organização.");
-  assert.match(organizationViewEffect(["field_dispatcher", "field_technician"], false), /as vistorias só das suas. Com a visão, passa a ver também as vistorias da organização inteira/);
+  assert.equal(organizationViewEffect(["manager"], false), "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.");
+  assert.equal(organizationViewEffect(["support"], true), "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.");
+  assert.equal(organizationViewEffect(["tenant_admin", "field_technician"], true), "Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado.");
+  assert.match(organizationViewEffect(["field_dispatcher", "field_technician"], false), /as vistorias só das suas. Com a visão, passa a ver também as vistorias da empresa inteira/);
   assert.equal(organizationViewSessionNote(true), "Vale a partir do próximo clique; você não precisa entrar de novo.");
 
   const { mockSession } = await import("../src/mocks/auth/context");
@@ -633,7 +633,7 @@ test("F-TEXTOS — o efeito por perfil (Emenda 1: o técnico vê OS, vistorias e
     await mine.press(rowOf(mine.host, "Eu Mesmo"), "linha");
     await mine.press(byLabel(mine.host, "Visão da organização de Eu Mesmo"), "botão da visão (si)");
     assert.match(squash(dialogOf(mine.host)), /Vale a partir do próximo clique; você não precisa entrar de novo\./);
-    assert.match(squash(dialogOf(mine.host)), /Para este perfil nada muda: ele já vê a organização\./);
+    assert.match(squash(dialogOf(mine.host)), /Para este perfil nada muda: a visão só serve a quem vê apenas as ordens de serviço em que está escalado\./);
   } finally {
     await mine.unmount();
   }
