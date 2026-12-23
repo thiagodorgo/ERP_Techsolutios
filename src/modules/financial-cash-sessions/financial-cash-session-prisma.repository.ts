@@ -11,36 +11,44 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
   constructor(private readonly prisma: PrismaClient) {}
 
   run<T>(tenantId: string, work: (ctx: CashSessionTransaction) => Promise<T>): Promise<T> {
-    return withTenantRls(this.prisma, tenantId, async (tx) => work(this.context(tx)));
+    return withTenantRls(this.prisma, tenantId, async (tx) => work(new PrismaCashSessionRepository(tx).context()));
   }
+}
 
-  private context(tx: Prisma.TransactionClient): CashSessionTransaction {
+/**
+ * As leituras e escritas do caixa. Nasce só dentro do `withTenantRls` de `run`, já ligada à transação que fixou a
+ * organização: é isso que a guarda dos acessos prova, e por isso não é uma função que recebe a transação de quem chama.
+ */
+class PrismaCashSessionRepository {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  context(): CashSessionTransaction {
     return {
       canAccessYard: async (tenantId, userId, yardId) =>
-        canAccessRequiredYard(await readEffectiveReachInTx(tx, { tenantId, userId }), yardId),
+        canAccessRequiredYard(await readEffectiveReachInTx(this.tx, { tenantId, userId }), yardId),
       findLinkedAccount: async (tenantId, accountId, yardId) => {
-        if (!(await linkedYardIdsTx(tx, tenantId, accountId)).includes(yardId)) return undefined;
-        const account = await tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { is_active: true } });
+        if (!(await linkedYardIdsTx(this.tx, tenantId, accountId)).includes(yardId)) return undefined;
+        const account = await this.tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { is_active: true } });
         return account ? { isActive: account.is_active } : undefined;
       },
       findCurrent: async (tenantId, yardId, accountId) => {
-        const row = await tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, account_id: accountId, status: "open" } });
+        const row = await this.tx.financialCashSession.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, account_id: accountId, status: "open" } });
         return row ? map(row) : undefined;
       },
       findOpenForUpdate: async (tenantId, cashSessionId) => {
-        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        const rows = await this.tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM financial_cash_sessions
            WHERE tenant_id = ${tenantId}::uuid AND id = ${cashSessionId}::uuid AND status = 'open'
            FOR UPDATE
         `;
         if (rows.length !== 1) return undefined;
-        const row = await tx.financialCashSession.findUnique({ where: { tenant_id_id: { tenant_id: tenantId, id: cashSessionId } } });
+        const row = await this.tx.financialCashSession.findUnique({ where: { tenant_id_id: { tenant_id: tenantId, id: cashSessionId } } });
         return row ? map(row) : undefined;
       },
       create: async (input) => {
         try {
           return map(
-            await tx.financialCashSession.create({
+            await this.tx.financialCashSession.create({
               data: {
                 tenant_id: input.tenantId,
                 yard_id: input.yardId,
@@ -57,7 +65,7 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
         }
       },
       sumCashMovements: async (tenantId, cashSessionId) => {
-        const rows = await tx.$queryRaw<Array<{ inflow_cents: bigint; outflow_cents: bigint }>>`
+        const rows = await this.tx.$queryRaw<Array<{ inflow_cents: bigint; outflow_cents: bigint }>>`
           SELECT COALESCE(round(sum(amount) FILTER (WHERE direction = 'in') * 100), 0)::bigint AS inflow_cents,
                  COALESCE(round(sum(amount) FILTER (WHERE direction = 'out') * 100), 0)::bigint AS outflow_cents
             FROM financial_entries
@@ -67,7 +75,7 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
         return { inflowCents: rows[0]?.inflow_cents ?? 0n, outflowCents: rows[0]?.outflow_cents ?? 0n };
       },
       close: async (tenantId, input) => {
-        const row = await tx.financialCashSession.update({
+        const row = await this.tx.financialCashSession.update({
           where: { tenant_id_id: { tenant_id: tenantId, id: input.cashSessionId } },
           data: {
             status: "closed",
@@ -82,34 +90,34 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
         return map(row);
       },
       resolveScopeYards: async (tenantId, userId) => {
-        const scope = await readEffectiveReachInTx(tx, { tenantId, userId });
+        const scope = await readEffectiveReachInTx(this.tx, { tenantId, userId });
         return { organizationWide: scope.organizationWide, yardIds: [...scope.yardIds] };
       },
       findYardForCounter: async (tenantId, yardId) => {
-        const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { name: true, financial_account_id: true } });
+        const yard = await this.tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { name: true, financial_account_id: true } });
         return yard ? { name: yard.name, financialAccountId: yard.financial_account_id } : undefined;
       },
       findAccountForCounter: async (tenantId, accountId) => {
-        const account = await tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { name: true, is_active: true } });
+        const account = await this.tx.financialAccount.findFirst({ where: { tenant_id: tenantId, id: accountId }, select: { name: true, is_active: true } });
         return account ? { name: account.name, isActive: account.is_active } : undefined;
       },
       findSessionWithYard: async (tenantId, cashSessionId) => {
-        const row = await tx.financialCashSession.findUnique({ where: { tenant_id_id: { tenant_id: tenantId, id: cashSessionId } } });
+        const row = await this.tx.financialCashSession.findUnique({ where: { tenant_id_id: { tenant_id: tenantId, id: cashSessionId } } });
         if (!row) return undefined;
-        const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: row.yard_id }, select: { financial_account_id: true } });
+        const yard = await this.tx.yard.findFirst({ where: { tenant_id: tenantId, id: row.yard_id }, select: { financial_account_id: true } });
         return { session: map(row), yardFinancialAccountId: yard?.financial_account_id ?? null };
       },
       findUserNames: async (tenantId, userIds) => {
         const ids = [...new Set(userIds.filter((id) => id !== ""))];
         if (ids.length === 0) return new Map<string, string>();
-        const users = await tx.user.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
+        const users = await this.tx.user.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
         return new Map(users.map((user) => [user.id, user.name]));
       },
       findBoardRows: async (tenantId, yardFilter) => {
         if (yardFilter !== null && yardFilter.length === 0) return [];
         const scopeFilter =
           yardFilter === null ? Prisma.empty : Prisma.sql`AND y.id IN (${Prisma.join(yardFilter.map((yardId) => Prisma.sql`${yardId}::uuid`))})`;
-        const rows = await tx.$queryRaw<Array<CounterBoardSqlRow>>`
+        const rows = await this.tx.$queryRaw<Array<CounterBoardSqlRow>>`
           SELECT y.id::text AS yard_id,
                  y.name AS yard_name,
                  a.name AS account_name,
@@ -147,7 +155,7 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
         }));
       },
       findReceiptRows: async (tenantId, cashSessionId, limit, offset) => {
-        const rows = await tx.$queryRaw<Array<CounterReceiptSqlRow>>`
+        const rows = await this.tx.$queryRaw<Array<CounterReceiptSqlRow>>`
           SELECT e.id::text AS id,
                  round((CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS amount_cents,
                  e.occurred_at AS occurred_at,
@@ -170,7 +178,7 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
       },
       sumSessionFlows: async (tenantId, cashSessionIds) => {
         if (cashSessionIds.length === 0) return new Map();
-        const rows = await tx.$queryRaw<Array<SessionFlowsSqlRow>>`
+        const rows = await this.tx.$queryRaw<Array<SessionFlowsSqlRow>>`
           SELECT e.cash_session_id::text AS cash_session_id,
                  COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'in') * 100), 0)::bigint AS inflow_cents,
                  COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'out') * 100), 0)::bigint AS outflow_cents,

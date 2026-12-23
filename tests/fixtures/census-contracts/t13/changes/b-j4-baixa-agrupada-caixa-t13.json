@@ -1,44 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "b-j4-baixa-agrupada-caixa-t13",
-  "reason": "Registra no ratchet T13 as 15 chaves da baixa agrupada, do caixa do dia e do pátio da conta (B-J4). A leitura das contas do lote saiu da lista na etapa B: a reserva com trava é a do repositório de lançamentos, provada pelo gerador, com o motivo por chave também no guard.",
+  "reason": "Registra no ratchet T13 as 8 chaves da baixa agrupada e do pátio da conta (B-J4). As 7 do caixa do dia saíram da lista: as consultas do caixa moram numa classe que só nasce ligada à transação do `withTenantRls`. A leitura das contas do lote saiu da lista na etapa B: a reserva com trava é a do repositório de lançamentos, provada pelo gerador, com o motivo por chave também no guard.",
   "decisionRef": "B-J4-BAIXA-AGRUPADA-CAIXA",
   "operations": [
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx\tRAW-SQL($queryRaw)\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): leitura, abertura, trava ou fechamento do caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx\tRAW-SQL($queryRaw)\tfinancial_entries\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): soma do dinheiro do caixa, lida depois de travá-lo, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx.financialAccount\tfinancialAccount.findFirst\tfinancial_accounts\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): situação da conta ao abrir o caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx.financialCashSession\tfinancialCashSession.create\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): leitura, abertura, trava ou fechamento do caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx.financialCashSession\tfinancialCashSession.findFirst\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): leitura, abertura, trava ou fechamento do caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx.financialCashSession\tfinancialCashSession.findUnique\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): leitura, abertura, trava ou fechamento do caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/financial-cash-sessions/financial-cash-session-prisma.repository.ts\tPrismaFinancialCashSessionUow.context\ttx.financialCashSession\tfinancialCashSession.update\tfinancial_cash_sessions\tPARAMETRO(tx)\t×1",
-      "reason": "B-J4 (etapa A): leitura, abertura, trava ou fechamento do caixa, no `tx` do `withTenantRls` aberto por `PrismaFinancialCashSessionUow.run`, cujo setter do GUC da organização é a 1ª instrução, com `tenant_id` do ator no `where`. Provado sob papel NOSUPERUSER NOBYPASSRLS em tests/b-j4-baixa-agrupada-caixa-db.test.ts (T-J4-05, T-J4-10, T-J4-19)."
-    },
     {
       "kind": "add",
       "key": "L1\tsrc/modules/financial-entries/financial-entry-prisma.repository.ts\t-.linkedYardIdsTx\tclient\tRAW-SQL($queryRaw)\tfinancial_account_yards\tPARAMETRO(client)\t×1",
