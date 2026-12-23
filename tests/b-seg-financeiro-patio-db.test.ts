@@ -778,7 +778,7 @@ if (!connectionString) {
       w.tenantId, w.y1,
     );
     assert.deepEqual([Number(sql!.cents), Number(sql!.alien)], [net, 0], "a soma bate no banco, toda no pátio");
-    ok(await call(me, "POST", `/financial-cash-sessions/${session}/close`, { closing_amount: 60.05 }));
+    ok(await call(me, "POST", `/financial-cash-sessions/${session}/close`, { counted_amount: 60.05 }));
   });
 
   test("T-FP-23 com sessão real, a trava por área deixa entrar e o alheio responde como o inexistente", async () => {
