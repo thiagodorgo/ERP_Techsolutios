@@ -59,6 +59,9 @@ export type InventoryItem = {
   readonly salePrice: number | null;
   readonly description: string | null;
   readonly isActive: boolean;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal do contrato: false = ator restrito por pátio/filial
+  // (custo/preço vêm null e o formulário esconde/não envia Compra/Venda). Ausente em mock/legado vira true.
+  readonly costsVisible: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -105,6 +108,8 @@ export type InventoryItemsData = {
   readonly pagination: InventoryPagination;
   readonly source: InventorySource;
   readonly fallbackReason?: string;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal do topo da lista (a lista vazia guarda aqui).
+  readonly costsVisible: boolean;
 };
 
 export type StockMovementsData = {

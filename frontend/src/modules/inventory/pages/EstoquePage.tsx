@@ -111,7 +111,7 @@ export function EstoquePage() {
     [belowMinOnly, needsReorderOnly],
   );
 
-  const { items, pagination, source: itemsSource, loading, error, refresh } = useInventoryItems(itemsFilters);
+  const { items, pagination, source: itemsSource, costsVisible, loading, error, refresh } = useInventoryItems(itemsFilters);
   const {
     items: movements,
     pagination: movementsPagination,
@@ -393,6 +393,7 @@ export function EstoquePage() {
           key={editingItem?.id ?? "new"}
           item={editingItem}
           context={context}
+          costsVisible={costsVisible}
           onClose={() => {
             setItemFormOpen(false);
             setEditingItem(null);

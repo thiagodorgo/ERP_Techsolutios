@@ -325,6 +325,7 @@ export function EstoqueDetailPage() {
           key={item.id}
           item={item}
           context={context}
+          costsVisible={item.costsVisible ?? true}
           onClose={() => setItemFormOpen(false)}
           onSaved={() => {
             setItemFormOpen(false);

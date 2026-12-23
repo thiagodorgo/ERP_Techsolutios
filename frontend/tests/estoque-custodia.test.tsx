@@ -94,6 +94,7 @@ function makeItem(partial: Partial<InventoryItem> = {}): InventoryItem {
     salePrice: 9,
     description: "Cabo azul",
     isActive: true,
+    costsVisible: true,
     createdAt: "2026-06-01T10:00:00.000Z",
     updatedAt: "2026-06-01T10:00:00.000Z",
     ...partial,
@@ -138,7 +139,7 @@ async function renderItemModal(permissions: readonly string[]): Promise<string> 
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <InventoryItemFormModal item={makeItem()} context={{}} onClose={() => {}} onSaved={() => {}} />
+            <InventoryItemFormModal item={makeItem()} context={{}} costsVisible onClose={() => {}} onSaved={() => {}} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>
@@ -188,7 +189,7 @@ test("modal Item (EQUIPAMENTO): oculta Compra/Venda — só PRODUTO tem preço",
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <InventoryItemFormModal item={makeItem({ itemType: "equipment" })} context={{}} onClose={() => {}} onSaved={() => {}} />
+            <InventoryItemFormModal item={makeItem({ itemType: "equipment" })} context={{}} costsVisible onClose={() => {}} onSaved={() => {}} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>

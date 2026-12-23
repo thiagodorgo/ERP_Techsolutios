@@ -194,12 +194,18 @@ export function adaptInventoryItemsResponse(response: unknown, source: Inventory
     ? response
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptInventoryItem(item)).filter((item): item is InventoryItem => Boolean(item));
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — o topo da lista carrega o sinal do ator (a lista vazia ainda o guarda).
+  const costsVisible =
+    readBoolean(dataRecord ?? {}, ["costsVisible", "costs_visible"]) ??
+    readBoolean(payload ?? {}, ["costsVisible", "costs_visible"]) ??
+    true;
 
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
     source,
     fallbackReason,
+    costsVisible,
   };
 }
 
@@ -268,6 +274,8 @@ function adaptInventoryItem(input: unknown): InventoryItem | null {
     salePrice: readNullableNumber(item, ["salePrice", "sale_price"]),
     description: readNullableString(item, ["description", "descricao"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — mock/legado sem o sinal vira true (não esconde custo em demo).
+    costsVisible: readBoolean(item, ["costsVisible", "costs_visible"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };

@@ -150,3 +150,57 @@ test("DTOs nunca expõem tenant_id; belowMin é derivado (saldo < minQuantity)",
   assert.equal(movementDto.unitCost, null);
   assert.equal(JSON.stringify(movementDto).includes("tenant-secret"), false);
 });
+
+test("DTO B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1): costsVisible=false troca custo/preço por null e marca o sinal", () => {
+  const item: InventoryItemWithSaldo = {
+    id: "item-1",
+    tenantId: "tenant-1",
+    sku: "MAT-001",
+    name: "Parafuso",
+    unit: "un",
+    minQuantity: 10,
+    maxQuantity: undefined,
+    abcClass: undefined,
+    avgCost: 12.5,
+    leadTimeDays: undefined,
+    safetyStock: undefined,
+    saldo: 4,
+    isActive: true,
+    itemType: "product",
+    isFuel: false,
+    purchasePrice: 10,
+    salePrice: 20,
+    createdAt: new Date("2026-07-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-07-01T00:00:00.000Z"),
+  };
+
+  const hidden = toInventoryItemDto(item, false) as Record<string, unknown>;
+  assert.equal(hidden.avgCost, null); // nunca 0
+  assert.equal(hidden.purchasePrice, null);
+  assert.equal(hidden.salePrice, null);
+  assert.equal(hidden.costsVisible, false);
+  assert.equal(hidden.saldo, 4); // quantidade continua igual
+
+  const visible = toInventoryItemDto(item, true) as Record<string, unknown>;
+  assert.equal(visible.avgCost, 12.5);
+  assert.equal(visible.purchasePrice, 10);
+  assert.equal(visible.salePrice, 20);
+  assert.equal(visible.costsVisible, true);
+
+  const movement: StockMovement = {
+    id: "mov-1",
+    tenantId: "tenant-1",
+    itemId: "item-1",
+    type: "entrada",
+    quantidadeSinalizada: 5,
+    unitCost: 12.5,
+    workOrderId: undefined,
+    vehicleId: undefined,
+    reason: undefined,
+    cycleCountId: undefined,
+    createdBy: "usr-1",
+    createdAt: new Date("2026-07-01T00:00:00.000Z"),
+  };
+  assert.equal((toStockMovementDto(movement, false) as Record<string, unknown>).unitCost, null);
+  assert.equal((toStockMovementDto(movement, true) as Record<string, unknown>).unitCost, 12.5);
+});

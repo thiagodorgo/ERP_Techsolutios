@@ -51,6 +51,9 @@ export function toInventoryItemDto(item: InventoryItemDtoInput, costsVisible: bo
     updatedBy: item.updatedBy ?? null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal para a tela: quem NÃO vê a organização inteira
+    // recebe custo/preço null E este false (o formulário esconde e não envia Compra/Venda).
+    costsVisible,
   };
 }
 
@@ -79,12 +82,16 @@ export function toInventoryItemListDto(result: ListInventoryItemsResult, costsVi
       salePrice: item.salePrice == null ? null : money(item.salePrice),
       description: item.description ?? null,
       createdAt: item.createdAt.toISOString(),
+      costsVisible,
     })),
     pagination: {
       limit: result.limit,
       offset: result.offset,
       total: result.total,
     },
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — sinal no topo da lista (o formulário de NOVO item
+    // também precisa saber se pode mostrar Compra/Venda; a lista vazia não tem item para inferir).
+    costsVisible,
   };
 }
 
