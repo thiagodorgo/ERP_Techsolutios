@@ -313,8 +313,6 @@ export class FieldDispatchService {
     const status = parseInitialFieldDispatchStatus(body.status);
     const idempotencyKey = parseOptionalIdempotencyKey(body.idempotencyKey);
 
-    if (!(await (await this.yardGateFor(actor))(workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
-
     // P3 — a pré-consulta vem antes de qualquer leitura de negócio e de qualquer escrita (freeze, vistoria): a repetição
     // de um pedido que já deu certo não depende do estado de hoje da OS.
     if (idempotencyKey !== undefined) {
@@ -322,6 +320,7 @@ export class FieldDispatchService {
       if (replay) return replay;
     }
 
+    if (!(await (await this.yardGateFor(actor))(workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
     await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);

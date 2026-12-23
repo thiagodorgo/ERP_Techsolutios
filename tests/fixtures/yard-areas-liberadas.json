@@ -1,11 +1,8 @@
 {
  "ABERTA": [
   "DELETE /attachments/:attachmentId",
-  "GET /approvals/:approvalId",
-  "GET /approvals/pending",
   "GET /attachments",
   "GET /attachments/:attachmentId/download",
-  "GET /dashboard/summary",
   "GET /expense-reports",
   "GET /expense-reports/:reportId",
   "GET /expense-reports/:reportId/items/:itemId/receipt",
@@ -32,8 +29,6 @@
   "PATCH /mobile/checklist-runs/:runId",
   "PATCH /operator-profiles/:profileId",
   "PATCH /provider-vehicles/:vehicleId",
-  "POST /approvals/:approvalId/approve",
-  "POST /approvals/:approvalId/reject",
   "POST /attachments",
   "POST /expense-reports",
   "POST /expense-reports/:reportId/items",

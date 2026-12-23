@@ -43,7 +43,7 @@ if (!connectionString) {
       data: { tenant_id: m.org, name: "Vistoria sintética", type: "custom", status: "published", schema: {}, published_at: new Date() },
     });
     const campo = await m.h.admin.checklistTemplateComponent.create({
-      data: { tenant_id: m.org, template_id: modelo.id, component_key: "obs", type: "text", label: "Observação", order_index: 0, config: {}, validation_rules: {}, visibility_rules: {} },
+      data: { tenant_id: m.org, template_id: modelo.id, component_key: "obs", type: "observation", label: "Observação", order_index: 0, config: {}, validation_rules: {}, visibility_rules: {} },
     });
     const os = {
       p1: await novaOs(m, "Do pátio um", { authority_unit_id: m.unidade1, status: "open" }),

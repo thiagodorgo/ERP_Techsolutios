@@ -2192,7 +2192,7 @@ export class WorkOrderService {
    * (cancelamento/decisão financeira). 404 cross-tenant · 409 replay do client_action_id.
    */
   async duplicate(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const source = await this.getWithinYards(actor, workOrderId);
+    const source = await this.getForRead(actor, workOrderId); // OS-PATIO-CRIA:porta-da-fonte
 
     // Idempotência tenant-scoped (§6): replay → 409 ANTES de consumir número de OS (nextCode). O unique
     // PARCIAL do Postgres é a rede contra corrida (P2002 → 409 no repositório Prisma).

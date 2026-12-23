@@ -1165,6 +1165,18 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /mobile/checklist-runs",
   ]),
+  // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
+  ...area({
+    area: "painel-e-aprovacoes", class: "SEPARA", owner: null,
+    reach: ["dashboard:read", "work_orders:approve", "work_orders:read"],
+    evidence: "tests/b-seg-os-patio-numeros-db.test.ts",
+  }, [
+    "GET /dashboard/summary",
+    "GET /approvals/pending",
+    "GET /approvals/:approvalId",
+    "POST /approvals/:approvalId/approve",
+    "POST /approvals/:approvalId/reject",
+  ]),
 
   // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
   ...area({
@@ -1194,17 +1206,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /field-locations/history",
     "GET /field-locations/latest",
     "POST /mobile/sync/dispatch-actions",
-  ]),
-  ...area({
-    area: "painel-e-aprovacoes", class: "ABERTA", owner: "B-SEG-OS-PATIO",
-    reach: ["dashboard:read", "work_orders:approve", "work_orders:read"],
-    evidence: null,
-  }, [
-    "GET /dashboard/summary",
-    "GET /approvals/pending",
-    "GET /approvals/:approvalId",
-    "POST /approvals/:approvalId/approve",
-    "POST /approvals/:approvalId/reject",
   ]),
   ...area({
     area: "vistorias", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F12",

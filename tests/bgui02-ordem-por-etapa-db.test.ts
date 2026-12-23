@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-GUI-02 (Emenda 2, §1.4) — A PRIMÁRIA É A COLETA, PELA ETAPA, NO POSTGRES REAL (composição de produção, Prisma).
 //
@@ -177,6 +178,7 @@ async function montarCenario(admin: any) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `bgui02-db-${nome}-${sufixo}@example.com` } });
   const [gestor, tecnico] = [await usuario("gestor"), await usuario("tecnico")];
+  await concederEmpresaInteira(admin, tenantId, gestor.id);
 
   workOrderModule.resetWorkOrderRuntimeForTests();
   checklistModule.resetChecklistRuntimeForTests();

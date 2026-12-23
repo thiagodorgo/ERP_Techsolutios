@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-07c-b1 (Ω6R-SEC-002) — o que só existe no PostgreSQL REAL:
 //   [atribuição]  `assignFromDispatch` pela composição de produção: transação Prisma (OS + linha de
@@ -403,6 +404,7 @@ async function montarCenario(connection: string) {
   const usuario = (nome: string) =>
     client.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `o6r07cb-db-${nome}-${sufixo}@example.com` } });
   const [gestor, tecnicoA, tecnicoB, tecnicoC] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-b"), await usuario("tecnico-c")];
+  await concederEmpresaInteira(client, tenantId, gestor.id);
   const perfilA = await client.operatorProfile.create({ data: { tenant_id: tenantId, user_id: tecnicoA.id, full_name: "Tecnico A" } });
   const perfilB = await client.operatorProfile.create({ data: { tenant_id: tenantId, user_id: tecnicoB.id, full_name: "Tecnico B" } });
   // tecnicoC fica SEM perfil de propósito.

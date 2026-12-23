@@ -84,8 +84,8 @@ if (!connectionString) {
       ["POST", "/geocode-destination", {}],
       ["POST", "/attachments", {}],
       ["DELETE", `/attachments/${outro}`],
-      ["POST", "/comments", { body: "Comentário" }],
-      ["PATCH", `/comments/${outro}`, { body: "Comentário" }],
+      ["POST", "/comments", { message: "Comentário" }],
+      ["PATCH", `/comments/${outro}`, { message: "Comentário" }],
       ["DELETE", `/comments/${outro}`],
       ["POST", `/comments/${outro}/tags/${outro}`],
       ["DELETE", `/comments/${outro}/tags/${outro}`],
@@ -109,7 +109,7 @@ if (!connectionString) {
       const [editada, atribuida, cancelada] = [await nova(), await nova(), await nova()];
       const respostas = {
         editar: await chamar(m, quem, `/work-orders/${editada}`, "PATCH", { title: "Título novo" }),
-        comentar: await chamar(m, quem, `/work-orders/${editada}/comments`, "POST", { body: "Comentário" }),
+        comentar: await chamar(m, quem, `/work-orders/${editada}/comments`, "POST", { message: "Comentário" }),
         quilometragem: await chamar(m, quem, `/work-orders/${editada}/mileage`, "PATCH", { mileage_start: 10 }),
         duplicar: await chamar(m, quem, `/work-orders/${editada}/duplicate`, "POST", {}),
         atribuir: await chamar(m, quem, `/work-orders/${atribuida}/assign`, "POST", { operatorId: m.tecnico.userId, userId: m.tecnico.userId }),

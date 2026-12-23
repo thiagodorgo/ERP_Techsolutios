@@ -13,6 +13,7 @@ import {
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-23 (item 23 do portão) — cancelamento da OS × escrita financeira, em PostgreSQL REAL.
@@ -590,6 +591,7 @@ async function seed(tag: string, options: { status?: string; items?: number[] } 
     tx.user.create({ data: { tenant_id: tenant.id, name: "Gestor B-SAN3-23", email: `san323-${marca}@example.com` } }),
   );
   const actor: Actor = { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: PERMISSIONS };
+  await concederEmpresaInteira(h.admin, tenant.id, user.id);
   return newWorkOrderIn({ tenantId: tenant.id, userId: user.id, workOrderId: "", status: "", itemIds: [], actor }, marca, options);
 }
 

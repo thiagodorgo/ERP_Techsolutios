@@ -8,6 +8,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-APP-ACEITE-DESPACHO — o que só o PostgreSQL REAL prova sobre a decisão do técnico enviada pelo app
 // (`POST /api/v1/mobile/sync/dispatch-actions`, `syncMobileDispatchActions`):
@@ -252,6 +253,7 @@ if (!connectionString) {
     const usuario = (nome: string) =>
       admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `aceite-app-db-${nome}-${sufixo}@example.com` } });
     const [gestor, tecnicoA, tecnicoB, tecnicoC] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-b"), await usuario("tecnico-c")];
+    await concederEmpresaInteira(admin, tenantId, gestor.id);
     const atorDe = (userId: string, role: "manager" | "field_technician") => ({
       tenantId,
       userId,

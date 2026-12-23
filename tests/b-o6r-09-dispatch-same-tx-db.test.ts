@@ -13,6 +13,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-09 · Emenda 4 (fatia 7) — a atribuição da OS DENTRO da transação do despacho (P5), sem 2ª conexão (P6), com a
 // trava decidindo igual (P7) e o DDL na fila esperando só o resto da mãe (P8). Testes-dono T26a–d, T27a/b e T29.
@@ -126,6 +127,7 @@ if (!baseConnection) {
     const usuario = async (n: string) =>
       (await prisma.user.create({ data: { tenant_id: tenant.id, name: `${n} ${sufixo}`, email: `b-o6r-09-stx-${n}-${sufixo}@example.com` } })).id;
     const gestorId = await usuario("gestor");
+    await concederEmpresaInteira(prisma, tenant.id, gestorId);
     const tecA = await usuario("tec-a");
     const tecB = await usuario("tec-b");
     const tecC = await usuario("tec-c");

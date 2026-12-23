@@ -7,6 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-09 · T15, REESCRITA pela Emenda 4 (P6) — enquanto a transação-mãe do despacho está aberta, nenhuma ida ao banco
 // do caminho usa outra conexão: o despacho conclui com o cliente GLOBAL de 1 conexão. A versão anterior media o semáforo
@@ -105,6 +106,7 @@ if (!connectionString) {
     const usuario = async (n: string) =>
       (await admin.user.create({ data: { tenant_id: tenant.id, name: `${n} ${sufixo}`, email: `b-o6r-09-pool-${n}-${sufixo}@example.com` } })).id;
     const gestorId = await usuario("gestor");
+    await concederEmpresaInteira(admin, tenant.id, gestorId);
     const tecA = await usuario("tec-a");
     const tecB = await usuario("tec-b");
     const gestao = { tenantId: tenant.id, userId: gestorId, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]), explicitPermissions: true } as never;

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-07c-a (07c-a.4 do plano v3, linha `-db`) — ESCOPO POR OBJETO NOS SUBRECURSOS DA OS, contra o PostgreSQL REAL.
 //
@@ -179,6 +180,7 @@ async function montarCenario(connection: string) {
   const usuario = (nome: string) =>
     client.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `o6r07c-db-${nome}-${sufixo}@example.com` } });
   const [gestor, tecnicoA, tecnicoB] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-b")];
+  await concederEmpresaInteira(client, tenantId, gestor.id);
   const perfilA = await client.operatorProfile.create({ data: { tenant_id: tenantId, user_id: tecnicoA.id, full_name: "Tecnico A" } });
   await client.operatorProfile.create({ data: { tenant_id: tenantId, user_id: tecnicoB.id, full_name: "Tecnico B" } });
 

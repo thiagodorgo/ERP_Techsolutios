@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-SAN3-14 — A VISTORIA DE ENTREGA NASCE NO DESPACHO, NO POSTGRES REAL (composição de produção, Prisma).
 //
@@ -150,6 +151,7 @@ async function montarCenario(admin: any) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `bsan314-db-${nome}-${sufixo}@example.com` } });
   const [gestor, tecnicoA, tecnicoB] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-b")];
+  await concederEmpresaInteira(admin, tenantId, gestor.id);
 
   workOrderModule.resetWorkOrderRuntimeForTests();
   checklistModule.resetChecklistRuntimeForTests();
