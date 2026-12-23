@@ -114,13 +114,46 @@ export type ReleaseView = {
 
 // POST /impound-processes/:id/charges/settle → { data: SettleResult } (charging:settle). §allowlist: só agregados/refs.
 export type SettleResult = {
+  /** O livro INTEIRO do processo, com o que já tinha sido pago antes. Nunca é o valor deste ato. */
   readonly settledTotal: string;
+  /** Linhas carimbadas, inclusive a diária estornada, que ninguém pagou. Nunca é "cobranças quitadas". */
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: string[];
   // B-LEG-M04-10 — o recebimento (título a receber) que a quitação criou, de `data.settlement.titleId`. `null` na
   // conciliação (devido zero, `settlement: null`) e na resposta antiga: aí não há recebimento a abrir.
   readonly titleId: string | null;
+  /** O que entrou NESTE ato (`data.settlement.amount`). `null` no acerto de valor zero: nada foi recebido. */
+  readonly amount: string | null;
+  /** O servidor reconheceu o envio repetido e devolveu o registro que já existia. */
+  readonly replayed: boolean;
+};
+
+/** O ato registrado como a tela o mostra: `chargeCount` são as cobranças pagas neste ato, as da prévia que ele confirmou. */
+export type RegisteredSettlement = SettleResult & { readonly chargeCount: number };
+
+export type SettlementPaymentMethod = "pix" | "card" | "transfer" | "boleto" | "cash";
+export type SettlementAccountProblem = "yard_account_missing" | "yard_account_inactive" | "account_currency_mismatch";
+
+// GET /impound-processes/:id/charges/settlement-preview: o que o ato aceita AGORA. Toda conta é do servidor.
+export type SettlementPreview = {
+  readonly kind: "payment" | "reconciliation" | "nothing_due";
+  readonly amount: string;
+  readonly currency: string;
+  readonly chargeCount: number;
+  readonly reversedDailyCount: number;
+  readonly account: { readonly id: string; readonly name: string } | null;
+  readonly accountProblem: SettlementAccountProblem | null;
+  readonly today: string;
+  readonly earliestPaidOn: string;
+  readonly cashSessionOpen: boolean | null;
+};
+
+export type SettlementForm = {
+  readonly clientActionId: string;
+  readonly paymentMethod: SettlementPaymentMethod | null;
+  readonly occurredAt: string;
+  readonly note: string;
 };
 
 // Entrada do "quem retira" (release:process) — nome + documento + relação. Documento é §2.8 (só comprovante).
