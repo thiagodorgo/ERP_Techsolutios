@@ -45,10 +45,24 @@ class TeamOption extends Equatable {
 
 /// Conjunto de opções de cadastro para a tela de seleção viatura/equipe.
 class RegistryOptions extends Equatable {
-  const RegistryOptions({required this.vehicles, required this.teams});
+  const RegistryOptions({
+    required this.vehicles,
+    required this.teams,
+    this.vehiclesDenied = false,
+    this.vehiclesFailed = false,
+    this.teamsFailed = false,
+  });
 
   final List<VehicleOption> vehicles;
   final List<TeamOption> teams;
+
+  /// O servidor recusou a lista de viaturas (403).
+  final bool vehiclesDenied;
+
+  /// A lista não carregou (rede, erro do servidor ou resposta inválida). É
+  /// diferente de lista vazia: o valor atual da OS segue valendo no servidor.
+  final bool vehiclesFailed;
+  final bool teamsFailed;
 
   static const RegistryOptions empty = RegistryOptions(
     vehicles: <VehicleOption>[],
@@ -56,5 +70,11 @@ class RegistryOptions extends Equatable {
   );
 
   @override
-  List<Object?> get props => [vehicles, teams];
+  List<Object?> get props => [
+    vehicles,
+    teams,
+    vehiclesDenied,
+    vehiclesFailed,
+    teamsFailed,
+  ];
 }
