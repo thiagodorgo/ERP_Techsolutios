@@ -22,6 +22,7 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { listYardsFromApi } from "../../yards/yards.service";
@@ -376,7 +377,13 @@ export function ProcessosPage() {
       vehicleTypeName={process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? null : null}
       canUpdate={canUpdate}
       canAllocate={canAllocate}
-      extra={extra}
+      extra={
+        <>
+          {extra}
+          {/* B-LEG-M07-06 — a coluna "Nota fiscal" abre a nota por aqui: a linha não tem botão. */}
+          {fiscalColumnOn && fiscalSummaries.get(process.id)?.hasNfse ? <NfseRowNotes processId={process.id} /> : null}
+        </>
+      }
     />
   );
 

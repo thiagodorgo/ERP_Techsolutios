@@ -26,7 +26,10 @@ import { issueNfse } from "../fiscal-documents.service";
 import type { FiscalDocumentsPage, FiscalRecipientRole } from "../fiscal-documents.types";
 import { buildNfseRows, countRows, type NfseChargeLine, type NfseRow } from "../nfse-process-rows";
 import { useFiscalDocuments } from "../useFiscalDocuments";
+import { isPrintable } from "../nfse-print";
+import { useNfsePrint } from "../useNfsePrint";
 import { NfseIssueForm, NfseIssueResults, acceptedText, type NfseIssueOutcome } from "./NfseIssueForm";
+import { NfsePrintAction } from "./NfsePrintAction";
 
 // B-NFSE-TELA (F3) — o painel "Notas fiscais de serviço" da ficha do processo, logo depois da Liberação (referência
 // `screen-refs/nfse-3opcoes.reference.html`; tela-modelo `ProcessoDossiePage`/`LiberacaoPanel`). Uma linha por serviço
@@ -109,6 +112,8 @@ export function NfseProcessPanel({
 
   const context = list.context;
   const refresh = list.refresh;
+  const reread = useCallback(() => refresh(true), [refresh]);
+  const print = useNfsePrint(context, reread);
   // Quem decide se a nota sai é o SERVIDOR: a lista desta tela pode estar atrasada. A intenção de reemitir (`reissue`) só
   // sai do gesto na própria linha; o lote nunca a manda, e o servidor recusa o serviço cuja última nota foi cancelada.
   const submit = useCallback(
@@ -346,6 +351,13 @@ export function NfseProcessPanel({
               <p role="note" style={{ fontSize: 12, color: "var(--color-neutral-700)", margin: "8px 0 0" }}>
                 O envio saiu, mas a prefeitura não confirmou. O sistema consulta a prefeitura antes de qualquer novo envio; a nota não é duplicada.
               </p>
+            ) : null}
+            {/* B-LEG-M07-06 — serviço com nota: Imprimir; sem nota (ou rejeitada): Emitir. Nunca os dois. A cancelada abre
+                como cancelada, e "Emitir de novo" segue sendo outro gesto. */}
+            {row.document && (isPrintable(row.document) || print.notice?.chargeId === row.chargeId) ? (
+              <div className="pat-ab-detail-actions">
+                <NfsePrintAction document={row.document} print={print} />
+              </div>
             ) : null}
             {row.reissuable ? (
               <div className="pat-ab-detail-actions">
