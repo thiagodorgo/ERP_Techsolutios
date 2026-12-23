@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M13-08 fatia 08a (T-08A-02) — o resumo por MEIO DE PAGAMENTO somado em SQL/Prisma contra o PostgreSQL REAL
@@ -126,6 +127,7 @@ async function seed(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `M1308a ${mark}`, slug: `m1308a-${mark}` } });
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 1308a", email: `${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "bank", currency: "BRL", is_active: true } }));
   return {
     tenantId: tenant.id,
@@ -138,6 +140,7 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);

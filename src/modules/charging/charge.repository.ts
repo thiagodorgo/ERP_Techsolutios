@@ -1278,6 +1278,8 @@ export function createMemorySettlementUnitRunner(
           // B-LEG-M03-08a — em memória não faz nada: a liberação de memória não tem a linha do requisito nesta unidade.
           // A prova de que `DEBTS_SETTLED` volta a pendente é o T-02, no banco.
           resetDebtsSettledRequirement: async () => undefined,
+          // B-FECHA-BALCAO-QUITACAO-TELA (C1c) — o caixa só existe no banco; em memória a resposta é "não se sabe".
+          hasOpenCashSession: async () => null,
           async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
             const process = await impound.findProcessById(tenant, processId);
             if (!process) return undefined;

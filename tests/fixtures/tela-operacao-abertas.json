@@ -30,6 +30,16 @@
       "legacy_yard_operator",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/yard-cash-sessions": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "GET /api/v1/yard-cash-sessions/:cashSessionId": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "PATCH /api/v1/yard-areas/:areaId": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
@@ -114,6 +124,16 @@
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
     ],
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/close": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/yard-cash-sessions/open": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "POST /api/v1/yards": [
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
@@ -135,6 +155,8 @@
     "GET /api/v1/service-catalog/:serviceId",
     "GET /api/v1/tariffs",
     "GET /api/v1/tariffs/:tariffId",
+    "GET /api/v1/yard-cash-sessions",
+    "GET /api/v1/yard-cash-sessions/:cashSessionId",
     "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     "PATCH /api/v1/jurisdiction-profiles/:profileId",
     "PATCH /api/v1/operations/dispatches/:dispatchId/reassign",
@@ -168,6 +190,8 @@
     "POST /api/v1/tenant/checklists",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/open",
     "POST /api/v1/yards",
     "POST /api/v1/yards/:yardId/areas"
   ],
@@ -273,6 +297,8 @@
     "GET /api/v1/work-orders/:workOrderId",
     "GET /api/v1/work-orders/:workOrderId/timeline",
     "GET /api/v1/yard-areas/:areaId/spots",
+    "GET /api/v1/yard-cash-sessions",
+    "GET /api/v1/yard-cash-sessions/:cashSessionId",
     "GET /api/v1/yards",
     "GET /api/v1/yards/:yardId",
     "GET /api/v1/yards/:yardId/areas",
@@ -364,6 +390,8 @@
     "POST /api/v1/work-orders",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/open",
     "POST /api/v1/yards",
     "POST /api/v1/yards/:yardId/areas"
   ],

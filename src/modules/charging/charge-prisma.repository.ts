@@ -1597,6 +1597,11 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);
         },
         resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
+        // B-FECHA-BALCAO-QUITACAO-TELA (C1c) — só leitura, sem travar o caixa: quem recebe em dinheiro trava e confere de novo.
+        hasOpenCashSession: async (tenant, yardId, accountId) =>
+          (await tx.financialCashSession.count({
+            where: { tenant_id: tenant, yard_id: yardId, account_id: accountId, status: "open" }, // YARD_ACCOUNT_CASH
+          })) > 0,
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),

@@ -137,6 +137,46 @@ test("T-10 em memória: mesma regra, sem auditoria repetida, e detentor sumido p
     assert.equal((await entries.list(ctx, {})).items.length, 1, "o conflito não grava nada");
   }
 
+  // (b2) C-06: o pátio do pedido entra na comparação; sem ele no pedido, vale o que o servidor carimbou; e quem perdeu o
+  //      acesso ao pátio do lançamento recebe a mesma recusa opaca, nunca o lançamento.
+  {
+    const { accounts } = setup();
+    const ctx = actor();
+    const account = await activeAccount(accounts, ctx);
+    const [yard, otherYard] = [randomUUID(), randomUUID()];
+    let reach = [yard, otherYard];
+    const entries = new FinancialEntryService(
+      getMemoryFinancialEntryRepositoryForTests(),
+      getMemoryFinancialPeriodCloseRepositoryForTests(),
+      { findAccount: async (tenantId, accountId) => getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId) },
+      () => Promise.resolve(createMemoryFinancialTitleService()),
+      undefined,
+      undefined,
+      {
+        yardAccess: {
+          resolveScope: async () => ({
+            organizationWide: false, branchIds: new Set(), yardIds: new Set(reach), teamIds: new Set(), authorityIds: new Set(),
+          }),
+          assertUsable: async () => undefined,
+          linkedYardIds: async () => [yard],
+          involvedYardIds: async () => [yard],
+        },
+      },
+    );
+    const body = corpoAvulso(account.id, { client_action_id: randomUUID() });
+    const first = await entries.createOrReplay(ctx, body);
+    assert.equal(first.entry.yardId, yard, "o servidor carimbou o único pátio da conta");
+    for (const same of [body, { ...body, yard_id: yard }, { ...body, yard_id: yard.toUpperCase() }]) {
+      const again = await entries.createOrReplay(ctx, same);
+      assert.deepEqual([again.replayed, again.entry.id], [true, first.entry.id]);
+    }
+    const opaque = (e: unknown) => isDomainError(e, 409, "client_action_conflict") && (e as { details?: unknown }).details === undefined;
+    await assert.rejects(entries.createOrReplay(ctx, { ...body, yard_id: otherYard }), opaque, "outro pátio é outro pedido");
+    reach = [otherYard];
+    await assert.rejects(entries.createOrReplay(ctx, body), opaque, "sem acesso ao pátio do lançamento");
+    await assert.rejects(entries.createOrReplay(ctx, { ...body, yard_id: yard }), opaque, "sem acesso, nem nomeando o pátio");
+  }
+
   // (c) detentor sumido: o repositório colide, mas a releitura (leitor falso) não acha o vencedor →
   //     409 ledger_conflict_retry (pede nova tentativa); NUNCA client_action_conflict (M-06 mata aqui).
   {

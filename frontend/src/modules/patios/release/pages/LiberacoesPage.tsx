@@ -14,6 +14,7 @@ import type { ProcessesFilters, ProcessListItem } from "../../processes/processe
 import { useProcesses } from "../../processes/useProcesses";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
+import { CaixaPatioBloco } from "../cash/CaixaPatioBloco";
 import { filterReleasableProcesses } from "../release.adapter";
 import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 
@@ -99,6 +100,8 @@ export function LiberacoesPage() {
           {showLegacy ? null : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
         </div>
       </header>
+
+      <CaixaPatioBloco />
 
       {canCheckLegacy ? (
         <Tabs

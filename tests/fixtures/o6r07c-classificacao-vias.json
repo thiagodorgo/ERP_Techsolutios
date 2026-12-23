@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 172
+  "n": 178
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 82
+  "n": 85
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -496,6 +496,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-accounts/:financialAccountId/statement": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-cash-sessions/current": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1711,6 +1715,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/yard-cash-sessions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/yard-cash-sessions/:cashSessionId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/yard-spots/:spotId": {
   "classe": "LEITURA",
   "n": 1
@@ -2303,6 +2315,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-cash-sessions/open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-categories": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2324,6 +2344,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/financial-periods/:period/reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/financial-title-settlement-batches": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3231,6 +3255,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yards": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3313,7 +3345,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 90
+  "n": 93
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

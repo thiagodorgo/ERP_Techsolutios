@@ -23,6 +23,7 @@ import {
 } from "./helpers/pg-barrier.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const APP_NAME = buildApplicationName("m0704c-d7");
 const baseConnectionString = process.env.DATABASE_URL;
@@ -392,7 +393,7 @@ async function snapshot(tenantId: string, processId: string): Promise<Record<str
 const TEARDOWN_TABLES = [
   "release_authority_reversals", "release_authority_decisions", "release_requirement_checks",
   "impound_presentations", "impound_releases", "impound_manual_settlement_lines", "impound_manual_settlements",
-  "financial_entries", "financial_titles", "financial_period_closes", "financial_accounts",
+  "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts",
   "fiscal_documents", "process_party_roles", "process_charges", "impound_outbox_events",
   "daily_accrual_runs", "impound_late_entry_grants", "impound_daily_suspensions", "authority_removal_requests",
   "custody_events", "impound_processes", "work_orders", "fiscal_service_classifications", "fiscal_tax_rules",
@@ -487,6 +488,7 @@ if (!connectionString) {
       // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta cadastrada do pátio do processo.
       await admin.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
       await admin.$executeRaw`UPDATE yards SET financial_account_id = ${accountId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
+      await abrirCaixa(admin, tenantId, accountId); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
       const result = await chargeService.settle(settleActor(tenantId, userId), processId, {
         account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
       });

@@ -22,6 +22,7 @@ import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
@@ -188,6 +189,7 @@ if (!connectionString) {
     // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio; os dois pátios usam a conta do
     // mundo, para os atos de quitação desta suíte seguirem decidindo só pelo recorte.
     await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     return { tenantId, yardX, yardY, areaX, areaY, profile, km, removal, account, a1: { tenantId, userId: a1 }, ao: { tenantId, userId: ao } };
   }
 
@@ -769,6 +771,7 @@ if (!connectionString) {
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     assert.equal(reply.body.data.settlement.accountId, w.account, "a baixa usou a conta lida sob a trava");
     assert.equal(updated, true);
+    await abrirCaixa(admin, w.tenantId, newAccount); // B-J4: o caixa da conta nova
 
     // Depois da troca, a conta antiga recusa e nada é gravado; a nova passa.
     await seedCharge(w, p.id);

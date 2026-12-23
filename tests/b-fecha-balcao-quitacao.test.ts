@@ -386,6 +386,36 @@ test("data: hoje vale agora, ontem vale o fim do dia, amanha recusa", async () =
   assert.equal(await entriesOf(again), 1);
 });
 
+// C1c — CA-10: o dinheiro entra no caixa aberto agora; data de outro dia é recusada antes de gravar.
+test("dinheiro: so com a data de hoje; pix segue aceitando dia anterior", async () => {
+  const late = at("2026-12-23T08:00");
+  const refused = { status: 422, reason: "settlement_cash_date_not_today" };
+  for (const day of ["2026-12-22", "2026-12-22T23:59:59-03:00", "2026-12-24T00:00:00-03:00"]) {
+    const w = await frozenFrom("2026-12-20T09:00");
+    assert.deepEqual(await failure(() => w.pay("300.00", { payment_method: "cash", occurred_at: day }, late)), refused, day);
+    assert.equal(await entriesOf(w), 0, `${day}: nada foi gravado`);
+    assert.equal((await w.lines()).some((line) => line.settledAt !== undefined), false, day);
+  }
+  const pix = await frozenFrom("2026-12-20T09:00");
+  assert.equal(receiptOf(await pix.pay("300.00", { payment_method: "pix", occurred_at: "2026-12-22" }, late)).amount, "300.00");
+
+  // Hoje, com a data, com o instante de hoje ou sem data nenhuma. 23:30 em São Paulo já é o dia seguinte em UTC.
+  const night = at("2026-12-22T23:30");
+  for (const extra of [{ occurred_at: "2026-12-22" }, { occurred_at: "2026-12-22T09:00:00-03:00" }, { occurred_at: undefined }]) {
+    const w = await frozenFrom("2026-12-20T09:00");
+    assert.equal(receiptOf(await w.pay("300.00", { payment_method: "cash", ...extra }, night)).paymentMethod, "cash", JSON.stringify(extra));
+  }
+
+  // Reenvio no dia seguinte: devolve o recibo de ontem, sem segundo recebimento.
+  const again = await frozenFrom("2026-12-20T09:00");
+  const body = { client_action_id: randomUUID(), payment_method: "cash", occurred_at: "2026-12-22" };
+  const first = receiptOf(await again.pay("300.00", body));
+  const replay = await again.pay("300.00", body, late);
+  assert.equal((replay as { replayed: boolean }).replayed, true);
+  assert.deepEqual(receiptOf(replay), first);
+  assert.equal(await entriesOf(again), 1);
+});
+
 test("data: antes do congelamento o servidor recusa", async () => {
   const w = await frozenFrom(E12);
   const refused = { status: 422, reason: "settlement_date_before_freeze" };

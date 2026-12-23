@@ -48,13 +48,27 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
-  // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
+
+  // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
+  { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
+    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/open", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/:cashSessionId/close", area: "caixa-do-patio", class: "SEPARA",
-    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+    owner: null, reach: ["financial_entries:update"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  // O caixa do balcão (B-FECHA-BALCAO-CAIXA C1a): quem quita abre, vê e fecha só o do pátio dele.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/b-fecha-balcao-caixa-db.test.ts",
+  }, [
+    "GET /yard-cash-sessions",
+    "GET /yard-cash-sessions/:cashSessionId",
+    "POST /yard-cash-sessions/open",
+    "POST /yard-cash-sessions/:cashSessionId/close",
+  ]),
 
   // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
   ...area({
