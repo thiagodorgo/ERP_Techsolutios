@@ -266,7 +266,7 @@ class WorkOrderRepository extends ChangeNotifier {
       // Fatia A — criação de OS descartada ANTES desta correção: se a OS ainda
       // está no aparelho, a ação volta à fila ("Enviar de novo") com a mesma
       // `client_action_id` (uma OS só no servidor).
-      await _serial(_resurrectDiscardedWorkOrderCreations);
+      await _serial(() => _resurrectDiscardedWorkOrderCreations());
     }
 
     final stored = await _localStore.loadWorkOrders();
