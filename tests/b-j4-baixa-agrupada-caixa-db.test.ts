@@ -662,7 +662,7 @@ if (!connectionString) {
       call(who, "POST", `/financial-titles/${await o.title(null, 10, { direction })}/pay`, { account_id: office, amount: 10, payment_method });
     const was = await o.rows();
     assert.deepEqual(reason(await create(only1, office)), [400, "yard_id_required"]);
-    assert.deepEqual(reason(await pay(only1, "receivable", "pix")), [400, "yard_id_required"]);
+    assert.deepEqual(reason(await pay(only1, "receivable", "pix")), [404, "title_not_found"]); // B-SEG-FINANCEIRO-PATIO: título sem pátio
     for (const who of [wide, only1]) assert.deepEqual(reason(await create(who, shared)), [400, "yard_id_required"]);
     assert.deepEqual(await o.rows(), was);
     for (const method of ["cash", "pix"]) {
@@ -919,7 +919,8 @@ if (!connectionString) {
     const fromBatch = async (yardId: string) => (await settle(wide, yardId, [item(await o.title(yardId), cheque(100, a))])).body.data.chequeIds[0] as string;
 
     const mine = [...(await cycle(await fromBatch(y1))), ...(await cycle((await loose({ yard_id: y1 })).body.data.id))];
-    const others = [...(await cycle(await fromBatch(y2))), ...(await cycle((await loose({})).body.data.id))];
+    const others = [...(await cycle(await fromBatch(y2))), ...(await cycle((await loose({ yard_id: y2 })).body.data.id))];
+    assert.deepEqual(reason(await loose({})), [400, "yard_id_required"], "conta de dois pátios não decide");
     const listed = await call(only1, "GET", "/financial-entries");
     assert.deepEqual(listed.body.items.map((row: { id: string }) => row.id).sort(), [...mine].sort());
     for (const id of others) assert.equal((await call(only1, "GET", `/financial-entries/${id}`)).status, 404);
