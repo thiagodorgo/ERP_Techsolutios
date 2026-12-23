@@ -582,6 +582,12 @@
   "GET /api/v1/me": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/me/account": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/me/tenants": {
     "classe": "NAO-ALCANCADA"
   },

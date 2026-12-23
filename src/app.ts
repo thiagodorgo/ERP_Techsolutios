@@ -5,6 +5,7 @@ import { createHttpLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
+import { createAccountRouter } from "./modules/account/account.routes.js";
 import {
   attachAuthenticatedActor,
   createAuthRouter,
@@ -206,6 +207,9 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
     return { organizationWide: scope.organizationWide };
   }));
+  // B-CONFIGURACOES-USUARIO (F1) — a conta da própria pessoa: /me/account e /me/preferences. Logo depois do router de
+  // `/me`, atrás do mesmo portão de sessão; pessoa e organização vêm só do token. git add src/app.ts, senão CI route_not_found.
+  app.use("/api/v1", attachAuthenticatedActor(), createAccountRouter());
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.
   app.use("/api/v1", attachAuthenticatedActor(), createSessionAdminRouter());

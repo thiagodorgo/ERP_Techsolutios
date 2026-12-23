@@ -2277,3 +2277,13 @@ no corpo é recusado. Sem credencial a base responde 403 `tenant_required`; toke
 - Portão do lote: o manifesto declara `transfers` (ver `docs/migracao-legado/manifesto-entrada.md`); o lote só segue se
   cada envio declarado é da mesma organização e do mesmo lote, está `ready` e bate em tamanho e SHA-256 (409
   `transfer_not_ready` / `transfer_mismatch`, sem escrita).
+
+# Minha conta: preferências e apelido — B-CONFIGURACOES-USUARIO (F1)
+
+Rotas da PRÓPRIA pessoa, sob `/api/v1`. **Nenhuma aceita id de pessoa ou de organização**: os dois vêm do token (o que vier no corpo, no endereço ou em cabeçalho é ignorado; corpo de `PATCH` com chave fora da lista é 422). Sem token (ou só com cabeçalho de desenvolvimento), 401. Não pedem permissão: cada pessoa só enxerga e muda o que é dela. Respostas com `Cache-Control: no-store`, sem organização, caminho, chave de armazenamento nem endereço de internet. Sem migração: as preferências ficam em `User.ui_preferences`, chave `account`.
+
+- `GET /api/v1/me/account` — `{ data: { name, email, nickname, roles[], access: { organizationWide, yards[{ id, name }] }, hasPhoto } }`. `name` é sempre o nome verdadeiro do cadastro; `nickname` é `null` sem apelido. `GET /api/v1/me` não muda (o app de campo o usa).
+- `GET /api/v1/me/preferences` — `{ data: { nickname?, colorScheme?, sidebarStart?, startPage?, pageSize?, language? } }`; só as chaves que a pessoa gravou.
+- `PATCH /api/v1/me/preferences` — grava só o que veio; `null` (ou apelido vazio) devolve a chave ao padrão. Lista fechada: `nickname` (2 a 24 letras, números, espaço, hífen e apóstrofo), `colorScheme` (`grafite`, `branca`, `preta`), `sidebarStart` (`open`, `collapsed`), `startPage` (caminho interno, começa com uma só barra), `pageSize` (20, 50 ou 100) e `language` (`pt-BR`, `es`, `en`). Erros: 422 `invalid_preference` (chave ou valor fora da lista; nada muda) e 422 `nickname_not_allowed` (formato, palavra imprópria, função ou marca do sistema, ou igual ao nome ou ao apelido de outra pessoa ativa da organização — a mensagem é só "Escolha outro apelido", sem dizer de quem é).
+- A gravação é UM `UPDATE` que junta as chaves novas à chave `account` e tira as que voltam ao padrão, sem ler antes: duas gravações ao mesmo tempo não se apagam. As gravações do cadastro de pessoas (`partyRegistry`) e dos filtros de processo (`processFilters`) seguem o mesmo formato e tocam só a chave delas. Auditoria: `account.preferences_changed` com os NOMES das chaves que mudaram, nunca os valores nem o apelido.
+- O apelido aparece só no cartão da sidebar e na própria tela de configurações; auditoria, recibo, termo, lista e documento usam o nome verdadeiro.
