@@ -162,6 +162,7 @@ if (!connectionString) {
       // `concessao`: `users.manage` por concessão individual. `perfil`: pelas linhas do próprio papel, com a tela.
       const atorCom = async (tenantId: string, roles: readonly string[], origem: "concessao" | "perfil") => {
         const user = await pessoa(tenantId, roles);
+        await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
         if (origem === "concessao") {
           await admin.userPermissionGrant.create({
             data: {

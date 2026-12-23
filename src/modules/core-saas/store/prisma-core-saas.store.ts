@@ -18,7 +18,12 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
-import { assertWriterCoversTarget, assertWriterMayTouchTarget, readEffectiveReachInTx } from "../access-scope/effective-reach.js";
+import {
+  assertWriterCoversTarget,
+  assertWriterMayTouchTarget,
+  assertWriterSeesTarget,
+  readWriterAndTargetReach,
+} from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { canManageUserTarget } from "../access-scope/user-access-scope.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
@@ -29,8 +34,8 @@ import {
   assertSelfChangeAllowed,
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
-  isUnitManager,
   lastTenantAdminError,
+  permissionKeysByRole,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
 import { toUserAuditSnapshot } from "../services/user-audit-snapshot.js";
@@ -511,7 +516,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         ...current.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
         ...current.permission_grants.map(({ permission }) => permission.key),
       ];
-      const targetWithinActorReach = isUnitManager(input.actorRoles) && (await this.isWithinActorReach(tx, input));
+      // O alcance de quem age e o da pessoa, lidos uma vez sob a trava: decidem a exceção do cargo, logo abaixo, e se a
+      // pessoa cabe no alcance de quem age.
+      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
+      const reach = await readWriterAndTargetReach(tx, writerAndTarget);
+      const targetWithinActorReach = reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser);
       assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
@@ -538,8 +547,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
       // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
-      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
-      await assertWriterMayTouchTarget(tx, writerAndTarget);
+      assertWriterMayTouchTarget(reach, input.userId); // USR-PATIO:cabe
 
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
@@ -585,8 +593,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       }
 
       // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil não deixa a pessoa alcançar mais que quem gravou. Nome e
-      // situação não mudam o alcance: para eles basta a conta feita antes.
-      if (input.roles !== undefined) await assertWriterCoversTarget(tx, writerAndTarget);
+      // situação não mudam o alcance: para eles basta a conta feita antes. Tirar perfil também não aumenta o de ninguém.
+      const addsRole = input.roles?.some((role) => !currentRoles.includes(role)) ?? false; // USR-PATIO:so-se-acrescenta
+      if (addsRole || (input.status === "active" && current.status !== "active")) await assertWriterCoversTarget(tx, writerAndTarget);
+      assertWriterSeesTarget(reach, input.userId); // USR-PATIO:ainda-ve
 
       // Step 3: audit inside the transaction — if audit fails, the update rolls back.
       const actorId = isUuid(input.actorUserId ?? "")
@@ -626,16 +636,6 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       return updatedUser;
     });
-  }
-
-  // D-DONO-2212-HIERARQUIA-PELO-CARGO — o alvo cabe inteiro no alcance de quem age: o MESMO predicado e o MESMO leitor da
-  // tela de alcance, dentro da transação da edição. Quem age sem alcance gravado não alcança ninguém.
-  private async isWithinActorReach(tx: Prisma.TransactionClient, input: UpdateUserPersistenceInput): Promise<boolean> {
-    const actorUserId = input.actorUserId ?? "";
-    if (!isUuid(actorUserId) || actorUserId === input.userId) return false;
-    const actorScope = await readEffectiveReachInTx(tx, { userId: actorUserId, tenantId: input.tenantId });
-    const targetScope = await readEffectiveReachInTx(tx, { userId: input.userId, tenantId: input.tenantId });
-    return canManageUserTarget(actorScope, targetScope, false);
   }
 
   // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão ESTREITA: acrescenta ou retira UM vínculo, o do papel
@@ -922,22 +922,6 @@ export function mapUserTeamsFromPrisma(
     name: member.team.name,
     type: member.team.type,
   }));
-}
-
-// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
-// gestor de unidade pode mudar.
-function permissionKeysByRole(
-  people: ReadonlyArray<{
-    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
-    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
-  }>,
-): string[] {
-  return people.flatMap((person) => {
-    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
-    return person.role_assignments
-      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
-      .filter((key) => !denied.has(key));
-  });
 }
 
 export function mapRoleAssignmentsFromPrisma(

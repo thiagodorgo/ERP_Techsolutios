@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+
+import { createApp } from "../src/app.js";
+import { canManageUserTarget, isSameScopeSet, resolveUserAccessScope, scopeFitsWithin, scopesNotHeld, type UserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { TENANT_ASSIGNABLE_ROLES } from "../src/modules/core-saas/permissions/catalog.js";
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
+import { assertTargetBelowActor } from "../src/modules/core-saas/services/tenant-admin-guard.js";
+import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+
+// B-USUARIOS-POR-PATIO, F1 — as regras sem banco e a rota em memória. Quem vê quem, com alcance gravado e sessão real, está
+// em tests/b-usuarios-por-patio-db.test.ts.
+
+const escopo = (...linhas: readonly UserAccessScope[]) => resolveUserAccessScope(linhas);
+const PATIO_A = { type: "YARD", resourceId: "a" } as const;
+const PATIO_B = { type: "YARD", resourceId: "b" } as const;
+const EQUIPE = { type: "TEAM", resourceId: "t" } as const;
+const recusa = (erro: unknown) => (erro as { statusCode?: number }).statusCode === 403 && (erro as { reason?: string }).reason === "target_not_manageable";
+
+test("equipe não conta no que cabe; pátio, filial e autoridade contam", () => {
+  assert.equal(scopeFitsWithin(escopo(PATIO_A, EQUIPE), escopo(PATIO_A)), true);
+  assert.equal(canManageUserTarget(escopo(PATIO_A), escopo(PATIO_A, EQUIPE), false), true);
+  assert.equal(canManageUserTarget(escopo(PATIO_A, EQUIPE), escopo(EQUIPE), false), false, "só a equipe em comum não dá a ver ninguém");
+  for (const aMais of [PATIO_B, { type: "BRANCH", resourceId: "f" }, { type: "AUTHORITY", resourceId: "o" }, { type: "ORGANIZATION", resourceId: null }] as const) {
+    assert.equal(scopeFitsWithin(escopo(PATIO_A, aMais), escopo(PATIO_A)), false, aMais.type);
+  }
+});
+
+test("manter não é dar: só o que a pessoa ainda não tem conta como dado, e ordem e repetição não mudam o conjunto", () => {
+  const a = { scopeType: "YARD", resourceId: "7D0A6C1E-0000-4000-8000-000000000001" } as const;
+  const aMinusculo = { ...a, resourceId: a.resourceId.toLowerCase() };
+  const equipe = { scopeType: "TEAM", resourceId: aMinusculo.resourceId } as const;
+  const inteira = { scopeType: "ORGANIZATION", resourceId: null } as const;
+  assert.deepEqual(scopesNotHeld([a, equipe, inteira], [aMinusculo]), [equipe, inteira], "o mesmo id em outro tipo é outra coisa");
+  assert.equal(isSameScopeSet([equipe, a, a], [aMinusculo, equipe]), true);
+  assert.equal(isSameScopeSet([a], [aMinusculo, equipe]), false, "tirar é mudar");
+  assert.equal(isSameScopeSet([a, equipe], [aMinusculo]), false, "dar é mudar");
+  assert.equal(isSameScopeSet([], []), true);
+});
+
+test("mudar o alcance e somar perfil seguem a mesma régua de cargo da edição, para todo perfil do catálogo", () => {
+  const base = { isSelf: false, heldPermissionKeys: [], changesName: false, changesStatus: false, nextRoles: undefined };
+  const passa = (agir: () => void) => {
+    try {
+      agir();
+      return true;
+    } catch (erro) {
+      assert.ok(recusa(erro), String(erro));
+      return false;
+    }
+  };
+  const placar = { passa: 0, recusa: 0 };
+  for (const ator of TENANT_ASSIGNABLE_ROLES) {
+    for (const alvo of TENANT_ASSIGNABLE_ROLES) {
+      const comum = { ...base, actorRoles: [ator], currentRoles: [alvo] };
+      const renomear = passa(() => assertTargetBelowActor({ ...comum, changesName: true }));
+      const caso = `${ator} sobre ${alvo}`;
+      assert.equal(passa(() => assertTargetBelowActor({ ...comum, changesReach: true })), renomear, `alcance · ${caso}`);
+      assert.equal(passa(() => assertTargetBelowActor({ ...comum, nextRoles: [alvo, "perfil_somado"] })), renomear, `somar · ${caso}`);
+      assert.equal(passa(() => assertTargetBelowActor({ ...comum, changesReach: false, nextRoles: [alvo] })), true, `reenviar igual · ${caso}`);
+      placar[renomear ? "passa" : "recusa"] += 1;
+    }
+  }
+  assert.ok(placar.passa > 0 && placar.recusa > 0, JSON.stringify(placar));
+  assert.doesNotThrow(() => assertTargetBelowActor({ ...base, actorRoles: ["viewer"], isSelf: true, currentRoles: ["manager"], changesReach: true }), "a própria pessoa");
+});
+
+test("a rota só tira liberação da pessoa da URL, e não chega ao serviço com a de outra", async () => {
+  const registro = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const { id: tenantId } = registro.createTenant({ name: "Organização" });
+  const pessoa = (nome: string, papel: "tenant_admin" | "operator") => registro.createUser({ tenantId, name: nome, email: `${nome}@example.com`, roles: [papel] });
+  const [admin, ana, bia] = [pessoa("admin", "tenant_admin"), pessoa("ana", "operator"), pessoa("bia", "operator")];
+  const ator = { tenantId, userId: admin.id, roles: ["tenant_admin"], permissions: [] } as never;
+  const deBia = registro.upsertUserPermissionGrant({ tenantId, userId: bia.id, permission: "customers:read", effect: "deny", reason: "motivo" }, ator);
+  const adaptador = new MemoryCoreSaasAdapter(registro);
+  const chamadas: unknown[][] = [];
+  const original = adaptador.revokeUserPermissionGrant.bind(adaptador);
+  adaptador.revokeUserPermissionGrant = async (...args) => {
+    chamadas.push(args);
+    return original(...args);
+  };
+  const servidor: Server = createApp(adaptador).listen(0);
+  try {
+    await new Promise<void>((resolve) => servidor.once("listening", resolve));
+    const base = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}/api/v1/users`;
+    const headers = { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": admin.id, "x-roles": "tenant_admin" };
+    const tirar = async (userId: string, grantId: string) => {
+      const resposta = await fetch(`${base}/${userId}/permission-grants/${grantId}`, { method: "DELETE", headers, body: JSON.stringify({ reason: "motivo" }) });
+      return { status: resposta.status, texto: await resposta.text() };
+    };
+
+    const alheia = await tirar(ana.id, deBia.id);
+    assert.equal(alheia.status, 404);
+    assert.deepEqual(alheia, await tirar(ana.id, "nao-existe"), "igual à que não existe");
+    assert.deepEqual(chamadas, [], "a recusa é da rota");
+    assert.equal(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt, null);
+
+    // O serviço em memória confere por conta própria.
+    await assert.rejects(original(deBia.id, tenantId, ator, "motivo", ana.id), (erro) => (erro as { reason?: string }).reason === "grant_not_found");
+    assert.equal(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt, null);
+
+    assert.equal((await tirar(bia.id, deBia.id)).status, 204, "controle: na pessoa certa, sai");
+    assert.ok(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt);
+
+    // Em memória não há alcance gravado: a lista vem inteira, com os dois campos novos.
+    const lista = (await (await fetch(base, { headers })).json()) as { data: Array<{ id: string; manageable: boolean }>; viewer: unknown };
+    assert.deepEqual(lista.data.map((item) => [item.id, item.manageable]).sort(), [admin, ana, bia].map((item) => [item.id, true]).sort());
+    assert.deepEqual(lista.viewer, { wholeCompany: true });
+  } finally {
+    await new Promise<void>((resolve) => servidor.close(() => resolve()));
+  }
+});

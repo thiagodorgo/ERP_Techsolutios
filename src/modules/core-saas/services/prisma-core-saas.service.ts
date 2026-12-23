@@ -503,6 +503,7 @@ export class PrismaCoreSaasService {
     tenantId: string,
     actor: AuthenticatedActor,
     reason?: string,
+    userId?: string,
   ): Promise<void> {
     assertTenantId(tenantId);
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
@@ -512,6 +513,8 @@ export class PrismaCoreSaasService {
         where: { id: grantId, tenant_id: tenantId, revoked_at: null },
         include: { permission: true },
       });
+      // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; de outra pessoa responde como a inexistente.
+      if (userId !== undefined && before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
       const result = await new UserPermissionGrantRepository(tx).revoke(
         grantId,
         tenantId,

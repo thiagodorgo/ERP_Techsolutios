@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../../database/rls.js";
-import { readEffectiveReachInTx } from "../access-scope/effective-reach.js";
+import { effectiveReachFromRows, readEffectiveReachInTx } from "../access-scope/effective-reach.js";
+import type { EffectiveUserAccessScope } from "../access-scope/user-access-scope.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -32,6 +33,41 @@ export class RlsUserAccessScopeRepository {
   readEffectiveReachForTenant(userId: string, tenantId: string) {
     return withTenantRls(this.client, tenantId, (tx) => readEffectiveReachInTx(tx, { tenantId, userId }));
   }
+
+  // B-USUARIOS-POR-PATIO — o mesmo alcance, de muitas pessoas de uma vez: quatro leituras numa transação, seja qual for o
+  // número de pessoas. As regras são as mesmas funções da leitura de uma pessoa. As consultas ficam no próprio callback:
+  // a guarda T13 só reconhece ali o contexto da organização.
+  readEffectiveReachForTenantUsers(userIds: readonly string[], tenantId: string): Promise<ReadonlyMap<string, EffectiveUserAccessScope>> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const ids = [...userIds];
+      const persisted = await tx.userAccessScope.findMany({
+        where: { tenant_id: tenantId, user_id: { in: ids } },
+        orderBy: [{ scope_type: "asc" }, { created_at: "asc" }],
+      });
+      const people = await tx.user.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, branch_id: true } });
+      const scopesByUser = new Map(
+        people.map((person) => [
+          person.id,
+          withLegacyBranch({ tenantId, userId: person.id, persisted: persisted.filter((row) => row.user_id === person.id), legacyBranchId: person.branch_id }),
+        ]),
+      );
+      const yards = await tx.yard.findMany({
+        where: { tenant_id: tenantId, branch_id: { in: branchIdsOf([...scopesByUser.values()].flat()) } },
+        select: { id: true, branch_id: true },
+      });
+      const assignments = await tx.userRoleAssignment.findMany({
+        where: { tenant_id: tenantId, user_id: { in: ids }, role: { key: "tenant_admin" } },
+        select: { user_id: true },
+      });
+      const administrators = new Set(assignments.map((assignment) => assignment.user_id)); // USR-PATIO:lote-admin
+      return new Map(
+        [...scopesByUser].map(([userId, scopes]) => [
+          userId,
+          effectiveReachFromRows(canonicalScopeRows({ tenantId, userId, scopes, yards }), administrators.has(userId)),
+        ]),
+      );
+    });
+  }
 }
 
 // B-LEG-M09-03a-v (Q-VOLTA-01 = A) — corpo do leitor canônico extraído VERBATIM do wrapper para ser
@@ -53,28 +89,8 @@ export async function resolveCanonicalUserAccessScopes(
           select: { branch_id: true },
         })
       : null;
-  const scopes =
-    persistedScopes.length === 0 && legacyUser?.branch_id
-      ? [
-          {
-            id: `legacy-branch:${legacyUser.branch_id}`,
-            tenant_id: tenantId,
-            user_id: userId,
-            scope_type: "BRANCH" as const,
-            branch_id: legacyUser.branch_id,
-            yard_id: null,
-            team_id: null,
-            jurisdiction_profile_id: null,
-            created_by: userId,
-            updated_by: userId,
-            created_at: new Date(0),
-            updated_at: new Date(0),
-          },
-        ]
-      : persistedScopes;
-  const branchIds = scopes.flatMap((scope) =>
-    scope.scope_type === "BRANCH" && scope.branch_id ? [scope.branch_id] : [],
-  );
+  const scopes = withLegacyBranch({ tenantId, userId, persisted: persistedScopes, legacyBranchId: legacyUser?.branch_id ?? null });
+  const branchIds = branchIdsOf(scopes);
 
   if (branchIds.length === 0) return scopes;
 
@@ -82,12 +98,57 @@ export async function resolveCanonicalUserAccessScopes(
   // descendentes preserva o recorte velho tambem em recursos que armazenam apenas yard_id.
   const yards = await tx.yard.findMany({
     where: { tenant_id: tenantId, branch_id: { in: branchIds } },
-    select: { id: true },
+    select: { id: true, branch_id: true },
   });
+
+  return canonicalScopeRows({ tenantId, userId, scopes, yards });
+}
+
+type ScopeRow = Awaited<ReturnType<UserAccessScopeRepository["listByUserForTenant"]>>[number];
+
+function branchIdsOf(scopes: ReadonlyArray<{ readonly scope_type: string; readonly branch_id: string | null }>): string[] {
+  return [...new Set(scopes.flatMap((scope) => (scope.scope_type === "BRANCH" && scope.branch_id ? [scope.branch_id] : [])))];
+}
+
+// Sem concessão gravada, a filial antiga do cadastro vale como se fosse uma. O prefixo do id é o que a distingue.
+function withLegacyBranch(input: {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly persisted: readonly ScopeRow[];
+  readonly legacyBranchId: string | null;
+}): ScopeRow[] {
+  if (input.persisted.length > 0 || !input.legacyBranchId) return [...input.persisted];
+  return [
+    {
+      id: `legacy-branch:${input.legacyBranchId}`,
+      tenant_id: input.tenantId,
+      user_id: input.userId,
+      scope_type: "BRANCH",
+      branch_id: input.legacyBranchId,
+      yard_id: null,
+      team_id: null,
+      jurisdiction_profile_id: null,
+      created_by: input.userId,
+      updated_by: input.userId,
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    },
+  ];
+}
+
+// As linhas da pessoa mais os pátios das filiais dela. `yards` pode trazer pátios de outras filiais (a leitura de muitos).
+function canonicalScopeRows(input: {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly scopes: readonly ScopeRow[];
+  readonly yards: ReadonlyArray<{ readonly id: string; readonly branch_id: string | null }>;
+}) {
+  const { tenantId, userId, scopes } = input;
+  const branchIds = new Set(branchIdsOf(scopes));
 
   return [
     ...scopes,
-    ...yards.map((yard) => ({
+    ...input.yards.filter((yard) => yard.branch_id !== null && branchIds.has(yard.branch_id)).map((yard) => ({
       id: `derived-yard:${yard.id}`,
       tenant_id: tenantId,
       user_id: userId,
