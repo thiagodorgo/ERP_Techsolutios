@@ -19,7 +19,7 @@ if (!connectionString) {
 
   type Corpo = Record<string, unknown>;
   type Mundo = MundoOsPatio & {
-    gestor: Pessoa;
+    doPatio: Pessoa;
     daEmpresa: Pessoa;
     modelo: string;
     campo: string;
@@ -37,8 +37,9 @@ if (!connectionString) {
 
   async function montar(): Promise<Mundo> {
     const m = (aberto = await montarOsPatio(connectionString!, "os-vistoria"));
-    const gestor = await novaPessoa(m, ["manager"], { patios: [m.p1] });
-    const daEmpresa = await novaPessoa(m, ["manager"], "empresa");
+    // O administrador com pátio gravado segue o gravado, e tem todas as chaves da vistoria.
+    const doPatio = await novaPessoa(m, ["tenant_admin"], { patios: [m.p1] });
+    const daEmpresa = await novaPessoa(m, ["tenant_admin"], "empresa");
     const modelo = await m.h.admin.checklistTemplate.create({
       data: { tenant_id: m.org, name: "Vistoria sintética", type: "custom", status: "published", schema: {}, published_at: new Date() },
     });
@@ -53,7 +54,7 @@ if (!connectionString) {
     const nova = async (id: string | null) =>
       (await m.h.admin.checklistRun.create({ data: { tenant_id: m.org, template_id: modelo.id, template_version: 1, related_entity_type: id ? "work_order" : null, related_entity_id: id } })).id;
     const vistoria = { p1: await nova(os.p1), p2: await nova(os.p2), semPatio: await nova(os.semPatio), avulsa: await nova(null) };
-    return { ...m, gestor, daEmpresa, modelo: modelo.id, campo: campo.id, os, vistoria };
+    return { ...m, doPatio, daEmpresa, modelo: modelo.id, campo: campo.id, os, vistoria };
   }
 
   async function fotografia(m: Mundo): Promise<string> {
@@ -73,16 +74,16 @@ if (!connectionString) {
       assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
       return r.body.data.map((item: { id: string }) => item.id);
     };
-    assert.deepEqual(await lista(m.gestor, m.os.p1), [m.vistoria.p1]);
-    for (const os of [m.os.p2, m.os.semPatio, randomUUID()]) assert.deepEqual(await lista(m.gestor, os), []);
+    assert.deepEqual(await lista(m.doPatio, m.os.p1), [m.vistoria.p1]);
+    for (const os of [m.os.p2, m.os.semPatio, randomUUID()]) assert.deepEqual(await lista(m.doPatio, os), []);
     assert.deepEqual(await lista(m.daEmpresa, m.os.p2), [m.vistoria.p2]);
 
     for (const sufixo of ["/comparison", `/attachments/${randomUUID()}/download`]) {
-      const inexistente = await chamar(m, m.gestor, `${RUNS}/${randomUUID()}${sufixo}`);
+      const inexistente = await chamar(m, m.doPatio, `${RUNS}/${randomUUID()}${sufixo}`);
       assert.equal(inexistente.status, 404);
-      for (const id of [m.vistoria.p2, m.vistoria.semPatio]) assert.deepEqual(await chamar(m, m.gestor, `${RUNS}/${id}${sufixo}`), inexistente, sufixo);
+      for (const id of [m.vistoria.p2, m.vistoria.semPatio]) assert.deepEqual(await chamar(m, m.doPatio, `${RUNS}/${id}${sufixo}`), inexistente, sufixo);
     }
-    for (const [quem, id] of [[m.gestor, m.vistoria.p1], [m.gestor, m.vistoria.avulsa], [m.daEmpresa, m.vistoria.p2]] as const) {
+    for (const [quem, id] of [[m.doPatio, m.vistoria.p1], [m.doPatio, m.vistoria.avulsa], [m.daEmpresa, m.vistoria.p2]] as const) {
       assert.equal((await chamar(m, quem, `${RUNS}/${id}/comparison`)).status, 200);
     }
   });
@@ -100,16 +101,16 @@ if (!connectionString) {
     ];
     const antes = await fotografia(m);
     for (const [metodo, sufixo, corpo] of escritas) {
-      const inexistente = await chamar(m, m.gestor, `${RUNS}/${randomUUID()}${sufixo}`, metodo, corpo);
+      const inexistente = await chamar(m, m.doPatio, `${RUNS}/${randomUUID()}${sufixo}`, metodo, corpo);
       assert.equal(inexistente.status, 404, `${metodo} ${sufixo}: ${JSON.stringify(inexistente.body)}`);
-      for (const id of [m.vistoria.p2, m.vistoria.semPatio]) assert.deepEqual(await chamar(m, m.gestor, `${RUNS}/${id}${sufixo}`, metodo, corpo), inexistente, `${metodo} ${sufixo}`);
+      for (const id of [m.vistoria.p2, m.vistoria.semPatio]) assert.deepEqual(await chamar(m, m.doPatio, `${RUNS}/${id}${sufixo}`, metodo, corpo), inexistente, `${metodo} ${sufixo}`);
     }
-    const semOs = await chamar(m, m.gestor, RUNS, "POST", criar(randomUUID()));
+    const semOs = await chamar(m, m.doPatio, RUNS, "POST", criar(randomUUID()));
     assert.equal(semOs.status, 404, JSON.stringify(semOs.body));
-    for (const os of [m.os.p2, m.os.semPatio]) assert.deepEqual(await chamar(m, m.gestor, RUNS, "POST", criar(os)), semOs);
+    for (const os of [m.os.p2, m.os.semPatio]) assert.deepEqual(await chamar(m, m.doPatio, RUNS, "POST", criar(os)), semOs);
     assert.equal(await fotografia(m), antes, "a recusa não grava nada");
 
-    for (const [quem, os, id] of [[m.gestor, m.os.p1, m.vistoria.p1], [m.daEmpresa, m.os.p2, m.vistoria.p2]] as const) {
+    for (const [quem, os, id] of [[m.doPatio, m.os.p1, m.vistoria.p1], [m.daEmpresa, m.os.p2, m.vistoria.p2]] as const) {
       const editada = await chamar(m, quem, `${RUNS}/${id}`, "PATCH", resposta(m));
       assert.equal(editada.status, 200, JSON.stringify(editada.body).slice(0, 200));
       const criada = await chamar(m, quem, RUNS, "POST", criar(os));

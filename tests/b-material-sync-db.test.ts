@@ -6,7 +6,7 @@ import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
-import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
+import { ALCANCE_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 
 // B-MATERIAL-REENVIO — RC3: o material usa o razão PostgreSQL real como autoridade de idempotência.
 // O serviço roda por dois papéis efêmeros NOSUPERUSER/NOBYPASSRLS; o admin só semeia, observa e limpa.
@@ -80,7 +80,7 @@ if (!connectionString) {
       );
       const workOrders = new workOrderModule.WorkOrderService(
         new workOrderRepository.RlsPrismaWorkOrderRepository(role.client),
-        { resolveActorOperatorProfileId: async () => undefined },
+        { resolveActorOperatorProfileId: async () => undefined, resolveActorReach: ALCANCE_DA_EMPRESA_INTEIRA },
       );
       return { inventory, workOrders, workOrdersModuleEnabled: async () => true };
     };
@@ -457,7 +457,6 @@ if (!connectionString) {
     assert.equal(await custodyBalance(h, baseOnly, "base"), 10);
 
     const managerScenario = await scenario(h, "r6-manager");
-    await concederEmpresaInteira(h.admin, managerScenario.tenantId, managerScenario.userId);
     await replaceStocks(h, managerScenario, 0, 10);
     h.profileByActor.delete(`${managerScenario.tenantId}:${managerScenario.userId}`);
     const manager: Scenario = {
@@ -493,7 +492,6 @@ if (!connectionString) {
   test("[RC3(8)] gerente com cadastro baixa e estorna na própria custódia sem tocar a BASE", async () => {
     const h = await harness();
     const managerScenario = await scenario(h, "r8", 4);
-    await concederEmpresaInteira(h.admin, managerScenario.tenantId, managerScenario.userId);
     await replaceStocks(h, managerScenario, 4, 10);
     const manager: Scenario = {
       ...managerScenario,
