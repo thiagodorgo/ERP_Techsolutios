@@ -394,6 +394,10 @@ export function FinanceiroPage() {
             setNewEntryOpen(false);
             void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
           }}
+          onUncertain={() => {
+            // B-GRV-AVULSO-REENVIO: pode haver um lançamento gravado que a lista ainda não mostra; relê tudo, SEM fechar.
+            void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
+          }}
           onClose={() => setNewEntryOpen(false)}
         />
       ) : null}

@@ -107,6 +107,19 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-GRV-AVULSO-REENVIO — detentor ATIVO do avulso (title_id NULL) pela chave, por organização.
+  // Espelha o índice parcial unique (tenant_id, client_action_id) WHERE title_id IS NULL AND
+  // client_action_id IS NOT NULL AND deleted_at IS NULL; nunca atravessa organização.
+  async findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    const record = await this.client.financialEntry.findFirst({
+      where: { tenant_id: tenantId, title_id: null, client_action_id: clientActionId, deleted_at: null },
+    });
+    return record ? mapRecord(record) : undefined;
+  }
+
   async update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {
     const updated = await this.client.financialEntry.updateManyAndReturn({
       // deleted_at:null → PATCH em lançamento deletado casa 0 linhas → 404 (simétrico ao softDelete).
@@ -420,6 +433,14 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   ): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaFinancialEntryRepository(tx).findActiveEntryByTitleAndClientActionId(tenantId, titleId, clientActionId),
+    );
+  }
+  findActiveLooseEntryByClientActionId(
+    tenantId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaFinancialEntryRepository(tx).findActiveLooseEntryByClientActionId(tenantId, clientActionId),
     );
   }
   update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {
