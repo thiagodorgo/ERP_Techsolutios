@@ -27,9 +27,15 @@ import {
 
 export type LegacyPeopleSourceTable = "usuarios" | "perfil";
 
+export type LegacyPeopleSummaryScope = {
+  readonly organizationWide: boolean;
+  readonly branchIds: readonly string[];
+};
+
 export type LegacyPeopleSummaryOptions = {
   readonly includeDestination: boolean;
   readonly includeAccessByMonth: boolean;
+  readonly scope?: LegacyPeopleSummaryScope;
 };
 
 export interface LegacyArchivePeopleRepository {
@@ -41,6 +47,13 @@ export interface LegacyArchivePeopleRepository {
 // A base de cada fonte é escrita UMA vez (o predicado da organização junto da fonte).
 const usersBase = (tenantId: string) => Prisma.sql`hr.tenant_id = ${tenantId}::uuid AND hr.source_table = 'usuarios'`;
 const profilesBase = (tenantId: string) => Prisma.sql`hr.tenant_id = ${tenantId}::uuid AND hr.source_table = 'perfil'`;
+
+// PP-SEG-FILIAL-RECURSO — o resumo conta só dentro do alcance: filial alcançada ou o geral (branch_id nulo).
+const peopleScopeWhere = (alias: string, scope?: LegacyPeopleSummaryScope): Prisma.Sql => {
+  if (!scope || scope.organizationWide) return Prisma.empty;
+  if (scope.branchIds.length === 0) return Prisma.sql`AND ${Prisma.raw(alias)}.branch_id IS NULL`;
+  return Prisma.sql`AND (${Prisma.raw(alias)}.branch_id = ANY(${[...scope.branchIds]}::uuid[]) OR ${Prisma.raw(alias)}.branch_id IS NULL)`;
+};
 
 // Nome normalizado (Q-08B-2 = A): minúsculas, sem espaço nas pontas, espaços internos colapsados.
 const normalizedName = (expression: Prisma.Sql) => Prisma.sql`lower(btrim(regexp_replace(coalesce(${expression}, ''), '\\s+', ' ', 'g')))`;
@@ -57,12 +70,12 @@ const latestReconciliation = Prisma.sql`LEFT JOIN LATERAL (
 // Acessos identificados (Q-08B-2 = A): só as entradas no sistema; o usuário é o registro de `usuarios` cujo
 // (empresa, código, nome normalizado) é igual ao da linha de acesso E é único entre os usuários da organização.
 // Acesso sem par único fica com `user_id` nulo e é contado à parte. Mês = os 7 primeiros caracteres de `lg_data`.
-function loginMatchesCte(tenantId: string): Prisma.Sql {
+function loginMatchesCte(tenantId: string, scope?: LegacyPeopleSummaryScope): Prisma.Sql {
   return Prisma.sql`WITH user_keys AS (
       SELECT hr.payload->>'us_empresa' AS company, hr.payload->>'us_cod' AS code,
              ${normalizedName(Prisma.sql`hr.payload->>'us_nome'`)} AS name, hr.id
         FROM historical_records hr
-       WHERE ${usersBase(tenantId)}
+       WHERE ${usersBase(tenantId)} ${peopleScopeWhere("hr", scope)}
     ), unique_keys AS (
       SELECT company, code, name, (array_agg(id))[1] AS user_id
         FROM user_keys
@@ -127,6 +140,7 @@ export class PrismaLegacyArchivePeopleRepository implements LegacyArchivePeopleR
   }
 
   peopleSummary(tenantId: string, options: LegacyPeopleSummaryOptions): Promise<LegacyPeopleSummaryCounts> {
+    const scope = options.scope;
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [users] = await tx.$queryRaw<Array<{
         total: number; test: number; ativo: number; inativo: number; apagado: number; oculto: number; last_imported_at: Date | null;
@@ -139,22 +153,22 @@ export class PrismaLegacyArchivePeopleRepository implements LegacyArchivePeopleR
                count(*) FILTER (WHERE (${LEGACY_USER_SITUATION_SQL}) = 'oculto')::int AS oculto,
                max(hr.imported_at) AS last_imported_at
           FROM historical_records hr
-         WHERE ${usersBase(tenantId)}`;
+         WHERE ${usersBase(tenantId)} ${peopleScopeWhere("hr", scope)}`;
       const [profiles] = await tx.$queryRaw<Array<{ total: number }>>`
-        SELECT count(*)::int AS total FROM historical_records hr WHERE ${profilesBase(tenantId)}`;
+        SELECT count(*)::int AS total FROM historical_records hr WHERE ${profilesBase(tenantId)} ${peopleScopeWhere("hr", scope)}`;
       // Nome do perfil: (empresa, nível) do usuário = (pe_empresa, pe_id); perfil repetido no mesmo par = nome nulo,
       // nunca linha dobrada.
       const groups = await tx.$queryRaw<Array<{ company: string | null; level: string | null; name: string | null; users: number }>>`
         WITH user_groups AS (
           SELECT hr.payload->>'us_empresa' AS company, hr.payload->>'us_nivel' AS level, count(*)::int AS users
             FROM historical_records hr
-           WHERE ${usersBase(tenantId)}
+           WHERE ${usersBase(tenantId)} ${peopleScopeWhere("hr", scope)}
            GROUP BY 1, 2
         ), profile_names AS (
           SELECT p.payload->>'pe_empresa' AS company, p.payload->>'pe_id' AS level,
                  CASE WHEN count(*) = 1 THEN min(p.payload->>'pe_descricao') END AS name
             FROM historical_records p
-           WHERE p.tenant_id = ${tenantId}::uuid AND p.source_table = 'perfil'
+           WHERE p.tenant_id = ${tenantId}::uuid AND p.source_table = 'perfil' ${peopleScopeWhere("p", scope)}
            GROUP BY 1, 2
         )
         SELECT g.company, g.level, n.name, g.users
@@ -167,7 +181,7 @@ export class PrismaLegacyArchivePeopleRepository implements LegacyArchivePeopleR
           SELECT coalesce(rec.status, ${LEGACY_DESTINATION_WITHOUT_DECISION}) AS status, count(*)::int AS total
             FROM historical_records hr
             ${latestReconciliation}
-           WHERE ${usersBase(tenantId)}
+           WHERE ${usersBase(tenantId)} ${peopleScopeWhere("hr", scope)}
            GROUP BY 1`;
         const counts: Record<string, number> = Object.fromEntries(
           [...LEGACY_USER_RECONCILIATION_STATUSES, LEGACY_DESTINATION_WITHOUT_DECISION].map((status) => [status, 0]),
@@ -183,7 +197,7 @@ export class PrismaLegacyArchivePeopleRepository implements LegacyArchivePeopleR
       if (options.includeAccessByMonth) {
         // Janela: os 12 meses até o último mês com entrada registrada (ancorada no dado, não no relógio).
         const rows = await tx.$queryRaw<Array<{ month: string; users: number; unidentified: number }>>`
-          ${loginMatchesCte(tenantId)}, bounds AS (
+          ${loginMatchesCte(tenantId, scope)}, bounds AS (
             SELECT max(month) AS last_month FROM login_matches
           ), months AS (
             SELECT to_char(g.m, 'YYYY-MM') AS month

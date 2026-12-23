@@ -1,0 +1,98 @@
+// B-SEG-FILIAL-LEITURA — PP-SEG-FILIAL-RECURSO (decisoes-dono.md): a LEITURA da filial (list, get, logotipo)
+// recorta pelo alcance. Quem só tem o pátio lê a filial que o contém (e o que pende dela); não lê as outras;
+// quem tem a filial ou a empresa inteira vê a dele. Recusa = 404 do inexistente. Não afeta a escrita
+// (ter o pátio não dá a filial para escrever — coberto por b-seg-filial-escrita.test.ts).
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import type { Role } from "../src/modules/core-saas/permissions/catalog.js";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+
+type EscopoGravado = { readonly id?: string; readonly scope_type: string; readonly branch_id?: string; readonly yard_id?: string; readonly team_id?: string };
+
+const ORG = "00000000-0000-4000-8000-0000000fc201";
+const LOGO = { entityType: "", entityId: "", file: { sizeBytes: 10, mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) } } as never;
+
+async function cenario() {
+  const [{ BranchService }, { InMemoryBranchRepository }] = await Promise.all([
+    import("../src/modules/branches/branch.service.js"),
+    import("../src/modules/branches/branch.repository.js"),
+  ]);
+  const repo = new InMemoryBranchRepository();
+  const alcances = new Map<string, readonly EscopoGravado[]>();
+  const anexos = {
+    createUploadedAttachment: async () => ({ id: randomUUID() }),
+    deleteAttachment: async () => ({ n: 0 }),
+    getBranchLogoDownload: async (_t: string, _b: string, logoId: string) => ({ body: Buffer.from(`logo-${logoId}`), fileName: "logo.png", mimeType: "image/png", sizeBytes: 9 }),
+  };
+  const service = new BranchService(repo, async () => anexos as never, {
+    listByUserForTenant: async (userId: string, tenantId: string) => (tenantId === ORG ? alcances.get(userId) ?? [] : []),
+  });
+  const semear = new BranchService(repo);
+  const pessoa = (alcance: readonly EscopoGravado[], ...roles: Role[]) => {
+    const userId = randomUUID();
+    alcances.set(userId, alcance);
+    return { tenantId: ORG, userId, roles: roles.length ? roles : ["manager"], permissions: ["branches:read"] } as never;
+  };
+  const orgWide = pessoa([{ scope_type: "ORGANIZATION" }]);
+  const X = (await semear.create(orgWide, { name: "Filial X", code: "X" })).id;
+  const Y = (await semear.create(orgWide, { name: "Filial Y", code: "Y" })).id;
+  const S = (await semear.create(orgWide, { name: "Setor S", code: "S", kind: "SETOR", parent_branch_id: X })).id;
+  const T = (await semear.create(orgWide, { name: "Setor T", code: "T", kind: "SETOR", parent_branch_id: Y })).id;
+  const patioX = randomUUID();
+  const patioY = randomUUID();
+  repo.registerYardForTests(ORG, patioX, X);
+  repo.registerYardForTests(ORG, patioY, Y);
+  const U = (await semear.create(orgWide, { name: "Unidade U", code: "U", kind: "UOP", parent_branch_id: S, yard_id: patioX })).id;
+  await service.uploadLogo(orgWide, X, LOGO);
+
+  const filial = (id: string): EscopoGravado => ({ scope_type: "BRANCH", branch_id: id });
+  const patio = (id: string): EscopoGravado => ({ scope_type: "YARD", yard_id: id });
+  const ids = async () => (await service.list(orgWide, {})).items.map((b) => b.id);
+  return { service, pessoa, orgWide, filial, patio, X, Y, S, T, U, patioX, patioY, ids };
+}
+
+test("T-FIL-L1 quem só tem o pátio lê a própria filial e o que pende dela, não as outras, na lista", async () => {
+  const c = await cenario();
+  const soPatioX = c.pessoa([c.patio(c.patioX)]);
+  const lista = await c.service.list(soPatioX, {});
+  const ids = lista.items.map((b) => b.id);
+  assert.deepEqual(new Set(ids), new Set([c.X, c.S, c.U]), "pátio de X vê X, S e U");
+  assert.ok(!ids.includes(c.Y) && !ids.includes(c.T), "não vê Y nem T");
+  assert.equal(lista.total, 3, "total do recorte");
+});
+
+test("T-FIL-L2 get e logotipo recusam com o 404 do inexistente para filial fora do alcance", async () => {
+  const c = await cenario();
+  const soPatioX = c.pessoa([c.patio(c.patioX)]);
+  const filialX = c.pessoa([c.filial(c.X)]);
+  const orgWide = c.orgWide;
+
+  const le = async (actor: never, id: string): Promise<number> => {
+    try { await c.service.get(actor, id); return 200; } catch (e) { return (e as { statusCode?: number }).statusCode ?? 0; }
+  };
+  const logo = async (actor: never, id: string): Promise<number> => {
+    try { await c.service.getLogoDownload(actor, id); return 200; } catch (e) { return (e as { statusCode?: number }).statusCode ?? 0; }
+  };
+
+  // Filial X é alcançada por pátio, por filial e pela empresa inteira.
+  assert.equal(await le(soPatioX, c.X), 200, "pátio de X lê X");
+  assert.equal(await logo(soPatioX, c.X), 200, "pátio de X baixa o logo de X");
+  assert.equal(await le(filialX, c.X), 200, "filial X lê X");
+  assert.equal(await le(orgWide, c.X), 200, "empresa inteira lê X");
+
+  // Setor/união pendem da filial alcançada.
+  assert.equal(await le(soPatioX, c.S), 200, "pátio de X lê o setor de X");
+  assert.equal(await le(soPatioX, c.U), 200, "pátio de X lê a unidade de X");
+
+  // Filial Y (e o que pende dela) responde como inexistente.
+  for (const id of [c.Y, c.T]) {
+    assert.equal(await le(soPatioX, id), 404, `pátio de X não lê ${id}`);
+    assert.deepEqual(await le(soPatioX, id), await le(soPatioX, randomUUID()), `404 igual ao desconhecido (${id})`);
+    assert.equal(await logo(soPatioX, id), 404, `pátio de X não baixa o logo de ${id}`);
+  }
+  // O logo da outra filial tem o mesmo 404 do logo que não existe.
+  assert.deepEqual(await logo(soPatioX, c.Y), await logo(soPatioX, randomUUID()), "logo de Y = logo desconhecido");
+});

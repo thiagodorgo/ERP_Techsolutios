@@ -94,6 +94,7 @@ export class LegacyArchiveService {
     const people = await this.requirePeopleRepository().peopleSummary(actor.tenantId, {
       includeDestination: canSeeMigrationDestination(actor),
       includeAccessByMonth: actor.permissions.includes("legacy_archive:read_access_log"),
+      scope,
     });
     return { screen: input.screen, sources: counts, people };
   }
