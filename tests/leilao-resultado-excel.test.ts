@@ -249,13 +249,13 @@ try { out = { rows: parseResultSheet(readXlsx(readFileSync(0))).length }; }
 catch (error) { out = { name: error.name, code: error.code, line: error.line, column: error.column, message: error.message }; }
 console.log(JSON.stringify(out));`;
 
-/** Lê em outro processo: uma leitura que não termina vira teste vermelho em vez de prender a suíte. */
+/** Lê em outro processo: com 256 MB de memória: travar ou cair vira teste vermelho em vez de derrubar a suíte. */
 function readInChild(book: Buffer): { rows?: number; name?: string; code?: string; line?: number; column?: string; message?: string } {
   assert.ok(book.length <= 1024 * 1024, "o arquivo hostil tem de caber no limite de envio");
   const module = new URL("../src/modules/auction/auction-result-xlsx.ts", import.meta.url).href;
-  const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", CHILD, module], { input: book, timeout: 30_000, encoding: "utf8" });
-  assert.equal(child.signal, null, "a leitura não terminou em 30 s: o servidor ficaria preso");
-  assert.equal(child.status, 0, child.stderr);
+  const child = spawnSync(process.execPath, ["--max-old-space-size=256", "--import", "tsx", "--input-type=module", "-e", CHILD, module], { input: book, timeout: 30_000, encoding: "utf8" });
+  assert.equal(child.signal, null, "a leitura não terminou em 30 s ou o processo caiu");
+  assert.equal(child.status, 0, `o processo caiu: ${child.stderr.slice(-300)}`);
   return JSON.parse(child.stdout) as ReturnType<typeof readInChild>;
 }
 
@@ -309,14 +309,14 @@ test("T-E12 estrutura quebrada e recusada, nunca adivinhada", () => {
   bad(worksheet(`${goodRows}${rowXml(2, SOLD_ROW)}`), "XLSX_CORRUPT");
   bad(worksheet(`${headerRow}<row r="3"><c r="A3" t="inlineStr"><is><t>1</t></is></c><c r="A3" t="inlineStr"><is><t>2</t></is></c></row>`), "XLSX_CORRUPT");
   bad(worksheet(`${headerRow}<row r="3"><c r="A4"><v>1</v></c></row>`), "XLSX_CORRUPT");
-  bad(worksheet(`${headerRow}<Row r="2"></Row>`), "XLSX_CORRUPT");
+  bad(worksheet(`${headerRow}<Row r="2"></Row>`), "XLSX_UNSUPPORTED_STRUCTURE");
   bad(worksheet(`${headerRow}<row r="2"><c r="A2" t="s"><v></v></c></row>`), "XLSX_CORRUPT");
 });
 
 test("T-E12 limites de linhas, colunas, celulas e textos", () => {
   const book = resultBook(rowXml(2, SOLD_ROW), { "xl/sharedStrings.xml": "<sst><si><t>abc</t></si><si/><si/></sst>" });
-  assert.equal(parse(book, { maxRows: 2, maxColumns: 14, maxCells: 21, maxSharedStrings: 3 }).length, 1);
-  refuses(() => readXlsx(book, { maxRows: 1 }), "XLSX_TOO_MANY_ROWS", { line: 2 });
+  assert.equal(parse(book, { maxRows: 1, maxColumns: 14, maxCells: 21, maxSharedStrings: 3 }).length, 1);
+  refuses(() => readXlsx(resultBook(rowXml(2, SOLD_ROW) + rowXml(3, SOLD_ROW)), { maxRows: 1 }), "XLSX_TOO_MANY_ROWS", { line: 3 });
   refuses(() => readXlsx(book, { maxColumns: 13 }), "XLSX_TOO_MANY_COLUMNS", { line: 1, column: "N" });
   refuses(() => readXlsx(book, { maxCells: 20 }), "XLSX_TOO_MANY_CELLS", { line: 2 });
   refuses(() => readXlsx(book, { maxSharedStrings: 2 }), "XLSX_TOO_MANY_TEXTS");
@@ -468,4 +468,101 @@ test("T-E12 zip adulterado: nome que sai da pasta, conteudo trocado e entradas s
 test("T-E11 planilha com prefixo de namespace e lida igual", () => {
   const prefixed = worksheet(headerRow + rowXml(2, SOLD_ROW)).replace(/<(\/?)(\w)/g, "<$1x:$2");
   assert.equal(parse(minimalXlsx(prefixed))[0]?.saleAmountCents, 123_456n);
+});
+
+const entityCell = (text: string): string => `<row r="3"><c r="A3" t="inlineStr"><is><t>${text}</t></is></c></row>`;
+const MEMORY: readonly [string, () => Buffer, string][] = [
+  ["5 milhoes de &#1; numa celula", () => compressedBook(worksheet(goodRows + entityCell(fill("&#1;")))), "XLSX_TEXT_TOO_LONG"],
+  ["5 milhoes de &lt; numa celula", () => compressedBook(worksheet(goodRows + entityCell(fill("&lt;")))), "XLSX_TEXT_TOO_LONG"],
+  ["5 milhoes de &#1; num atributo", () => compressedBook(worksheet(`${goodRows}<row r="3" x="${fill("&#1;")}"/>`)), "XLSX_MALFORMED_XML"],
+  ["5 milhoes de &#1; num texto partilhado", () => compressedBook(worksheet(goodRows), { "xl/sharedStrings.xml": `<sst><si><t>${fill("&#1;")}</t></si></sst>` }), "XLSX_TEXT_TOO_LONG"],
+  ["19 MB num formato de numero", () => compressedBook(worksheet(goodRows), { "xl/styles.xml": `<styleSheet><numFmts><numFmt numFmtId="200" formatCode="${fill("[")}"/></numFmts></styleSheet>` }), "XLSX_MALFORMED_XML"],
+  ["entidades espalhadas por muitas celulas", () => compressedBook(worksheet(goodRows + Array.from({ length: 300 }, (_, index) => entityCell("&#49;".repeat(1000)).replaceAll("3\"", `${index + 3}"`)).join(""))), "XLSX_TOO_COMPLEX"],
+  ["milhoes de comentarios", () => compressedBook(worksheet(goodRows + fill("<!---->"))), "XLSX_TOO_COMPLEX"],
+  ["milhoes de atributos", () => compressedBook(`<worksheet><sheetData>${goodRows}</sheetData>${'<a b="1" c="2" d="3"/>'.repeat(400_000)}</worksheet>`), "XLSX_TOO_COMPLEX"],
+  ["milhares de abas", () => compressedBook(worksheet(goodRows), { "xl/workbook.xml": WORKBOOK.replace("<sheets>", `<sheets>${'<sheet name="a" r:id="rId1"/>'.repeat(600_000)}`) }), "XLSX_TOO_COMPLEX"],
+  ["milhares de relacoes", () => compressedBook(worksheet(goodRows), { "xl/_rels/workbook.xml.rels": `<Relationships>${Array.from({ length: 100_000 }, (_, index) => `<Relationship Id="a${index}" Target="x.xml"/>`).join("")}</Relationships>` }), "XLSX_TOO_COMPLEX"],
+  ["milhares de formatos", () => compressedBook(worksheet(goodRows), { "xl/styles.xml": `<styleSheet><cellXfs>${"<xf/>".repeat(70_000)}</cellXfs></styleSheet>` }), "XLSX_TOO_COMPLEX"],
+];
+for (const [label, build, code] of MEMORY) {
+  test(`T-E12 nao cai com 256 MB: ${label}`, () => {
+    const answer = readInChild(build());
+    assert.equal(answer.name, "XlsxResultError");
+    assert.equal(answer.code, code);
+  });
+}
+
+test("T-E12 nao cai com 256 MB: planilha honesta de 5.000 veiculos e lida inteira", () => {
+  const texts: string[] = [];
+  const full: RowSpec = { ...SOLD_ROW, chassis: "9BWZZZ377VT004251", renavam: "12345678901", vehicle: "Sedan & Cia", invoiceNumber: "NF-9", noticeNumber: "ED-9", noticeDate: "02/12/2026", observation: "ok" };
+  const sheet = (count: number): string => headerRow + Array.from({ length: count }, (_, index) => rowXml(index + 2, Object.fromEntries(
+    Object.entries(full).map(([key, value]) => [key, { t: "s", v: String(texts.push(key === "bidderName" || key === "vehicle" ? `${String(value)} ${index}` : String(value)) - 1) }]),
+  ))).join("");
+  const book = (count: number): Buffer => {
+    texts.length = 0;
+    const rows = sheet(count);
+    return compressedBook(worksheet(rows), { "xl/sharedStrings.xml": `<sst>${texts.map((text) => `<si><t>${xml(text)}</t></si>`).join("")}</sst>` });
+  };
+  assert.equal(readInChild(book(5000)).rows, 5000);
+  const over = readInChild(book(5001));
+  assert.equal(over.code, "XLSX_TOO_MANY_ROWS");
+  assert.equal(over.line, 5002);
+});
+
+test("T-E12 orcamento de etiquetas, atributos e entidades e do arquivo inteiro", () => {
+  const book = resultBook(rowXml(2, { ...SOLD_ROW, vehicle: "a & b" }), { "xl/sharedStrings.xml": "<sst><si><t>&lt;&gt;</t></si></sst>" });
+  assert.equal(parse(book, { maxEntities: 5 }).length, 1, "2 no formato de moeda contam junto");
+  refuses(() => readXlsx(book, { maxEntities: 4 }), "XLSX_TOO_COMPLEX");
+  refuses(() => readXlsx(book, { maxMarks: 60 }), "XLSX_TOO_COMPLEX");
+  refuses(() => readXlsx(book, { maxAttributes: 40 }), "XLSX_TOO_COMPLEX", { says: /Copie só as linhas/ });
+  assert.equal(one({ vehicle: { t: "inlineStr", inner: "<is><t>&#65;&#x42;&amp;&nada;&</t></is>" } }).vehicle, "AB&&nada;&");
+});
+
+test("T-E11 dinheiro com R$ em texto: so o formato inequivoco", () => {
+  for (const [text, cents] of [["R$ 1.234,56", 123_456n], ["R$1.234.567,89", 123_456_789n], ["R$ 500,00", 50_000n], ["r$\u00a0 12,30", 1230n], ["-R$ 10,00", -1000n], ["R$ -10,00", -1000n]] as const) {
+    assert.equal(one({ saleAmount: text }).saleAmountCents, cents, text);
+  }
+  for (const text of ["1.234", "R$ 1.234", "R$ 1234", "R$ 1234.56", "R$ 1,234.56", "R$ 10 20", "R$ 10,00 R$ 20,00", "-R$ -10,00", "US$ 1.234,56", "R$", "R$ 1.23,45"]) {
+    refuses(() => one({ saleAmount: text }), "INVALID_MONEY", { line: 2, column: "G", says: /; escreva 1234,56\.$/ }, text);
+  }
+  refuses(() => one({ auctionDate: "1/2/2026" }), "DATE_INVALID", { line: 2, column: "H", says: /; escreva dd\/mm\/aaaa\.$/ });
+  refuses(() => one({ auctionDate: { v: "-5", s: DATE_STYLE } }), "DATE_INVALID", { line: 2, column: "H", says: /; escreva dd\/mm\/aaaa\.$/ });
+});
+
+test("T-E11 sinal de menos nunca se perde", () => {
+  assert.equal(one({ saleAmount: "-1.234,56" }).saleAmountCents, -123_456n);
+  assert.equal(one({ saleAmount: { v: "-1234.56" } }).saleAmountCents, -123_456n);
+});
+
+test("T-E12 celula ou linha em outro vocabulario e recusada, nunca some", () => {
+  const good = rowXml(2, SOLD_ROW);
+  const dateCell = cellXml("H2", "01/12/2026");
+  assert.ok(good.includes(dateCell));
+  const shapes: [string, string, number | undefined][] = [
+    ["celula com outro prefixo", worksheet(headerRow + good.replace(dateCell, dateCell.replace("<c ", "<x:c ").replace("</c>", "</x:c>"))), 2],
+    ["celula em AlternateContent", worksheet(headerRow + good.replace(dateCell, `<mc:AlternateContent><mc:Choice>${dateCell}</mc:Choice></mc:AlternateContent>`)), 2],
+    ["linha com outro prefixo", worksheet(headerRow + good.replace("<row", "<x:row").replace("</row", "</x:row")), 1],
+    ["linha em AlternateContent", worksheet(`${headerRow}<mc:AlternateContent>${good}</mc:AlternateContent>`), 1],
+    ["sheetData com outro prefixo", `${worksheet(goodRows).replace("</worksheet>", "")}<x:sheetData>${rowXml(3, SOLD_ROW)}</x:sheetData></worksheet>`, 2],
+    ["sheetData em AlternateContent", `${worksheet(goodRows).replace("</worksheet>", "")}<mc:AlternateContent><sheetData>${rowXml(3, SOLD_ROW)}</sheetData></mc:AlternateContent></worksheet>`, 2],
+    ["valor com outro prefixo", worksheet(headerRow + rowXml(2, { ...SOLD_ROW, saleAmount: { inner: "<x:v>55</x:v>" } })), 2],
+    ["texto com outro prefixo", worksheet(headerRow + rowXml(2, { ...SOLD_ROW, bidderName: { t: "inlineStr", inner: "<is><t>Ana</t><x:t> Lima</x:t></is>" } })), 2],
+  ];
+  for (const [label, sheet, line] of shapes) {
+    refuses(() => parse(minimalXlsx(sheet)), "XLSX_UNSUPPORTED_STRUCTURE", { line, says: /salve de novo como \.xlsx/ }, label);
+  }
+  refuses(() => one({}, { "xl/sharedStrings.xml": "<sst><x:si><t>a</t></x:si></sst>" }), "XLSX_UNSUPPORTED_STRUCTURE");
+  refuses(() => one({}, { "xl/workbook.xml": WORKBOOK.replace("<sheets>", '<sheets><x:sheet name="a" r:id="rId9"/>') }), "XLSX_UNSUPPORTED_STRUCTURE");
+  refuses(() => one({}, { "xl/styles.xml": STYLES.replace("<cellXfs count=\"5\">", "<cellXfs count=\"5\"><x:xf/>") }), "XLSX_UNSUPPORTED_STRUCTURE");
+  const harmless = `${worksheet(headerRow + good.replace("</row>", "<extLst><ext><x:q/></ext></extLst></row>")).replace("</worksheet>", "")}<mc:AlternateContent><mc:Choice><controls><anchor><xdr:row>3</xdr:row></anchor></controls></mc:Choice></mc:AlternateContent><extLst><ext><x14:v>1</x14:v></ext></extLst></worksheet>`;
+  assert.equal(parse(minimalXlsx(harmless)).length, 1, "controles e extensoes fora das celulas nao atrapalham");
+});
+
+test("T-E12 comentario, CDATA, aba sem arquivo e estilo inexistente", () => {
+  assert.equal(one({ saleAmount: { inner: "<v>12<!-- <v>9</v> -->34</v>" } }).saleAmountCents, 123_400n);
+  assert.equal(parse(resultBook(`${rowXml(2, SOLD_ROW)}<!-- ${rowXml(3, SOLD_ROW)} -->`)).length, 1);
+  assert.equal(one({ saleAmount: { inner: "<v><![CDATA[1234.5]]></v>" } }).saleAmountCents, 123_450n);
+  assert.equal(one({ bidderName: { t: "inlineStr", inner: "<is><t><![CDATA[Zé &amp; <Cia>]]></t></is>" } }).bidderName, "Zé &amp; <Cia>");
+  refuses(() => one({}, { "xl/workbook.xml": WORKBOOK.replace("<sheets>", '<sheets><sheet name="Perdida" sheetId="9" r:id="rId9"/>') }), "XLSX_CORRUPT");
+  refuses(() => one({ saleAmount: { v: "5", s: 99 } }), "XLSX_CORRUPT");
 });

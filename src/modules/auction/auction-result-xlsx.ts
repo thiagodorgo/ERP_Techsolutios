@@ -14,6 +14,10 @@ export interface XlsxLimits {
   readonly maxColumns: number;
   readonly maxCells: number;
   readonly maxSharedStrings: number;
+  /** Trabalho do arquivo inteiro, somado entre as partes: etiquetas, atributos e entidades (&amp;). */
+  readonly maxMarks: number;
+  readonly maxAttributes: number;
+  readonly maxEntities: number;
 }
 
 export type XlsxCellType = "text" | "number" | "date" | "time" | "boolean" | "error";
@@ -76,11 +80,19 @@ const DEFAULT_LIMITS: XlsxLimits = {
   maxColumns: 512,
   maxCells: 200_000,
   maxSharedStrings: 200_000,
+  // 5.000 linhas com as 14 colunas gastam por volta de 500 mil etiquetas, 250 mil atributos e poucas entidades.
+  maxMarks: 1_000_000,
+  maxAttributes: 1_000_000,
+  maxEntities: 200_000,
 };
 
 /** Limites do próprio Excel. */
 const EXCEL_MAX_ROW = 1_048_576;
 const EXCEL_MAX_CELL_TEXT = 32_767;
+const EXCEL_MAX_CELL_FORMATS = 65_536;
+const MAX_NUMBER_FORMATS = 10_000;
+const MAX_SHEETS = 1_000;
+const MAX_RELATIONSHIPS = 10_000;
 /** Menos de um trilhão de reais: até aqui o double do Excel ainda distingue a terceira casa decimal. */
 const MAX_MONEY_INTEGER_DIGITS = 12;
 const MAX_NUMBER_TEXT = 40;
@@ -104,11 +116,12 @@ export function readXlsx(buffer: Buffer, requested: Partial<XlsxLimits> = {}): X
     if (name.endsWith(".xml") || name.endsWith(".rels")) assertSafeXml(data, name);
   }
 
-  const workbook = parseWorkbook(requiredXml(files, "xl/workbook.xml"));
+  const budget: XmlBudget = { marks: limits.maxMarks, attributes: limits.maxAttributes, entities: limits.maxEntities };
+  const workbook = parseWorkbook(requiredXml(files, "xl/workbook.xml"), budget);
   const date1904 = workbook.date1904;
-  const relations = workbookRelationships(requiredXml(files, "xl/_rels/workbook.xml.rels"));
-  const sharedStrings = parseSharedStrings(optionalXml(files, "xl/sharedStrings.xml"), limits);
-  const styles = parseCellStyles(optionalXml(files, "xl/styles.xml"));
+  const relations = workbookRelationships(requiredXml(files, "xl/_rels/workbook.xml.rels"), budget);
+  const sharedStrings = parseSharedStrings(optionalXml(files, "xl/sharedStrings.xml"), limits, budget);
+  const styles = parseCellStyles(optionalXml(files, "xl/styles.xml"), budget);
   const sheets = workbook.sheets.filter((sheet) => sheet.visible);
   if (sheets.length === 0) throw new XlsxResultError("XLSX_NO_VISIBLE_SHEET", undefined, undefined, "Arquivo .xlsx sem planilha visível.");
 
@@ -123,7 +136,7 @@ export function readXlsx(buffer: Buffer, requested: Partial<XlsxLimits> = {}): X
     const path = relationshipTarget(target);
     if (readParts.has(path)) throw corrupt();
     readParts.add(path);
-    const rows = parseWorksheet(requiredXml(files, path), path, { sharedStrings, styles, date1904, limits, textBudget });
+    const rows = parseWorksheet(requiredXml(files, path), path, { sharedStrings, styles, date1904, limits, textBudget, budget });
     if (!rows) continue;
     const candidate = { sheetName: sheet.name, date1904, rows } satisfies XlsxRows;
     const score = headerScore(rows);
@@ -306,10 +319,17 @@ function optionalXml(files: Map<string, Buffer>, name: string): string | undefin
  * Leitor de XML de passada única: a posição só anda para a frente e nada é procurado de novo do início.
  * Etiqueta sem fechamento, aninhamento indevido ou atributo quebrado param a leitura na hora.
  */
+interface XmlBudget {
+  marks: number;
+  attributes: number;
+  entities: number;
+}
+
 interface XmlHandlers {
   open?(path: readonly string[], attributes: ReadonlyMap<string, string>): void;
   close?(path: readonly string[]): void;
-  text?(path: readonly string[], value: string): void;
+  /** Texto ainda cru: quem o usa decodifica com appendText, que para no teto. */
+  text?(path: readonly string[], raw: string, literal: boolean): void;
   /** Linha da planilha em leitura, quando houver. */
   line?(): number | undefined;
 }
@@ -320,7 +340,7 @@ const MAX_XML_ATTRIBUTES = 256;
 /** Elementos que nunca contêm outro igual: achar um dentro do outro é falta de fechamento. */
 const NEVER_SELF_NESTED = new Set(["row", "c", "v", "f", "is", "si", "t", "r", "sheetData", "sheets", "sheet", "xf", "cellXfs", "numFmt", "numFmts", "Relationship"]);
 
-function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
+function walkXml(xml: string, part: string, budget: XmlBudget, handlers: XmlHandlers): void {
   const path: string[] = [];
   const fullNames: string[] = [];
   let prefix = "";
@@ -331,8 +351,9 @@ function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
   for (;;) {
     const start = xml.indexOf("<", position);
     const textEnd = start < 0 ? xml.length : start;
-    if (textEnd > position && path.length > 0) handlers.text?.(path, decodeXml(xml.slice(position, textEnd)));
+    if (textEnd > position && path.length > 0) handlers.text?.(path, xml.slice(position, textEnd), false);
     if (start < 0) break;
+    if (--budget.marks < 0) throw tooComplex(handlers.line?.());
 
     if (xml.startsWith("<!--", start) || xml.startsWith("<?", start)) {
       const terminator = xml[start + 1] === "?" ? "?>" : "-->";
@@ -344,7 +365,7 @@ function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
     if (xml.startsWith("<![CDATA[", start)) {
       const end = xml.indexOf("]]>", start);
       if (end < 0) fail("bloco de texto sem fechamento", start);
-      if (path.length > 0) handlers.text?.(path, xml.slice(start + 9, end));
+      if (path.length > 0) handlers.text?.(path, xml.slice(start + 9, end), true);
       position = end + 3;
       continue;
     }
@@ -369,7 +390,7 @@ function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
       prefix = fullName.slice(0, fullName.indexOf(":") + 1);
     }
     // Nome de outro vocabulário nunca se confunde com o da planilha.
-    const name = prefix === "" ? fullName : fullName.startsWith(prefix) ? fullName.slice(prefix.length) : `:${fullName}`;
+    const name = prefix === "" ? (fullName.includes(":") ? `:${fullName}` : fullName) : fullName.startsWith(prefix) ? fullName.slice(prefix.length) : `:${fullName}`;
     if (NEVER_SELF_NESTED.has(name) && path[path.length - 1] === name) fail(`etiqueta <${name}> sem fechamento`, start);
     if (path.length >= MAX_XML_DEPTH) fail("etiquetas aninhadas demais", start);
 
@@ -389,8 +410,11 @@ function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
       if (closing < 0) fail(`etiqueta <${name}> sem fechamento`, start);
       attributes ??= new Map();
       const attribute = xml.slice(next, attributeEnd);
-      if (attributes.has(attribute) || attributes.size >= MAX_XML_ATTRIBUTES) fail(`atributos inválidos na etiqueta <${name}>`, start);
-      attributes.set(attribute, decodeXml(xml.slice(opening + 1, closing)));
+      if (--budget.attributes < 0) throw tooComplex(handlers.line?.());
+      if (attribute.length > 100 || attributes.has(attribute) || attributes.size >= MAX_XML_ATTRIBUTES) fail(`atributos inválidos na etiqueta <${name}>`, start);
+      const value = decodeXml(xml.slice(opening + 1, closing), EXCEL_MAX_CELL_TEXT, budget, handlers.line?.());
+      if (value === undefined) fail(`atributo longo demais na etiqueta <${name}>`, start);
+      attributes.set(attribute, value!);
       cursor = closing + 1;
     }
 
@@ -414,6 +438,18 @@ function skipXml(xml: string, from: number, pattern: RegExp): number {
   return Math.max(from, pattern.lastIndex);
 }
 
+function tooComplex(line?: number): XlsxResultError {
+  return new XlsxResultError("XLSX_TOO_COMPLEX", line, undefined, "Arquivo .xlsx tem conteúdo demais para uma planilha de resultado. Copie só as linhas para uma planilha nova e salve como .xlsx.");
+}
+
+/** Conteúdo em outro vocabulário, ou em bloco alternativo, não se pula em silêncio: poderia ser uma célula. */
+function unsupportedStructure(line?: number): XlsxResultError {
+  const where = line === undefined ? "" : ` perto da linha ${line}`;
+  return new XlsxResultError("XLSX_UNSUPPORTED_STRUCTURE", line, undefined, `A planilha tem conteúdo gravado num formato que não é lido${where}. Abra no Excel e salve de novo como .xlsx.`);
+}
+
+const localName = (name: string): string => name.slice(name.lastIndexOf(":") + 1);
+
 function malformedXml(detail: string, part: string, xml: string, offset: number, line: number | undefined): XlsxResultError {
   if (line !== undefined) return new XlsxResultError("XLSX_MALFORMED_XML", line, undefined, `Arquivo .xlsx corrompido: ${detail} na linha ${line} da planilha.`);
   let partLine = 1;
@@ -421,28 +457,32 @@ function malformedXml(detail: string, part: string, xml: string, offset: number,
   return new XlsxResultError("XLSX_MALFORMED_XML", undefined, undefined, `Arquivo .xlsx corrompido: ${detail} na linha ${partLine} de ${part}.`);
 }
 
-function workbookRelationships(xml: string): Map<string, string> {
+function workbookRelationships(xml: string, budget: XmlBudget): Map<string, string> {
   const result = new Map<string, string>();
-  walkXml(xml, "xl/_rels/workbook.xml.rels", {
+  walkXml(xml, "xl/_rels/workbook.xml.rels", budget, {
     open(path, attributes) {
       if (path.length !== 2 || path[0] !== "Relationships" || path[1] !== "Relationship") return;
       const id = attributes.get("Id");
       const target = attributes.get("Target");
-      if (id && target) result.set(id, target);
+      if (!id || !target || result.has(id)) throw corrupt();
+      result.set(id, target);
+      if (result.size > MAX_RELATIONSHIPS) throw tooComplex();
     },
   });
   return result;
 }
 
-function parseWorkbook(xml: string): { date1904: boolean; sheets: { name: string; relationshipId: string; visible: boolean }[] } {
+function parseWorkbook(xml: string, budget: XmlBudget): { date1904: boolean; sheets: { name: string; relationshipId: string; visible: boolean }[] } {
   const sheets: { name: string; relationshipId: string; visible: boolean }[] = [];
   let date1904 = false;
-  walkXml(xml, "xl/workbook.xml", {
+  walkXml(xml, "xl/workbook.xml", budget, {
     open(path, attributes) {
       if (path[0] !== "workbook") throw corrupt();
       if (path.length === 2 && path[1] === "workbookPr") date1904 = /^(?:1|true)$/i.test(attributes.get("date1904") ?? "");
-      if (path.length !== 3 || path[1] !== "sheets" || path[2] !== "sheet") return;
+      if (path.length !== 3 || path[1] !== "sheets") return;
+      if (path[2] !== "sheet") throw unsupportedStructure();
       const name = attributes.get("name");
+      if (sheets.length >= MAX_SHEETS) throw tooComplex();
       const relationshipId = [...attributes].find(([key]) => key.endsWith(":id"))?.[1];
       if (!name || !relationshipId) throw corrupt();
       const state = attributes.get("state");
@@ -459,19 +499,21 @@ function relationshipTarget(target: string): string {
   return path;
 }
 
-function parseSharedStrings(xml: string | undefined, limits: XlsxLimits): string[] {
+function parseSharedStrings(xml: string | undefined, limits: XlsxLimits, budget: XmlBudget): string[] {
   if (!xml) return [];
   const result: string[] = [];
   let current = "";
-  walkXml(xml, "xl/sharedStrings.xml", {
+  walkXml(xml, "xl/sharedStrings.xml", budget, {
     open(path) {
       if (path[0] !== "sst") throw corrupt();
+      if (path.length === 2 && path[1] !== "si" && path[1] !== "extLst") throw unsupportedStructure();
+      if (path[1] === "si") assertTextStructure(path, 2);
       if (path.length !== 2 || path[1] !== "si") return;
       if (result.length >= limits.maxSharedStrings) throw new XlsxResultError("XLSX_TOO_MANY_TEXTS", undefined, undefined, "Arquivo .xlsx excede o limite de textos.");
       current = "";
     },
-    text(path, value) {
-      if (path[1] === "si" && isTextNode(path, 2)) current = appendText(current, value);
+    text(path, raw, literal) {
+      if (path[1] === "si" && isTextNode(path, 2)) current = appendText(current, raw, literal, budget);
     },
     // Todo <si>, mesmo vazio, ocupa a sua posição: as células citam o texto pelo número de ordem.
     close(path) {
@@ -487,8 +529,19 @@ function isTextNode(path: readonly string[], base: number): boolean {
     || (path.length === base + 2 && path[base] === "r" && path[base + 1] === "t");
 }
 
-function appendText(current: string, value: string, line?: number, column?: string): string {
-  if (current.length + value.length > EXCEL_MAX_CELL_TEXT) {
+/** Dentro de um texto só cabem os elementos do próprio formato; qualquer outro poderia esconder parte dele. */
+function assertTextStructure(path: readonly string[], base: number, line?: number): void {
+  const name = path[path.length - 1]!;
+  if (path.length === base + 1 && !["t", "r", "rPh", "phoneticPr"].includes(name)) throw unsupportedStructure(line);
+  if (path.length === base + 2 && path[base] === "r" && name !== "t" && name !== "rPr") throw unsupportedStructure(line);
+  if (path.length > base + 1 && path[path.length - 2] === "t") throw unsupportedStructure(line);
+}
+
+/** Decodifica só até o teto de uma célula: o excesso é recusado antes de existir na memória. */
+function appendText(current: string, raw: string, literal: boolean, budget: XmlBudget, line?: number, column?: string): string {
+  const room = EXCEL_MAX_CELL_TEXT - current.length;
+  const value = literal ? (raw.length > room ? undefined : raw) : decodeXml(raw, room, budget, line);
+  if (value === undefined) {
     throw new XlsxResultError("XLSX_TEXT_TOO_LONG", line, column, `Arquivo .xlsx tem texto longo demais${line === undefined ? "" : ` na linha ${line}, coluna ${column}`}.`);
   }
   return current + value;
@@ -496,16 +549,24 @@ function appendText(current: string, value: string, line?: number, column?: stri
 
 type TemporalFormat = "date" | "time" | undefined;
 
-function parseCellStyles(xml: string | undefined): TemporalFormat[] | undefined {
+function parseCellStyles(xml: string | undefined, budget: XmlBudget): TemporalFormat[] | undefined {
   if (!xml) return undefined;
   const custom = new Map<number, string>();
   const formatIds: number[] = [];
-  walkXml(xml, "xl/styles.xml", {
+  walkXml(xml, "xl/styles.xml", budget, {
     open(path, attributes) {
       if (path[0] !== "styleSheet") throw corrupt();
+      const name = path[path.length - 1]!;
+      if (path.length === 2 && name.startsWith(":") && ["cellXfs", "numFmts"].includes(localName(name))) throw unsupportedStructure();
       if (path.length !== 3) return;
-      if (path[1] === "numFmts" && path[2] === "numFmt") custom.set(Number(attributes.get("numFmtId")), attributes.get("formatCode") ?? "");
-      if (path[1] === "cellXfs" && path[2] === "xf") formatIds.push(Number(attributes.get("numFmtId") ?? 0));
+      if (path[1] === "numFmts") {
+        if (name !== "numFmt") throw unsupportedStructure();
+        custom.set(Number(attributes.get("numFmtId")), attributes.get("formatCode") ?? "");
+      } else if (path[1] === "cellXfs") {
+        if (name !== "xf") throw unsupportedStructure();
+        formatIds.push(Number(attributes.get("numFmtId") ?? 0));
+      }
+      if (custom.size > MAX_NUMBER_FORMATS || formatIds.length > EXCEL_MAX_CELL_FORMATS) throw tooComplex();
     },
   });
   const customKinds = new Map([...custom].map(([id, format]) => [id, temporalFormat(format)] as const));
@@ -544,6 +605,7 @@ interface WorksheetContext {
   readonly date1904: boolean;
   readonly limits: XlsxLimits;
   readonly textBudget: { remaining: number };
+  readonly budget: XmlBudget;
 }
 
 interface CellDraft {
@@ -562,24 +624,35 @@ interface CellDraft {
 function parseWorksheet(xml: string, part: string, context: WorksheetContext): XlsxRow[] | undefined {
   const { limits } = context;
   const rows: XlsxRow[] = [];
-  const state: { line: number; cells: XlsxCell[]; cell: CellDraft | undefined; cellCount: number; worksheet: boolean } = {
-    line: 0, cells: [], cell: undefined, cellCount: 0, worksheet: true,
+  const state: { line: number; cells: XlsxCell[]; cell: CellDraft | undefined; cellCount: number; dataRows: number; worksheet: boolean } = {
+    line: 0, cells: [], cell: undefined, cellCount: 0, dataRows: 0, worksheet: true,
   };
-  walkXml(xml, part, {
+  walkXml(xml, part, context.budget, {
     line: () => state.line || undefined,
     open(path, attributes) {
       if (path.length === 1) state.worksheet = path[0] === "worksheet";
-      if (!state.worksheet || path[1] !== "sheetData") return;
-      const name = path[path.length - 1];
+      if (!state.worksheet) return;
+      const name = path[path.length - 1]!;
+      if (path[1] !== "sheetData") {
+        if (name === "row" || name === "c" || localName(name) === "sheetData") throw unsupportedStructure(state.line || undefined);
+        return;
+      }
       if (path.length === 3) {
-        if (name !== "row") throw corrupt();
+        if (name !== "row") throw unsupportedStructure(state.line || undefined);
         state.line = rowNumber(attributes.get("r"), state.line);
         state.cells = [];
-      } else if (path.length === 4 && name === "c") {
+      } else if (path.length === 4) {
+        if (name === "extLst") return;
+        if (name !== "c") throw unsupportedStructure(state.line);
         state.cellCount++;
         if (state.cellCount > limits.maxCells) throw new XlsxResultError("XLSX_TOO_MANY_CELLS", state.line, undefined, "Arquivo .xlsx excede o limite de células.");
         state.cell = startCell(attributes, state.line, state.cells[state.cells.length - 1]?.columnIndex ?? -1, limits);
+      } else if (state.cell && path[4] === "is" && path.length > 5) {
+        assertTextStructure(path, 5, state.line);
+      } else if (state.cell && path.length === 6 && path[4] !== "extLst") {
+        throw unsupportedStructure(state.line);
       } else if (path.length === 5 && state.cell) {
+        if (!["v", "f", "is", "extLst"].includes(name)) throw unsupportedStructure(state.line);
         if (name === "f") state.cell.hasFormula = true;
         if (name === "v") {
           if (state.cell.hasValue) throw corrupt();
@@ -587,11 +660,11 @@ function parseWorksheet(xml: string, part: string, context: WorksheetContext): X
         }
       }
     },
-    text(path, value) {
+    text(path, raw, literal) {
       const cell = state.cell;
       if (!cell) return;
-      if (path.length === 5 && path[4] === "v") cell.value = appendText(cell.value, value, cell.line, cell.column);
-      else if (path[4] === "is" && isTextNode(path, 5)) cell.inline = appendText(cell.inline, value, cell.line, cell.column);
+      if (path.length === 5 && path[4] === "v") cell.value = appendText(cell.value, raw, literal, context.budget, cell.line, cell.column);
+      else if (path[4] === "is" && isTextNode(path, 5)) cell.inline = appendText(cell.inline, raw, literal, context.budget, cell.line, cell.column);
     },
     close(path) {
       if (!state.worksheet || path[1] !== "sheetData") return;
@@ -602,7 +675,10 @@ function parseWorksheet(xml: string, part: string, context: WorksheetContext): X
         if (context.textBudget.remaining < 0) throw tooLarge();
         state.cells.push(cell);
       } else if (path.length === 3 && state.cells.length > 0) {
-        if (rows.length + 1 > limits.maxRows) throw new XlsxResultError("XLSX_TOO_MANY_ROWS", state.line, undefined, "Arquivo .xlsx excede o limite de linhas.");
+        state.dataRows++;
+        // O limite é de veículos: o que vem até a linha dos títulos não conta.
+        if (rows.length < HEADER_ROWS && titleCount(state.cells) === RESULT_COLUMNS.length) state.dataRows = 0;
+        if (state.dataRows > limits.maxRows) throw new XlsxResultError("XLSX_TOO_MANY_ROWS", state.line, undefined, "Arquivo .xlsx excede o limite de linhas.");
         rows.push({ line: state.line, cells: state.cells });
       }
     },
@@ -652,7 +728,7 @@ function finishCell(draft: CellDraft, context: WorksheetContext): XlsxCell {
   if (type === "e") return cell("error", value);
   if (type === "d") {
     const iso = value.slice(0, 10);
-    if (!isIsoDate(iso) || !/^(?:T[\d:.]*Z?)?$/.test(value.slice(10))) throw fieldError("DATE_INVALID", line, column, "data inválida");
+    if (!isIsoDate(iso) || !/^(?:T[\d:.]*Z?)?$/.test(value.slice(10))) throw fieldError("DATE_INVALID", line, column, "data inválida; escreva dd/mm/aaaa");
     return cell("date", value, iso);
   }
   if (type !== "n") throw corrupt();
@@ -665,16 +741,19 @@ function finishCell(draft: CellDraft, context: WorksheetContext): XlsxCell {
   return cell(temporal ?? "number", raw);
 }
 
+const HEADER_ROWS = 20;
+
+function titleCount(cells: readonly XlsxCell[]): number {
+  return new Set(cells.map((cell) => resultColumnForTitle(cell.text)?.key).filter(Boolean)).size;
+}
+
 function headerScore(rows: readonly XlsxRow[]): number {
-  return rows.slice(0, 20).reduce((best, row) => {
-    const keys = new Set(row.cells.map((cell) => resultColumnForTitle(cell.text)?.key).filter(Boolean));
-    return Math.max(best, keys.size);
-  }, 0);
+  return rows.slice(0, HEADER_ROWS).reduce((best, row) => Math.max(best, titleCount(row.cells)), 0);
 }
 
 function findHeader(rows: readonly XlsxRow[]): { line: number; columns: Map<AuctionResultColumnKey, number> } {
   let best = { line: rows[0]?.line ?? 1, columns: new Map<AuctionResultColumnKey, number>() };
-  for (const row of rows.slice(0, 20)) {
+  for (const row of rows.slice(0, HEADER_ROWS)) {
     const columns = new Map<AuctionResultColumnKey, number>();
     let repeated: XlsxCell | undefined;
     for (const cell of row.cells) {
@@ -708,8 +787,14 @@ function parseResult(value: string, line: number, column: string): AuctionResult
 
 /** Um único número, em formato brasileiro ou com ponto decimal e até duas casas. O que deixa dúvida é recusado. */
 function decimalTextToCents(raw: string): bigint | null {
-  const text = raw.trim();
+  let text = raw.trim();
   if (text.length > MAX_NUMBER_TEXT) return null;
+  // Com R$ na frente, só o formato brasileiro com os centavos escritos: "R$ 1.234" ainda deixa dúvida.
+  const currency = /^(-?)R\$[ \u00a0]*(-?)((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})$/i.exec(text);
+  if (currency) {
+    if (currency[1] && currency[2]) return null;
+    text = `${currency[1]}${currency[2]}${currency[3]}`;
+  }
   // Espaço só separa milhar em grupos de três e com os centavos escritos: "10 200" pode ser dois números.
   const match = /^(-?)(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))$/.exec(text)
     ?? /^(-?)(\d{1,3}(?:([ \u00a0\u202f])\d{3})(?:\3\d{3})*),(\d{2})$/.exec(text)
@@ -761,7 +846,7 @@ function invalidMoney(cell: XlsxCell): XlsxResultError {
   else if (cell.type === "number") found = "um número com mais de duas casas decimais ou fora do limite";
   else if (/[\r\n]/.test(text)) found = "um texto com quebra de linha";
   else if (/\d\s+\d/.test(text.slice(0, 200))) found = "mais de um número";
-  return fieldError("INVALID_MONEY", cell.line, cell.column, `valor monetário inválido: veio ${found}`);
+  return fieldError("INVALID_MONEY", cell.line, cell.column, `valor monetário inválido: veio ${found}; escreva 1234,56`);
 }
 
 const EXCEL_ERRORS: Readonly<Record<string, string>> = {
@@ -777,7 +862,7 @@ function parseDateCell(cell: XlsxCell | undefined, line: number, column: string)
   if (cell.type === "date") return cell.text;
   const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(cell.text.trim());
   const iso = match ? `${match[3]}-${match[2]}-${match[1]}` : "";
-  if (!isIsoDate(iso)) throw fieldError("DATE_INVALID", line, column, "data inválida");
+  if (!isIsoDate(iso)) throw fieldError("DATE_INVALID", line, column, "data inválida; escreva dd/mm/aaaa");
   return iso;
 }
 
@@ -788,9 +873,9 @@ function isIsoDate(iso: string): boolean {
 }
 
 function excelSerialToIso(raw: string, date1904: boolean, line: number, column: string): string {
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) throw fieldError("DATE_INVALID", line, column, "data numérica inválida");
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) throw fieldError("DATE_INVALID", line, column, "data inválida; escreva dd/mm/aaaa");
   const serial = Number(raw);
-  if (!Number.isFinite(serial) || serial < 0 || serial > 2_958_465) throw fieldError("DATE_INVALID", line, column, "data numérica inválida");
+  if (!Number.isFinite(serial) || serial < 0 || serial > 2_958_465) throw fieldError("DATE_INVALID", line, column, "data inválida; escreva dd/mm/aaaa");
   const wholeDays = Math.floor(serial);
   const base = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
   return new Date(base + wholeDays * 86_400_000).toISOString().slice(0, 10);
@@ -822,14 +907,29 @@ function validCpfOrCnpj(value: string): boolean {
 
 function digits(value: string): string { return value.replace(/\D/g, ""); }
 
-function decodeXml(value: string): string {
-  return value.replace(/&#(x[0-9a-f]{1,8}|\d{1,8});|&(amp|lt|gt|quot|apos);/gi, (whole, numeric: string | undefined, named: string | undefined) => {
-    if (numeric) {
-      const codePoint = numeric[0]?.toLowerCase() === "x" ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10);
-      return Number.isSafeInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : whole;
-    }
-    return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[named?.toLowerCase() ?? ""] ?? whole;
-  });
+const XML_ENTITY = /&(?:#(x[0-9a-f]{1,8}|\d{1,8})|(amp|lt|gt|quot|apos));/iy;
+const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** Troca as entidades aos poucos e devolve undefined assim que o resultado passaria de `room` caracteres. */
+function decodeXml(raw: string, room: number, budget: XmlBudget, line?: number): string | undefined {
+  let result = "";
+  let position = 0;
+  for (;;) {
+    const ampersand = raw.indexOf("&", position);
+    const end = ampersand < 0 ? raw.length : ampersand;
+    if (result.length + end - position > room) return undefined;
+    result += raw.slice(position, end);
+    if (ampersand < 0) return result;
+    if (--budget.entities < 0) throw tooComplex(line);
+    XML_ENTITY.lastIndex = ampersand;
+    const match = XML_ENTITY.exec(raw);
+    const codePoint = match?.[1] === undefined ? -1 : /^x/i.test(match[1]) ? Number.parseInt(match[1].slice(1), 16) : Number.parseInt(match[1], 10);
+    result += match?.[2] !== undefined ? NAMED_ENTITIES[match[2].toLowerCase()]!
+      : codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint)
+        : match?.[0] ?? "&";
+    position = ampersand + (match?.[0].length ?? 1);
+    if (result.length > room) return undefined;
+  }
 }
 
 function columnIndexFromName(name: string): number {
@@ -859,12 +959,15 @@ function readUInt32(buffer: Buffer, offset: number): number {
   return buffer.readUInt32LE(offset);
 }
 
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte;
+  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  return crc;
+});
+
 function crc32(buffer: Buffer): number {
   let crc = 0xffffffff;
-  for (const byte of buffer) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-  }
+  for (let index = 0; index < buffer.length; index++) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ buffer[index]!) & 0xff]!;
   return (crc ^ 0xffffffff) >>> 0;
 }
 
