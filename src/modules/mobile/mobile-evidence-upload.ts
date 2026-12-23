@@ -27,7 +27,7 @@ import {
 } from "../evidence/evidence-storage.js";
 import { UploadGateError, assertUploadVerification, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { createDefaultWorkOrderService, type WorkOrderService } from "../work-orders/work-order.service.js";
-import { actorMutatesAssignedOnly, isPreviouslyAssignedRefusal } from "../work-orders/work-order.types.js";
+import { isPreviouslyAssignedRefusal } from "../work-orders/work-order.types.js";
 import { resolveMobileEvidenceRepository } from "./mobile-evidence-sync.js";
 import type { MarkFileStoredResult, MobileEvidenceRecord } from "./mobile-evidence.types.js";
 
@@ -194,8 +194,9 @@ export async function uploadMobileEvidenceFile(
   //   - ex-técnico (`D2-07c`): 409 `assignment_changed_pending_review` — o app trata 409 como conflito e PRESERVA
   //     o blob (`evidence_upload.dart`, `on ApiConflictError`); nada se perde até o `B-O6R-07c-b2`.
   //   - quem nunca foi técnico: 403 `not_assigned_to_actor`. OS que sumiu: 404 da OS.
-  //   - papel `tenant_wide`: não cai no escopo (regra de presença do 07a), como no lote.
-  if (receipt.scope === "work_order" && receipt.workOrderId && actorMutatesAssignedOnly(actor)) {
+  //   - papel `tenant_wide`: não cai no escopo por atribuição, mas a OS tem de estar nos pátios dele (B-SEG-OS-PATIO):
+  //     fora deles, o 404 da OS que não existe.
+  if (receipt.scope === "work_order" && receipt.workOrderId) {
     const workOrderService = await resolveWorkOrderService();
     try {
       await workOrderService.getForMutation(actor, receipt.workOrderId);

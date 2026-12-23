@@ -307,7 +307,7 @@ async function addWorkOrderMaterial(
 
   await (actorMutatesAssignedOnly(actor)
     ? workOrders.getForMutation(actor, workOrderId)
-    : workOrders.get(actor, workOrderId));
+    : workOrders.getWithinYards(actor, workOrderId));
 
   const item = await inventory.findItemBySku(actor, sku);
   if (!item) {
@@ -378,7 +378,7 @@ async function removeWorkOrderMaterial(
   try {
     await (actorMutatesAssignedOnly(actor)
       ? workOrders.getForMutation(actor, exitWorkOrderId)
-      : workOrders.get(actor, exitWorkOrderId));
+      : workOrders.getWithinYards(actor, exitWorkOrderId));
   } catch (error) {
     // N4 e C1-01 da J-551: o conflito do ex-técnico aponta a OS DA BAIXA, nunca a OS que o payload cita.
     if (isPreviouslyAssignedRefusal(error) && isRouteLikeError(error)) {

@@ -392,7 +392,7 @@ async function processAction(
       if (actorMutatesAssignedOnly(actor)) {
         await service.getForMutation(actor, workOrderId);
       } else {
-        await service.get(actor, workOrderId);
+        await service.getWithinYards(actor, workOrderId); // OS-PATIO:app-evidencia
       }
     }
     const metadata = validateAndNormalizeMetadata(action, descriptor.scope, descriptor.kind);

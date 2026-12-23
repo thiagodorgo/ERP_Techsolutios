@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-os-patio-escrita-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ninguém mexe em OS ou despacho fora do pátio: provado com sessão real e o banco igual antes e depois, sob papel efêmero sem bypass de RLS."
+}

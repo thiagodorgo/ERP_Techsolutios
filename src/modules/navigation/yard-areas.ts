@@ -1086,7 +1086,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /mobile/field-locations",
   ]),
 
-  // ---- SEPARA (B-SEG-OS-PATIO): ler a OS e o despacho, e os números delas ----
+  // ---- SEPARA (B-SEG-OS-PATIO): ler e mexer na OS e no despacho, e os números delas ----
   ...area({
     area: "ordens-de-servico", class: "SEPARA", owner: null,
     reach: ["work_orders:read"],
@@ -1122,18 +1122,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /operations/technician-performance",
     "GET /operations/work-orders-timeseries",
   ]),
-
-  // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
   ...area({
-    area: "ordens-de-servico", class: "ABERTA", owner: "B-SEG-OS-PATIO",
+    area: "ordens-de-servico", class: "SEPARA", owner: null,
     reach: [
-      "field_dispatch:create", "field_location:send", "work_orders:assign", "work_orders:cancel",
-      "work_orders:comment", "work_orders:create", "work_orders:mileage_correct", "work_orders:read",
-      "work_orders:status", "work_orders:update",
+      "field_dispatch:create", "work_orders:assign", "work_orders:cancel", "work_orders:comment", "work_orders:create",
+      "work_orders:mileage_correct", "work_orders:status", "work_orders:update",
     ],
-    evidence: null,
+    evidence: "tests/b-seg-os-patio-escrita-db.test.ts",
   }, [
-    "POST /work-orders",
     "PATCH /work-orders/:workOrderId",
     "POST /work-orders/:workOrderId/assign",
     "POST /work-orders/:workOrderId/cancel",
@@ -1150,6 +1146,30 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /work-orders/:workOrderId/comments/:commentId",
     "POST /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
     "DELETE /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+  ]),
+  ...area({
+    area: "despacho-e-mapa", class: "SEPARA", owner: null,
+    reach: [
+      "field_dispatch:cancel", "field_dispatch:create", "field_dispatch:reassign", "field_dispatch:update",
+    ],
+    evidence: "tests/b-seg-os-patio-escrita-db.test.ts",
+  }, [
+    "POST /operations/dispatches",
+    "PATCH /operations/dispatches/:dispatchId/reassign",
+    "PATCH /operations/dispatches/:dispatchId/status",
+  ]),
+
+  // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
+  ...area({
+    area: "ordens-de-servico", class: "ABERTA", owner: "B-SEG-OS-PATIO",
+    reach: [
+      "field_dispatch:create", "field_location:send", "work_orders:assign", "work_orders:cancel",
+      "work_orders:comment", "work_orders:create", "work_orders:mileage_correct", "work_orders:read",
+      "work_orders:status", "work_orders:update",
+    ],
+    evidence: null,
+  }, [
+    "POST /work-orders",
     "POST /mobile/sync/work-order-actions",
     "POST /mobile/sync/evidence-actions",
     "POST /mobile/evidence-uploads",
@@ -1162,9 +1182,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "POST /operations/dispatches",
-    "PATCH /operations/dispatches/:dispatchId/reassign",
-    "PATCH /operations/dispatches/:dispatchId/status",
     "GET /operations/field-events/health",
     "POST /operations/map/routes",
     "GET /field-locations/history",
