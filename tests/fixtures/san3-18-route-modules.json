@@ -144,6 +144,7 @@
  "GET /api/v1/impound-processes/:processId/charges": "{patios}",
  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": "{patios}",
  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": "{patios}",
+ "GET /api/v1/impound-processes/:processId/charges/settlement-preview": "{patios}",
  "GET /api/v1/impound-processes/:processId/charges/statement": "{patios}",
  "GET /api/v1/impound-processes/:processId/checklist-runs": "{patios}",
  "GET /api/v1/impound-processes/:processId/custody-history": "{patios}",

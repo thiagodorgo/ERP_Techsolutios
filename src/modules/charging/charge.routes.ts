@@ -130,6 +130,15 @@ export function createChargeRouter(
       sendResult(response, await controller.create(request));
     }),
   );
+  // B-FECHA-BALCAO-QUITACAO-TELA — PRÉVIA da quitação: os MESMOS dois portões do ato, nenhuma chave nova. Só leitura.
+  router.get(
+    "/impound-processes/:processId/charges/settlement-preview",
+    requirePermission(CHARGING_PERMISSIONS.settle), // SETTLEMENT_PREVIEW_POWER
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement), // SETTLEMENT_PREVIEW_SCREEN
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.settlementPreview(request));
+    }),
+  );
   // Ω5P PR-10a — QUITAÇÃO manual (charging:settle). Path de 4 segmentos — sem colisão com /charges (POST create),
   // /charges/statement (GET) nem com o router de release.
   router.post(

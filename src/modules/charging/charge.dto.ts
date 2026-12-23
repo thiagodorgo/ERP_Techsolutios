@@ -12,6 +12,7 @@ import type {
   SettleResult,
   SettlementReceiptListItem,
 } from "./charge.types.js";
+import type { SettlementPreview } from "./charge.service.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -318,5 +319,22 @@ export function toDailyAccrualRunDto(run: DailyAccrualRun) {
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
     createdAt: run.createdAt.toISOString(),
+  };
+}
+
+// B-FECHA-BALCAO-QUITACAO-TELA — prévia da quitação. Allowlist fechada, campo a campo: sem saldo de conta, organização, nome
+// de pessoa nem placa. Contrato em API_CONTRACTS.md (settlement_preview).
+export function toSettlementPreviewDto(preview: SettlementPreview) {
+  return {
+    kind: preview.kind,
+    amount: preview.amount,
+    currency: preview.currency,
+    chargeCount: preview.chargeCount,
+    reversedDailyCount: preview.reversedDailyCount,
+    account: preview.account === null ? null : { id: preview.account.id, name: preview.account.name }, // PREVIEW_ACCOUNT_ALLOWLIST
+    accountProblem: preview.accountProblem,
+    today: preview.today,
+    earliestPaidOn: preview.earliestPaidOn,
+    cashSessionOpen: preview.cashSessionOpen,
   };
 }

@@ -327,6 +327,14 @@ if (!connectionString) {
       reason: "process_not_found",
       path: (p) => `/api/v1/impound-processes/${p}/settlement-receipts`,
     },
+    {
+      id: "14",
+      label: "GET settlement-preview",
+      method: "GET",
+      okStatus: 200,
+      reason: "process_not_found",
+      path: (p) => `${charges(p)}/settlement-preview`,
+    },
   ];
 
   test("setup: papel NOSUPERUSER NOBYPASSRLS e o app real no modo prisma", async () => {

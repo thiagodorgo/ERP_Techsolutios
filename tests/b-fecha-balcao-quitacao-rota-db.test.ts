@@ -1,0 +1,328 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+
+import { requestJson } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import {
+  desmontarSessaoReal,
+  entrar,
+  montarSessaoReal,
+  novaOrganizacao,
+  novoUsuario,
+  portador,
+  type SessaoRealHarness,
+} from "./helpers/users-seg-desativado-sessao.js";
+
+// B-FECHA-BALCAO-QUITACAO-TELA, fatia A — a rota da prévia e o ato que a segue, pelo app de verdade: login real, perfil e
+// negação individual lidos do PostgreSQL, papel de banco NOSUPERUSER NOBYPASSRLS, duas organizações e dois pátios. Nada
+// depende do seed. Remoção R$ 200,00 e diárias de R$ 50,00: cada valor esperado foi somado à mão.
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("B-FECHA-BALCAO-QUITACAO rota db exige DATABASE_URL", { skip: "backend-postgres fornece banco migrado" });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+
+  const HOUR = 3_600_000;
+  const ALLOWED = ["manager", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager"] as const;
+  const DENIED = ["legacy_yard_operator", "legacy_unit_authority_manager", "legacy_finance", "finance", "operator", "auditor"] as const;
+
+  type Person = { readonly userId: string; readonly headers: Record<string, string> };
+  type Organization = Awaited<ReturnType<typeof seedOrganization>>;
+  type Reply = { status: number; body: any };
+
+  let harness: SessaoRealHarness | undefined;
+  let worldPromise: Promise<{ h: SessaoRealHarness; a: Organization; b: Organization }> | undefined;
+  const world = () => (worldPromise ??= build());
+
+  async function build() {
+    const h = (harness = await montarSessaoReal(connectionString!));
+    const [posture] = await h.admin.$queryRawUnsafe<Array<Record<string, boolean>>>(
+      "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", h.role.roleName);
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
+    return { h, a: await seedOrganization(h, "balcao-a"), b: await seedOrganization(h, "balcao-b") };
+  }
+
+  after(async () => {
+    await worldPromise?.catch(() => undefined);
+    if (harness) await desmontarSessaoReal(harness);
+  });
+
+  async function seedOrganization(h: SessaoRealHarness, tag: string) {
+    const { tenantId } = await novaOrganizacao(h, tag);
+    await h.admin.$executeRawUnsafe("UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid", [...TODOS_OS_MODULOS], tenantId);
+    const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+    const branchId = await insertFilialSql(h.admin, tenantId, { name: "Filial" });
+    const account = await h.admin.financialAccount.create({
+      data: { tenant_id: tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true },
+    });
+    const yard = async (name: string, accountId: string | null) =>
+      (await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", financial_account_id: accountId } })).id;
+    const catalog = await h.admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
+    const profile = await h.admin.jurisdictionProfile.create({
+      data: {
+        tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", owner_notif_days: 5, notice_edict_day: 10, auction_eligible_day: 60,
+        auction_edict_business_days: 15, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [], daily_service_catalog_id: catalog.id,
+      },
+    });
+    return {
+      tenantId, branchId, profileId: profile.id, accountId: account.id,
+      yardX: await yard("Pátio X", account.id), yardY: await yard("Pátio Y", account.id), yardWithoutAccount: await yard("Pátio sem conta", null),
+    };
+  }
+
+  // Liberação iniciada há 5 minutos, valor congelado; entrada 49 horas antes do congelamento: 2 voltas completas de 24 horas.
+  // O livro tem a remoção e `dailies` diárias; a partir da terceira, são diárias além do devido.
+  async function seedProcess(
+    org: Organization,
+    { yardId = org.yardX, dailies = 2, removal = true, status = "RELEASE_IN_PROGRESS" }: { yardId?: string; dailies?: number; removal?: boolean; status?: string } = {},
+  ) {
+    const { h } = await world();
+    const { deriveBusinessDate } = await import("../src/config/business-time.js");
+    const frozenAt = new Date(Date.now() - 5 * 60_000);
+    const enteredAt = new Date(frozenAt.getTime() - 49 * HOUR);
+    const process = await h.admin.impoundProcess.create({
+      data: {
+        tenant_id: org.tenantId, profile_id: org.profileId, yard_id: yardId, origin_authority: "Autoridade sintética",
+        vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, status, entered_at: enteredAt, frozen_at: frozenAt,
+        regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
+        regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+        custody_seq_head: 1, custody_hash_head: "a".repeat(64),
+      },
+    });
+    await h.admin.custodyEvent.create({
+      data: { tenant_id: org.tenantId, process_id: process.id, seq: 1, type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL" }, occurred_at: enteredAt, prev_hash: "b".repeat(64), hash: "a".repeat(64) },
+    });
+    const line = (data: Record<string, unknown>) => h.admin.processCharge.create({ data: { tenant_id: org.tenantId, process_id: process.id, quantity: 1, currency: "BRL", ...data } as never });
+    const removalLine = removal ? await line({ kind: "REMOVAL", unit_amount: 200, total_amount: 200 }) : undefined;
+    for (let position = 0; position < dailies; position += 1) {
+      const day = deriveBusinessDate(new Date(enteredAt.getTime() + position * 24 * HOUR));
+      await line({ kind: "DAILY", period_seq: position + 1, ref_date: new Date(`${day}T00:00:00.000Z`), unit_amount: 50, total_amount: 50 });
+    }
+    return { id: process.id, removalId: removalLine?.id, frozenDay: deriveBusinessDate(frozenAt), dayBeforeFreeze: deriveBusinessDate(new Date(frozenAt.getTime() - 24 * HOUR)) };
+  }
+
+  // Uma pessoa por perfil e alcance, com um login só: o app limita as entradas por origem (30 a cada 5 minutos), e o segundo
+  // fator gasta mais de uma. `fresh` cria outra, para quem vai ter permissão negada.
+  const people = new Map<string, Promise<Person>>();
+  const person = (org: Organization, roleKey: string, yardId?: string): Promise<Person> => {
+    const key = `${org.tenantId}|${roleKey}|${yardId ?? "organização"}`;
+    const known = people.get(key) ?? fresh(org, roleKey, yardId);
+    people.set(key, known);
+    return known;
+  };
+
+  async function fresh(org: Organization, roleKey: string, yardId?: string): Promise<Person> {
+    const { h } = await world();
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const existing = await h.admin.role.findFirst({ where: { tenant_id: org.tenantId, key: roleKey } });
+    const role = existing ?? (await h.admin.role.create({ data: { tenant_id: org.tenantId, key: roleKey, name: `Papel ${roleKey}`, scope: "tenant" } }));
+    if (!existing) {
+      for (const key of (ROLE_PERMISSIONS as Record<string, readonly string[]>)[roleKey]!) {
+        const permission = await ensurePermission(h.admin, key);
+        await h.admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+    }
+    const created = await novoUsuario(h, org.tenantId, roleKey.replaceAll("_", "-"), roleKey);
+    await h.admin.userAccessScope.create({
+      data: {
+        tenant_id: org.tenantId, user_id: created.userId, created_by: created.userId, updated_by: created.userId,
+        ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }),
+      },
+    });
+    const session = await entrar(h, { tenantId: org.tenantId, email: created.email, password: created.password });
+    return { userId: created.userId, headers: portador(session.accessToken) };
+  }
+
+  const request = async (who: Person | undefined, method: string, path: string, body?: Record<string, unknown>): Promise<Reply> => {
+    const { h } = await world();
+    const reply = await requestJson(h.baseUrl, `/api/v1/impound-processes/${path}`, {
+      method, headers: who?.headers ?? {}, ...(body === undefined ? {} : { body }),
+    });
+    return { status: reply.status, body: reply.body };
+  };
+  const preview = (who: Person | undefined, processId: string) => request(who, "GET", `${processId}/charges/settlement-preview`);
+  const settle = (who: Person, processId: string, body: Record<string, unknown>) =>
+    request(who, "POST", `${processId}/charges/settle`, { client_action_id: randomUUID(), ...body });
+  const today = async () => (await import("../src/config/business-time.js")).deriveBusinessDate(new Date());
+  const refusal = (reply: Reply) => [reply.status, reply.body?.error?.reason];
+
+  // Retrato de toda tabela da organização que tem `tenant_id`, com contagem e conteúdo.
+  async function picture(tenantId: string): Promise<Record<string, string>> {
+    const { h } = await world();
+    const tables = await h.admin.$queryRawUnsafe<Array<{ name: string }>>(
+      `SELECT c.table_name AS name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE'
+          AND c.table_name NOT IN ('auth_sessions') AND c.table_name NOT LIKE 'cloud_usage%' ORDER BY 1`);
+    const out: Record<string, string> = {};
+    for (const { name } of tables) {
+      const [row] = await h.admin.$queryRawUnsafe<Array<{ mark: string }>>(
+        `SELECT count(*)::text || ':' || coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '-') AS mark FROM "${name}" t WHERE tenant_id = $1::uuid`, tenantId);
+      out[name] = row!.mark;
+    }
+    return out;
+  }
+
+  test("previa rota: quem quita ve o valor, os outros recebem 403 sem valor", async () => {
+    const { a } = await world();
+    const process = await seedProcess(a, { dailies: 3 });
+    const expected = {
+      kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 1,
+      account: { id: a.accountId, name: "Conta do pátio" }, accountProblem: null, earliestPaidOn: process.frozenDay, cashSessionOpen: null,
+    };
+    for (const role of ALLOWED) {
+      const day = await today();
+      const reply = await preview(await person(a, role, a.yardX), process.id);
+      assert.equal(reply.status, 200, `${role}: ${JSON.stringify(reply.body)}`);
+      assert.ok([day, await today()].includes(reply.body.data.today), role);
+      assert.deepEqual(reply.body, { data: { ...expected, today: reply.body.data.today } }, role);
+    }
+    for (const role of DENIED) {
+      const who = await person(a, role, a.yardX);
+      const reply = await preview(who, process.id);
+      assert.deepEqual(refusal(reply), [403, "permission_required"], `${role}: ${JSON.stringify(reply.body)}`);
+      assert.doesNotMatch(JSON.stringify(reply.body), /300|Conta do pátio/, `${role}: a recusa não traz valor nem conta`);
+      assert.deepEqual(refusal(await settle(who, process.id, { amount: "300.00" })), [403, "permission_required"], `${role}: o ato recusa igual`);
+    }
+    assert.deepEqual(refusal(await preview(undefined, process.id)), [403, "tenant_required"], "sem sessão");
+  });
+
+  test("previa rota: cada uma das duas chaves e exigida sozinha", async () => {
+    const { h, a } = await world();
+    const process = await seedProcess(a);
+    const who = await fresh(a, "legacy_release_operator", a.yardX);
+    for (const key of ["charging:settle", "screen:impound_settlement"]) {
+      assert.equal((await preview(who, process.id)).status, 200, `com as duas chaves, antes de negar ${key}`);
+      const permission = await ensurePermission(h.admin, key);
+      const denial = await h.admin.userPermissionGrant.create({
+        data: {
+          tenant_id: a.tenantId, user_id: who.userId, permission_id: permission.id, effect: "deny", reason: "Negação sintética de teste",
+          expires_at: new Date(Date.now() + 24 * HOUR), created_by: who.userId, updated_by: who.userId,
+        },
+      });
+      const reply = await preview(who, process.id);
+      assert.deepEqual(refusal(reply), [403, "permission_required"], key);
+      assert.ok(String(reply.body.error.message).includes(key), `a recusa é da chave ${key}`);
+      await h.admin.userPermissionGrant.update({ where: { id: denial.id }, data: { revoked_at: new Date() } });
+    }
+  });
+
+  test("previa rota: outro patio, outra organizacao e inexistente recebem o mesmo 404", async () => {
+    const { a, b } = await world();
+    const own = await seedProcess(a);
+    const neighbour = await seedProcess(a, { yardId: a.yardY });
+    const foreign = await seedProcess(b);
+    const yardUser = await person(a, "legacy_release_operator", a.yardX);
+    const manager = await person(a, "manager");
+    assert.equal((await preview(yardUser, own.id)).body.data?.amount, "300.00", "o próprio pátio passa");
+    assert.equal((await preview(manager, neighbour.id)).body.data?.amount, "300.00", "a organização inteira alcança o pátio Y");
+    const unknown = await preview(yardUser, randomUUID());
+    assert.deepEqual(refusal(unknown), [404, "process_not_found"]);
+    assert.deepEqual(await preview(yardUser, neighbour.id), unknown, "pátio alheio");
+    assert.deepEqual(await preview(yardUser, foreign.id), unknown, "outra organização");
+    assert.deepEqual(await preview(manager, foreign.id), unknown, "outra organização, para quem vê todos os pátios");
+    assert.deepEqual(refusal(await preview(manager, "nao-e-codigo")), [400, "invalid_uuid"]);
+  });
+
+  test("previa rota: nao grava nada, nem na trilha, e solta a trava", async () => {
+    const { h, a } = await world();
+    const process = await seedProcess(a, { dailies: 3 });
+    const who = await person(a, "manager");
+    const before = await picture(a.tenantId);
+    assert.ok(Object.keys(before).length > 50, "o retrato cobre as tabelas da organização");
+    assert.equal((await preview(who, process.id)).status, 200);
+    assert.deepEqual(await picture(a.tenantId), before);
+    await h.admin.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE NOWAIT", process.id);
+  });
+
+  test("previa rota: o valor mostrado e aceito pelo ato, no total, com parte paga e no acerto de valor zero", async () => {
+    const { h, a } = await world();
+    const who = await person(a, "legacy_release_operator", a.yardX);
+    const pay = async (processId: string, extra: Record<string, unknown> = {}) => {
+      const { data } = (await preview(who, processId)).body;
+      return settle(who, processId, { amount: data.amount, account_id: data.account.id, payment_method: "pix", occurred_at: data.today, ...extra });
+    };
+
+    // Total, com uma diária além do devido: a guia soma 350, o ato cobra 300 e estorna a que sobra.
+    const total = await seedProcess(a, { dailies: 3 });
+    assert.deepEqual(refusal(await pay(total.id, { amount: "350.00" })), [409, "amount_mismatch"], "o saldo da guia é recusado");
+    const paid = await pay(total.id);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    assert.deepEqual([paid.body.data.settlement.amount, paid.body.data.estornoCount, paid.body.data.replayed], ["300.00", 1, false]);
+    const [entry] = await h.admin.$queryRawUnsafe<Array<Record<string, string>>>(
+      `SELECT amount::numeric(12,2)::text AS amount, account_id::text AS account, created_by::text AS who FROM financial_entries WHERE id = $1::uuid`, paid.body.data.settlement.entryId);
+    assert.deepEqual(entry, { amount: "300.00", account: a.accountId, who: who.userId });
+    const done = (await preview(who, total.id)).body.data;
+    assert.deepEqual([done.kind, done.amount, done.chargeCount, done.reversedDailyCount], ["nothing_due", "0.00", 0, 0]);
+
+    // Parte já paga: a prévia traz só o que falta.
+    const part = await seedProcess(a);
+    assert.equal((await pay(part.id, { amount: "200.00", charge_ids: [part.removalId] })).status, 200);
+    const rest = (await preview(who, part.id)).body.data;
+    assert.deepEqual([rest.kind, rest.amount, rest.chargeCount], ["payment", "100.00", 2]);
+    assert.equal((await pay(part.id)).body.data.settlement.amount, "100.00");
+
+    // Valor zero com diária a acertar: as duas devidas já foram pagas e sobra uma além do devido.
+    const zero = await seedProcess(a, { removal: false });
+    assert.equal((await pay(zero.id)).body.data.settlement.amount, "100.00");
+    await h.admin.processCharge.create({
+      data: { tenant_id: a.tenantId, process_id: zero.id, kind: "DAILY", period_seq: 3, ref_date: new Date(`${zero.frozenDay}T00:00:00.000Z`), quantity: 1, unit_amount: 50, total_amount: 50, currency: "BRL" },
+    });
+    const pending = (await preview(who, zero.id)).body.data;
+    assert.deepEqual([pending.kind, pending.amount, pending.chargeCount, pending.reversedDailyCount], ["reconciliation", "0.00", 0, 1]);
+    const adjusted = await settle(who, zero.id, { amount: pending.amount });
+    assert.deepEqual([adjusted.status, adjusted.body.data?.settlement, adjusted.body.data?.estornoCount], [200, null, 1], JSON.stringify(adjusted.body));
+    assert.equal((await preview(who, zero.id)).body.data.kind, "nothing_due");
+  });
+
+  test("previa rota: a data vai do dia do congelamento ate hoje; fora disso o ato recusa e nada grava", async () => {
+    const { a } = await world();
+    const who = await person(a, "manager");
+    const process = await seedProcess(a);
+    const { data } = (await preview(who, process.id)).body;
+    const body = { amount: data.amount, account_id: data.account.id, payment_method: "pix" };
+    const tomorrow = new Date(new Date(`${data.today}T12:00:00.000Z`).getTime() + 24 * HOUR).toISOString().slice(0, 10);
+    const charges = async () => (await picture(a.tenantId)).process_charges;
+    const before = await charges();
+    assert.deepEqual(refusal(await settle(who, process.id, { ...body, occurred_at: tomorrow })), [422, "settlement_date_in_future"]);
+    assert.deepEqual(refusal(await settle(who, process.id, { ...body, occurred_at: process.dayBeforeFreeze })), [422, "settlement_date_before_freeze"]);
+    assert.equal(await charges(), before);
+    assert.equal((await settle(who, process.id, { ...body, occurred_at: data.earliestPaidOn })).status, 200, "a primeira data oferecida é aceita");
+  });
+
+  test("previa rota: leilao e conferencia recusam com 409 e sem valor; patio sem conta mostra o valor e o motivo", async () => {
+    const { h, a } = await world();
+    const who = await person(a, "manager");
+    const lotted = await preview(who, (await seedProcess(a, { status: "LOTTED" })).id);
+    assert.deepEqual(refusal(lotted), [409, "settle_after_auction_list"]);
+
+    const legacy = await seedProcess(a);
+    const batch = await h.admin.legacyImportBatch.create({
+      data: { tenant_id: a.tenantId, source_snapshot: "previa", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive" },
+    });
+    const key = randomUUID();
+    await h.admin.legacyRecordMap.create({
+      data: {
+        tenant_id: a.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, source_key_normalized: key,
+        target_model: "ImpoundProcess", target_id: legacy.id, relation_type: "1:1", import_batch_id: batch.id,
+      },
+    });
+    const held = await preview(who, legacy.id);
+    assert.deepEqual(refusal(held), [409, "legacy_billed_period_unconfirmed"]);
+    for (const reply of [lotted, held]) assert.doesNotMatch(JSON.stringify(reply.body), /300/);
+
+    const orphan = await seedProcess(a, { yardId: a.yardWithoutAccount });
+    const { data } = (await preview(who, orphan.id)).body;
+    assert.deepEqual([data.amount, data.account, data.accountProblem], ["300.00", null, "yard_account_missing"]);
+    assert.deepEqual(
+      refusal(await settle(who, orphan.id, { amount: "300.00", account_id: a.accountId, payment_method: "pix" })),
+      [400, "invalid_account_reference"],
+    );
+  });
+}

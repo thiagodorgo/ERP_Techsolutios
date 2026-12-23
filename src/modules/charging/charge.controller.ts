@@ -9,6 +9,7 @@ import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
 import {
   toChargeStatementDto,
+  toSettlementPreviewDto,
   toEntryCompositionDto,
   toManualSettlementDto,
   toManualSettlementReceiptDetailDto,
@@ -152,6 +153,13 @@ export class ChargeController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const charge = await service.createRemoval(actor, readRouteParam(request.params.processId), request.body ?? {});
     return { status: 201, data: toProcessChargeDto(charge, await this.resolveAuthorNames(actor.tenantId, [charge])) };
+  }
+
+  // B-FECHA-BALCAO-QUITACAO-TELA — prévia da quitação: não grava nada, nem na trilha (o ato é que é auditado).
+  async settlementPreview(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const preview = await service.getSettlementPreview(actor, readRouteParam(request.params.processId));
+    return { body: { data: toSettlementPreviewDto(preview) } };
   }
 
   // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle; B-LEG-M03-04a). Auditoria
