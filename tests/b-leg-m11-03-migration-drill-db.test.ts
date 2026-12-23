@@ -150,6 +150,19 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
       }
       permissionsByRole.set(singleRole, rolePermissions);
     }
+
+    // Um papel (`r.key = '...'`) e uma lista de permissões (`p.key IN (...)`), a forma da 20261224094000.
+    const permissionInList = statement.match(/p\.key IN \(([^)]+)\)/)?.[1];
+    if (permissionInList && singleRole && legacyRoles.has(singleRole)) {
+      const rolePermissions = permissionsByRole.get(singleRole) ?? new Set<string>();
+      const permissions = sqlStringList(permissionInList);
+      if (/\bDELETE FROM role_permissions/.test(statement)) {
+        permissions.forEach((permission) => rolePermissions.delete(permission));
+      } else {
+        permissions.forEach((permission) => rolePermissions.add(permission));
+      }
+      permissionsByRole.set(singleRole, rolePermissions);
+    }
   }
 
   if (

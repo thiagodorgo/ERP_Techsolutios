@@ -4,6 +4,7 @@
       "legacy_release_operator",
       "legacy_unit_authority_manager",
       "legacy_unit_manager",
+      "legacy_yard_operator",
       "legacy_yard_supervisor"
     ],
     "GET /api/v1/impound-processes/entry-charge-suggestion": [
