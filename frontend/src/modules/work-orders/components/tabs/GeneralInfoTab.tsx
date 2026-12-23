@@ -7,7 +7,7 @@ import { Chip } from "../../../../components/ui";
 import { approveOperationalApproval, listPendingApprovals, rejectOperationalApproval } from "../../approval.service";
 import { entityTypeLabel } from "../../approval.types";
 import type { OperationalApproval } from "../../approval.types";
-import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel } from "../../work-orders.adapter";
+import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
 import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../WorkOrderChecklistsPanel";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
@@ -154,8 +154,9 @@ export function GeneralInfoTab({
             <div style={{ borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Prioridade" value={PRIORITY_LABEL[workOrder.priority]} valueColor={PRIORITY_COLOR[workOrder.priority]} /></div>
             <div style={{ borderRight: "1px solid #F1F5F9", borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Técnico" value={workOrder.assignedOperatorId ? "Atribuída" : "A atribuir"} /></div>
             <div style={{ borderBottom: "1px solid #F1F5F9" }}><InfoCell label="Agenda" value={fmtDate(workOrder.scheduledFor)} /></div>
-            <div style={showChecklistsPanel ? { gridColumn: "1 / -1" } : { borderRight: "1px solid #F1F5F9" }}><InfoCell label="Criada em" value={fmtDate(workOrder.createdAt)} /></div>
-            {showChecklistsPanel ? null : <div><ChecklistSetCell workOrder={workOrder} /></div>}
+            <div style={{ borderRight: "1px solid #F1F5F9" }}><InfoCell label="Criada em" value={fmtDate(workOrder.createdAt)} /></div>
+            <InfoCell label="Pátio" value={workOrderYardLabel(workOrder) ?? "Não informado"} />
+            {showChecklistsPanel ? null : <div style={{ gridColumn: "1 / -1", borderTop: "1px solid var(--border-subtle)" }}><ChecklistSetCell workOrder={workOrder} /></div>}
           </div>
         </div>
   );
