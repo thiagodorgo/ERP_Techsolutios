@@ -1,4 +1,4 @@
-import type { CounterBoardRow, CounterReceiptRow, FinancialCashSession } from "./financial-cash-session.types.js";
+import type { CashSessionFlows, CounterBoardRow, CounterReceiptRow, FinancialCashSession } from "./financial-cash-session.types.js";
 
 export interface CashSessionTransaction {
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
@@ -41,8 +41,8 @@ export interface CashSessionTransaction {
   findBoardRows(tenantId: string, yardFilter: readonly string[] | null): Promise<CounterBoardRow[]>;
   /** Balcão: recibos do caixa (entradas + estornos), paginados; somas do detalhe cobrem o conjunto inteiro. */
   findReceiptRows(tenantId: string, cashSessionId: string, limit: number, offset: number): Promise<CounterReceiptRow[]>;
-  /** Balcão: outras entradas em dinheiro (não vinculadas a liquidação) e outras saídas (não estorno). */
-  sumOtherFlows(tenantId: string, cashSessionId: string): Promise<{ readonly otherInflowCents: bigint; readonly otherOutflowCents: bigint }>;
+  /** Balcão: as somas de cada caixa, numa leitura só. Caixa sem movimento não volta no mapa. */
+  sumSessionFlows(tenantId: string, cashSessionIds: readonly string[]): Promise<ReadonlyMap<string, CashSessionFlows>>;
 }
 
 export interface FinancialCashSessionUow {

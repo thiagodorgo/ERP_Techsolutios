@@ -124,19 +124,22 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
                  a.is_active AS account_is_active,
                  s.id::text AS open_session_id,
                  s.opened_at AS open_session_opened_at,
-                 s.opened_by::text AS open_session_opened_by
+                 s.opened_by::text AS open_session_opened_by,
+                 round(s.opening_amount * 100)::bigint AS open_session_opening_cents
             FROM yards y
             LEFT JOIN financial_accounts a ON a.tenant_id = y.tenant_id AND a.id = y.financial_account_id
             LEFT JOIN LATERAL (
-              SELECT cs.id, cs.opened_at, cs.opened_by
+              SELECT cs.id, cs.opened_at, cs.opened_by, cs.opening_amount
                 FROM financial_cash_sessions cs
                WHERE cs.tenant_id = y.tenant_id AND cs.yard_id = y.id
                -- E2_STAYS_OPEN_ACROSS_DAYS
                  AND cs.status = 'open'
+                 AND cs.account_id = y.financial_account_id
                ORDER BY cs.opened_at DESC
                LIMIT 1
             ) s ON true
            WHERE y.tenant_id = ${tenantId}::uuid
+             AND (y.active OR s.id IS NOT NULL) -- pátio desativado só aparece enquanto tiver caixa a fechar
            ${scopeFilter}
            ORDER BY y.name, y.id
         `;
@@ -148,6 +151,7 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
           openSessionId: row.open_session_id,
           openSessionOpenedAt: row.open_session_opened_at,
           openSessionOpenedBy: row.open_session_opened_by,
+          openSessionOpeningCents: row.open_session_opening_cents,
         }));
       },
       findReceiptRows: async (tenantId, cashSessionId, limit, offset) => {
@@ -156,12 +160,11 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
                  round((CASE WHEN e.direction = 'out' THEN -e.amount ELSE e.amount END) * 100)::bigint AS amount_cents,
                  e.occurred_at AS occurred_at,
                  COALESCE(e.created_by::text, '') AS created_by,
-                 CASE WHEN e.title_id IS NOT NULL AND t.source_type = 'impound_process' THEN 'settlement' ELSE 'other' END AS origin
-            FROM financial_entries e
-            LEFT JOIN financial_titles t ON t.tenant_id = e.tenant_id AND t.id = e.title_id
+                 CASE WHEN ${IS_SETTLEMENT} THEN 'settlement' ELSE 'other' END AS origin
+            ${CASH_ENTRIES}
            WHERE e.tenant_id = ${tenantId}::uuid AND e.cash_session_id = ${cashSessionId}::uuid
              AND e.payment_method = 'cash' AND e.deleted_at IS NULL
-             AND (e.direction = 'in' OR e.reversal_of IS NOT NULL)
+             AND ${IS_RECEIPT}
            ORDER BY e.occurred_at, e.id
            LIMIT ${limit} OFFSET ${offset}
         `;
@@ -173,22 +176,55 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
           origin: row.origin === "settlement" ? ("settlement" as const) : ("other" as const),
         }));
       },
-      sumOtherFlows: async (tenantId, cashSessionId) => {
-        const rows = await tx.$queryRaw<Array<{ other_inflow_cents: bigint; other_outflow_cents: bigint }>>`
-          SELECT COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'in' AND (e.title_id IS NULL OR t.source_type IS DISTINCT FROM 'impound_process')) * 100), 0)::bigint AS other_inflow_cents,
-                 COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'out' AND e.reversal_of IS NULL) * 100), 0)::bigint AS other_outflow_cents
-            FROM financial_entries e
-            LEFT JOIN financial_titles t ON t.tenant_id = e.tenant_id AND t.id = e.title_id
-           WHERE e.tenant_id = ${tenantId}::uuid AND e.cash_session_id = ${cashSessionId}::uuid
+      sumSessionFlows: async (tenantId, cashSessionIds) => {
+        if (cashSessionIds.length === 0) return new Map();
+        const rows = await tx.$queryRaw<Array<SessionFlowsSqlRow>>`
+          SELECT e.cash_session_id::text AS cash_session_id,
+                 COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'in') * 100), 0)::bigint AS inflow_cents,
+                 COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'out') * 100), 0)::bigint AS outflow_cents,
+                 COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'in' AND NOT ${IS_SETTLEMENT}) * 100), 0)::bigint AS other_inflow_cents,
+                 COALESCE(round(sum(e.amount) FILTER (WHERE e.direction = 'out' AND NOT ${IS_SETTLEMENT}) * 100), 0)::bigint AS other_outflow_cents,
+                 count(*) FILTER (WHERE ${IS_RECEIPT})::int AS receipt_total
+            ${CASH_ENTRIES}
+           WHERE e.tenant_id = ${tenantId}::uuid
+             AND e.cash_session_id IN (${Prisma.join(cashSessionIds.map((id) => Prisma.sql`${id}::uuid`))})
              AND e.payment_method = 'cash' AND e.deleted_at IS NULL
+           GROUP BY e.cash_session_id
         `;
-        return { otherInflowCents: rows[0]?.other_inflow_cents ?? 0n, otherOutflowCents: rows[0]?.other_outflow_cents ?? 0n };
+        return new Map(
+          rows.map((row) => [
+            row.cash_session_id,
+            {
+              inflowCents: row.inflow_cents,
+              outflowCents: row.outflow_cents,
+              otherInflowCents: row.other_inflow_cents,
+              otherOutflowCents: row.other_outflow_cents,
+              receiptTotal: row.receipt_total,
+            },
+          ]),
+        );
       },
     };
   }
 }
 
 type CashRow = Prisma.FinancialCashSessionGetPayload<Record<string, never>>;
+
+// Quitação do pátio: o título do lançamento, ou o do lançamento que ele estorna, nasceu de um processo.
+const CASH_ENTRIES = Prisma.sql`FROM financial_entries e
+            LEFT JOIN financial_entries original ON original.tenant_id = e.tenant_id AND original.id = e.reversal_of
+            LEFT JOIN financial_titles t ON t.tenant_id = e.tenant_id AND t.id = COALESCE(e.title_id, original.title_id)`;
+const IS_SETTLEMENT = Prisma.sql`(t.source_type IS NOT DISTINCT FROM 'impound_process')`;
+const IS_RECEIPT = Prisma.sql`(e.direction = 'in' OR e.reversal_of IS NOT NULL)`;
+
+type SessionFlowsSqlRow = {
+  cash_session_id: string;
+  inflow_cents: bigint;
+  outflow_cents: bigint;
+  other_inflow_cents: bigint;
+  other_outflow_cents: bigint;
+  receipt_total: number;
+};
 
 type CounterBoardSqlRow = {
   yard_id: string;
@@ -198,6 +234,7 @@ type CounterBoardSqlRow = {
   open_session_id: string | null;
   open_session_opened_at: Date | null;
   open_session_opened_by: string | null;
+  open_session_opening_cents: bigint | null;
 };
 
 type CounterReceiptSqlRow = {

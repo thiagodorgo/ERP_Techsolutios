@@ -28,6 +28,16 @@ export type CounterBoardRow = {
   readonly openSessionId: string | null;
   readonly openSessionOpenedAt: Date | null;
   readonly openSessionOpenedBy: string | null;
+  readonly openSessionOpeningCents: bigint | null;
+};
+
+/** B-FECHA-BALCAO-CAIXA C1a — somas de um caixa, em centavos. "Outras" é o que não vem de quitação do pátio. */
+export type CashSessionFlows = {
+  readonly inflowCents: bigint;
+  readonly outflowCents: bigint;
+  readonly otherInflowCents: bigint;
+  readonly otherOutflowCents: bigint;
+  readonly receiptTotal: number;
 };
 
 /** B-FECHA-BALCAO-CAIXA C1a — linha de recibo do detalhe do caixa do balcão. */

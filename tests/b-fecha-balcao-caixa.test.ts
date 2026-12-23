@@ -144,9 +144,10 @@ if (!connectionString) {
     // Pino estático do catálogo: a tranca do balcão é dupla — nenhum perfil fixo pode ter
     // apenas uma das duas chaves, senão a matriz 200/403 abaixo não representa a produção.
     for (const profile of LEGACY_FIXED_ACCESS_PROFILES) {
+      const permissoes = profile.permissions as readonly string[];
       assert.equal(
-        profile.permissions.includes("charging:settle"),
-        profile.permissions.includes("screen:impound_settlement"),
+        permissoes.includes("charging:settle"),
+        permissoes.includes("screen:impound_settlement"),
         `perfil ${profile.key} tem apenas uma das chaves da tranca dupla do balcão`,
       );
     }
@@ -176,6 +177,9 @@ if (!connectionString) {
       // Pátio sem conta financeira: quem quita chega na regra (422); os demais nem chegam (403).
       const yard = await h.admin.yard.create({
         data: { tenant_id: org.tenantId, name: "Pátio Balcão", address: "Endereço 1" },
+      });
+      await h.admin.userAccessScope.create({
+        data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId },
       });
       const headers = await loginAs(h, org);
       tokens[roleKey] = headers;

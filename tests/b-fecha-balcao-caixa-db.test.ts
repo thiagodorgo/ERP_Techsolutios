@@ -271,7 +271,9 @@ type Detail = {
   openedAt: string;
   closedBy: string | null;
   closedAt: string | null;
+  received: string;
   receipts: Receipt[];
+  receiptTotal: number;
   otherInflow: string;
   otherOutflow: string;
 };
@@ -287,7 +289,7 @@ type BoardLine = {
   yardName?: string;
   accountName?: string | null;
   problem?: string | null;
-  current?: { id?: string } | null;
+  current?: { id?: string; received?: string; expected?: string } | null;
 };
 
 function boardOf(reply: { body: unknown }): BoardLine[] {
@@ -472,6 +474,12 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
     createdBy: c.userId,
   });
 
+  // O quadro traz os totais prontos: a tela não soma nada.
+  const aberto = boardOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers }))[0]?.current;
+  assert.deepEqual([aberto?.received, aberto?.expected], ["300.00", "530.00"]);
+  const vivo = detailOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}`, { headers: c.headers }));
+  assert.deepEqual([vivo.received, vivo.expected, vivo.receiptTotal], ["300.00", "530.00", 2]);
+
   // Esperado congelado no fechamento = 100 abertura + 300 + 150 entradas − 20 saída = 530.
   const fechamento = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}/close`, {
     method: "POST",
@@ -503,6 +511,7 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   assert.equal(d.expected, "530.00");
   assert.equal(d.counted, "530.00");
   assert.equal(d.difference, "0.00");
+  assert.equal(d.received, "300.00");
   assert.equal(d.otherInflow, "150.00");
   assert.equal(d.otherOutflow, "20.00");
   assert.equal(d.openedBy, "Atendente Um");
@@ -540,6 +549,34 @@ test("caixa: o nome de quem recebeu em cada recebimento", opcoes(120_000), async
   const dp = detailOf(paginado);
   assert.equal(dp.receipts.length, 2);
   assert.equal(dp.expected, "530.00");
+  assert.equal(dp.receiptTotal, 3);
+});
+
+test("caixa: estorno com o caixa aberto desconta do recebido e as parcelas fecham", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  const s = await openCash(h, c, "10.10");
+  const title = await h.admin.financialTitle.create({
+    data: {
+      tenant_id: c.tenantId, yard_id: c.yardId, direction: "receivable", party_type: "customer", party_name: "Cliente",
+      amount: 100.3, currency: "BRL", issue_date: new Date(), due_date: new Date(), paid_amount: 100.3, status: "paid",
+      competencia: month, source_type: "impound_process",
+    },
+  });
+  const base = { tenantId: c.tenantId, accountId: c.accountId, cashSessionId: s, createdBy: c.userId };
+  const quitacao = await seedEntry(h, { ...base, direction: "in", amount: 70.1, titleId: title.id });
+  await seedEntry(h, { ...base, direction: "in", amount: 30.2, titleId: title.id });
+  const outra = await seedEntry(h, { ...base, direction: "in", amount: 5.05 });
+  await seedEntry(h, { ...base, direction: "out", amount: 70.1, reversalOf: quitacao });
+  await seedEntry(h, { ...base, direction: "out", amount: 5.05, reversalOf: outra });
+
+  const d = detailOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}`, { headers: c.headers }));
+  assert.deepEqual(
+    [d.opening, d.received, d.otherInflow, d.otherOutflow, d.expected, d.receiptTotal],
+    ["10.10", "30.20", "5.05", "5.05", "40.30", 5],
+  );
+  const atual = boardOf(await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers }))[0]?.current;
+  assert.deepEqual([atual?.received, atual?.expected], ["30.20", "40.30"]);
 });
 
 test("caixa: duas aberturas e um fechamento com diferenca", opcoes(120_000), async () => {

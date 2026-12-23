@@ -8,6 +8,7 @@ import {
   type FinancialCashSessionService,
 } from "./financial-cash-session.service.js";
 import type {
+  CashSessionFlows,
   CounterBoardRow,
   FinancialCashSession,
   FinancialCashSessionActor,
@@ -50,7 +51,11 @@ export type CounterDetailDto = {
   readonly openedAt: string;
   readonly closedBy: string | null;
   readonly closedAt: string | null;
+  /** Quitações recebidas em dinheiro, já descontados os estornos: abertura + received + outras entradas − outras saídas = esperado. */
+  readonly received: string;
   readonly receipts: CounterReceiptDto[];
+  /** Quantidade total de recebimentos do caixa; `receipts` vem paginado. */
+  readonly receiptTotal: number;
   readonly otherInflow: string;
   readonly otherOutflow: string;
 };
@@ -64,6 +69,8 @@ export type CounterBoardLineDto = {
     readonly id: string;
     readonly openedAt: string | null;
     readonly openedBy: string;
+    readonly received: string;
+    readonly expected: string;
   } | null;
 };
 
@@ -120,6 +127,7 @@ export class YardCashSessionService {
     const offset = boundedInt(readQueryValue(query, "offset"), 0, 0, MAX_RECEIPT_OFFSET);
     return this.uow.run(actor.tenantId, async (ctx) => {
       const session = await this.guardSession(ctx, actor, cashSessionId);
+      const flows = (await ctx.sumSessionFlows(actor.tenantId, [cashSessionId])).get(cashSessionId) ?? NO_FLOWS;
       let expectedCents: bigint;
       let countedCents: bigint | null;
       let differenceCents: bigint | null;
@@ -130,13 +138,11 @@ export class YardCashSessionService {
         countedCents = session.countedAmountCents ?? null;
         differenceCents = session.differenceAmountCents ?? null;
       } else {
-        const totals = await ctx.sumCashMovements(actor.tenantId, cashSessionId);
-        expectedCents = session.openingAmountCents + totals.inflowCents - totals.outflowCents;
+        expectedCents = session.openingAmountCents + flows.inflowCents - flows.outflowCents;
         countedCents = null;
         differenceCents = null;
       }
       const receipts = await ctx.findReceiptRows(actor.tenantId, cashSessionId, limit, offset);
-      const flows = await ctx.sumOtherFlows(actor.tenantId, cashSessionId);
       const names = await ctx.findUserNames(actor.tenantId, [
         session.openedBy,
         session.closedBy ?? "",
@@ -151,6 +157,8 @@ export class YardCashSessionService {
         openedAt: session.openedAt.toISOString(),
         closedBy: session.closedBy === undefined ? null : (names.get(session.closedBy) ?? REMOVED_USER_LABEL),
         closedAt: session.closedAt?.toISOString() ?? null,
+        received: money(receivedCents(session.openingAmountCents, expectedCents, flows)),
+        receiptTotal: flows.receiptTotal,
         receipts: receipts.map((movement) => ({
           amount: money(movement.amountCents),
           occurredAt: movement.occurredAt.toISOString(),
@@ -176,6 +184,10 @@ export class YardCashSessionService {
         actor.tenantId,
         rows.map((row) => row.openSessionOpenedBy ?? ""),
       );
+      const flowsBySession = await ctx.sumSessionFlows(
+        actor.tenantId,
+        rows.flatMap((row) => (row.openSessionId === null ? [] : [row.openSessionId])),
+      );
       return rows.map((row) => ({
         yardId: row.yardId,
         yardName: row.yardName,
@@ -195,6 +207,7 @@ export class YardCashSessionService {
                 openedBy:
                   (row.openSessionOpenedBy !== null ? names.get(row.openSessionOpenedBy) : undefined) ??
                   REMOVED_USER_LABEL,
+                ...openTotals(row.openSessionOpeningCents ?? 0n, flowsBySession.get(row.openSessionId) ?? NO_FLOWS),
               },
       }));
     });
@@ -231,6 +244,24 @@ export function sessionDto(item: FinancialCashSession) {
     openedAt: item.openedAt.toISOString(),
     closedAt: item.closedAt?.toISOString() ?? null,
   };
+}
+
+const NO_FLOWS: CashSessionFlows = {
+  inflowCents: 0n,
+  outflowCents: 0n,
+  otherInflowCents: 0n,
+  otherOutflowCents: 0n,
+  receiptTotal: 0,
+};
+
+// Sai do esperado, e não de uma soma à parte: as parcelas da tela sempre fecham, também no caixa já congelado.
+function receivedCents(openingCents: bigint, expectedCents: bigint, flows: CashSessionFlows): bigint {
+  return expectedCents - openingCents - flows.otherInflowCents + flows.otherOutflowCents;
+}
+
+function openTotals(openingCents: bigint, flows: CashSessionFlows): { readonly received: string; readonly expected: string } {
+  const expectedCents = openingCents + flows.inflowCents - flows.outflowCents;
+  return { received: money(receivedCents(openingCents, expectedCents, flows)), expected: money(expectedCents) };
 }
 
 function money(cents: bigint): string {
