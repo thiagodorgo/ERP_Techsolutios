@@ -238,7 +238,6 @@ export function CaixaPatioModal({
             <section className="quitacao__coluna">
               <h3>Onde o dinheiro entra</h3>
               <dl className="quitacao__fatos">
-                <Fact label="Pátio">{line.yardName}</Fact>
                 <Fact label="Conta do pátio">{line.accountName ?? "Sem conta para receber"}</Fact>
               </dl>
             </section>
@@ -266,7 +265,7 @@ export function CaixaPatioModal({
     if (phase.name === "closed") {
       return (
         <>
-          {notice ? <Notice notice={notice} /> : <Notice notice={{ tone: "info", title: "Caixa fechado", text: "Para receber em dinheiro de novo, abra outro caixa." }} />}
+          {notice ? <Notice notice={notice} /> : <Notice notice={{ tone: "info", title: "Fechamento registrado", text: "Para receber em dinheiro de novo, abra outro caixa." }} />}
           <div className="quitacao__colunas">
             <CashAccount detail={detail} now={now} />
             {receipts}
@@ -338,7 +337,7 @@ export function CaixaPatioModal({
     <Modal title={title} open onClose={dismiss} size="lg">
       <div ref={rootRef} className="quitacao caixa-patio__janela" data-caixa-janela={phase.name} onKeyDown={keepFocusInside}>
         <p className="quitacao__veiculo">
-          Pátio <strong>{line.yardName}</strong>
+          <strong>{line.yardName}</strong>
         </p>
         {body()}
       </div>

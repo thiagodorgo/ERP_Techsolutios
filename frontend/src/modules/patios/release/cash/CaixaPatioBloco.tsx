@@ -43,8 +43,13 @@ function CashCard({ line, onOpen }: { readonly line: YardCashLine; readonly onOp
         </span>
         <strong className="caixa-patio__estado">{current ? `Aberto por ${current.openedBy} ${cashMoment(current.openedAt, now)}` : "Caixa fechado"}</strong>
         {current ? (
-          <span className="caixa-patio__detalhe">
-            Recebido em dinheiro: <b>{formatMoney(current.received)}</b> · Esperado agora: <b>{formatMoney(current.expected)}</b>
+          <span className="caixa-patio__detalhe caixa-patio__valores">
+            <span>
+              Quitações em dinheiro: <b>{formatMoney(current.received)}</b>
+            </span>
+            <span>
+              Esperado agora: <b>{formatMoney(current.expected)}</b>
+            </span>
           </span>
         ) : (
           <span className="caixa-patio__detalhe">Para receber em dinheiro, abra o caixa.</span>

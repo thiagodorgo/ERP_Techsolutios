@@ -9680,7 +9680,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__patio { overflow: hidden; color: var(--text-secondary); font-size: var(--text-xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .caixa-patio__estado { color: var(--text-strong); overflow-wrap: anywhere; }
 .caixa-patio__detalhe { color: var(--text-secondary); font-size: var(--text-xs); }
-.caixa-patio__detalhe b { color: var(--text-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.caixa-patio__detalhe b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.caixa-patio__valores { display: flex; flex-wrap: wrap; gap: 2px var(--space-10); }
+.caixa-patio__valores span { white-space: nowrap; }
 .caixa-patio__acao { display: flex; flex: none; align-items: center; gap: 2px; color: var(--color-core-primary); font-size: var(--text-xs); font-weight: 700; }
 .caixa-patio__aviso { margin: 0; color: var(--color-status-danger); font-size: var(--text-xs); font-weight: 700; }
 .caixa-patio__total { color: var(--text-strong); font-size: var(--text-md); font-variant-numeric: tabular-nums; }

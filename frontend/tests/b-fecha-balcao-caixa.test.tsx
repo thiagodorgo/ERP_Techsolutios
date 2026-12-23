@@ -156,7 +156,7 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     let view = await mountPage();
     const shown = plain(block(view.container)!);
     assert.match(shown, /Aberto por Ana às \d{2}:\d{2}/);
-    assert.match(shown, /Recebido em dinheiro: R\$ 300,00 · Esperado agora: R\$ 350,00/);
+    assert.match(shown, /Quitações em dinheiro: R\$ 300,00.*Esperado agora: R\$ 350,00/);
     assert.match(plain(card(view.container, /Pátio Sul/)!), /Caixa fechado.*Abrir caixa/);
     assert.match(shown, /Este pátio não tem conta de recebimento\. Peça ao gestor para cadastrar em Pátios\./);
     assert.equal(card(view.container, /Pátio Leste/), undefined, "sem conta não há o que abrir");
