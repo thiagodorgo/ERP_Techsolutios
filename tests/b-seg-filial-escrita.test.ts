@@ -10,7 +10,7 @@
 // Quem escreve DENTRO da própria organização (D-DONO-2212-RODADA-10, item 3), com o leitor de alcance em memória:
 //   T-FIL-01 · quem só tem o pátio, outra filial, equipe ou nada recebe o 404 da filial desconhecida ao editar e ao
 //              trocar ou apagar o logotipo, sem chamar o armazenamento;
-//   T-FIL-02 · empresa inteira, a filial e o administrador escrevem na filial e no que pende dela;
+//   T-FIL-02 · empresa inteira, a filial e o administrador sem alcance gravado escrevem na filial e no que pende dela;
 //   T-FIL-03 · filial nova só com a empresa inteira; setor e unidade só com a filial dona;
 //   T-FIL-04 · mudar de filial exige a de antes e a de depois; virar filial é criar filial.
 // Mata a mutação M-FIL-06 (branch.repository.ts, findById sem a organização).
@@ -263,7 +263,7 @@ test("sonda: limpeza escopada recusa caminho montado, alvo largo e prefixo alhei
 
 // ---------------------------------------------------------------- quem escreve dentro da própria organização
 
-type EscopoGravado = { readonly scope_type: string; readonly branch_id?: string; readonly yard_id?: string; readonly team_id?: string };
+type EscopoGravado = { readonly id?: string; readonly scope_type: string; readonly branch_id?: string; readonly yard_id?: string; readonly team_id?: string };
 type Desfecho = { readonly ok: true } | { readonly ok: false; readonly status: number; readonly code: string; readonly reason: string; readonly message: string };
 
 const ORG = "00000000-0000-4000-8000-0000000fc101";
@@ -336,6 +336,10 @@ test("T-FIL-01 ator de pátio ou de outra filial recebe o 404 da filial desconhe
     "só o setor de X": c.pessoa([c.filial(c.S)]),
     "só equipe": c.pessoa([{ scope_type: "TEAM", team_id: randomUUID() }]),
     "nenhum acesso": c.pessoa([]),
+    "administrador só com o pátio de X": c.pessoa([c.patio(c.patioX)], "tenant_admin"),
+    "administrador da filial Y": c.pessoa([c.filial(c.Y)], "tenant_admin"),
+    "gestor e administrador só com o pátio de X": c.pessoa([c.patio(c.patioX)], "manager", "tenant_admin"),
+    "Admin da Plataforma só com o pátio de X": c.pessoa([c.patio(c.patioX)], "platform_admin"),
   };
   for (const [quem, ator] of Object.entries(pessoas)) {
     const atos = {
@@ -359,14 +363,18 @@ test("T-FIL-02 organização inteira, BRANCH X e filial legada X escrevem na fil
   const c = await cenario();
   // A filial antiga do cadastro chega do leitor canônico como BRANCH: aqui é a mesma linha; no banco, T-FIL-DB-01.
   const deX = c.pessoa([c.filial(c.X), c.patio(c.patioX)]);
+  const administradorDeX = c.pessoa([c.filial(c.X)], "tenant_admin");
   const inteiros = {
     "empresa inteira": c.pessoa([{ scope_type: "ORGANIZATION" }]),
     "administrador sem acesso gravado": c.pessoa([], "tenant_admin"),
-    "administrador só com o pátio de Y": c.pessoa([c.patio(c.patioY)], "tenant_admin"),
+    "gestor e administrador sem acesso gravado": c.pessoa([], "manager", "tenant_admin"),
+    "administrador só com a filial antiga Y": c.pessoa(
+      [{ ...c.filial(c.Y), id: `legacy-branch:${c.Y}` }, { ...c.patio(c.patioY), id: `derived-yard:${c.patioY}` }], "tenant_admin",
+    ),
     "Admin da Plataforma sem acesso gravado": c.pessoa([], "platform_admin"),
     "super administrador sem acesso gravado": c.pessoa([], "super_admin"),
   };
-  for (const [quem, ator] of Object.entries({ "filial X": deX, ...inteiros })) {
+  for (const [quem, ator] of Object.entries({ "filial X": deX, "administrador da filial X": administradorDeX, ...inteiros })) {
     for (const [onde, id] of Object.entries({ X: c.X, "setor S": c.S, "unidade U": c.U })) {
       assert.deepEqual(await c.desfecho(c.service.update(ator, id, { name: `${onde} por ${quem}`.slice(0, 60) })), PASSOU, `${quem} edita ${onde}`);
       assert.deepEqual(await c.desfecho(c.service.uploadLogo(ator, id, LOGO)), PASSOU, `${quem} envia o logotipo de ${onde}`);
@@ -375,7 +383,7 @@ test("T-FIL-02 organização inteira, BRANCH X e filial legada X escrevem na fil
     }
     for (const id of [c.Y, c.T]) {
       const outra = await c.desfecho(c.service.update(ator, id, { name: "Lado Y" }));
-      assert.equal(outra.ok ? 200 : outra.status, quem === "filial X" ? 404 : 200, `${quem} no lado Y`);
+      assert.equal(outra.ok ? 200 : outra.status, quem.endsWith("filial X") ? 404 : 200, `${quem} no lado Y`);
     }
   }
   // O alcance gravado no próprio setor vale só para ele.
@@ -392,6 +400,8 @@ test("T-FIL-03 criar filial só com a organização inteira e criar setor só co
     "filiais X e Y": c.pessoa([c.filial(c.X), c.filial(c.Y)]),
     "só o pátio de X": c.pessoa([c.patio(c.patioX)]),
     "nenhum acesso": c.pessoa([]),
+    "administrador só com o pátio de X": c.pessoa([c.patio(c.patioX)], "tenant_admin"),
+    "administrador da filial X": c.pessoa([c.filial(c.X)], "tenant_admin"),
   };
   const antes = await c.retrato();
   for (const [quem, ator] of Object.entries(restritos)) {

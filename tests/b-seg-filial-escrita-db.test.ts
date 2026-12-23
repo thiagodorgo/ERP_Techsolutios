@@ -8,8 +8,8 @@
 //                 nem arquivo novo; as 4 leituras de filial dão os mesmos corpos ao ator da organização A.
 //
 //   T-FIL-DB-01 · quem escreve DENTRO da organização (D-DONO-2212-RODADA-10, item 3), com login de verdade e perfil,
-//                 permissão e alcance gravados no banco: a empresa inteira, a filial e o administrador escrevem; quem só tem
-//                 o pátio, outra filial ou nada recebe a resposta da filial desconhecida, também na rota genérica de anexos,
+//                 permissão e alcance gravados no banco: a empresa inteira, a filial e o administrador sem alcance gravado
+//                 escrevem; quem só tem o pátio (administrador ou não), outra filial ou nada recebe a resposta da filial desconhecida, também na rota genérica de anexos,
 //                 sem linha nem arquivo novo.
 //
 // Mutação M-FIL-06b (plano, R1.4): tirar `tenant_id` do `findById` de branch-prisma.repository.ts. Sob o papel sem
@@ -289,7 +289,7 @@ if (!connectionString) {
       const patio = async (branch: string, name: string) =>
         (await admin.yard.create({ data: { tenant_id: org, branch_id: branch, name, address: "Rua Sintética, 1" } })).id as string;
       const patioX = await patio(X, "Pátio X");
-      const patioY = await patio(Y, "Pátio Y");
+      await patio(Y, "Pátio Y");
 
       const usuarios: Record<string, string> = {};
       const pessoa = async (nome: string, papel: string, alcances: readonly Alcance[], filialAntiga?: string): Promise<string> => {
@@ -318,7 +318,6 @@ if (!connectionString) {
         "administrador": await pessoa("administrador", "tenant_admin", [{ tudo: true }]),
         "segundo administrador, sem acesso gravado": await pessoa("segundo administrador", "tenant_admin", []),
         "administrador com a filial antiga Y, sem acesso gravado": await pessoa("administrador da filial antiga", "tenant_admin", [], Y),
-        "administrador só com o pátio de Y": await pessoa("administrador do pátio", "tenant_admin", [{ yard: patioY }]),
         "Admin da Plataforma, sem acesso gravado": await pessoa("Admin da Plataforma", "platform_admin", []),
       };
       const barradosEmX = {
@@ -326,6 +325,7 @@ if (!connectionString) {
         "gestor da filial Y": await pessoa("gestor da filial Y", "manager", [{ branch: Y }]),
         "gestor da filial Y e do pátio de X": await pessoa("gestor de Y e pátio X", "manager", [{ branch: Y }, { yard: patioX }]),
         "gestor sem acesso nenhum": await pessoa("sem acesso", "manager", []),
+        "administrador só com o pátio de X": await pessoa("administrador do pátio", "tenant_admin", [{ yard: patioX }]),
       };
       const asDuas = await pessoa("filiais X e Y", "manager", [{ branch: X }, { branch: Y }]);
 

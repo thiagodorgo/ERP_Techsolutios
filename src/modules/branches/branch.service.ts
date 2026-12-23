@@ -11,6 +11,7 @@ import {
   resolveActorAccessScope,
   resolveUserAccessScope,
   type EffectiveUserAccessScope,
+  type PersistedUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { isAdminRole } from "../core-saas/permissions/catalog.js";
@@ -295,12 +296,13 @@ export class BranchService {
     return branch;
   }
 
-  // O administrador vale como empresa inteira pelo PERFIL, e não por falta de alcance gravado: só o primeiro nasce com a
-  // linha, e ler "sem linha" como "empresa inteira" faria do apagamento do alcance de alguém uma promoção.
+  // Administrador com pátio ou filial gravados é restrito como qualquer pessoa. Sem alcance gravado, vale como empresa
+  // inteira: é passagem para a conta antiga, que nasceu sem a linha, e sai daqui quando nenhuma restar.
   private async resolveWriteScope(actor: BranchActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return WHOLE_COMPANY_SCOPE;
-    if (actor.roles.some(isAdminRole)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
-    return resolveActorAccessScope(this.accessScopes, actor);
+    const rows = await this.accessScopes.listByUserForTenant(actor.userId, actor.tenantId);
+    if (actor.roles.some(isAdminRole) && !rows.some(isRecordedScope)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
+    return resolveActorAccessScope({ listByUserForTenant: async () => rows }, actor);
   }
 
   private reaches(scope: EffectiveUserAccessScope, branchId: string | undefined): boolean {
@@ -349,6 +351,11 @@ export class BranchService {
       throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_scope_mismatch", "UOP sector and yard must belong to the same organization scope.");
     }
   }
+}
+
+// A filial antiga do cadastro chega do leitor como linha sintética (e traz os pátios dela), só quando nada está gravado.
+function isRecordedScope(row: PersistedUserAccessScope & { readonly id?: string }): boolean {
+  return !row.id?.startsWith("legacy-branch:") && !row.id?.startsWith("derived-yard:"); // FILIAL:gravado
 }
 
 function branchNotFound(): BranchError {
