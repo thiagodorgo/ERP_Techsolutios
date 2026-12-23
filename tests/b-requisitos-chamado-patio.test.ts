@@ -18,8 +18,8 @@ import { createPortalApp } from "../src/portal-app.js";
 // B-REQUISITOS-DE-CRIACAO, emenda J1154-G1 — a recusa por falta de pátio chega ao órgão como recusa: na rota do portal e no
 // cliente do portal. A gravação e o aviso são provados com banco em b-requisitos-chamado-patio-db.
 
-const FRASE = "Pedido NÃO registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.";
-const FRASE_DO_SERVICO = "Pedido NÃO registrado: não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
+const FRASE = "Sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.";
+const FRASE_DO_SERVICO = "Não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
 const SEGREDO = "segredo-sintetico-do-portal";
 
 test("T-16 o portal diz que o pedido não foi registrado", async () => {
@@ -69,5 +69,8 @@ test("T-16 o portal diz que o pedido não foi registrado", async () => {
   // A recusa volta ao formulário com o que foi digitado, e nunca passa pela tela de confirmação.
   const tela = readFileSync(new URL("../portals/authority-portal/src/main.ts", import.meta.url), "utf8");
   const envio = tela.slice(tela.indexOf("function runRemoval("), tela.indexOf("function renderRemovalConfirmed("));
-  assert.match(envio, /outcome\.kind === "not_registered"\) \{\s*renderRemovalForm\(outcome\.message, input\);\s*return;/);
+  assert.match(envio, /outcome\.kind === "not_registered"\) \{\s*renderRemovalForm\("", input, outcome\.message\);\s*return;/);
+  assert.match(tela, /role: "alert" \}, \[title/, "quadro de alerta, lido na hora");
+  assert.match(tela, /\["Pedido NÃO registrado"\]/);
+  assert.match(tela, /refusalNode\?\.focus\(\)/);
 });

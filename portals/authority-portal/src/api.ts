@@ -42,9 +42,9 @@ function solvePow(challenge: Challenge): Promise<string> {
 // (anti-oráculo). 422 = recusado, nada gravado. 401 = sessão expirada/revogada → volta ao login. NUNCA envia credentialId/órgão (vem da sessão).
 export type RemovalInput = { readonly plate: string; readonly location?: string; readonly legalBasis?: string };
 
-const NOT_REGISTERED = "Pedido NÃO registrado: não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
-const NOT_REGISTERED_NO_YARD =
-  "Pedido NÃO registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.";
+// O título "Pedido NÃO registrado" é da tela; aqui vai o porquê e o que fazer.
+const NO_SERVICE = "Não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
+const NO_YARD = "Sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.";
 
 export type RemovalOutcome =
   // O pedido foi recusado e nada ficou gravado: a tela nunca pode mostrar isto como registrado.
@@ -65,7 +65,7 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
     if (response.status === 200) return { kind: "received" };
     if (response.status === 422) {
       const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
-      return { kind: "not_registered", message: body?.error?.code === "YARD_UNAVAILABLE" ? NOT_REGISTERED_NO_YARD : NOT_REGISTERED };
+      return { kind: "not_registered", message: body?.error?.code === "YARD_UNAVAILABLE" ? NO_YARD : NO_SERVICE };
     }
     if (response.status === 401) return { kind: "session_expired" };
     if (response.status === 429) return { kind: "rate_limited" };

@@ -341,7 +341,7 @@ if (!databaseUrl) {
     for (const [status, chamado] of [["completed", "DISPATCHED"], ["cancelled", "CANCELLED"], ["rejected", "CANCELLED"]] as const) {
       const plate = placa();
       const os = await primeira(plate);
-      await m.h.admin.workOrder.update({ where: { id: os }, data: { status } });
+      await m.h.admin.workOrder.update({ where: { id: os }, data: { status, ...(status === "cancelled" ? { financial_cancellation_decision: "keep" } : {}) } });
       const antes = await contar(m);
       // Três pedidos juntos: o índice único deixa passar um só.
       const respostas = await Promise.all([1, 2, 3].map(() => pedir(m, credencialId, plate)));
@@ -385,7 +385,7 @@ if (!databaseUrl) {
     const esperar = (fragment: string, label: string) => waitForOwnBlockedStatement(m.h.admin, { applicationName: APP, fragment, label });
     const daVez = await patio(m, "Pátio da corrida");
     const credencialId = await credencial(m, await unidade(m, daVez));
-    const desativar = () => m.h.admin.$executeRaw`UPDATE yards SET active = false WHERE id = ${daVez}::uuid /* desativação */`;
+    const desativar = async () => await m.h.admin.$executeRaw`UPDATE yards SET active = false WHERE id = ${daVez}::uuid /* desativação */`;
 
     // Pedido primeiro: já escolheu o pátio e está gravando a OS. A desativação espera, pela tela e por fora dela.
     const { PrismaWorkOrderRepository } = await import("../src/modules/work-orders/work-order-prisma.repository.js");

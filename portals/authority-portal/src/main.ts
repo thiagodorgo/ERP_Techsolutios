@@ -513,7 +513,7 @@ function renderAuthenticated(): void {
 // ── SOLICITAR REMOÇÃO (18b) ──────────────────────────────────────────────────────────────────────────────────────
 // Formulário: placa (obrigatória) → local (opcional) → fundamento (opcional) → confirmação. A sessão JWE do login
 // autoriza (Bearer); o órgão vem da credencial (nunca digitado aqui — anti-spoof).
-function renderRemovalForm(error = "", typed?: RemovalInput): void {
+function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void {
   if (!root) return;
   viewSeq += 1;
   if (!authoritySession) {
@@ -548,6 +548,7 @@ function renderRemovalForm(error = "", typed?: RemovalInput): void {
 
   const errorNode = el("p", { class: "form-error", role: "alert" }, [error]);
   const submit = el("button", { class: "btn-primary", type: "submit" }, ["Solicitar remoção"]);
+  const refusalNode = refusal ? notRegisteredNotice(refusal) : null;
 
   const form = el("form", { class: "card form", noValidate: true }, [
     el("label", { class: "field-label", htmlFor: "plate" }, ["Placa do veículo"]),
@@ -588,10 +589,24 @@ function renderRemovalForm(error = "", typed?: RemovalInput): void {
       el("p", { class: "screen-lead" }, [
         authorityName ? `${authorityName} — informe os dados do veículo a ser removido.` : "Informe os dados do veículo a ser removido.",
       ]),
+      ...(refusalNode ? [refusalNode] : []),
       form,
       el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
     ]),
   );
+  // Em tela baixa a mensagem ficaria abaixo da dobra, e a recusa passaria despercebida.
+  if (error) errorNode.scrollIntoView({ block: "center" });
+  refusalNode?.focus();
+}
+
+// O pedido recusado é o mais importante da tela: quadro próprio, acima do formulário, com foco para o leitor de tela.
+function notRegisteredNotice(detail: string): HTMLElement {
+  const title = el("p", { class: "gate-notice-title" }, ["Pedido NÃO registrado"]);
+  Object.assign(title.style, { color: "var(--danger)", fontSize: "18px", letterSpacing: "0", textTransform: "none" });
+  const notice = el("div", { class: "gate-notice", role: "alert" }, [title, el("p", { class: "gate-notice-body" }, [detail])]);
+  notice.tabIndex = -1;
+  Object.assign(notice.style, { borderColor: "var(--danger)", marginBottom: "14px" });
+  return notice;
 }
 
 function runRemoval(input: RemovalInput): void {
@@ -615,7 +630,7 @@ function runRemoval(input: RemovalInput): void {
       return;
     }
     if (outcome.kind === "not_registered") {
-      renderRemovalForm(outcome.message, input);
+      renderRemovalForm("", input, outcome.message);
       return;
     }
     if (outcome.kind === "rate_limited") {

@@ -6,7 +6,8 @@ import { describeAuthorityCredentialError } from "../authority-credentials.error
 import { listActiveYards, setAuthorityUnitYard } from "../authority-credentials.service";
 import type { AuthorityCredentialApiContext, YardOption } from "../authority-credentials.types";
 
-const row: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "center" };
+const row: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "end" };
+const help: CSSProperties = { alignSelf: "end", paddingBottom: "var(--space-10)" };
 
 type Props = {
   readonly context: AuthorityCredentialApiContext;
@@ -69,9 +70,9 @@ export function UnitYardModal({ context, unit, canReadYards, onClose, onSaved }:
           <option value="">Escolha o pátio</option>
           {yards.map((yard) => <option key={yard.id} value={yard.id}>{yard.name}</option>)}
         </Select>
-        <span>Vale para todas as credenciais desta unidade.</span>
+        <p className="quitacao__ajuda" style={help}>Vale para todas as credenciais desta unidade.</p>
       </div> : null}
-      <div className="pat-ab-detail-actions"><Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving || !yards?.length}>{saving ? "Salvando…" : "Salvar pátio"}</Button></div>
+      <footer className="quitacao__rodape"><Button type="button" variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving || !yards?.length}>{saving ? "Salvando…" : "Salvar pátio"}</Button></footer>
     </form>
   </Modal>;
 }
