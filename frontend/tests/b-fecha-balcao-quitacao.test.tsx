@@ -523,7 +523,13 @@ test("dinheiro: abre o caixa ali mesmo e volta com o que ja estava preenchido", 
     await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
     await idle();
     assert.match(said(root), /Caixa aberto.*Ana ficou como quem abriu/);
-    await press(button(dialog(root)!, /^Voltar$/), "Voltar");
+    // Quem veio da quitação volta para ela: é o botão em destaque e onde o foco cai; fechar o caixa é o secundário.
+    const back = button(dialog(root)!, /^Voltar para a quitação$/);
+    const look = (el: MiniDomElement | undefined) => String(propsOf(el!).className);
+    assert.match(look(back), /ui-button--primary/);
+    assert.match(look(button(dialog(root)!, /^Fechar caixa$/)), /ui-button--secondary/);
+    assert.deepEqual(elements(dialog(root)!, (el) => el.getAttribute("data-foco") !== null), [back]);
+    await press(back, "Voltar para a quitação");
   }
 
   await t.test("caixa fechado: explica, abre e recebe em dinheiro com a data de hoje", async () => {

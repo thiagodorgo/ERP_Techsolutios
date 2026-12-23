@@ -415,7 +415,7 @@ export function QuitacaoModal({
     );
   }
 
-  if (cashLine) return <CaixaPatioModal context={context} line={cashLine} onChanged={() => undefined} onClose={leaveCashWindow} />;
+  if (cashLine) return <CaixaPatioModal context={context} line={cashLine} onChanged={() => undefined} onClose={leaveCashWindow} returnLabel="Voltar para a quitação" />;
   return (
     <Modal title={phase.name === "done" ? "Quitação" : "Registrar quitação"} open onClose={close} size="lg">
       <div ref={rootRef} className="quitacao" data-quitacao={phase.name} onKeyDown={keepFocusInside}>

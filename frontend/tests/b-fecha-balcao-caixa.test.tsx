@@ -197,6 +197,10 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     assert.match(said(view.container), /Caixa aberto.*Ana ficou como quem abriu/);
     assert.match(said(view.container), /Nada entrou em dinheiro neste caixa ainda/);
     assert.equal(propsOf(field(view.container, "valor")!).value, "", "o valor da abertura não vira o contado");
+    // Aberto por Liberações, a ação principal segue sendo conferir e fechar.
+    assert.match(String(propsOf(button(dialog(view.container)!, /^Fechar caixa$/)!).className), /ui-button--primary/);
+    assert.match(String(propsOf(button(dialog(view.container)!, /^Voltar$/)!).className), /ui-button--secondary/);
+    assert.notEqual(field(view.container, "valor")!.getAttribute("data-foco"), null, "o foco vai para o valor contado");
     assert.match(plain(block(view.container)!), /Aberto por Ana/, "o quadro foi relido");
     await view.unmount();
   });

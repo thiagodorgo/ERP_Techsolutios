@@ -96,11 +96,14 @@ export function CaixaPatioModal({
   line,
   onChanged,
   onClose,
+  returnLabel,
 }: {
   readonly context: ReleaseApiContext;
   readonly line: YardCashLine;
   readonly onChanged: () => void;
   readonly onClose: () => void;
+  /** Quem abriu a janela no meio de outra tarefa: com o caixa aberto, voltar a ela é a ação principal, e não fechar o caixa. */
+  readonly returnLabel?: string;
 }) {
   const { phase, detail, notice, sending, needsReason, open, close: closeCash, check, showMore, canShowMore } = useYardCashSession({ context, line, onChanged });
   const [amount, setAmount] = useState("");
@@ -171,7 +174,7 @@ export function CaixaPatioModal({
     void open(typed);
   }
 
-  const amountField = (label: string) => (
+  const amountField = (label: string, focus = true) => (
     <>
       <label className="ui-field">
         <span>{`${label} *`}</span>
@@ -184,7 +187,7 @@ export function CaixaPatioModal({
           value={amount}
           disabled={sending}
           aria-invalid={missing === "amount"}
-          data-foco=""
+          data-foco={focus ? "" : undefined}
           onChange={(event) => {
             setMissing(null);
             setAmount(event.target.value);
@@ -298,7 +301,7 @@ export function CaixaPatioModal({
           {receipts}
           <section className="quitacao__coluna">
             <h3>Fechar o caixa</h3>
-            {amountField("Valor contado na gaveta")}
+            {amountField("Valor contado na gaveta", !returnLabel)}
             {differs ? (
               <>
                 <p className="caixa-patio__aviso">O contado não bate com o esperado. Conte de novo ou explique.</p>
@@ -328,10 +331,15 @@ export function CaixaPatioModal({
           </section>
         </div>
         <footer className="quitacao__rodape">
-          {dismissButton("Voltar")}
-          <Button type="submit" disabled={sending}>
+          {returnLabel ? null : dismissButton("Voltar")}
+          <Button type="submit" variant={returnLabel ? "secondary" : "primary"} disabled={sending}>
             {sending ? "Fechando…" : "Fechar caixa"}
           </Button>
+          {returnLabel ? (
+            <Button type="button" onClick={dismiss} disabled={busy} data-foco="">
+              {returnLabel}
+            </Button>
+          ) : null}
         </footer>
       </form>
     );
