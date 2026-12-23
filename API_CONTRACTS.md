@@ -1948,7 +1948,7 @@ Resposta 201 (200 na repetição do mesmo pedido, com `replayed: true`): `{ data
 | Cobranças ou título mudaram durante o ato | 409 `settlement_state_changed` |
 | Há dia devido que não pôde ser lançado (sem serviço de diária ou sem tarifa vigente na entrada): dia que o sistema tinha estornado, ou qualquer dia quando a liberação está aberta | 409 `reversal_needs_daily_review` |
 
-Nada é gravado em nenhuma recusa. Antes do dinheiro, na mesma transação, o ato lança os dias devidos que estão sem cobrança, com o motor e a tarifa da varredura (a vigente na entrada): o devido depois do estorno já traz os dias que correram e os que a quitação tinha retirado, sem repetir dia já lançado. Dia dispensado por pessoa continua dispensado. Veículo do sistema antigo em conferência não lança nem recusa por isso; quem lança é a conferência.
+Nada é gravado em nenhuma recusa. Antes do dinheiro, na mesma transação, o ato lança os dias devidos que estão sem cobrança, com o motor e a tarifa da varredura (a vigente na entrada): o devido depois do estorno já traz os dias que correram e os que a quitação tinha retirado, sem repetir dia já lançado. Dia dispensado por pessoa continua dispensado. Se a quitação desfeita era a que tinha parado a diária (B-PAGOU-PARA-DIARIA), a conta volta a correr desde o dia do pagamento desfeito, no mesmo ato; estornar um recibo gravado depois da parada (uma taxa paga depois) não a religa. Veículo do sistema antigo em conferência não lança nem recusa por isso; quem lança é a conferência.
 
 Efeitos declarados: relatórios de recebimentos por data deixam de listar o recebimento estornado, dentro de mês ainda aberto; com liberação em andamento, a contagem de diárias segue parada como em qualquer liberação não paga.
 
@@ -2088,6 +2088,12 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     Financeiro, São Paulo) vale agora se for hoje e o fim daquele dia se já passou; instante completo segue como veio.
     Recusas sem escrita: 422 `settlement_date_in_future` e 422 `settlement_date_before_freeze` (antes do dia do
     congelamento). A quitação parcial (`charge_ids`) não estorna diária: o acerto fica para o ato que cobre tudo.
+  - **Quitou tudo, a diária para (B-PAGOU-PARA-DIARIA).** O ato que cobre tudo o que está em aberto para a conta na data do
+    registro (com a liberação aberta, na do congelamento): varredura, guia, prévia e portal deixam de contar diária dali em
+    diante. Parcial não para; `occurred_at` com data para trás também não, enquanto sobrar dia devido até o registro; acerto
+    de valor zero só para se já entrou dinheiro no processo; pagar antes de o veículo entrar não isenta a estadia. Dia que
+    venceu antes do pagamento e ainda não estava lançado continua devido. Taxa nova é cobrada sozinha e não religa a diária.
+    Nenhum campo novo na resposta.
   - **Correção da data de entrada com a liberação aberta (B-GRV-CORRECAO-ENTRADA-DIA-FINAL).** `PATCH /impound-processes/:id`
     lança as diárias que passam a ser devidas; sem serviço de diária ou tarifa vigente na nova data, 422
     `entry_correction_daily_unpostable`, e nada é gravado.
