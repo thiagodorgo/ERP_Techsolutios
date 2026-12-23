@@ -18,7 +18,7 @@ export async function listServiceCatalogFromApi(
   params: Partial<ServiceCatalogFilters> = {},
 ): Promise<ServiceCatalogData> {
   if (isMockMode()) {
-    return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock" };
+    return { items: [], pagination: { ...EMPTY_PAGINATION }, hasActiveCustodyLink: false, source: "mock" };
   }
 
   try {
@@ -28,6 +28,7 @@ export async function listServiceCatalogFromApi(
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
+      hasActiveCustodyLink: false,
       source: "fallback",
       fallbackReason: "Não foi possível consultar o Catálogo de Serviços.",
     };
@@ -37,6 +38,44 @@ export async function listServiceCatalogFromApi(
 export async function getServiceItem(context: ServiceCatalogApiContext, id: string): Promise<ServiceItem | null> {
   const response = await apiRequest<unknown>(`/service-catalog/${id}`, context);
   return adaptServiceItemResponse(response);
+}
+
+export type CustodyProfileOption = { readonly id: string; readonly name: string };
+
+// D-DONO-2312-CHAMADO-SERVICO-RECIBO — perfis de custódia ATIVOS da própria organização para o seletor
+// "Abre custódia com o perfil". Consome o endpoint já existente /jurisdiction-profiles (jurisdiction:read,
+// que todo editor de Serviços tem). Vazio/erro → seletor só oferece "Não abre custódia" (fail-closed).
+export async function listCustodyProfilesForSelect(context: ServiceCatalogApiContext): Promise<CustodyProfileOption[]> {
+  if (isMockMode()) return [];
+
+  try {
+    const response = await apiRequest<unknown>(`/jurisdiction-profiles?active=true&limit=100`, context);
+    return readCustodyProfileOptions(response);
+  } catch {
+    return [];
+  }
+}
+
+function readCustodyProfileOptions(response: unknown): CustodyProfileOption[] {
+  const payload = typeof response === "object" && response !== null ? (response as Record<string, unknown>) : {};
+  const items = Array.isArray(payload?.items)
+    ? payload.items
+    : Array.isArray((payload?.data as Record<string, unknown> | undefined)?.items)
+      ? ((payload.data as Record<string, unknown>).items as unknown[])
+      : [];
+
+  const options: CustodyProfileOption[] = [];
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const id = record.id;
+    const name = record.name;
+    const active = record.active;
+    if (typeof id !== "string" || typeof name !== "string" || !id.trim() || !name.trim()) continue;
+    if (active === false) continue;
+    options.push({ id, name: name.trim() });
+  }
+  return options;
 }
 
 export async function createServiceItem(context: ServiceCatalogApiContext, payload: ServiceItemCreatePayload): Promise<ServiceItem | null> {

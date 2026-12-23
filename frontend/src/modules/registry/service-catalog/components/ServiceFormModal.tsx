@@ -1,9 +1,9 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { SERVICE_STATUS_OPTIONS, validateServiceItem } from "../service-catalog.adapter";
-import { createServiceItem, updateServiceItem } from "../service-catalog.service";
+import { createServiceItem, listCustodyProfilesForSelect, updateServiceItem } from "../service-catalog.service";
 import type { ServiceCatalogApiContext, ServiceItem, ServiceItemCreatePayload, ServiceItemField } from "../service-catalog.types";
 
 const FIELD_ID: Record<string, string> = {
@@ -49,10 +49,32 @@ export function ServiceFormModal({
     service?.basePrice != null ? service.basePrice.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
   );
   const [description, setDescription] = useState(service?.description ?? "");
+  // D-DONO-2312-CHAMADO-SERVICO-RECIBO — "" = "Não abre custódia"; uuid = perfil escolhido.
+  const [custodyProfileId, setCustodyProfileId] = useState(service?.custodyProfileId ?? "");
+  const [profiles, setProfiles] = useState<readonly { id: string; name: string }[]>([]);
   const [isActive, setIsActive] = useState(service?.isActive ?? true);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ServiceItemField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listCustodyProfilesForSelect(context).then((options) => {
+      if (!cancelled) setProfiles(options);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [context]);
+
+  // Perfis ATIVOS da organização + (se existir) a seleção atual fora dessa lista (ex.: perfil desativado depois).
+  const profileOptions = useMemo(() => {
+    const options = profiles.map((profile) => ({ value: profile.id, label: profile.name }));
+    if (service?.custodyProfileId && service.custodyProfileName && !options.some((o) => o.value === service.custodyProfileId)) {
+      options.unshift({ value: service.custodyProfileId, label: service.custodyProfileName });
+    }
+    return options;
+  }, [profiles, service]);
 
   function buildPayload(): ServiceItemCreatePayload {
     const trimmedDuration = duration.trim();
@@ -63,6 +85,7 @@ export function ServiceFormModal({
       category: category.trim() || undefined,
       serviceType: serviceType.trim() || undefined,
       requiresDestination,
+      custodyProfileId: custodyProfileId || null,
       status: status.trim() || undefined,
       estimatedDurationMinutes: trimmedDuration ? Number(trimmedDuration) : undefined,
       basePrice: trimmedPrice ? Number(trimmedPrice) : undefined,
@@ -134,6 +157,23 @@ export function ServiceFormModal({
           </div>
           <div style={{ alignSelf: "end" }}>
             <Checkbox label="Exige endereço de destino" checked={requiresDestination} onChange={(event) => setRequiresDestination(event.target.checked)} />
+          </div>
+          {/* D-DONO-2312-CHAMADO-SERVICO-RECIBO — ligação "Abre custódia com o perfil" (só UM serviço ativo pode ter). */}
+          <div style={fullWidth}>
+            <Select
+              id="service-field-custody"
+              label="Abre custódia com o perfil"
+              value={custodyProfileId}
+              onChange={(event) => setCustodyProfileId(event.target.value)}
+            >
+              <option value="">Não abre custódia</option>
+              {profileOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+            <small>Só um serviço ativo por organização pode abrir custódia no portal do órgão.</small>
           </div>
           <Field
             id={FIELD_ID.estimatedDurationMinutes}

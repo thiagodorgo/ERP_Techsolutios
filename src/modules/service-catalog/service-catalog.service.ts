@@ -12,11 +12,13 @@ import type {
 } from "./service-catalog.types.js";
 import { ServiceCatalogError } from "./service-catalog.types.js";
 import {
+  parseCustodyProfilePatch,
   parseLimit,
   parseName,
   parseOffset,
   parseOptionalBasePrice,
   parseOptionalCategory,
+  parseOptionalCustodyProfileId,
   parseOptionalDescription,
   parseOptionalDurationMinutes,
   parseOptionalQuantityTerm,
@@ -57,6 +59,7 @@ export class ServiceCatalogService {
       basePrice: parseOptionalBasePrice(body.base_price ?? body.basePrice),
       freeAllowance: parseOptionalQuantityTerm(body.free_allowance ?? body.freeAllowance, "freeAllowance"),
       quantityCap: parseOptionalQuantityTerm(body.quantity_cap ?? body.quantityCap, "quantityCap"),
+      custodyProfileId: parseOptionalCustodyProfileId(body.custody_profile_id ?? body.custodyProfileId),
       status: parseOptionalStatus(body.status) ?? "active",
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
@@ -90,6 +93,7 @@ export class ServiceCatalogService {
       basePrice: parseOptionalBasePrice(body.base_price ?? body.basePrice),
       freeAllowance: parseOptionalQuantityTerm(body.free_allowance ?? body.freeAllowance, "freeAllowance"),
       quantityCap: parseOptionalQuantityTerm(body.quantity_cap ?? body.quantityCap, "quantityCap"),
+      custodyProfileId: parseCustodyProfilePatch(body.custody_profile_id ?? body.custodyProfileId),
       status: parseOptionalStatus(body.status),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
