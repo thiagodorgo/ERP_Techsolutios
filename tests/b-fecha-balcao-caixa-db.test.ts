@@ -380,6 +380,15 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   await h.admin.yard.update({ where: { id: other.yardId }, data: { active: false } });
   const quadroSemPatio = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: other.headers });
   assert.deepEqual(boardOf(quadroSemPatio), []);
+  // E não abre caixa novo: o mesmo 404 do pátio que não existe, sem gravar nada.
+  const abreDesativado = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions/open", {
+    method: "POST",
+    headers: other.headers,
+    body: { yard_id: other.yardId, opening_amount: "10.00" },
+  });
+  assert.equal(abreDesativado.status, 404, JSON.stringify(abreDesativado.body));
+  assert.equal(reasonOf(abreDesativado), "cash_session_not_found");
+  assert.equal(await h.admin.financialCashSession.count({ where: { tenant_id: other.tenantId, yard_id: other.yardId, status: "open" } }), 0);
 
   // Caixa do outro pátio da mesma organização, na conta dele → 404 no detalhe e no fechamento, e segue aberto.
   await h.admin.yard.update({ where: { id: yardB.id }, data: { financial_account_id: accountB.id } });
@@ -719,16 +728,17 @@ test("caixa: receber enquanto fecha nao deixa dinheiro fora", opcoes(180_000), a
   let closeReply: Awaited<typeof closePromise>;
   let entryReply: Awaited<typeof entryPromise>;
   try {
-    // Poller inline: conta os encadeamentos do app (application_name próprio) presos em Lock.
+    // Conta os pedidos do app presos em Lock, por OUTRA conexão: dentro da transação que segura a trava, o PostgreSQL
+    // congela a primeira leitura de `pg_stat_activity`, e quem chegou depois dela nunca apareceria.
     const deadline = Date.now() + 60_000;
     let blocked = 0;
     for (;;) {
-      const fila = await holder.query(
+      const fila = await h.admin.$queryRawUnsafe<Array<{ n: string }>>(
         `SELECT count(*)::text AS n FROM pg_stat_activity
           WHERE wait_event_type = 'Lock' AND application_name = $1`,
-        [APP],
+        APP,
       );
-      blocked = Number(fila.rows[0]?.n ?? "0");
+      blocked = Number(fila[0]?.n ?? "0");
       if (blocked >= 2 || Date.now() > deadline) break;
       await new Promise((r) => setTimeout(r, 15));
     }
