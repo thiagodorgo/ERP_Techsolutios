@@ -9689,6 +9689,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos div:first-child,
 .caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos div:last-child { grid-column: 1 / -1; }
+.caixa-patio__motivo { display: block; max-height: 120px; overflow-y: auto; white-space: pre-line; }
 .caixa-patio__janela .ui-input { min-height: 44px; }
 .caixa-patio__recebimentos { max-height: 264px; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-6); list-style: none; }
 .caixa-patio__recebimentos:focus-visible { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }

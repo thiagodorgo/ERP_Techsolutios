@@ -71,6 +71,7 @@ export function adaptYardCashDetail(payload: unknown): YardCashDetail {
     expected: money(data.expected),
     counted: nullable(data.counted, money),
     difference: nullable(data.difference, money),
+    differenceJustification: nullable(data.differenceJustification, text),
     openedBy: text(data.openedBy),
     openedAt: instant(data.openedAt),
     closedBy: nullable(data.closedBy, text),

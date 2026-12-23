@@ -277,6 +277,11 @@ export function CaixaPatioModal({
                 <Fact label="Diferença" strong>
                   {detail.difference !== null && /^-?0+\.00$/.test(detail.difference) ? "Nenhuma" : formatMoney(detail.difference)}
                 </Fact>
+                {detail.differenceJustification !== null ? (
+                  <Fact label="Motivo da diferença">
+                    <span className="caixa-patio__motivo">{detail.differenceJustification}</span>
+                  </Fact>
+                ) : null}
               </dl>
             </section>
           </div>

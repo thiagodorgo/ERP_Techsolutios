@@ -45,10 +45,10 @@ const current = (over: Record<string, unknown> = {}) => ({ id: CASH_ID, openedAt
 const line = (over: Record<string, unknown> = {}) => ({ yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do Norte", problem: null, current: null, ...over });
 const receipt = (over: Record<string, unknown> = {}) => ({ amount: "200.00", occurredAt: NOW, receivedBy: "Ana", origin: "settlement", postClosure: false, ...over });
 const detail = (over: Record<string, unknown> = {}) => ({
-  opening: "50.00", received: "300.00", otherInflow: "20.00", otherOutflow: "20.00", expected: "350.00", counted: null, difference: null,
+  opening: "50.00", received: "300.00", otherInflow: "20.00", otherOutflow: "20.00", expected: "350.00", counted: null, difference: null, differenceJustification: null as string | null,
   openedBy: "Ana", openedAt: NOW, closedBy: null, closedAt: null, receipts: [receipt(), receipt({ amount: "100.00", receivedBy: "Bia" })], receiptTotal: 2, ...over,
 });
-const CLOSED = { counted: "340.00", difference: "-10.00", closedBy: "Bia", closedAt: NOW };
+const CLOSED = { counted: "340.00", difference: "-10.00", differenceJustification: "Troco errado", closedBy: "Bia", closedAt: NOW };
 
 type Reply = { readonly status: number; readonly body: unknown } | "offline" | Promise<Reply>;
 const ok = (data: unknown): Reply => ({ status: 200, body: { data } });
@@ -239,19 +239,20 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     assert.equal(phaseOf(view.container), "closed");
     assert.match(said(view.container), /Fechado por ?Bia, às/);
     assert.match(said(view.container), /Contado na gaveta ?R\$ 340,00/);
-    assert.match(said(view.container), /Diferença ?-R\$ 10,00/);
+    assert.match(said(view.container), /Diferença ?-R\$ 10,00 ?Motivo da diferença ?Troco errado/, "quem confere depois lê o motivo");
     await view.unmount();
   });
 
   await t.test("fecha batendo: sem motivo no corpo", async () => {
     boards = [ok([line({ current: current() })])];
-    details = [ok(detail()), ok(detail({ ...CLOSED, counted: "350.00", difference: "0.00" }))];
+    details = [ok(detail()), ok(detail({ ...CLOSED, counted: "350.00", difference: "0.00", differenceJustification: null }))];
     closes = [ok({ id: CASH_ID })];
     const view = await openWindow();
     await type(view.container, "valor", "350,00");
     await submit(view.container);
     assert.deepEqual(sent()[0]!.body, { counted_amount: "350.00" });
     assert.match(said(view.container), /Diferença ?Nenhuma/);
+    assert.doesNotMatch(said(view.container), /Motivo da diferença/, "sem motivo, sem a linha");
     await view.unmount();
   });
 
@@ -433,7 +434,7 @@ test("tela do caixa: queda de rede rele antes de falar", async (t) => {
 
   await t.test("contrato: o que o servidor REAL monta é aceito pela tela, aberto e fechado", async () => {
     const session = { id: CASH_ID, tenantId: "org-1", yardId: "yard-1", accountId: "acc-1", status: "open", openingAmountCents: 5000n, openedBy: "u-ana", openedAt: new Date(NOW) };
-    const closed = { ...session, status: "closed", expectedAmountCents: 35000n, countedAmountCents: 34000n, differenceAmountCents: -1000n, closedBy: "u-bia", closedAt: new Date(NOW) };
+    const closed = { ...session, status: "closed", expectedAmountCents: 35000n, countedAmountCents: 34000n, differenceAmountCents: -1000n, differenceJustification: "Troco errado", closedBy: "u-bia", closedAt: new Date(NOW) };
     const flows = { inflowCents: 37000n, outflowCents: 7000n, otherInflowCents: 2000n, otherOutflowCents: 2000n, receiptTotal: 2 };
     const rows = [
       { id: "e-1", amountCents: 35000n, occurredAt: new Date(NOW), createdBy: "u-ana", origin: "settlement" },
@@ -464,7 +465,7 @@ test("tela do caixa: queda de rede rele antes de falar", async (t) => {
     assert.deepEqual([open.opening, open.received, open.otherInflow, open.otherOutflow, open.expected, open.closedAt], ["50.00", "300.00", "20.00", "20.00", "350.00", null]);
     assert.deepEqual(open.receipts.map((item) => [item.amount, item.receivedBy]), [["350.00", "Ana"], ["-50.00", "Usuário removido"]]);
     const done = adaptYardCashDetail(overTheWire(await serverFor(closed as never).detail(actor, CASH_ID, {})));
-    assert.deepEqual([done.counted, done.difference, done.closedBy], ["340.00", "-10.00", "Bia"]);
+    assert.deepEqual([done.counted, done.difference, done.differenceJustification, done.closedBy], ["340.00", "-10.00", "Troco errado", "Bia"]);
   });
 
   await t.test("contrato: campo ausente é erro, nunca zero; o valor digitado não passa por arredondamento", () => {

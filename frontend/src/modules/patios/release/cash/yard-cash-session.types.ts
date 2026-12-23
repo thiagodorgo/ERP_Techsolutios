@@ -40,6 +40,8 @@ export type YardCashDetail = {
   readonly expected: string;
   readonly counted: string | null;
   readonly difference: string | null;
+  /** O motivo que quem fechou escreveu; nulo sem diferença ou com o caixa aberto. */
+  readonly differenceJustification: string | null;
   readonly openedBy: string;
   readonly openedAt: string;
   readonly closedBy: string | null;
