@@ -34,7 +34,7 @@ export function DesfazerAutorizacao({
   const open = clientActionId !== null;
   const ready = (reason.match(/\p{L}/gu)?.length ?? 0) >= REASON_MIN_LETTERS;
   const refusal = error ? (
-    <div role="alert">
+    <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
       <Alert title="A autorização não foi desfeita" tone="danger">
         {error}
       </Alert>

@@ -38,7 +38,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
 const AUTHORIZED = {
   id: "rel-1", processId: PID, kind: "STANDARD", kindLabel: "Restituição definitiva", status: "AUTHORIZED", statusLabel: "Autorizada", authorityApprovedAt: APPROVED_AT,
-  authorityReference: "OF-SIGILOSO", recipientName: "Pessoa Um", recipientPartyId: null, recipientRelationship: "OWNER", transportMode: null, carrierPlate: null,
+  authorityApprovedBy: "user-aprovador", authorityReference: "OF-SIGILOSO", recipientName: "Pessoa Um", recipientPartyId: null, recipientRelationship: "OWNER", transportMode: null, carrierPlate: null,
   recipientPhone: "(81) 90000-0000", recipientStreet: "Rua Exemplo", releasedAt: null, repairDeadline: null, settledTotal: null,
   createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z", approvedWithoutDocument: false, approvedBySamePerson: false,
 };
@@ -133,7 +133,8 @@ for (const profile of ["legacy_yard_supervisor", "legacy_unit_manager", "manager
       const server = serve({ allowed: true }, { kind });
       const view = await mount(profile, processStatus);
       assert.equal(view.title(), "Autorização da saída", "o ato é da equipe, não da autoridade");
-      assert.doesNotMatch(view.text(), /pela autoridade solicitante/);
+      assert.match(view.text(), /Autorizada em 22\/12\/2026/);
+      assert.doesNotMatch(view.text(), /pela autoridade solicitante|user-aprovador|OF-SIGILOSO/, "nem quem aprovou nem o número");
       assert.equal(view.revert(), undefined, "o cartão do portal só daria erro aqui");
       assert.equal(view.dialog(), undefined);
 
@@ -176,7 +177,8 @@ test("o cartao desfaz e a linha do tempo conta (quem nao pode, e o portal)", asy
   serve(null);
   const portal = await mount("legacy_yard_supervisor");
   assert.equal(portal.title(), "Autorização da autoridade");
-  assert.match(portal.text(), /Autorizada pela autoridade solicitante em/);
+  assert.match(portal.text(), /Autorizada pela autoridade solicitante em 22\/12\/2026/);
+  assert.doesNotMatch(portal.text(), /user-aprovador|OF-SIGILOSO/);
   assert.ok(portal.revert());
   assert.equal(portal.button(OPEN), undefined);
   await portal.unmount();
