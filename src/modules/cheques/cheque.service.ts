@@ -5,8 +5,11 @@ import {
   periodClosedError as entryPeriodClosedError,
   accountNotLinkedToYardError,
   titleRestoreConflictError,
+  yardRequiredError,
   type FinancialYardAccess,
 } from "../financial-entries/financial-entry.repository.js";
+import { canSeeFinancialRow, financialYardSlice } from "../financial-entries/financial-yard-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
   FinancialTitleError,
@@ -35,6 +38,7 @@ import {
   chequeNotFoundError,
   chequeNotLinkedError,
   chequeNotUnlinkableError,
+  chequeTitleYardPendingError,
   chequeWriteConflictError,
   invalidAccountReferenceError,
   invalidJustificationError,
@@ -168,6 +172,7 @@ export class ChequeService {
       status: parseFilterToken(query.status),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+      ...financialYardSlice(await this.actorScope(actor)), // recorte lista de cheques
     };
     return this.repository.list(input);
   }
@@ -623,28 +628,77 @@ export class ChequeService {
     if (!retried) throw overpaymentError();
   }
 
-  // B-J4 (EC-5, E-2) — o cheque guarda o pátio pedido, o do título ou, na falta dos dois, o único da conta; o que valer tem
-  // de estar ao alcance de quem registra. Sem nenhum, ele nasce sem pátio, e o dinheiro da compensação só aparece a quem vê
-  // a organização inteira.
+  // B-J4 (EC-5, E-2) + B-SEG-FIN-PATIO (F1 §4.2-3/5) — o cheque guarda o pátio pedido, o do título ou, na
+  // falta dos dois, o único da conta; a MESMA regra do lançamento (`resolveEntryYard`): conta de vários pátios
+  // sem escolha → 400 yard_id_required; conta sem pátio → só a organização; conta fora do alcance do restrito
+  // responde como inexistente (400 invalid_account_reference), sem revelar que ela existe.
   private async resolveChequeYard(
     actor: ChequeActorContext,
     accountId: string,
     requestedYardId: string | undefined,
   ): Promise<string | undefined> {
-    if (this.yardAccess === undefined) return requestedYardId;
-    const linked = await this.yardAccess.linkedYardIds(actor.tenantId, accountId);
+    const access = this.yardAccess;
+    if (access === undefined) return requestedYardId;
+    const scope = await access.resolveScope(actor);
+    const linked = await access.linkedYardIds(actor.tenantId, accountId);
+    // F1 §4.2-5 — conta do pátio alheio = conta inexistente para quem não alcança nenhum pátio dela.
+    if (!scope.organizationWide && linked.length > 0 && !linked.some((id) => scope.yardIds.has(id))) {
+      throw invalidAccountReferenceError();
+    }
     const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
-    if (yardId === undefined) return undefined;
-    await this.yardAccess.assertUsable(actor, yardId);
+    if (yardId === undefined) {
+      if (linked.length === 0 && scope.organizationWide) return undefined; // conta sem patio, organizacao
+      throw yardRequiredError(); // cheque sem patio
+    }
+    await access.assertUsable(actor, yardId);
     if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
     return yardId;
+  }
+
+  // B-SEG-FIN-PATIO (F1 §4.2-4) — cheque ANTIGO sem pátio (só a organização chega aqui): o pátio da compensação
+  // ou da devolução vem do único pátio da conta; vários pátios exigem `yard_id` no corpo (senão 400); conta sem
+  // pátio segue sem pátio. O resultado fica gravado no cheque e no lançamento dentro da unidade.
+  private async resolveMovingYard(
+    actor: ChequeActorContext,
+    cheque: Cheque,
+    body: RawRecord,
+  ): Promise<string | undefined> {
+    if (cheque.yardId !== undefined) return cheque.yardId;
+    const access = this.yardAccess;
+    if (access === undefined) return undefined;
+    const requestedYardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined;
+    const linked = await access.linkedYardIds(actor.tenantId, cheque.accountId);
+    const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
+    if (yardId === undefined) {
+      if (linked.length === 0) return undefined; // conta sem patio segue sem patio
+      throw yardRequiredError(); // varios patios: exige yard_id no corpo
+    }
+    await access.assertUsable(actor, yardId);
+    if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
+    return yardId;
+  }
+
+  // B-SEG-FIN-PATIO (F1 §4.2-6) — título ligado ao cheque ainda sem pátio: só a organização compensa/devolve.
+  private async assertLinkedTitleYardVisible(actor: ChequeActorContext, titleId: string): Promise<void> {
+    const scope = await this.actorScope(actor);
+    if (scope === undefined || scope.organizationWide) return;
+    const title = await (await this.resolveTitleService()).findByIdUnscoped(actor, titleId);
+    if (title !== undefined && title.yardId === undefined && title.deletedAt == null) {
+      throw chequeTitleYardPendingError();
+    }
   }
 
   // Cheque ESCREVÍVEL (existe, do tenant, não deletado) — fonte do 404 das mutações/get.
   private async getWritable(actor: ChequeActorContext, chequeId: string): Promise<Cheque> {
     const current = await this.repository.findById(actor.tenantId, parseRequiredUuid(chequeId, "chequeId"));
     if (!current || current.deletedAt != null) throw chequeNotFoundError();
+    if (!canSeeFinancialRow(await this.actorScope(actor), current.yardId)) throw chequeNotFoundError(); // recorte cheque
     return current;
+  }
+
+  // B-SEG-FIN-PATIO — o escopo efetivo do ator; só a memória devolve `undefined` (sem recorte).
+  private async actorScope(actor: ChequeActorContext): Promise<EffectiveUserAccessScope | undefined> {
+    return this.yardAccess?.resolveScope(actor);
   }
 }
 

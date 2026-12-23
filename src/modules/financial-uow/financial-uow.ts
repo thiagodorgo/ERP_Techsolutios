@@ -609,6 +609,10 @@ function journaledCheques(base: InMemoryChequeRepository, journal: TenantRowJour
       await journal.rememberById(chequeId, (id) => base.findById(tenantId, id));
       return base.attachBounceEntry(tenantId, chequeId, entryId, updatedBy);
     },
+    stampYard: async (tenantId, chequeId, yardId, updatedBy) => {
+      await journal.rememberById(chequeId, (id) => base.findById(tenantId, id));
+      return base.stampYard(tenantId, chequeId, yardId, updatedBy);
+    },
     list: (input) => base.list(input),
     findById: (tenantId, chequeId) => base.findById(tenantId, chequeId),
     findActiveByLinkedEntry: (tenantId, entryId) => base.findActiveByLinkedEntry(tenantId, entryId),

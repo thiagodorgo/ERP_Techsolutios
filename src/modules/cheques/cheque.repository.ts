@@ -35,6 +35,9 @@ export interface ChequeRepository {
   // title_id = titleId e status ∈ {registered, deposited}. Leitura (não trava): sustenta a recusa da baixa manual
   // (fast-fail pelo pool, re-check pela unidade) e a porta estreita do título (cheque-pending-reader).
   findPendingByTitle(tenantId: string, titleId: string): Promise<readonly Cheque[]>;
+  // B-SEG-FIN-PATIO (F1 §4.2-4) — carimba o pátio num cheque ANTIGO sem pátio, na MESMA unidade da
+  // compensação/devolução, para a devolução cair no mesmo pátio do lançamento.
+  stampYard(tenantId: string, chequeId: string, yardId: string, updatedBy?: string): Promise<Cheque | undefined>;
   reset?(): void;
 }
 
@@ -60,6 +63,16 @@ export type { AccountReader, FinancialAccountRef } from "../financial-entries/fi
 
 export function chequeNotFoundError(): ChequeError {
   return new ChequeError(404, "CHEQUE_NOT_FOUND", "cheque_not_found", "Cheque was not found.");
+}
+
+// B-SEG-FIN-PATIO (F1 §4.2-6) — cheque visível ligado a título ainda sem pátio: compensar/devolver é recusado.
+export function chequeTitleYardPendingError(): ChequeError {
+  return new ChequeError(
+    422,
+    "CHEQUE_UNPROCESSABLE",
+    "title_yard_pending",
+    "Este cheque está ligado a um título sem pátio. Peça a quem vê a empresa inteira para definir o pátio.",
+  );
 }
 
 export function invalidTransitionError(from: string, to: string): ChequeError {
@@ -269,6 +282,20 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
 
   async attachClearingEntry(tenantId: string, chequeId: string, entryId: string, updatedBy?: string): Promise<Cheque | undefined> {
     return this.attachEntry(tenantId, chequeId, "cleared", { clearedEntryId: entryId }, updatedBy);
+  }
+
+  // B-SEG-FIN-PATIO (F1 §4.2-4) — carimba o pátio de um cheque antigo (check-and-set síncrono, como transition).
+  async stampYard(tenantId: string, chequeId: string, yardId: string, updatedBy?: string): Promise<Cheque | undefined> {
+    const current = this.cheques.get(chequeId);
+    if (!current || current.tenantId !== tenantId || current.deletedAt != null) return undefined;
+    const updated: Cheque = {
+      ...current,
+      yardId,
+      ...(updatedBy !== undefined ? { updatedBy } : {}),
+      updatedAt: new Date(),
+    };
+    this.cheques.set(updated.id, updated);
+    return updated;
   }
 
   async attachBounceEntry(tenantId: string, chequeId: string, entryId: string, updatedBy?: string): Promise<Cheque | undefined> {
