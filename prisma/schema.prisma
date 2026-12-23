@@ -1878,6 +1878,10 @@ model FuelLog {
   // item do MESMO tenant + RESTRICT protege item que ainda é fonte de baixa. A baixa em si é EFEITO DE DOMÍNIO
   // service→service (stock_movements type='saida', custódia BASE) — sem coluna de saldo aqui.
   stock_item_id String?        @db.Uuid
+  // B-FROTA-INTERLIGADA F0a: chave do pedido e impressão digital dele. Única por organização pelo índice parcial
+  // fuel_logs_client_action_key, e o par anda junto (fuel_logs_client_action_pair_check): os dois só na migração.
+  client_action_id          String? @db.Uuid
+  client_action_fingerprint String? @db.Char(64)
   notes         String?
   is_active     Boolean        @default(true)
   created_by    String?        @db.Uuid

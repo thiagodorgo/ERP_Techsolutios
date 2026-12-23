@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-interligada-f0-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migracao da chave de reenvio do abastecimento em bases proprias; exige PostgreSQL e prisma migrate deploy."
+}

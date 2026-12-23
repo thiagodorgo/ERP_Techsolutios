@@ -56,6 +56,9 @@ export type FuelLog = {
    * em si é EFEITO DE DOMÍNIO (stock_movements type=`saida`, custódia BASE) disparado pelo seam — não há saldo aqui.
    */
   readonly stockItemId?: string;
+  /** B-FROTA-INTERLIGADA F0a — chave do pedido e impressão digital dele (quem + conteúdo). Nunca vão na resposta. */
+  readonly clientActionId?: string;
+  readonly clientActionFingerprint?: string;
   readonly notes?: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -83,8 +86,16 @@ export type FuelLogWithEfficiency = FuelLogEfficiency & {
   readonly supplierName?: string;
 };
 
+/** B-FROTA-INTERLIGADA F0a — o gravado agora, ou o já gravado pelo mesmo pedido (`replayed`). */
+export type CreateFuelLogOutcome = {
+  readonly entry: FuelLogWithEfficiency;
+  readonly replayed: boolean;
+};
+
 export type ListFuelLogsInput = {
   readonly tenantId: string;
+  /** B-FROTA-INTERLIGADA F0a — uso interno (o abastecimento gravado por um pedido); a rota não aceita este filtro. */
+  readonly clientActionId?: string;
   readonly vehicleId?: string;
   readonly from?: Date;
   readonly to?: Date;
@@ -114,8 +125,8 @@ export type CreateFuelLogInput = Omit<
 > & {
   readonly isActive?: boolean;
   /**
-   * Ω4C PR-08b — id PRÉ-GERADO pelo service (EXIT-first): o abastecimento INTERNO posta a baixa de estoque
-   * (source_id = este id) ANTES de persistir a linha, para nunca deixar consumo órfão. Ausente → id do repositório.
+   * Ω4C PR-08b — id PRÉ-GERADO pelo service: é a origem (source_id) da baixa de estoque do abastecimento INTERNO.
+   * Ausente → id do repositório.
    */
   readonly id?: string;
 };
@@ -153,5 +164,13 @@ export class FuelLogError extends Error {
   ) {
     super(message);
     this.name = "FuelLogError";
+  }
+}
+
+/** Outro pedido com a MESMA chave gravou primeiro; o ato deste foi desfeito inteiro. Interno: vira repetição ou 409. */
+export class FuelLogActionTakenError extends Error {
+  constructor() {
+    super("Another request with the same client_action_id was recorded first.");
+    this.name = "FuelLogActionTakenError";
   }
 }

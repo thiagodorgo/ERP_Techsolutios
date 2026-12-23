@@ -153,17 +153,69 @@ export function validateFuelLog(input: FuelLogDraft): FuelLogFieldError[] {
 export const ODOMETER_REGRESSIVE_MESSAGE =
   "Odômetro menor que o último registrado para esta viatura. Corrija a leitura para continuar.";
 
+// O pedido com esta chave já foi gravado com outros dados (a resposta se perdeu e a pessoa mudou algo antes de reenviar).
+export const FUEL_LOG_ALREADY_SAVED_MESSAGE = "Este abastecimento já foi gravado. Confira na lista.";
+
 export type FuelLogSubmitFeedback = {
   readonly field?: FuelLogFieldError["field"];
   readonly message: string;
 };
 
 export function interpretFuelLogSubmitError(error: unknown): FuelLogSubmitFeedback {
+  if (readErrorReason(error) === "client_action_conflict") return { message: FUEL_LOG_ALREADY_SAVED_MESSAGE };
   if (readErrorStatus(error) === 422) {
     return { field: "odometer", message: ODOMETER_REGRESSIVE_MESSAGE };
   }
   if (error instanceof Error && error.message) return { message: error.message };
   return { message: "Não foi possível salvar o abastecimento. Tente novamente." };
+}
+
+const ACTION_KEY_STORAGE = "erp.fuel-log.client-action-id";
+
+type ActionKeyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+// Chave do lançamento de abastecimento. `take` devolve sempre a mesma até o `release`, inclusive depois de recarregar a
+// página: ela fica no sessionStorage até o servidor confirmar ou a pessoa fechar o formulário. Sem armazenamento (modo
+// restrito do navegador), a chave vale só enquanto o formulário estiver aberto.
+export function createFuelLogClientActionKeySource(storage: ActionKeyStorage | undefined = sessionStorageOrUndefined()) {
+  let current: string | undefined;
+  return {
+    take(): string {
+      current = readStoredKey(storage) ?? current ?? crypto.randomUUID();
+      try {
+        storage?.setItem(ACTION_KEY_STORAGE, current);
+      } catch {
+        // Cota ou modo restrito: segue com a chave em memória.
+      }
+      return current;
+    },
+    release(): void {
+      current = undefined;
+      try {
+        storage?.removeItem(ACTION_KEY_STORAGE);
+      } catch {
+        // Idem.
+      }
+    },
+  };
+}
+
+function readStoredKey(storage: ActionKeyStorage | undefined): string | undefined {
+  try {
+    const stored = storage?.getItem(ACTION_KEY_STORAGE);
+    // Só reaproveita o que o servidor aceita (UUID); valor adulterado é trocado.
+    return stored && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored) ? stored : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sessionStorageOrUndefined(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.sessionStorage;
+  } catch {
+    return undefined;
+  }
 }
 
 export type FuelTotals = {
@@ -310,6 +362,11 @@ function adaptPagination(
     offset: readNumber(pagination, ["offset"]) ?? 0,
     total: readNumber(pagination, ["total"]) ?? fallbackTotal,
   };
+}
+
+function readErrorReason(error: unknown): string | undefined {
+  const reason = error && typeof error === "object" ? (error as { reason?: unknown }).reason : undefined;
+  return typeof reason === "string" ? reason : undefined;
 }
 
 function readErrorStatus(error: unknown): number | undefined {

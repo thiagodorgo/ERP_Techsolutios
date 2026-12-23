@@ -1029,7 +1029,7 @@ Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `d
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| GET/POST/GET:id/PATCH:id | `/fuel-logs` | `fuel_logs:read`/`create`/`update` | Abastecimentos (+ CRUD padrão). |
+| GET/POST/GET:id/PATCH:id | `/fuel-logs` | `fuel_logs:read`/`create`/`update` | Abastecimentos (+ CRUD padrão) **B-FROTA-INTERLIGADA F0a (contrato `fuel_log_replay@2026-12-23.b-frota-interligada-f0a`):** o POST aceita `client_action_id` (UUID, opcional; também `clientActionId`). Primeiro envio: `201 {data}`. Mesma chave, mesma pessoa e mesmos dados: `200 {data, replayed: true}` com o abastecimento já gravado, sem linha, baixa de estoque nem auditoria novas. Mesma chave com qualquer dado ou pessoa diferente: 409 `client_action_conflict`, sem dado do outro lançamento. A comparação é do pedido normalizado; a chave vale na organização inteira e não volta na resposta. Chave malformada: 400 `invalid_uuid`. Sem chave, cada envio é um abastecimento. Abastecimento e baixa (ou devolução) do estoque são um ato só: se um falha, nenhum fica. Reativar um abastecimento cujo combustível já voltou ao tanque: 409 `stock_baixa_reversed` (lance um novo abastecimento). Estoque ocupado: 503 `stock_busy`, nada gravado. |
 | GET/POST/GET:id/PATCH:id | `/maintenance-orders` | `maintenance_orders:read`/`create`/`update` | Ordens de manutenção. |
 | GET | `/maintenance-orders/odometer-suggestion` | `maintenance_orders:read` | Sugestão de odômetro. |
 | GET/POST/PATCH/DELETE | `/maintenance-orders/:id/items` (+ `/:itemId`) | `maintenance_orders:read`/`create`/`update` | Itens da manutenção. |
