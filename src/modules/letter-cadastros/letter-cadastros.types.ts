@@ -6,7 +6,7 @@ export type SealStatus = "ACTIVE" | "REVOKED";
 
 export type OfficialAuctioneer = {
   readonly id: string; readonly tenantId: string; readonly branchId: string | null;
-  readonly name: string; readonly registrationNumber: string | null; readonly status: AuctioneerStatus;
+  readonly name: string; readonly registrationNumber: string | null; readonly email: string | null; readonly status: AuctioneerStatus;
   readonly createdAt: Date; readonly updatedAt: Date;
 };
 export type OfficialSignatory = {
