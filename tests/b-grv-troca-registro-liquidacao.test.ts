@@ -133,6 +133,8 @@ if (!connectionString) {
     const roleId = await one(`INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'finance', 'Financeiro', 'tenant') RETURNING id`, tenantId);
     const userId = await seedUser(tenantId, "Financeiro");
     await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
+    // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
+    await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
     for (const key of GRANTED) {
       const permission = await ensurePermission(admin, key);
       await admin.$executeRawUnsafe(

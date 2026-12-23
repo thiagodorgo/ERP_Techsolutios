@@ -704,6 +704,27 @@ if (!connectionString) {
       assert.deepEqual(await linhas(comFilial.userId), antes);
     });
 
+    // Junção do trem: a trava por área × a escrita da filial (B-SEG-FILIAL-ESCRITA). Sem alcance gravado, só o administrador da
+    // organização vale como empresa inteira; o perfil de plataforma esvaziado tem de perder a filial, nunca ganhar as outras.
+    await t.test("esvaziar o alcance de quem tem perfil de plataforma não amplia nada: a pessoa perde a própria filial", async () => {
+      const daFilialA = restritos["só da filial A"]!;
+      const FILIAIS = ["branches:create", "branches:read", "branches:update"];
+      const editar = (quem: Pessoa, filial: string) => chamar(quem, "PATCH", `/branches/${filial}`, { status: "active" });
+      assert.equal((await editar(daFilialA, a.filial)).status, 200, "o administrador da filial A edita a dele");
+      const naOutra = await editar(daFilialA, b.filial);
+      assert.deepEqual([naOutra.status, naOutra.corpo], [404, (await editar(daFilialA, randomUUID())).corpo], "a outra responde como a inexistente");
+      for (const papel of ["platform_admin", "super_admin"]) {
+        const alvo = await pessoa(`filial-${papel.replace("_", "-")}`, papel, FILIAIS, { tipo: "BRANCH", id: a.filial });
+        assert.deepEqual([(await editar(alvo, a.filial)).status, (await editar(alvo, b.filial)).status], [200, 404], `${papel} com a filial A`);
+        const esvaziou = await chamar(daFilialA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+        assert.equal(esvaziou.status, 200, esvaziou.texto);
+        assert.deepEqual([await linhas(alvo.userId), await inteira(alvo.userId)], [[], false], papel);
+        assert.deepEqual([(await editar(alvo, a.filial)).status, (await editar(alvo, b.filial)).status], [404, 404], `${papel} sem alcance`);
+        const criou = await chamar(alvo, "POST", "/branches", { name: "Filial nova", code: `N${papel}${tag}` });
+        assert.equal(criou.status, 403, criou.texto);
+      }
+    });
+
     await t.test("dar o perfil de administrador a quem não tem alcance gravado: recusado, e o perfil não muda", async () => {
       const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
       await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), "promover sem alcance");

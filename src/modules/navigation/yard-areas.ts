@@ -785,9 +785,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /audit-events",
   ]),
   ...area({
-    area: "escrita-de-filial", class: "FECHADA", owner: "B-SEG-FILIAL-ESCRITA",
+    area: "escrita-de-filial", class: "SEPARA", owner: null,
     reach: ["branches:create", "branches:update"],
-    evidence: null,
+    evidence: "tests/b-seg-filial-escrita-db.test.ts",
   }, [
     "POST /branches",
     "PATCH /branches/:branchId",
