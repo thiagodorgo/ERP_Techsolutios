@@ -336,6 +336,8 @@ export const CHEQUE_REPO_KIND = {
   softDelete: "write",
   attachClearingEntry: "write",
   attachBounceEntry: "write",
+  // B-SEG-FIN-PATIO (F1 §4.2-4) — carimbar o pátio do cheque antigo escreve na mesma unidade da compensação.
+  stampYard: "write",
   list: "read",
   findById: "read",
   findActiveByLinkedEntry: "read",

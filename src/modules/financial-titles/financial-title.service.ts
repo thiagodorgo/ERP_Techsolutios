@@ -1,4 +1,11 @@
 import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
+import {
+  accountNotLinkedToYardError,
+  yardRequiredError,
+  type FinancialYardAccess,
+} from "../financial-entries/financial-entry.repository.js";
+import { canSeeFinancialRow, financialYardSlice } from "../financial-entries/financial-yard-scope.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { env } from "../../config/env.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
@@ -223,12 +230,13 @@ export class FinancialTitleService {
     // B-LEG-M04-02c (§3.8) — repositório do histórico na LEITURA (GET …/history, fora da unidade; a
     // gravação é sempre ctx.titleChanges DENTRO dela, na mesma transação da alteração).
     private readonly resolveChangeRepository: () => Promise<FinancialTitleChangeRepository> = createDefaultFinancialTitleChangeRepository,
-    // B-J4 (F1) — o pátio pedido existe na organização e está ao alcance do ator, ou 404. Só a memória aceita qualquer um.
-    private readonly assertYardUsable: (actor: FinancialTitleActorContext, yardId: string) => Promise<void> = async () => undefined,
+    // B-SEG-FIN-PATIO (F2) — a porta de pátio do Financeiro (o 9º parâmetro; antes era uma função solta).
+    // Só as fábricas de memória ficam sem ela (a memória não tem pátio nem concessão persistida).
+    private readonly yardAccess?: FinancialYardAccess,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
-    const input = buildFinancialTitleListInput(actor, query);
+    const input = { ...buildFinancialTitleListInput(actor, query), ...financialYardSlice(await this.actorScope(actor)) }; // recorte titulos
     // SEM vista, a lista responde exatamente como antes (B-LEG-M04-03a, §5.1).
     if (input.view === undefined) {
       return this.repository.list(input);
@@ -373,8 +381,10 @@ export class FinancialTitleService {
     if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
       throw invalidFinancialCategoryReferenceError();
     }
-    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
-    if (yardId !== undefined) await this.assertYardUsable(actor, yardId);
+    // B-SEG-FIN-PATIO (F2 §4.3-3) — campo ausente e campo NULO são diferentes: `null` escrito é "despesa geral".
+    const rawYardId = body.yard_id ?? body.yardId;
+    const requestedYardId = rawYardId === null ? null : parseOptionalUuid(rawYardId, "yardId");
+    const yardId = await this.resolveTitleYard(actor, accountId, requestedYardId);
     // B-LEG-M04-02b (§3.6) — origem (categoria kind=ORIGEM ativa e visível) e forma prevista (DocumentType
     // ativo da organização). financial_category_id NÃO muda de regra (histórico continua aceitando qualquer
     // tipo; estreitar quebraria contrato em uso — M12-08/#707).
@@ -739,6 +749,9 @@ export class FinancialTitleService {
     const issueDate = input.issueDate ?? new Date();
     const competencia = deriveCompetencia(issueDate);
     await this.assertPeriodOpen(actor.tenantId, competencia);
+    // B-SEG-FIN-PATIO (F2 §4.3-3) — a conta a pagar por origem leva o mesmo pátio do nascimento (sem conta:
+    // o único pátio do restrito; a organização grava sem pátio).
+    const yardId = await this.resolveTitleYard(actor, undefined, undefined);
 
     return this.repository.create({
       tenantId: actor.tenantId,
@@ -753,6 +766,7 @@ export class FinancialTitleService {
       dueDate: input.dueDate,
       status: "open",
       competencia,
+      yardId,
       sourceType: parseSourceType(input.sourceType),
       sourceId: parseRequiredUuid(input.sourceId, "sourceId"),
       createdBy: actor.userId,
@@ -767,7 +781,10 @@ export class FinancialTitleService {
     sourceId: string,
     direction = "payable",
   ): Promise<FinancialTitle | undefined> {
-    return this.repository.findActiveBySource(actor.tenantId, sourceType, sourceId, direction);
+    const active = await this.repository.findActiveBySource(actor.tenantId, sourceType, sourceId, direction);
+    if (active === undefined) return undefined;
+    if (!canSeeFinancialRow(await this.actorScope(actor), active.yardId)) return undefined; // recorte por origem
+    return active;
   }
 
   // Ω4C PR-02 (RN-FIN-ORIGEM-04) — RETIRAR o lançamento por origem = REUSA o soft-delete delete() (que já
@@ -791,6 +808,8 @@ export class FinancialTitleService {
     if (!title) {
       throw titleNotFoundError();
     }
+    // B-SEG-FIN-PATIO (F2 §4.3-1) — o 404 do pátio (fora do alcance = inexistente) vem SEMPRE antes do 403 de lado.
+    if (!canSeeFinancialRow(await this.actorScope(actor), title.yardId)) throw titleNotFoundError(); // recorte detalhe de titulo
     // B-LEG-M04-02a (§3.1) — o 404 de outra organização vem SEMPRE antes do 403 de lado.
     assertTitleDirection(actor, "read", title.direction);
     return title;
@@ -810,6 +829,8 @@ export class FinancialTitleService {
     if (!title) {
       throw titleNotFoundError();
     }
+    // B-SEG-FIN-PATIO (F2 §4.3-1) — histórico fora do alcance responde como o título inexistente.
+    if (!canSeeFinancialRow(await this.actorScope(actor), title.yardId)) throw titleNotFoundError(); // recorte historico de titulo
     assertTitleDirection(actor, "read", title.direction);
     const limit = parseHistoryLimit(query.limit);
     const changes = await this.resolveChangeRepository();
@@ -867,6 +888,8 @@ export class FinancialTitleService {
     if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
       throw invalidAccountReferenceError();
     }
+    // B-SEG-FIN-PATIO (F2 §4.3-4) — trocar a conta no PATCH repete a conferência de pátio do nascimento.
+    await this.assertAccountServesTitleYard(actor, accountId, current.yardId);
     const costCenterId = parseOptionalUuid(body.cost_center_id ?? body.costCenterId, "costCenterId");
     if (costCenterId !== undefined && !(await this.classificationResolver.costCenter(actor.tenantId, costCenterId))) {
       throw invalidCostCenterReferenceError();
@@ -919,6 +942,9 @@ export class FinancialTitleService {
     // Ordem de travas: período → título → leitura de cheques (sem trava), a mesma do `payTitle`.
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
+      // B-SEG-FIN-PATIO (F2 §4.3-2) — prende a linha do usuário e relê as concessões NA TRANSAÇÃO, ANTES do
+      // período: o pátio que saiu do alcance no meio responde como título inexistente.
+      if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
       if (!locked || locked.deletedAt != null) throw titleNotFoundError();
@@ -1000,6 +1026,7 @@ export class FinancialTitleService {
     // Tentativa 1: CAS contra o estado lido na entrada (getWritable). Se casar, o histórico commita na
     // mesma transação (A20); se não, a unidade fecha sem tocar nada (não segura trava de linha).
     const first = await uow.run(actor.tenantId, async (ctx) => {
+      if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const updated = await ctx.titles.changeStatus({
         tenantId: actor.tenantId,
@@ -1023,6 +1050,7 @@ export class FinancialTitleService {
     // Tentativa 2 (retentativa única): CAS contra o estado fresco, com o histórico na mesma unidade. Se não
     // casar de novo (o estado mudou duas vezes) → 409 title_status_conflict, nunca uma terceira tentativa.
     return uow.run(actor.tenantId, async (ctx) => {
+      if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const retried = await ctx.titles.changeStatus({
         tenantId: actor.tenantId,
@@ -1113,6 +1141,7 @@ export class FinancialTitleService {
     // conjunto pendente SOB o lock → soft-delete, tudo na unidade (um vínculo que commitou no meio → 422, nada apagado).
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
+      if (!canSeeFinancialRow(await ctx.lockActorYardScope(actor.userId), current.yardId)) throw titleNotFoundError();
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
       const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
       if (!locked || locked.deletedAt != null) throw titleNotFoundError();
@@ -1140,7 +1169,83 @@ export class FinancialTitleService {
     if (!current || current.deletedAt != null) {
       throw titleNotFoundError();
     }
+    if (!canSeeFinancialRow(await this.actorScope(actor), current.yardId)) throw titleNotFoundError(); // recorte escrita de titulo
     return current;
+  }
+
+  // B-SEG-FIN-PATIO — o escopo efetivo do ator; só a memória devolve `undefined` (sem recorte).
+  private async actorScope(actor: FinancialTitleActorContext): Promise<EffectiveUserAccessScope | undefined> {
+    return this.yardAccess?.resolveScope(actor);
+  }
+
+  // B-SEG-FIN-PATIO (F1 §4.2-6) — leitura SEM o recorte de lado nem o 404 de pátio: o serviço de cheque só
+  // precisa saber se o título ligado ainda existe e se tem (ou não) pátio. undefined = inexistente no tenant.
+  async findByIdUnscoped(actor: FinancialTitleActorContext, financialTitleId: string): Promise<FinancialTitle | undefined> {
+    return this.repository.findById(actor.tenantId, parseRequiredUuid(financialTitleId, "financialTitleId"));
+  }
+
+  // B-SEG-FIN-PATIO (F2 §4.3-3/4) — o pátio do título novo: pedido → único pátio da conta informada → único
+  // pátio do restrito. `null` escrito = "despesa geral" (só a organização grava sem pátio). Conta fora do
+  // alcance do restrito responde como id desconhecido (400), conta alcançada que não serve ao pátio → 422.
+  private async resolveTitleYard(
+    actor: FinancialTitleActorContext,
+    accountId: string | undefined,
+    requestedYardId: string | null | undefined,
+  ): Promise<string | undefined> {
+    const access = this.yardAccess;
+    if (access === undefined) return requestedYardId ?? undefined;
+    const scope = await access.resolveScope(actor);
+    if (requestedYardId === null) {
+      // `yard_id: null` ESCRITO — despesa geral: a organização grava sem pátio mesmo com conta de um pátio só.
+      if (!scope.organizationWide) throw yardRequiredError();
+      return undefined;
+    }
+    if (accountId !== undefined) {
+      const linked = await access.linkedYardIds(actor.tenantId, accountId);
+      // F2 §4.3-4 — conta de pátio alheio = conta inexistente para quem não alcança nenhum pátio dela.
+      if (!scope.organizationWide && linked.length > 0 && !linked.some((id) => scope.yardIds.has(id))) {
+        throw invalidAccountReferenceError();
+      }
+      if (requestedYardId === undefined && linked.length === 1) {
+        return linked[0].toLowerCase(); // único pátio da conta decide
+      }
+    }
+    // pátio pedido → único pátio do restrito.
+    let yardId = requestedYardId;
+    if (yardId === undefined && !scope.organizationWide && scope.yardIds.size === 1) {
+      yardId = [...scope.yardIds][0];
+    }
+    if (yardId === undefined) {
+      // Sem pedido, conta de vários (ou sem conta) e restrito de vários pátios.
+      if (!scope.organizationWide) throw yardRequiredError(); // titulo sem patio
+      return undefined; // organização grava sem pátio
+    }
+    yardId = yardId.toLowerCase();
+    await access.assertUsable(actor, yardId);
+    if (accountId !== undefined) {
+      const linked = await access.linkedYardIds(actor.tenantId, accountId);
+      if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
+    }
+    return yardId;
+  }
+
+  // B-SEG-FIN-PATIO (F2 §4.3-4) — no PATCH, trocar a conta segue a MESMA conferência do nascimento:
+  // conta fora do alcance do restrito = desconhecida (400); alcançada (ou da organização) mas que não
+  // serve ao pátio do título = 422 account_not_linked_to_yard.
+  private async assertAccountServesTitleYard(
+    actor: FinancialTitleActorContext,
+    accountId: string | undefined,
+    yardId: string | undefined,
+  ): Promise<void> {
+    if (accountId === undefined) return;
+    const access = this.yardAccess;
+    if (access === undefined) return;
+    const scope = await access.resolveScope(actor);
+    const linked = await access.linkedYardIds(actor.tenantId, accountId);
+    if (!scope.organizationWide && linked.length > 0 && !linked.some((id) => scope.yardIds.has(id))) {
+      throw invalidAccountReferenceError();
+    }
+    if (yardId !== undefined && !linked.includes(yardId)) throw accountNotLinkedToYardError();
   }
 
   // CHOKEPOINT reutilizável (D-Ω4-A3): consulta financial_period_closes por (tenant_id, period=competencia).
@@ -1524,6 +1629,6 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
     undefined,
     undefined,
     undefined,
-    (actor, yardId) => yards.assertUsable(actor, yardId),
+    yards,
   );
 }

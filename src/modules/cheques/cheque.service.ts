@@ -324,20 +324,25 @@ export class ChequeService {
   // rollback PELO BANCO: o cheque volta ao estado anterior sem código de compensação (o best-effort
   // `.catch(() => {})` foi DELETADO — deixou de existir, não virou cinto extra). Conta ativa + moeda
   // são pré-validadas FAIL-FAST (mesmos erros de antes, agora sem nem tocar o cheque).
-  async clear(actor: ChequeActorContext, chequeId: string): Promise<Cheque> {
+  async clear(actor: ChequeActorContext, chequeId: string, body: RawRecord = {}): Promise<Cheque> {
     const current = await this.getWritable(actor, chequeId);
     this.assertTransition(current.status, "cleared");
     this.assertCanMoveMoney(actor);
     if (current.titleId !== undefined) {
+      // B-SEG-FIN-PATIO (F1 §4.2-6) — título ainda sem pátio: mesma recusa da devolução, antes de qualquer escrita.
+      await this.assertLinkedTitleYardVisible(actor, current.titleId);
       await (await this.resolveTitleService()).assertPayable(actor, current.titleId, current.amount);
     }
     await this.assertPostableAccount(actor.tenantId, current);
+    // B-SEG-FIN-PATIO (F1 §4.2-4) — cheque ANTIGO sem pátio: decide o pátio do dinheiro (único da conta, ou o pedido).
+    const movingYardId = await this.resolveMovingYard(actor, current, body);
 
     const occurredAt = new Date();
     const competencia = deriveCompetencia(occurredAt);
     const uow = await this.resolveUow();
     return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
       this.moveMoneyInUnit(ctx, actor, current, {
+        yardId: movingYardId,
         fromStatus: "deposited",
         toStatus: "cleared",
         competencia,
@@ -379,14 +384,21 @@ export class ChequeService {
 
     if (current.status === "cleared") {
       this.assertCanMoveMoney(actor);
+      if (current.titleId !== undefined) {
+        // B-SEG-FIN-PATIO (F1 §4.2-6) — a devolução do já compensado tem a MESMA recusa da compensação.
+        await this.assertLinkedTitleYardVisible(actor, current.titleId);
+      }
       // F2 (decisão do dono, 22/12) — devolver DESFAZ o caixa: a conta desativada é aceita, com o motivo escrito.
       await this.assertUndoableAccount(actor.tenantId, current, reason);
+      // B-SEG-FIN-PATIO (F1 §4.2-4) — devolver cheque ANTIGO já compensado: o mesmo pátio da compensação.
+      const movingYardId = await this.resolveMovingYard(actor, current, body);
 
       const occurredAt = new Date();
       const competencia = deriveCompetencia(occurredAt);
       const uow = await this.resolveUow();
       return runLedgerWrite(() => uow.run(actor.tenantId, (ctx) =>
         this.moveMoneyInUnit(ctx, actor, current, {
+          yardId: movingYardId,
           undo: { reason: reason ?? undefined },
           fromStatus: "cleared",
           toStatus: "bounced",
@@ -415,6 +427,7 @@ export class ChequeService {
     actor: ChequeActorContext,
     cheque: Cheque,
     input: {
+      readonly yardId: string | undefined;
       readonly fromStatus: ChequeStatus;
       readonly toStatus: ChequeStatus;
       readonly competencia: string;
@@ -427,6 +440,17 @@ export class ChequeService {
       readonly transitionExtras?: { readonly clearedEntryId?: string | null; readonly bounceReason?: string | null };
     },
   ): Promise<Cheque> {
+    // B-SEG-FIN-PATIO (F1 §4.2-2) — prende a linha do usuário e relê as concessões NA TRANSAÇÃO, ANTES do
+    // período: uma revogação concorrente ou já é vista aqui (o pátio saiu do alcance → mesmo 404) ou espera.
+    const scope = await ctx.lockActorYardScope(actor.userId);
+    const movingYardId = input.yardId;
+    if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
+    // B-SEG-FIN-PATIO (F1 §4.2-4) — cheque ANTIGO sem pátio: o pátio do dinheiro fica gravado no cheque,
+    // na MESMA unidade do lançamento, para a devolução cair no mesmo pátio.
+    if (cheque.yardId === undefined && movingYardId !== undefined) {
+      const stamped = await ctx.cheques.stampYard(actor.tenantId, cheque.id, movingYardId, actor.userId);
+      if (!stamped) throw chequeNotFoundError();
+    }
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
     // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
     // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
@@ -447,7 +471,7 @@ export class ChequeService {
       tenantId: actor.tenantId,
       accountId: reserved.accountId,
       titleId: input.toStatus === "cleared" ? reserved.titleId : undefined,
-      yardId: reserved.yardId, // patio do cheque
+      yardId: movingYardId, // patio do dinheiro
       direction: input.direction,
       amount: reserved.amount,
       currency: reserved.currency,
