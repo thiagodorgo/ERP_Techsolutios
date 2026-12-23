@@ -18,6 +18,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { assertApplicationNamePropagated, buildApplicationName, countBlockedStatements, withApplicationName } from "./helpers/pg-barrier.js";
 import { PDF_BYTES } from "./helpers/upload-fixtures.js";
 
@@ -104,6 +105,7 @@ if (!connectionString) {
 
     a = await seedOrg("a");
     b = await seedOrg("b");
+    await abrirCaixa(admin, a.tenantId, a.account); // B-J4: receber em dinheiro no balcão exige caixa
     people = {
       operador: await person(a, "Operador", ["legacy_yard_operator"], [a.yardX]),
       liberacao: await person(a, "Libera", ["legacy_release_operator"], [a.yardX]),
