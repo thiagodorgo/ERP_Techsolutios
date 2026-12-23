@@ -66,8 +66,8 @@ function tenantRoleRankOf(role: string): number {
   return isCanonicalTenantRoleKey(role) ? TENANT_ROLE_RANK[role] : UNRANKED_TENANT_ROLE_RANK;
 }
 
-// O papel MAIS ALTO do conjunto = o MENOR número da régua (§3.6). Depois da VOLTA A-952-01 é usada só
-// dentro de `resetTargetRank`; o degrau do ATOR vem de `minActorRoleRank`.
+// O papel MAIS ALTO do conjunto = o MENOR número da régua (§3.6). Depois da VOLTA A-952-01 é usada em
+// `resetTargetRank`, em `resetActorRank` e na guarda de editar pessoa (`tenant-admin-guard.ts`).
 export function minTenantRoleRank(roles: readonly string[]): number {
   return roles.reduce((lowest, role) => Math.min(lowest, tenantRoleRankOf(role)), UNRANKED_TENANT_ROLE_RANK);
 }
@@ -139,4 +139,25 @@ export function minActorRoleRank(roles: readonly string[]): number {
   }
 
   return lowest;
+}
+
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-15 item 2) — degrau de quem REDEFINE senha ou 2º fator. O gestor de unidade com
+// outro perfil somado mantém a posição de gestor: os perfis se somam, e o segundo não tira nem aumenta. Quem não é
+// gestor de unidade segue em `minActorRoleRank`, com as mesmas recusas de sempre.
+export function resetActorRank(roles: readonly string[]): number {
+  if (roles.some((role) => LEGACY_ACTOR_ROLES_WITH_REACH.has(role))) return minTenantRoleRank(roles); // HIER-SUP:gestor-somado
+  return minActorRoleRank(roles);
+}
+
+// D-DONO-2212-HIERARQUIA-PELO-CARGO (B-HIER-SUPERIOR) — o CARGO do alvo: só o degrau do NOME na tabela, sem o poder das
+// permissões. Chave fora do catálogo ou fora da forma exata vale como `tenant_admin`: falha fechada para o ALVO.
+export function targetOfficeRank(roleKeys: readonly string[]): number {
+  if (roleKeys.some((role) => !isCanonicalTenantRoleKey(role))) return ACCESS_MANAGER_RANK; // HIER-CARGO:catalogo
+  return minTenantRoleRank(roleKeys);
+}
+
+// As permissões de gestão de acesso que os perfis (pelo catálogo) e as chaves do banco dão, na forma canônica.
+export function accessManagementPowers(roleKeys: readonly string[], heldPermissionKeys: readonly string[]): ReadonlySet<string> {
+  const fromCatalog = roleKeys.filter(isCanonicalTenantRoleKey).flatMap((role) => getRolePermissions(role));
+  return new Set([...fromCatalog, ...heldPermissionKeys].filter(isAccessManagementPermission).map((key) => canonicalizePermission(key) ?? key));
 }

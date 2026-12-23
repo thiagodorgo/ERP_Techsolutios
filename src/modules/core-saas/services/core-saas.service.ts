@@ -37,6 +37,7 @@ import {
   TENANT_ADMIN_ROLE,
   assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
@@ -359,6 +360,7 @@ export class CoreSaasRegistry {
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
     assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
+    assertTargetBelowActor({ actorRoles: actor?.roles, isSelf: actor?.userId === user.id, currentRoles: user.roles, heldPermissionKeys: [], changesName: name !== user.name, changesStatus: status !== user.status, nextRoles: hasRoles ? roles : undefined });
 
     if (removesActiveTenantAdmin(current, next)) {
       const otherActiveAdmins = this.store

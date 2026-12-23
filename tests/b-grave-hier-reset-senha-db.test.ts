@@ -1511,20 +1511,30 @@ if (!connectionString) {
     }
   });
 
-  // EMENDA B2-SOMA — a soma de perfis entra só na guarda de dar perfil; a régua dos resets não mudou.
-  test("TA-14 senha com perfil legado somado segue sem alcance: 403 e alvo intacto", async () => {
+  // D-DONO-2212-RODADA-15 item 2 (B-HIER-SUPERIOR) — o gestor de unidade com outro perfil somado redefine a senha de quem
+  // está abaixo dele; quem não é gestor de unidade segue sem alcance.
+  test("TA-14 senha com perfil legado somado: o gestor de unidade alcanca quem esta abaixo; os demais, 403 e alvo intacto", async () => {
     const h = await harness();
 
-    for (const [tag, papeis] of [
-      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"]],
-      ["ta14b", ["operator", "legacy_complement_manage_users"]],
+    // `peloPerfil` grava `users.manage` em TODO perfil de quem age, naquele pátio: o alvo usa outro perfil, senão ele
+    // também passaria a cuidar de acessos e valeria como administrador.
+    for (const [tag, papeis, papelAlvo] of [
+      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"], "legacy_yard_supervisor"],
+      ["ta14b", ["operator", "legacy_complement_manage_users"], "legacy_yard_operator"],
     ] as const) {
       const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoTA14!", { roleKey: "viewer" });
-      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+      const alvo = await alvoArmado(h, org, [papelAlvo]);
       const actor = await atorComPapeis(h, org, papeis, { peloPerfil: ["users.manage"] });
       const before = await snapshot(h, org.tenantId, alvo.userId);
 
       const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      if (tag === "ta14a") {
+        await assertAlcanceSenha(h, `TA-14 ${papeis.join("+")}`, response, [
+          { tenantId: org.tenantId, userId: alvo.userId, hashAntes: before.credential?.hash ?? null },
+        ]);
+        continue;
+      }
 
       await assertRecusaHierarquia(response, `TA-14 ${papeis.join("+")}`);
       assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, `TA-14 ${papeis.join("+")}`);

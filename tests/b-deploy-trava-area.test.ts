@@ -167,6 +167,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
+    "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
   ]);
   for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
     assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);

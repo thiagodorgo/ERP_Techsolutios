@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
-import { minActorRoleRank, resetTargetRank } from "../../core-saas/permissions/role-hierarchy.js";
+import { resetActorRank, resetTargetRank } from "../../core-saas/permissions/role-hierarchy.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import {
   assertRowsBelongToIdentity,
@@ -897,7 +897,7 @@ export class IdentityLinkService {
   //      fator de alvo com papel MAIOR OU IGUAL ao seu → 403 `target_not_manageable`. VOLTA
   //      A-952-01: o degrau do ALVO é `resetTargetRank` — mede o PODER do par (catálogo,
   //      `role_permissions` do pátio e concessão individual `allow` não revogada), não só o NOME do
-  //      papel — e o do ATOR é `minActorRoleRank` (D-DONO-0912-HIERARQUIA-3-SIM: o Gestor de unidade
+  //      papel — e o do ATOR é `resetActorRank` (D-DONO-0912-HIERARQUIA-3-SIM: o Gestor de unidade
   //      alcança quem está abaixo dele; todo outro papel legado não alcança ninguém);
   //   4. vínculo do par travado FOR UPDATE e família de pares do grupo vigente (religação, ou vínculo
   //      ativo fora do grupo → 409 `identity_linked_elsewhere`);
@@ -1063,7 +1063,7 @@ export class IdentityLinkService {
   // cópia (CA-A7: uma mutação aqui tem de derrubar teste da senha E teste do 2º fator). Fail-closed:
   // `tenant_admin` e papel de plataforma estão FORA da comparação; o degrau do ALVO é `resetTargetRank`
   // (PODER: catálogo, `role_permissions` do pátio e concessão individual `allow` não revogada) e o do
-  // ATOR é `minActorRoleRank` (papéis do claim). `targetRank <= actorRank` → 403 `target_not_manageable`
+  // ATOR é `resetActorRank` (papéis do claim). `targetRank <= actorRank` → 403 `target_not_manageable`
   // lançado dentro da transação, antes de qualquer escrita.
   // B-SEG-RESET-GESTOR-GRUPO (§3.2 do plano) — antes da comparação de degrau, a catraca do gestor do grupo: o gestor
   // vivo do grupo vigente só é alcançado por papel de plataforma. ERRATA SEG-a E1 — devolve o que a catraca conferiu,
@@ -1080,7 +1080,7 @@ export class IdentityLinkService {
     const groupManagerCheck = await this.assertTargetIsNotGroupManager(tx, actor, targetUserId, deadline);
 
     if (!actorHasOrgAdmin && !actorHasPlatform) {
-      const actorRank = minActorRoleRank(actor.roles);
+      const actorRank = resetActorRank(actor.roles);
       const targetRank = resetTargetRank(targetRoleKeys, await this.readPairHeldPermissionKeys(tx, actor.tenantId, targetUserId, deadline));
 
       if (targetRank <= actorRank) throw targetNotManageableError();
@@ -1208,7 +1208,7 @@ export class IdentityLinkService {
   ): Promise<void> {
     const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
     const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
-    const familyActorRank = actorHasOrgAdmin ? 0 : minActorRoleRank(actor.roles);
+    const familyActorRank = actorHasOrgAdmin ? 0 : resetActorRank(actor.roles);
 
     for (const pair of pairs) {
       await setTenantRlsContext(tx, pair.tenantId);

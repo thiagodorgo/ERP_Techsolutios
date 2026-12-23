@@ -412,6 +412,11 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     field: "roles",
     message: "Você não pode dar este perfil. Peça ao administrador da organização.",
   },
+  // B-HIER-SUPERIOR — a recusa por posição na edição e na desativação; a senha e o 2º fator têm frase própria.
+  target_not_manageable: {
+    reason: "target_not_manageable",
+    message: "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.",
+  },
   user_role_required: {
     reason: "user_role_required",
     field: "roles",
