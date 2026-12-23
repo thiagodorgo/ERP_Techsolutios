@@ -248,13 +248,13 @@ export function toImpoundExitAggregatesDto(result: ImpoundExitAggregates) {
 
 // Evento de custódia — hashes/seq/prev_hash são PROVA (expostos). payload é o dado do evento (canonicalizável,
 // sem PII sensível nesta fatia: STATUS_CHANGE {from,to,reason}, SPOT_ASSIGNED {spotId}). tenant_id NUNCA.
-export function toCustodyEventDto(event: CustodyEvent, chargingRead = false) {
+export function toCustodyEventDto(event: CustodyEvent, chargingRead = false, nonDebtMoneyRead = false) {
   return {
     id: event.id,
     seq: event.seq,
     type: event.type,
     typeLabel: EVENT_TYPE_LABELS[event.type],
-    payload: redactCustodyEventPayload(event, chargingRead),
+    payload: redactCustodyEventPayload(event, chargingRead, nonDebtMoneyRead),
     occurredAt: event.occurredAt.toISOString(),
     actorId: event.actorId ?? null,
     prevHash: event.prevHash,
@@ -263,12 +263,14 @@ export function toCustodyEventDto(event: CustodyEvent, chargingRead = false) {
   };
 }
 
-export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false) {
-  return { items: events.map((event) => toCustodyEventDto(event, chargingRead)) };
+export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false, nonDebtMoneyRead = false) {
+  return { items: events.map((event) => toCustodyEventDto(event, chargingRead, nonDebtMoneyRead)) };
 }
 
-function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean) {
-  if (chargingRead || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+// Débito (cobrança, ajuste, quitação, liberação) segue `charging:read`; o dinheiro da venda segue canReadNonDebtMoney.
+function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean, nonDebtMoneyRead: boolean) {
+  const isSale = event.type === "AUCTION_SOLD" || event.type === "AUCTION_SETTLEMENT";
+  if ((isSale ? nonDebtMoneyRead : chargingRead) || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
     return event.payload;
   }
 

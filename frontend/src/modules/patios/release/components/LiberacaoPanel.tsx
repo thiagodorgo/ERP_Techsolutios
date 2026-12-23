@@ -116,7 +116,7 @@ function ProcessReleasePanel({
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
-  // Decisão do dono: o operador de pátio não vê valores na tela (só no termo).
+  // Decisão do dono: o Operador de pátio vê o que o veículo deve; receber e ver o recibo pedem outras permissões.
   const canSeeAmounts = can("charging:read");
   const canReadPersonal = can("parties:read_personal");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");

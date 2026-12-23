@@ -38,11 +38,15 @@
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/auction",
     "GET /api/v1/impound-processes/:processId/auction/settlement",
+    "GET /api/v1/impound-processes/:processId/charge-comments",
+    "GET /api/v1/impound-processes/:processId/charges",
+    "GET /api/v1/impound-processes/:processId/charges/statement",
     "GET /api/v1/impound-processes/:processId/checklist-runs",
     "GET /api/v1/impound-processes/:processId/custody-history",
     "GET /api/v1/impound-processes/:processId/documents",
     "GET /api/v1/impound-processes/:processId/documents/:documentId",
     "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "GET /api/v1/impound-processes/:processId/entry-charges",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/exit-documents/:documentType",
     "GET /api/v1/impound-processes/:processId/exit-documents/prints",
@@ -70,6 +74,7 @@
     "GET /api/v1/impound-processes/:processId/yard-checklist-comparison",
     "GET /api/v1/impound-processes/auction-funnel",
     "GET /api/v1/impound-processes/branch-options",
+    "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
@@ -467,6 +472,150 @@
         "items[].value"
       ],
       "motivo": "Preço de tabela, liberado pela permissão própria price_tables:read; não é valor de processo."
+    }
+  ],
+  "debitosDaLiberacao": [
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/charges",
+      "chaves": [
+        "items[].totalAmount",
+        "items[].unitAmount"
+      ],
+      "motivo": "Cobranças lançadas no veículo: valor unitário e total de cada linha."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/charges/statement",
+      "chaves": [
+        "balance",
+        "lines[].totalAmount",
+        "lines[].unitAmount",
+        "paidTotal",
+        "subtotals[].balance",
+        "subtotals[].total",
+        "total"
+      ],
+      "motivo": "Extrato do veículo: total, pago, saldo e as linhas que os formam."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents",
+      "chaves": [
+        "items[].payload.debtOpenAmount",
+        "items[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+      "chaves": [
+        "versions[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/events",
+      "chaves": [
+        "items[].payload.settledTotal",
+        "items[].payload.totalAmount",
+        "items[].payload.unitAmount"
+      ],
+      "motivo": "Linha do tempo: valor da cobrança lançada, da quitação e da liberação. O dinheiro da venda continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/release",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/release/term",
+      "chaves": [
+        "data.amount.receivedTotal",
+        "data.charges.items[].total",
+        "data.charges.items[].unitAmount",
+        "data.charges.total"
+      ],
+      "motivo": "Termo de liberação: itens cobrados e valor recebido do veículo."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/entry-charge-preview",
+      "chaves": [
+        "data.daily.unitAmount",
+        "data.items[].totalAmount",
+        "data.items[].unitAmount"
+      ],
+      "motivo": "Preço de tabela da remoção e da diária que o veículo vai dever ao entrar; é a mesma permissão de ver débito."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/documents",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/documents/:documentId/versions",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/judicial-exit",
+      "chaves": [
+        "data.debtOpenAmount",
+        "data.debtSnapshot.settledTotal"
+      ],
+      "motivo": "Saída por ordem judicial: débito que ficou em aberto e o que já tinha sido pago."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/consume",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/for-repair/return",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/for-repair/start",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/recipient",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/start",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/transport",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
     }
   ]
 }
