@@ -4,7 +4,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
-import { Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
+import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
@@ -94,7 +94,7 @@ export function PlatformLayout() {
             </header>
 
             <div className="scrl ps-conteudo__rolagem">
-              <PlatformPermissionScope><Outlet /></PlatformPermissionScope>
+              <PlatformPermissionScope><RecordBoundary><Outlet /></RecordBoundary></PlatformPermissionScope>
             </div>
           </div>
         </div>

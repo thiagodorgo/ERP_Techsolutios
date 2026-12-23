@@ -1,6 +1,7 @@
 import { isMockMode, readFrontendEnv } from "../../config/env";
 import { clearStoredAuthSession, getStoredToken } from "../../modules/auth/auth.storage";
 import { refreshSession } from "../../modules/auth/auth.service";
+import { screenOrganization } from "./screen-organization";
 import { currentPage, reportScreenRefusal } from "./screen-refusal";
 
 // B-GRV-PATIO-CONTA-ALHEIA — pátios que já recebem na conta escolhida (aviso 409 da conta dividida). Só nomes que a
@@ -33,11 +34,14 @@ export class ApiError extends Error {
 }
 
 const SCREEN_REFUSED = "screen_permission_required";
+const OTHER_ORGANIZATION = "screen_organization_mismatch";
 
 function safeMessageFor(status: number, reason?: string): string {
   if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";
+  // Recarregar não basta: o navegador pode ter guardado uma organização com a sessão de outra. Entrar de novo refaz as duas.
+  if (status === 409 && reason === OTHER_ORGANIZATION) return "Esta tela é de outra organização. Nada foi gravado. Saia do sistema e entre de novo.";
   if (status === 409) return "Conflito de dados. Recarregue e tente novamente.";
   if (status >= 500) return "Falha no servidor. Tente novamente em instantes.";
   return "Não foi possível concluir a operação.";
@@ -212,7 +216,15 @@ async function fetchWithAuthRetry(
   options: RequestOptions,
   buildInit: (forceStoredToken: boolean) => RequestInit,
 ): Promise<Response> {
-  const response = await fetch(`${apiBaseUrl()}${path}`, buildInit(false));
+  // A organização é a do INÍCIO do pedido. A repetição depois do 401 leva a mesma: se a pessoa trocou nesse meio tempo, a
+  // sessão já é outra e o servidor recusa, em vez de gravar na nova o que foi pedido na tela da anterior.
+  const organization = isMockMode() ? null : (options.tenantId ?? screenOrganization());
+  const send = (forceStoredToken: boolean) => {
+    const init = buildInit(forceStoredToken);
+    if (organization) init.headers = { ...(init.headers as Record<string, string>), "X-Screen-Organization": organization };
+    return fetch(`${apiBaseUrl()}${path}`, init);
+  };
+  const response = await send(false);
 
   if (response.status !== 401 || !shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
@@ -226,7 +238,7 @@ async function fetchWithAuthRetry(
     return response;
   }
 
-  const retryResponse = await fetch(`${apiBaseUrl()}${path}`, buildInit(true));
+  const retryResponse = await send(true);
   handleUnauthorized(retryResponse, path);
 
   return retryResponse;
