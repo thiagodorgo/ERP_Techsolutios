@@ -398,6 +398,7 @@
   "GET /api/v1/work-orders/:workOrderId/map-start-points": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId/route": {"escopo":"ORGANIZACAO","motivo":"REVISADO: rota lê somente a OS e a posição persistida do técnico atribuído na organização autenticada"},
   "GET /api/v1/work-orders/:workOrderId/timeline": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/work-orders/options/yards": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/effective-reach.ts#resolveActorAccessScope"},
   "GET /api/v1/yard-areas/:areaId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/yard-areas/:areaId/spots": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/yard-cash-sessions": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/effective-reach.ts#resolveActorAccessScope"},

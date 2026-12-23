@@ -52,6 +52,10 @@ export const YARD_AREAS: readonly YardArea[] = [
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
+  { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
+    owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
   { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/open", area: "caixa-do-patio", class: "SEPARA",

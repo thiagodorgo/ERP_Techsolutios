@@ -121,6 +121,7 @@ function buildQuery(params: Partial<YardsFilters>): string {
   if (params.isActive === "inactive") query.set("active", "false");
   if (params.missingFiscal) query.set("missing_fiscal", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset !== undefined) query.set("offset", String(params.offset));
   return query.size ? `?${query.toString()}` : "";
 }
 

@@ -1,3 +1,4 @@
+import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardRefusal } from "../../work-orders/work-orders.adapter";
 import { isValidLatitude, isValidLongitude } from "../pois/pois.adapter";
 import type { ServiceQuoteApprovePayload } from "./service-quotes.types";
 
@@ -28,6 +29,7 @@ export function buildServiceQuoteApproveBody(payload: ServiceQuoteApprovePayload
     activationMode: payload.activationMode?.trim() || undefined,
     priority: payload.priority,
     title: payload.title,
+    yard_id: payload.yardId,
   };
   return Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined));
 }
@@ -71,9 +73,12 @@ export type ApproveFormInput = {
   readonly destinationLatitude?: string;
   readonly destinationLongitude?: string;
   readonly activationMode?: string;
+  // Pátio responsável. O diálogo SEMPRE manda (vazio = ainda não escolhido, recusado aqui); ausente = quem chama não tem o campo.
+  readonly yardId?: string;
 };
 
 export type ApproveFormField =
+  | "yardId"
   | "serviceLatitude"
   | "serviceLongitude"
   | "destinationAddress"
@@ -82,6 +87,7 @@ export type ApproveFormField =
 
 // Mensagens de `work-orders.adapter.ts:257-261` (formulário de OS), mais a do destino obrigatório.
 export const APPROVE_FORM_MESSAGES = {
+  yardRequired: WORK_ORDER_YARD_REQUIRED_MESSAGE,
   serviceLatitude: "Latitude inválida.",
   serviceLongitude: "Longitude inválida.",
   destinationLatitude: "Latitude do destino inválida.",
@@ -91,6 +97,7 @@ export const APPROVE_FORM_MESSAGES = {
 
 // Para o diálogo pôr a mensagem embaixo do campo certo e o foco no primeiro campo inválido.
 export const APPROVE_FORM_MESSAGE_FIELD: Readonly<Record<string, ApproveFormField>> = {
+  [APPROVE_FORM_MESSAGES.yardRequired]: "yardId",
   [APPROVE_FORM_MESSAGES.serviceLatitude]: "serviceLatitude",
   [APPROVE_FORM_MESSAGES.serviceLongitude]: "serviceLongitude",
   [APPROVE_FORM_MESSAGES.destinationLatitude]: "destinationLatitude",
@@ -115,6 +122,7 @@ export function hasRealDestination(input: {
 // "Modo de acionamento (opcional)" é texto livre e NUNCA gera erro (decisão do dono, `D-PORTAO-7-RECOMENDACOES-1011`).
 export function validateApproveForm(input: ApproveFormInput): string[] {
   const errors: string[] = [];
+  if (input.yardId !== undefined && !input.yardId.trim()) errors.push(APPROVE_FORM_MESSAGES.yardRequired);
   if (input.serviceLatitude?.trim() && !isValidLatitude(Number(input.serviceLatitude))) errors.push(APPROVE_FORM_MESSAGES.serviceLatitude);
   if (input.serviceLongitude?.trim() && !isValidLongitude(Number(input.serviceLongitude))) errors.push(APPROVE_FORM_MESSAGES.serviceLongitude);
   if (input.destinationLatitude?.trim() && !isValidLatitude(Number(input.destinationLatitude))) errors.push(APPROVE_FORM_MESSAGES.destinationLatitude);
@@ -141,6 +149,7 @@ export function toApprovePayload(input: ApproveFormInput): ServiceQuoteApprovePa
     ["destinationLatitude", input.destinationLatitude],
     ["destinationLongitude", input.destinationLongitude],
     ["activationMode", input.activationMode],
+    ["yardId", input.yardId],
   ];
   const payload: Partial<Record<keyof ServiceQuoteApprovePayload, string>> = {};
   for (const [key, value] of entries) {
@@ -157,6 +166,7 @@ export type ApproveErrorAction =
   | "close_and_reload"
   | "close_and_reload_notice"
   | "keep_open"
+  | "keep_open_reload_yards"
   | "blocked";
 
 export type ApproveErrorOutcome = { readonly message: string; readonly action: ApproveErrorAction };
@@ -174,6 +184,8 @@ function readHttpError(error: unknown): { readonly status?: number; readonly rea
 
 export function approveErrorOutcome(error: unknown): ApproveErrorOutcome {
   const err = readHttpError(error);
+  const yardRefusal = workOrderYardRefusal(err.reason);
+  if (yardRefusal) return { message: yardRefusal.message, action: yardRefusal.reloadYards ? "keep_open_reload_yards" : "keep_open" };
   if (err.status === 422) {
     switch (err.reason) {
       case "destination_required":

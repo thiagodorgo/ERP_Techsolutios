@@ -762,6 +762,45 @@ a OS a `on_site`: `PATCH /work-orders/:id/status` e a ação `work_order.status_
 - **Ordem de publicação:** app primeiro, servidor depois. O app antigo recebe a recusa como conflito (o cartão de
   conflito de antes), não como fila morta.
 
+#### 3.5.0 Pátio responsável da OS (B-REQUISITOS-OS-PATIO; contrato `work_order_yard@2026-12-24.b-requisitos-os-patio`)
+
+Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, mesmo que o veículo nunca entre nele.
+
+- **`yard_id`** (aceita `yardId`), UUID, opcional em `POST /work-orders`, `POST /work-orders/:workOrderId/duplicate`,
+  `POST /service-quotes/:id/approve` e no `payload` de `work_order.create` (fila do app). Malformado → 400.
+- **Quem alcança um pátio só** não precisa mandar: o servidor preenche. Com vários ou nenhum, sem `yard_id` →
+  422 `yard_required` ("Escolha o pátio responsável por esta ordem de serviço."). O servidor nunca escolhe entre vários.
+- **422 `yard_not_available`** ("Este pátio não está disponível para você."): fora do alcance, desativado, de outra
+  organização ou inexistente, sempre igual. Os dois 422 saem com `code` `WORK_ORDER_UNPROCESSABLE` e não gravam nada.
+- **503 `work_order_create_busy`:** outra pessoa está mudando o pátio ou o acesso; nada foi gravado, tente de novo.
+  503 `scope_resolution_failed`: não foi possível ler os pátios da pessoa.
+- **`GET /work-orders/options/yards`** → `{ "data": { "yards": [{ "id", "name" }] } }`, por nome, vazia para quem não tem
+  pátio. É a mesma conta da criação: o que a lista mostra, a criação aceita. 403 só para quem não tem nenhuma das duas permissões.
+- **Alcance:** o gravado para a pessoa (empresa inteira, filiais pelos pátios delas, pátios), conferido de novo na
+  transação que grava. Administrador da organização sem acesso gravado vale como empresa inteira. Nenhum outro perfil abre atalho.
+- **Leitura:** a lista e o detalhe trazem `yardId` e `yardName` (`null` = sem pátio). Nas respostas de escrita, `yardName`
+  não vem: ausente não quer dizer "sem pátio". OS anterior a este contrato, sem pátio próprio, segue o pátio padrão da
+  unidade do órgão.
+- **Chamado do órgão** (contrato `authority_removal_yard@2026-12-23.j1154-g1`): a OS e o chamado levam o pátio do pedido ou o
+  padrão ativo da unidade. Sem nenhum, `POST /portal/v1/authority/removals` responde **422 `YARD_UNAVAILABLE`** ("Pedido NÃO
+  registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.") e **não grava nada**.
+  Sem um único serviço ativo ligado à custódia (nenhum, ou mais de um) → **422 `REMOVAL_UNAVAILABLE`** ("Pedido NÃO registrado:
+  não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho."), também sem gravar. O chamado aberto da
+  mesma placa é encerrado pelo novo pedido quando a OS dele terminou (`DISPATCHED`), foi cancelada ou rejeitada, ou quando não
+  tem OS (`CANCELLED`); com a OS em andamento, o novo pedido é repetido e a resposta segue 200.
+  As recusas dependem só da unidade da credencial e da organização, nunca da placa. Quem tem `authority_credentials:manage` e alcança a empresa
+  inteira recebe um aviso com a placa e o endereço, uma vez por placa e dia.
+- **Pátio da unidade do órgão:** `PATCH /authority-units/:unitId` com `default_yard_id` nulo → 422 `authority_unit_yard_required`;
+  pátio desativado ou de outra organização, na criação e na edição → 422 `yard_not_available`. `PATCH /yards/:yardId` que desativa
+  pátio de unidade com credencial ativa → 409 `yard_serves_authority_units`. Criar e reativar credencial exigem unidade com pátio
+  **ativo** → 400 `authority_unit_required` ou `authority_unit_yard_required`. A credencial do console traz
+  `authorityUnitYard: { "name", "active" } | null`, que o portal nunca recebe.
+- **Fila do app (`work_order.create`):** falta de pátio e pátio indisponível saem em `conflicts[]`, com `conflict_type`
+  `yard_required` ou `yard_not_available` e `next_action` `choose_work_order_yard`; os outros itens do lote seguem. A mesma
+  ação volta com `payload.yard_id` e o mesmo `client_action_id`. O recibo é durável e gravado com a OS: reenvio igual →
+  `already_applied` com a mesma OS, inclusive depois de reinício (sem `server_state` se a pessoa já não enxerga a OS);
+  outro conteúdo → `idempotency_payload_mismatch`; chave de outra pessoa → `action_owned_by_other_actor`, sem dizer a OS.
+
 #### 3.5.1 Conjunto de vistorias da OS (CHECKLIST P1 PR-04c-A)
 
 A OS deixou de carregar **uma** vistoria e passa a carregar um **conjunto** (`work_order_checklists`). A

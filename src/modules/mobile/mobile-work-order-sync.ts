@@ -10,6 +10,7 @@ import {
   type FieldRequestOutcome,
   type WorkOrderService,
 } from "../work-orders/work-order.service.js";
+import { isYardChoiceRefusal, WORK_ORDER_CREATE_ACTION_TYPE, type FieldCreateOutcome } from "../work-orders/work-order-create-unit.js";
 import { isCheckinRefusal } from "../work-orders/work-order.checkin.js";
 import {
   TOW_INTAKE_ACTION_TYPE,
@@ -129,16 +130,19 @@ export async function syncMobileWorkOrderActions(
     const existingReceipt = syncReceipts.get(receiptKey);
 
     if (existingReceipt) {
-      if (existingReceipt.fingerprint === fingerprint) {
+      if (existingReceipt.fingerprint !== fingerprint) {
+        conflicts.push(buildIdempotencyConflict(action, existingReceipt.result));
+        continue;
+      }
+
+      // A criação de OS segue para o recibo do banco, que confere se a pessoa ainda enxerga a OS antes de devolvê-la.
+      if (action.type !== WORK_ORDER_CREATE_ACTION_TYPE) {
         alreadyApplied.push({
           ...existingReceipt.result,
           status: "already_applied",
         });
         continue;
       }
-
-      conflicts.push(buildIdempotencyConflict(action, existingReceipt.result));
-      continue;
     }
 
     const result = await processAction(service, actor, action, resolvedDeps);
@@ -262,18 +266,20 @@ async function processAction(
   deps: ResolvedMobileWorkOrderSyncDeps,
 ): Promise<MobileWorkOrderActionResult> {
   try {
-    if (action.type === "work_order.create") {
+    if (action.type === WORK_ORDER_CREATE_ACTION_TYPE) {
       requireActionPermission(actor, action, "work_orders:create");
-      const workOrder = await service.create(actor, {
+      const body = {
+        yard_id: action.payload.yard_id,
         title: action.payload.title,
         description: action.payload.description,
         customerName: action.payload.customer_name,
         serviceAddress: action.payload.service_address,
         priority: action.payload.priority,
         scheduledFor: action.payload.scheduled_at,
-      });
+      };
+      const contentHash = createHash("sha256").update(fingerprintAction(action)).digest("hex");
 
-      return acceptedResult(action, workOrder);
+      return createOutcomeResult(action, await service.createFromField(actor, body, { clientActionId: action.client_action_id, contentHash }));
     }
 
     if (action.type === "work_order.assign") {
@@ -521,13 +527,49 @@ function acceptedResult(
   };
 }
 
+function createOutcomeResult(action: MobileWorkOrderAction, outcome: FieldCreateOutcome): MobileWorkOrderActionResult {
+  const sent = { client_action_id: action.client_action_id, type: action.type };
+  switch (outcome.kind) {
+    case "accepted":
+      return acceptedResult(action, outcome.workOrder);
+    case "already_applied":
+      return {
+        ...sent,
+        status: "already_applied",
+        work_order_id: outcome.workOrderId,
+        ...(outcome.workOrder ? { server_state: toWorkOrderDto(outcome.workOrder) } : {}),
+      };
+    case "payload_mismatch":
+      return buildIdempotencyConflict(action, { ...sent, status: "accepted", work_order_id: outcome.workOrderId });
+    // A chave é de outra pessoa: conflito, sem dizer qual OS é. O motivo é o que as despesas já usam.
+    case "other_actor":
+      return {
+        ...sent,
+        status: "conflict",
+        conflict: {
+          conflict_type: "action_owned_by_other_actor",
+          local: sanitizeActionForConflict(action),
+          next_action: "drop_duplicate_or_create_new_client_action_id",
+        },
+        error: {
+          code: "MOBILE_SYNC_CONFLICT",
+          reason: "action_owned_by_other_actor",
+          message: "Este envio já foi usado por outra pessoa.",
+        },
+      };
+  }
+}
+
 function actionErrorResult(
   action: MobileWorkOrderAction,
   error: unknown,
 ): MobileWorkOrderActionResult {
   // B-SAN3-26 (C26-02) — a recusa do check-in é CONFLITO resolvível pelo guincheiro ("Confirmar a placa de novo"),
   // nunca `rejected`: `rejected` vira `failed` no app, que reenvia a mesma recusa 5 vezes e aposenta a ação.
-  if (isCheckinRefusal(error)) return checkinConflictResult(action, error);
+  if (isCheckinRefusal(error)) return refusalConflictResult(action, error, "redo_checkin");
+  // B-REQUISITOS-DE-CRIACAO — falta o pátio, ou ele saiu do alcance: a OS fica no aparelho até a pessoa escolher outro. Só na
+  // criação: `rejected` seria reenviado cinco vezes e aposentado.
+  if (action.type === WORK_ORDER_CREATE_ACTION_TYPE && isYardChoiceRefusal(error)) return refusalConflictResult(action, error, "choose_work_order_yard"); // OS-PATIO-CRIA:conflito
   // B-O6R-07c-b1 (`D2-07c` = (d)) — status e km de quem JÁ FOI técnico da OS e não é mais: conflito à espera de um
   // superior (`B-O6R-07c-b2`), não recusa. Quem nunca foi técnico segue no `rejected` `not_assigned_to_actor`.
   if (isPreviouslyAssignedRefusal(error) && isRouteLikeError(error)) {
@@ -599,9 +641,10 @@ function actionErrorResult(
   };
 }
 
-function checkinConflictResult(
+function refusalConflictResult(
   action: MobileWorkOrderAction,
   error: { readonly code: string; readonly reason: string; readonly message: string },
+  nextAction: string,
 ): MobileWorkOrderActionResult {
   return {
     client_action_id: action.client_action_id,
@@ -612,7 +655,7 @@ function checkinConflictResult(
       conflict_type: error.reason,
       server_id: readWorkOrderId(action),
       local: sanitizeActionForConflict(action),
-      next_action: "redo_checkin",
+      next_action: nextAction,
     },
     error: {
       code: error.code,

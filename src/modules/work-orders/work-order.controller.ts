@@ -29,6 +29,13 @@ export class WorkOrderController {
     };
   }
 
+  // B-REQUISITOS-DE-CRIACAO — os pátios que a própria criação aceita para esta pessoa: a tela não oferece o que o servidor recusa.
+  async listYardOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const yards = (await service.creatableYards(actor)) ?? []; // OS-PATIO-CRIA:opcoes
+    return { data: { yards: yards.map(({ id, name }) => ({ id, name })) } };
+  }
+
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const workOrder = await service.create(actor, request.body ?? {});

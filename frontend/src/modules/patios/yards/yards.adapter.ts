@@ -319,6 +319,7 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "account_link_forbidden") return ACCOUNT_REMOVAL_FORBIDDEN;
   if (reason === "financial_account_inactive") return ACCOUNT_INACTIVE;
   if (reason === "shared_account_confirmation_required") return sharedAccountQuestion(undefined);
+  if (reason === "yard_serves_authority_units") return "Este pátio atende unidades de órgãos com acesso ativo. Troque o pátio delas ou suspenda as credenciais em Credenciais da autoridade antes de desativar.";
   if (status === 404) return "Pátio não encontrado.";
   if (status === 409) return "Já existe um pátio com estes dados nesta organização.";
   return undefined;
