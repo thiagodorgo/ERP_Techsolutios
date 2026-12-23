@@ -212,6 +212,6 @@ test("recusa por posicao mostra a frase do administrador", async () => {
   assert.equal(feedback.field, undefined, "a recusa é da pessoa, não de um campo");
   assert.equal(
     feedback.message,
-    "Esta pessoa tem posição igual ou maior que a sua. Peça ao administrador da organização para fazer esta mudança.",
+    "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.",
   );
 });

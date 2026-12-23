@@ -19,6 +19,8 @@ import {
   UserRoleRepository,
 } from "../repositories/index.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
+import { canManageUserTarget, resolveActorAccessScope } from "../access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../repositories/user-access-scope.repository.js";
 import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
@@ -26,6 +28,7 @@ import {
   assertSelfChangeAllowed,
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
+  isUnitManager,
   lastTenantAdminError,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
@@ -441,9 +444,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // sobre as linhas de `user_role_assignments` não bastaria (Achado 4 da crítica): o rebaixamento
       // apaga e recria o vínculo, e a linha recriada não estaria travada nem visível ao statement que
       // contasse junto com a trava.
-      if (input.status !== undefined || input.roles !== undefined) {
-        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
-      }
+      // B-HIER-SUPERIOR: renomear também entra na fila, porque a posição do alvo decide os três atos.
+      await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
 
       // O estado ATUAL, lido DEPOIS da trava e num statement próprio (em READ COMMITTED, snapshot
       // novo: enxerga o commit de quem estava na frente da fila). Também é o "antes" da auditoria.
@@ -456,6 +458,18 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
             select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } },
           },
           permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+          // Quem age, na mesma leitura: o que os perfis dele dão nesta organização e o que lhe foi negado.
+          tenant: {
+            select: {
+              users: {
+                where: { id: { in: isUuid(input.actorUserId ?? "") ? [input.actorUserId!] : [] } },
+                select: {
+                  role_assignments: { select: { role: { select: { role_permissions: { select: { permission: { select: { key: true } } } } } } } },
+                  permission_grants: { where: { effect: "deny", revoked_at: null }, select: { permission: { select: { key: true } } } },
+                },
+              },
+            },
+          },
         },
       });
 
@@ -488,7 +502,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         ...current.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
         ...current.permission_grants.map(({ permission }) => permission.key),
       ];
-      assertTargetBelowActor({ actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
+      const targetWithinActorReach = isUnitManager(input.actorRoles) && (await this.isWithinActorReach(tx, input));
+      assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto
@@ -593,6 +608,17 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       return updatedUser;
     });
+  }
+
+  // D-DONO-2212-HIERARQUIA-PELO-CARGO — o alvo cabe inteiro no alcance de quem age: o MESMO predicado e o MESMO leitor da
+  // tela de alcance, dentro da transação da edição. Quem age sem alcance gravado não alcança ninguém.
+  private async isWithinActorReach(tx: Prisma.TransactionClient, input: UpdateUserPersistenceInput): Promise<boolean> {
+    const actorUserId = input.actorUserId ?? "";
+    if (!isUuid(actorUserId) || actorUserId === input.userId) return false;
+    const reader = { listByUserForTenant: (userId: string, tenantId: string) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) };
+    const actorScope = await resolveActorAccessScope(reader, { userId: actorUserId, tenantId: input.tenantId });
+    const targetScope = await resolveActorAccessScope(reader, { userId: input.userId, tenantId: input.tenantId });
+    return canManageUserTarget(actorScope, targetScope, false);
   }
 
   async findUserByIdForTenant(
@@ -764,6 +790,23 @@ export function mapUserTeamsFromPrisma(
     type: member.team.type,
   }));
 }
+
+// O que os PERFIS da pessoa dão, menos o que lhe foi negado. Concessão individual não entra: ela não amplia quem o
+// gestor de unidade pode mudar.
+function permissionKeysByRole(
+  people: ReadonlyArray<{
+    readonly role_assignments: ReadonlyArray<{ readonly role: { readonly role_permissions: ReadonlyArray<{ readonly permission: { readonly key: string } }> } }>;
+    readonly permission_grants: ReadonlyArray<{ readonly permission: { readonly key: string } }>;
+  }>,
+): string[] {
+  return people.flatMap((person) => {
+    const denied = new Set(person.permission_grants.map(({ permission }) => permission.key));
+    return person.role_assignments
+      .flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key))
+      .filter((key) => !denied.has(key));
+  });
+}
+
 export function mapRoleAssignmentsFromPrisma(
   assignments: ReadonlyArray<{ readonly role: { readonly key: string } }>,
 ): Role[] {

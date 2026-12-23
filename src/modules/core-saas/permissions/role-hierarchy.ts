@@ -148,3 +148,16 @@ export function resetActorRank(roles: readonly string[]): number {
   if (roles.some((role) => LEGACY_ACTOR_ROLES_WITH_REACH.has(role))) return minTenantRoleRank(roles); // HIER-SUP:gestor-somado
   return minActorRoleRank(roles);
 }
+
+// D-DONO-2212-HIERARQUIA-PELO-CARGO (B-HIER-SUPERIOR) — o CARGO do alvo: só o degrau do NOME na tabela, sem o poder das
+// permissões. Chave fora do catálogo ou fora da forma exata vale como `tenant_admin`: falha fechada para o ALVO.
+export function targetOfficeRank(roleKeys: readonly string[]): number {
+  if (roleKeys.some((role) => !isCanonicalTenantRoleKey(role))) return ACCESS_MANAGER_RANK; // HIER-CARGO:catalogo
+  return minTenantRoleRank(roleKeys);
+}
+
+// As permissões de gestão de acesso que os perfis (pelo catálogo) e as chaves do banco dão, na forma canônica.
+export function accessManagementPowers(roleKeys: readonly string[], heldPermissionKeys: readonly string[]): ReadonlySet<string> {
+  const fromCatalog = roleKeys.filter(isCanonicalTenantRoleKey).flatMap((role) => getRolePermissions(role));
+  return new Set([...fromCatalog, ...heldPermissionKeys].filter(isAccessManagementPermission).map((key) => canonicalizePermission(key) ?? key));
+}

@@ -1,5 +1,5 @@
 import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
-import { minActorRoleRank, minTenantRoleRank, resetTargetRank } from "../permissions/role-hierarchy.js";
+import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -128,13 +128,15 @@ function targetNotBelowActorError(): CoreSaasError {
     403,
     "FORBIDDEN",
     "target_not_manageable",
-    "Você não pode desativar, renomear nem tirar perfil de quem tem posição igual ou maior que a sua. Peça ao administrador da organização.",
+    "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.",
   );
 }
 
 // B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2) — quem não é administrador só desativa, reativa, renomeia ou tira
 // perfil de quem está ABAIXO dele. A posição de quem age é a do melhor perfil (os perfis se somam); permissão avulsa
 // não sobe a posição. A do alvo é a régua da redefinição de senha: quem cuida de acessos vale como administrador.
+// EXCEÇÃO do gestor de unidade (D-DONO-2212-HIERARQUIA-PELO-CARGO): para quem cuida de acessos na unidade dele, vale o
+// cargo. `reachesAccessManager` diz as condições; sem todas elas, a pessoa segue protegida.
 // Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Trocar um perfil por
 // outro é tirar o antigo. Acrescentar perfil é assunto da guarda de cima. Chamada sem ator é fluxo interno.
 export function assertTargetBelowActor(input: {
@@ -145,6 +147,9 @@ export function assertTargetBelowActor(input: {
   readonly changesName: boolean;
   readonly changesStatus: boolean;
   readonly nextRoles: readonly string[] | undefined;
+  // Só o caminho do banco preenche os dois, lidos sob a trava da organização. Ausentes, a exceção não existe.
+  readonly actorHeldPermissionKeys?: readonly string[];
+  readonly targetWithinActorReach?: boolean;
 }): void {
   const { nextRoles } = input;
   if (input.actorRoles === undefined || input.isSelf) return;
@@ -152,5 +157,28 @@ export function assertTargetBelowActor(input: {
   const removesRole = nextRoles !== undefined && input.currentRoles.some((role) => !nextRoles.includes(role)); // HIER-SUP:tira
   if (!input.changesName && !input.changesStatus && !removesRole) return; // HIER-SUP:sem-mudanca
   const actorRank = minTenantRoleRank(input.actorRoles); // HIER-SUP:ator
-  if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) <= actorRank) throw targetNotBelowActorError(); // HIER-SUP:compara
+  if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) > actorRank) return; // HIER-SUP:compara
+  if (reachesAccessManager(input, input.actorRoles, actorRank)) return;
+  throw targetNotBelowActorError();
+}
+
+export function isUnitManager(actorRoles: readonly string[] | undefined): boolean {
+  return actorRoles?.some((role) => ROLE_GRANTING_ROLES.has(role)) ?? false;
+}
+
+// As quatro condições da exceção, todas obrigatórias: quem age é gestor de unidade; a pessoa está inteira no alcance
+// dele; o cargo dela é menor; e ela não tem poder de gestão de acesso que ele não tenha.
+function reachesAccessManager(
+  input: Pick<
+    Parameters<typeof assertTargetBelowActor>[0],
+    "currentRoles" | "heldPermissionKeys" | "actorHeldPermissionKeys" | "targetWithinActorReach"
+  >,
+  actorRoles: readonly string[],
+  actorRank: number,
+): boolean {
+  if (!isUnitManager(actorRoles)) return false; // HIER-CARGO:gestor
+  if (input.targetWithinActorReach !== true) return false; // HIER-CARGO:alcance
+  if (targetOfficeRank(input.currentRoles) <= actorRank) return false; // HIER-CARGO:cargo
+  const actorPowers = accessManagementPowers([], input.actorHeldPermissionKeys ?? []);
+  return [...accessManagementPowers(input.currentRoles, input.heldPermissionKeys)].every((power) => actorPowers.has(power)); // HIER-CARGO:poder
 }

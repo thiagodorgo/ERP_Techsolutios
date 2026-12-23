@@ -12,13 +12,13 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import type { AuthenticatedActor, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
-// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2; D-DONO-2212-RODADA-15 item 2) — quem não é administrador só
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2; RODADA-15 item 2; HIERARQUIA-PELO-CARGO) — quem não é administrador só
 // desativa, reativa, renomeia ou tira perfil de quem está ABAIXO dele; e o gestor de unidade com outro perfil somado
 // redefine senha e 2º fator de quem está abaixo. Aqui: caminho MEMÓRIA e régua pura; na suíte -db, a rota real.
 // -----------------------------------------------------------------------------------------------
 
 const MENSAGEM =
-  "Você não pode desativar, renomear nem tirar perfil de quem tem posição igual ou maior que a sua. Peça ao administrador da organização.";
+  "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.";
 
 // Oráculo escrito à mão a partir da decisão: 0 = mais alto. Não vem do módulo sob teste.
 const DEGRAU: Record<string, number> = {
@@ -222,6 +222,54 @@ test("T-05 administrador e plataforma seguem fazendo tudo", () => {
     const doUltimo = { userId: segundo.id, tenantId: org.tenantId };
     assert.throws(() => org.service.updateUser({ ...doUltimo, status: "inactive" }, quem), motivo("last_tenant_admin", 409));
     assert.throws(() => org.service.updateUser({ ...doUltimo, roles: ["viewer"] }, quem), motivo("last_tenant_admin", 409));
+  }
+});
+
+test("T-11 excecao do cargo: as quatro condicoes, uma a uma, com todo perfil do catalogo", async () => {
+  const { assertTargetBelowActor } = await import("../src/modules/core-saas/services/tenant-admin-guard.js");
+  const editar = (
+    actorRoles: readonly string[],
+    alvo: readonly string[],
+    extra: { alcance?: boolean; doAtor?: readonly string[]; doAlvo?: readonly string[] } = {},
+  ) => () =>
+    assertTargetBelowActor({
+      actorRoles,
+      isSelf: false,
+      currentRoles: alvo,
+      heldPermissionKeys: extra.doAlvo ?? [],
+      changesName: true,
+      changesStatus: false,
+      nextRoles: undefined,
+      actorHeldPermissionKeys: extra.doAtor ?? ["users.manage"],
+      targetWithinActorReach: "alcance" in extra ? extra.alcance : true,
+    });
+
+  for (const papel of TENANT_ASSIGNABLE_ROLES) {
+    for (const alvo of TENANT_ASSIGNABLE_ROLES) {
+      const caso = `${papel} sobre ${alvo} com Gestão de usuários`;
+      const pode = papel === "tenant_admin" || (GESTORES.includes(papel) && DEGRAU[alvo]! > 1);
+      const agir = editar([papel], [alvo, "legacy_complement_manage_users"]);
+      if (pode) assert.doesNotThrow(agir, caso);
+      else assert.throws(agir, recusa, caso);
+    }
+  }
+
+  for (const gestor of GESTORES) {
+    const operador = ["legacy_yard_operator", "legacy_complement_manage_users"];
+    assert.doesNotThrow(editar([gestor], operador));
+    assert.doesNotThrow(editar(["legacy_yard_operator", gestor], operador), "perfis somados");
+    assert.throws(editar([gestor], operador, { alcance: false }), recusa, "outra unidade");
+    assert.throws(editar([gestor], operador, { alcance: undefined }), recusa, "alcance não medido");
+    assert.throws(editar([gestor], operador, { doAtor: [] }), recusa, "poder do ator não medido");
+    assert.throws(editar([gestor], ["viewer", "perfil_inventado"]), recusa, "fora do catálogo");
+    assert.throws(editar([gestor], ["Viewer"]), recusa, "fora da forma exata");
+    for (const poder of GESTAO_DE_ACESSO) {
+      const doAlvo = [poder];
+      assert.doesNotThrow(editar([gestor], ["viewer"], { doAlvo, doAtor: ["users.manage", poder] }), `${poder}: o gestor também tem`);
+      if (poder === "users.manage") continue;
+      assert.throws(editar([gestor], ["viewer"], { doAlvo }), recusa, `${poder}: o gestor não tem`);
+      assert.throws(editar([gestor], ["viewer"], { doAlvo: [` ${poder.toUpperCase()} `] }), recusa, `${poder} fora da forma exata`);
+    }
   }
 });
 

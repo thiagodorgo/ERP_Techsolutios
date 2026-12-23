@@ -13,14 +13,14 @@ import {
 import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
-// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2; D-DONO-2212-RODADA-15 item 2) — as rotas reais de usuário e de
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2; RODADA-15 item 2; HIERARQUIA-PELO-CARGO) — as rotas reais de usuário e de
 // redefinição sobre o Postgres. O app fala com o banco por um papel NOSUPERUSER NOBYPASSRLS; quem age entra por token
 // assinado e as permissões vêm do banco. Toda recusa compara a fotografia da organização antes e depois.
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
 const MENSAGEM =
-  "Você não pode desativar, renomear nem tirar perfil de quem tem posição igual ou maior que a sua. Peça ao administrador da organização.";
+  "Esta pessoa tem cargo igual ou maior que o seu, é de outra unidade ou cuida de acessos que você não pode mudar. Peça ao administrador da organização para fazer esta mudança.";
 const MENSAGEM_RESET = "This account cannot be managed by an organization administrator.";
 const GESTORES = ["legacy_unit_manager", "legacy_unit_authority_manager"];
 
@@ -200,9 +200,21 @@ if (!connectionString) {
         },
       });
 
+      type Recurso = { readonly scope_type: string; readonly branch_id?: string; readonly yard_id?: string };
+      const EMPRESA_INTEIRA: Recurso = { scope_type: "ORGANIZATION" };
+      const alcancar = async (tenantId: string, userId: string, ...recursos: readonly Recurso[]): Promise<void> => {
+        for (const recurso of recursos) {
+          await admin.userAccessScope.create({
+            data: { tenant_id: tenantId, user_id: userId, ...recurso, created_by: userId, updated_by: userId } as never,
+          });
+        }
+      };
+
       // Gestão de usuários pelo PERFIL (gestor de unidade, administrador) ou por concessão individual (os demais).
-      const atorCom = async (tenantId: string, roles: readonly string[]) => {
+      // Todos nascem vendo a empresa inteira: só o caso do alcance tira isso, e nele o alcance é o que decide.
+      const atorCom = async (tenantId: string, roles: readonly string[], recursos: readonly Recurso[] = [EMPRESA_INTEIRA]) => {
         const user = await pessoa(tenantId, roles);
+        await alcancar(tenantId, user.id, ...recursos);
         const pelo = roles.find((role) => role === "tenant_admin" || GESTORES.includes(role));
         if (pelo) await permissaoNoPapel(tenantId, pelo, "users.manage");
         else await conceder(tenantId, user.id, "users.manage");
@@ -362,11 +374,16 @@ if (!connectionString) {
         }
       });
 
-      await t.test("T-04 alvo que cuida de acessos vale como administrador", async () => {
+      await t.test("T-04 alvo que cuida de acessos: para o gestor de unidade vale o cargo, sem poder que ele nao tenha", async () => {
         const { tenantId } = await organizacao("poder");
         const actor = await atorCom(tenantId, ["legacy_unit_manager"]);
-        // O perfil "auditor" DESTA organização carrega a gestão de perfis; o nome dele continua baixo.
-        await permissaoNoPapel(tenantId, "auditor", "roles.manage");
+        // O perfil "auditor" DESTA organização carrega a gestão da organização; o nome dele continua baixo.
+        await permissaoNoPapel(tenantId, "auditor", "tenant.manage");
+        // Quem só tem a gestão de usuários à parte não ganha a exceção, nem vendo a empresa inteira.
+        const semCargo = [
+          ["finance", await atorCom(tenantId, ["finance"])],
+          ["supervisor com Gestão de usuários", await atorCom(tenantId, ["legacy_yard_supervisor", "legacy_complement_manage_users"])],
+        ] as const;
 
         for (const ato of ATOS) {
           const porConcessao = await armar(tenantId, ["viewer"], ato);
@@ -374,12 +391,36 @@ if (!connectionString) {
           const porConcessaoVencida = await armar(tenantId, ["viewer"], ato);
           await conceder(tenantId, porConcessaoVencida.id, "users.manage", { vencida: true });
 
+          const operador = await armar(tenantId, ["legacy_yard_operator", "legacy_complement_manage_users"], ato);
+          for (const [quem, outro] of semCargo) {
+            await recusa(`${quem} ${ato} operador com Gestão de usuários`, [tenantId], () =>
+              chamar("PATCH", `/users/${operador.id}`, outro.headers, corpoDo(ato)),
+            );
+          }
           for (const [rotulo, alvo] of [
             ["concessão individual", porConcessao],
             ["concessão vencida e não revogada", porConcessaoVencida],
-            ["perfil da organização", await armar(tenantId, ["auditor"], ato)],
-            ["operador de pátio com Gestão de usuários", await armar(tenantId, ["legacy_yard_operator", "legacy_complement_manage_users"], ato)],
+            ["operador de pátio com Gestão de usuários", operador],
+          ] as const) {
+            await aceita(`${ato} alvo com ${rotulo}`, tenantId, actor, alvo.id, ato);
+          }
+
+          const comPoder = async (chave: string) => {
+            const alvo = await armar(tenantId, ["viewer"], ato);
+            await conceder(tenantId, alvo.id, chave);
+            return alvo;
+          };
+          for (const [rotulo, alvo] of [
+            ["poder que o gestor não tem, pelo perfil", await armar(tenantId, ["auditor"], ato)],
+            ["roles.manage, que este gestor não tem", await comPoder("roles.manage")],
+            ["encerrar sessões", await comPoder("sessions:revoke")],
+            ["credencial de autoridade", await comPoder("authority_credentials:manage")],
+            ["criar administrador", await comPoder("platform:users:create_admin")],
+            ["outro gestor", await armar(tenantId, ["legacy_unit_authority_manager"], ato)],
+            ["administrador", await armar(tenantId, ["tenant_admin"], ato)],
+            ["cargo igual com Gestão de usuários", await armar(tenantId, ["manager", "legacy_complement_manage_users"], ato)],
             ["perfil fora do catálogo", await armar(tenantId, ["perfil_fora_do_catalogo", "viewer"], ato)],
+            ["perfil fora da forma exata", await armar(tenantId, ["Viewer"], ato)],
           ] as const) {
             await recusa(`${ato} alvo com ${rotulo}`, [tenantId], () =>
               chamar("PATCH", `/users/${alvo.id}`, actor.headers, corpoDo(ato)),
@@ -393,6 +434,91 @@ if (!connectionString) {
           await conceder(tenantId, negada.id, "users.manage", { effect: "deny" });
           await aceita(`${ato} alvo com negação individual`, tenantId, actor, negada.id, ato);
         }
+      });
+
+      await t.test("T-11 a excecao do cargo so vale para quem esta inteiro na unidade do gestor", async () => {
+        const { tenantId } = await organizacao("unidade");
+        const filial = await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial A", code: `A-${next()}` } });
+        const patio = async (nome: string, branchId?: string) =>
+          admin.yard.create({
+            data: { tenant_id: tenantId, name: `Pátio ${nome} ${next()}`, address: `Rua ${nome}`, address_city: "Cidade", address_state: "SP", branch_id: branchId ?? null },
+          });
+        const dele = await patio("A", filial.id);
+        const deOutra = await patio("B");
+        const noA: Recurso = { scope_type: "YARD", yard_id: dele.id };
+        const noB: Recurso = { scope_type: "YARD", yard_id: deOutra.id };
+        const pelaFilial = await atorCom(tenantId, ["legacy_unit_manager"], [{ scope_type: "BRANCH", branch_id: filial.id }]);
+        const peloPatio = await atorCom(tenantId, ["legacy_yard_operator", "legacy_unit_authority_manager"], [noA]);
+        const semAlcance = await atorCom(tenantId, ["legacy_unit_manager"], []);
+
+        for (const ato of ATOS) {
+          const alvoEm = async (...recursos: readonly Recurso[]) => {
+            const alvo = await armar(tenantId, ["legacy_release_operator", "legacy_complement_manage_users"], ato);
+            await alcancar(tenantId, alvo.id, ...recursos);
+            return alvo;
+          };
+          await aceita(`gestor da filial ${ato} operador do pátio dela`, tenantId, pelaFilial, (await alvoEm(noA)).id, ato);
+          await aceita(`gestor do pátio ${ato} operador do mesmo pátio`, tenantId, peloPatio, (await alvoEm(noA)).id, ato);
+
+          for (const [rotulo, actor, alvo] of [
+            ["de outra unidade", pelaFilial, await alvoEm(noB)],
+            ["também de outra unidade", pelaFilial, await alvoEm(noA, noB)],
+            ["da empresa inteira", pelaFilial, await alvoEm(EMPRESA_INTEIRA)],
+            ["sem unidade", pelaFilial, await alvoEm()],
+            ["da unidade A, por gestor sem unidade", semAlcance, await alvoEm(noA)],
+          ] as const) {
+            await recusa(`${ato} operador ${rotulo}`, [tenantId], () =>
+              chamar("PATCH", `/users/${alvo.id}`, actor.headers, corpoDo(ato)),
+            );
+          }
+        }
+      });
+
+      await t.test("T-12 o poder de quem age vem dos perfis dele, menos o que lhe foi negado", async () => {
+        const { tenantId } = await organizacao("poder-do-ator");
+        const alvo = await pessoa(tenantId, ["viewer"]);
+        await conceder(tenantId, alvo.id, "sessions:revoke");
+        const renomear = (actor: { headers: Record<string, string> }) => () =>
+          chamar("PATCH", `/users/${alvo.id}`, actor.headers, { name: `Nome ${next()}` });
+
+        const soConcessao = await atorCom(tenantId, ["legacy_unit_manager"]);
+        await conceder(tenantId, soConcessao.id, "sessions:revoke");
+        await recusa("poder por concessão individual não conta", [tenantId], renomear(soConcessao));
+
+        await permissaoNoPapel(tenantId, "legacy_unit_authority_manager", "sessions:revoke");
+        const peloPerfil = await atorCom(tenantId, ["legacy_unit_authority_manager"]);
+        assert.equal((await renomear(peloPerfil)()).status, 200, "poder pelo perfil conta");
+        await conceder(tenantId, peloPerfil.id, "sessions:revoke", { effect: "deny" });
+        await recusa("poder negado não conta", [tenantId], renomear(peloPerfil));
+      });
+
+      await t.test("T-13 renomear espera a fila da organizacao e decide pelo cargo ja gravado", async () => {
+        const { tenantId } = await organizacao("fila");
+        const actor = await atorCom(tenantId, ["legacy_unit_manager"]);
+        const alvo = await pessoa(tenantId, ["viewer"]);
+        const chefia = await papelDaOrganizacao(tenantId, "manager");
+        let pedido: ReturnType<typeof chamar> | undefined;
+
+        await admin.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+            let respondeu = false;
+            pedido = chamar("PATCH", `/users/${alvo.id}`, actor.headers, { name: "Fora da fila" });
+            void pedido.finally(() => { respondeu = true; });
+            const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+            const esperando = async () =>
+              (await admin.$queryRaw<Array<{ n: number }>>`
+                SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+              `)[0]!.n > 0;
+            while (!respondeu && !(await esperando())) await new Promise((resolve) => setImmediate(resolve));
+            await tx.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: alvo.id, role_id: chefia } });
+          },
+          { maxWait: 10_000, timeout: 30_000 },
+        );
+
+        const response = await pedido!;
+        assert.equal(response.status, 403, JSON.stringify(response.body));
+        assert.equal((await admin.user.findUniqueOrThrow({ where: { id: alvo.id } })).name, alvo.name, "o nome não muda");
       });
 
       await t.test("T-05b administrador, segundo administrador e plataforma pela rota; o ultimo segue com 409", async () => {
@@ -608,6 +734,9 @@ if (!connectionString) {
       if (tenantIds.length > 0) {
         await admin.userPermissionGrant.deleteMany({ where: { tenant_id: { in: tenantIds } } });
         await admin.mfaEnrollment.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.yard.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       }
       if (groupIds.length > 0) {
         await admin.economicGroupMember.deleteMany({ where: { group_id: { in: groupIds } } });
