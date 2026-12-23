@@ -79,6 +79,7 @@ export const M03_FLOW_CONTRACTS = {
       // B-FECHA-BALCAO-QUITACAO-TELA — a data do pagamento e as recusas que a prévia repete do ato.
       "settlement_date_in_future",
       "settlement_date_before_freeze",
+      "settlement_cash_date_not_today", // C1c — dinheiro só com a data de hoje
       "settle_after_auction_list",
       "legacy_billed_period_unconfirmed",
     ],

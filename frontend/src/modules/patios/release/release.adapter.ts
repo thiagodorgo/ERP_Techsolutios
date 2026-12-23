@@ -547,6 +547,8 @@ export function settlementRefusalMessage(reason: string | null | undefined, stat
       return "A data do pagamento não pode ser depois de hoje.";
     case "settlement_date_before_freeze":
       return "A data do pagamento não pode ser antes do dia em que a liberação foi iniciada.";
+    case "settlement_cash_date_not_today":
+      return "Dinheiro só é registrado com a data de hoje, porque entra no caixa aberto agora. Confira e registre de novo.";
     case "period_closed":
       return "O mês desta data já foi fechado no Financeiro. Use uma data de um mês aberto ou fale com o Financeiro.";
     case "invalid_account_reference":

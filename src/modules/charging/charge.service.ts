@@ -837,6 +837,7 @@ export class ChargeService {
     try {
       return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
+          today: deriveBusinessDate(now),
           actor,
           tenantId: actor.tenantId,
           actorUserId: actor.userId,
@@ -893,7 +894,7 @@ export class ChargeService {
       accountProblem,
       today,
       earliestPaidOn: read.frozenAt ? deriveBusinessDate(read.frozenAt) : today,
-      cashSessionOpen: null,
+      cashSessionOpen: accountProblem === null ? read.cashSessionOpen : null,
     };
   }
 
@@ -1629,6 +1630,8 @@ const IMPOUND_SETTLEMENT_SOURCE_TYPE = "impound_process";
 const UNIDENTIFIED_PAYER = "Responsável não identificado";
 
 type ManualSettlementUnitInput = {
+  /** Dia do Financeiro (São Paulo) em que o pedido chegou, AAAA-MM-DD. */
+  readonly today: string;
   // B-LEG-M03-03r — o ator do ato: o recorte de pátio é decidido sob a trava do processo, nesta unidade.
   readonly actor: ChargeActorContext;
   readonly tenantId: string;
@@ -1693,7 +1696,7 @@ export type SettlementPreview = {
   readonly today: string;
   /** Primeiro dia aceito para o pagamento: o do congelamento; sem congelamento, hoje. */
   readonly earliestPaidOn: string;
-  /** null até a fatia do dinheiro em caixa. */
+  /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
 };
 
@@ -1702,6 +1705,7 @@ type SettlementPreviewReading = {
   readonly ledger: readonly ProcessCharge[];
   readonly yardFinancialAccountId: string | null;
   readonly frozenAt: Date | undefined;
+  readonly cashSessionOpen: boolean | null;
 };
 
 function processNotFoundError(): ChargeError {
@@ -1723,6 +1727,10 @@ function entryCorrectionDailyUnpostableError(): ChargeError {
 
 function settlementBeforeFreezeError(): ChargeError {
   return new ChargeError(422, "CHARGE_INVALID", "settlement_date_before_freeze", "The payment date cannot be before the day the amount was frozen.");
+}
+
+function settlementCashDateError(): ChargeError {
+  return new ChargeError(422, "CHARGE_INVALID", "settlement_cash_date_not_today", "Cash can only be received with today's date.");
 }
 
 function reservedDescriptionError(): ChargeError {
@@ -1891,6 +1899,10 @@ async function readSettlementPreviewInUnit(
     ledger,
     yardFinancialAccountId: scope.yardFinancialAccountId,
     frozenAt: accrual.frozenAt,
+    cashSessionOpen:
+      process.yardId && scope.yardFinancialAccountId !== null
+        ? await unit.hasOpenCashSession(tenantId, process.yardId, scope.yardFinancialAccountId)
+        : null,
   };
 }
 
@@ -1929,6 +1941,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
   // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
   if (accrual.frozenAt && deriveBusinessDate(parsed.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
+  // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
+  if (parsed.kind === "settlement" && parsed.paymentMethod === "cash" && deriveBusinessDate(parsed.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
   const ledger = await unit.charges.listCharges({ tenantId, processId });
   const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, parsed.occurredAt));
   const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;

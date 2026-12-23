@@ -295,7 +295,7 @@ test("estorno: mês fechado (o de hoje ou o do recebimento), conciliação e not
   const w = await world(enteredAt);
   await addCharge(w, "150.00");
   const paidAt = new Date(Date.now() - 35 * DAY); // sempre outro mês
-  const { receipt } = await pay(w, "150.00", { occurred_at: paidAt.toISOString() });
+  const { receipt } = await pay(w, "150.00", { occurred_at: paidAt.toISOString(), payment_method: "pix" });
   const closes = getMemoryFinancialPeriodCloseRepositoryForTests();
   const before = await picture(w);
   for (const month of [deriveCompetencia(new Date()), deriveCompetencia(paidAt)]) {

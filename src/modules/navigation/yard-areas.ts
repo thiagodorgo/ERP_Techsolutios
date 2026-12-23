@@ -58,6 +58,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/:cashSessionId/close", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:update"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  // O caixa do balcão (B-FECHA-BALCAO-CAIXA C1a): quem quita abre, vê e fecha só o do pátio dele.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/b-fecha-balcao-caixa-db.test.ts",
+  }, [
+    "GET /yard-cash-sessions",
+    "GET /yard-cash-sessions/:cashSessionId",
+    "POST /yard-cash-sessions/open",
+    "POST /yard-cash-sessions/:cashSessionId/close",
+  ]),
 
   // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
   ...area({
