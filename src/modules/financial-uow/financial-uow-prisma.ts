@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
 import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx } from "../financial-entries/financial-entry-prisma.repository.js";
@@ -51,6 +52,13 @@ export function createFinancialUowContextForTx(
     reserveLedgerAccounts: (accountIds) => entries.reserveLedgerAccounts(tenantId, accountIds),
     lockCashSessionIfOpen: (cashSessionId) => lockCashSessionIfOpenTx(tx, tenantId, cashSessionId),
     assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
+    // B-SEG-FIN-PATIO (PARTE A) — trava a linha do usuário (FOR SHARE) ANTES de reler as concessões de
+    // pátio NA TRANSAÇÃO: uma revogação concorrente treva a mesma linha (FOR NO KEY UPDATE) e ou confirmou
+    // antes (esta leitura já a vê) ou espera esta escrita acabar. O escopo é o mesmo canônico do Financeiro.
+    lockActorYardScope: async (userId) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${userId}::uuid FOR SHARE /* fin-patio scope-lock */`;
+      return readEffectiveReachInTx(tx, { tenantId, userId });
+    },
   };
 }
 

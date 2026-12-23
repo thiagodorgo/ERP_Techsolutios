@@ -240,6 +240,8 @@ function buildWhere(input: ListChequeInput): Prisma.ChequeWhereInput {
   if (input.titleId !== undefined) and.push({ title_id: input.titleId });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.status !== undefined) and.push({ status: input.status });
+  // B-SEG-FIN-PATIO (F1) — recorte de pátio da lista: filtra pela coluna yard_id (cheque sem pátio fica de fora).
+  if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
 
   return {
     tenant_id: input.tenantId,

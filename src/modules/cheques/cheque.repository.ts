@@ -189,7 +189,9 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
       .filter((cheque) => input.accountId === undefined || cheque.accountId === input.accountId)
       .filter((cheque) => input.titleId === undefined || cheque.titleId === input.titleId)
       .filter((cheque) => input.direction === undefined || cheque.direction === input.direction)
-      .filter((cheque) => input.status === undefined || cheque.status === input.status);
+      .filter((cheque) => input.status === undefined || cheque.status === input.status)
+      // B-SEG-FIN-PATIO (F1) — recorte de pátio da lista em memória (cheque sem pátio fica de fora).
+      .filter((cheque) => input.yardIds === undefined || (cheque.yardId !== undefined && input.yardIds.includes(cheque.yardId)));
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),

@@ -271,6 +271,8 @@ export type ListFinancialTitleInput = {
   readonly search?: string;
   readonly dueCivilFrom?: string;
   readonly dueCivilTo?: string;
+  // B-SEG-FIN-PATIO (F2) — recorte da lista: `undefined` = sem recorte (admin de toda a organização); `[]` = nada.
+  readonly yardIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };

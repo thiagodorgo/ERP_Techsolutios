@@ -193,6 +193,8 @@ export type ListChequeInput = {
   readonly titleId?: string;
   readonly direction?: string;
   readonly status?: string;
+  // B-SEG-FIN-PATIO (F1) — recorte da lista: `undefined` = sem recorte (admin de toda a organização); `[]` = nada.
+  readonly yardIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };

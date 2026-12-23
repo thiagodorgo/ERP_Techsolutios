@@ -45,6 +45,7 @@ import type {
   WorkOrderFinancialItemRepository,
 } from "../work-order-financials/work-order-financial.repository.js";
 import type { WorkOrderFinancialItem } from "../work-order-financials/work-order-financial.types.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-O6R-02 (Ω6R-DIN-001..004/008) — PORTA de Unit of Work do financeiro.
@@ -113,6 +114,12 @@ export interface FinancialUowContext {
   lockCashSessionIfOpen(cashSessionId: string): Promise<boolean>;
   /** B-J4 (ET-3 b) — trava as contas do lote, em ordem de id, com a MESMA reserva do lançamento. */
   reserveLedgerAccounts(accountIds: readonly string[]): Promise<ReadonlyArray<{ readonly is_active: boolean; readonly currency: string }>>;
+  /**
+   * B-SEG-FIN-PATIO (PARTE A) — prende a linha do usuário (FOR SHARE) e relê as concessões de pátio
+   * DENTRO da transação, antes de qualquer escrita de cheque/título. Devolve o escopo efetivo (ou
+   * `undefined` no dublê em memória, onde não há recorte). SEMPRE o primeiro trava da fila.
+   */
+  lockActorYardScope(userId: string): Promise<EffectiveUserAccessScope | undefined>;
 }
 
 export interface FinancialUnitOfWork {
@@ -175,6 +182,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         suppliers: journaledSuppliers(this.deps.suppliers, supplierJournal),
         lockCashSessionIfOpen: async () => false,
         reserveLedgerAccounts: async () => [], // o lote só existe com banco
+        lockActorYardScope: async () => undefined, // memória não recorta: escopo irrestrito
         assertPeriodOpenShared: async (period, onClosed) => {
           // Memória não tem advisory lock — o mutex por tenant serializa as UNIDADES entre si (e só
           // isso: escrita direta no repositório não passa por ele). Aqui fica o re-check, que é a
