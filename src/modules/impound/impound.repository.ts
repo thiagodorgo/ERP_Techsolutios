@@ -422,6 +422,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
+    return this.processByOpenAction(tenantId, openActionId);
+  }
+
+  private processByOpenAction(tenantId: string, openActionId: string): ImpoundProcess & { readonly openRequestHash: string } | undefined {
     for (const process of this.processes.values()) {
       const action = this.openActions.get(process.id);
       if (process.tenantId === tenantId && action?.openActionId === openActionId) {
@@ -450,8 +454,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
     }
 
-    // A chave repetida é recusada antes de qualquer gravação, como o índice único faz no banco.
-    if (input.openAction && (await this.findProcessByOpenAction(input.tenantId, input.openAction.openActionId))) {
+    // A chave repetida é recusada antes de qualquer gravação, como o índice único faz no banco. Sem `await` até o `set` da
+    // chave: com um, dois envios simultâneos passavam os dois por aqui antes de qualquer um gravar.
+    if (input.openAction && this.processByOpenAction(input.tenantId, input.openAction.openActionId)) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "duplicate", "A record with this natural key already exists.");
     }
 

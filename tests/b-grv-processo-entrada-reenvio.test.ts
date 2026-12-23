@@ -117,6 +117,31 @@ test("T-01 reenvio da entrada devolve o processo aberto, em sequência e ao mesm
   assert.deepEqual(await recorded(other), ONCE);
 });
 
+test("T-01f cinco envios que chegam juntos à gravação abrem um processo: a chave é conferida e gravada no mesmo passo", async () => {
+  // Pela rota, quem chega junto depende da máquina. Aqui a gravação só começa quando os cinco já consultaram a chave e não a acharam.
+  const ctx = await scenario();
+  const body = entry(ctx);
+  const actor: ImpoundActorContext = { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["impound:create", "charging:read", "charging:create"] };
+  const repository = getMemoryImpoundRepositoryForTests();
+  let release!: () => void;
+  const allArrived = new Promise<void>((resolve) => { release = resolve; });
+  let arrived = 0;
+  const together = Object.assign(Object.create(repository) as typeof repository, {
+    createProcess: async (input: Parameters<typeof repository.createProcess>[0]) => {
+      arrived += 1;
+      if (arrived === 5) release();
+      await allArrived;
+      return repository.createProcess(input);
+    },
+  });
+  const racing = new ImpoundService(together, undefined, { listByUserForTenant: async () => scopes });
+  const opened = await Promise.all(Array.from({ length: 5 }, () => racing.openOrReplay(actor, body)));
+  assert.equal(arrived, 5, "os cinco chegaram à gravação");
+  assert.deepEqual(await recorded(ctx), ONCE);
+  assert.deepEqual(opened.map((reply) => reply.replayed).sort(), [false, true, true, true, true]);
+  assert.equal(new Set(opened.map((reply) => reply.process.id)).size, 1);
+});
+
 test("T-01d o mesmo pedido escrito de outro jeito (espaço, maiúscula, camelCase, vazio contra ausente) é o mesmo envio", async () => {
   const ctx = await scenario();
   const body = entry(ctx, { service_order_id: undefined, vehicle_type_id: undefined });
