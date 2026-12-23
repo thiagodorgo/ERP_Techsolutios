@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-GUI-02 (Emenda 2, §1.4) — A PRIMÁRIA É A COLETA, PELA ETAPA, NO POSTGRES REAL (composição de produção, Prisma).
 //
@@ -186,6 +187,7 @@ async function montarCenario(admin: any) {
   const nucleo = { getUserForTenant: async (id: string, tid: string) => ({ id, tenantId: tid, roles: ["field_technician"] }) };
   const despachos = await dispatchModule.createDefaultFieldDispatchService(nucleo as never);
 
+  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const gestao = {
     tenantId,
     userId: gestor.id,

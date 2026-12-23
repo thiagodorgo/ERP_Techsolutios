@@ -8,6 +8,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-APP-ACEITE-DESPACHO — o que só o PostgreSQL REAL prova sobre a decisão do técnico enviada pelo app
 // (`POST /api/v1/mobile/sync/dispatch-actions`, `syncMobileDispatchActions`):
@@ -259,6 +260,7 @@ if (!connectionString) {
       permissions: h.resolvePermissionsForRoles([role]),
       explicitPermissions: true,
     });
+    await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
     const gestao = atorDe(gestor.id, "manager") as never;
     const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
 

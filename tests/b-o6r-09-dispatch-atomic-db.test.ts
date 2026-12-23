@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -285,6 +286,7 @@ async function montarCenario(connection: string) {
   const despachos = await fd.createDefaultFieldDispatchService(nucleo as never);
   const atorDe = (userId: string, role: "manager" | "field_technician") =>
     ({ tenantId, userId, roles: [role], permissions: resolvePermissionsForRoles([role]), explicitPermissions: true }) as never;
+  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const gestao = atorDe(gestor.id, "manager");
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
 
