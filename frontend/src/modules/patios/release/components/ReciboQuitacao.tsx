@@ -3,9 +3,9 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
-import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
+import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../lib/imagem-decodificada";
+import { formatDocumentBr, formatPhoneBr } from "../../../../lib/mascaras-br";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
-import { formatDocumentBr, formatPhoneBr } from "../../yards/yards.adapter";
 import { formatReceiptInstant, receiptMethodLabel } from "../release.adapter";
 import { fetchSettlementReceiptLogoUrl, getSettlementReceipt, ReleaseActionError } from "../release.service";
 import type { ReleaseApiContext, SettlementReceipt } from "../release.types";
