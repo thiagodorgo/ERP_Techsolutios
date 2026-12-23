@@ -3,9 +3,12 @@
 // dono de 13/11); é contenção, expiração de prazo ou pool esgotado. Detecta pelo CÓDIGO, nunca pela
 // mensagem — o texto muda entre versões do driver, o código não.
 //
-// Resolve a pendência P-O6R-B03-TRANSIENT-CODES-DUPLICADOS: a lista fechada e a extração de códigos
-// viviam copiadas (expense-sync × inventory). Este módulo é PURO (não importa Prisma) e pode ser
-// importado por qualquer camada sem puxar o cliente/estoque inteiro.
+// Centro único da lista fechada e da extração de códigos. A pendência
+// P-O6R-B03-TRANSIENT-CODES-DUPLICADOS fica RESOLVIDA no lado expense-sync (que importa este módulo e
+// conserva `syncDatabaseErrorCodes` como apelido), mas segue ABERTA no lado inventory:
+// `inventory-prisma.repository.ts` mantém a 3ª cópia (TRANSIENT_DB_CODES:1171 e databaseErrorCodes:1184).
+// Este módulo é PURO (não importa Prisma) e pode ser importado por qualquer camada sem puxar o
+// cliente/estoque inteiro.
 //   P2028  transação interativa expirada (start-timeout ou itx-timeout do Prisma)
 //   P2034  conflito de escrita / impasse (wrapper Prisma)
 //   P2024  pool esgotado esperando conexão

@@ -109,3 +109,32 @@ test("T-500-04 o helper isTransientDbError lê os códigos nas formas do driver 
 
   assert.deepEqual(databaseErrorCodes({ code: "P2028", cause: { code: "40001" } }), ["P2028", "40001"]);
 });
+
+test("T-500-05 o middleware reconhece o código transitório na forma meta.driverAdapterError.cause.code", async () => {
+  const h = await runMiddleware({ meta: { driverAdapterError: { cause: { code: "40P01" } } } });
+
+  assert.equal(h.nextCalls, 0);
+  assert.equal(h.status, 503);
+  assert.equal(h.headers["Retry-After"], "2");
+  assert.deepEqual(h.body, {
+    error: {
+      code: "SERVICE_UNAVAILABLE",
+      reason: "authorization_context_busy",
+      message: "O sistema está ocupado. Tente de novo em instantes.",
+    },
+  });
+});
+
+test("T-500-06 violação de unicidade P2002 é determinística: 500 sem Retry-After", async () => {
+  const h = await runMiddleware({ code: "P2002", message: "Unique constraint failed on the fields: (id)" });
+
+  assert.equal(h.nextCalls, 0);
+  assert.equal(h.status, 500);
+  assert.equal(h.headers["Retry-After"], undefined);
+  assert.deepEqual(h.body, {
+    error: {
+      code: "AUTHORIZATION_CONTEXT_ERROR",
+      message: "Unable to resolve authorization context.",
+    },
+  });
+});
