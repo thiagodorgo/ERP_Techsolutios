@@ -1,5 +1,6 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { env } from "../../config/env.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import {
   createDefaultAttachmentEntityResolver,
   type AttachmentEntityDescriptor,
@@ -22,12 +23,20 @@ import {
   CUSTODY_DOCUMENT_TYPES,
   USER_TERM_IDENTITY_DOCUMENT_TYPES,
   USER_TERM_IDENTITY_ENTITY_TYPE,
+  USER_PROFILE_PHOTO_ENTITY_TYPE,
   OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
   OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
   isCustodyDocumentType,
   isUserTermIdentityDocumentType,
 } from "./attachment.types.js";
 import { parseRequiredEntityType, parseRequiredUuid } from "./attachment.validators.js";
+
+const logger = createLogger();
+
+/** A pessoa e a organização da sessão: a foto de perfil só existe para esse par. */
+export type OwnProfilePhotoScope = { readonly tenantId: string; readonly userId: string };
+
+const PROFILE_PHOTO_MIME_TYPES = ["image/jpeg", "image/png"] as const;
 
 export class AttachmentService {
   constructor(
@@ -167,6 +176,107 @@ export class AttachmentService {
     return resolveAttachmentDownload(attachment);
   }
 
+  // B-CONFIGURACOES-USUARIO (F2) — foto de perfil da própria pessoa. Os três métodos só alcançam anexos do tipo
+  // `user_profile_photo` cuja posse é a pessoa da sessão: foto de vistoria e qualquer outro anexo ficam fora.
+
+  /** Guarda a foto nova e só então tira as anteriores. Falha ao tirar uma anterior é registrada; a leitura usa a mais nova. */
+  async saveOwnProfilePhoto(scope: OwnProfilePhotoScope, file: { readonly buffer: Buffer; readonly mimeType: string }): Promise<void> {
+    const upload = {
+      buffer: file.buffer,
+      mimeType: file.mimeType,
+      sizeBytes: file.buffer.length,
+      // O nome do arquivo da pessoa não é guardado: ele pode dizer coisas que a foto não diz.
+      originalName: file.mimeType === "image/png" ? "foto-de-perfil.png" : "foto-de-perfil.jpg",
+    };
+    const verification = await verifyUploadContent({
+      via: "V2",
+      buffer: upload.buffer,
+      declaredMimeType: upload.mimeType,
+      allowedMimeTypes: PROFILE_PHOTO_MIME_TYPES,
+      scan: { tenantId: scope.tenantId, evidenceId: scope.userId, clientEvidenceId: "" },
+    }).catch((error: unknown) => {
+      throw toAttachmentGateError(error);
+    });
+    const stored = await saveAttachmentFile({
+      tenantId: scope.tenantId,
+      entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+      entityId: scope.userId,
+      upload,
+      verification,
+    });
+
+    let saved: Attachment | undefined;
+    try {
+      saved = await this.repository.createAttachment({
+        tenantId: scope.tenantId,
+        entityType: USER_PROFILE_PHOTO_ENTITY_TYPE,
+        entityId: scope.userId,
+        fileUrl: stored.fileUrl,
+        fileName: stored.fileName,
+        extension: stored.extension,
+        contentType: stored.contentType,
+        sizeBytes: stored.sizeBytes,
+        checksumSha256: stored.checksum,
+        storageProvider: stored.storageProvider,
+        storageKey: stored.storageKey,
+        status: "stored",
+        metadata: {},
+        uploadedBy: scope.userId,
+        createdBy: scope.userId,
+      });
+      if (!saved) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+    } catch (error) {
+      await deleteStoredAttachmentFile(stored.storageKey, stored.storageProvider);
+      throw error;
+    }
+
+    // Só as ANTERIORES à que acabou de entrar: com duas trocas ao mesmo tempo, sobra sempre a mais nova, nunca nenhuma.
+    const photos = await this.listOwnProfilePhotos(scope);
+    const position = photos.findIndex((photo) => photo.id === saved.id);
+    for (const previous of position < 0 ? [] : photos.slice(position + 1)) {
+      try {
+        await this.discardOwnProfilePhoto(scope, previous);
+      } catch (error) {
+        logPhotoCleanupFailure("profile_photo.previous_not_removed", previous.id, error);
+      }
+    }
+  }
+
+  async getOwnProfilePhotoDownload(scope: OwnProfilePhotoScope): Promise<AttachmentDownload> {
+    const newest = (await this.listOwnProfilePhotos(scope)).find((photo) => photo.status === "stored");
+    if (!newest) throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "photo_not_found", "Profile photo was not found.");
+    return resolveAttachmentDownload(newest);
+  }
+
+  /**
+   * Tira TODAS as fotos ativas da pessoa, inclusive uma antiga que tenha sobrado. Da mais antiga para a mais nova: se uma
+   * falhar no meio, nenhuma foto antiga reaparece no lugar da atual, e o erro sobe. Devolve quantas saíram.
+   */
+  async removeOwnProfilePhotos(scope: OwnProfilePhotoScope): Promise<number> {
+    const photos = await this.listOwnProfilePhotos(scope);
+    for (const photo of [...photos].reverse()) await this.discardOwnProfilePhoto(scope, photo);
+    return photos.length;
+  }
+
+  // Mais nova primeiro, com desempate fixo pelo id.
+  private async listOwnProfilePhotos(scope: OwnProfilePhotoScope): Promise<Attachment[]> {
+    const photos = await this.repository.listAttachments(scope.tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, scope.userId);
+    return [...photos].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1));
+  }
+
+  // A linha sai primeiro: a partir daí a foto não aparece mais. O arquivo sai em seguida; se o armazenamento falhar, a
+  // linha excluída ainda guarda onde ele está e a falha fica registrada, sem trazer a foto de volta. Apagar as versões
+  // antigas no armazenamento da nuvem é P-CONFIG-FOTO-VERSOES, decisão do dono.
+  private async discardOwnProfilePhoto(scope: OwnProfilePhotoScope, photo: Attachment): Promise<void> {
+    const removed = await this.repository.deleteAttachment(scope.tenantId, photo.id);
+    if (!removed?.storageKey) return;
+    try {
+      await deleteStoredAttachmentFile(removed.storageKey, removed.storageProvider === "s3" ? "s3" : "local");
+    } catch (error) {
+      logPhotoCleanupFailure("profile_photo.file_not_removed", photo.id, error);
+    }
+  }
+
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
     const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireWritePermissions(a, descriptor, descriptor.permUpdate));
     // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
@@ -291,6 +401,11 @@ export class AttachmentService {
       await descriptor.assertWritable(actor, entityId);
     }
   }
+}
+
+// Só o id do anexo e o tipo do erro: a mensagem do armazenamento pode trazer caminho ou chave.
+function logPhotoCleanupFailure(event: string, attachmentId: string, error: unknown): void {
+  logger.error({ event, attachmentId, errorName: error instanceof Error ? error.name : "unknown" }, "profile photo cleanup failed");
 }
 
 function isPngOrJpeg(mimeType: string): boolean {

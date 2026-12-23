@@ -14,6 +14,8 @@ export type CreateAuthSessionData = {
   readonly second_factor_method?: "totp" | "recovery_code" | "enrollment";
 };
 
+const OWN_SESSION_SELECT = { id: true, user_agent: true, created_at: true, updated_at: true } as const;
+
 export class AuthSessionRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -123,6 +125,40 @@ export class AuthSessionRepository {
       data: {
         revoked_at: new Date(),
       },
+    });
+  }
+
+  // B-CONFIGURACOES-USUARIO (F2) — as sessões da PRÓPRIA pessoa. Organização e pessoa são obrigatórias em todas: esquecer a
+  // pessoa em `listActiveByTenant` lista a organização inteira, e `revokeByIdForTenant` não a confere; por isso não servem
+  // aqui. As leituras nem buscam o endereço de internet nem o hash do token.
+  listOwnActive(tenantId: string, userId: string) {
+    return this.client.authSession.findMany({
+      where: { tenant_id: tenantId, user_id: userId, revoked_at: null, expires_at: { gt: new Date() } },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      select: OWN_SESSION_SELECT,
+    });
+  }
+
+  listOwnRecent(tenantId: string, userId: string, limit: number) {
+    return this.client.authSession.findMany({
+      where: { tenant_id: tenantId, user_id: userId },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      take: limit,
+      select: OWN_SESSION_SELECT,
+    });
+  }
+
+  revokeOwnById(tenantId: string, userId: string, ownSessionId: string) {
+    return this.client.authSession.updateMany({
+      where: { id: ownSessionId, tenant_id: tenantId, user_id: userId, revoked_at: null },
+      data: { revoked_at: new Date() },
+    });
+  }
+
+  revokeOwnOthers(tenantId: string, userId: string, currentSessionId: string) {
+    return this.client.authSession.updateMany({
+      where: { tenant_id: tenantId, user_id: userId, revoked_at: null, id: { not: currentSessionId } },
+      data: { revoked_at: new Date() },
     });
   }
 
