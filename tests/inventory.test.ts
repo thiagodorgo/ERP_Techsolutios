@@ -115,7 +115,7 @@ test("DTOs nunca expõem tenant_id; belowMin é derivado (saldo < minQuantity)",
     createdAt: new Date("2026-07-01T00:00:00.000Z"),
     updatedAt: new Date("2026-07-01T00:00:00.000Z"),
   };
-  const dto = toInventoryItemDto(item) as Record<string, unknown>;
+  const dto = toInventoryItemDto(item, true) as Record<string, unknown>;
 
   assert.equal(dto.tenantId, undefined);
   assert.equal(dto.tenant_id, undefined);
@@ -125,7 +125,7 @@ test("DTOs nunca expõem tenant_id; belowMin é derivado (saldo < minQuantity)",
   assert.equal(dto.abcClass, null);
   assert.equal(JSON.stringify(dto).includes("tenant-secret"), false);
 
-  const notBelow = toInventoryItemDto({ ...item, saldo: 10 }) as Record<string, unknown>;
+  const notBelow = toInventoryItemDto({ ...item, saldo: 10 }, true) as Record<string, unknown>;
   assert.equal(notBelow.belowMin, false);
 
   const movement: StockMovement = {
@@ -142,7 +142,7 @@ test("DTOs nunca expõem tenant_id; belowMin é derivado (saldo < minQuantity)",
     createdBy: "usr-1",
     createdAt: new Date("2026-07-01T00:00:00.000Z"),
   };
-  const movementDto = toStockMovementDto(movement) as Record<string, unknown>;
+  const movementDto = toStockMovementDto(movement, true) as Record<string, unknown>;
 
   assert.equal(movementDto.tenantId, undefined);
   assert.equal(movementDto.tenant_id, undefined);

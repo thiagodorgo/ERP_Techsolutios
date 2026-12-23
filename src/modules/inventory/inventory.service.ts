@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { createDefaultOperatorProfileService } from "../operator-profiles/operator-profile.service.js";
 import { OperatorProfileError } from "../operator-profiles/operator-profile.types.js";
@@ -9,6 +10,7 @@ import { BASE_CUSTODY_LABEL, resolveActorStockCustody } from "./inventory.actor-
 import { deriveReorder, roundToDecimalPrecision, signQuantity } from "./inventory.calculations.js";
 import { InMemoryInventoryRepository, type InventoryRepository } from "./inventory.repository.js";
 import {
+  costFieldsForbidden,
   custodyLookupUnavailableError,
   invalidCustodyError,
   invalidCustodyReferenceError,
@@ -16,6 +18,7 @@ import {
   itemNotFuelError,
   InventoryError,
   movementAlreadyReversedError,
+  organizationScopeRequired,
   STOCK_EXIT_REASON_BY_SOURCE,
   type AbcClassAssignment,
   type ActorOperatorProfile,
@@ -31,6 +34,7 @@ import {
   type ListInventoryItemsResult,
   type ListStockMovementsInput,
   type ListStockMovementsResult,
+  type ResolveCostsVisible,
   type StockCustody,
   type StockExitSourceType,
   type StockMovement,
@@ -101,6 +105,12 @@ export type InventoryReferenceResolvers = {
    * banco nunca vira "sem cadastro". Sem resolvedor, o ator não tem cadastro.
    */
   readonly resolveActorOperatorProfile?: (actor: InventoryActorContext) => Promise<ActorOperatorProfile | undefined>;
+  /**
+   * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolvedor do "enxerga custo/preço do estoque"
+   * (= alcance de organização inteira). AUSENTE = `true` (fail-open compatível com as suítes legadas
+   * em memória que montam o serviço sem escopo). Em produção o leitor canônico vai sempre ligado.
+   */
+  readonly resolveCostsVisible?: ResolveCostsVisible;
 };
 
 export class InventoryService {
@@ -108,6 +118,17 @@ export class InventoryService {
     private readonly repository: InventoryRepository,
     private readonly references: InventoryReferenceResolvers = {},
   ) {}
+
+  /**
+   * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — o serviço devolve `costsVisible`: quem vê a
+   * organização inteira enxerga custo/preço na resposta; o restrito por pátio/filial recebe `null`.
+   * Sem resolvedor (memória/suítes legadas) vale `true` — o comportamento antigo não muda.
+   */
+  async resolveCostsVisible(actor: InventoryActorContext): Promise<boolean> {
+    const resolver = this.references.resolveCostsVisible;
+
+    return resolver ? resolver(actor) : true;
+  }
 
   async listItems(actor: InventoryActorContext, query: RawRecord): Promise<ListInventoryItemsResult> {
     const input: ListInventoryItemsInput = {
@@ -125,6 +146,8 @@ export class InventoryService {
   }
 
   async createItem(actor: InventoryActorContext, body: RawRecord): Promise<InventoryItemView> {
+    await this.assertCostFieldsAllowed(actor, body);
+
     // `abc_class` and `avg_cost` are NEVER writable through the API: the class
     // comes from the F7b job and the average from the entrada flow (R7.3).
     const item = await this.repository.createItem({
@@ -186,6 +209,9 @@ export class InventoryService {
     query: RawRecord,
     now: Date = new Date(),
   ): Promise<ListConsumptionRankingResult> {
+    const costsVisible = await this.resolveCostsVisible(actor);
+    if (!costsVisible) throw organizationScopeRequired(); // ranking
+
     const limit = parseLimit(query.limit);
     const since = new Date(now.getTime() - ABC_WINDOW_DAYS * MILLIS_PER_DAY);
     const [ranking, consumption] = await Promise.all([
@@ -214,6 +240,7 @@ export class InventoryService {
   }
 
   async updateItem(actor: InventoryActorContext, itemId: string, body: RawRecord): Promise<InventoryItemView> {
+    await this.assertCostFieldsAllowed(actor, body);
     await this.getItemEntity(actor, itemId);
 
     const input: UpdateInventoryItemInput = {
@@ -659,6 +686,17 @@ export class InventoryService {
     return movement;
   }
 
+  /**
+   * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — o restrito por pátio/filial não pode INFORMAR custo ou preço
+   * ao criar/alterar item: a recusa (`cost_fields_forbidden`) vem ANTES de qualquer gravação (C-04), inclusive antes
+   * da leitura do item (não vaza existência). A entrada de compra com custo continua permitida (§1) e passa por
+   * `createMovement`, não por aqui.
+   */
+  private async assertCostFieldsAllowed(actor: InventoryActorContext, body: RawRecord): Promise<void> {
+    const costsVisible = await this.resolveCostsVisible(actor);
+    if (!costsVisible && hasCostFields(body)) throw costFieldsForbidden(); // cadastro
+  }
+
   private async getItemEntity(actor: InventoryActorContext, itemId: string): Promise<InventoryItem> {
     const item = await this.repository.findItemById(actor.tenantId, parseRequiredUuid(itemId, "itemId"));
 
@@ -832,12 +870,47 @@ export function createActorOperatorProfileResolver(
 }
 
 /**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolve "enxerga custo/preço do estoque" sobre o LEITOR CANÔNICO
+ * do alcance efetivo (`readEffectiveReach*`, nunca a leitura crua — REGRAS-DEV-2312). `true` = alcance de organização
+ * inteira. Em memória (teste/dev) não há alcance gravado: fail-open `true` para preservar as suítes legadas. A falha de
+ * leitura do alcance PROPAGA (a rota responde 503, nunca "vê tudo" de graça).
+ */
+export async function resolveCostsVisibleForActor(actor: {
+  readonly tenantId: string;
+  readonly userId: string;
+}): Promise<boolean> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return true;
+
+  const scope = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+
+  return scope.organizationWide;
+}
+
+/**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — um campo de custo/preço CHEGOU no corpo de create/update de item?
+ * `null` também conta (apagar o valor é alterá-lo). Só `purchase_price`/`sale_price` são graváveis no item; `avg_cost`
+ * (custo médio) entra por defesa — a rota o ignora, mas o restrito que o enviar é recusado antes de qualquer gravação.
+ */
+function hasCostFields(body: RawRecord): boolean {
+  return (
+    body.purchase_price !== undefined ||
+    body.purchasePrice !== undefined ||
+    body.sale_price !== undefined ||
+    body.salePrice !== undefined ||
+    body.avg_cost !== undefined ||
+    body.avgCost !== undefined
+  );
+}
+
+/**
  * Builds tenant-scoped resolvers over the work-orders and vehicles default
  * services (shared singletons in memory mode). A cross-tenant or missing
  * reference resolves to `false`, surfacing as a 400 invalid reference.
  */
 function createDefaultReferenceResolvers(): InventoryReferenceResolvers {
   return {
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — o leitor canônico do alcance decide quem vê custo/preço.
+    resolveCostsVisible: resolveCostsVisibleForActor,
     resolveWorkOrder: async (actor, id) => {
       try {
         const service = await createDefaultWorkOrderService();

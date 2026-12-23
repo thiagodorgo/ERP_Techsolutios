@@ -40,7 +40,8 @@ export type InventoryItem = {
   readonly minQuantity: number;
   readonly maxQuantity: number | null;
   readonly abcClass: InventoryAbcClass | null;
-  readonly avgCost: number;
+  // B-SEG-ORCAMENTO-ESTOQUE-PATIO — null quando o ator não vê a organização inteira (custo escondido; nunca 0).
+  readonly avgCost: number | null;
   readonly leadTimeDays: number | null;
   readonly safetyStock: number | null;
   // F7b — ponto de pedido (R7.5): uso_medio_diario × lead_time + estoque_seguranca.

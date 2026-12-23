@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { resolveCostsVisibleForActor } from "./inventory.service.js";
 import {
   toCycleCountDto,
   toCycleCountEntryDto,
@@ -87,7 +88,10 @@ export class CycleCountController {
 
   async close(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const report = await service.close(actor, readRouteParam(request.params.cycleCountId));
+    const [report, costsVisible] = await Promise.all([
+      service.close(actor, readRouteParam(request.params.cycleCountId)),
+      resolveCostsVisibleForActor(actor),
+    ]);
 
     await recordRequestAuditBestEffort(request, {
       action: "cycle_count.closed",
@@ -102,7 +106,7 @@ export class CycleCountController {
     });
 
     return {
-      data: toVarianceReportDto(report),
+      data: toVarianceReportDto(report, costsVisible),
     };
   }
 

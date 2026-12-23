@@ -23,16 +23,20 @@ export class InventoryController {
 
   async listItems(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.listItems(actor, request.query as Record<string, unknown>);
+    const [result, costsVisible] = await Promise.all([
+      service.listItems(actor, request.query as Record<string, unknown>),
+      service.resolveCostsVisible(actor),
+    ]);
 
     return {
-      body: toInventoryItemListDto(result),
+      body: toInventoryItemListDto(result, costsVisible),
     };
   }
 
   async createItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.createItem(actor, request.body ?? {});
+    const costsVisible = await service.resolveCostsVisible(actor);
 
     await recordRequestAuditBestEffort(request, {
       action: "inventory_item.created",
@@ -48,16 +52,19 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
   async getItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.getItem(actor, readRouteParam(request.params.itemId));
+    const [item, costsVisible] = await Promise.all([
+      service.getItem(actor, readRouteParam(request.params.itemId)),
+      service.resolveCostsVisible(actor),
+    ]);
 
     return {
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
@@ -65,6 +72,7 @@ export class InventoryController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
     const item = await service.updateItem(actor, readRouteParam(request.params.itemId), body);
+    const costsVisible = await service.resolveCostsVisible(actor);
 
     const deactivating = body.is_active === false || body.isActive === false;
 
@@ -81,7 +89,7 @@ export class InventoryController {
     });
 
     return {
-      data: toInventoryItemDto(item),
+      data: toInventoryItemDto(item, costsVisible),
     };
   }
 
@@ -134,16 +142,20 @@ export class InventoryController {
 
   async listMovements(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.listMovements(actor, request.query as Record<string, unknown>);
+    const [result, costsVisible] = await Promise.all([
+      service.listMovements(actor, request.query as Record<string, unknown>),
+      service.resolveCostsVisible(actor),
+    ]);
 
     return {
-      body: toStockMovementListDto(result),
+      body: toStockMovementListDto(result, costsVisible),
     };
   }
 
   async createMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const outcome = await service.createMovement(actor, request.body ?? {});
+    const costsVisible = await service.resolveCostsVisible(actor);
 
     if (outcome.kind === "transfer") {
       const { from, to } = outcome.transfer;
@@ -167,7 +179,7 @@ export class InventoryController {
 
       return {
         status: 201,
-        data: toStockTransferDto(outcome.transfer),
+        data: toStockTransferDto(outcome.transfer, costsVisible),
       };
     }
 
@@ -189,7 +201,7 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toStockMovementDto(movement),
+      data: toStockMovementDto(movement, costsVisible),
     };
   }
 
@@ -200,6 +212,7 @@ export class InventoryController {
       readRouteParam(request.params.movementId),
       request.body ?? {},
     );
+    const costsVisible = await service.resolveCostsVisible(actor);
 
     await recordRequestAuditBestEffort(request, {
       action: "stock_movement.reversed",
@@ -215,16 +228,19 @@ export class InventoryController {
 
     return {
       status: 201,
-      data: toStockReverseDto(movements),
+      data: toStockReverseDto(movements, costsVisible),
     };
   }
 
   async getMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const movement = await service.getMovement(actor, readRouteParam(request.params.movementId));
+    const [movement, costsVisible] = await Promise.all([
+      service.getMovement(actor, readRouteParam(request.params.movementId)),
+      service.resolveCostsVisible(actor),
+    ]);
 
     return {
-      data: toStockMovementDto(movement),
+      data: toStockMovementDto(movement, costsVisible),
     };
   }
 

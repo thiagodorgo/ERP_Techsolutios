@@ -51,6 +51,14 @@ export type InventoryActorContext = {
 };
 
 /**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolve se o ator ENXERGA custo/preço do estoque.
+ * `true` = alcance de organização inteira (lê a empresa toda); `false` = restrito por pátio/filial (custo
+ * vira `null` na resposta e custo enviado em create/update é recusado). SEM resolvedor o serviço assume
+ * `true` (fail-open compatível com memória e com suítes legadas que montam o serviço sem escopo).
+ */
+export type ResolveCostsVisible = (actor: InventoryActorContext) => Promise<boolean>;
+
+/**
  * Catalog item. The BALANCE IS NEVER A FIELD HERE (R7.1): saldo is derived from
  * the movement ledger (Σ quantidade_sinalizada) and surfaced only through
  * `InventoryItemWithSaldo`. `avgCost` is the moving average maintained on
@@ -558,5 +566,31 @@ export function stockBaixaReversedError(): InventoryError {
     "STOCK_MOVEMENT_CONFLICT",
     "stock_baixa_reversed",
     "A baixa desta origem já foi estornada — re-baixar exige uma nova entidade (efeito one-shot, ledger imutável).",
+  );
+}
+
+/**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — usuário restrito enviando `purchase_price`, `sale_price`
+ * ou custo em create/update de item. A recusa vem ANTES de qualquer gravação (C-04): nada é persistido.
+ */
+export function costFieldsForbidden(): InventoryError {
+  return new InventoryError(
+    403,
+    "FORBIDDEN",
+    "cost_fields_forbidden",
+    "Este usuário não pode informar custo ou preço (alcance restrito por pátio/filial).",
+  );
+}
+
+/**
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — o ranking por valor (consumption-ranking) revela o valor
+ * pela própria ordem; só quem vê a organização inteira consulta. 403 `organization_scope_required`.
+ */
+export function organizationScopeRequired(): InventoryError {
+  return new InventoryError(
+    403,
+    "FORBIDDEN",
+    "organization_scope_required",
+    "Esta consulta revela valor pela ordem e exige alcance de organização inteira.",
   );
 }

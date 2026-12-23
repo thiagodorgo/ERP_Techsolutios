@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Chip, Input, Modal, Select } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { INVENTORY_ITEM_TYPE_OPTIONS, interpretInventoryItemSubmitError, parsePtBrNumber, validateInventoryItem } from "../inventory.adapter";
+import { buildInventoryItemPayload, INVENTORY_ITEM_TYPE_OPTIONS, interpretInventoryItemSubmitError, parsePtBrNumber, validateInventoryItem } from "../inventory.adapter";
 import { createInventoryItem, updateInventoryItem } from "../inventory.service";
 import type {
   InventoryApiContext,
@@ -78,11 +78,14 @@ function toNumberInputValue(value: number | null | undefined): string {
 export function InventoryItemFormModal({
   item,
   context,
+  costsVisible,
   onClose,
   onSaved,
 }: {
   readonly item: InventoryItem | null;
   readonly context: InventoryApiContext;
+  /** B-SEG-ORCAMENTO-ESTOQUE-PATIO — false esconde e NÃO envia Compra/Venda (restrito por pátio/filial). */
+  readonly costsVisible: boolean;
   readonly onClose: () => void;
   readonly onSaved: (saved?: InventoryItem) => void;
 }) {
@@ -141,21 +144,7 @@ export function InventoryItemFormModal({
     }
     setFieldErrors({});
 
-    const payload: InventoryItemCreatePayload = {
-      sku: draft.sku,
-      name: draft.name,
-      unit: draft.unit,
-      minQuantity: draft.minQuantity,
-      maxQuantity: draft.maxQuantity,
-      leadTimeDays: draft.leadTimeDays,
-      safetyStock: draft.safetyStock,
-      itemType,
-      isFuel,
-      // Preços em Decimal(12,2); EQUIPAMENTO grava null (não tem compra/venda).
-      purchasePrice: isProduct ? draft.purchasePrice ?? null : null,
-      salePrice: isProduct ? draft.salePrice ?? null : null,
-      description: draft.description ?? null,
-    };
+    const payload: InventoryItemCreatePayload = buildInventoryItemPayload(draft, costsVisible);
 
     setSaving(true);
     try {
@@ -307,7 +296,7 @@ export function InventoryItemFormModal({
               helper="Opcional. Teto de armazenagem."
             />
 
-            {isProduct ? (
+            {isProduct && costsVisible ? (
               <>
                 <Field
                   id={FIELD_ID.purchasePrice}
