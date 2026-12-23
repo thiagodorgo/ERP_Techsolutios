@@ -4,7 +4,8 @@ import { withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
-import { linkedYardIdsTx, lockLedgerAccountsTx, lockOpenCashSessionsTx } from "./financial-entry-prisma.repository.js";
+import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import { linkedYardIdsTx, lockOpenCashSessionsTx } from "./financial-entry-prisma.repository.js";
 import { accountInactiveError, currencyMismatchError } from "./financial-entry.repository.js";
 import type { FinancialSettlementBatchUow, SettlementBatchTransaction } from "./financial-settlement-batch.repository.js";
 import { clientActionCollisionError, settlementBatchTimeoutError, type SettlementBatchStatus } from "./financial-settlement-batch.types.js";
@@ -20,16 +21,17 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
 
   async run<T>(tenantId: string, work: (ctx: SettlementBatchTransaction) => Promise<T>): Promise<T> {
     try {
-      return await withTenantRlsBudget(this.prisma, tenantId, this.budget, (tx) =>
-        work({ fin: createFinancialUowContextForTx(tx, tenantId, this.prisma), ...this.own(tx) }),
-      );
+      return await withTenantRlsBudget(this.prisma, tenantId, this.budget, (tx) => {
+        const fin = createFinancialUowContextForTx(tx, tenantId, this.prisma);
+        return work({ fin, ...this.own(tx, fin) });
+      });
     } catch (error) {
       if (isTimeout(error)) throw settlementBatchTimeoutError();
       throw error;
     }
   }
 
-  private own(tx: Prisma.TransactionClient): Omit<SettlementBatchTransaction, "fin"> {
+  private own(tx: Prisma.TransactionClient, fin: FinancialUowContext): Omit<SettlementBatchTransaction, "fin"> {
     return {
       canAccessYard: async (tenantId, userId, yardId) =>
         canAccessRequiredYard(await readEffectiveReachInTx(tx, { tenantId, userId }), yardId),
@@ -57,8 +59,8 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
       linkedYardIds: (tenantId, accountId) => linkedYardIdsTx(tx, tenantId, accountId),
       lockCashSessions: (tenantId, yardId, accountIds, required) => lockOpenCashSessionsTx(tx, tenantId, yardId, accountIds, required),
       // ET-3 b — a mesma reserva com trava do lançamento, com todas as contas do lote de uma vez, em ordem de id.
-      reserveAccounts: async (tenantId, currency, accountIds) => {
-        const accounts = await lockLedgerAccountsTx(tx, tenantId, accountIds);
+      reserveAccounts: async (_tenantId, currency, accountIds) => {
+        const accounts = await fin.reserveLedgerAccounts(accountIds);
         if (accounts.some((account) => !account.is_active)) throw accountInactiveError();
         if (accounts.some((account) => account.currency !== currency)) throw currencyMismatchError();
       },

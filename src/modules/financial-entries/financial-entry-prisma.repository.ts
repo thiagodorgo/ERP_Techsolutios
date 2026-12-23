@@ -65,28 +65,8 @@ export async function lockOpenCashSessionsTx(
   return byAccount;
 }
 
-type LedgerAccountRow = { readonly id: string; readonly is_active: boolean; readonly currency: string };
-
-/**
- * A reserva da conta, escrita uma vez só (B-J4, ET-3 b): o lançamento reserva a dele, o lote reserva todas de uma vez.
- * FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
- * Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT.
- */
-export async function lockLedgerAccountsTx(
-  client: PrismaExecutor,
-  tenantId: string,
-  accountIds: readonly string[],
-): Promise<readonly [LedgerAccountRow, ...LedgerAccountRow[]]> {
-  const ids = [...new Set(accountIds.map((id) => id.toLowerCase()))];
-  const [first, ...others] = await client.$queryRaw<LedgerAccountRow[]>(Prisma.sql`
-    SELECT id, is_active, currency FROM financial_accounts
-    WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
-    ORDER BY id
-    FOR SHARE
-  `);
-  if (first === undefined || others.length + 1 !== ids.length) throw invalidAccountReferenceError();
-  return [first, ...others];
-}
+/** A conta como a reserva a leu, já travada. */
+export type LedgerAccountRow = { readonly id: string; readonly is_active: boolean; readonly currency: string };
 
 /** B-J4 (EC-4) — trava o caixa do lançamento; false = já fechado. O fechamento trava a mesma linha antes de somar. */
 export async function lockCashSessionIfOpenTx(client: PrismaExecutor, tenantId: string, cashSessionId: string): Promise<boolean> {
@@ -115,6 +95,24 @@ export async function linkedYardIdsTx(client: PrismaExecutor, tenantId: string, 
 export class PrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
   constructor(private readonly client: PrismaExecutor) {}
 
+  /**
+   * A reserva da conta, escrita uma vez só (B-J4, ET-3 b): o lançamento reserva a dele, o lote reserva todas de uma vez.
+   * FOR SHARE: quem lança só precisa que a conta NÃO MUDE até o commit, e dois lançamentos não esperam um pelo outro.
+   * Quem edita ou inativa a conta segue com FOR UPDATE e espera todos. É a última trava antes do INSERT. Mora no
+   * repositório, e não numa função solta, porque ele só nasce ligado à transação que já fixou a organização.
+   */
+  async reserveLedgerAccounts(tenantId: string, accountIds: readonly string[]): Promise<readonly [LedgerAccountRow, ...LedgerAccountRow[]]> {
+    const ids = [...new Set(accountIds.map((id) => id.toLowerCase()))];
+    const [first, ...others] = await this.client.$queryRaw<LedgerAccountRow[]>(Prisma.sql`
+      SELECT id, is_active, currency FROM financial_accounts
+      WHERE tenant_id = ${tenantId}::uuid AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+      ORDER BY id
+      FOR SHARE
+    `);
+    if (first === undefined || others.length + 1 !== ids.length) throw invalidAccountReferenceError();
+    return [first, ...others];
+  }
+
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     // B-J4 (ET-3 a) — o único INSERT de lançamento: dinheiro físico com pátio entra no caixa aberto, e receber o exige.
     // Quem já reservou (o lote) não trava de novo aqui, nem sem caixa: seria depois da conta, fora da ordem de travas.
@@ -127,7 +125,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
           : undefined;
     try {
       if (input.reserveAccount || input.undo) {
-        const [account] = await lockLedgerAccountsTx(this.client, input.tenantId, [input.accountId]);
+        const [account] = await this.reserveLedgerAccounts(input.tenantId, [input.accountId]);
         // F2 — a conta desativada só aceita DESFAZER, e com o motivo escrito; dinheiro novo segue recusado.
         if (!account.is_active && !input.undo) throw accountInactiveError();
         if (!account.is_active && !input.undo?.reason) throw undoReasonRequiredError();
