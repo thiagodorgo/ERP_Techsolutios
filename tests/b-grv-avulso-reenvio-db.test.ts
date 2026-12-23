@@ -26,9 +26,9 @@ import {
 //
 // T-01 primeiro envio 201 / reenvio 200 replayed com UMA auditoria · T-02 a chave é relida em
 // QUALQUER recusa do domínio (conta inativa, mês fechado — E-02), não só na colisão · T-03 corrida
-// no índice único parcial · T-04 erro não repetível (P0001) não vira replay · T-05 mesma chave com
+// no índice único parcial · T-04 o primeiro desfez, o segundo grava · T-05 mesma chave com
 // dado diferente → 409 client_action_conflict opaco · T-06 a chave é por ator e por organização; o
-// título tem o próprio índice · T-07 caracterização: estorno libera a chave, envio sem chave nunca
+// título tem o próprio índice · T-07 caracterização: excluir libera a chave, estornar não; envio sem chave nunca
 // é replay · T-08 deadlock (40P01) repete sozinho e o reenvio devolve o vencedor · T-13 corrida com
 // sessão externa: conta inativada (A) e período fechado (B) ENTRE o r1 e o r2 terminam em replay
 // (M-16), com as caracterizações A2 e B2.
@@ -168,6 +168,8 @@ if (!adminUrl) {
     }
     const baixa = (titleId: string, accountId: string, amount: number, chave?: string) =>
       chamar("POST", `/financial-titles/${titleId}/pay`, { account_id: accountId, amount, payment_method: "pix", ...(chave ? { client_action_id: chave } : {}) });
+    /** Saldo que a tela mostra: abertura de 1000 mais os lançamentos ativos. */
+    const saldo = async (accountId: string) => Number((await chamar("GET", `/financial-accounts/${accountId}/balance`)).data?.balance);
     /** Lançamento avulso pela rota: chave ausente (undefined) = envio sem client_action_id. */
     const avulso = (accountId: string, chave?: string, extra?: Record<string, unknown>, opts?: { readonly userId?: string }) =>
       chamar("POST", "/financial-entries", {
@@ -175,7 +177,7 @@ if (!adminUrl) {
         ...(chave !== undefined ? { client_action_id: chave } : {}),
         ...extra,
       }, opts);
-    return { tenantId, userId: user.id as string, chamar, preparar, conta, titulo, baixa, avulso };
+    return { tenantId, userId: user.id as string, chamar, preparar, conta, titulo, baixa, avulso, saldo };
   }
   type Organizacao = Awaited<ReturnType<typeof semear>>;
   void (null as unknown as Organizacao);
@@ -249,9 +251,14 @@ if (!adminUrl) {
   /**
    * Portão: gatilho de TESTE que prende o escritor em `pg_advisory_xact_lock(K)` no AFTER INSERT de
    * financial_entries — o INSERT já aconteceu (a linha já está no índice único, ainda não cometida)
-   * e a transação segue aberta até `soltar()`.
+   * e a transação segue aberta até `soltar()`. Com `derrubarOPrimeiro`, a primeira transação a passar do portão falha
+   * (P0001) e o banco a desfaz; a sequência que a identifica não volta no rollback.
    */
-  async function comPortao(tenantId: string, corpo: (key: string, soltar: () => Promise<void>) => Promise<void>): Promise<void> {
+  async function comPortao(
+    tenantId: string,
+    corpo: (key: string, soltar: () => Promise<void>) => Promise<void>,
+    opcoes: { readonly derrubarOPrimeiro?: boolean } = {},
+  ): Promise<void> {
     const { Client } = await import("pg");
     const nome = `zz_avulso_portao_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const key = `avulso-reenvio-${tenantId}-${nome}`;
@@ -266,7 +273,9 @@ if (!adminUrl) {
     };
     let erro: unknown;
     try {
-      await runHarnessDdl(admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN PERFORM pg_advisory_xact_lock(hashtext('${key}')); RETURN NEW; END $f$`);
+      if (opcoes.derrubarOPrimeiro) await runHarnessDdl(admin, `CREATE SEQUENCE ${nome}_s`);
+      const queda = opcoes.derrubarOPrimeiro ? `IF nextval('${nome}_s') = 1 THEN RAISE EXCEPTION 'primeiro derrubado' USING ERRCODE = 'P0001'; END IF;` : "";
+      await runHarnessDdl(admin, `CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $f$ BEGIN PERFORM pg_advisory_xact_lock(hashtext('${key}')); ${queda} RETURN NEW; END $f$`);
       await runHarnessDdl(admin, `CREATE TRIGGER ${nome} AFTER INSERT ON financial_entries FOR EACH ROW WHEN (NEW.tenant_id = '${tenantId}'::uuid) EXECUTE FUNCTION ${nome}()`);
       await corpo(key, soltar);
     } catch (error) {
@@ -274,7 +283,7 @@ if (!adminUrl) {
     } finally {
       await soltar();
       await portao.end();
-      await dropHarnessObjects(admin, erro, [`DROP TRIGGER IF EXISTS ${nome} ON financial_entries`, `DROP FUNCTION IF EXISTS ${nome}()`]);
+      await dropHarnessObjects(admin, erro, [`DROP TRIGGER IF EXISTS ${nome} ON financial_entries`, `DROP FUNCTION IF EXISTS ${nome}()`, `DROP SEQUENCE IF EXISTS ${nome}_s`]);
     }
     if (erro !== undefined) throw erro;
   }
@@ -317,8 +326,8 @@ if (!adminUrl) {
     assert.notEqual(r1.replayed, true, "o primeiro envio não é replay");
     const r2 = await o.avulso(accountId, chave);
     assert.deepEqual(
-      { status: r2.status, replayed: r2.replayed, mesmo: r2.data?.id === r1.data?.id, linhas: await lancamentos(accountId), auditorias: await auditsCriados(o.tenantId) },
-      { status: 200, replayed: true, mesmo: true, linhas: 1, auditorias: 1 },
+      { status: r2.status, replayed: r2.replayed, mesmo: r2.data?.id === r1.data?.id, linhas: await lancamentos(accountId), saldo: await o.saldo(accountId), auditorias: await auditsCriados(o.tenantId) },
+      { status: 200, replayed: true, mesmo: true, linhas: 1, saldo: 1005, auditorias: 1 },
     );
   });
 
@@ -373,22 +382,28 @@ if (!adminUrl) {
     });
   });
 
-  test("T-04 · CA-01: erro NÃO repetível (P0001) não vira replay — 500 no 1º, 201 no 2º, reenvio 200 replayed", async () => {
+  test("T-04 · CA-01: o primeiro desfez, o segundo grava — r2 já esperava no índice quando r1 foi derrubado", async () => {
     const o = await semear();
     const accountId = await o.conta();
     const chave = randomUUID();
-    const tentativas = await comConflito(o.tenantId, "P0001", 1, async () => {
-      const r1 = await o.avulso(accountId, chave);
-      assert.equal(r1.status, 500, `P0001 não está na lista de repetição automática: ${JSON.stringify(r1)}`);
-      const r2 = await o.avulso(accountId, chave);
-      assert.equal(r2.status, 201, JSON.stringify(r2));
-      const r3 = await o.avulso(accountId, chave);
+    await comPortao(o.tenantId, async (key, soltar) => {
+      const primeiro = captureSettled(o.avulso(accountId, chave));
+      await waitForOwnAdvisoryWaiters(admin, { applicationName, lockKey: key, minWaiters: 1, label: "r1 no portão depois do INSERT" });
+      const pid = await pidNoPortao(key);
+      const segundo = captureSettled(o.avulso(accountId, chave));
+      const espera = await waitForOwnBlockedOrSettled(admin, { applicationName, blockedBy: pid, loser: segundo, label: "r2 atrás do r1 no índice único" });
+      assert.match(espera, /^bloqueado/, "o segundo tem de esperar o primeiro, não concluir antes");
+      await soltar();
+      const [r1, r2] = [valor(await primeiro), valor(await segundo)];
+      const [linha] = await admin.$queryRawUnsafe("SELECT id::text FROM financial_entries WHERE account_id = $1::uuid", accountId);
       assert.deepEqual(
-        { status: r3.status, replayed: r3.replayed, mesmo: r3.data?.id === r2.data?.id, linhas: await lancamentos(accountId) },
-        { status: 200, replayed: true, mesmo: true, linhas: 1 },
+        { r1: r1.status, motivo: r1.reason, r2: r2.status, replayed: r2.replayed, linhas: await lancamentos(accountId), gravada: linha.id === r2.data?.id },
+        // r1 não teve resposta de negócio: 500 ("não deu para confirmar"), nunca o 400 que manda recomeçar.
+        { r1: 500, motivo: "unknown_error", r2: 201, replayed: null, linhas: 1, gravada: true },
       );
-    });
-    assert.equal(tentativas, 2, "o terceiro envio repete sem INSERT; a sequência não avança");
+      const r3 = await o.avulso(accountId, chave);
+      assert.deepEqual({ status: r3.status, mesmo: r3.data?.id === r2.data?.id, linhas: await lancamentos(accountId) }, { status: 200, mesmo: true, linhas: 1 });
+    }, { derrubarOPrimeiro: true });
   });
 
   test("T-05 · CA-02: mesma chave com dado diferente → 409 client_action_conflict opaco, nada gravado (M-07, M-09)", async () => {
@@ -416,6 +431,8 @@ if (!adminUrl) {
         `variante ${nome}: chave igual com dado diferente é conflito opaco, nunca replay nem sobrescrita`,
       );
     }
+    const moeda = await o.avulso(accountId, chave, { currency: "USD" });
+    assert.deepEqual({ status: moeda.status, reason: moeda.reason }, { status: 422, reason: "currency_mismatch" }, "moeda diferente é recusada como na criação");
     assert.deepEqual({ linhas: await lancamentos(accountId), outra: await lancamentos(conta2) }, { linhas: 1, outra: 0 });
   });
 
@@ -484,7 +501,7 @@ if (!adminUrl) {
     );
   });
 
-  test("T-07 · CA-03: caracterização — estorno libera a chave; envio sem chave nunca é replay (M-03)", async () => {
+  test("T-07 · CA-03: caracterização — excluir libera a chave; envio sem chave nunca é replay (M-03)", async () => {
     const o = await semear();
     const accountId = await o.conta();
     const chave = randomUUID();
@@ -502,6 +519,22 @@ if (!adminUrl) {
       { s1: s1.status, s2: s2.status, nenhumReplayed: s1.replayed !== true && s2.replayed !== true, linhas: await lancamentos(accountId) },
       { s1: 201, s2: 201, nenhumReplayed: true, linhas: 3 },
       "sem chave não há idempotência: dois envios, dois lançamentos",
+    );
+  });
+
+  test("T-07 · CA-01: lançamento ESTORNADO entre os dois envios → reenvio devolve o original, sem dinheiro novo", async () => {
+    const o = await semear();
+    const accountId = await o.conta();
+    const chave = randomUUID();
+    const r1 = await o.avulso(accountId, chave);
+    assert.equal(r1.status, 201, JSON.stringify(r1));
+    const estorno = await o.chamar("POST", `/financial-entries/${r1.data.id}/reverse`, {});
+    assert.equal(estorno.status, 201, JSON.stringify(estorno));
+    const r2 = await o.avulso(accountId, chave);
+    assert.deepEqual(
+      { status: r2.status, mesmo: r2.data?.id === r1.data?.id, linhas: await lancamentos(accountId), saldo: await o.saldo(accountId) },
+      { status: 200, mesmo: true, linhas: 2, saldo: 1000 },
+      "o original continua ativo e com a chave; só ele e o contra-lançamento existem",
     );
   });
 

@@ -172,6 +172,35 @@ test("T-10 em memória: mesma regra, sem auditoria repetida, e detentor sumido p
     assert.equal((await entries.list(ctx, {})).items.length, 1, "a colisão não grava a segunda linha");
   }
 
+  // (c2) dois envios no mesmo instante, em memória: a conferência e a gravação não têm intervalo entre si.
+  {
+    const { entries, accounts } = setup();
+    const ctx = actor();
+    const account = await activeAccount(accounts, ctx);
+    const body = corpoAvulso(account.id, { client_action_id: randomUUID() });
+    const both = await Promise.all([entries.createOrReplay(ctx, body), entries.createOrReplay(ctx, body)]);
+    assert.deepEqual(both.map((r) => r.replayed).sort(), [false, true]);
+    assert.equal(both[0].entry.id, both[1].entry.id);
+    assert.equal((await entries.list(ctx, {})).items.length, 1);
+  }
+
+  // (c3) falha sem resposta de negócio: com chave sai 500 ("não deu para confirmar"); sem chave, o erro de sempre.
+  {
+    const { entries, accounts } = setup();
+    const ctx = actor();
+    const account = await activeAccount(accounts, ctx);
+    const repository = getMemoryFinancialEntryRepositoryForTests();
+    const create = repository.create.bind(repository);
+    const bruto = Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+    repository.create = async () => { throw bruto; };
+    try {
+      await assert.rejects(entries.createOrReplay(ctx, corpoAvulso(account.id, { client_action_id: randomUUID() })), (e: unknown) => isDomainError(e, 500, "unknown_error"));
+      await assert.rejects(entries.createOrReplay(ctx, corpoAvulso(account.id)), (e: unknown) => e === bruto);
+    } finally {
+      repository.create = create;
+    }
+  }
+
   // (d) sem chave nada muda: dois avulsos seguidos sem client_action_id → 2 linhas, ambos gravados.
   {
     const { entries, accounts } = setup();
@@ -416,7 +445,7 @@ test("T-12 toda chave de repetição tem índice sem coluna que pode ser nula", 
   );
 
   // 3) O índice citado no motivo de financial_entries EXISTE, é sólido e cobre a chave do avulso.
-  //    Controle vermelho: antes da migração C-03 (20261224050000) ele não existe.
+  //    Controle vermelho: antes da migração C-03 (20261223140001) ele não existe.
   const avulso = vivos.get("financial_entries_avulso_client_action_active_key");
   assert.ok(avulso, "o índice do avulso citado na exceção de financial_entries não existe nas migrações");
   assert.equal(avulso.tabela, "financial_entries");

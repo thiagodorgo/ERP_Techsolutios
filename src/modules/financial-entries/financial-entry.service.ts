@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
   createMemoryFinancialTitleService,
@@ -346,6 +347,8 @@ const UNDO_EXTRA_DETECTORS = {
   },
 } as const satisfies Record<UndoOwnerId, Record<UndoRoute, UndoExtraDetector>>;
 
+const logger = createLogger();
+
 export class FinancialEntryService {
   constructor(
     private readonly repository: FinancialEntryRepository,
@@ -441,12 +444,27 @@ export class FinancialEntryService {
     }));
   }
 
-  // B-GRV-AVULSO-REENVIO — reenvio de lançamento AVULSO (title_id NULL) com o mesmo client_action_id
-  // NÃO cria um segundo lançamento: se a chave já tem detentor ativo, devolve o vencedor com
-  // replayed=true (HTTP 200); dados diferentes na mesma chave → 409 client_action_conflict OPACO
-  // (nunca details). As validações de domínio rodam DENTRO do try (via create): E-02 — depois de
-  // QUALQUER recusa de domínio a chave é relida, pois o vencedor da corrida pode ter commitado.
+  // B-GRV-AVULSO-REENVIO — reenvio do AVULSO com a mesma `client_action_id`: devolve o lançamento já gravado
+  // (`replayed: true` → HTTP 200) ou recusa com 409 `client_action_conflict` sem detalhes. Sem chave, nada muda.
+  // Com chave, falha SEM resposta de negócio (driver, prazo da transação) pode ter gravado ou não: sai como 500, que a tela
+  // lê como "não deu para confirmar", nunca como o 400 que manda recomeçar com outra chave. O erro original vai para o log.
   async createOrReplay(
+    actor: FinancialEntryActorContext,
+    body: RawRecord,
+  ): Promise<{ readonly entry: FinancialEntry; readonly replayed: boolean }> {
+    try {
+      return await this.createOrReplayLoose(actor, body);
+    } catch (error) {
+      const answered = typeof (error as { readonly statusCode?: unknown } | null)?.statusCode === "number";
+      if (answered || parseOptionalClientActionId(body.client_action_id ?? body.clientActionId) === undefined) throw error;
+      logger.error({ err: error, tenantId: actor.tenantId }, "financial-entries.create: falha sem resposta de negócio num avulso com chave");
+      throw ledgerWriteFailureError();
+    }
+  }
+
+  // As validações de hoje rodam dentro da tentativa (via create): depois de QUALQUER recusa do domínio (conta, mês, colisão)
+  // a chave é relida, porque o outro envio pode ter confirmado no meio (E-02).
+  private async createOrReplayLoose(
     actor: FinancialEntryActorContext,
     body: RawRecord,
   ): Promise<{ readonly entry: FinancialEntry; readonly replayed: boolean }> {
@@ -454,13 +472,9 @@ export class FinancialEntryService {
     const known = clientActionId === undefined ? undefined : await this.findLooseHolder(actor.tenantId, clientActionId);
     if (known !== undefined) return this.replayLooseEntry(actor, known, body);
     try {
-      const entry = await this.create(actor, body);
-      return { entry, replayed: false };
+      return { entry: await this.create(actor, body), replayed: false };
     } catch (error) {
-      // CA-01 (plano / T-04): erro BRUTO do ledger não repetível (ex.: P0001 injetado → P2010) vira
-      // 500 explícito no caminho avulso — nunca o 400 opaco do envelope de rota, nunca replay automático.
-      if (!(error instanceof FinancialEntryError)) throw clientActionId === undefined ? error : ledgerWriteFailureError();
-      if (clientActionId === undefined) throw error;
+      if (clientActionId === undefined || !(error instanceof FinancialEntryError)) throw error;
       const winner = await this.findLooseHolder(actor.tenantId, clientActionId);
       if (winner === undefined) throw error.reason === "duplicate_payment" ? ledgerConflictError() : error;
       return this.replayLooseEntry(actor, winner, body);
@@ -470,7 +484,8 @@ export class FinancialEntryService {
   // O replay do avulso usa SÓ parsers puros (nunca resolveActiveAccount/assertPeriodOpen): conta
   // inativa ou competência fechada NÃO impedem devolver o detentor já gravado (T-02/T-13A/B).
   // "Mesmos dados" = ator, conta, direção, valor, meio, categoria, categoria financeira, descrição e
-  // data de ocorrência (só quando presente na tentativa; ausente → não comparada). UUIDs em
+  // data de ocorrência (só quando presente na tentativa; ausente → não comparada). Moeda informada tem de ser a do
+  // lançamento gravado, como na criação (422 currency_mismatch). UUIDs em
   // minúsculas dos dois lados (os parsers não normalizam caixa). Sem ator no detentor (legado) →
   // nunca é replay: 409 (fail-closed).
   private async replayLooseEntry(
@@ -479,11 +494,12 @@ export class FinancialEntryService {
     body: RawRecord,
   ): Promise<{ readonly entry: FinancialEntry; readonly replayed: true }> {
     const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+    resolveCurrency(body.currency, stored.currency);
     const attempt: LooseEntryAttempt = {
       actorUserId: actor.userId.toLowerCase(),
       accountId: parseRequiredUuid(body.account_id ?? body.accountId, "accountId").toLowerCase(),
       direction: parseDirection(body.direction),
-      looseAmountCents: parseAmount(body.amount),
+      looseAmountCents: Math.round(parseAmount(body.amount) * 100),
       paymentMethod: parsePaymentMethod(body.payment_method ?? body.paymentMethod),
       category: parseOptionalCategory(body.category),
       financialCategoryId: parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId")?.toLowerCase(),
@@ -497,7 +513,7 @@ export class FinancialEntryService {
       createdBy: stored.createdBy?.toLowerCase(),
       accountId: stored.accountId.toLowerCase(),
       direction: stored.direction,
-      looseAmountCents: stored.amount,
+      looseAmountCents: Math.round(stored.amount * 100),
       paymentMethod: stored.paymentMethod,
       category: stored.category ?? undefined,
       financialCategoryId: stored.financialCategoryId?.toLowerCase(),

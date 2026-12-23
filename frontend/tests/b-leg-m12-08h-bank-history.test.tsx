@@ -381,65 +381,70 @@ test("T-27 sucesso avulso aciona onCreated (gatilho de refresh); falha mantém o
 });
 
 // -----------------------------------------------------------------------------------------------------
-// T-11 (B-GRV-AVULSO-REENVIO) — reenvio do lançamento avulso: replay avisa sem duplicar (E-01), 409
-// `client_action_conflict` traduz a mensagem da lista fechada, falha de rede chama onUncertain sem fechar.
+// T-11 (B-GRV-AVULSO-REENVIO)
 // -----------------------------------------------------------------------------------------------------
 
-test("T-11 reenvio avulso: replay avisa sem duplicar, conflito traduz a mensagem fechada, rede chama onUncertain", async () => {
-  const calls: unknown[] = [];
+test("T-11 a tela do avulso fecha na repetição, explica o conflito e a falha incerta", async () => {
+  const UNCERTAIN = /Não deu para confirmar se o lançamento foi gravado\. Tente de novo aqui: ele não será gravado duas vezes\./;
+  const CONFLICT = /Este envio já foi registrado com outros dados\. Confira o extrato antes de tentar de novo\./;
+  const REPLAYED = /Este lançamento já estava gravado; nada foi duplicado\./;
+  const answers: Array<() => unknown> = [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => { throw new ApiError(500, "x", "INTERNAL_SERVER_ERROR", "unknown_error"); },
+    () => { throw new ApiError(409, "x", "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict"); },
+    () => { throw new ApiError(422, "x", "FINANCIAL_ENTRY_UNPROCESSABLE", "period_closed"); },
+    () => ({ entry: ENTRY_FIXTURE.data, replayed: true }),
+  ];
+  const keys: string[] = [];
   const created: unknown[] = [];
-  let uncertainCalls = 0;
+  let rereads = 0;
   const m = await mount(
     React.createElement(LancamentoAvulsoForm, avulsoProps(
       async (payload) => {
-        calls.push(payload);
-        if (calls.length === 3) throw new ApiError(409, "x", "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict");
-        if (calls.length === 4) throw new Error("network down");
-        return { entry: ENTRY_FIXTURE.data, replayed: true };
+        keys.push((payload as { client_action_id: string }).client_action_id);
+        return answers[keys.length - 1]!();
       },
       (entry) => { created.push(entry); },
-      () => { uncertainCalls += 1; },
+      () => { rereads += 1; },
     )),
   );
   try {
-    // (a) REPLAY: o servidor respondeu 200 `replayed: true` — a mesma chave de envio já estava registrada.
     await change(byName(m.container, "conta"), "acc-1");
     await change(byInput(m.container, "valor"), "10,00");
     await change(byName(m.container, "historico"), "cat-historico-1");
+
     await submit(formOf(m.container));
+    assert.match(text(m.container), UNCERTAIN, "rede: a frase diz que não confirmou");
+    assert.equal(rereads, 1, "rede: a página relê a lista uma vez");
 
-    assert.deepEqual(created, [], "replay não aciona onCreated: nada novo foi gravado");
-    assert.equal(uncertainCalls, 0, "replay é resposta confirmada, não incerteza");
-    assert.match(text(m.container), /Este lançamento já estava gravado; nada foi duplicado\./, "aviso E-01 visível");
-    buttonByText(m.container, "Fechar"); // ação primária vira Fechar no replay (falha sozinho se ausente)
+    await submit(formOf(m.container));
+    assert.match(text(m.container), UNCERTAIN, "5xx: mesma frase");
+    assert.equal(rereads, 2);
 
-    // Reenvio após editar o valor conserva a MESMA chave de envio (M-10 morre aqui).
     await change(byInput(m.container, "valor"), "20,00");
     await submit(formOf(m.container));
-    assert.equal(calls.length, 2, "formulário segue aberto após o replay e aceita reenvio");
-    const first = calls[0] as { client_action_id: string };
-    const second = calls[1] as { client_action_id: string };
-    assert.equal(second.client_action_id, first.client_action_id, "reenvio conserva o MESMO client_action_id");
-    assert.deepEqual(created, [], "replay nunca aciona refresh");
+    assert.match(text(m.container), CONFLICT);
+    assert.doesNotMatch(text(m.container), UNCERTAIN);
+    assert.equal(rereads, 3, "conflito: há um lançamento gravado para conferir");
 
-    // (b) CONFLITO: mesma chave com outros dados → 409 `client_action_conflict` traduz a mensagem fechada (M-14 morre aqui).
     await submit(formOf(m.container));
-    assert.equal(calls.length, 3);
-    assert.match(
-      text(m.container),
-      /Este envio já foi registrado com outros dados\. Confira o extrato antes de tentar de novo\./,
-      "mensagem fechada do client_action_conflict (M-14)",
+    assert.equal(rereads, 3, "recusa de negócio não gravou nada: não relê");
+    assert.doesNotMatch(text(m.container), UNCERTAIN);
+
+    await submit(formOf(m.container));
+    assert.match(text(m.container), REPLAYED);
+    assert.equal(rereads, 4, "repetido: a lista passa a mostrar o que já estava gravado");
+    assert.deepEqual(created, [], "repetido não é lançamento novo");
+    assert.deepEqual(
+      elements(formOf(m.container), (el) => el.localName === "button").map((button) => text(button)),
+      ["Fechar"],
+      "um só botão",
     );
-    assert.equal(uncertainCalls, 0, "409 é recusa confirmada, não incerteza");
-    assert.ok(formOf(m.container), "conflito mantém o formulário aberto");
 
-    // (c) REDE: falha sem resposta HTTP = desfecho incerto → a página relê a lista (onUncertain) e o formulário fica aberto.
     await submit(formOf(m.container));
-    assert.equal(calls.length, 4);
-    assert.equal(uncertainCalls, 1, "falha de rede chama onUncertain uma única vez");
-    assert.match(text(m.container), /Sem conexão com o servidor\. Nada foi confirmado; confira e tente de novo\./);
-    assert.ok(formOf(m.container), "incerteza mantém o formulário aberto para reenvio");
-    assert.deepEqual(created, [], "incerteza não confirma criação");
+    assert.equal(keys.length, 5, "depois do aviso, Enter não envia de novo");
+    assert.equal(new Set(keys).size, 1, "a mesma chave em todo reenvio");
+    assert.match(keys[0]!, /\S{8,}/);
   } finally {
     await m.unmount();
   }

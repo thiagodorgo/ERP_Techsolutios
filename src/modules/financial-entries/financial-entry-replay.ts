@@ -45,7 +45,7 @@ export function isSameActorSameAction(existing: ReplayStored | undefined, attemp
 // "Mesmos dados" = conta, direção, valor, meio de pagamento, categoria, categoria financeira,
 // descrição e — SÓ quando o reenvio traz — a data de ocorrência (ausente no envio original o
 // servidor usou "agora"; ausência não se compara). UUIDs chegam normalizados (minúsculos) pelo
-// serviço; valores monetários na mesma unidade de parseAmount. created_by é anulável em linhas
+// serviço; valor em centavos inteiros. created_by é anulável em linhas
 // legadas: sem ator gravado NÃO há replay (recusa opaca, fail-closed).
 export interface LooseEntryFacts {
   readonly createdBy: string | undefined;

@@ -90,12 +90,14 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
   yard_settlement_entry_immutable:
     "Este recebimento é a quitação de um veículo no pátio e não se desfaz pelo Financeiro. Nada foi alterado. Se a quitação estiver errada, não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo.",
   ledger_conflict_retry: "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
-  // B-GRV-AVULSO-REENVIO — mesma chave de envio com dados diferentes: nada foi gravado de novo; opaco por desenho.
   client_action_conflict: "Este envio já foi registrado com outros dados. Confira o extrato antes de tentar de novo.",
 };
 
 const GENERIC = "Não foi possível concluir a operação. Recarregue a tela e tente de novo.";
 const NETWORK = "Sem conexão com o servidor. Nada foi confirmado; confira e tente de novo.";
+/** B-GRV-AVULSO-REENVIO — lançamento avulso sem resposta útil (rede ou 5xx). Só é verdade ali: o reenvio repete a chave. */
+export const LOOSE_ENTRY_UNCERTAIN_MESSAGE =
+  "Não deu para confirmar se o lançamento foi gravado. Tente de novo aqui: ele não será gravado duas vezes.";
 
 function isListed(reason: string | undefined): reason is FinanceUiErrorReason {
   return typeof reason === "string" && (FINANCE_UI_ERROR_REASONS as readonly string[]).includes(reason);

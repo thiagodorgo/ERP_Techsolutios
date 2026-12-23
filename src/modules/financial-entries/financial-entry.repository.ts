@@ -253,8 +253,8 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       throw duplicatePaymentError();
     }
     // B-GRV-AVULSO-REENVIO — SIMULA também o novo índice parcial unique (tenant_id, client_action_id)
-    // WHERE title_id IS NULL: o avulso colide no reenvio com a mesma chave, igual à liquidação.
-    if (input.clientActionId != null && input.titleId == null && (await this.findActiveLooseEntryByClientActionId(input.tenantId, input.clientActionId)) !== undefined) {
+    // WHERE title_id IS NULL. Conferência SÍNCRONA: nada pode entrar entre ela e a gravação abaixo.
+    if (input.clientActionId != null && input.titleId == null && this.findActiveLoose(input.tenantId, input.clientActionId) !== undefined) {
       throw duplicatePaymentError();
     }
 
@@ -531,6 +531,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     tenantId: string,
     clientActionId: string,
   ): Promise<FinancialEntry | undefined> {
+    return this.findActiveLoose(tenantId, clientActionId);
+  }
+
+  private findActiveLoose(tenantId: string, clientActionId: string): FinancialEntry | undefined {
     return [...this.entries.values()].find(
       (entry) =>
         entry.tenantId === tenantId &&
@@ -572,7 +576,7 @@ export function ledgerConflictError(): FinancialEntryError {
   return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "ledger_conflict_retry", "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.");
 }
 
-/** B-GRV-AVULSO-REENVIO (CA-01) — erro bruto do ledger NÃO repetível (ex.: P0001 → P2010): 500 explícito, nunca 400 opaco nem replay automático. */
+/** B-GRV-AVULSO-REENVIO — falha sem resposta de negócio num avulso COM chave: 500 ("não deu para confirmar"), e o reenvio da mesma chave resolve. */
 export function ledgerWriteFailureError(): FinancialEntryError {
   return new FinancialEntryError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
 }

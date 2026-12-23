@@ -395,8 +395,7 @@ export function FinanceiroPage() {
             void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
           }}
           onUncertain={() => {
-            // B-GRV-AVULSO-REENVIO: rede/5xx = desfecho incerto (pode ter gravado); relê tudo, mas NÃO fecha o
-            // formulário — o reenvio repete a mesma chave e o servidor decide entre replay (200) e criação (201).
+            // B-GRV-AVULSO-REENVIO: pode haver um lançamento gravado que a lista ainda não mostra; relê tudo, SEM fechar.
             void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
           }}
           onClose={() => setNewEntryOpen(false)}
