@@ -235,7 +235,8 @@ if (!connectionString) {
 
     await t.test("a régua do pagamento é a da lista: o que ela mostra paga, o que ela não mostra é recusado", async () => {
       const ana = await professional();
-      const dates = ["2026-11-30T23:59:59.999Z", "2026-12-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z", "2026-12-31T00:00:00.001Z"];
+      // O período é o dia de São Paulo (UTC-3): dezembro vai de 01/12 03:00Z a 01/01 02:59:59.999Z. Um instante antes, as duas bordas, um depois.
+      const dates = ["2026-12-01T02:59:59.999Z", "2026-12-01T03:00:00.000Z", "2027-01-01T02:59:59.999Z", "2027-01-01T03:00:00.000Z"];
       const lines: string[] = [];
       for (const date of dates) lines.push(await commission(ana, date));
       const listed = await call(org, "GET", `/calculations?payee_id=${ana}&from=${december.from}&to=${december.to}&limit=100`);
