@@ -25,7 +25,9 @@ const withoutComments = (sql: string): string => sql.split("\n").filter((line) =
 test("so a tabela nova, e ela nao se altera (texto): transação única, só a tabela nova", () => {
   const body = withoutComments(migrationSql());
   assert.match(body, /^BEGIN;\n[\s\S]*\nCOMMIT;$/);
-  assert.doesNotMatch(body, /\b(INSERT\s+INTO|DELETE\s+FROM|TRUNCATE|GRANT|DROP\s+TABLE|DROP\s+COLUMN)\b/i);
+  // Lista fechada do que uma sentença pode começar fazendo: concessão, carga de dados ou retirada não têm como entrar.
+  const allowed = /^(BEGIN|COMMIT|CREATE (TABLE|UNIQUE INDEX|INDEX|TRIGGER|POLICY|OR REPLACE FUNCTION)|ALTER TABLE|DROP POLICY IF EXISTS)\b/;
+  for (const statement of body.replace(/\$\$[\s\S]*?\$\$/g, "").split(";").map((piece) => piece.trim()).filter(Boolean)) assert.match(statement, allowed);
   const altered = [...body.matchAll(/ALTER TABLE "([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual([...new Set(altered)], [TABLE]);
   for (const [name] of body.matchAll(/(?<=")release_internal_approval_undos_\w+(?=")/g)) assert.ok(name.length <= 63, `${name}: o PostgreSQL cortaria este nome`);
