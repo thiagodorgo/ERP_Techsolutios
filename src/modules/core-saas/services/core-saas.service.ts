@@ -10,6 +10,7 @@ import {
   type RoleDefinition,
   validateRole,
 } from "../permissions/catalog.js";
+import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
 import {
   CoreSaasError,
   type AuditEvent,
@@ -601,6 +602,7 @@ export class CoreSaasRegistry {
     if (Number.isNaN(startsAt.getTime()) || (expiresAt && (Number.isNaN(expiresAt.getTime()) || expiresAt <= startsAt))) {
       throw new CoreSaasError(400, "BAD_REQUEST", "invalid_grant_validity", "Invalid grant validity.");
     }
+    assertTenantMayGrant(permission, input.effect);
     const key = `${input.tenantId}:${input.userId}:${permission}:${input.effect}`;
     const previous = this.permissionGrants.get(key);
     const now = new Date();
