@@ -321,11 +321,12 @@ export function formatCommissionCount(value: number | null | undefined): string 
   return Math.trunc(value).toLocaleString("pt-BR");
 }
 
+// Data pura mostra-se como veio; instante, no dia de São Paulo (em UTC, o que aconteceu depois das 21:00 aparecia no dia seguinte).
 export function formatCommissionDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(date);
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? "UTC" : "America/Sao_Paulo" }).format(date);
 }
 
 // Rótulo do período para subtítulos/cabeçalhos ("01/06/2026 – 30/06/2026", ou aberto).
