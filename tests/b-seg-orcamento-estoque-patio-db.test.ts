@@ -22,8 +22,8 @@ type Json = Record<string, any>;
 type Pessoa = { readonly userId: string; readonly headers: Record<string, string> };
 type Resposta = { readonly status: number; readonly corpo: Json; readonly texto: string };
 
-// Chave cujo nome fala de dinheiro. `costsVisible` é o aviso, não um valor.
-const CHAVE_DE_VALOR = /cost|price|value|amount|custo|preco/i;
+// Chave cujo nome fala de dinheiro. `costsVisible` é o aviso, não um valor; `custody...` é quem guarda, não custo.
+const CHAVE_DE_VALOR = /cost|price|value|amount|custo(?!d)|preco/i;
 
 function valores(corpo: unknown, caminho = ""): Array<{ readonly caminho: string; readonly valor: unknown }> {
   if (corpo === null || typeof corpo !== "object") return [];
