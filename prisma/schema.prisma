@@ -2159,6 +2159,7 @@ model Attachment {
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
+  authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -5512,9 +5513,17 @@ model ProcessExit {
   debt_snapshot       Json?
   created_by          String?  @db.Uuid
   created_at          DateTime @default(now()) @db.Timestamptz(6)
+  // B-SAIDA-SEM-AUTORIZACAO — o documento que autorizou a saída para outro destino; NULL = ato antigo ou de outro tipo.
+  authorization_document_id   String? @db.Uuid
+  authorization_document_kind String?
+  authorization_reference     String?
+  authorization_issuer_name   String?
+  authorization_issuer_body   String?
+  same_person_reason          String?
 
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  authorization_document Attachment? @relation("ProcessExitAuthorizationDocument", fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_authorization_document_fkey")
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
   auction_pickups  AuctionPickup[]
 
@@ -5524,6 +5533,7 @@ model ProcessExit {
   @@index([tenant_id, destination_type])
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
+  @@index([tenant_id, authorization_document_id])
   @@map("process_exits")
 }
 

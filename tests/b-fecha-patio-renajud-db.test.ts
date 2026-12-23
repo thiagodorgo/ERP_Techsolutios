@@ -14,6 +14,7 @@ import type { Prisma } from "@prisma/client";
 import type { ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { buildApplicationName, captureSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 import type { EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
 
 const baseUrl = process.env.DATABASE_URL;
 
@@ -170,9 +171,17 @@ if (!baseUrl) {
     outcomeOf(impound().moveSpotAtomic({ tenantId: org.tenantId, processId, fromSpotId, toSpotId, occurredAt: new Date() }));
   const vacate = (org: Organization, processId: string, spotId: string) =>
     outcomeOf(impound().vacateSpotAtomic({ tenantId: org.tenantId, processId, spotId, occurredAt: new Date() }));
-  const otherDestination = (org: Organization, processId: string) => outcomeOf(impound().performOtherDestinationExit({
-    tenantId: org.tenantId, processId, destinationType: "OTHER", exitAt: new Date(), recordedAt: new Date(), reason: "Retirada documentada", actorId: org.userId,
-  }));
+  /** A saída relê, sob a trava, o alcance de quem autoriza: só quem passa por ela recebe a organização inteira. */
+  const reachAll = (org: Organization) => admin.$executeRaw`
+    INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+    VALUES (${org.tenantId}::uuid, ${org.userId}::uuid, 'ORGANIZATION', ${org.userId}::uuid, ${org.userId}::uuid) ON CONFLICT DO NOTHING`;
+  const otherDestination = async (org: Organization, processId: string) => {
+    await reachAll(org);
+    const authorization = await exitAuthorization({ tenantId: org.tenantId }, processId, admin);
+    return outcomeOf(impound().performOtherDestinationExit({
+      tenantId: org.tenantId, processId, destinationType: "OTHER", exitAt: new Date(), recordedAt: new Date(), reason: "Retirada documentada", actorId: org.userId, authorization,
+    }));
+  };
 
   const RELEASE = "409 release_renajud_active";
   const EXIT = "409 exit_blocked_by_renajud";
@@ -477,13 +486,13 @@ if (!baseUrl) {
     }
     assert.deepEqual(transitions, expected);
 
-    // Organização B: o mesmo caminho, sem Renajud nela, troca de pátio.
+    // Organização B: o mesmo caminho, sem Renajud nela. Quem recusa é o fechamento da troca de pátio, não o Renajud da outra.
     const other = await organization();
     const [C, D] = [await yard(other), await yard(other)];
     const moving = await processIn(other, "ACTIVE_CUSTODY");
     await assign(other, moving, C.spots[0]!);
-    assert.equal(await move(other, moving, C.spots[0]!, D.spots[0]!), "passou");
-    assert.equal((await processRow(moving)).yardId, D.yardId);
+    assert.equal(await move(other, moving, C.spots[0]!, D.spots[0]!), "409 yard_transfer_unavailable");
+    assert.equal((await processRow(moving)).yardId, C.yardId);
   });
 
   test("RENAJUD-17 -db: Renajud confirmado depois de abrir e antes de travar impede a saída", async () => {
@@ -647,9 +656,7 @@ if (!baseUrl) {
     }
 
     // Pela rota: campos de venda no corpo do pedido não fazem um leiloado.
-    await admin.$executeRaw`
-      INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
-      VALUES (${org.tenantId}::uuid, ${org.userId}::uuid, 'ORGANIZATION', ${org.userId}::uuid, ${org.userId}::uuid)`;
+    await reachAll(org);
     const { app } = await import("../src/app.js");
     const server = app.listen(0);
     try {
@@ -657,7 +664,7 @@ if (!baseUrl) {
       const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${withoutSale}/exits`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-tenant-id": org.tenantId, "x-user-id": org.userId, "x-role": "manager" },
-        body: JSON.stringify({ destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", sold_amount: "100.00", winner_ref: "Arrematante 1", outcome: "SOLD" }),
+        body: JSON.stringify({ destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", ...(await authorizedExit({ tenantId: org.tenantId }, withoutSale, admin)), sold_amount: "100.00", winner_ref: "Arrematante 1", outcome: "SOLD" }),
       });
       const body = await response.json() as { error?: { reason?: string } };
       assert.equal(`${response.status} ${body.error?.reason}`, PICKUP);

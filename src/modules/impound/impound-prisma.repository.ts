@@ -4,6 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
@@ -12,11 +14,34 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-identity-prisma.repository.js";
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
-import { assertPhysicalExitAllowedTx, rethrowPhysicalExit } from "./impound-renajud.js";
+import {
+  acceptedExitDocumentTypes,
+  exitChargesMissing,
+  exitDebtSnapshot,
+  exitDebtsUnsettled,
+  exitNoChargesPosted,
+  exitNotFound,
+  exitRetryError,
+  leavesOwing,
+  policeReportIsSeizure,
+  releaseDocumentRequired,
+  sameNumber,
+  secondPersonRequired,
+  summarizeExitDebt,
+  yardTransferUnavailable,
+  type ExitDebt,
+} from "./impound-exit-authorization.js";
+import { assertPhysicalExitAllowedTx, isPhysicalExit, rethrowPhysicalExit } from "./impound-renajud.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { entryDraftContentMatches, entryDraftRevision, hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { assertLegacyConferenceBeforeExitTx } from "./legacy-exit-guard.js";
+import {
+  acceptedCustodyDocuments,
+  custodyDocumentProofSelect,
+  legacyCheckByWhere,
+  storedCustodyDocumentWhere,
+} from "../release/custody-document-proof.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
   applyInspectionCorrection,
@@ -109,13 +134,15 @@ import type {
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   OtherDestinationExitInput,
+  ExitAuthorization,
+  RefusedExitDebtInput,
   ProcessExit,
   UpdateImpoundProcessInput,
   UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, OPEN_PROCESS_STATUSES, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import { assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
@@ -1888,8 +1915,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     // Quem anulava segurava o processo: a vaga não pode nascer ocupada por um anulado.
     if (locked.status === "CANCELLED") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_voided", "O processo foi anulado e não ocupa vaga.");
+    if (locked.status === "TRANSFERRED_OUT") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_left_yard", "O veículo já saiu do pátio e não ocupa vaga."); // EXITED_TAKES_NO_SPOT
     // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId } });
+    this.assertYardKept(locked, yardId);
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: yardId, updated_by: input.actorId }) });
     // (3) append SPOT_ASSIGNED — falha aqui rola back a alocação (mesma tx; sem vaga órfã).
     const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
@@ -1929,6 +1958,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     // O gatilho já recusou dentro do módulo de pátio; esta chamada vale se um dia a vaga deixar de ser escrita antes.
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { yardId: toYardId } });
+    this.assertYardKept(locked, toYardId);
     if (crossYard) {
       await this.client.impoundProcess.update({ where: { id: input.processId }, data: compact({ yard_id: toYardId, updated_by: input.actorId }) });
     }
@@ -1939,6 +1969,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
     return process;
+  }
+
+  // Depois da chegada ninguém muda o veículo de pátio pela vaga. A recusa desfaz a vaga, na mesma transação.
+  private assertYardKept(locked: Pick<LockedProcessRow, "status" | "yard_id">, toYardId: string | undefined): void {
+    const status = locked.status as ImpoundStatus;
+    if (isPhysicalExit({ from: { status, yardId: locked.yard_id }, to: { yardId: toYardId } })) throw yardTransferUnavailable(); // YARD_CHANGE_CLOSED
   }
 
   async holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult> {
@@ -2310,15 +2346,25 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
   // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
   // (origin_process_id) e ocupa a vaga de destino ? tudo na mesma tx (A2/A4).
+  //
+  // B-SAIDA-SEM-AUTORIZACAO — tudo é conferido aqui, sob a trava: alcance, origem, bloqueio, conferência do antigo, Renajud,
+  // documento, segunda pessoa e dívida. Ordem das travas: vaga, processo, pátio, pessoa (a da troca de vaga e a da cobrança).
   async performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
+    // EXIT_BEFORE_LOCK
+    const lockedSpots = await this.occupiedSpotIds(input, true);
     const locked = await this.lockProcess(input.tenantId, input.processId);
-    if (!locked) {
-      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
+    if (!locked) throw exitNotFound();
+    if (JSON.stringify(await this.occupiedSpotIds(input, false)) !== JSON.stringify(lockedSpots)) throw exitRetryError(); // EXIT_SPOT_FIRST
+    const scopeUnderLock = await this.readExitScopeForShare(input, locked.yard_id);
+    if (!canAccessRequiredYard(scopeUnderLock, locked.yard_id)) throw exitNotFound(); // EXIT_SCOPE_UNDER_LOCK
     assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_OTHER_DESTINATION
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "TRANSFERRED_OUT" } }); // renajud exits prisma
+    const authorization = await this.confirmExitAuthorization(input);
+
+    const exitId = randomUUID();
+    const { debt, towIncreaseCents } = await this.settleExitDebt(input, exitId);
 
     let destinationYardId: string | undefined;
     let destinationSpotId: string | undefined;
@@ -2350,6 +2396,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
     const exitRow = await this.client.processExit.create({
       data: {
+        id: exitId,
         tenant_id: input.tenantId,
         process_id: input.processId,
         kind: "OTHER_DESTINATION",
@@ -2360,16 +2407,27 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         exit_at: input.exitAt,
         recorded_at: input.recordedAt,
         reason: input.reason,
+        debt_open_amount: debt.openAmount,
+        debt_snapshot: exitDebtSnapshot(debt, towIncreaseCents, input.recordedAt) as Prisma.InputJsonValue,
+        authorization_document_id: authorization.documentId,
+        authorization_document_kind: authorization.kind,
+        authorization_reference: authorization.reference,
+        authorization_issuer_name: authorization.issuerName ?? null,
+        authorization_issuer_body: authorization.issuerBody ?? null,
+        same_person_reason: authorization.samePersonReason ?? null,
         created_by: input.actorId ?? null,
       },
     });
 
+    // A conta foi até a hora do registro: o congelamento é essa hora, e a data digitada fica no ato como informação.
     await this.client.impoundProcess.update({
       where: { id: input.processId },
-      data: { status: "TRANSFERRED_OUT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },
+      data: { status: "TRANSFERRED_OUT", ...(locked.frozen_at ? {} : { frozen_at: input.recordedAt }) },
     });
 
-    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+    // Diária e reajuste gravam na trilha do veículo: a ponta lida no começo já não é a última.
+    const head = (await this.lockProcess(input.tenantId, input.processId)) ?? locked;
+    const appended = await this.insertEventTx(input.tenantId, input.processId, head.custody_seq_head, head.custody_hash_head, {
       type: "STATUS_CHANGE",
       payload: { from: locked.status, to: "TRANSFERRED_OUT", reason: input.reason },
       occurredAt: input.recordedAt,
@@ -2401,11 +2459,111 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderReference: exitRow.order_reference ?? undefined,
       debtOpenAmount: exitRow.debt_open_amount?.toFixed(2),
       debtSnapshot: (exitRow.debt_snapshot ?? null) as ProcessExit["debtSnapshot"],
+      authorization,
       createdBy: exitRow.created_by ?? undefined,
       createdAt: exitRow.created_at,
     };
 
     return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
+  }
+
+  private async occupiedSpotIds(input: { readonly tenantId: string; readonly processId: string }, lock: boolean): Promise<readonly string[]> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM yard_spots
+      WHERE tenant_id = ${input.tenantId}::uuid AND current_process_id = ${input.processId}::uuid
+      ORDER BY id ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
+    `;
+    return rows.map((row) => row.id);
+  }
+
+  // Relido sob a trava: a concessão pode ter mudado entre o portão da rota e a gravação (mesma ordem da liberação).
+  private async readExitScopeForShare(
+    input: Pick<OtherDestinationExitInput, "tenantId" | "actorId">,
+    yardId: string | null,
+  ): Promise<EffectiveUserAccessScope> {
+    if (yardId) {
+      await this.client.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${yardId}::uuid FOR SHARE`;
+    }
+    const users = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.actorId}::uuid FOR SHARE
+    `;
+    if (users.length === 0) throw exitNotFound();
+    return resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
+      { tenantId: input.tenantId, userId: input.actorId },
+    );
+  }
+
+  // Documento, boletim e segunda pessoa pela régua da autorização da liberação (custody-document-proof), sob a mesma trava.
+  private async confirmExitAuthorization(input: OtherDestinationExitInput): Promise<ExitAuthorization> {
+    const { authorization } = input;
+    const proof = {
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentId: authorization.documentId,
+      types: acceptedExitDocumentTypes(authorization.kind),
+    };
+    const rows = await this.client.attachment.findMany({ where: storedCustodyDocumentWhere(proof), select: custodyDocumentProofSelect });
+    if (acceptedCustodyDocuments(rows, proof).length === 0) throw releaseDocumentRequired(); // EXIT_NEEDS_DOCUMENT
+    if (authorization.kind === "POLICE_REPORT") {
+      const process = await this.findProcessById(input.tenantId, input.processId);
+      const seizureNumbers = [process?.incidentReportNumber, process?.authorityCaseNumber];
+      if (sameNumber(authorization.reference, seizureNumbers)) throw policeReportIsSeizure(); // SEIZURE_IS_NOT_POLICE_REPORT
+    }
+    const ownCheck = { tenantId: input.tenantId, processId: input.processId, userId: input.actorId };
+    const checkedLegacy = (await this.client.legacyBilledPeriodCheck.count({ where: legacyCheckByWhere(ownCheck) })) > 0;
+    if (checkedLegacy && !authorization.samePersonReason) throw secondPersonRequired(); // EXIT_NEEDS_SECOND_PERSON
+    return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
+  }
+
+  // Diárias e guincho até a hora do registro; depois, tudo pago ou alguém que mandou por escrito (ou furto).
+  private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
+    const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
+    const act = { tenantId: input.tenantId, processId: input.processId, actorId: input.actorId };
+    const exitDebtAt = input.recordedAt; // EXIT_DEBT_UNTIL_NOW
+    const closing = await closeDailiesInReleaseTransaction({ ...act, occurredAt: exitDebtAt }, this.client); // EXIT_POSTS_DUE_DAILIES
+    if (closing.errors > 0) throw exitChargesMissing();
+    const mayOwe = leavesOwing(input);
+    const tow = await reconcileRemovalToExitInReleaseTransaction({ ...act, releaseId: exitId, occurredAt: exitDebtAt }, this.client, { readOnly: !mayOwe }); // TOW_INCREASE_IS_POSTED
+    const towDue = !mayOwe && tow.deltaCents > 0; // EXIT_COUNTS_TOW_INCREASE
+    const debt = await this.readOpenDebtTx(input); // EXIT_DEBT_AFTER_LOCK
+    if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
+    const settled = debt.isSettled && !towDue; // EXIT_DEBT_UNDER_LOCK
+    if (!settled && !mayOwe) throw exitDebtsUnsettled(); // DEBT_NEEDS_ORDER
+    return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
+  }
+
+  private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
+    const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
+      import("../charging/charge.service.js"),
+      import("../release/release-legacy-billed-period.js"),
+    ]);
+    const rows = await this.client.processCharge.findMany({
+      where: { tenant_id: input.tenantId, process_id: input.processId },
+      select: { id: true, kind: true, total_amount: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
+    });
+    // Só os campos que a conta do extrato lê.
+    const lines = rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      totalAmount: row.total_amount.toFixed(2),
+      settledAt: row.settled_at ?? undefined,
+      clientActionId: row.client_action_id ?? undefined,
+      adjustmentOfChargeId: row.adjustment_of_charge_id ?? undefined,
+    })) as unknown as readonly ProcessCharge[];
+    const legacy = await readLegacyBilledPeriodTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
+    const dailyCount = lines.filter((line) => line.kind === "DAILY").length;
+    return summarizeExitDebt(lines, publicDueCents(lines), isLegacyPaidInFull(legacy, dailyCount));
+  }
+
+  // A dívida da saída recusada vira cobrança a pagar. Só com o processo ainda na situação de onde se sai: se outra saída já
+  // concluiu, não lança nada. Repetir não duplica: a conta é sempre o que falta, sob a mesma trava.
+  async postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked || !(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(locked.status)) return; // REFUSED_DEBT_ONLY_IN_YARD
+    const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
+    await closeDailiesInReleaseTransaction(input, this.client);
+    await reconcileRemovalToExitInReleaseTransaction({ ...input, releaseId: randomUUID() }, this.client);
   }
 
   // B-LEG-M01-01b — saída judicial numa ÚNICA tx (wrapper RLS): lock no processo (predicado tenant), revalida a
@@ -2809,6 +2967,17 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   vacateSpotAtomic(input: VacateSpotAtomicInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).vacateSpotAtomic(input));
+  }
+
+  postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
+    // Pode lançar muitas diárias de uma vez: mesmo prazo da correção da entrada.
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, input.tenantId);
+        await new PrismaImpoundRepository(tx).postRefusedExitDebt(input);
+      },
+      { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
+    );
   }
 
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
