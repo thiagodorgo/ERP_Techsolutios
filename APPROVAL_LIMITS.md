@@ -94,6 +94,7 @@ Escalate when any of the following are true:
 ## Revogação de liberação por autoridade (B-LEG-M09-05)
 - A revogação não tem teto financeiro próprio. Exige permissão efetiva `release:revert`, autor diferente de quem aprovou, motivo obrigatório e registro de auditoria com organização, autor, decisão revertida e horário.
 - No console, exige também `impound:transition`; no portal, a credencial deve estar ativa e no escopo autorizado do órgão e das unidades vinculadas. A autorização, o documento e a quitação originais permanecem íntegros; revogar não produz estorno automático.
+- A autorização da saída dada **por dentro** (B-AUTORIZACAO-INTERNA-DESFAZER) tem regra própria e não entra no "autor diferente" acima: quem autorizou desfaz o próprio ato, com motivo, enquanto o veículo não saiu; outra pessoa precisa de `release:revert` e `impound:transition`. Só a autorização cai: nada de dinheiro, prazo ou nota muda. O ato, o motivo e a autorização desfeita ficam na história, que só recebe inclusão, e os outros que autorizam no pátio são avisados.
 
 ## Operational guidance
 - Approval patterns should remain understandable to end users and operators

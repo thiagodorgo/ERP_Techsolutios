@@ -2627,6 +2627,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/release/approve/undo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/release/checks": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

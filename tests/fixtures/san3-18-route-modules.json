@@ -628,6 +628,7 @@
  "POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": "{patios}",
  "POST /api/v1/impound-processes/:processId/reentry": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/approve": "{patios}",
+ "POST /api/v1/impound-processes/:processId/release/approve/undo": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/checks": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/consume": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/for-repair/return": "{patios}",

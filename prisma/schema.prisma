@@ -145,6 +145,7 @@ model Tenant {
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
   release_authority_reversals                ReleaseAuthorityReversal[]
+  release_internal_approval_undos            ReleaseInternalApprovalUndo[]
   suppliers                                 Supplier[]
   financial_accounts                        FinancialAccount[]
   financial_titles                          FinancialTitle[]
@@ -545,6 +546,8 @@ model User {
   external_lookup_calls            ExternalLookupCall[]
   external_lookup_reservations     ExternalLookupReservation[]
   release_authority_reversals       ReleaseAuthorityReversal[]
+  release_internal_approval_undos_approved ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoApprover")
+  release_internal_approval_undos_undone   ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoUndoer")
   impound_reentries                 ImpoundReentry[]
   authority_removal_received        AuthorityRemovalRequest[] @relation("AuthorityRemovalReceivedBy")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -2156,6 +2159,7 @@ model Attachment {
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime? @db.Timestamptz(6)
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  release_internal_approval_undos ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoDocument")
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
@@ -6623,6 +6627,7 @@ model ImpoundRelease {
   authority_document     Attachment? @relation("ReleaseAuthorityDocument", fields: [tenant_id, authority_document_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
   authority_reversals    ReleaseAuthorityReversal[]
+  internal_approval_undos ReleaseInternalApprovalUndo[]
   presentation           ImpoundPresentation?
   recipient_party        Party?         @relation("ReleaseRecipientParty", fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict)
   carrier_vehicle        ProviderVehicle? @relation(fields: [tenant_id, carrier_vehicle_id], references: [tenant_id, id], onDelete: Restrict) // B-LEG-M01-06a — retrato da autorização USADA (mesmo molde TowDriver.usual_vehicle)
@@ -6746,6 +6751,43 @@ model ReleaseAuthorityReversal {
   @@index([tenant_id, actor_credential_id])
   @@index([tenant_id, actor_user_id])
   @@map("release_authority_reversals")
+}
+
+// B-AUTORIZACAO-INTERNA-DESFAZER — desfazer uma autorizacao de saida dada POR DENTRO (release:approve), sem apagar
+// a historia. TABELA NOVA append-only: copia a autorizacao desfeita (aprovador, hora, numero, nota, documento e o
+// motivo de mesma pessoa) e guarda quem desfez, quando e por que. A liberacao volta a IN_PROGRESS com os seis campos
+// de autorizacao vazios — a prova continua aqui e na cadeia de custodia (evento RELEASE_APPROVAL_UNDONE). RLS
+// ENABLE+FORCE, FKs compostas tenant-first RESTRICT e trigger de bloqueio de UPDATE/DELETE na migracao.
+// approved_by pode ser vazio (autorizacoes antigas nao tinham registro).
+model ReleaseInternalApprovalUndo {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @db.Uuid
+  release_id           String    @db.Uuid
+  approved_by          String?   @db.Uuid
+  approved_at          DateTime  @db.Timestamptz(6)
+  authority_reference  String?
+  authority_note       String?
+  document_id          String?   @db.Uuid
+  same_person_reason   String?
+  undone_by            String    @db.Uuid
+  undone_at            DateTime  @db.Timestamptz(6)
+  reason               String
+  client_action_id     String    @db.Uuid
+  request_hash         String    @db.Char(64)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant            Tenant          @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  release           ImpoundRelease  @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
+  approver          User?           @relation("ReleaseInternalApprovalUndoApprover", fields: [tenant_id, approved_by], references: [tenant_id, id], onDelete: Restrict)
+  document          Attachment?     @relation("ReleaseInternalApprovalUndoDocument", fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict)
+  undoer            User            @relation("ReleaseInternalApprovalUndoUndoer", fields: [tenant_id, undone_by], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, release_id, approved_at], map: "release_internal_approval_undos_release_approved_at_key")
+  @@unique([tenant_id, undone_by, client_action_id], map: "release_internal_approval_undos_undone_by_action_key")
+  @@index([tenant_id, document_id])
+  @@index([tenant_id, approved_by])
+  @@map("release_internal_approval_undos")
 }
 // Ω5P PR-10a — Checklist de liberação (CTB art. 271 §1º / Res. 1025 arts. 23-24), SNAPSHOT do
 // JurisdictionProfile.releaseRequirements no ATO de abertura da liberação (I9: a história congela mesmo se o

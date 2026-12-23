@@ -68,6 +68,7 @@ import type {
 } from "./impound.intake.types.js";
 import type {
   AppendEventInput,
+  ApprovalUndoDetail,
   AppendEventResult,
   ApplyTransitionInput,
   CreateLegalRestrictionInput,
@@ -1024,6 +1025,34 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ seq: "asc" }],
     });
     return rows.map(mapEvent);
+  }
+
+  async listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]> {
+    const rows = await this.client.releaseInternalApprovalUndo.findMany({
+      where: { tenant_id: tenantId, release: { process_id: processId } },
+      orderBy: [{ undone_at: "asc" }, { id: "asc" }],
+      select: {
+        id: true, approved_at: true, authority_reference: true, same_person_reason: true, undone_at: true, reason: true,
+        approver: { select: { name: true } },
+        undoer: { select: { name: true } },
+        document: { select: { metadata: true, uploaded_at: true } },
+      },
+    });
+    return rows.map((row) => {
+      const documentType = (row.document?.metadata as { documentType?: unknown } | null | undefined)?.documentType;
+      return {
+        undoId: row.id,
+        approvedByName: row.approver?.name,
+        approvedAt: row.approved_at,
+        authorityReference: row.authority_reference ?? undefined,
+        documentType: typeof documentType === "string" ? documentType : undefined,
+        documentUploadedAt: row.document?.uploaded_at,
+        samePersonReason: row.same_person_reason ?? undefined,
+        undoneByName: row.undoer.name,
+        undoneAt: row.undone_at,
+        reason: row.reason,
+      };
+    });
   }
 
   // Trilha do cross-anchor no store INDEPENDENTE audit_logs (§allowlist: só seq/hash do metadata — sem PII). O
@@ -2717,6 +2746,9 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listEvents(tenantId, processId));
+  }
+  listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listApprovalUndos(tenantId, processId));
   }
 
   listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]> {

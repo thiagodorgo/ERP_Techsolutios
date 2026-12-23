@@ -26,6 +26,7 @@ import type {
   SettlementPreview,
   SettleResult,
   TransportInput,
+  UndoApprovalInput,
 } from "./release.types";
 
 // Ω5P PR-11 — cliente da Liberação I5. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO (`apiRequest`:
@@ -60,6 +61,21 @@ function releaseErrorMessage(reason: string | null, status: number): string {
       return "O documento escolhido não serve ou não está mais guardado. Escolha ou anexe o documento desta passagem do veículo.";
     case "release_second_person_required":
       return "Você conferiu a cobrança do sistema antigo deste veículo: peça a outra pessoa para autorizar ou escreva o motivo.";
+    // B-AUTORIZACAO-INTERNA-DESFAZER — as recusas de desfazer a autorização da saída.
+    case "undo_reason_invalid":
+      return "Escreva o motivo com pelo menos 3 letras e até 500 caracteres.";
+    case "undo_client_action_payload_mismatch":
+      return "Este pedido já foi registrado com outro motivo. Confira a linha do tempo do veículo.";
+    case "vehicle_already_left":
+      return "O veículo já saiu do pátio. A autorização não pode mais ser desfeita.";
+    case "release_approved_in_portal":
+      return "Esta autorização foi dada pela autoridade, no portal dela. Aqui ela não se desfaz.";
+    case "release_approval_changed":
+      return "O veículo foi autorizado de novo enquanto esta tela estava aberta. Confira a autorização que vale agora.";
+    case "release_undo_not_allowed":
+      return "Só quem autorizou, ou quem pode estornar liberações, desfaz esta autorização.";
+    case "approval_already_undone":
+      return "Esta autorização já foi desfeita.";
     default:
       return releaseActionErrorMessage(reason, status);
   }
@@ -179,6 +195,19 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
     const response = await apiRequest<unknown>(releasePath(processId, "/approve"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
   } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST /release/approve/undo — desfaz a autorização dada por dentro, com o motivo. A liberação segue aberta; quem pode, e
+// até quando, é o servidor que decide. O painel relê, não adapta a resposta.
+export async function undoApproval(context: ReleaseApiContext, processId: string, input: UndoApprovalInput): Promise<void> {
+  try {
+    const body = { reason: input.reason.trim(), approved_at: input.approvedAt, client_action_id: input.clientActionId };
+    await apiRequest<unknown>(releasePath(processId, "/approve/undo"), { ...context, method: "POST", body });
+  } catch (error) {
+    // Sem autorização de pé, aqui, quer dizer que outra pessoa já desfez; no resto da tela quer dizer que falta autorizar.
+    if (error instanceof ApiError && error.reason === "release_authority_missing") throw new ReleaseActionError(error.status, "approval_already_undone");
     rethrow(error);
   }
 }

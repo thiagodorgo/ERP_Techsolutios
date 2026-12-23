@@ -2319,10 +2319,28 @@ Nenhuma rota nova. **Quebra declarada:** autorizar sem `document_id` responde 42
   - 409 `release_second_person_required` — a pessoa registrou alguma conferência do sistema antigo neste processo e não escreveu
     `same_person_reason` (ao menos 3 letras, até 500 caracteres). Motivo de quem não precisa é ignorado.
   Repetir devolve a autorização que já existe, sem mudar nada.
+- `POST /api/v1/impound-processes/:processId/release/approve/undo` (`release:approve` **ou** `release:revert`;
+  B-AUTORIZACAO-INTERNA-DESFAZER) — desfaz a autorização dada por dentro; a liberação continua aberta, com quem retira, transporte e
+  pagamento como estavam. Corpo `{ reason, approved_at, client_action_id }`: motivo (ao menos 3 letras, até 500 caracteres), a hora da
+  autorização que a pessoa está vendo e um UUID por tentativa. Responde como a leitura da liberação. Na ordem, sob a trava do processo:
+  - 400 `undo_reason_invalid`, `invalid_approved_at` ou `client_action_id` inválido;
+  - 404 `process_not_found` — inexistente, outra organização, pátio que a pessoa não alcança (o recorte por autoridade não basta);
+  - reenvio do mesmo pedido devolve a liberação como está agora, sem gravar nem avisar; com dados trocados, 409 `undo_client_action_payload_mismatch`;
+  - 409 `release_not_active` — sem liberação em andamento, ou processo com bloqueio judicial ou anulado; 409 `vehicle_already_left` — já saiu;
+  - 409 `release_authority_missing` — não há autorização de pé; 409 `release_approved_in_portal` — foi dada pela autoridade (`release/revert`);
+  - 409 `release_approval_changed` — autorizaram de novo depois da hora vista;
+  - 403 `release_undo_not_allowed` — não é o autor com `release:approve`, nem outra pessoa com `release:revert` e `impound:transition`.
+  Aviso `release.approval_undone` a quem mais autoriza naquele pátio, só com placa e nome. O de mesma pessoa passa a sair uma vez por
+  autorização, não por liberação.
 - `GET /api/v1/impound-processes/:processId/release` — `data` ganha `approvedWithoutDocument` (autorizada por dentro antes desta
   regra) e `approvedBySamePerson`. Ao lado de `data` e `checks`, `approval`: `null` para quem não autoriza neste pátio; para quem
   autoriza, `{ documentType, documents: [{ id, documentType, uploadedAt, uploadedByName }], checkedLegacy, samePersonReason }`.
-  O nome do arquivo nunca sai.
-- `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` quando o documento sustenta uma autorização não revogada.
+  O nome do arquivo nunca sai. Também ao lado, `approvalUndo`: `null` sem autorização ou com a do portal; `{ allowed }` quando a de pé foi
+  dada por dentro.
+- `GET /api/v1/impound-processes/:processId/events` — o evento `RELEASE_APPROVAL_UNDONE` traz `approvalUndo`: `{ approvedByName, approvedAt,
+  authorityReference, documentType, documentUploadedAt, undoneByName, undoneAt, reason, samePersonReason }`. `reason` e `samePersonReason`
+  só para quem tem `release:approve` ou `release:revert`; aos demais, `null`. O conteúdo encadeado leva só `{ releaseId, undoId }`.
+- `DELETE /api/v1/attachments/:attachmentId` — 409 `attachment_supports_release` quando o documento sustenta uma autorização não revogada
+  ou é citado pela história de uma autorização desfeita.
 - `POST /api/v1/attachments` — o console passa a mandar `document_type` no documento de custódia, campo que o servidor já lia.
 - Aviso `release.same_person_approval` a quem mais autoriza naquele pátio, com placa e nome; o motivo fica só na liberação.

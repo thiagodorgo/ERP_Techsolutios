@@ -160,6 +160,8 @@ export const CUSTODY_EVENT_TYPES = [
   "STATUS_CHANGE",
   "SEAL",
   "RELEASE",
+  // B-AUTORIZACAO-INTERNA-DESFAZER — a autorização dada por dentro caiu; o conteúdo leva só {releaseId, undoId}.
+  "RELEASE_APPROVAL_UNDONE",
   "REENTRY_LINKED",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
@@ -290,6 +292,22 @@ export type CustodyEvent = {
   readonly prevHash: string;
   readonly hash: string;
   readonly createdAt: Date;
+  /** Só na leitura da linha do tempo e só em RELEASE_APPROVAL_UNDONE. Fica fora da cadeia: a conferência lê `payload`. */
+  readonly approvalUndo?: ApprovalUndoDetail;
+};
+
+/** O que a história guarda da autorização desfeita. Os motivos são texto livre: quem os recebe é decisão do DTO. */
+export type ApprovalUndoDetail = {
+  readonly undoId: string;
+  readonly approvedByName?: string;
+  readonly approvedAt: Date;
+  readonly authorityReference?: string;
+  readonly documentType?: string;
+  readonly documentUploadedAt?: Date;
+  readonly samePersonReason?: string;
+  readonly undoneByName?: string;
+  readonly undoneAt: Date;
+  readonly reason: string;
 };
 
 // Rascunho de evento (o que o serviço passa ao repositório; seq/prev_hash/hash são computados no append).

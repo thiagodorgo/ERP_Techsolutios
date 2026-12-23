@@ -325,6 +325,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/release/transport",
     "POST /impound-processes/:processId/release/checks",
     "POST /impound-processes/:processId/release/approve",
+    "POST /impound-processes/:processId/release/approve/undo",
     "POST /impound-processes/:processId/release/revert",
     "POST /impound-processes/:processId/release/consume",
     "POST /impound-processes/:processId/release/for-repair/start",

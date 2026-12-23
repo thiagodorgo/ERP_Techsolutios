@@ -26,6 +26,7 @@ import {
   setTransport,
   startForRepair,
   startRelease,
+  undoApproval,
 } from "../release.service";
 import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
 import { useRelease } from "../useRelease";
@@ -57,7 +58,7 @@ const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repe
 const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
 
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
-type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "conclusao" | "reparo";
+type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo";
 
 export async function saveRequirementAndReload({
   code,
@@ -260,6 +261,8 @@ function ProcessReleasePanel({
     busy,
     onAttached: () => reload(true),
     onApprove: handleApprove,
+    onUndo: (input: Parameters<typeof undoApproval>[2]) => void run("desfazer", () => undoApproval(context, process.id, input)),
+    undoError: errorIn("desfazer"),
   };
   const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
@@ -495,7 +498,7 @@ function ProcessReleasePanel({
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
               <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
-              {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
+              {canRevert && release.authorityApprovedAt && !release.approvalUndo ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
           </div>
           <FotosSaidaPanel processId={process.id} context={context} />
