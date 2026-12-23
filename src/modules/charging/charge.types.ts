@@ -768,6 +768,8 @@ export type SettlementUnitContext = {
    * teto, mesma cobertura). Se o ato recusar depois, os dias lançados somem com ele.
    */
   postDueDailies(tenantId: string, processId: string, now: Date, actorId: string): Promise<AccrueProcessResult>;
+  /** B-FECHA-BALCAO-QUITACAO-TELA (C1c) — há caixa aberto deste pátio nesta conta? `null` = não dá para dizer (memória). */
+  hasOpenCashSession(tenantId: string, yardId: string, accountId: string): Promise<boolean | null>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
 };

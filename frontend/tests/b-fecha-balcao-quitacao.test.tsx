@@ -83,11 +83,19 @@ const ok = (body: unknown): Reply => ({ status: 200, body });
 const preview = (data: unknown): Reply => ok({ data });
 const refusal = (status: number, reason?: string): Reply => ({ status, body: { error: { code: "CHARGE_CONFLICT", reason, message: "technical message" } } });
 
+// C1c — o caixa do pátio, no contrato da C1a.
+const CASH_ID = "11111111-1111-4111-8111-111111111111";
+const CASH_LINE = { yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta do pátio", problem: null, current: null as unknown };
+const CASH_DETAIL = {
+  opening: "0.00", received: "0.00", otherInflow: "0.00", otherOutflow: "0.00", expected: "0.00", counted: null, difference: null, differenceJustification: null,
+  openedBy: "Ana", openedAt: new Date().toISOString(), closedBy: null, closedAt: null, receipts: [], receiptTotal: 0,
+};
+let boards: Reply[] = [];
 let previews: Reply[] = [];
 let settles: Reply[] = [];
 let onlineStatus: string | null = null;
 let calls: { readonly method: string; readonly path: string; readonly body: Record<string, unknown> | null }[] = [];
-const sent = () => calls.filter((call) => call.method === "POST").map((call) => call.body as Record<string, unknown>);
+const sent = () => calls.filter((call) => call.method === "POST" && call.path.endsWith("/charges/settle")).map((call) => call.body as Record<string, unknown>);
 const previewReads = () => calls.filter((call) => call.path.endsWith("/settlement-preview")).length;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -107,6 +115,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path === `/impound-processes/${PID}/charges/settle`) return answer(settles);
   if (path === `/impound-processes/${PID}/online-payment`) return answer([ok({ data: { intent: onlineStatus ? { id: "p-1", status: onlineStatus, currency: "BRL", amountCents: 30000 } : null } })]);
   if (path === `/impound-processes/${PID}/online-payments`) return answer([ok({ data: [] })]);
+  if (path === "/yard-cash-sessions") return answer(boards);
+  if (path === "/yard-cash-sessions/open") return answer([{ status: 201, body: { data: { id: CASH_ID } } }]);
+  if (path === `/yard-cash-sessions/${CASH_ID}`) return answer([ok({ data: CASH_DETAIL })]);
   return answer([refusal(404, "not_found")]);
 }) as typeof fetch;
 
@@ -365,6 +376,7 @@ test("tela: estados e recusas em portugues", async (t) => {
     const reasons: readonly (readonly [number, string])[] = [
       [409, "settle_after_auction_list"], [409, "legacy_billed_period_unconfirmed"], [422, "fiscal_rito_required"], [422, "settlement_date_in_future"],
       [422, "settlement_date_before_freeze"], [422, "period_closed"], [422, "account_inactive"], [422, "currency_mismatch"], [422, "cash_session_required"],
+      [422, "settlement_cash_date_not_today"],
       [422, "cheque_required"], [400, "invalid_account_reference"], [400, "unknown_field"],
     ];
     const phrases = new Set<string>();
@@ -498,6 +510,121 @@ test("dinheiro: so com caixa aberto e data de hoje", async () => {
   assert.equal(sent()[0].occurred_at, "2026-12-22");
   assert.equal(sent()[0].payment_method, "cash");
   await view.unmount();
+});
+
+test("dinheiro: abre o caixa ali mesmo e volta com o que ja estava preenchido", async (t) => {
+  const field = (root: MiniDomNode, name: string) => elements(root, (el) => ["input", "textarea"].includes(el.localName) && propsOf(el).name === name)[0]!;
+  const dialogs = (root: MiniDomNode) => elements(root, (el) => el.getAttribute("role") === "dialog").map((el) => el.getAttribute("aria-label"));
+  const openCashWindow = async (root: MiniDomNode) => press(button(dialog(root)!, /^Abrir caixa$/), "Abrir caixa, na quitação");
+  /** Na janela do caixa: informa a gaveta vazia, abre e volta. */
+  async function openCashAndReturn(root: MiniDomNode) {
+    await change(field(dialog(root)!, "valor"), "0");
+    const form = find(root, "form", (el) => el.getAttribute("aria-label") === "Abrir caixa")!;
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    await idle();
+    assert.match(said(root), /Caixa aberto.*Ana ficou como quem abriu/);
+    await press(button(dialog(root)!, /^Voltar$/), "Voltar");
+  }
+
+  await t.test("caixa fechado: explica, abre e recebe em dinheiro com a data de hoje", async () => {
+    previews = [preview({ ...PREVIEW, cashSessionOpen: false }), preview({ ...PREVIEW, cashSessionOpen: false }), preview({ ...PREVIEW, cashSessionOpen: true })];
+    settles = [ok(settled())];
+    boards = [ok({ data: [CASH_LINE] })];
+    const view = await mountPanel();
+    const root = view.container;
+    await open(root);
+    await change(method(root, "pix"), "pix");
+    await change(dateField(root), "2026-12-21");
+    await change(field(root, "observacao"), "Pago pelo irmão");
+    await openCashWindow(root);
+    assert.deepEqual(dialogs(root), ["Abrir caixa"], "uma janela por vez");
+    assert.match(said(root), /Pátio Norte/);
+
+    // Escape sai do caixa, não da quitação.
+    await act(async () => void dom.win.dispatchEvent({ type: "keydown", key: "Escape" } as never));
+    await idle();
+    assert.deepEqual(dialogs(root), ["Registrar quitação"]);
+    assert.equal(previewReads(), 2, "de volta do caixa, relê a prévia");
+    assert.equal(disabled(method(root, "cash")), true, "sem abrir, segue desligado");
+
+    await openCashWindow(root);
+    await openCashAndReturn(root);
+    assert.deepEqual(dialogs(root), ["Registrar quitação"]);
+    assert.equal(propsOf(method(root, "pix")).checked, true, "o meio escolhido volta");
+    assert.equal(propsOf(dateField(root)).value, "2026-12-21", "a data volta");
+    assert.equal(propsOf(field(root, "observacao")).value, "Pago pelo irmão", "a observação volta");
+    assert.equal(button(dialog(root)!, /^Abrir caixa$/), undefined, "com caixa aberto não há o que abrir");
+    assert.equal(sent().length, 0, "abrir o caixa não quita nada");
+
+    await change(method(root, "cash"), "cash");
+    await submitTimes(root);
+    const { client_action_id: _key, ...body } = sent()[0]!;
+    assert.deepEqual(body, { amount: "300.00", account_id: ACCOUNT.id, payment_method: "cash", occurred_at: "2026-12-22", note: "Pago pelo irmão" });
+    assert.match(said(root), /Quitação registrada/);
+    await view.unmount();
+  });
+
+  await t.test("caixa fechado por outra pessoa entre abrir a janela e enviar: explica, e só envia de novo com caixa aberto", async () => {
+    previews = [preview({ ...PREVIEW, cashSessionOpen: true }), preview({ ...PREVIEW, cashSessionOpen: false }), preview({ ...PREVIEW, cashSessionOpen: true })];
+    settles = [refusal(422, "cash_session_required"), ok(settled())];
+    boards = [ok({ data: [CASH_LINE] })];
+    const view = await mountPanel();
+    const root = view.container;
+    await open(root);
+    await change(method(root, "cash"), "cash");
+    await submitTimes(root);
+    assert.match(said(root), /A quitação não foi registrada/);
+    assert.match(said(root), /o caixa do pátio precisa estar aberto/);
+    assert.doesNotMatch(said(root), TECHNICAL);
+    await submitTimes(root);
+    assert.equal(sent().length, 1, "com o caixa fechado, nada sai");
+    assert.match(said(root), /O caixa está fechado\. Abra o caixa ou escolha outra forma\./);
+
+    await openCashWindow(root);
+    await openCashAndReturn(root);
+    assert.doesNotMatch(said(root), /não foi registrada|está fechado/, "o aviso antigo não fica");
+    await submitTimes(root);
+    assert.equal(sent().length, 2);
+    assert.equal(sent()[1]!.payment_method, "cash", "a escolha foi mantida");
+    assert.match(said(root), /Quitação registrada/);
+    await view.unmount();
+  });
+
+  await t.test("o dia virou com a janela aberta: a data do dinheiro acompanha a do servidor", async () => {
+    previews = [preview({ ...PREVIEW, cashSessionOpen: true }), preview({ ...PREVIEW, today: "2026-12-23", cashSessionOpen: true })];
+    settles = [refusal(422, "settlement_cash_date_not_today"), ok(settled())];
+    const view = await mountPanel();
+    await open(view.container);
+    await change(method(view.container, "cash"), "cash");
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Dinheiro só é registrado com a data de hoje/);
+    await submitTimes(view.container);
+    assert.deepEqual(sent().map((body) => body.occurred_at), ["2026-12-22", "2026-12-23"]);
+    await view.unmount();
+  });
+
+  await t.test("sem resposta, ou pátio fora do acesso: fica na quitação, com aviso", async () => {
+    for (const [reply, phrase] of [["offline", /Não foi possível abrir a janela do caixa\. Tente de novo\./], [ok({ data: [] }), /Este pátio não está no seu acesso/], [refusal(403, "permission_required"), /não inclui o caixa do pátio/]] as const) {
+      previews = [preview({ ...PREVIEW, cashSessionOpen: false })];
+      boards = [reply];
+      const view = await mountPanel();
+      await open(view.container);
+      await openCashWindow(view.container);
+      assert.deepEqual(dialogs(view.container), ["Registrar quitação"]);
+      assert.match(said(view.container), phrase);
+      assert.doesNotMatch(said(view.container), TECHNICAL);
+      assert.equal(disabled(button(dialog(view.container)!, /^Abrir caixa$/)!), false, "dá para tentar de novo");
+      await view.unmount();
+    }
+  });
+
+  await t.test("pátio sem conta: não oferece abrir o caixa", async () => {
+    previews = [preview({ ...PREVIEW, account: null, accountProblem: "yard_account_missing", cashSessionOpen: null })];
+    const view = await mountPanel();
+    await open(view.container);
+    assert.equal(button(dialog(view.container)!, /^Abrir caixa$/), undefined);
+    await view.unmount();
+  });
 });
 
 // ── Conserto da junta: valor DESTE ato, quitação desfeita e envio deixado de lado ─────────────────────────────────────

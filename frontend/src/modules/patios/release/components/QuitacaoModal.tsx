@@ -2,6 +2,7 @@ import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, QrCode, t
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { ApiError } from "../../../../services/api/client";
 import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
@@ -10,6 +11,10 @@ import type { ProcessDetail } from "../../processes/processes.types";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments, settlementRefusalMessage } from "../release.adapter";
 import type { RegisteredSettlement, ReleaseApiContext, SettlementPaymentMethod, SettlementPreview } from "../release.types";
 import { useSettlement, type SettlementNotice } from "../useSettlement";
+import { CaixaPatioModal } from "../cash/CaixaPatioModal";
+import { cashRefusalMessage } from "../cash/yard-cash-session.adapter";
+import { getYardCashBoard } from "../cash/yard-cash-session.service";
+import type { YardCashLine } from "../cash/yard-cash-session.types";
 
 // B-FECHA-BALCAO-QUITACAO-TELA (fatia B) — quem atende o balcão avisa que o dinheiro já entrou. Tela-modelo:
 // `finance/entries/components/BaixaForm.tsx`, dentro do `Modal` grande da biblioteca. O valor, a conta e o intervalo de
@@ -69,12 +74,16 @@ export function QuitacaoModal({
   const { preview, phase, notice, remaining, form, patchForm, submit, check, reload } = useSettlement({ context, processId: process.id, onChanged });
   const online = useImpoundPayment(process.id, canSeeOnlinePayment);
   const [missing, setMissing] = useState<"method" | "date" | null>(null);
+  // A janela do caixa toma o lugar desta. O que já foi preenchido mora em `useSettlement` e volta como estava.
+  const [cashLine, setCashLine] = useState<YardCashLine | null>(null);
+  const [cashSearch, setCashSearch] = useState<"idle" | "busy" | string>("idle");
   const rootRef = useRef<HTMLDivElement>(null);
 
   const sending = phase.name === "sending";
+  const cashWindow = cashLine !== null;
   const close = useCallback(() => {
-    if (!sending) onClose();
-  }, [onClose, sending]);
+    if (!sending && !cashWindow) onClose();
+  }, [cashWindow, onClose, sending]);
 
   useEffect(() => {
     const onKey = (event: Event) => {
@@ -112,9 +121,28 @@ export function QuitacaoModal({
   const validDate = preview !== null && form.occurredAt >= preview.earliestPaidOn && form.occurredAt <= preview.today && (!cash || form.occurredAt === preview.today);
   const chosen = methodOf(form.paymentMethod);
 
+  async function openCashWindow(): Promise<void> {
+    setMissing(null);
+    setCashSearch("busy");
+    try {
+      const line = (await getYardCashBoard(context)).find((item) => item.yardId === process.yardId);
+      setCashSearch(line ? "idle" : "Este pátio não está no seu acesso. Peça ao gestor para incluir.");
+      setCashLine(line ?? null);
+    } catch (error) {
+      const refusal = error instanceof ApiError && error.status < 500 ? cashRefusalMessage(error.reason, error.status) : null;
+      setCashSearch(refusal ?? "Não foi possível abrir a janela do caixa. Tente de novo.");
+    }
+  }
+
+  /** De volta do caixa, quem diz se dá para receber em dinheiro é o servidor. */
+  function leaveCashWindow(): void {
+    setCashLine(null);
+    void reload(); // REREAD_AFTER_CASH
+  }
+
   function handleSubmit(event: FormEvent): void {
     event.preventDefault();
-    if (!preview || accountMessage) return;
+    if (!preview || accountMessage || cashSearch === "busy") return;
     if (paying && (!chosen || (cash && !cashEnabled))) return setMissing("method");
     if (paying && !validDate) return setMissing("date");
     setMissing(null);
@@ -303,14 +331,26 @@ export function QuitacaoModal({
                     </label>
                   ))}
                   {!cashEnabled ? (
-                    <p id="quitacao-dinheiro" className="quitacao__ajuda">
-                      {settlementRefusalMessage("cash_session_required")}
-                    </p>
+                    <div className="quitacao__ajuda">
+                      <p id="quitacao-dinheiro" className="quitacao__ajuda">
+                        {settlementRefusalMessage("cash_session_required")}
+                      </p>
+                      {preview.cashSessionOpen === false && !accountMessage ? (
+                        <Button type="button" size="sm" variant="secondary" disabled={sending || cashSearch === "busy"} onClick={() => void openCashWindow()}>
+                          Abrir caixa
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
                 {missing === "method" ? (
                   <p className="quitacao__erro" role="alert">
-                    Escolha como o pagamento entrou.
+                    {cash ? "O caixa está fechado. Abra o caixa ou escolha outra forma." : "Escolha como o pagamento entrou."}
+                  </p>
+                ) : null}
+                {cashSearch !== "idle" && cashSearch !== "busy" ? (
+                  <p className="quitacao__erro" role="alert">
+                    {cashSearch}
                   </p>
                 ) : null}
               </>
@@ -375,6 +415,7 @@ export function QuitacaoModal({
     );
   }
 
+  if (cashLine) return <CaixaPatioModal context={context} line={cashLine} onChanged={() => undefined} onClose={leaveCashWindow} />;
   return (
     <Modal title={phase.name === "done" ? "Quitação" : "Registrar quitação"} open onClose={close} size="lg">
       <div ref={rootRef} className="quitacao" data-quitacao={phase.name} onKeyDown={keepFocusInside}>
