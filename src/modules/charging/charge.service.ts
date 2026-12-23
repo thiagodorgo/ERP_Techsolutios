@@ -1579,8 +1579,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
   const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
-  // B-GRV-DESCONTO-PARCIAL — a fila é ordenada pelo DIA (não mais pelo period_seq físico): o corte das
-  // sobre-acumuladas pega o fim da fila.
+  // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.
   const dailies = dailyQueue(lines, dueDates); // QUEUE_BY_DAY
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];

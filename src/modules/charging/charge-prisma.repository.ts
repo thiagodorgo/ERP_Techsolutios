@@ -27,9 +27,9 @@ import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
-  settlementStateChangedError,
   carriedAdjustmentDescription,
   carriedDayAdjustmentCents,
+  settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
   SETTLEMENT_DAILY_REVERSAL_TEXT,
@@ -754,10 +754,10 @@ export class PrismaChargeRepository implements ChargeRepository {
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
         : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
     if (periodSeq === undefined) return { created: false };
-    // B-GRV-DESCONTO-PARCIAL — o ajuste de pessoa segue o dia: lê o livro ANTES de gravar a linha nova, na MESMA tx
-    // do FOR UPDATE, e grava o ajuste mantido por createManualCharge (que re-confere a nota fiscal viva).
+    // B-GRV-DESCONTO-PARCIAL — lido sob a trava e ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
-    const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, moneyToCents(input.unitAmount));
+    const unitCents = moneyToCents(input.unitAmount);
+    const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, unitCents); // ADJUSTMENT_FOLLOWS_DAY
     const chargeRow = await this.client.processCharge.create({
       data: {
         tenant_id: input.tenantId,

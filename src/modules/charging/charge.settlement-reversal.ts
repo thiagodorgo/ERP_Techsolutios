@@ -220,22 +220,8 @@ async function postDueDailiesOrRefuse(unit: SettlementUnitContext, input: Settle
 
 function hasReversedDayStillDue(periods: readonly DuePeriod[], ledger: readonly ProcessCharge[]): boolean {
   const uncovered = dailyUncoveredPeriodSeqs(ledger, periods);
-  const byDate = new Map<string, ProcessCharge[]>();
-  for (const line of ledger) {
-    if (line.kind !== "DAILY" || line.refDate === undefined) continue;
-    const bucket = byDate.get(line.refDate);
-    if (bucket !== undefined) bucket.push(line);
-    else byDate.set(line.refDate, [line]);
-  }
-  return periods.some((period) => {
-    if (!uncovered.has(period.periodSeq)) return false;
-    const ofDay = byDate.get(period.refDate);
-    if (ofDay === undefined || ofDay.length === 0) return false;
-    // B-GRV-DESCONTO-PARCIAL — a recusa é pelo DIA, não pela posição: só um dia devido com TODAS as diárias
-    // estornadas pelo sistema (nenhuma dispensada) recusa o estorno da quitação.
-    const zeroedBySystem = ofDay.every((line) => isFullyReversedDaily(line, ledger) && !isWaivedDaily(line, ledger)); // REVERSAL_BY_DAY
-    return zeroedBySystem;
-  });
+  const reversedDays = new Set(ledger.filter((line) => isFullyReversedDaily(line, ledger) && !isWaivedDaily(line, ledger)).map((line) => line.refDate));
+  return periods.some((period) => uncovered.has(period.periodSeq) && reversedDays.has(period.refDate));
 }
 
 // O recebimento já desfeito, apagado ou com o título alterado pelo Financeiro é o mesmo caso para quem está no balcão:
