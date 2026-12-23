@@ -7,6 +7,14 @@ import {
 import type { AttachmentDownload, AttachmentUpload } from "../attachments/attachment.storage.js";
 import type { Attachment } from "../attachments/attachment.types.js";
 import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  resolveUserAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { isAdminRole } from "../core-saas/permissions/catalog.js";
+import {
   InMemoryBranchRepository,
   type BranchRepository,
 } from "./branch.repository.js";
@@ -45,10 +53,14 @@ export const BRANCH_LOGO_ENTITY_TYPE = "branch";
 
 export type BranchAttachmentsResolver = () => Promise<AttachmentService>;
 
+const WHOLE_COMPANY_SCOPE = resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+
 export class BranchService {
   constructor(
     private readonly repository: BranchRepository,
     private readonly resolveAttachments: BranchAttachmentsResolver = createDefaultAttachmentService,
+    // Sem leitor (servidor em memória, só teste e desenvolvimento) não há alcance gravado: vale a empresa inteira.
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async list(actor: BranchActorContext, query: RawRecord): Promise<ListBranchResult> {
@@ -69,7 +81,9 @@ export class BranchService {
     const kind = parseOptionalKind(body.kind) ?? "FILIAL";
     const parentBranchId = parseOptionalUuid(body.parent_branch_id ?? body.parentBranchId, "parentBranchId");
     const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
-    await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId);
+    const scope = await this.resolveWriteScope(actor);
+    if (kind === "FILIAL" && !scope.organizationWide) throw onlyWholeCompanyCreatesBranch(); // FILIAL:cria
+    await this.validateRelationships(actor.tenantId, kind, parentBranchId, yardId, scope);
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     const company = parseBranchCompanyInput(body);
     return this.repository.create({
@@ -112,11 +126,8 @@ export class BranchService {
   }
 
   async update(actor: BranchActorContext, branchId: string, body: RawRecord): Promise<Branch> {
-    const parsedBranchId = parseRequiredUuid(branchId, "branchId");
-    const current = await this.repository.findById(actor.tenantId, parsedBranchId);
-    if (!current) {
-      throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
-    }
+    const scope = await this.resolveWriteScope(actor);
+    const current = await this.getForWrite(actor, branchId, scope); // FILIAL:edita
     const kind = parseOptionalKind(body.kind) ?? current.kind;
     let parentBranchId = parseNullableUuid(body.parent_branch_id ?? body.parentBranchId, "parentBranchId");
     let yardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId");
@@ -124,15 +135,21 @@ export class BranchService {
       parentBranchId = null;
       yardId = null;
     }
+    const nextParentId = parentBranchId === undefined ? current.parentBranchId : parentBranchId ?? undefined;
+    // Trocar o tipo ou o pai muda a filial dona: vale a regra das duas pontas. Reenviar os mesmos valores não é mudança.
+    const moves = kind !== current.kind || nextParentId !== current.parentBranchId;
+    if (moves && !this.reaches(scope, await this.owningFilialId(current))) throw branchNotFound(); // FILIAL:origem
+    if (moves && kind === "FILIAL" && !scope.organizationWide) throw onlyWholeCompanyCreatesBranch(); // FILIAL:vira
     await this.validateRelationships(
       actor.tenantId,
       kind,
-      parentBranchId === undefined ? current.parentBranchId : parentBranchId ?? undefined,
+      nextParentId,
       yardId === undefined ? current.yardId : yardId ?? undefined,
+      moves ? scope : WHOLE_COMPANY_SCOPE,
     );
     const input: UpdateBranchInput = {
       tenantId: actor.tenantId,
-      branchId: parsedBranchId,
+      branchId: current.id,
       name: body.name === undefined ? undefined : parseName(body.name),
       code: body.code === undefined ? undefined : parseCode(body.code),
       kind: body.kind === undefined ? undefined : kind,
@@ -163,7 +180,7 @@ export class BranchService {
     branchId: string,
     upload: AttachmentUpload,
   ): Promise<{ readonly branch: Branch; readonly attachment: Attachment }> {
-    const branch = await this.get(actor, branchId);
+    const branch = await this.getForWrite(actor, branchId); // FILIAL:logo-envia
     if (upload.file.sizeBytes > LOGO_MAX_BYTES) {
       throw new BranchError(413, "BRANCH_LOGO_INVALID", "logo_too_large", "Logo must be at most 1 MB.");
     }
@@ -242,8 +259,13 @@ export class BranchService {
     return this.getLogoDownload(actor, branchId);
   }
 
+  /** A cerca da escrita para a rota genérica de anexos, que também troca e apaga o logotipo da filial. */
+  async assertLogoWritable(actor: BranchActorContext, branchId: string): Promise<void> {
+    await this.getForWrite(actor, branchId);
+  }
+
   async removeLogo(actor: BranchActorContext, branchId: string): Promise<Branch> {
-    const branch = await this.get(actor, branchId);
+    const branch = await this.getForWrite(actor, branchId); // FILIAL:logo-apaga
     if (!branch.logoAttachmentId) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
@@ -261,11 +283,45 @@ export class BranchService {
     return updated;
   }
 
+  /**
+   * O registro para quem vai ESCREVER nele: quem vê a empresa inteira, quem tem a filial dona ou quem tem o próprio registro
+   * gravado no alcance. Ter o pátio não dá a filial. Fora disso, o mesmo 404 do registro que não existe. A leitura não passa
+   * por aqui: a filial e o logotipo são de toda a organização.
+   */
+  private async getForWrite(actor: BranchActorContext, branchId: string, known?: EffectiveUserAccessScope): Promise<Branch> {
+    const scope = known ?? (await this.resolveWriteScope(actor));
+    const branch = await this.get(actor, branchId);
+    if (!this.reaches(scope, branch.id) && !this.reaches(scope, await this.owningFilialId(branch))) throw branchNotFound(); // FILIAL:alcanca
+    return branch;
+  }
+
+  // O administrador vale como empresa inteira pelo PERFIL, e não por falta de alcance gravado: só o primeiro nasce com a
+  // linha, e ler "sem linha" como "empresa inteira" faria do apagamento do alcance de alguém uma promoção.
+  private async resolveWriteScope(actor: BranchActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) return WHOLE_COMPANY_SCOPE;
+    if (actor.roles.some(isAdminRole)) return WHOLE_COMPANY_SCOPE; // FILIAL:administrador
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
+
+  private reaches(scope: EffectiveUserAccessScope, branchId: string | undefined): boolean {
+    return canAccessScopedResource(scope, { branchId });
+  }
+
+  /** A filial de que o registro pende: ela mesma, o pai do setor ou o pai do setor da unidade. */
+  private async owningFilialId(branch: Branch): Promise<string | undefined> {
+    if (branch.kind === "FILIAL") return branch.id;
+    if (branch.kind === "SETOR") return branch.parentBranchId; // FILIAL:dona-do-setor
+    const sector = branch.parentBranchId ? await this.repository.findById(branch.tenantId, branch.parentBranchId) : undefined;
+    return sector?.parentBranchId;
+  }
+
+  // Pai fora de `scope` responde como o pai que não existe.
   private async validateRelationships(
     tenantId: string,
     kind: Branch["kind"],
     parentBranchId: string | undefined,
     yardId: string | undefined,
+    scope: EffectiveUserAccessScope,
   ): Promise<void> {
     if (kind !== "UOP") {
       if (yardId !== undefined) {
@@ -276,7 +332,7 @@ export class BranchService {
       }
       if (parentBranchId !== undefined) {
         const parent = await this.repository.findById(tenantId, parentBranchId);
-        if (kind !== "SETOR" || parent?.kind !== "FILIAL") {
+        if (kind !== "SETOR" || parent?.kind !== "FILIAL" || !this.reaches(scope, parent.id)) { // FILIAL:destino
           throw new BranchError(422, "BRANCH_RELATION_INVALID", "invalid_parent", "A sector parent must be a branch of kind FILIAL.");
         }
       }
@@ -288,10 +344,19 @@ export class BranchService {
     }
     const parent = await this.repository.findById(tenantId, parentBranchId);
     const yardBranchId = await this.repository.findYardBranchId(tenantId, yardId);
-    if (parent?.kind !== "SETOR" || yardBranchId === undefined || yardBranchId !== parent.parentBranchId) {
+    const parentReached = this.reaches(scope, parent?.parentBranchId); // FILIAL:destino-unidade
+    if (parent?.kind !== "SETOR" || yardBranchId === undefined || yardBranchId !== parent.parentBranchId || !parentReached) {
       throw new BranchError(422, "BRANCH_RELATION_INVALID", "uop_scope_mismatch", "UOP sector and yard must belong to the same organization scope.");
     }
   }
+}
+
+function branchNotFound(): BranchError {
+  return new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");
+}
+
+function onlyWholeCompanyCreatesBranch(): BranchError {
+  return new BranchError(403, "FORBIDDEN", "org_scope_forbidden", "Só quem vê a empresa inteira pode criar filial.");
 }
 
 const memoryRepository = new InMemoryBranchRepository();
@@ -321,5 +386,7 @@ export function resetBranchRuntimeForTests(): void {
 async function createPrismaBranchService(): Promise<BranchService> {
   const { createPrismaBranchRepository } = await import("./branch-prisma.repository.js");
   const repository = await createPrismaBranchRepository();
-  return new BranchService(repository);
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
+  return new BranchService(repository, createDefaultAttachmentService, new RlsUserAccessScopeRepository(prisma)); // FILIAL:leitor
 }

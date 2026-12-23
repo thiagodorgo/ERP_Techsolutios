@@ -7,8 +7,12 @@
 //              setor com pai da organização A dá a resposta do pai desconhecido; nenhuma filial, anexo ou arquivo
 //              novo; as 4 leituras de filial dão os mesmos corpos para o ator da organização A antes e depois.
 //
-// As partes que definem QUEM escreve dentro da própria organização (CA-01 a CA-05 e CA-07) estão PARADAS até a
-// resposta da pergunta P-SEG-FILIAL-QUEM-ESCREVE: nada aqui afirma nem muda essa regra.
+// Quem escreve DENTRO da própria organização (D-DONO-2212-RODADA-10, item 3), com o leitor de alcance em memória:
+//   T-FIL-01 · quem só tem o pátio, outra filial, equipe ou nada recebe o 404 da filial desconhecida ao editar e ao
+//              trocar ou apagar o logotipo, sem chamar o armazenamento;
+//   T-FIL-02 · empresa inteira, a filial e o administrador escrevem na filial e no que pende dela;
+//   T-FIL-03 · filial nova só com a empresa inteira; setor e unidade só com a filial dona;
+//   T-FIL-04 · mudar de filial exige a de antes e a de depois; virar filial é criar filial.
 // Mata a mutação M-FIL-06 (branch.repository.ts, findById sem a organização).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -255,4 +259,196 @@ test("sonda: limpeza escopada recusa caminho montado, alvo largo e prefixo alhei
   writeFileSync(path.join(proprio, "arquivo.txt"), "conteúdo da sonda");
   removeScopedDir(proprio, PREFIXO);
   assert.equal(existsSync(proprio), false, "o dir do próprio caso com o prefixo do caso é apagado");
+});
+
+// ---------------------------------------------------------------- quem escreve dentro da própria organização
+
+type EscopoGravado = { readonly scope_type: string; readonly branch_id?: string; readonly yard_id?: string; readonly team_id?: string };
+type Desfecho = { readonly ok: true } | { readonly ok: false; readonly status: number; readonly code: string; readonly reason: string; readonly message: string };
+
+const ORG = "00000000-0000-4000-8000-0000000fc101";
+const LOGO = { entityType: "", entityId: "", file: uploadFile(PNG_BYTES, "logo.png", "image/png") } as never;
+
+async function cenario() {
+  const [{ BranchService }, { InMemoryBranchRepository }] = await Promise.all([
+    import("../src/modules/branches/branch.service.js"),
+    import("../src/modules/branches/branch.repository.js"),
+  ]);
+  const repo = new InMemoryBranchRepository();
+  const alcances = new Map<string, readonly EscopoGravado[]>();
+  // Dublê do armazenamento: conta as chamadas. Recusa certa não chega até ele.
+  const armazenamento = { enviados: 0, apagados: 0 };
+  const anexos = {
+    createUploadedAttachment: async () => ({ id: randomUUID(), n: (armazenamento.enviados += 1) }),
+    deleteAttachment: async () => ({ n: (armazenamento.apagados += 1) }),
+  };
+  const service = new BranchService(repo, async () => anexos as never, {
+    listByUserForTenant: async (userId: string, tenantId: string) => (tenantId === ORG ? alcances.get(userId) ?? [] : []),
+  });
+  const semear = new BranchService(repo);
+  const pessoa = (alcance: readonly EscopoGravado[], ...roles: Role[]) => {
+    const userId = randomUUID();
+    alcances.set(userId, alcance);
+    return { tenantId: ORG, userId, roles: roles.length ? roles : ["manager"], permissions: ["branches:create", "branches:update"] } as never;
+  };
+  const semente = pessoa([{ scope_type: "ORGANIZATION" }]);
+  const nova = async (corpo: Record<string, unknown>) => (await semear.create(semente, corpo)).id;
+  const X = await nova({ name: "Filial X", code: "X" });
+  const Y = await nova({ name: "Filial Y", code: "Y" });
+  const patioX = randomUUID();
+  const patioY = randomUUID();
+  repo.registerYardForTests(ORG, patioX, X);
+  repo.registerYardForTests(ORG, patioY, Y);
+  const S = await nova({ name: "Setor S", code: "S", kind: "SETOR", parent_branch_id: X });
+  const T = await nova({ name: "Setor T", code: "T", kind: "SETOR", parent_branch_id: Y });
+  const U = await nova({ name: "Unidade U", code: "U", kind: "UOP", parent_branch_id: S, yard_id: patioX });
+
+  const desfecho = async (ato: Promise<unknown>): Promise<Desfecho> => {
+    try {
+      await ato;
+      return { ok: true };
+    } catch (error) {
+      const { status, statusCode, code, reason, message } = error as Record<string, never>;
+      assert.ok(reason, `erro inesperado: ${String(error)}`);
+      return { ok: false, status: status ?? statusCode, code, reason, message };
+    }
+  };
+  const retrato = async () => JSON.stringify((await repo.list({ tenantId: ORG, limit: 100, offset: 0 })).items);
+  const filial = (id: string): EscopoGravado => ({ scope_type: "BRANCH", branch_id: id });
+  const patio = (id: string): EscopoGravado => ({ scope_type: "YARD", yard_id: id });
+  return { service, pessoa, desfecho, retrato, armazenamento, filial, patio, X, Y, S, T, U, patioX, patioY };
+}
+
+const PASSOU: Desfecho = { ok: true };
+const SO_EMPRESA_INTEIRA: Desfecho = {
+  ok: false, status: 403, code: "FORBIDDEN", reason: "org_scope_forbidden", message: "Só quem vê a empresa inteira pode criar filial.",
+};
+
+test("T-FIL-01 ator de pátio ou de outra filial recebe o 404 da filial desconhecida ao renomear e ao trocar ou apagar o logotipo", async () => {
+  const c = await cenario();
+  await c.service.uploadLogo(c.pessoa([{ scope_type: "ORGANIZATION" }]), c.X, LOGO);
+  const chamadas = { ...c.armazenamento };
+  const antes = await c.retrato();
+  const pessoas = {
+    "só o pátio de X": c.pessoa([c.patio(c.patioX)]),
+    "outra filial": c.pessoa([c.filial(c.Y), c.patio(c.patioY)]),
+    "outra filial e o pátio de X": c.pessoa([c.filial(c.Y), c.patio(c.patioX)]),
+    "só o setor de X": c.pessoa([c.filial(c.S)]),
+    "só equipe": c.pessoa([{ scope_type: "TEAM", team_id: randomUUID() }]),
+    "nenhum acesso": c.pessoa([]),
+  };
+  for (const [quem, ator] of Object.entries(pessoas)) {
+    const atos = {
+      renomear: (id: string) => c.service.update(ator, id, { name: "Outro nome" }),
+      desativar: (id: string) => c.service.update(ator, id, { status: "inactive" }),
+      enviar: (id: string) => c.service.uploadLogo(ator, id, LOGO),
+      apagar: (id: string) => c.service.removeLogo(ator, id),
+      "porta genérica": (id: string) => c.service.assertLogoWritable(ator, id),
+    };
+    for (const [ato, fazer] of Object.entries(atos)) {
+      const recusa = await c.desfecho(fazer(c.X));
+      assert.equal(recusa.ok ? 200 : recusa.status, 404, `${quem} · ${ato}`);
+      assert.deepEqual(recusa, await c.desfecho(fazer(randomUUID())), `${quem} · ${ato}: igual à filial desconhecida`);
+    }
+  }
+  assert.equal(await c.retrato(), antes, "nenhuma filial mudou");
+  assert.deepEqual(c.armazenamento, chamadas, "o armazenamento não foi chamado");
+});
+
+test("T-FIL-02 organização inteira, BRANCH X e filial legada X escrevem na filial X e no setor dela, e BRANCH X não escreve em Y", async () => {
+  const c = await cenario();
+  // A filial antiga do cadastro chega do leitor canônico como BRANCH: aqui é a mesma linha; no banco, T-FIL-DB-01.
+  const deX = c.pessoa([c.filial(c.X), c.patio(c.patioX)]);
+  const inteiros = {
+    "empresa inteira": c.pessoa([{ scope_type: "ORGANIZATION" }]),
+    "administrador sem acesso gravado": c.pessoa([], "tenant_admin"),
+    "administrador só com o pátio de Y": c.pessoa([c.patio(c.patioY)], "tenant_admin"),
+    "Admin da Plataforma sem acesso gravado": c.pessoa([], "platform_admin"),
+    "super administrador sem acesso gravado": c.pessoa([], "super_admin"),
+  };
+  for (const [quem, ator] of Object.entries({ "filial X": deX, ...inteiros })) {
+    for (const [onde, id] of Object.entries({ X: c.X, "setor S": c.S, "unidade U": c.U })) {
+      assert.deepEqual(await c.desfecho(c.service.update(ator, id, { name: `${onde} por ${quem}`.slice(0, 60) })), PASSOU, `${quem} edita ${onde}`);
+      assert.deepEqual(await c.desfecho(c.service.uploadLogo(ator, id, LOGO)), PASSOU, `${quem} envia o logotipo de ${onde}`);
+      assert.deepEqual(await c.desfecho(c.service.assertLogoWritable(ator, id)), PASSOU, `${quem} passa na porta genérica de ${onde}`);
+      assert.deepEqual(await c.desfecho(c.service.removeLogo(ator, id)), PASSOU, `${quem} apaga o logotipo de ${onde}`);
+    }
+    for (const id of [c.Y, c.T]) {
+      const outra = await c.desfecho(c.service.update(ator, id, { name: "Lado Y" }));
+      assert.equal(outra.ok ? 200 : outra.status, quem === "filial X" ? 404 : 200, `${quem} no lado Y`);
+    }
+  }
+  // O alcance gravado no próprio setor vale só para ele.
+  const doSetor = c.pessoa([c.filial(c.S)]);
+  assert.deepEqual(await c.desfecho(c.service.update(doSetor, c.S, { name: "Setor S renomeado" })), PASSOU);
+  const unidade = await c.desfecho(c.service.update(doSetor, c.U, { name: "Unidade" }));
+  assert.equal(unidade.ok ? 200 : unidade.status, 404, "o setor não dá a unidade");
+});
+
+test("T-FIL-03 criar filial só com a organização inteira e criar setor só com a filial dona no escopo", async () => {
+  const c = await cenario();
+  const restritos = {
+    "filial X": c.pessoa([c.filial(c.X)]),
+    "filiais X e Y": c.pessoa([c.filial(c.X), c.filial(c.Y)]),
+    "só o pátio de X": c.pessoa([c.patio(c.patioX)]),
+    "nenhum acesso": c.pessoa([]),
+  };
+  const antes = await c.retrato();
+  for (const [quem, ator] of Object.entries(restritos)) {
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: "N" })), SO_EMPRESA_INTEIRA, quem);
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: "N", kind: "FILIAL" })), SO_EMPRESA_INTEIRA, `${quem}, tipo escrito`);
+  }
+  const setor = (ator: never, pai: string) => c.desfecho(c.service.create(ator, { name: "Setor", code: randomUUID().slice(0, 8), kind: "SETOR", parent_branch_id: pai }));
+  const unidade = (ator: never, pai: string, yard: string) =>
+    c.desfecho(c.service.create(ator, { name: "Unidade", code: randomUUID().slice(0, 8), kind: "UOP", parent_branch_id: pai, yard_id: yard }));
+  for (const quem of ["só o pátio de X", "nenhum acesso"] as const) {
+    const recusa = await setor(restritos[quem], c.X);
+    assert.equal(recusa.ok ? 201 : recusa.status, 422, `${quem} não cria setor em X`);
+    assert.deepEqual(recusa, await setor(restritos[quem], randomUUID()), `${quem}: igual ao pai desconhecido`);
+    const semUnidade = await unidade(restritos[quem], c.S, c.patioX);
+    assert.equal(semUnidade.ok ? 201 : semUnidade.status, 422, `${quem} não cria unidade em S`);
+    assert.deepEqual(semUnidade, await unidade(restritos[quem], randomUUID(), c.patioX), `${quem}: igual ao setor desconhecido`);
+  }
+  assert.deepEqual(await setor(restritos["filial X"], c.Y), await setor(restritos["filial X"], randomUUID()), "filial X não cria setor em Y");
+  assert.equal(await c.retrato(), antes, "nada foi criado");
+
+  assert.deepEqual(await setor(restritos["filial X"], c.X), PASSOU, "filial X cria setor em X");
+  assert.deepEqual(await unidade(restritos["filial X"], c.S, c.patioX), PASSOU, "filial X cria unidade em S");
+  for (const ator of [c.pessoa([{ scope_type: "ORGANIZATION" }]), c.pessoa([], "tenant_admin"), c.pessoa([], "platform_admin")]) {
+    assert.deepEqual(await c.desfecho(c.service.create(ator, { name: "Nova", code: randomUUID().slice(0, 8) })), PASSOU, "empresa inteira e administrador criam filial");
+  }
+});
+
+test("T-FIL-04 mover setor ou unidade exige a filial dona de antes e de depois", async () => {
+  const c = await cenario();
+  const soX = c.pessoa([c.filial(c.X)]);
+  const soY = c.pessoa([c.filial(c.Y)]);
+  const asDuas = c.pessoa([c.filial(c.X), c.filial(c.Y)]);
+  const setorEY = c.pessoa([c.filial(c.S), c.filial(c.Y)]);
+  const antes = await c.retrato();
+  const mover = (ator: never, id: string, corpo: Record<string, unknown>) => c.desfecho(c.service.update(ator, id, corpo));
+
+  const paraY = await mover(soX, c.S, { parent_branch_id: c.Y });
+  assert.equal(paraY.ok ? 200 : paraY.status, 422, "S de X para Y só com X");
+  assert.deepEqual(paraY, await mover(soX, c.S, { parent_branch_id: randomUUID() }), "destino fora do alcance = destino desconhecido");
+  for (const [quem, ator] of Object.entries({ "só Y": soY, "o setor e Y, sem X": setorEY })) {
+    const recusa = await mover(ator, c.S, { parent_branch_id: c.Y });
+    assert.equal(recusa.ok ? 200 : recusa.status, 404, quem);
+    assert.deepEqual(recusa, await mover(ator, randomUUID(), { parent_branch_id: c.Y }), `${quem}: igual ao setor desconhecido`);
+  }
+  const unidadeParaY = await mover(soX, c.U, { parent_branch_id: c.T, yard_id: c.patioY });
+  assert.equal(unidadeParaY.ok ? 200 : unidadeParaY.status, 422, "U para setor de Y só com X");
+  assert.deepEqual(unidadeParaY, await mover(soX, c.U, { parent_branch_id: randomUUID(), yard_id: c.patioY }), "igual ao setor desconhecido");
+  const filialViraSetor = await mover(soX, c.X, { kind: "SETOR", parent_branch_id: c.Y });
+  assert.equal(filialViraSetor.ok ? 200 : filialViraSetor.status, 422, "X vira setor de Y só com X");
+  for (const ator of [soX, asDuas]) {
+    assert.deepEqual(await mover(ator, c.S, { kind: "FILIAL", parent_branch_id: null }), SO_EMPRESA_INTEIRA, "setor que vira filial");
+    assert.deepEqual(await mover(ator, c.U, { kind: "FILIAL" }), SO_EMPRESA_INTEIRA, "unidade que vira filial");
+  }
+  assert.equal(await c.retrato(), antes, "nada mudou");
+
+  // O formulário reenvia o mesmo pai e o mesmo tipo: não é mudança de filial.
+  assert.deepEqual(await mover(setorEY, c.S, { name: "Setor S", kind: "SETOR", parent_branch_id: c.X }), PASSOU, "mesmo pai reenviado");
+  assert.deepEqual(await mover(asDuas, c.S, { parent_branch_id: c.Y }), PASSOU, "S para Y com as duas");
+  assert.deepEqual(await mover(c.pessoa([], "tenant_admin"), c.U, { kind: "FILIAL" }), PASSOU, "administrador transforma unidade em filial");
 });

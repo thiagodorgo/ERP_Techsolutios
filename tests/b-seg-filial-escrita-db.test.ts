@@ -7,8 +7,10 @@
 //                 /attachments/:id); criar setor sob a filial de A dá a resposta do pai desconhecido; nenhuma linha
 //                 nem arquivo novo; as 4 leituras de filial dão os mesmos corpos ao ator da organização A.
 //
-// As partes que definem QUEM escreve dentro da própria organização (CA-01 a CA-05 e CA-07) estão PARADAS até a
-// resposta da pergunta P-SEG-FILIAL-QUEM-ESCREVE: nada aqui afirma nem muda essa regra.
+//   T-FIL-DB-01 · quem escreve DENTRO da organização (D-DONO-2212-RODADA-10, item 3), com login de verdade e perfil,
+//                 permissão e alcance gravados no banco: a empresa inteira, a filial e o administrador escrevem; quem só tem
+//                 o pátio, outra filial ou nada recebe a resposta da filial desconhecida, também na rota genérica de anexos,
+//                 sem linha nem arquivo novo.
 //
 // Mutação M-FIL-06b (plano, R1.4): tirar `tenant_id` do `findById` de branch-prisma.repository.ts. Sob o papel sem
 // bypass o teste segue verde (a RLS é a segunda barreira); para ver o vermelho, roda-se o MESMO teste com o papel
@@ -24,8 +26,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 
-import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { cleanupIdentityFixture, closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { entrar, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 const connectionString = process.env.DATABASE_URL;
 const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
@@ -254,6 +257,198 @@ if (!connectionString) {
     assert.equal(afterCounts.ativos, before.ativos, "nenhum anexo apagado");
     assert.equal(afterCounts.files, before.files, "nenhum arquivo novo nem apagado");
     assert.deepEqual(await readsOf(seed.tokenA), readsBefore, "as 4 leituras do ator da organização A não mudaram");
+  });
+
+  type Alcance = { readonly branch?: string; readonly yard?: string; readonly tudo?: true };
+
+  test("T-FIL-DB-01 papel sem bypass: as 4 escritas e a porta genérica obedecem à cerca da filial, sem linha nem blob fora dela", async () => {
+    const org = randomUUID();
+    const tag = randomUUID().slice(0, 8);
+    // O login com segundo fator gasta 3 das 30 tentativas que o app aceita por endereço: a cada 8 pessoas, outro app igual.
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+    ]);
+    const runtime = (globalThis as { prisma?: any }).prisma;
+    const portas: Server[] = [];
+    // `novoUsuario` e `entrar` só usam a conexão do administrador do cluster e o endereço do app.
+    let arnes = { admin, baseUrl } as SessaoRealHarness;
+    try {
+      await admin.tenant.create({ data: { id: org, name: `Filial C ${tag}`, slug: `seg-filial-c-${tag}`, modules: ["master_data"] } });
+      const permissoes = await admin.permission.findMany({ where: { key: { in: ["branches:create", "branches:read", "branches:update"] } } });
+      for (const key of ["manager", "tenant_admin", "platform_admin"]) {
+        const papel = await admin.role.create({ data: { tenant_id: org, key, name: `Papel ${key}`, scope: "tenant" } });
+        for (const { id } of permissoes) await admin.rolePermission.create({ data: { role_id: papel.id, permission_id: id } });
+      }
+      const filial = async (name: string, extra: Record<string, unknown> = {}) =>
+        (await admin.branch.create({ data: { tenant_id: org, name, code: `${name}-${tag}`, kind: "FILIAL", ...extra } })).id as string;
+      const X = await filial("X");
+      const Y = await filial("Y");
+      const S = await filial("S", { kind: "SETOR", parent_branch_id: X });
+      const patio = async (branch: string, name: string) =>
+        (await admin.yard.create({ data: { tenant_id: org, branch_id: branch, name, address: "Rua Sintética, 1" } })).id as string;
+      const patioX = await patio(X, "Pátio X");
+      const patioY = await patio(Y, "Pátio Y");
+
+      const usuarios: Record<string, string> = {};
+      const pessoa = async (nome: string, papel: string, alcances: readonly Alcance[], filialAntiga?: string): Promise<string> => {
+        if (Object.keys(usuarios).length % 8 === 0) {
+          const porta = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(runtime), runtime)).listen(0, "127.0.0.1");
+          portas.push(porta);
+          arnes = { admin, baseUrl: await getBaseUrl(porta) } as SessaoRealHarness;
+        }
+        const novo = await novoUsuario(arnes, org, `filial-${Object.keys(usuarios).length}`, papel);
+        usuarios[nome] = novo.userId;
+        if (filialAntiga) await admin.user.update({ where: { id: novo.userId }, data: { branch_id: filialAntiga } });
+        for (const { branch, yard } of alcances) {
+          await admin.userAccessScope.create({
+            data: {
+              tenant_id: org, user_id: novo.userId, created_by: novo.userId, updated_by: novo.userId,
+              scope_type: branch ? "BRANCH" : yard ? "YARD" : "ORGANIZATION", ...(branch ? { branch_id: branch } : yard ? { yard_id: yard } : {}),
+            },
+          });
+        }
+        return (await entrar(arnes, { tenantId: org, email: novo.email, password: novo.password })).accessToken;
+      };
+      const escrevemEmX = {
+        "gestor da empresa inteira": await pessoa("gestor da empresa inteira", "manager", [{ tudo: true }]),
+        "gestor da filial X": await pessoa("gestor da filial X", "manager", [{ branch: X }]),
+        "gestor com a filial antiga X, sem acesso gravado": await pessoa("filial antiga", "manager", [], X),
+        "administrador": await pessoa("administrador", "tenant_admin", [{ tudo: true }]),
+        "segundo administrador, sem acesso gravado": await pessoa("segundo administrador", "tenant_admin", []),
+        "administrador com a filial antiga Y, sem acesso gravado": await pessoa("administrador da filial antiga", "tenant_admin", [], Y),
+        "administrador só com o pátio de Y": await pessoa("administrador do pátio", "tenant_admin", [{ yard: patioY }]),
+        "Admin da Plataforma, sem acesso gravado": await pessoa("Admin da Plataforma", "platform_admin", []),
+      };
+      const barradosEmX = {
+        "gestor só do pátio de X": await pessoa("gestor do pátio X", "manager", [{ yard: patioX }]),
+        "gestor da filial Y": await pessoa("gestor da filial Y", "manager", [{ branch: Y }]),
+        "gestor da filial Y e do pátio de X": await pessoa("gestor de Y e pátio X", "manager", [{ branch: Y }, { yard: patioX }]),
+        "gestor sem acesso nenhum": await pessoa("sem acesso", "manager", []),
+      };
+      const asDuas = await pessoa("filiais X e Y", "manager", [{ branch: X }, { branch: Y }]);
+
+      const estado = async () => {
+        const [linhas] = (await admin.$queryRawUnsafe(
+          `SELECT (SELECT md5(string_agg(b::text, '|' ORDER BY id)) FROM branches b WHERE tenant_id = $1::uuid) AS filiais,
+                  (SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY id), '')) FROM attachments a WHERE tenant_id = $1::uuid) AS anexos`,
+          org,
+        )) as Array<Record<string, string>>;
+        return { ...linhas, arquivos: countFiles(storageDir) };
+      };
+      const setor = (pai: string) => ({ name: "Setor novo", code: `N-${randomUUID().slice(0, 8)}`, kind: "SETOR", parent_branch_id: pai });
+      const logoDe = async (id: string) => (await admin.branch.findUnique({ where: { id }, select: { logo_attachment_id: true } })).logo_attachment_id as string;
+      const criaFilial = (token: string) => call(token, "POST", "/branches", { name: "Filial nova", code: `F-${randomUUID().slice(0, 8)}` });
+
+      // Todos os atos para uma pessoa de cada tipo; nas demais, o que as distingue. A regra por pessoa está inteira nos
+      // testes em memória; aqui se prova a montagem de produção com o banco.
+      const completas = new Set(["gestor da filial X", "segundo administrador, sem acesso gravado"]);
+      const ondeEscreve = async (quem: string, token: string) => {
+        if (!completas.has(quem)) {
+          const editou = await call(token, "PATCH", `/branches/${X}`, { name: "Filial X" });
+          return assert.equal(editou.status, 200, `${quem} edita a filial X: ${decoded(editou)}`);
+        }
+        for (const [onde, id] of [["filial X", X], ["setor S", S]] as const) {
+          const editou = await call(token, "PATCH", `/branches/${id}`, { name: onde, kind: id === X ? "FILIAL" : "SETOR" });
+          assert.equal(editou.status, 200, `${quem} edita ${onde}: ${decoded(editou)}`);
+          const enviou = await call(token, "POST", `/branches/${id}/logo`, logoForm());
+          assert.equal(enviou.status < 300, true, `${quem} envia o logotipo de ${onde}: ${decoded(enviou)}`);
+          const apagou = await call(token, "DELETE", `/branches/${id}/logo`);
+          assert.equal(apagou.status, 200, `${quem} apaga o logotipo de ${onde}: ${decoded(apagou)}`);
+        }
+        const generica = await call(token, "POST", "/attachments", logoForm(X));
+        assert.equal(generica.status, 201, `${quem} anexa em X pela rota genérica: ${decoded(generica)}`);
+        const retirou = await call(token, "DELETE", `/attachments/${JSON.parse(decoded(generica)).data.id}`);
+        assert.equal(retirou.status < 300, true, `${quem} apaga o próprio anexo: ${decoded(retirou)}`);
+        const criouSetor = await call(token, "POST", "/branches", setor(X));
+        assert.equal(criouSetor.status, 201, `${quem} cria setor em X: ${decoded(criouSetor)}`);
+      };
+      for (const [quem, token] of Object.entries(escrevemEmX)) {
+        await ondeEscreve(quem, token);
+        const criou = await criaFilial(token);
+        const restrito = quem.startsWith("gestor da filial X") || quem.startsWith("gestor com a filial antiga");
+        assert.equal(criou.status, restrito ? 403 : 201, `${quem} cria filial: ${decoded(criou)}`);
+        const emY = await call(token, "PATCH", `/branches/${Y}`, { name: "Y" });
+        assert.equal(emY.status, restrito ? 404 : 200, `${quem} na filial Y: ${decoded(emY)}`);
+      }
+
+      const comLogo = await call(escrevemEmX["administrador"], "POST", `/branches/${X}/logo`, logoForm());
+      assert.equal(comLogo.status < 300, true, decoded(comLogo));
+      const logo = await logoDe(X);
+      assert.ok(logo, "a filial X tem logotipo antes das recusas");
+
+      const desconhecida = randomUUID();
+      const daDesconhecida = new Map<string, Reply>(); // a mesma para todo gestor: medida com o primeiro
+      const ondeNaoEscreve = async (quem: string, token: string) => {
+        const antes = await estado();
+        const pares: Array<[string, (id: string) => Promise<Reply>, number]> = [
+          ["edita", (id) => call(token, "PATCH", `/branches/${id}`, { name: "Outro nome" }), 404],
+          ["desativa", (id) => call(token, "PATCH", `/branches/${id}`, { status: "inactive" }), 404],
+          ["envia o logotipo", (id) => call(token, "POST", `/branches/${id}/logo`, logoForm()), 404],
+          ["apaga o logotipo", (id) => call(token, "DELETE", `/branches/${id}/logo`), 404],
+          ["anexa pela rota genérica", (id) => call(token, "POST", "/attachments", logoForm(id)), 404],
+          ["cria setor", (id) => call(token, "POST", "/branches", { ...setor(id), code: `FIXO-${tag}` }), 422],
+        ];
+        for (const [ato, fazer, status] of pares) {
+          const recusa = await fazer(X);
+          assert.equal(recusa.status, status, `${quem} ${ato}: ${decoded(recusa)}`);
+          if (!daDesconhecida.has(ato)) daDesconhecida.set(ato, await fazer(desconhecida));
+          assert.deepEqual(recusa, daDesconhecida.get(ato), `${quem} ${ato}: igual à filial desconhecida`);
+        }
+        const noSetor = await call(token, "PATCH", `/branches/${S}`, { name: "Outro setor" });
+        assert.equal(noSetor.status, 404, `${quem} edita o setor S: ${decoded(noSetor)}`);
+        const apagou = await call(token, "DELETE", `/attachments/${logo}`);
+        assert.equal(apagou.status, 404, `${quem} apaga o logotipo pela rota genérica: ${decoded(apagou)}`);
+        const criou = await criaFilial(token);
+        assert.equal(criou.status, 403, `${quem} cria filial: ${decoded(criou)}`);
+        assert.match(decoded(criou), /org_scope_forbidden/);
+        assert.deepEqual(await estado(), antes, `${quem}: nenhuma linha nem arquivo mudou`);
+        if (quem !== "gestor só do pátio de X") return;
+        const leituras = [
+          await call(token, "GET", "/branches"), await call(token, "GET", `/branches/${X}`),
+          await call(token, "GET", `/branches/${X}/logo`), await call(token, "GET", `/branches/logo-by-yard/${patioX}`),
+        ];
+        assert.deepEqual(leituras.map(({ status }) => status), [200, 200, 200, 200], `${quem} continua vendo a filial e o logotipo`);
+      };
+      for (const [quem, token] of Object.entries(barradosEmX)) await ondeNaoEscreve(quem, token);
+
+      // Mudar o setor de filial: a de antes e a de depois.
+      const paraY = (token: string) => call(token, "PATCH", `/branches/${S}`, { parent_branch_id: Y });
+      const soX = await paraY(escrevemEmX["gestor da filial X"]);
+      assert.equal(soX.status, 422, decoded(soX));
+      assert.deepEqual(soX, await call(escrevemEmX["gestor da filial X"], "PATCH", `/branches/${S}`, { parent_branch_id: randomUUID() }), "destino fora = destino desconhecido");
+      assert.equal((await paraY(barradosEmX["gestor da filial Y"])).status, 404);
+      assert.equal((await admin.branch.findUnique({ where: { id: S } })).parent_branch_id, X, "o setor não saiu de X");
+      const viraFilial = await call(asDuas, "PATCH", `/branches/${S}`, { kind: "FILIAL", parent_branch_id: null });
+      assert.equal(viraFilial.status, 403, decoded(viraFilial));
+      const mudou = await paraY(asDuas);
+      assert.equal(mudou.status, 200, decoded(mudou));
+      await admin.branch.update({ where: { id: S }, data: { parent_branch_id: X } });
+
+      // Alcance esvaziado não vira empresa inteira, e o perfil que vale é o do banco, não o do token. As sessões seguem abertas.
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: { in: [usuarios["gestor da filial X"], usuarios["gestor da empresa inteira"]] } } });
+      const perdeu = async (quem: string, token: string) => {
+        const editou = await call(token, "PATCH", `/branches/${X}`, { name: "Outro nome" });
+        assert.deepEqual(editou, daDesconhecida.get("edita"), `${quem} edita: ${decoded(editou)}`);
+        const criou = await criaFilial(token);
+        assert.equal(criou.status, 403, `${quem} cria filial: ${decoded(criou)}`);
+      };
+      await perdeu("gestor que perdeu a filial X", escrevemEmX["gestor da filial X"]);
+      await perdeu("gestor que perdeu a empresa inteira", escrevemEmX["gestor da empresa inteira"]);
+      const gestor = await admin.role.findFirst({ where: { tenant_id: org, key: "manager" } });
+      await admin.userRoleAssignment.updateMany({ where: { tenant_id: org, user_id: usuarios["segundo administrador"] }, data: { role_id: gestor.id } });
+      await perdeu("ex-administrador, com o token antigo", escrevemEmX["segundo administrador, sem acesso gravado"]);
+    } finally {
+      for (const porta of portas) await closeServer(porta);
+      await admin.attachment.deleteMany({ where: { tenant_id: org } });
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: org } });
+      await admin.yard.deleteMany({ where: { tenant_id: org } });
+      await admin.user.updateMany({ where: { tenant_id: org }, data: { branch_id: null } });
+      await admin.branch.deleteMany({ where: { tenant_id: org } });
+      await cleanupIdentityFixture(admin, [org]);
+      assert.equal(await admin.tenant.count({ where: { id: org } }), 0, "a organização do caso saiu do banco");
+    }
   });
 
   // Teardown de banco (B-GRV-TESTES-1040): o teste apaga no fim TODAS as organizações que semeia —
