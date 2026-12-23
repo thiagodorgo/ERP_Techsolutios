@@ -1,0 +1,834 @@
+// B-SEG-FINANCEIRO-PATIO, parte A — cheque e título só do pátio de quem pede, no PostgreSQL, pela rota HTTP, sob papel
+// NOSUPERUSER NOBYPASSRLS. Pátios 1 e 2 na mesma filial, e uma segunda organização. Toda recusa por pátio tem de ser
+// IGUAL à do id inexistente (código, razão e mensagem) e não pode mudar nada no banco.
+// Corrida é parada por TRAVA de outra conexão, nunca por relógio (tests/helpers/pg-barrier.ts).
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test, { after, before } from "node:test";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { closeServer, createEphemeralRole, createOrgWithUser, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
+
+const connectionString = process.env.DATABASE_URL?.trim();
+const APP = buildApplicationName("fin-patio");
+const APP_REVOGA = buildApplicationName("fin-patio-revoga");
+const SOURCES = ["fuel-logs", "maintenance-orders", "fines", "insurance-policies"] as const;
+type Source = (typeof SOURCES)[number];
+const SOURCE_TYPE: Record<Source, string> = {
+  "fuel-logs": "fuel_log",
+  "maintenance-orders": "maintenance_order",
+  fines: "fine",
+  "insurance-policies": "insurance_policy",
+};
+const FULL = [
+  "financial_entries:read", "financial_entries:create", "financial_entries:update", "financial_entries:reverse",
+  "financial_titles:read", "financial_titles:create", "financial_titles:update", "financial_titles:delete",
+  "cheques:read", "cheques:create", "cheques:update", "cheques:unlink_title",
+  "suppliers:read", "suppliers:create", "customers:read", "customers:create",
+];
+
+if (!connectionString) {
+  test("B-SEG-FINANCEIRO-PATIO no PostgreSQL", { skip: "Defina DATABASE_URL (PostgreSQL migrado)." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET ||= "dev-only-change-me";
+
+  type Db = ReturnType<typeof createPrismaClient>;
+  type Reply = { status: number; body: any };
+  type Actor = { tenantId: string; userId: string };
+  const admin: Db = createPrismaClient(connectionString);
+  const revoga: Db = createPrismaClient(withApplicationName(connectionString, APP_REVOGA));
+  let role: EphemeralRole;
+  const servers: Server[] = [];
+  let base = "";
+  let appBase = "";
+  const tenants: string[] = [];
+  const month = new Date().toISOString().slice(0, 7);
+
+  const listen = async (app: { listen(port: number, host: string): Server }): Promise<string> => {
+    const server = app.listen(0, "127.0.0.1");
+    servers.push(server);
+    if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+
+  before(async () => {
+    role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(withApplicationName(url, APP)));
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    const posture = await admin.$queryRawUnsafe<unknown[]>("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", role.roleName);
+    assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+    const [{ default: express }, entries, cash, cheques, titles, payable, tenantContext, persistentRbac] = await Promise.all([
+      import("express"),
+      import("../src/modules/financial-entries/index.js"),
+      import("../src/modules/financial-cash-sessions/index.js"),
+      import("../src/modules/cheques/index.js"),
+      import("../src/modules/financial-titles/index.js"),
+      import("../src/modules/financial-titles/payable-source.routes.js"),
+      import("../src/modules/core-saas/middleware/tenant-context.middleware.js"),
+      import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js"),
+    ]);
+    const app = express();
+    app.use(express.json());
+    app.use((request, _response, next) => {
+      const actor = JSON.parse(request.header("x-test-actor")!) as Actor;
+      request.actor = { ...actor, email: "fin@example.invalid", authType: "jwt", roles: [], permissions: [] } as typeof request.actor;
+      next();
+    });
+    app.use("/api/v1", entries.createFinancialEntryRouter());
+    app.use("/api/v1", cash.createFinancialCashSessionRouter());
+    app.use("/api/v1", cheques.createChequeRouter());
+    app.use("/api/v1", titles.createFinancialTitleRouter());
+    // A fábrica de produção das contas a pagar por origem, uma por módulo. A posse da fonte é do módulo dela e não é o que
+    // se prova aqui: a fonte existe na organização e quem pede a vê.
+    for (const source of SOURCES) {
+      app.use(
+        `/api/v1/${source}`,
+        tenantContext.tenantContextMiddleware,
+        persistentRbac.createPersistentRbacContextMiddleware(),
+        payable.createPayableSourceRoutes({ sourceType: SOURCE_TYPE[source], resolveOwnership: async () => undefined }),
+      );
+    }
+    base = `${await listen(app)}/api/v1`;
+
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/core-saas/repositories/index.js"),
+    ]);
+    const store = new PrismaCoreSaasStore(
+      admin,
+      new repos.TenantRepository(admin),
+      new repos.UserRepository(admin),
+      new repos.RoleRepository(admin),
+      new repos.UserRoleRepository(admin),
+      new repos.AuditLogRepository(admin),
+    );
+    appBase = await listen(createApp(new PrismaCoreSaasService(store, admin)));
+  });
+
+  after(async () => {
+    for (const server of servers) await closeServer(server);
+    await role?.drop();
+    await revoga.$disconnect();
+    const tables = await admin.$queryRaw<Array<{ name: string }>>`
+      SELECT c.table_name AS name FROM information_schema.columns c
+        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+       WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid'`;
+    await admin.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = ANY($1::uuid[]))", tenants);
+        for (const { name } of tables) await tx.$executeRawUnsafe(`DELETE FROM "${name}" WHERE tenant_id = ANY($1::uuid[])`, tenants);
+        await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
+      },
+      { timeout: 60_000 },
+    );
+    await admin.$disconnect();
+  });
+
+  async function call(actor: Actor, method: string, path: string, body?: unknown): Promise<Reply> {
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers: { "content-type": "application/json", "x-test-actor": JSON.stringify(actor) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json().catch(() => undefined) };
+  }
+  const reason = (reply: Reply) => [reply.status, reply.body?.error?.reason ?? reply.body?.reason];
+  const ok = (reply: Reply, status = 200): any => {
+    assert.equal(reply.status, status, JSON.stringify(reply.body));
+    return reply.body.data ?? reply.body;
+  };
+
+  async function grant(actor: Actor, yardId: string | null): Promise<void> {
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: actor.tenantId, user_id: actor.userId, scope_type: yardId ? "YARD" : "ORGANIZATION", yard_id: yardId,
+        created_by: actor.userId, updated_by: actor.userId,
+      },
+    });
+  }
+
+  async function organization() {
+    const slug = `fin-patio-${randomUUID()}`;
+    const tenantId = (await admin.tenant.create({ data: { name: slug, slug, modules: ["finance"] } })).id;
+    tenants.push(tenantId);
+    const branchId = (await admin.branch.create({ data: { tenant_id: tenantId, name: "Filial", code: randomUUID().slice(0, 8) } })).id;
+    // Papel só para o portão reconhecer um perfil: as permissões vêm por concessão individual.
+    const roleId = (await admin.role.create({ data: { tenant_id: tenantId, key: "auditor", name: "F", scope: "tenant" } })).id;
+    const yard = async () =>
+      (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: `P ${randomUUID().slice(0, 6)}`, address: "x" } })).id;
+    const user = async (scopes: "org" | string[], permissions = FULL): Promise<Actor> => {
+      const userId = (await admin.user.create({ data: { tenant_id: tenantId, name: "F", email: `${randomUUID()}@example.invalid` } })).id;
+      await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
+      for (const key of permissions) {
+        await admin.$executeRawUnsafe(
+          `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 hour', now() + interval '1 day', 'fin-patio', $2::uuid, $2::uuid)`,
+          tenantId, userId, (await ensurePermission(admin, key)).id,
+        );
+      }
+      for (const yardId of scopes === "org" ? [null] : scopes) await grant({ tenantId, userId }, yardId);
+      return { tenantId, userId };
+    };
+    const account = async (yards: string[], extra: Record<string, unknown> = {}) => {
+      const { id } = await admin.financialAccount.create({
+        data: { tenant_id: tenantId, name: `C ${randomUUID()}`, kind: "cash", currency: "BRL", opening_balance: 0, is_active: true, ...extra },
+      });
+      for (const yardId of yards) await admin.financialAccountYard.create({ data: { tenant_id: tenantId, account_id: id, yard_id: yardId } });
+      return id;
+    };
+    const title = async (yardId: string | null, amount = 100, extra: Record<string, unknown> = {}) =>
+      (
+        await admin.financialTitle.create({
+          data: {
+            tenant_id: tenantId, yard_id: yardId, direction: "receivable", party_type: "customer", party_name: "Cliente", amount, currency: "BRL",
+            issue_date: new Date(), due_date: new Date(), paid_amount: 0, status: "open", competencia: month, ...extra,
+          },
+        })
+      ).id;
+    const cheque = async (yardId: string | null, accountId: string, status = "registered", extra: Record<string, unknown> = {}) =>
+      (
+        await admin.cheque.create({
+          data: {
+            tenant_id: tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: "1", bank: "001",
+            amount: 100, currency: "BRL", status, ...extra,
+          },
+        })
+      ).id;
+    /** Tudo o que uma recusa não pode mudar, linha a linha. */
+    const snapshot = async () => {
+      const rows: unknown[] = [];
+      for (const table of ["financial_titles", "cheques", "financial_entries", "financial_title_launches", "financial_title_changes"]) {
+        rows.push(await admin.$queryRawUnsafe(`SELECT to_jsonb(t) AS row FROM ${table} t WHERE tenant_id = $1::uuid ORDER BY id`, tenantId));
+      }
+      return JSON.stringify(rows);
+    };
+    const unchanged = async (label: string, work: () => Promise<void>) => {
+      const was = await snapshot();
+      await work();
+      assert.equal(await snapshot(), was, `${label}: algo mudou no banco`);
+    };
+    return { tenantId, yard, user, account, title, cheque, unchanged };
+  }
+
+  /** O pátio 1 (de quem pede), o pátio 2 e as contas: uma de cada, uma dividida e uma sem pátio. */
+  async function world() {
+    const o = await organization();
+    const [y1, y2] = [await o.yard(), await o.yard()];
+    const [a1, a2, both, office] = [await o.account([y1]), await o.account([y2]), await o.account([y1, y2]), await o.account([])];
+    return { ...o, y1, y2, a1, a2, both, office, only1: await o.user([y1]), org: await o.user("org"), nobody: await o.user([]) };
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+
+  const rawTitle = (extra: Record<string, unknown> = {}) => ({
+    direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 90, issue_date: `${month}-01`, due_date: `${month}-28`, ...extra,
+  });
+  const rawParts = (extra: Record<string, unknown> = {}) => {
+    const { amount: _amount, due_date: _due, ...rest } = rawTitle(extra);
+    return { ...rest, total_amount: 100, installments: { count: 3, first_due_date: `${month}-28` } };
+  };
+  const rawCheque = (account_id: string, extra: Record<string, unknown> = {}) => ({
+    account_id, direction: "received", amount: 100, cheque_number: "7", bank: "001", ...extra,
+  });
+
+  /** Segura uma trava numa conexão externa enquanto `body` roda, e solta no fim (ou quando `release` for chamado). */
+  async function holding(lock: (tx: any) => Promise<unknown>, body: (release: () => Promise<void>, tx: any) => Promise<void>): Promise<void> {
+    let open!: () => void;
+    let locked!: (tx: unknown) => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const ready = new Promise<unknown>((resolve) => (locked = resolve));
+    const transaction = admin.$transaction(
+      async (tx) => {
+        await lock(tx);
+        locked(tx);
+        await gate;
+      },
+      { timeout: 60_000, maxWait: 10_000 },
+    );
+    const tx = await Promise.race([ready, transaction]);
+    const release = async () => {
+      open();
+      await transaction;
+    };
+    try {
+      await body(release, tx);
+    } finally {
+      await release();
+    }
+  }
+  const blocked = (fragment: string, label: string, applicationName = APP) => waitForOwnBlockedStatement(admin, { applicationName, fragment, label });
+
+  test("T-FP-01 lista e detalhe de cheque só do pátio de quem pede", async () => {
+    const w = await world();
+    const other = await organization();
+    const mine = await w.cheque(w.y1, w.both);
+    const hidden = [
+      await w.cheque(w.y2, w.both), await w.cheque(null, w.both), await w.cheque(w.y2, w.both, "registered", { deleted_at: new Date() }),
+      await other.cheque(null, await other.account([])),
+    ];
+    for (const query of ["", `?account_id=${w.both}`, "?include_deleted=true"]) {
+      const list = ok(await call(w.only1, "GET", `/cheques${query}`));
+      assert.deepEqual([list.items.map((row: any) => row.id), list.pagination.total], [[mine], 1], query);
+    }
+    const missing = await call(w.only1, "GET", `/cheques/${randomUUID()}`);
+    assert.deepEqual(reason(missing), [404, "cheque_not_found"]);
+    for (const id of hidden) assert.deepEqual(await call(w.only1, "GET", `/cheques/${id}`), missing);
+    assert.equal(ok(await call(w.only1, "GET", `/cheques/${mine}`)).id, mine);
+    assert.equal(ok(await call(w.org, "GET", "/cheques")).pagination.total, 3, "a organização vê os três vivos");
+    assert.equal(ok(await call(w.nobody, "GET", "/cheques")).pagination.total, 0, "sem concessão, nada");
+  });
+
+  test("T-FP-02 nenhuma ação alcança cheque de outro pátio", async () => {
+    const w = await world();
+    const cheques = [
+      await w.cheque(w.y2, w.both, "deposited", { title_id: await w.title(w.y2) }),
+      await w.cheque(w.y2, w.both),
+      await w.cheque(w.y2, w.both, "cleared"),
+      await w.cheque(null, w.both),
+      await w.cheque(null, w.both, "deposited"),
+    ];
+    const actions: Array<[string, string, unknown]> = [
+      ["PATCH", "", { notes: "x" }],
+      ["DELETE", "", undefined],
+      ["POST", "/deposit", {}],
+      ["POST", "/clear", { yard_id: w.y1 }],
+      ["POST", "/bounce", { reason: "sem fundos", yard_id: w.y1 }],
+      ["POST", "/cancel", {}],
+      ["POST", "/unlink-title", { justification: "trocar o meio de pagamento" }],
+    ];
+    await w.unchanged("ações em cheque alheio", async () => {
+      for (const [method, action, body] of actions) {
+        const missing = await call(w.only1, method, `/cheques/${randomUUID()}${action}`, body);
+        assert.deepEqual(reason(missing), [404, "cheque_not_found"], action);
+        for (const id of cheques) assert.deepEqual(await call(w.only1, method, `/cheques/${id}${action}`, body), missing, `${method} ${action}`);
+      }
+    });
+  });
+
+  test("T-FP-03 cheque nasce com pátio ou é recusado", async () => {
+    const w = await world();
+    const inactive = await w.account([w.y2], { is_active: false });
+    const foreignCurrency = await w.account([w.y2], { currency: "USD" });
+    const hiddenTitles = [await w.title(w.y2), await w.title(null)];
+    await w.unchanged("nascimento recusado", async () => {
+      assert.deepEqual(reason(await call(w.only1, "POST", "/cheques", rawCheque(w.both))), [400, "yard_id_required"]);
+      assert.deepEqual(reason(await call(w.org, "POST", "/cheques", rawCheque(w.both))), [400, "yard_id_required"]);
+      const noAccount = await call(w.only1, "POST", "/cheques", rawCheque(randomUUID()));
+      assert.deepEqual(reason(noAccount), [400, "invalid_account_reference"]);
+      for (const account of [w.a2, w.office, inactive, foreignCurrency]) {
+        assert.deepEqual(await call(w.only1, "POST", "/cheques", rawCheque(account)), noAccount, "conta alheia = inexistente, sem dizer situação nem moeda");
+      }
+      const noYard = await call(w.only1, "POST", "/cheques", rawCheque(w.both, { yard_id: randomUUID() }));
+      assert.deepEqual(reason(noYard), [404, "yard_not_found"]);
+      assert.deepEqual(await call(w.only1, "POST", "/cheques", rawCheque(w.both, { yard_id: w.y2 })), noYard);
+      const noTitle = await call(w.only1, "POST", "/cheques", rawCheque(w.a1, { title_id: randomUUID() }));
+      assert.deepEqual(reason(noTitle), [400, "invalid_title_reference"]);
+      for (const title_id of hiddenTitles) assert.deepEqual(await call(w.only1, "POST", "/cheques", rawCheque(w.a1, { title_id })), noTitle);
+    });
+    const yardOf = async (reply: Reply) => (await admin.cheque.findUniqueOrThrow({ where: { id: ok(reply, 201).id } })).yard_id;
+    assert.equal(await yardOf(await call(w.only1, "POST", "/cheques", rawCheque(w.a1))), w.y1);
+    assert.equal(await yardOf(await call(w.only1, "POST", "/cheques", rawCheque(w.both, { yard_id: w.y1 }))), w.y1);
+    assert.equal(await yardOf(await call(w.org, "POST", "/cheques", rawCheque(w.office))), null, "conta sem pátio, organização");
+    assert.equal(ok(await call(w.only1, "GET", "/cheques")).pagination.total, 2, "quem registrou vê o que registrou");
+  });
+
+  test("T-FP-04 cheque antigo compensa e volta com um pátio", async () => {
+    const w = await world();
+    const money = async (id: string) => {
+      const row = await admin.cheque.findUniqueOrThrow({ where: { id } });
+      const ids = [row.cleared_entry_id, row.bounce_entry_id].filter((entryId): entryId is string => entryId !== null);
+      const entries = await admin.financialEntry.findMany({ where: { id: { in: ids } } });
+      return [row.status, row.yard_id, ...entries.map((entry) => entry.yard_id)];
+    };
+    const single = await w.cheque(null, w.a1, "deposited");
+    ok(await call(w.org, "POST", `/cheques/${single}/clear`));
+    assert.deepEqual(await money(single), ["cleared", w.y1, w.y1]);
+    ok(await call(w.only1, "POST", `/cheques/${single}/bounce`, { reason: "sem fundos" }));
+    assert.deepEqual(await money(single), ["bounced", w.y1, w.y1, w.y1], "a devolução cai no mesmo pátio");
+
+    const divided = await w.cheque(null, w.both, "deposited");
+    const old = await w.cheque(null, w.both, "cleared");
+    await w.unchanged("conta de dois pátios sem escolha", async () => {
+      assert.deepEqual(reason(await call(w.org, "POST", `/cheques/${divided}/clear`)), [400, "yard_id_required"]);
+      assert.deepEqual(reason(await call(w.org, "POST", `/cheques/${old}/bounce`, { reason: "sem fundos" })), [400, "yard_id_required"]);
+    });
+    ok(await call(w.org, "POST", `/cheques/${divided}/clear`, { yard_id: w.y2 }));
+    assert.deepEqual(await money(divided), ["cleared", w.y2, w.y2]);
+    ok(await call(w.org, "POST", `/cheques/${old}/bounce`, { reason: "sem fundos", yard_id: w.y1 }));
+    assert.deepEqual(await money(old), ["bounced", w.y1, w.y1], "compensado antes de existir pátio");
+    const office = await w.cheque(null, w.office, "deposited");
+    ok(await call(w.org, "POST", `/cheques/${office}/clear`));
+    assert.deepEqual(await money(office), ["cleared", null, null], "conta sem pátio segue sem pátio");
+
+    // Cheque do pátio 1 ligado a título que ainda não tem pátio: compensar e devolver recusam igual, e nada muda.
+    const waiting = await w.cheque(w.y1, w.a1, "deposited", { title_id: await w.title(null) });
+    const cleared = await w.cheque(w.y1, w.a1, "cleared", { title_id: await w.title(null, 100, { paid_amount: 100, status: "paid" }) });
+    await w.unchanged("título sem pátio", async () => {
+      const refusal = await call(w.only1, "POST", `/cheques/${waiting}/clear`);
+      assert.deepEqual(reason(refusal), [422, "title_yard_pending"], JSON.stringify(refusal.body));
+      assert.deepEqual(await call(w.only1, "POST", `/cheques/${cleared}/bounce`, { reason: "sem fundos" }), refusal);
+    });
+    ok(await call(w.org, "POST", `/cheques/${waiting}/clear`));
+    ok(await call(w.org, "POST", `/cheques/${cleared}/bounce`, { reason: "sem fundos" }));
+  });
+
+  test("T-FP-05 concessão retirada no meio da compensação ou da alteração", async () => {
+    const w = await world();
+    const me = w.only1;
+    const targets: Array<[string, () => Promise<string>, (id: string) => Promise<Reply>, string]> = [
+      ["compensar", () => w.cheque(w.y1, w.a1, "deposited"), (id) => call(me, "POST", `/cheques/${id}/clear`), "cheque_not_found"],
+      ["devolver o compensado", () => w.cheque(w.y1, w.a1, "cleared"), (id) => call(me, "POST", `/cheques/${id}/bounce`, { reason: "x" }), "cheque_not_found"],
+      ["alterar título", () => w.title(w.y1), (id) => call(me, "PATCH", `/financial-titles/${id}`, { amount: 55 }), "title_not_found"],
+      ["mudar situação", () => w.title(w.y1), (id) => call(me, "PATCH", `/financial-titles/${id}/status`, { status: "cancelled" }), "title_not_found"],
+      ["excluir título", () => w.title(w.y1), (id) => call(me, "DELETE", `/financial-titles/${id}`), "title_not_found"],
+    ];
+    for (const [label, seed, act, notFound] of targets) {
+      // Retirada ANTES da releitura: o pedido já passou da primeira conferência e espera na linha da pessoa.
+      const id = await seed();
+      await w.unchanged(`${label}: retirada antes`, async () => {
+        await holding(
+          (tx) => tx.$queryRaw`SELECT id FROM users WHERE id = ${me.userId}::uuid FOR NO KEY UPDATE`,
+          async (release, tx) => {
+            const waiting = act(id);
+            await blocked("fin-patio scope-lock", `${label} na linha da pessoa`);
+            await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+            await release();
+            assert.deepEqual(reason(await waiting), [404, notFound], label);
+          },
+        );
+      });
+      await grant(me, w.y1);
+    }
+
+    // Retirada DEPOIS: ela espera a escrita, que termina e vale.
+    const [deposited, edited] = [await w.cheque(w.y1, w.a1, "deposited"), await w.title(w.y1)];
+    const writes: Array<[string, string, string, string, () => Promise<Reply>]> = [
+      ["compensar", "yards", w.y1, "financial_entries", () => call(me, "POST", `/cheques/${deposited}/clear`)],
+      ["alterar título", "financial_titles", edited, "financial_titles", () => call(me, "PATCH", `/financial-titles/${edited}`, { amount: 55 })],
+    ];
+    for (const [label, table, rowId, waitsOn, act] of writes) {
+      await holding(
+        (tx) => tx.$queryRawUnsafe(`SELECT id FROM ${table} WHERE id = $1::uuid FOR UPDATE`, rowId),
+        async (release) => {
+          const writing = act();
+          await blocked(waitsOn, `${label} depois da trava da pessoa`);
+          const revoking = revoga.$transaction(
+            async (tx) => {
+              await tx.$queryRaw`SELECT id FROM users WHERE id = ${me.userId}::uuid FOR NO KEY UPDATE /* retirada */`;
+              await tx.userAccessScope.deleteMany({ where: { user_id: me.userId } });
+            },
+            { timeout: 30_000 },
+          );
+          await blocked("/* retirada */", `${label}: a retirada espera`, APP_REVOGA);
+          await release();
+          ok(await writing);
+          await revoking;
+        },
+      );
+      await grant(me, w.y1);
+    }
+    assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: deposited } })).status, "cleared");
+    assert.equal(Number((await admin.financialTitle.findUniqueOrThrow({ where: { id: edited } })).amount), 55);
+  });
+
+  test("T-FP-06 lista, totais, detalhe e histórico de título só do pátio", async () => {
+    const w = await world();
+    const mine = await w.title(w.y1, 10.01, { document: "77", account_id: w.both });
+    const dead = await w.title(w.y1, 5, { deleted_at: new Date() });
+    const hidden = [
+      await w.title(w.y2, 20.02, { document: "77", account_id: w.both }),
+      await w.title(null, 40.04, { document: "77", account_id: w.both }),
+      await w.title(w.y2, 3, { deleted_at: new Date() }),
+      await (await organization()).title(null),
+    ];
+    const list = async (who: Actor, query: string) => {
+      const body = ok(await call(who, "GET", `/financial-titles${query}`));
+      return [body.items.map((row: any) => row.id).sort(), body.pagination.total, body.aggregate?.amountCents];
+    };
+    for (const query of ["", `?account_id=${w.both}`]) assert.deepEqual(await list(w.only1, query), [[mine], 1, undefined], query);
+    assert.deepEqual(await list(w.only1, "?include_deleted=true"), [[mine, dead].sort(), 2, undefined]);
+    for (const query of ["?view=receivable_open", "?view=receivable_open&search=77", `?view=receivable_open&account_id=${w.both}`]) {
+      assert.deepEqual(await list(w.only1, query), [[mine], 1, 1001], query);
+      assert.deepEqual((await list(w.org, query)).slice(1), [3, 7007], query);
+      assert.deepEqual(await list(w.nobody, query), [[], 0, 0], query);
+    }
+    assert.deepEqual(await list(w.nobody, ""), [[], 0, undefined]);
+    for (const path of ["", "/history"]) {
+      const missing = await call(w.only1, "GET", `/financial-titles/${randomUUID()}${path}`);
+      assert.deepEqual(reason(missing), [404, "title_not_found"]);
+      for (const id of hidden) assert.deepEqual(await call(w.only1, "GET", `/financial-titles/${id}${path}`), missing, path);
+      ok(await call(w.only1, "GET", `/financial-titles/${mine}${path}`));
+    }
+  });
+
+  test("T-FP-07 nenhuma escrita alcança título de outro pátio", async () => {
+    const w = await world();
+    const [hidden, mine] = [[await w.title(w.y2), await w.title(null)], await w.title(w.y1)];
+    // Quem só altera um lado também recebe 404, nunca o 403 que confirmaria o título.
+    const oneSide = await w.user([w.y1], ["financial_payables:update", "financial_payables:delete", "financial_payables:read"]);
+    const writes = [["PATCH", "", { amount: 1 }], ["PATCH", "/status", { status: "cancelled" }], ["DELETE", "", undefined]] as const;
+    await w.unchanged("escritas em título alheio", async () => {
+      for (const [method, path, body] of writes) {
+        for (const who of [w.only1, oneSide]) {
+          const missing = await call(who, method, `/financial-titles/${randomUUID()}${path}`, body);
+          assert.deepEqual(reason(missing), [404, "title_not_found"]);
+          for (const id of hidden) assert.deepEqual(await call(who, method, `/financial-titles/${id}${path}`, body), missing, `${method} ${path}`);
+        }
+      }
+      const noAccount = await call(w.only1, "PATCH", `/financial-titles/${mine}`, { account_id: randomUUID() });
+      assert.deepEqual(reason(noAccount), [400, "invalid_account_reference"]);
+      for (const account_id of [w.a2, w.office]) assert.deepEqual(await call(w.only1, "PATCH", `/financial-titles/${mine}`, { account_id }), noAccount);
+      assert.deepEqual(reason(await call(w.org, "PATCH", `/financial-titles/${mine}`, { account_id: w.a2 })), [422, "account_not_linked_to_yard"]);
+    });
+    assert.equal(ok(await call(w.only1, "PATCH", `/financial-titles/${mine}`, { account_id: w.both })).accountId, w.both);
+  });
+
+  test("T-FP-08 pagar título fora do alcance é sempre 404", async () => {
+    const w = await world();
+    const receives = await w.user([w.y1], ["financial_entries:create", "financial_entries:read", "financial_receivables:read"]);
+    const [payable, noYard, mine] = [await w.title(w.y2, 100, { direction: "payable" }), await w.title(null), await w.title(w.y1)];
+    const pay = (who: Actor, id: string, account_id: string, extra: Record<string, unknown> = {}) =>
+      call(who, "POST", `/financial-titles/${id}/pay`, { account_id, amount: 40, payment_method: "pix", ...extra });
+    await w.unchanged("pagamentos recusados", async () => {
+      for (const who of [receives, w.only1]) {
+        for (const extra of [{}, { yard_id: w.y1 }, { yard_id: w.y2 }, { client_action_id: "chave" }]) {
+          const missing = await pay(who, randomUUID(), w.a1, extra);
+          assert.deepEqual(reason(missing), [404, "title_not_found"]);
+          for (const id of [payable, noYard]) assert.deepEqual(await pay(who, id, w.a1, extra), missing);
+        }
+      }
+    });
+    assert.equal(ok(await pay(w.org, noYard, w.a1), 201).yardId, w.y1, "a organização paga o título sem pátio");
+    assert.equal(ok(await pay(w.only1, mine, w.a1), 201).yardId, w.y1);
+    // O estorno passa pelo título: a baixa de título sem pátio só a organização desfaz.
+    const ofOrg = await admin.financialEntry.findFirstOrThrow({ where: { title_id: noYard } });
+    assert.deepEqual(reason(await call(w.only1, "POST", `/financial-entries/${ofOrg.id}/reverse`)), [404, "title_not_found"]);
+    ok(await call(w.org, "POST", `/financial-entries/${ofOrg.id}/reverse`), 201);
+  });
+
+  const postTitle = (who: Actor, extra: Record<string, unknown> = {}) => call(who, "POST", "/financial-titles", rawTitle(extra));
+  const postParts = (who: Actor, extra: Record<string, unknown> = {}) =>
+    call(who, "POST", "/financial-titles/installments", rawParts({ client_action_id: randomUUID(), ...extra }));
+  const preview = (who: Actor, extra: Record<string, unknown> = {}) => call(who, "POST", "/financial-titles/installments/preview", rawParts(extra));
+
+  test("T-FP-09 título novo leva o pátio certo", async () => {
+    const w = await world();
+    const two = await w.user([w.y1, w.y2]);
+    // Quem tem um pátio usa o dele; quem tem dois escolhe; a organização decide se é despesa geral.
+    assert.equal(ok(await postTitle(w.only1), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { party_name: undefined, party: { name: "Cliente novo" } }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { account_id: w.both }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.only1, { client_action_id: randomUUID() }), 201).yardId, w.y1);
+    assert.deepEqual(ok(await postParts(w.only1), 201).titles.map((row: any) => row.yardId), [w.y1, w.y1, w.y1]);
+    assert.equal(ok(await postTitle(two, { yard_id: w.y2 }), 201).yardId, w.y2);
+    assert.equal(ok(await postTitle(two, { account_id: w.a2 }), 201).yardId, w.y2, "o único pátio da conta");
+    assert.equal(ok(await postTitle(w.org), 201).yardId, null);
+    assert.equal(ok(await postTitle(w.org, { account_id: w.a1 }), 201).yardId, w.y1);
+    assert.equal(ok(await postTitle(w.org, { account_id: w.a1, yard_id: null }), 201).yardId, null, "nulo escrito é despesa geral");
+
+    await w.unchanged("nascimento recusado", async () => {
+      for (const send of [postTitle, postParts, preview]) {
+        assert.deepEqual(reason(await send(two)), [400, "yard_id_required"]);
+        assert.deepEqual(reason(await send(two, { account_id: w.both })), [400, "yard_id_required"]);
+        assert.deepEqual(reason(await send(w.only1, { yard_id: null })), [400, "yard_id_required"]);
+        assert.deepEqual(reason(await send(w.nobody)), [400, "yard_id_required"]);
+        const noYard = await send(w.only1, { yard_id: randomUUID() });
+        assert.deepEqual(reason(noYard), [404, "yard_not_found"]);
+        assert.deepEqual(await send(w.only1, { yard_id: w.y2 }), noYard);
+        for (const extra of [{}, { cost_center_id: randomUUID() }]) {
+          const noAccount = await send(w.only1, { ...extra, account_id: randomUUID() });
+          assert.equal(noAccount.status, 400);
+          for (const account_id of [w.a2, w.office]) assert.deepEqual(await send(w.only1, { ...extra, account_id }), noAccount, "conta alheia = inexistente");
+        }
+        assert.deepEqual(reason(await send(w.only1, { account_id: w.a2 })), [400, "invalid_account_reference"]);
+        assert.deepEqual(reason(await send(two, { account_id: w.a1, yard_id: w.y2 })), [422, "account_not_linked_to_yard"]);
+      }
+    });
+
+    // A mesma chave com outro pátio é conflito.
+    const key = randomUUID();
+    const first = ok(await postTitle(two, { client_action_id: key, yard_id: w.y1 }), 201);
+    assert.equal(ok(await postTitle(two, { client_action_id: key, yard_id: w.y1.toUpperCase() })).id, first.id);
+    assert.deepEqual(reason(await postTitle(two, { client_action_id: key, yard_id: w.y2 })), [409, "client_action_conflict"]);
+    assert.deepEqual(reason(await postTitle(two, { client_action_id: key })), [409, "client_action_conflict"]);
+
+    // E título que saiu do alcance nunca volta, nas leituras fora da transação.
+    const mover = await w.user([w.y1]);
+    const [asked, derived, derivedParts, legacy] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    ok(await postTitle(mover, { client_action_id: asked, yard_id: w.y1 }), 201);
+    ok(await postTitle(mover, { client_action_id: derived, account_id: w.a1 }), 201);
+    ok(await postParts(mover, { client_action_id: derivedParts }), 201);
+    await w.title(w.y1, 90, { created_by: mover.userId, client_action_id: legacy });
+    const repeats = () => Promise.all([
+      postTitle(mover, { client_action_id: derived, account_id: w.a1 }),
+      postParts(mover, { client_action_id: derivedParts }),
+      postTitle(mover, { client_action_id: legacy }),
+    ]);
+    for (const reply of await repeats()) assert.equal(reply.status, 200, "controle: no alcance, a repetição devolve o gravado");
+    await admin.userAccessScope.deleteMany({ where: { user_id: mover.userId } });
+    await grant(mover, w.y2);
+    await w.unchanged("repetição depois de perder o pátio", async () => {
+      assert.deepEqual(reason(await postTitle(mover, { client_action_id: asked, yard_id: w.y1 })), [404, "yard_not_found"]);
+      for (const reply of await repeats()) {
+        assert.deepEqual(reason(reply), [409, "client_action_conflict"], JSON.stringify(reply.body));
+        assert.equal(reply.body.data, undefined);
+      }
+    });
+  });
+
+  test("T-FP-09 (corrida) o vencedor da mesma chave fora do alcance não volta", async () => {
+    const w = await world();
+    for (const [path, body, count] of [["/financial-titles", rawTitle(), 1], ["/financial-titles/installments", rawParts(), 3]] as const) {
+      const sample = randomUUID();
+      ok(await call(w.only1, "POST", path, { ...body, client_action_id: sample }), 201);
+      const known = await admin.financialTitleLaunch.findFirstOrThrow({ where: { tenant_id: w.tenantId, client_action_id: sample } });
+      for (const [yardId, expected] of [[w.y1, [200, undefined]], [w.y2, [409, "client_action_conflict"]]] as const) {
+        const client_action_id = randomUUID();
+        // O vencedor já gravou e ainda não confirmou: quem perde passa da leitura rápida e espera no índice da chave.
+        await holding(
+          async (tx) => {
+            const launch = await tx.financialTitleLaunch.create({
+              data: {
+                tenant_id: w.tenantId, direction: "receivable", installments_count: count, total_amount: known.total_amount, client_action_id,
+                request_fingerprint: known.request_fingerprint, created_by: w.only1.userId,
+              },
+            });
+            for (let number = 1; number <= count; number += 1) {
+              await tx.financialTitle.create({
+                data: {
+                  tenant_id: w.tenantId, yard_id: yardId, direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 30, currency: "BRL",
+                  issue_date: new Date(), due_date: new Date(), paid_amount: 0, status: "open", competencia: month,
+                  launch_id: launch.id, installment_number: number, installment_total: count, created_by: w.only1.userId,
+                },
+              });
+            }
+          },
+          async (release) => {
+            const loser = call(w.only1, "POST", path, { ...body, client_action_id });
+            await blocked("financial_title_launches", "quem perde a chave");
+            await release();
+            assert.deepEqual(reason(await loser), expected, path);
+          },
+        );
+      }
+    }
+  });
+
+  test("T-FP-10 conta a pagar por origem segue o pátio do título", async () => {
+    const w = await world();
+    const two = await w.user([w.y1, w.y2]);
+    const raw = (extra: Record<string, unknown> = {}) => ({ ...rawTitle(), party_type: "other", party_name: "Fornecedor", ...extra });
+    for (const source of SOURCES) {
+      const path = (id: string) => `/${source}/${id}/payable`;
+      const [mine, theirs, general, empty] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+      assert.equal(ok(await call(w.only1, "POST", path(mine), raw()), 201).yardId, w.y1);
+      assert.equal(ok(await call(two, "POST", path(theirs), raw({ yard_id: w.y2 })), 201).yardId, w.y2);
+      assert.equal(ok(await call(w.org, "POST", path(general), raw({ yard_id: null })), 201).yardId, null);
+      await w.unchanged(source, async () => {
+        assert.deepEqual(reason(await call(two, "POST", path(empty), raw())), [400, "yard_id_required"]);
+        assert.deepEqual(reason(await call(w.only1, "POST", path(empty), raw({ yard_id: w.y2 }))), [404, "yard_not_found"]);
+        const [none, missing] = [await call(w.only1, "GET", path(empty)), await call(w.only1, "DELETE", path(empty))];
+        assert.deepEqual([none.body, reason(missing)], [{ data: null }, [404, "title_not_found"]]);
+        for (const id of [theirs, general]) {
+          assert.deepEqual(await call(w.only1, "GET", path(id)), none);
+          assert.deepEqual(await call(w.only1, "DELETE", path(id)), missing);
+          assert.deepEqual(reason(await call(w.only1, "POST", path(id), raw())), [409, "source_already_launched"], "a origem é visível; o título, não");
+        }
+      });
+      assert.equal(ok(await call(w.only1, "GET", path(mine))).yardId, w.y1);
+      ok(await call(w.only1, "DELETE", path(mine)));
+      if (source === "fines") {
+        // O "ou um, ou outro" da multa não se recorta: a dívida lançada em outro pátio continua impedindo a segunda.
+        const { createDefaultFinancialTitleService } = await import("../src/modules/financial-titles/index.js");
+        const service = await createDefaultFinancialTitleService();
+        const guard = await service.findActiveBySource({ ...w.only1, roles: [], permissions: [] }, SOURCE_TYPE[source], theirs, "payable");
+        assert.equal(guard?.sourceId, theirs);
+      }
+    }
+  });
+
+  // ---- T-FP-19: uma sonda por rota PATIO. Quem é do pátio 1 usa o recurso do 2; a resposta tem de ser a do inexistente. ----
+  type Probe = (w: World) => Promise<readonly [alien: Reply, missing: Reply]>;
+  const byId = (method: string, path: (id: string) => string, seed: (w: World) => Promise<string>, body?: (w: World) => unknown): Probe => async (w) => [
+    await call(w.only1, method, path(await seed(w)), body?.(w)),
+    await call(w.only1, method, path(randomUUID()), body?.(w)),
+  ];
+  const chequeProbe = (method: string, action = "", status = "registered", body: unknown = undefined): Probe =>
+    byId(method, (id) => `/cheques/${id}${action}`, (w) => w.cheque(w.y2, w.both, status), () => body);
+  const titleProbe = (method: string, path = "", body?: (w: World) => unknown): Probe =>
+    byId(method, (id) => `/financial-titles/${id}${path}`, (w) => w.title(w.y2), body);
+  const listProbe = (path: string, seed: (w: World) => Promise<string>): Probe => async (w) => {
+    const missing = await call(w.only1, "GET", path);
+    await seed(w);
+    return [await call(w.only1, "GET", path), missing];
+  };
+  const birthProbe = (path: string, body: (account: string) => unknown): Probe => async (w) => [
+    await call(w.only1, "POST", path, body(w.a2)),
+    await call(w.only1, "POST", path, body(randomUUID())),
+  ];
+  const sourceTitle = (source: Source) => async (w: World): Promise<string> => {
+    const id = randomUUID();
+    await w.title(w.y2, 100, { direction: "payable", source_type: SOURCE_TYPE[source], source_id: id });
+    return id;
+  };
+  const SONDAS: Record<string, Probe> = {
+    "GET /api/v1/cheques": listProbe("/cheques", (w) => w.cheque(w.y2, w.both)),
+    "GET /api/v1/cheques/:chequeId": chequeProbe("GET"),
+    "POST /api/v1/cheques": birthProbe("/cheques", (account) => rawCheque(account)),
+    "PATCH /api/v1/cheques/:chequeId": chequeProbe("PATCH", "", "registered", { notes: "x" }),
+    "DELETE /api/v1/cheques/:chequeId": chequeProbe("DELETE"),
+    "POST /api/v1/cheques/:chequeId/deposit": chequeProbe("POST", "/deposit"),
+    "POST /api/v1/cheques/:chequeId/clear": chequeProbe("POST", "/clear", "deposited"),
+    "POST /api/v1/cheques/:chequeId/bounce": chequeProbe("POST", "/bounce", "cleared", { reason: "sem fundos" }),
+    "POST /api/v1/cheques/:chequeId/cancel": chequeProbe("POST", "/cancel"),
+    "POST /api/v1/cheques/:chequeId/unlink-title": chequeProbe("POST", "/unlink-title", "registered", { justification: "trocar o meio de pagamento" }),
+    "GET /api/v1/financial-titles": listProbe("/financial-titles?view=receivable_open", (w) => w.title(w.y2)),
+    "GET /api/v1/financial-titles/:financialTitleId": titleProbe("GET"),
+    "GET /api/v1/financial-titles/:financialTitleId/history": titleProbe("GET", "/history"),
+    "POST /api/v1/financial-titles": birthProbe("/financial-titles", (account_id) => rawTitle({ account_id })),
+    "POST /api/v1/financial-titles/installments": birthProbe("/financial-titles/installments", (account_id) => rawParts({ account_id, client_action_id: "sonda" })),
+    "POST /api/v1/financial-titles/installments/preview": birthProbe("/financial-titles/installments/preview", (account_id) => rawParts({ account_id })),
+    "PATCH /api/v1/financial-titles/:financialTitleId": titleProbe("PATCH", "", () => ({ amount: 1 })),
+    "PATCH /api/v1/financial-titles/:financialTitleId/status": titleProbe("PATCH", "/status", () => ({ status: "cancelled" })),
+    "DELETE /api/v1/financial-titles/:financialTitleId": titleProbe("DELETE"),
+    "POST /api/v1/financial-titles/:financialTitleId/pay": titleProbe("POST", "/pay", (w) => ({ account_id: w.a1, amount: 10, payment_method: "pix" })),
+    ...Object.fromEntries(
+      SOURCES.flatMap((source): Array<[string, Probe]> => [
+        [`GET /api/v1/${source}/:id/payable`, byId("GET", (id) => `/${source}/${id}/payable`, sourceTitle(source))],
+        [`DELETE /api/v1/${source}/:id/payable`, byId("DELETE", (id) => `/${source}/${id}/payable`, sourceTitle(source))],
+        // Lançar numa origem visível diz 409 quando já há título (T-FP-10); o que não se revela é o pátio pedido.
+        [
+          `POST /api/v1/${source}/:id/payable`,
+          async (w) => {
+            const send = (yard_id: string) => call(w.only1, "POST", `/${source}/${randomUUID()}/payable`, { ...rawTitle(), yard_id });
+            return [await send(w.y2), await send(randomUUID())];
+          },
+        ],
+      ]),
+    ),
+  };
+
+  test("T-FP-19 toda rota PATIO tem sonda e responde como a inexistente", async (t) => {
+    const { rotas } = JSON.parse(readFileSync("tests/fixtures/seg-financeiro-patio.json", "utf8")) as { rotas: Record<string, { classe: string }> };
+    const patio = Object.keys(rotas).filter((rota) => rotas[rota]!.classe === "PATIO").sort();
+    assert.deepEqual(Object.keys(SONDAS).sort(), patio, "rota PATIO sem sonda, ou sonda de rota que não é PATIO");
+    const w = await world();
+    for (const [rota, sonda] of Object.entries(SONDAS)) {
+      await t.test(rota, async () => {
+        const [alien, missing] = await sonda(w);
+        assert.ok(missing.status === 200 ? rota.startsWith("GET ") : [400, 404].includes(missing.status), JSON.stringify(missing));
+        assert.deepEqual(alien, missing);
+      });
+    }
+  });
+
+  test("T-FP-20 o dia do financeiro de um pátio", async () => {
+    const w = await world();
+    const me = w.only1;
+    const [cash, bank] = [await w.account([w.y1]), w.a1];
+    const session = ok(await call(me, "POST", "/financial-cash-sessions/open", { yard_id: w.y1, account_id: cash, opening_amount: 0 }), 201).id;
+    const pay = async (id: string, account_id: string, amount: number, payment_method: string) =>
+      ok(await call(me, "POST", `/financial-titles/${id}/pay`, { account_id, amount, payment_method }), 201);
+
+    const receive = ok(await postTitle(me, { amount: 100.1 }), 201);
+    const owe = ok(await postTitle(me, { direction: "payable", amount: 30.3 }), 201);
+    const parts = ok(await postParts(me), 201).titles;
+    assert.deepEqual(parts.map((row: any) => Math.round(row.amount * 100)).reduce((sum: number, cents: number) => sum + cents, 0), 10000);
+    await pay(receive.id, cash, 60.05, "cash");
+    await pay(receive.id, bank, 40.05, "pix");
+    await pay(owe.id, bank, 30.3, "transfer");
+    const wrong = await pay(parts[0].id, bank, parts[0].amount, "pix");
+    ok(await call(me, "POST", `/financial-entries/${wrong.id}/reverse`), 201);
+
+    // Um cheque volta depois de compensado; o outro compensa de vez.
+    const step = async (id: string, action: string, body: unknown = {}) => ok(await call(me, "POST", `/cheques/${id}/${action}`, body));
+    const register = async () => ok(await call(me, "POST", "/cheques", rawCheque(bank, { title_id: parts[1].id, amount: parts[1].amount })), 201).id;
+    const returned = await register();
+    await step(returned, "deposit");
+    await step(returned, "clear");
+    await step(returned, "bounce", { reason: "sem fundos" });
+    const good = await register();
+    await step(good, "deposit");
+    assert.equal((await step(good, "clear")).status, "cleared");
+    ok(await call(me, "PATCH", `/financial-titles/${parts[2].id}`, { description: "conferido" }));
+
+    const cents = (amount: number) => Math.round(amount * 100);
+    const open = ok(await call(me, "GET", "/financial-titles?view=receivable_open"));
+    assert.deepEqual([open.pagination.total, open.aggregate.balanceCents], [2, cents(parts[0].amount) + cents(parts[2].amount)]);
+    assert.equal(ok(await call(me, "GET", "/financial-titles?view=payable_open")).pagination.total, 0);
+    assert.equal(ok(await call(me, "GET", "/cheques")).pagination.total, 2);
+    const entries = ok(await call(me, "GET", "/financial-entries?limit=100"));
+    const net = entries.items.reduce((sum: number, row: any) => sum + (row.direction === "in" ? 1 : -1) * cents(row.amount), 0);
+    assert.equal(net, 6005 + 4005 - 3030 + cents(parts[1].amount), "a soma do dia, em centavos");
+    const [sql] = await admin.$queryRawUnsafe<Array<{ cents: string; alien: string }>>(
+      `SELECT round(sum(CASE direction WHEN 'in' THEN amount ELSE -amount END) * 100)::text AS cents,
+              count(*) FILTER (WHERE yard_id IS DISTINCT FROM $2::uuid)::text AS alien
+         FROM financial_entries WHERE tenant_id = $1::uuid AND deleted_at IS NULL`,
+      w.tenantId, w.y1,
+    );
+    assert.deepEqual([Number(sql!.cents), Number(sql!.alien)], [net, 0], "a soma bate no banco, toda no pátio");
+    ok(await call(me, "POST", `/financial-cash-sessions/${session}/close`, { closing_amount: 60.05 }));
+  });
+
+  test("T-FP-23 com sessão real, a trava por área deixa entrar e o alheio responde como o inexistente", async () => {
+    const slug = `fin-patio-real-${randomUUID().slice(0, 8)}`;
+    const org = await createOrgWithUser(admin, {
+      name: "Financeiro do pátio", slug, email: `${slug}@exemplo.test`, password: "SenhaForte#123", roleKey: "finance",
+    });
+    tenants.push(org.tenantId);
+    await admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["finance"] } });
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    for (const key of ROLE_PERMISSIONS.finance) {
+      await admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(admin, key)).id } });
+    }
+    const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: org.tenantId, name, address: "x" } })).id;
+    const accountId = (await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Conta", kind: "bank", currency: "BRL" } })).id;
+    const seed = async (yardId: string): Promise<Record<string, string>> => ({
+      "financial-titles": (
+        await admin.financialTitle.create({
+          data: {
+            tenant_id: org.tenantId, yard_id: yardId, direction: "receivable", party_type: "customer", party_name: "C", amount: 10,
+            issue_date: new Date(), due_date: new Date(), status: "open", competencia: month,
+          },
+        })
+      ).id,
+      cheques: (
+        await admin.cheque.create({
+          data: { tenant_id: org.tenantId, yard_id: yardId, account_id: accountId, direction: "received", cheque_number: "1", bank: "001", amount: 10 },
+        })
+      ).id,
+    });
+    const [mineYard, otherYard] = [await yard("Um"), await yard("Dois")];
+    await grant(org, mineYard);
+    const [own, alien] = [await seed(mineYard), await seed(otherYard)];
+
+    let login = (await requestJson(appBase, "/api/v1/auth/login", {
+      method: "POST",
+      body: { tenantId: org.tenantId, email: org.email, password: org.password },
+    })) as Reply;
+    if (login.status === 401) login = await completarSegundoFator(appBase, org.email, login.body.error);
+    const headers = { authorization: `Bearer ${ok(login).access_token}` };
+    const get = (path: string) => requestJson(appBase, `/api/v1${path}`, { headers }) as Promise<Reply>;
+    for (const area of ["financial-titles", "cheques"]) {
+      const list = ok(await get(`/${area}`));
+      assert.deepEqual([list.items.map((row: any) => row.id), list.pagination.total], [[own[area]], 1], area);
+      ok(await get(`/${area}/${own[area]}`));
+      const missing = await get(`/${area}/${randomUUID()}`);
+      assert.equal(missing.status, 404, JSON.stringify(missing.body));
+      const other = await get(`/${area}/${alien[area]}`);
+      assert.deepEqual([other.status, other.body.error?.reason, other.body.error?.message], [404, missing.body.error?.reason, missing.body.error?.message]);
+    }
+    assert.equal((await get("/financial-titles/next-document?direction=receivable")).status, 403, "o que não recorta segue trancado");
+  });
+}

@@ -289,7 +289,7 @@ if (!connectionString) {
       });
       for (const quem of Object.values(restritos)) {
         const lista = await chamar(quem, "GET", "/financial-titles?direction=receivable");
-        assert.equal(lista.status, 403);
+        assert.deepEqual([lista.status, lista.corpo.pagination?.total], [200, 0], lista.texto); // recorta pelo pátio do título
         assert.ok(!lista.texto.includes(b.sinal));
       }
       const lista = await chamar(amplo, "GET", "/financial-titles?direction=receivable");
@@ -300,18 +300,18 @@ if (!connectionString) {
     await t.test("maiúscula, barra final e HEAD também são recusados; texto codificado e barra repetida não abrem", async () => {
       const quem = restritos["só do pátio A"]!;
       for (const [metodo, caminho] of [
-        ["GET", "/FINANCIAL-TITLES"],
-        ["GET", "/financial-titles/"],
+        ["GET", "/FINANCIAL-SUMMARY"],
+        ["GET", "/financial-summary/"],
         ["GET", "/Users/"],
         ["POST", `/AUTH/users/${amplo.userId}/RESET-PASSWORD/`],
       ] as const) {
         assert.deepEqual((await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined)).corpo, RECUSA, caminho);
       }
-      assert.equal((await chamar(quem, "HEAD", "/financial-titles")).status, 403);
+      assert.equal((await chamar(quem, "HEAD", "/financial-summary")).status, 403);
       for (const [metodo, caminho] of [
         ["GET", "/us%65rs"],
         ["GET", "//users"],
-        ["GET", "/%66inancial-titles"],
+        ["GET", "/%66inancial-summary"],
         ["POST", `/auth//users/${amplo.userId}/reset-password`],
         ["POST", `/auth/us%65rs/${amplo.userId}/reset-password`],
       ] as const) {

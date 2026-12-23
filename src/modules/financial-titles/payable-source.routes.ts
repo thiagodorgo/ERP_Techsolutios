@@ -101,7 +101,7 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
     requireAnyPermission([PAYABLE_PERMISSIONS.read, PAYABLE_PERMISSIONS.update]),
     handleAsyncRoute(async (request, response) => {
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
-      const title = await service.findActiveBySource(actor, sourceType, sourceId, "payable");
+      const title = await service.findVisibleBySource(actor, sourceType, sourceId);
       response.json({ data: title ? toFinancialTitleDto(title) : null });
     }),
   );

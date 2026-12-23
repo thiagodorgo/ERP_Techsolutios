@@ -678,33 +678,37 @@ if (!connectionString) {
     }
   });
 
-  test("T-J4-32 título sem pátio se paga com a conta do pátio do usuário", async () => {
+  // B-SEG-FINANCEIRO-PATIO (C-07) — quem não vê o título não o paga: título sem pátio é só de quem vê a organização inteira.
+  test("T-J4-32 título sem pátio só se paga por quem vê a organização inteira", async () => {
     const o = await organization();
     const [y1, y2] = [await o.yard(), await o.yard()];
-    const [only1, nobody] = [await o.user([y1]), await o.user([])];
+    const [only1, nobody, wide] = [await o.user([y1]), await o.user([]), await o.user("org")];
     const [a1, a2, both, office] = [await o.account([y1]), await o.account([y2]), await o.account([y1, y2]), await o.account([])];
     const [old, ofY2] = [await o.title(null), await o.title(y2)];
     const pay = (who: Actor, titleId: string, account_id: string, extra: Record<string, unknown> = {}) =>
       call(who, "POST", `/financial-titles/${titleId}/pay`, { account_id, amount: 40, payment_method: "pix", ...extra });
+    const byCheque = (who: Actor, account_id: string, extra: Record<string, unknown> = {}) =>
+      call(who, "POST", "/cheques", { account_id, direction: "received", amount: 100, cheque_number: "1", bank: "001", ...extra });
     const was = await o.rows();
-    assert.deepEqual(reason(await pay(only1, old, a2)), [404, "yard_not_found"]);
-    assert.deepEqual(reason(await pay(only1, old, both, { yard_id: y2 })), [404, "yard_not_found"]);
+    for (const who of [only1, nobody]) {
+      for (const account of [a1, a2, both, office]) assert.deepEqual(reason(await pay(who, old, account)), [404, "title_not_found"]);
+    }
+    assert.deepEqual(reason(await pay(only1, old, both, { yard_id: y2 })), [404, "title_not_found"]);
     assert.deepEqual(reason(await pay(only1, ofY2, both)), [404, "title_not_found"]);
-    assert.deepEqual(reason(await pay(nobody, old, a1)), [404, "yard_not_found"]);
-    assert.deepEqual(reason(await pay(nobody, old, office)), [400, "yard_id_required"]);
-    // E-2: registrar cheque segue o mesmo alcance, inclusive quando o pátio vem só da conta.
-    const byCheque = (account_id: string, extra: Record<string, unknown> = {}) =>
-      call(only1, "POST", "/cheques", { account_id, direction: "received", amount: 100, cheque_number: "1", bank: "001", ...extra });
-    assert.deepEqual(reason(await byCheque(a2, { title_id: old })), [404, "yard_not_found"]);
-    assert.deepEqual(reason(await byCheque(a2)), [404, "yard_not_found"]);
-    assert.deepEqual(reason(await byCheque(both, { title_id: ofY2 })), [404, "yard_not_found"]);
+    // E-2: registrar cheque segue o mesmo alcance; conta alheia responde como a inexistente.
+    for (const extra of [{}, { title_id: old }]) assert.deepEqual(reason(await byCheque(only1, a2, extra)), [400, "invalid_account_reference"]);
+    for (const [account, title_id] of [[a1, old], [both, ofY2]] as const) {
+      assert.deepEqual(reason(await byCheque(only1, account, { title_id })), [400, "invalid_title_reference"]);
+    }
     assert.deepEqual(await o.rows(), was, "nenhuma recusa gravou");
 
-    const paid = await pay(only1, old, a1);
+    const paid = await pay(wide, old, a1);
     assert.deepEqual([paid.status, paid.body.data?.yardId], [201, y1], JSON.stringify(paid.body));
-    const registered = await byCheque(a1, { title_id: await o.title(null) });
-    assert.equal(registered.status, 201, JSON.stringify(registered.body));
-    assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: registered.body.data.id } })).yard_id, y1);
+    for (const [account, extra, yardId] of [[a1, { title_id: await o.title(null) }, y1], [a2, {}, y2]] as const) {
+      const registered = await byCheque(wide, account, extra);
+      assert.equal(registered.status, 201, JSON.stringify(registered.body));
+      assert.equal((await admin.cheque.findUniqueOrThrow({ where: { id: registered.body.data.id } })).yard_id, yardId);
+    }
   });
 
   test("T-J4-33 lista e detalhe do título trazem o pátio", async () => {

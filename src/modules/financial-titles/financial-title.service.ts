@@ -373,10 +373,7 @@ export class FinancialTitleService {
     if (requestedYardId) await this.yardAccess?.assertUsable(actor, requestedYardId);
     const issueDate = parseIssueDate(body.issue_date ?? body.issueDate);
     const competencia = deriveCompetencia(issueDate);
-    const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
-    if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
-      throw invalidAccountReferenceError();
-    }
+    const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId"); // conferida com o pátio, em resolveTitleYard
     const costCenterId = parseOptionalUuid(body.cost_center_id ?? body.costCenterId, "costCenterId");
     if (costCenterId !== undefined && !(await this.classificationResolver.costCenter(actor.tenantId, costCenterId))) {
       throw invalidCostCenterReferenceError();
@@ -793,7 +790,13 @@ export class FinancialTitleService {
     sourceId: string,
     direction = "payable",
   ): Promise<FinancialTitle | undefined> {
-    const active = await this.repository.findActiveBySource(actor.tenantId, sourceType, sourceId, direction);
+    return this.repository.findActiveBySource(actor.tenantId, sourceType, sourceId, direction);
+  }
+
+  // B-SEG-FINANCEIRO-PATIO (§4.3-5) — o que se MOSTRA da origem: título fora do alcance não aparece. O pré-check acima segue
+  // sem recorte: ele guarda o "ou um, ou outro" da multa, e recortá-lo deixaria lançar a mesma dívida duas vezes.
+  async findVisibleBySource(actor: FinancialTitleActorContext, sourceType: string, sourceId: string): Promise<FinancialTitle | undefined> {
+    const active = await this.findActiveBySource(actor, sourceType, sourceId);
     if (active === undefined) return undefined;
     if (!canSeeFinancialRow(await this.actorScope(actor), active.yardId)) return undefined; // recorte por origem
     return active;
@@ -1197,6 +1200,8 @@ export class FinancialTitleService {
     accountId: string | undefined,
     requestedYardId: string | null | undefined,
   ): Promise<string | undefined> {
+    // A conta que não existe e a que está fora do alcance são recusadas no mesmo ponto e com a mesma resposta.
+    if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) throw invalidAccountReferenceError();
     const access = this.yardAccess;
     if (access === undefined) return requestedYardId ?? undefined;
     const scope = await access.resolveScope(actor);
