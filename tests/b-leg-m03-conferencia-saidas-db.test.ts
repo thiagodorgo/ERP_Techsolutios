@@ -100,12 +100,13 @@ if (!url) {
 
   const otherDestination = async (processId: string) => impound.exitToOtherDestination(actor, processId, {
     destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Saída de teste", ...(await authorizedExit({ tenantId }, processId, admin)),
+    same_person_reason: "Quem conferiu estava só no plantão",
   });
 
   // As duas saídas direto no repositório: a trava que vale é a de dentro da transação.
   const lockedOtherDestination = async (processId: string) => repository.performOtherDestinationExit({
     tenantId, processId, destinationType: "OTHER", exitAt: new Date(), reason: "Saída de teste", actorId: userId, recordedAt: new Date(),
-    authorization: await exitAuthorization({ tenantId }, processId, admin),
+    authorization: { ...(await exitAuthorization({ tenantId }, processId, admin)), samePersonReason: "Quem conferiu estava só no plantão" },
   });
   const lockedJudicial = (processId: string) => repository.performJudicialExit({
     tenantId, processId, courtCaseNumber: "0001234-56.2026.8.26.0100", courtName: "1ª Vara Cível", officerName: "Oficial de Justiça",
@@ -120,6 +121,7 @@ if (!url) {
   before(async () => {
     await admin.tenant.create({ data: { id: tenantId, name: "Conferência saídas", slug: `conf-saidas-${tenantId.slice(0, 8)}` } });
     await admin.user.create({ data: { id: userId, tenant_id: tenantId, name: "Quem confere", email: `saidas-${userId.slice(0, 8)}@example.com` } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
     const catalog = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
     profileId = (await admin.jurisdictionProfile.create({ data: {
       tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id,

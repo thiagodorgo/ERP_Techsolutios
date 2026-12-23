@@ -36,6 +36,12 @@ import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashc
 import { entryDraftContentMatches, entryDraftRevision, hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { assertLegacyConferenceBeforeExitTx } from "./legacy-exit-guard.js";
+import {
+  acceptedCustodyDocuments,
+  custodyDocumentProofSelect,
+  legacyCheckByWhere,
+  storedCustodyDocumentWhere,
+} from "../release/custody-document-proof.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
   applyInspectionCorrection,
@@ -2488,25 +2494,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     );
   }
 
-  // Documento, boletim e segunda pessoa pela leitura da autorização da liberação: a mesma régua, na mesma transação.
+  // Documento, boletim e segunda pessoa pela régua da autorização da liberação (custody-document-proof), sob a mesma trava.
   private async confirmExitAuthorization(input: OtherDestinationExitInput): Promise<ExitAuthorization> {
     const { authorization } = input;
-    const { PrismaReleaseRepository } = await import("../release/release-prisma.repository.js");
-    const releases = new PrismaReleaseRepository(this.client);
-    const query = { tenantId: input.tenantId, processId: input.processId, userId: input.actorId };
-    let accepted = false;
-    let checkedLegacy = false;
-    for (const documentType of acceptedExitDocumentTypes(authorization.kind)) {
-      const approval = await releases.readApproval({ ...query, documentType });
-      accepted ||= approval.documents.some((document) => document.id === authorization.documentId);
-      checkedLegacy = approval.checkedLegacy;
-    }
-    if (!accepted) throw releaseDocumentRequired(); // EXIT_NEEDS_DOCUMENT
+    const proof = {
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentId: authorization.documentId,
+      types: acceptedExitDocumentTypes(authorization.kind),
+    };
+    const rows = await this.client.attachment.findMany({ where: storedCustodyDocumentWhere(proof), select: custodyDocumentProofSelect });
+    if (acceptedCustodyDocuments(rows, proof).length === 0) throw releaseDocumentRequired(); // EXIT_NEEDS_DOCUMENT
     if (authorization.kind === "POLICE_REPORT") {
       const process = await this.findProcessById(input.tenantId, input.processId);
       const seizureNumbers = [process?.incidentReportNumber, process?.authorityCaseNumber];
       if (sameNumber(authorization.reference, seizureNumbers)) throw policeReportIsSeizure(); // SEIZURE_IS_NOT_POLICE_REPORT
     }
+    const ownCheck = { tenantId: input.tenantId, processId: input.processId, userId: input.actorId };
+    const checkedLegacy = (await this.client.legacyBilledPeriodCheck.count({ where: legacyCheckByWhere(ownCheck) })) > 0;
     if (checkedLegacy && !authorization.samePersonReason) throw secondPersonRequired(); // EXIT_NEEDS_SECOND_PERSON
     return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
   }
@@ -2529,12 +2534,23 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
-    const [{ PrismaChargeRepository }, { publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
-      import("../charging/charge-prisma.repository.js"),
+    const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
       import("../charging/charge.service.js"),
       import("../release/release-legacy-billed-period.js"),
     ]);
-    const lines = await new PrismaChargeRepository(this.client).listCharges(input);
+    const rows = await this.client.processCharge.findMany({
+      where: { tenant_id: input.tenantId, process_id: input.processId },
+      select: { id: true, kind: true, total_amount: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
+    });
+    // Só os campos que a conta do extrato lê.
+    const lines = rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      totalAmount: row.total_amount.toFixed(2),
+      settledAt: row.settled_at ?? undefined,
+      clientActionId: row.client_action_id ?? undefined,
+      adjustmentOfChargeId: row.adjustment_of_charge_id ?? undefined,
+    })) as unknown as readonly ProcessCharge[];
     const legacy = await readLegacyBilledPeriodTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     const dailyCount = lines.filter((line) => line.kind === "DAILY").length;
     return summarizeExitDebt(lines, publicDueCents(lines), isLegacyPaidInFull(legacy, dailyCount));

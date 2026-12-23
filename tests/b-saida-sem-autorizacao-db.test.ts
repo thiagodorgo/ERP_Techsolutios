@@ -296,7 +296,7 @@ if (!connectionString) {
     who.tenantId, processId, who.userId);
   const mapLegacy = (processId: string) => run(
     `INSERT INTO legacy_record_maps (tenant_id, source_system, source_table, source_key, source_key_normalized, target_model, target_id, relation_type, import_batch_id, updated_at)
-     VALUES ($1::uuid, 'patio_legacy', 'veiculos', $2, $2, 'ImpoundProcess', $2::uuid, 'created', $3::uuid, now())`, a.tenantId, processId, a.batch);
+     VALUES ($1::uuid, 'patio_legacy', 'veiculos', $2::text, $2::text, 'ImpoundProcess', ($2::text)::uuid, 'created', $3::uuid, now())`, a.tenantId, processId, a.batch);
   const renajud = (processId: string) => one(
     `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
      VALUES ($1::uuid, $2::uuid, 'RENAJUD', 'Restrição de trânsito', 'MANUAL', now() - interval '1 day') RETURNING id`, a.tenantId, processId);
@@ -383,7 +383,7 @@ if (!connectionString) {
       await refused(label, processId, () => exit(people.supervisor, processId, { ...good, document_id }), [422, "release_document_required"]);
     }
     const pending = await document(processId);
-    await run(`UPDATE attachments SET status = 'pending' WHERE id = $1::uuid`, pending);
+    await run(`UPDATE attachments SET status = 'pending_review' WHERE id = $1::uuid`, pending);
     await refused("não guardado", processId, () => exit(people.supervisor, processId, { ...good, document_id: pending }), [422, "release_document_required"]);
     const deleted = await document(processId);
     assert.ok((await call(people.supervisor, "DELETE", `/attachments/${deleted}`)).status < 300);
@@ -570,7 +570,7 @@ if (!connectionString) {
     for (const [target, amount] of [[first.id, -100], [removal.id, -20]] as const) {
       await run(
         `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, adjustment_of_charge_id, created_by)
-         VALUES ($1::uuid, $2::uuid, 'ADJUSTMENT', 1, $3, $3, 'BRL', $4::uuid, $5::uuid)`, a.tenantId, reduced, amount, target, people.gestor.userId);
+         VALUES ($1::uuid, $2::uuid, 'ADJUSTMENT', 1, abs($3::numeric), $3::numeric, 'BRL', $4::uuid, $5::uuid)`, a.tenantId, reduced, amount, target, people.gestor.userId);
     }
     const shown = await dueCents(reduced);
     assert.equal(shown, 13_000);
@@ -746,13 +746,17 @@ if (!connectionString) {
       }), 200);
       const undoBody = { client_action_id: randomUUID(), reason: "Lançada no veículo errado" };
       const reversedBody = await release(reversed);
-      const pair = both(round, await whileLocked(reversed, both(round, [
-        () => call(people.admin, "POST", `/impound-processes/${reversed}/settlement-receipt/${receipt.data.settlement.id}/reverse`, undoBody),
-        () => exit(people.supervisor, reversed, reversedBody),
-      ])));
-      assert.deepEqual(
-        pair.map(reason),
-        round % 2 === 0 ? [[201, undefined], [409, "exit_debts_unsettled"]] : [[409, "reversal_not_allowed"], [201, undefined]]);
+      const undo = () => call(people.admin, "POST", `/impound-processes/${reversed}/settlement-receipt/${receipt.data.settlement.id}/reverse`, undoBody);
+      const leave = () => exit(people.supervisor, reversed, reversedBody);
+      const [UNDONE, LEFT] = [[[201, undefined], [409, "exit_debts_unsettled"]], [[409, "reversal_not_allowed"], [201, undefined]]];
+      if (round === 0) {
+        assert.deepEqual([reason(await undo()), reason(await leave())], UNDONE, "estornado primeiro, não sai");
+        continue;
+      }
+      // O estorno lê o recibo numa transação e desfaz noutra: a saída pode entrar entre as duas. Um dos dois vence, nunca os dois.
+      const pair = both(round, await whileLocked(reversed, both(round, [undo, leave]))).map(reason);
+      assert.deepEqual(pair, pair[1]![0] === 201 ? LEFT : UNDONE);
+      if (round % 2 === 1) assert.deepEqual(pair, LEFT, "a saída que chegou antes vence");
     }
     assert.equal(await deadlocks(), before, "sem impasse");
   });
@@ -818,7 +822,7 @@ if (!connectionString) {
     assert.deepEqual(reason(waiting), [409, "exit_blocked_by_active_release"]);
     await ok("autoriza a liberação", call(people.supervisor, "POST", `/impound-processes/${opening}/release/approve`, { authority_reference: "OF-2", document_id: openingBody.document_id }), 200);
     const [revoked, trying] = await whileLocked(opening, [
-      () => call(people.gestor, "POST", `/impound-processes/${opening}/release/revert`, { reason: "Autorizada por engano" }), () => exit(people.supervisor, opening, openingBody),
+      () => call(people.admin, "POST", `/impound-processes/${opening}/release/revert`, { reason: "Autorizada por engano" }), () => exit(people.supervisor, opening, openingBody),
     ]);
     assert.ok(revoked.status < 300, JSON.stringify(revoked.body));
     assert.deepEqual(reason(trying), [409, "exit_blocked_by_active_release"], "enquanto a revogação não confirma, a liberação aberta trava");

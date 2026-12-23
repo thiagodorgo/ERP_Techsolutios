@@ -81,6 +81,7 @@ if (!baseUrl) {
     tenants.push(tenant.id);
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Operador", email: `renajud-${suffix}@example.invalid` } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     return { tenantId: tenant.id, profileId: profile.id, userId: user.id };
   }
 
@@ -479,13 +480,13 @@ if (!baseUrl) {
     }
     assert.deepEqual(transitions, expected);
 
-    // Organização B: o mesmo caminho, sem Renajud nela, troca de pátio.
+    // Organização B: o mesmo caminho, sem Renajud nela. Quem recusa é o fechamento da troca de pátio, não o Renajud da outra.
     const other = await organization();
     const [C, D] = [await yard(other), await yard(other)];
     const moving = await processIn(other, "ACTIVE_CUSTODY");
     await assign(other, moving, C.spots[0]!);
-    assert.equal(await move(other, moving, C.spots[0]!, D.spots[0]!), "passou");
-    assert.equal((await processRow(moving)).yardId, D.yardId);
+    assert.equal(await move(other, moving, C.spots[0]!, D.spots[0]!), "409 yard_transfer_unavailable");
+    assert.equal((await processRow(moving)).yardId, C.yardId);
   });
 
   test("RENAJUD-17 -db: Renajud confirmado depois de abrir e antes de travar impede a saída", async () => {

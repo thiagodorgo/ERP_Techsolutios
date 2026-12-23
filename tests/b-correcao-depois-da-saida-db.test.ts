@@ -201,7 +201,7 @@ if (!connectionString) {
       origin_authority: source.origin_authority, origin_process_id: id, created_by: boss.userId, updated_by: boss.userId,
       regime_scope: source.regime_scope, regime_owner_notif_days: source.regime_owner_notif_days, regime_notice_edict_day: source.regime_notice_edict_day,
       regime_auction_eligible_day: source.regime_auction_eligible_day, regime_auction_edict_business_days: source.regime_auction_edict_business_days,
-      regime_daily_model: source.regime_daily_model, regime_daily_cap: source.regime_daily_cap, regime_release_requirements: source.regime_release_requirements,
+      regime_daily_model: source.regime_daily_model, regime_daily_cap: source.regime_daily_cap, regime_release_requirements: source.regime_release_requirements as never,
       regime_daily_service_catalog_id: source.regime_daily_service_catalog_id,
     } });
     await event(next.id, "STATUS_CHANGE", { from: null, to: "IN_REMOVAL", reason: null });
