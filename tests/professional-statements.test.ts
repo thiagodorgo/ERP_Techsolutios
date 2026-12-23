@@ -178,6 +178,43 @@ test("[MUL-02] removeForSource: sem débito ativo → no-op []; todo-pending ret
   });
 });
 
+// ---------- P-EXTRATO-PROF-FILTRO-UTC: filtro from/to date-only no fuso de São Paulo ----------
+
+test("[P-EXTRATO-PROF-FILTRO-UTC] filtro date-only 'from'/'to' usa o dia de São Paulo (não corta vencimento do fim do dia nem vaza a véspera)", async () => {
+  await withStatementService(async ({ service, actor, operatorProfileId }) => {
+    // Véspera à noite em SP: 31/07 23:00 BRT = 01/08 02:00Z.
+    await service.createForSource(actor, {
+      operatorProfileId,
+      entryType: "remuneration",
+      direction: "credit",
+      sourceType: "remuneration",
+      sourceId: randomUUID(),
+      amount: 10,
+      installmentTotal: 1,
+      firstDueDate: new Date("2026-08-01T02:00:00.000Z"),
+    });
+    // Fim do dia 1º em SP: 01/08 23:00 BRT = 02/08 02:00Z.
+    await service.createForSource(actor, {
+      operatorProfileId,
+      entryType: "remuneration",
+      direction: "credit",
+      sourceType: "remuneration",
+      sourceId: randomUUID(),
+      amount: 20,
+      installmentTotal: 1,
+      firstDueDate: new Date("2026-08-02T02:00:00.000Z"),
+    });
+
+    // 'from=2026-08-01' (date-only) deve excluir o vencimento da véspera (31/07 BR) — 1 item, não 2.
+    const fromLedger = await service.getStatement(actor, { operatorProfileId, from: "2026-08-01" });
+    assert.equal(fromLedger.total, 1, "from=2026-08-01 deve excluir o vencimento de 31/07 23h BR");
+
+    // 'to=2026-08-01' (date-only) deve incluir o vencimento do fim do dia 1º BR — 2 itens, não 0.
+    const toLedger = await service.getStatement(actor, { operatorProfileId, to: "2026-08-01" });
+    assert.equal(toLedger.total, 2, "to=2026-08-01 deve incluir o vencimento de 01/08 23h BR");
+  });
+});
+
 test("[MUL-esc] createForSource é CONSTRANGIDO: rejeita source_type='manual' e profissional cross-tenant", async () => {
   await withStatementService(async ({ service, actor, operatorProfileId }) => {
     await assert.rejects(

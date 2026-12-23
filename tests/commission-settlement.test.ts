@@ -311,6 +311,43 @@ test("[REM] calculationIds vazio → 422; uuid inválido → 422; ids duplicados
   });
 });
 
+// ---------- P-REMUN-VENCIMENTO-DATA-UTC: settlementDate no fuso de São Paulo ----------
+
+test("[P-REMUN-VENCIMENTO-DATA-UTC] settlementDate date-only no dia 1º / último dia cai no mês BR (não no mês anterior UTC)", async () => {
+  await withSettlementApi(async (context) => {
+    const { payeeUserId } = await seedProfessional(context, context.tenantA.id);
+
+    // dia 1º, último dia, 00:00 e 23:59 em São Paulo. Date-only "2026-08-01" lida em UTC vira 31/07 21h BR
+    // e derruba a competência do crédito no mês anterior — é o defeito.
+    const cases = [
+      { settlementDate: "2026-08-01", expectedCompetencia: "2026-08" },
+      { settlementDate: "2026-07-31", expectedCompetencia: "2026-07" },
+      { settlementDate: "2026-12-01", expectedCompetencia: "2026-12" },
+      { settlementDate: "2026-11-30", expectedCompetencia: "2026-11" },
+      { settlementDate: "2026-08-01T00:00:00-03:00", expectedCompetencia: "2026-08" },
+      { settlementDate: "2026-07-31T23:59:59-03:00", expectedCompetencia: "2026-07" },
+    ];
+
+    for (const c of cases) {
+      const calc = context.commissionRepo.seedCalculationForTests({
+        tenantId: context.tenantA.id,
+        payeeId: payeeUserId,
+        amount: 100,
+      });
+      const body = await readJson(
+        await settle(context, context.tenantA.id, { calculationIds: [calc.id], settlementDate: c.settlementDate }),
+      );
+      assert.equal(linesOf(body)[0]?.outcome, "settled", `settlementDate=${c.settlementDate}`);
+      const credits = await context.statementRepo.findActiveBySource(context.tenantA.id, "remuneration", calc.id);
+      assert.equal(
+        credits[0]?.competencia,
+        c.expectedCompetencia,
+        `settlementDate=${c.settlementDate} deve derivar competência ${c.expectedCompetencia}`,
+      );
+    }
+  });
+});
+
 // ---------- infra do teste ----------
 
 type SettlementApiContext = {

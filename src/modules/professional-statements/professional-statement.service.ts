@@ -205,8 +205,8 @@ export class ProfessionalStatementService {
       tenantId: actor.tenantId,
       operatorProfileId,
       entryType: parseFilterToken(query.entry_type ?? query.entryType),
-      from: parseOptionalFilterDate(query.from ?? query.dueFrom),
-      to: parseOptionalFilterDate(query.to ?? query.dueTo),
+      from: parseOptionalFilterDate(query.from ?? query.dueFrom, "from"),
+      to: parseOptionalFilterDate(query.to ?? query.dueTo, "to"),
     });
 
     const { summary, itemsWithBalance } = deriveLedger(ledger);
