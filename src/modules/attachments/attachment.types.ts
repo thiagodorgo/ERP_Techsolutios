@@ -84,6 +84,9 @@ export function isCustodyDocumentType(value: string): value is CustodyDocumentTy
 export const USER_TERM_IDENTITY_ENTITY_TYPE = "user_term_identity";
 export const OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE = "official_signatory_signature";
 export const OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE = "official_authority_seal";
+// B-CONFIGURACOES-USUARIO (F2) — a foto de perfil da própria pessoa. NÃO entra no resolvedor geral de propósito: as rotas
+// comuns de anexo não a enviam, listam, baixam nem apagam. Só os métodos estreitos do serviço, chamados por `/me/photo`.
+export const USER_PROFILE_PHOTO_ENTITY_TYPE = "user_profile_photo";
 export const USER_TERM_IDENTITY_DOCUMENT_TYPES = ["signature", "functional_card"] as const;
 export type UserTermIdentityDocumentType = (typeof USER_TERM_IDENTITY_DOCUMENT_TYPES)[number];
 

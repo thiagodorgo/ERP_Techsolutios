@@ -585,7 +585,16 @@
   "GET /api/v1/me/account": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/me/photo": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/me/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/security": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/sessions": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me/tenants": {
