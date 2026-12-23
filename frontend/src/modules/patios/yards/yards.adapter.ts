@@ -1,3 +1,4 @@
+import { normalizeDigits } from "../../../lib/mascaras-br";
 import type {
   YardAreaItem,
   YardAreaKind,
@@ -363,27 +364,11 @@ export function validateSheetItemValue(text: string, mode: YardPricingMode): str
 // ------------------------------------------------------------------------------------------------
 // B-LEG-M01-10 (V3) — máscaras de exibição. O dado gravado é só dígitos; a tela mostra o formato de leitura.
 // ------------------------------------------------------------------------------------------------
-export function formatDocumentBr(value: string | null | undefined): string {
-  const digits = normalizeDigits(value);
-  if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-  if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
-  return value ?? "";
-}
+export { formatDocumentBr, formatPhoneBr } from "../../../lib/mascaras-br";
 
 export function formatZipCodeBr(value: string | null | undefined): string {
   const digits = normalizeDigits(value);
   return digits.length === 8 ? digits.replace(/^(\d{5})(\d{3})$/, "$1-$2") : value ?? "";
-}
-
-export function formatPhoneBr(value: string | null | undefined): string {
-  const digits = normalizeDigits(value);
-  if (digits.length === 10) return digits.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
-  if (digits.length === 11) return digits.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
-  return value ?? "";
-}
-
-function normalizeDigits(value: string | null | undefined): string {
-  return (value ?? "").replace(/\D/g, "");
 }
 
 export function validateSpotCode(code: string): string | null {

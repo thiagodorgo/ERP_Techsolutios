@@ -1,6 +1,7 @@
 import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/modules/release/release-document-requirements";
 
 import type { ChargeStatementView } from "../charges/charges.types";
+import type { LegacyGate } from "../legacy-billing/legacy-billing.types";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
 import type {
   CarrierCheckDto,
@@ -18,6 +19,8 @@ import type {
   ReleaseView,
   SettleResult,
   SettlementPreview,
+  SettlementReceipt,
+  SettlementReceiptListItem,
   TransportMode,
 } from "./release.types";
 
@@ -816,4 +819,154 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       : null,
     personalDataMasked: data.personalDataMasked === true,
   };
+}
+
+// ── B-LEG-M03-04c — conferência do sistema antigo e recibo de quitação ────────────────────────────────────────────────
+
+/** A saída definitiva só abre com a conferência resolvida: sem leitura, pendente ou divergente, fica fechada. */
+export function isLegacyBilledPeriodOpen(view: LegacyGate | null): boolean {
+  return view !== null && ["not_applicable", "confirmed"].includes(view.status);
+}
+
+const RECEIPT_MONEY = /^\d+\.\d{2}$/;
+
+/** Resposta fora do contrato vira erro: recibo de dinheiro nunca sai com campo inventado nem valor zerado. */
+export class ReceiptContractError extends Error {
+  constructor() {
+    super("O recibo veio incompleto do servidor.");
+    this.name = "ReceiptContractError";
+  }
+}
+
+function receiptText(input: Record<string, unknown> | undefined, key: string): string {
+  const value = readString(input, [key]);
+  if (value === undefined) throw new ReceiptContractError();
+  return value;
+}
+
+function receiptMoney(input: Record<string, unknown>, key: string): string {
+  const value = receiptText(input, key);
+  if (!RECEIPT_MONEY.test(value)) throw new ReceiptContractError();
+  return value;
+}
+
+function receiptInstant(input: Record<string, unknown>, key: string): string {
+  const value = receiptText(input, key);
+  if (Number.isNaN(Date.parse(value))) throw new ReceiptContractError();
+  return value;
+}
+
+export function adaptSettlementReceiptList(response: unknown): SettlementReceiptListItem[] {
+  const data = readRecord(response)?.data;
+  if (!Array.isArray(data)) throw new ReceiptContractError();
+  return data.map((raw) => {
+    const item = readRecord(raw);
+    // Sem a marca do estorno no corpo, a tela não sabe se o recibo vale.
+    if (!item || item.reversedAt === undefined) throw new ReceiptContractError();
+    return {
+      id: receiptText(item, "id"),
+      paidAt: receiptInstant(item, "paidAt"),
+      amount: receiptMoney(item, "amount"),
+      currency: receiptText(item, "currency"),
+      paymentMethod: receiptText(item, "paymentMethod"),
+      reversedAt: item.reversedAt === null ? null : receiptInstant(item, "reversedAt"),
+    };
+  });
+}
+
+export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
+  const data = readRecord(readRecord(response)?.data);
+  if (!data || !Array.isArray(data.lines) || data.reversal === undefined) throw new ReceiptContractError();
+  const optional = (input: Record<string, unknown> | undefined, key: string) => readString(input, [key]) ?? null;
+  const payer = readRecord(data.payer);
+  const letterhead = readRecord(data.letterhead);
+  const entry = readRecord(data.entry);
+  const call = readRecord(data.call);
+  const vehicle = readRecord(data.vehicle);
+  const period = readRecord(data.billingPeriod);
+  const reversal = data.reversal === null ? null : readRecord(data.reversal);
+  if (reversal === undefined) throw new ReceiptContractError();
+  return {
+    id: receiptText(data, "id"),
+    paidAmount: receiptMoney(data, "paidAmount"),
+    settledTotal: optional(data, "settledTotal"),
+    currency: receiptText(data, "currency"),
+    paidAt: receiptInstant(data, "paidAt"),
+    paymentMethod: receiptText(data, "paymentMethod"),
+    issuedAt: data.issuedAt === undefined ? null : receiptInstant(data, "issuedAt"),
+    payerName: receiptText(data, "partyName"),
+    payerDocumentType: optional(payer, "documentType"),
+    payerDocument: optional(payer, "document"),
+    note: optional(data, "note"),
+    letterhead: letterhead
+      ? {
+          logoAvailable: letterhead.logoAvailable === true,
+          legalName: optional(letterhead, "legalName"),
+          street: optional(letterhead, "street"),
+          number: optional(letterhead, "number"),
+          district: optional(letterhead, "district"),
+          city: optional(letterhead, "city"),
+          state: optional(letterhead, "state"),
+          phone: optional(letterhead, "phone"),
+          email: optional(letterhead, "email"),
+          cnpj: optional(letterhead, "cnpj"),
+        }
+      : null,
+    entry: { date: optional(entry, "date"), time: optional(entry, "time"), timezone: optional(entry, "timezone") },
+    entryNotice: optional(data, "entryNotice"),
+    origin: optional(call, "origin"),
+    removalDocumentNumber: optional(call, "removalDocumentNumber"),
+    vehicle: {
+      type: optional(vehicle, "type"),
+      plate: optional(vehicle, "plate"),
+      brand: optional(vehicle, "brand"),
+      model: optional(vehicle, "model"),
+      color: optional(vehicle, "color"),
+      chassis: optional(vehicle, "chassis"),
+      renavam: optional(vehicle, "renavam"),
+    },
+    billingPeriod: { start: optional(period, "start"), end: optional(period, "end") },
+    lines: data.lines.map((raw) => {
+      const line = readRecord(raw);
+      if (!line) throw new ReceiptContractError();
+      return {
+        key: receiptText(line, "chargeId"),
+        kindLabel: receiptText(line, "kindLabel"),
+        description: optional(line, "description"),
+        refDate: optional(line, "refDate"),
+        quantity: optional(line, "quantity"),
+        quantityCap: optional(line, "quantityCap"),
+        unitAmount: optional(line, "unitAmount"),
+        amount: receiptMoney(line, "amount"),
+      };
+    }),
+    reversedAt: reversal ? receiptInstant(reversal, "reversedAt") : null,
+  };
+}
+
+const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {
+  pix: "Pix",
+  card: "Cartão",
+  transfer: "Transferência",
+  boleto: "Boleto",
+  cash: "Dinheiro",
+  check: "Cheque",
+};
+export const receiptMethodLabel = (method: string): string => (Object.hasOwn(RECEIPT_METHOD_LABELS, method) ? RECEIPT_METHOD_LABELS[method] : "Outro meio");
+
+// O recibo sai sempre no fuso do pátio, nunca no do navegador: reimpresso em outro lugar, o dia é o mesmo.
+export const RECEIPT_DEFAULT_TIMEZONE = "America/Sao_Paulo";
+export function formatReceiptInstant(value: string, timezone: string | null, withTime = false): string {
+  const options: Intl.DateTimeFormatOptions = {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    ...(withTime ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" } : {}),
+  };
+  const format = (timeZone: string) => new Intl.DateTimeFormat("pt-BR", { ...options, timeZone }).format(new Date(value)).replace(",", "");
+  try {
+    return format(timezone ?? RECEIPT_DEFAULT_TIMEZONE);
+  } catch {
+    return format(RECEIPT_DEFAULT_TIMEZONE);
+  }
 }
