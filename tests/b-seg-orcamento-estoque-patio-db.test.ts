@@ -259,6 +259,9 @@ if (!connectionString) {
     });
 
     await t.test("mesmo sem a trava: ranking recusado; estorno e fechamento da contagem sem valor", async () => {
+      // A contagem aberta no `before` ainda segura o item: cancelar libera o item para as novas
+      // sessões que o `fechar` abre (senão o `open` devolve 409 items_in_open_session).
+      assert.equal((await chamar(amplo, "POST", `/cycle-counts/${contagem.id}/cancel`, {})).status, 200);
       const quem = restritos["só do pátio A"]!;
       const ranking = await chamar(quem, "GET", "/inventory-items/consumption-ranking", undefined, semTrava);
       assert.deepEqual([ranking.status, motivo(ranking)], [403, "organization_scope_required"], ranking.texto);
