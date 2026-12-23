@@ -311,6 +311,27 @@ const ACTIONS: readonly Action[] = [
   },
 ];
 
+// B-SAIDA-SEM-AUTORIZACAO: "Outro destino" ainda não tem campo nesta janela. Quando os campos de documento voltarem (3ª
+// entrega), a autorização e o documento escolhidos no A entram em ACTIONS, como os outros.
+test("T-05b outro destino aberto no A fecha ao trocar para o B e não envia nada", async () => {
+  answer = custodyWithDebt;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await press(page, /^Registrar saída/);
+    const window = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
+    assert.match(seen(window), /exige documento anexado/);
+    assert.deepEqual([byTag(window, "input").length, byTag(window, "textarea").length, byTag(window, "select").length], [0, 0, 0]);
+    await submit(window);
+    await move(dossier.address(B));
+    await until(page, dossier.shown(B));
+    await settle();
+    assert.equal(dialog(page, "Registrar saída do pátio"), undefined, "a janela do A continuou aberta");
+    assert.deepEqual(writes, []);
+  });
+});
+
 test("T-05 texto digitado no A não é gravado no B: corrigir dados, registrar pessoa, lançar valor, registrar saída, anular, cancelar ordem de serviço, módulos", async (t) => {
   for (const action of ACTIONS) {
     await t.test(action.name, async () => {
