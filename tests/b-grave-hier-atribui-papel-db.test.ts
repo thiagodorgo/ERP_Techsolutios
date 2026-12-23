@@ -467,6 +467,7 @@ if (!connectionString) {
       if (server) await closeServer(server);
       if (tenantIds.length > 0) {
         await admin.userPermissionGrant.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       }
       if (groupIds.length > 0) {
         await admin.economicGroupMember.deleteMany({ where: { group_id: { in: groupIds } } });

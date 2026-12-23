@@ -547,8 +547,20 @@ if (!connectionString) {
           } else assert.deepEqual([resposta.status, resposta.corpo], [403, RECUSA], `${nome} · ${acao}`);
         }
       }
-      assert.deepEqual(await contas(), antesContas);
-      assert.deepEqual(await retrato(), antes);
+      const depoisContas = await contas();
+      // "Liberar tela" do auditor "sem pátio" agora é recusada pela conferência de perfil (SEPARA + requireRole), que
+      // registra uma auditoria de permissão negada; nada mais pode mudar: pessoas, senhas e sessões ficam iguais.
+      assert.deepEqual(
+        { pessoas: depoisContas.pessoas, senhas: depoisContas.senhas, sessoes: depoisContas.sessoes },
+        { pessoas: antesContas.pessoas, senhas: antesContas.senhas, sessoes: antesContas.sessoes },
+      );
+      assert.equal(depoisContas.auditoria, antesContas.auditoria + 1, "só a recusa da liberação ao auditor registra auditoria");
+
+      const depois = await retrato();
+      const { audit_logs: _antesAudit, ...antesResto } = antes;
+      const { audit_logs: _depoisAudit, ...depoisResto } = depois;
+      assert.deepEqual(depoisResto, antesResto, "nenhuma outra tabela muda");
+      assert.notEqual(depois.audit_logs, antes.audit_logs, "a auditoria registra a recusa da liberação");
       assert.equal((await chamar(deB, "GET", "/me")).status, 200, "a sessão da pessoa de B segue viva");
     });
 
@@ -689,14 +701,20 @@ if (!connectionString) {
         )) as [{ esperando: number }];
       }
     };
-    const recusadoPelaRota = (resposta: Resposta, rotulo: string) => assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], `${rotulo}: ${resposta.texto}`);
+    const recusadoPelaRota = (resposta: Resposta, rotulo: string, razao = "scope_not_grantable") => assert.deepEqual([resposta.status, motivo(resposta)], [403, razao], `${rotulo}: ${resposta.texto}`);
 
     await t.test("esvaziar o alcance de outro administrador do pátio: 403, nada muda e ele segue restrito", async () => {
       const gerente = await pessoa("gerente-unidade-a", "legacy_unit_manager", (ROLE_PERMISSIONS as Record<string, readonly string[]>).legacy_unit_manager!, doPatioA);
       const alvo = await cadastrar("admin-alvo-a", "tenant_admin", [], doPatioA);
       const antes = await linhas(alvo.userId);
-      for (const [nome, quem] of [["administrador do pátio A", autorA], ["gestor de unidade do pátio A", gerente]] as const) {
-        recusadoPelaRota(await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), nome);
+      for (const [nome, quem, razao] of [
+        ["administrador do pátio A", autorA, "scope_not_grantable"],
+        ["gestor de unidade do pátio A", gerente, "target_not_manageable"],
+      ] as const) {
+        // O administrador do pátio A esvaziaria o alcance e, sem linha, o alvo voltaria a valer como empresa inteira:
+        // `scope_not_grantable`. O gestor de unidade nem toca o administrador: a regra do cargo recusa antes
+        // (`target_not_manageable`), e nada muda.
+        recusadoPelaRota(await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), nome, razao);
         assert.deepEqual(await linhas(alvo.userId), antes, nome);
         assert.equal(await inteira(alvo.userId), false, nome);
       }
