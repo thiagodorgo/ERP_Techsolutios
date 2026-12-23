@@ -812,7 +812,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   // B-GRV-LEGADO-IDEMPOTENCIA (#959): com lease, o fence `lockAndAssertLegacyImportLease` vem logo depois do contexto
   // RLS (a tabela da lease é FORCE RLS) e antes de qualquer leitura ou escrita de domínio; o FOR UPDATE fica preso até o
   // commit. Sob RepeatableRead, um heartbeat que renove a lease entre o snapshot e o fence aborta a transação com erro
-  // de serialização (falha fechado, nada grava).
+  // de serialização: nada grava, e a transação INTEIRA é repetida (snapshot, contexto RLS e fence novos), com teto. Nada
+  // lido numa tentativa passa para a seguinte; só o dia de negócio, capturado antes, é o mesmo.
   projectM05Archive(
     tenantId: string,
     input: M05ArchiveInput,
@@ -820,9 +821,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ): Promise<M05ArchiveCounters> {
     const taxReader = this.m05TaxReader;
     const businessDay = taxReader?.businessDay(this.clock());
-    return this.client.$transaction(async (tx) => {
+    return retryLegacyM05Serialization(() => this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
-      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
       let fiscalProfile: Promise<M05FiscalProfile> | undefined;
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
@@ -948,7 +949,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
       }
       return result;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
   }
 
   /**
@@ -1536,6 +1537,43 @@ function assertNonBlank(value: string, reason: string, trim: boolean): void {
   if ((trim ? value.trim() : value).length === 0) {
     throw new LegacyImportError("invalid_legacy_import_input", reason);
   }
+}
+
+// M05 sob RepeatableRead: só a falha de serialização, que o banco manda resolver repetindo a transação inteira, repete.
+// Lease perdida, erro de domínio e qualquer outro erro sobem na primeira vez; no teto, sobe a última falha.
+const LEGACY_M05_SERIALIZATION_RETRY_LIMIT = 5;
+const SERIALIZATION_CODES: ReadonlySet<string> = new Set(["P2034", "40001", "40P01"]);
+
+async function retryLegacyM05Serialization<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= LEGACY_M05_SERIALIZATION_RETRY_LIMIT || !isLegacyM05SerializationFailure(error)) throw error;
+    }
+  }
+}
+
+// Com o adaptador de driver, o código do Postgres chega aninhado (`P2010` → `meta.driverAdapterError.cause`); sem ele,
+// como `P2034`. A busca olha só campos estruturados, nunca a mensagem.
+function isLegacyM05SerializationFailure(error: unknown, depth = 0): boolean {
+  if (depth > 6 || typeof error !== "object" || error === null) return false;
+  const record = error as Record<string, unknown>;
+  for (const key of ["code", "originalCode"]) {
+    const value = record[key];
+    if (typeof value === "string" && SERIALIZATION_CODES.has(value)) return true;
+  }
+  if (record.kind === "TransactionWriteConflict") return true;
+  return ["meta", "driverAdapterError", "cause"].some((key) => isLegacyM05SerializationFailure(record[key], depth + 1));
+}
+
+/** Fence do M05: com lease, confirma e prende o dono antes de qualquer leitura ou escrita de domínio, a cada tentativa. */
+async function assertLegacyM05LeaseBeforeProjection(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lease: LegacyImportLeaseIdentity | undefined,
+): Promise<void> {
+  if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
 }
 
 async function acquireLeaseOnTx(
