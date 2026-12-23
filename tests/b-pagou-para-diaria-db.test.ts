@@ -123,7 +123,7 @@ if (!connectionString) {
       await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: yardId ? "YARD" : "ORGANIZATION", yard_id: yardId ?? null, created_by: userId, updated_by: userId } });
       return { tenantId, userId, token: await signAccessToken({ user_id: userId, tenant_id: tenantId, email, roles: ["manager"] }) };
     };
-    return { tenantId, yardX, yardY, account, profile, org: await person(), other: await person(yardY) };
+    return { tenantId, yardX, yardY, account, profile, org: await person(), org2: await person(), other: await person(yardY) };
   }
   type World = Awaited<ReturnType<typeof seedWorld>>;
 
@@ -140,7 +140,7 @@ if (!connectionString) {
 
   const later = (days: number): Date => new Date(Date.now() + days * DAY);
   const sweep = async (w: World, processId: string, now = new Date()): Promise<number> => (await charge.accrueProcess(w.tenantId, processId, now)).accrued;
-  const actor = (w: World) => ({ tenantId: w.tenantId, userId: w.org.userId, roles: ["manager"], permissions: PERMISSIONS });
+  const actor = (w: World, who: Person = w.org) => ({ tenantId: w.tenantId, userId: who.userId, roles: ["manager"], permissions: PERMISSIONS });
 
   /** Veículo no pátio X há `days` dias, com reboque de 200 e as diárias lançadas pela varredura. */
   async function parked(w: World, days = 10.5): Promise<string> {
@@ -350,9 +350,8 @@ if (!connectionString) {
     }
   });
 
-  test("quitado: reparo, revogacao da liberacao, dispensa e leilao", async () => {
+  test("quitado: a parada sobrevive a saida para reparo e a volta", async () => {
     const w = await seedWorld();
-    // Saída para reparo e volta: a parada sobrevive.
     const r = await parked(w);
     await pay(w, r, "700.00");
     const dossier = { repair_deadline: later(20).toISOString(), recipient_name: "Oficina", recipient_phone: "11987654321", recipient_street: "Rua Um" };
@@ -362,19 +361,28 @@ if (!connectionString) {
     await release.returnFromRepair(actor(w), r);
     assert.equal(await sweep(w, r, later(5)), 0);
     assert.deepEqual(await owed(w, r, later(5)), ["0.00", 10]);
+  });
 
-    // Pago com a liberação aberta e depois revogada: a diária não volta.
+  test("quitado com a liberacao aberta e depois revogada: a diaria nao volta", async () => {
+    const w = await seedWorld();
     const v = await parked(w);
     await release.start(actor(w), v, { recipient_name: "Quem Retira" });
     await release.approve(actor(w), v, { authority_reference: "AUT", ...(await attachReleaseDocument(w.org, v, admin)) });
     await pay(w, v, "700.00");
     const [frozen] = await rows(`SELECT frozen_at FROM impound_processes WHERE id = $1::uuid`, v);
     assert.deepEqual((await stop(v)).at, frozen!.frozen_at, "a parada é a do congelamento");
-    await release.revert(actor(w), v, { reason: "Documento vencido", reference: "OF-1", client_action_id: randomUUID() });
+    // Revogar exige a decisão da autoridade registrada, e outra pessoa que não quem aprovou.
+    const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha') RETURNING id`, w.tenantId, randomUUID());
+    await exec(
+      `INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at) SELECT tenant_id, id, $2::uuid, 'APPROVED', now() FROM impound_releases WHERE process_id = $1::uuid`,
+      v, credential);
+    await release.revert(actor(w, w.org2), v, { reason: "Documento vencido", reference: "OF-1", client_action_id: randomUUID() });
     assert.equal(await sweep(w, v, later(5)), 0);
     assert.deepEqual(await owed(w, v, later(5)), ["0.00", 10]);
+  });
 
-    // Dispensado sem ninguém pagar: a conta corre. Com o reboque pago, o acerto de valor zero para a conta.
+  test("dispensado sem ninguem pagar, a conta corre; com o reboque pago, o acerto de valor zero para", async () => {
+    const w = await seedWorld();
     for (const paid of [false, true]) {
       const d = await parked(w, 2.5);
       const open = await rows(`SELECT id, kind, total_amount::text AS value FROM process_charges WHERE process_id = $1::uuid`, d);
@@ -389,8 +397,10 @@ if (!connectionString) {
       assert.equal(zero.status, 200, JSON.stringify(zero.body));
       assert.equal(await sweep(w, d, later(3)), paid ? 0 : 3);
     }
+  });
 
-    // Pago e abandonado: o congelamento do arremate e o descongelamento da inadimplência não religam a conta.
+  test("pago e abandonado: arremate e inadimplencia nao religam a conta", async () => {
+    const w = await seedWorld();
     const a = await parked(w);
     await pay(w, a, "700.00");
     await age(w, a, 5);
