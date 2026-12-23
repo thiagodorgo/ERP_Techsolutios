@@ -29,7 +29,7 @@ export interface CashSessionTransaction {
   ): Promise<FinancialCashSession>;
   /** B-FECHA-BALCAO-CAIXA C1a — escopo de acesso do ator (pátios liberados + se vale para a organização toda). */
   resolveScopeYards(tenantId: string, userId: string): Promise<{ readonly organizationWide: boolean; readonly yardIds: readonly string[] }>;
-  /** Balcão: o pátio e a conta vinculada a ele; undefined = pátio inexistente nesta organização. */
+  /** Balcão: o pátio e a conta vinculada a ele; undefined = pátio inexistente nesta organização ou desativado. */
   findYardForCounter(tenantId: string, yardId: string): Promise<{ readonly name: string; readonly financialAccountId: string | null } | undefined>;
   /** Balcão: a conta financeira pelo id; undefined = inexistente nesta organização. */
   findAccountForCounter(tenantId: string, accountId: string): Promise<{ readonly name: string; readonly isActive: boolean } | undefined>;

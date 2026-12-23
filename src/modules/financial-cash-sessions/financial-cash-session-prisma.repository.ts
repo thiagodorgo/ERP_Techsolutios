@@ -94,7 +94,7 @@ class PrismaCashSessionRepository {
         return { organizationWide: scope.organizationWide, yardIds: [...scope.yardIds] };
       },
       findYardForCounter: async (tenantId, yardId) => {
-        const yard = await this.tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { name: true, financial_account_id: true } });
+        const yard = await this.tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId, active: true }, select: { name: true, financial_account_id: true } });
         return yard ? { name: yard.name, financialAccountId: yard.financial_account_id } : undefined;
       },
       findAccountForCounter: async (tenantId, accountId) => {
