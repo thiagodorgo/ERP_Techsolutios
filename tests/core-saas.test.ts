@@ -120,6 +120,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_orders:receive",
   "purchase_orders:approve",
   CHAVE_INDIVIDUAL_RETIRADA,
+  // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — só o tenant_admin a recebe, por nome.
+  "users:grant_organization_view",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -157,6 +159,7 @@ test("mantem catalogo de permissoes integro", () => {
     "fiscal_documents:cancel",
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
+    "users:grant_organization_view",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
@@ -180,7 +183,11 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
   const permissionCatalog = new Set<string>(PERMISSION_CATALOG);
 
   for (const role of DEFAULT_ROLES) {
-    assert.ok(ROLE_PERMISSIONS[role].length > 0);
+    if (role === "organization_view") {
+      assert.deepEqual(ROLE_PERMISSIONS[role], []);
+    } else {
+      assert.ok(ROLE_PERMISSIONS[role].length > 0);
+    }
 
     for (const permission of ROLE_PERMISSIONS[role]) {
       assert.ok(permissionCatalog.has(permission));

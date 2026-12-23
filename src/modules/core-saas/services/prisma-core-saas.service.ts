@@ -31,6 +31,7 @@ import {
   type LegacyUserSummary,
   type ListTenantOptions,
   type LoginCandidate,
+  type SetOrganizationViewInput,
   type Tenant,
   type TenantMembership,
   type UpdateUserInput,
@@ -354,6 +355,14 @@ export class PrismaCoreSaasService {
       actorUserId: actor?.userId,
       actorRoles: actor?.roles,
     });
+  }
+
+  // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão estreita: o tenant vem do claim (a rota o põe), o papel é constante
+  // do servidor; toda a regra (trava, 404, idempotência, 422, 503, uma linha, auditoria) vive no store, numa transação.
+  async setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User> {
+    assertTenantId(input.tenantId);
+
+    return this.store.setOrganizationView({ ...input, actorUserId: actor?.userId, actorRoles: actor?.roles });
   }
 
   async listUsersForTenant(tenantId: string): Promise<User[]> {

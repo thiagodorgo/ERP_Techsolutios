@@ -20,6 +20,8 @@ import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saa
 // -----------------------------------------------------------------------------------------------
 
 const MENSAGEM = "Você só pode dar perfis abaixo do seu. Peça ao administrador da organização.";
+// B-USERS-CONCESSAO-PAINEL — a "Visão da organização" é concessão: ninguém a dá pela lista de perfis, nem o administrador.
+const MENSAGEM_VISAO = "A Visão da organização não é um perfil. Use o controle próprio dela na ficha da pessoa.";
 const MENSAGEM_SEM_POSICAO = "Só o administrador ou o gestor de unidade pode dar perfis. Peça a um deles.";
 
 // Oráculo do teste, escrito à mão a partir da decisão: 0 = mais alto. Não vem do módulo sob teste.
@@ -53,6 +55,7 @@ const DEGRAU: Record<string, number> = {
   legacy_complement_notify_presentations: 11,
   legacy_complement_transport_authorizations: 11,
   legacy_complement_management_reports: 11,
+  organization_view: 11,
 };
 
 const GESTAO_DE_ACESSO = [
@@ -116,6 +119,15 @@ test("TC-01 tabela ator x atual x pedido gerada do catalogo", async () => {
       const caso = `${atorRole} dá ${pedido}`;
       const dar = () =>
         assertRoleAssignmentWithinHierarchy({ actorRoles: [atorRole], currentRoles: [], nextRoles: [pedido] });
+      if (pedido === "organization_view") {
+        assert.throws(dar, (error) => recusaCom(error, MENSAGEM_VISAO), caso);
+        recusados += 1;
+        assert.doesNotThrow(
+          () => assertRoleAssignmentWithinHierarchy({ actorRoles: [atorRole], currentRoles: [pedido], nextRoles: [pedido] }),
+          `${caso}: manter não é dar`,
+        );
+        continue;
+      }
       const pode =
         atorRole === "tenant_admin" ||
         (GESTORES_DE_UNIDADE.has(atorRole) && !cuidaDeAcesso(pedido) && DEGRAU[pedido]! > DEGRAU[atorRole]!);
@@ -422,8 +434,8 @@ test("TR-01 tabela par a par de quem pode redefinir o acesso de quem", async () 
       }
     }
 
-    assert.equal(decisoes, 12_615, `decisões, ordem ${ordem}`);
-    assert.equal(permitidas, 1_893, `permitidas, ordem ${ordem}`);
+    assert.equal(decisoes, 13_950, `decisões, ordem ${ordem}`);
+    assert.equal(permitidas, 2_230, `permitidas, ordem ${ordem}`);
   }
 
   for (const estranho of ["papel_inventado", ...PLATFORM_ROLES]) {

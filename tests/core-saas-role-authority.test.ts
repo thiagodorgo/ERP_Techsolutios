@@ -20,6 +20,7 @@ import {
   RoleNotAssignableError,
   assertAssignableRole,
   isPlatformRole,
+  resolvePermissionsForRoles,
 } from "../src/modules/core-saas/permissions/catalog.js";
 import { requirePlatformPermission } from "../src/modules/platform/platform-permissions.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -110,6 +111,32 @@ test("contrato do consumidor de deploy: snapshot dos valores exportados (conteú
   assert.deepEqual([...TENANT_ASSIGNABLE_ROLES], snapshot.TENANT_ASSIGNABLE_ROLES);
   assert.deepEqual(Object.keys(ROLE_PERMISSIONS), snapshot.ROLE_PERMISSIONS_KEY_ORDER);
   assert.deepEqual(JSON.parse(JSON.stringify(ROLE_PERMISSIONS)), snapshot.ROLE_PERMISSIONS);
+});
+
+test("T-OV-SEM-CHAVE — organization_view não adiciona chave", () => {
+  assert.deepEqual(resolvePermissionsForRoles(["organization_view"]), []);
+  assert.deepEqual(
+    resolvePermissionsForRoles(["support", "organization_view"]),
+    resolvePermissionsForRoles(["support"]),
+  );
+});
+
+test("T-CATALOGO — users:grant_organization_view só no Admin da organização e no gestor; nunca na plataforma", () => {
+  const papeisComChave = new Set<string>(["tenant_admin", "manager"]); // decisoes-dono.md:1216
+
+  for (const role of DEFAULT_ROLES) {
+    assert.equal(
+      ROLE_PERMISSIONS[role].includes("users:grant_organization_view"),
+      papeisComChave.has(role),
+      `distribuição da chave divergente em ${role}`,
+    );
+  }
+});
+
+test("T-PAPEL-AUTORIDADE — organization_view é atribuível por tenant e nunca por plataforma", () => {
+  assert.equal(ROLE_AUTHORITY.organization_view, "tenant");
+  assert.equal((TENANT_ASSIGNABLE_ROLES as readonly string[]).includes("organization_view"), true);
+  assert.equal((PLATFORM_ROLES as readonly string[]).includes("organization_view"), false);
 });
 
 test("concordância middleware × catálogo: a decisão de plataforma é a MESMA para todos os papéis", () => {

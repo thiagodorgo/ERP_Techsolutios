@@ -44,6 +44,7 @@ const TENANT_ROLE_RANK = {
   legacy_complement_notify_presentations: 11,
   legacy_complement_transport_authorizations: 11,
   legacy_complement_management_reports: 11,
+  organization_view: 11, // concessão de leitura, soma a um perfil: não sobe nem desce a posição de ninguém
 } as const satisfies Record<TenantAssignableRole, number>;
 
 // Papel fora da régua — ou conjunto vazio — fica no degrau mais BAIXO: falha fechada para o ATOR, que

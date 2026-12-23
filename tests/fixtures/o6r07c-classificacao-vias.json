@@ -215,6 +215,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/users/:userId/organization-view": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/users/:userId/permission-grants/:grantId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3272,6 +3276,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/users/:userId/access-scope": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/users/:userId/organization-view": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

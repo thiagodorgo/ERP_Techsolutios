@@ -1,4 +1,4 @@
-import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
+import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
@@ -96,6 +96,15 @@ class ActorCannotGrantRolesError extends RoleNotAssignableError {
   }
 }
 
+// B-USERS-CONCESSAO-PAINEL — a "Visão da organização" não se dá pela lista de perfis (criar ou editar pessoa), nem por
+// administrador: só pela rota estreita, que confere a permissão própria, o alcance de quem dá e a posição da pessoa.
+class OrganizationViewNotAProfileError extends RoleNotAssignableError {
+  constructor() {
+    super(ORGANIZATION_VIEW_ROLE);
+    this.message = "A Visão da organização não é um perfil. Use o controle próprio dela na ficha da pessoa.";
+  }
+}
+
 // Enumeração FECHADA de quem dá perfil além do administrador e da plataforma. Perfil novo nasce sem poder.
 const ROLE_GRANTING_ROLES = new Set<string>(["legacy_unit_manager", "legacy_unit_authority_manager"]);
 
@@ -113,6 +122,9 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   readonly nextRoles: readonly string[] | undefined;
 }): void {
   if (input.actorRoles === undefined || input.nextRoles === undefined) return;
+  if (input.nextRoles.includes(ORGANIZATION_VIEW_ROLE) && !input.currentRoles.includes(ORGANIZATION_VIEW_ROLE)) {
+    throw new OrganizationViewNotAProfileError(); // B-USERS-CONCESSAO:so-rota-estreita
+  }
   if (actorAssignsTenantAdmin(input.actorRoles)) return;
   const added = input.nextRoles.filter((role) => !input.currentRoles.includes(role));
   if (added.length === 0) return;
@@ -181,4 +193,24 @@ function reachesAccessManager(
   if (targetOfficeRank(input.currentRoles) <= actorRank) return false; // HIER-CARGO:cargo
   const actorPowers = accessManagementPowers([], input.actorHeldPermissionKeys ?? []);
   return [...accessManagementPowers(input.currentRoles, input.heldPermissionKeys)].every((power) => actorPowers.has(power)); // HIER-CARGO:poder
+}
+
+// B-USERS-CONCESSAO-PAINEL — dar ou tirar a "Visão da organização" segue a hierarquia (D-DONO-2212-RODADA-9 item 2): quem
+// não é administrador só mexe em quem está ABAIXO dele, ou em si mesmo (D-DONO-1711-GESTOR-CONCEDE). A posição da pessoa é a
+// da redefinição de senha: quem cuida de acessos vale como administrador. Chamada sem ator é fluxo interno.
+export function assertOrganizationViewTargetBelowActor(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly isSelf: boolean;
+  readonly targetRoles: readonly string[];
+  readonly targetPermissionKeys: readonly string[];
+}): void {
+  if (input.actorRoles === undefined || input.isSelf) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return;
+  if (resetTargetRank(input.targetRoles, input.targetPermissionKeys) > minTenantRoleRank(input.actorRoles)) return; // B-USERS-CONCESSAO:hierarquia
+  throw new CoreSaasError(
+    403,
+    "FORBIDDEN",
+    "target_not_manageable",
+    "Esta pessoa tem posição igual ou maior que a sua. Peça ao administrador da organização.",
+  );
 }

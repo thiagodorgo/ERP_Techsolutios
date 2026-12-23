@@ -80,6 +80,9 @@ export const PERMISSION_CATALOG = [
   "users.manage",
   "users.read",
   "users:read",
+  // B-USERS-CONCESSAO-PAINEL — conceder e retirar SÓ o papel `organization_view`, sem `users.manage`. Dos três
+  // administradores, só `tenant_admin` (ADMIN_EXPLICIT_GRANTS, decisoes-dono.md:1216); `manager` por linha explícita.
+  "users:grant_organization_view",
   "roles.manage",
   "audit.read",
   "audit:read",
@@ -573,6 +576,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
     key !== "auction:pickup_authorization_revoke" &&
+    key !== "users:grant_organization_view" &&
     key !== "suppliers:workshop" &&
     !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
     !PURCHASE_ORDER_BORN_BLOCKED.has(key),
@@ -604,11 +608,18 @@ export const LEGACY_ROLES = [
   "support",
 ] as const;
 
+// B-USERS-CONCESSAO-PAINEL — papel ADICIONAL: não é função, é concessão. Só alarga a LEITURA de OS de quem já tem papel
+// de campo; não dá chave nem escrita. Entra só pela rota estreita `/users/:userId/organization-view`.
+export const ADDITIONAL_ROLES = ["organization_view"] as const;
+
 export const DEFAULT_ROLES = [
   ...STANDARD_ROLES,
   ...LEGACY_ROLES,
   ...LEGACY_ACCESS_ROLE_KEYS,
+  ...ADDITIONAL_ROLES,
 ] as const;
+
+export const ORGANIZATION_VIEW_ROLE = "organization_view" as const satisfies Role;
 
 export type Role = (typeof DEFAULT_ROLES)[number];
 
@@ -667,6 +678,7 @@ export const ROLE_AUTHORITY = {
   legacy_complement_notify_presentations: "tenant",
   legacy_complement_transport_authorizations: "tenant",
   legacy_complement_management_reports: "tenant",
+  organization_view: "tenant",
 } as const satisfies Record<Role, "platform" | "tenant">;
 
 export type RoleAuthority = (typeof ROLE_AUTHORITY)[Role];
@@ -800,6 +812,12 @@ function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Perm
   return insertAfter(permissions, "auction:send_lot", "auction:reclaim");
 }
 
+// B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
+// tenant_admin, por nome.
+function withTenantAdminOrganizationView(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "users:grant_organization_view", "users:read");
+}
+
 function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[]): Permission[] {
   return insertAfter(permissions, "purchase_orders:approve", "purchase_orders:create");
 }
@@ -809,7 +827,7 @@ function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[])
 // B-J4-FINANCEIRO-DIA — no trem de 20/12 (D-DONO-2012-ESTORNO-PAPEL-MISTO), `financial_entries:reverse` volta a ser
 // herdada de DEFAULT_ADMIN_PERMISSIONS (na posição do catálogo, logo após `financial_entries:update`) e o portão de
 // fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
-const TENANT_ADMIN_PERMISSIONS = withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminOrganizationView(withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
   insertAfter(
     insertAfter(
       insertAfter(
@@ -829,7 +847,7 @@ const TENANT_ADMIN_PERMISSIONS = withTenantAdminPurchaseOrderApprove(withTenantA
     "legacy_import:run",
     "legacy_import:write",
   ),
-));
+)));
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
 // (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
@@ -1108,6 +1126,7 @@ export const ROLE_PERMISSIONS = {
     "billing:read",
     "dashboard:read",
     "users.read",
+    "users:grant_organization_view", // B-USERS-CONCESSAO:manager
     "audit.read",
     "audit:read",
     // Ω2-e (Parâmetros): Configurações é território admin. Manager só LÊ (matriz: Configurações manager R);
@@ -1929,6 +1948,7 @@ export const ROLE_PERMISSIONS = {
   // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: support = support-view → billing:read).
   support: ["billing:read", "dashboard:read", "geographic:read", "reports:read", "purchase_orders:read", "users.read", "audit.read", "audit:read", "os.read", "notifications:read", "tenant_checklists:read", "checklist_runs:read", "faq:read", "screen:ajuda:duvidas", "screen:ajuda:manuais"],
   ...legacyAccessRolePermissions,
+  organization_view: [], // B-USERS-CONCESSAO:sem-chave
 } as const satisfies Record<Role, readonly Permission[]>;
 
 // B-SAN3-04a (item 15, P-RBAC-CHECKLIST-DRIFT) — REVOGAÇÕES DELIBERADAS, NOMEADAS. `scripts/provision-rbac.ts` é

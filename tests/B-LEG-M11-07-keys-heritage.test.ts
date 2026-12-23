@@ -88,6 +88,10 @@ const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:updat
 // B-LEG-M03-08a — a mesma retirada no estorno da quitação do pátio (plataforma sozinha não estorna).
 const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse", "charging:reverse_settlement"];
 
+// B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
+// tenant_admin.
+const ORGANIZATION_VIEW_TENANT_ONLY: readonly string[] = ["users:grant_organization_view"];
+
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
     (key) =>
@@ -102,6 +106,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
         ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
         ...REVERSE_ADMIN_WITHDRAWN,
+        ...ORGANIZATION_VIEW_TENANT_ONLY,
       ].includes(key),
   ),
 );
@@ -218,6 +223,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
+    ...ORGANIZATION_VIEW_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -231,6 +237,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
+    ...ORGANIZATION_VIEW_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

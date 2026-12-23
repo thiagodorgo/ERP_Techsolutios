@@ -42,6 +42,21 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     }
   };
 
+  // B-USERS-CONCESSAO-PAINEL — a mesma régua de alcance do PUT de `access-scope`: pessoa fora do alcance é 404 uniforme;
+  // visível e maior que quem age é 403; e quem não vê a empresa inteira não dá a visão da empresa inteira a ninguém.
+  const changeOrganizationView = async (actor: AuthenticatedActor & { readonly tenantId: string }, userId: string, granted: boolean) => {
+    await requireUserInTenant(service, userId, actor.tenantId);
+    const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
+    if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) throw userNotFound(); // B-USERS-CONCESSAO:alcance-le
+    if (granted && !canGrantUserAccessScopes(reach.actorScope, [{ scopeType: "ORGANIZATION", resourceId: null }])) {
+      throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "Só quem vê a empresa inteira pode dar a Visão da organização."); // B-USERS-CONCESSAO:alcance-da
+    }
+    if (!canManageUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
+      throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance."); // B-USERS-CONCESSAO:alcance-gere
+    }
+    return service.setOrganizationView({ userId, tenantId: actor.tenantId, granted }, actor);
+  };
+
   router.get(
     "/",
     requirePermission("users.read"),
@@ -144,6 +159,25 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       response.status(200).json({
         data: user,
       });
+    }),
+  );
+
+  // B-USERS-CONCESSAO-PAINEL — conceder / retirar SÓ a "Visão da organização". O corpo é IGNORADO por inteiro (nenhum papel,
+  // nome ou status vem dele); o tenant vem do claim. Quem chama precisa de `users:grant_organization_view`, não de `users.manage`.
+  router.put(
+    "/:userId/organization-view",
+    requirePermission("users:grant_organization_view"), // B-USERS-CONCESSAO:put-gate
+    handleAsyncRoute(async (request, response) => {
+      const user = await changeOrganizationView(requireTenantContext(request), readRouteParam(request.params.userId), true); // B-USERS-CONCESSAO:put
+      response.status(200).json({ data: user });
+    }),
+  );
+  router.delete(
+    "/:userId/organization-view",
+    requirePermission("users:grant_organization_view"), // B-USERS-CONCESSAO:delete-gate
+    handleAsyncRoute(async (request, response) => {
+      const user = await changeOrganizationView(requireTenantContext(request), readRouteParam(request.params.userId), false); // B-USERS-CONCESSAO:delete
+      response.status(200).json({ data: user });
     }),
   );
 

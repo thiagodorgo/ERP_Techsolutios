@@ -25,6 +25,7 @@
   "DELETE /api/v1/service-quotes/:serviceQuoteId/items/:itemId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "DELETE /api/v1/teams/:teamId/members/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "DELETE /api/v1/tenant/checklists/:checklistId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "DELETE /api/v1/users/:userId/organization-view": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"},
   "DELETE /api/v1/users/:userId/permission-grants/:grantId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "DELETE /api/v1/work-orders/:workOrderId/attachments/:attachmentId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "DELETE /api/v1/work-orders/:workOrderId/comments/:commentId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
@@ -789,5 +790,6 @@
   "PUT /api/v1/platform/billing/tenants/:tenantId/billing-profile": {"escopo":"NA","motivo":"PLATAFORMA"},
   "PUT /api/v1/platform/billing/tenants/:tenantId/subscription": {"escopo":"NA","motivo":"PLATAFORMA"},
   "PUT /api/v1/tenant-settings/:key": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "PUT /api/v1/users/:userId/access-scope": {"escopo":"ORGANIZACAO","motivo":"LEGADO"}
+  "PUT /api/v1/users/:userId/access-scope": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "PUT /api/v1/users/:userId/organization-view": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"}
 }

@@ -275,9 +275,9 @@ test("T-F2a-13: autoridade, ausência de alçada e concessão total", async () =
   }
 });
 
-test("T-F2a-14: matriz fechada dos 31 papéis deriva do catálogo", async () => {
+test("T-F2a-14: matriz fechada dos 32 papéis deriva do catálogo", async () => {
   const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
-  assert.equal(roles.length, 31);
+  assert.equal(roles.length, 32);
   const calculated = roles.filter((role) => ROLE_PERMISSIONS[role].includes("impound:read") && ROLE_PERMISSIONS[role].includes("release:process"));
   assert.deepEqual(calculated.sort(), ["tenant_admin", "platform_admin", "super_admin", "manager", "legacy_release_operator", "legacy_yard_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"].sort());
   for (const role of roles) {

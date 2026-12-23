@@ -7,7 +7,7 @@ import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { listTeamsFromApi } from "../../registry/teams/teams.service";
-import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, userRoleLabel, validateUser } from "../users.adapter";
+import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, preserveOrganizationViewRole, userRoleLabel, validateUser } from "../users.adapter";
 import { canPersistUserAccessScope, createUser, getUserAccessScope, interpretAccessScopeSaveError, updateUser, updateUserAccessScope } from "../users.service";
 import type {
   User,
@@ -84,7 +84,7 @@ export function UserFormModal({
   const isEdit = Boolean(user);
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
-  const [roles, setRoles] = useState<string[]>(user?.roles ?? []);
+  const [roles, setRoles] = useState<string[]>(user?.roles.filter((role) => role !== "organization_view") ?? []);
   const [status, setStatus] = useState<UserWritableStatus>(user?.status === "inactive" ? "inactive" : "active");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<UserField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -111,7 +111,7 @@ export function UserFormModal({
   // (para não descartá-los silenciosamente ao editar).
   const roleOptions = useMemo(() => {
     const options = [...USER_ROLE_OPTIONS];
-    for (const role of user?.roles ?? []) {
+    for (const role of (user?.roles ?? []).filter((value) => value !== "organization_view")) {
       if (!options.some((option) => option.value === role)) options.push({ value: role, label: userRoleLabel(role) });
     }
     return options;
@@ -182,7 +182,7 @@ export function UserFormModal({
     setSaving(true);
     try {
       if (isEdit && user) {
-        const updated = await updateUser(context, user.id, { name: draft.name, roles: draft.roles, status });
+        const updated = await updateUser(context, user.id, { name: draft.name, roles: preserveOrganizationViewRole(draft.roles, user.roles), status });
         // EM-J2-R3 — a escrita do escopo só acontece se a seção foi aberta (scopeOpen). É o SEGUNDO passo: a resposta
         // confirmada substitui o estado local; falha aqui mantém a tela aberta com a mensagem ancorada no campo.
         if (scopeOpen) {
