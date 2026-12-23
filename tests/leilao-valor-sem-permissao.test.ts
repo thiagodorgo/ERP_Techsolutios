@@ -127,6 +127,48 @@ test("quem vê dinheiro recebe o corpo inteiro; os três perfis, o mesmo corpo s
   }
 });
 
+// Quem só vê o DÉBITO do veículo (charging:read sem quitar, lançar nem auditar: o Operador de pátio de amanhã) não vê o
+// dinheiro da venda, em rota nenhuma do leilão. Trocar o portão por charging:read deixa este teste vermelho.
+test("quem só vê débito não recebe valor do leilão em rota nenhuma do roteador", async () => {
+  const { default: express } = await import("express");
+  const { createAuctionRouter } = await import("../src/modules/auction/auction.routes.js");
+  const view = { ...deserted, attempts: [attempt] };
+  const answers = (values: Record<string, unknown>, otherwise: unknown) => new Proxy({}, {
+    get: (_target, name) => name === "then" || typeof name !== "string" ? undefined : async () => values[name] ?? otherwise,
+  });
+  const auction = answers({ recordSale: sold, defaultAuction: sold, recordResults: { rows: [{ row: 1, processId, result: sold, created: true }], appliedCount: 1, failedCount: 0 } }, view);
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", createAuctionRouter(async () => auction as never, async () => answers({}, { ...settlement, created: true, phase: "CLAIMED" }) as never, async () => answers({}, {}) as never));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const act = "impound:read,impound:transition,auction:manage,auction:record_result,auction:reclaim,screen:patios.auctions";
+  const process = `/impound-processes/${processId}/auction`;
+  const routes = [
+    ["GET", process], ["GET", `${process}/settlement`],
+    ...["eligibility", "reclassify-scrap", "reclassify-unrecoverable", "prep", "lot", "sale", "close", "default", "reclaim", "deserted", "relot", "withdraw-settled",
+      "settlement", "settlement/claim-balance", "settlement/revert-funset"].map((action) => ["POST", `${process}/${action}`]),
+    ["POST", `/auction-events/${randomUUID()}/results`],
+  ] as const;
+  try {
+    for (const [method, path] of routes) {
+      const read = async (permissions: string) => {
+        const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1${path}`, {
+          method, headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": "manager", "x-permissions": permissions }, ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        const text = await response.text();
+        assert.ok(response.ok, `${method} ${path}: ${response.status} ${text}`);
+        return text;
+      };
+      const money = /"5000\.00"|"5900\.00"|"900\.00"|"250\.00"|"1500\.00"|"3250\.00"/;
+      for (const blindTo of [act, `${act},charging:read`]) assert.doesNotMatch(await read(blindTo), money, `${method} ${path} · ${blindTo}`);
+      for (const key of ["charging:settle", "charging:create", "audit:read"]) assert.match(await read(`${act},charging:read,${key}`), money, `${method} ${path} · ${key}`);
+    }
+  } finally {
+    server.close();
+  }
+});
+
 test("o roteador do leilão tem uma saída só: rota nova não escapa do corte", () => {
   const source = readFileSync(new URL("../src/modules/auction/auction.routes.ts", import.meta.url), "utf8");
   const answers = [...source.matchAll(/\bresponse(?:\s*\.\s*\w+\([^()]*\))*?\s*\.\s*(json|jsonp|send|end|write|sendFile|download)\s*\(/g)].map((match) => match[1]);

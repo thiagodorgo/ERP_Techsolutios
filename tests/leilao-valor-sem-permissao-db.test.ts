@@ -38,7 +38,8 @@ if (!connectionString) {
     if (harness) await desmontarSessaoReal(harness);
   });
 
-  async function newOrg(label: string): Promise<Org> {
+  // `yardExtra`: o que o Operador de pátio ganha além do catálogo (o de amanhã vê o débito do veículo).
+  async function newOrg(label: string, yardExtra: readonly string[] = []): Promise<Org> {
     const h = await mounted();
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
     const { tenantId } = await novaOrganizacao(h, label);
@@ -48,7 +49,7 @@ if (!connectionString) {
     for (const key of ROLES) {
       const user = await novoUsuario(h, tenantId, `${label}-${key}`, key);
       const role = await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key } });
-      for (const permissionKey of new Set(ROLE_PERMISSIONS[key])) {
+      for (const permissionKey of new Set<string>([...ROLE_PERMISSIONS[key], ...(key === "legacy_yard_operator" ? yardExtra : [])])) {
         const permission = await ensurePermission(h.admin, permissionKey);
         await h.admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
       }
@@ -129,11 +130,11 @@ if (!connectionString) {
   const MONEY = /8761[23][.,]?\d{0,2}|4321\.09|(?:Amount|amount|Claim|residual|Revenue)":/;
   const blind = (answer: { text: string }, label: string) => assert.doesNotMatch(answer.text, MONEY, label);
 
-  test("leilão: o Operador registra, liquida e entrega o saldo sem ver valor; o gestor vê tudo", async () => {
+  for (const [who, yardExtra] of [["o Operador", []], ["o Operador que vê o débito do veículo", ["charging:read"]]] as const) test(`leilão: ${who} registra, liquida e entrega o saldo sem ver valor; o gestor vê tudo`, async () => {
     const { admin, client } = await mounted();
     const [posture] = await client.$queryRaw<unknown[]>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    const org = await newOrg("leilao-valor");
+    const org = await newOrg("leilao-valor", yardExtra);
     const processId = await lottedProcess(org);
     const eventId = await eventWith(org, processId);
     const base = `/impound-processes/${processId}/auction`;
@@ -215,7 +216,7 @@ if (!connectionString) {
   });
 
   test("leilão: a falta de pagamento registrada pelo Operador também não devolve valor", async () => {
-    const org = await newOrg("leilao-valor-falta");
+    const org = await newOrg("leilao-valor-falta", ["charging:read"]);
     const processId = await lottedProcess(org);
     const base = `/impound-processes/${processId}/auction`;
     const sold = await call(org, "legacy_yard_operator", "POST", `${base}/sale`, { round_number: 1, sold_amount: "87612.34", winner_ref: WINNER, sale_note_reference: "NF-SINTETICA-1" });
