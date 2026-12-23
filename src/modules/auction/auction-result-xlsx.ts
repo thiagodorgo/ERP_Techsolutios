@@ -10,9 +10,13 @@ export interface XlsxLimits {
   readonly maxFileBytes: number;
   readonly maxRows: number;
   readonly maxInflatedBytes: number;
+  /** Última coluna aceita; o modelo tem 14 e sobra espaço para colunas do leiloeiro. */
+  readonly maxColumns: number;
+  readonly maxCells: number;
+  readonly maxSharedStrings: number;
 }
 
-export type XlsxCellType = "text" | "number" | "date" | "boolean" | "error";
+export type XlsxCellType = "text" | "number" | "date" | "time" | "boolean" | "error";
 
 export interface XlsxCell {
   readonly column: string;
@@ -69,7 +73,18 @@ const DEFAULT_LIMITS: XlsxLimits = {
   maxFileBytes: 1024 * 1024,
   maxRows: 5000,
   maxInflatedBytes: 20 * 1024 * 1024,
+  maxColumns: 512,
+  maxCells: 200_000,
+  maxSharedStrings: 200_000,
 };
+
+/** Limites do próprio Excel. */
+const EXCEL_MAX_ROW = 1_048_576;
+const EXCEL_MAX_CELL_TEXT = 32_767;
+/** Menos de um trilhão de reais: até aqui o double do Excel ainda distingue a terceira casa decimal. */
+const MAX_MONEY_INTEGER_DIGITS = 12;
+const MAX_NUMBER_TEXT = 40;
+const MAX_NUMBER_EXPONENT = 40;
 
 interface ZipEntry {
   readonly name: string;
@@ -89,22 +104,27 @@ export function readXlsx(buffer: Buffer, requested: Partial<XlsxLimits> = {}): X
     if (name.endsWith(".xml") || name.endsWith(".rels")) assertSafeXml(data, name);
   }
 
-  const workbookXml = requiredXml(files, "xl/workbook.xml");
-  const relationsXml = requiredXml(files, "xl/_rels/workbook.xml.rels");
-  const date1904 = /<workbookPr\b[^>]*\bdate1904=(?:"1"|'1'|"true"|'true')/i.test(workbookXml);
-  const relations = workbookRelationships(relationsXml);
-  const sharedStrings = parseSharedStrings(optionalXml(files, "xl/sharedStrings.xml"));
-  const dateStyles = parseDateStyles(optionalXml(files, "xl/styles.xml"));
-  const sheets = workbookSheets(workbookXml).filter((sheet) => sheet.visible);
+  const workbook = parseWorkbook(requiredXml(files, "xl/workbook.xml"));
+  const date1904 = workbook.date1904;
+  const relations = workbookRelationships(requiredXml(files, "xl/_rels/workbook.xml.rels"));
+  const sharedStrings = parseSharedStrings(optionalXml(files, "xl/sharedStrings.xml"), limits);
+  const styles = parseCellStyles(optionalXml(files, "xl/styles.xml"));
+  const sheets = workbook.sheets.filter((sheet) => sheet.visible);
   if (sheets.length === 0) throw new XlsxResultError("XLSX_NO_VISIBLE_SHEET", undefined, undefined, "Arquivo .xlsx sem planilha visível.");
 
   let best: XlsxRows | undefined;
   let bestScore = -1;
+  const readParts = new Set<string>();
+  // Um texto partilhado pode ser citado por milhares de células: a soma do que sai também tem teto.
+  const textBudget = { remaining: limits.maxInflatedBytes };
   for (const sheet of sheets) {
     const target = relations.get(sheet.relationshipId);
-    if (!target) continue;
+    if (!target) throw corrupt();
     const path = relationshipTarget(target);
-    const rows = parseWorksheet(requiredXml(files, path), sharedStrings, dateStyles, date1904, limits);
+    if (readParts.has(path)) throw corrupt();
+    readParts.add(path);
+    const rows = parseWorksheet(requiredXml(files, path), path, { sharedStrings, styles, date1904, limits, textBudget });
+    if (!rows) continue;
     const candidate = { sheetName: sheet.name, date1904, rows } satisfies XlsxRows;
     const score = headerScore(rows);
     if (score > bestScore) {
@@ -124,15 +144,20 @@ export function parseResultSheet(input: XlsxRows): AuctionResultSheetRow[] {
     if (row.line <= header.line) continue;
     if (row.cells.every((cell) => cell.text.trim() === "")) continue;
     const cells = new Map(row.cells.map((cell) => [cell.columnIndex, cell]));
+    for (const column of RESULT_COLUMNS) {
+      const cell = cells.get(header.columns.get(column.key)!);
+      if (cell?.type === "error") throw fieldError("CELL_ERROR", row.line, cell.column, `a célula tem o erro ${excelErrorLabel(cell.raw)}`);
+    }
     const getCell = (key: AuctionResultColumnKey): XlsxCell | undefined => cells.get(header.columns.get(key)!);
     const text = (key: AuctionResultColumnKey): string => getCell(key)?.text.trim() ?? "";
     const result = parseResult(text("result"), row.line, columnFor(header, "result"));
     const amountCell = getCell("saleAmount");
     let saleAmountCents: bigint | null = null;
     if (amountCell && amountCell.raw.trim() !== "") {
-      const cell = amountCell.type === "number" ? { ...amountCell, raw: normalizeExcelNumericMoney(amountCell.raw) } : amountCell;
+      if (amountCell.type !== "number" && amountCell.type !== "text") throw invalidMoney(amountCell);
+      const cell = amountCell.type === "number" ? { ...amountCell, raw: normalizeExcelNumericMoney(amountCell.raw) ?? "" } : amountCell;
       const money = decimalTextToCents(cell.raw);
-      if (money === null) throw fieldError("INVALID_MONEY", row.line, amountCell.column, "valor monetário inválido");
+      if (money === null) throw invalidMoney(amountCell);
       saleAmountCents = money;
     }
     if (result === "SOLD" && saleAmountCents === null) throw fieldError("MONEY_REQUIRED", row.line, columnFor(header, "saleAmount"), "valor da venda obrigatório");
@@ -141,6 +166,7 @@ export function parseResultSheet(input: XlsxRows): AuctionResultSheetRow[] {
     const noticeDate = parseDateCell(getCell("noticeDate"), row.line, columnFor(header, "noticeDate"));
     const bidderName = text("bidderName");
     const bidderDocument = digits(text("bidderDocument"));
+    if (getCell("bidderName")?.type === "boolean") throw fieldError("BIDDER_INVALID", row.line, columnFor(header, "bidderName"), "veio VERDADEIRO ou FALSO no lugar do nome do arrematante");
     if (result === "SOLD" && bidderName === "") throw fieldError("BIDDER_REQUIRED", row.line, columnFor(header, "bidderName"), "nome do arrematante obrigatório");
     if (result === "SOLD" && !validCpfOrCnpj(bidderDocument)) throw fieldError("DOCUMENT_INVALID", row.line, columnFor(header, "bidderDocument"), "CPF ou CNPJ inválido");
     const invoiceNumber = text("invoiceNumber");
@@ -194,6 +220,7 @@ function readZip(buffer: Buffer, limits: XlsxLimits): ZipEntry[] {
   const seen = new Set<string>();
   let cursor = centralOffset;
   let inflated = 0;
+  let compressedTotal = 0;
   for (let index = 0; index < entryCount; index++) {
     if (readUInt32(buffer, cursor) !== 0x02014b50) throw corrupt();
     const flags = readUInt16(buffer, cursor + 8);
@@ -220,6 +247,9 @@ function readZip(buffer: Buffer, limits: XlsxLimits): ZipEntry[] {
     const dataStart = localOffset + 30 + localNameLength + localExtraLength;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > centralOffset) throw corrupt();
+    // Entradas sobrepostas fariam o mesmo trecho ser descompactado milhares de vezes.
+    compressedTotal += compressedSize;
+    if (compressedTotal > buffer.length) throw corrupt();
     const compressed = buffer.subarray(dataStart, dataEnd);
     let data: Buffer;
     try {
@@ -272,24 +302,154 @@ function optionalXml(files: Map<string, Buffer>, name: string): string | undefin
   return files.get(name)?.toString("utf8");
 }
 
+/**
+ * Leitor de XML de passada única: a posição só anda para a frente e nada é procurado de novo do início.
+ * Etiqueta sem fechamento, aninhamento indevido ou atributo quebrado param a leitura na hora.
+ */
+interface XmlHandlers {
+  open?(path: readonly string[], attributes: ReadonlyMap<string, string>): void;
+  close?(path: readonly string[]): void;
+  text?(path: readonly string[], value: string): void;
+  /** Linha da planilha em leitura, quando houver. */
+  line?(): number | undefined;
+}
+
+const NO_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
+const MAX_XML_DEPTH = 64;
+const MAX_XML_ATTRIBUTES = 256;
+/** Elementos que nunca contêm outro igual: achar um dentro do outro é falta de fechamento. */
+const NEVER_SELF_NESTED = new Set(["row", "c", "v", "f", "is", "si", "t", "r", "sheetData", "sheets", "sheet", "xf", "cellXfs", "numFmt", "numFmts", "Relationship"]);
+
+function walkXml(xml: string, part: string, handlers: XmlHandlers): void {
+  const path: string[] = [];
+  const fullNames: string[] = [];
+  let prefix = "";
+  let rootSeen = false;
+  let position = 0;
+  const fail = (detail: string, offset: number): never => { throw malformedXml(detail, part, xml, offset, handlers.line?.()); };
+
+  for (;;) {
+    const start = xml.indexOf("<", position);
+    const textEnd = start < 0 ? xml.length : start;
+    if (textEnd > position && path.length > 0) handlers.text?.(path, decodeXml(xml.slice(position, textEnd)));
+    if (start < 0) break;
+
+    if (xml.startsWith("<!--", start) || xml.startsWith("<?", start)) {
+      const terminator = xml[start + 1] === "?" ? "?>" : "-->";
+      const end = xml.indexOf(terminator, start + 2);
+      if (end < 0) fail("comentário ou instrução sem fechamento", start);
+      position = end + terminator.length;
+      continue;
+    }
+    if (xml.startsWith("<![CDATA[", start)) {
+      const end = xml.indexOf("]]>", start);
+      if (end < 0) fail("bloco de texto sem fechamento", start);
+      if (path.length > 0) handlers.text?.(path, xml.slice(start + 9, end));
+      position = end + 3;
+      continue;
+    }
+    if (xml[start + 1] === "/") {
+      const end = xml.indexOf(">", start);
+      const open = fullNames[fullNames.length - 1];
+      if (open === undefined) fail("fechamento sem abertura", start);
+      if (end < 0 || xml.slice(start + 2, end).trimEnd() !== open) fail(`etiqueta <${path[path.length - 1]}> sem fechamento`, start);
+      handlers.close?.(path);
+      path.pop();
+      fullNames.pop();
+      position = end + 1;
+      continue;
+    }
+
+    const nameEnd = skipXml(xml, start + 1, XML_NAME);
+    const fullName = xml.slice(start + 1, nameEnd);
+    if (fullName === "" || fullName.length > 100) fail("etiqueta inválida", start);
+    if (path.length === 0) {
+      if (rootSeen) fail("mais de um elemento principal", start);
+      rootSeen = true;
+      prefix = fullName.slice(0, fullName.indexOf(":") + 1);
+    }
+    // Nome de outro vocabulário nunca se confunde com o da planilha.
+    const name = prefix === "" ? fullName : fullName.startsWith(prefix) ? fullName.slice(prefix.length) : `:${fullName}`;
+    if (NEVER_SELF_NESTED.has(name) && path[path.length - 1] === name) fail(`etiqueta <${name}> sem fechamento`, start);
+    if (path.length >= MAX_XML_DEPTH) fail("etiquetas aninhadas demais", start);
+
+    let attributes: Map<string, string> | undefined;
+    let cursor = nameEnd;
+    let selfClosing = false;
+    for (;;) {
+      const next = skipXml(xml, cursor, XML_SPACE);
+      if (xml[next] === ">") { position = next + 1; break; }
+      if (xml[next] === "/" && xml[next + 1] === ">") { selfClosing = true; position = next + 2; break; }
+      const attributeEnd = skipXml(xml, next, XML_NAME);
+      const equals = skipXml(xml, attributeEnd, XML_SPACE);
+      const opening = skipXml(xml, equals + 1, XML_SPACE);
+      const quote = xml[opening];
+      if (next === cursor || attributeEnd === next || xml[equals] !== "=" || (quote !== '"' && quote !== "'")) fail(`etiqueta <${name}> sem fechamento`, start);
+      const closing = xml.indexOf(quote!, opening + 1);
+      if (closing < 0) fail(`etiqueta <${name}> sem fechamento`, start);
+      attributes ??= new Map();
+      const attribute = xml.slice(next, attributeEnd);
+      if (attributes.has(attribute) || attributes.size >= MAX_XML_ATTRIBUTES) fail(`atributos inválidos na etiqueta <${name}>`, start);
+      attributes.set(attribute, decodeXml(xml.slice(opening + 1, closing)));
+      cursor = closing + 1;
+    }
+
+    path.push(name);
+    handlers.open?.(path, attributes ?? NO_ATTRIBUTES);
+    if (selfClosing) {
+      handlers.close?.(path);
+      path.pop();
+    } else fullNames.push(fullName);
+  }
+  if (path.length > 0) fail(`etiqueta <${path[path.length - 1]}> sem fechamento`, xml.length);
+  if (!rootSeen) throw corrupt();
+}
+
+const XML_NAME = /[^\s=/<>"']*/y;
+const XML_SPACE = /\s*/y;
+
+function skipXml(xml: string, from: number, pattern: RegExp): number {
+  pattern.lastIndex = from;
+  pattern.test(xml);
+  return Math.max(from, pattern.lastIndex);
+}
+
+function malformedXml(detail: string, part: string, xml: string, offset: number, line: number | undefined): XlsxResultError {
+  if (line !== undefined) return new XlsxResultError("XLSX_MALFORMED_XML", line, undefined, `Arquivo .xlsx corrompido: ${detail} na linha ${line} da planilha.`);
+  let partLine = 1;
+  for (let at = xml.indexOf("\n"); at >= 0 && at < offset; at = xml.indexOf("\n", at + 1)) partLine++;
+  return new XlsxResultError("XLSX_MALFORMED_XML", undefined, undefined, `Arquivo .xlsx corrompido: ${detail} na linha ${partLine} de ${part}.`);
+}
+
 function workbookRelationships(xml: string): Map<string, string> {
   const result = new Map<string, string>();
-  for (const tag of xml.matchAll(/<Relationship\b([^>]*)\/?\s*>/gi)) {
-    const attributes = xmlAttributes(tag[1] ?? "");
-    if (attributes.Id && attributes.Target) result.set(attributes.Id, attributes.Target);
-  }
+  walkXml(xml, "xl/_rels/workbook.xml.rels", {
+    open(path, attributes) {
+      if (path.length !== 2 || path[0] !== "Relationships" || path[1] !== "Relationship") return;
+      const id = attributes.get("Id");
+      const target = attributes.get("Target");
+      if (id && target) result.set(id, target);
+    },
+  });
   return result;
 }
 
-function workbookSheets(xml: string): { name: string; relationshipId: string; visible: boolean }[] {
-  const result: { name: string; relationshipId: string; visible: boolean }[] = [];
-  for (const tag of xml.matchAll(/<sheet\b([^>]*)\/?\s*>/gi)) {
-    const attributes = xmlAttributes(tag[1] ?? "");
-    const relationshipId = attributes["r:id"];
-    if (!attributes.name || !relationshipId) continue;
-    result.push({ name: decodeXml(attributes.name), relationshipId, visible: !attributes.state || attributes.state === "visible" });
-  }
-  return result;
+function parseWorkbook(xml: string): { date1904: boolean; sheets: { name: string; relationshipId: string; visible: boolean }[] } {
+  const sheets: { name: string; relationshipId: string; visible: boolean }[] = [];
+  let date1904 = false;
+  walkXml(xml, "xl/workbook.xml", {
+    open(path, attributes) {
+      if (path[0] !== "workbook") throw corrupt();
+      if (path.length === 2 && path[1] === "workbookPr") date1904 = /^(?:1|true)$/i.test(attributes.get("date1904") ?? "");
+      if (path.length !== 3 || path[1] !== "sheets" || path[2] !== "sheet") return;
+      const name = attributes.get("name");
+      const relationshipId = [...attributes].find(([key]) => key.endsWith(":id"))?.[1];
+      if (!name || !relationshipId) throw corrupt();
+      const state = attributes.get("state");
+      sheets.push({ name, relationshipId, visible: !state || state === "visible" });
+    },
+  });
+  return { date1904, sheets };
 }
 
 function relationshipTarget(target: string): string {
@@ -299,93 +459,210 @@ function relationshipTarget(target: string): string {
   return path;
 }
 
-function parseSharedStrings(xml: string | undefined): string[] {
+function parseSharedStrings(xml: string | undefined, limits: XlsxLimits): string[] {
   if (!xml) return [];
-  return [...xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)].map((match) => textNodes(match[1] ?? ""));
-}
-
-function parseDateStyles(xml: string | undefined): Set<number> {
-  if (!xml) return new Set();
-  const custom = new Map<number, string>();
-  for (const tag of xml.matchAll(/<numFmt\b([^>]*)\/?\s*>/gi)) {
-    const attributes = xmlAttributes(tag[1] ?? "");
-    if (attributes.numFmtId && attributes.formatCode) custom.set(Number(attributes.numFmtId), decodeXml(attributes.formatCode));
-  }
-  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/i.exec(xml)?.[1] ?? "";
-  const result = new Set<number>();
-  let styleIndex = 0;
-  for (const tag of cellXfs.matchAll(/<xf\b([^>]*)\/?\s*>/gi)) {
-    const attributes = xmlAttributes(tag[1] ?? "");
-    const id = Number(attributes.numFmtId ?? 0);
-    const format = custom.get(id);
-    if (BUILTIN_DATE_FORMATS.has(id) || (format && isDateFormat(format))) result.add(styleIndex);
-    styleIndex++;
-  }
+  const result: string[] = [];
+  let current = "";
+  walkXml(xml, "xl/sharedStrings.xml", {
+    open(path) {
+      if (path[0] !== "sst") throw corrupt();
+      if (path.length !== 2 || path[1] !== "si") return;
+      if (result.length >= limits.maxSharedStrings) throw new XlsxResultError("XLSX_TOO_MANY_TEXTS", undefined, undefined, "Arquivo .xlsx excede o limite de textos.");
+      current = "";
+    },
+    text(path, value) {
+      if (path[1] === "si" && isTextNode(path, 2)) current = appendText(current, value);
+    },
+    // Todo <si>, mesmo vazio, ocupa a sua posição: as células citam o texto pelo número de ordem.
+    close(path) {
+      if (path.length === 2 && path[1] === "si") result.push(current);
+    },
+  });
   return result;
 }
 
-const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-
-function isDateFormat(format: string): boolean {
-  const stripped = format.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/\[[^\]]*]/g, "");
-  return /[dmy]/i.test(stripped);
+/** Só <t> e <r><t> são texto da célula; a leitura fonética (<rPh>) não é. */
+function isTextNode(path: readonly string[], base: number): boolean {
+  return (path.length === base + 1 && path[base] === "t")
+    || (path.length === base + 2 && path[base] === "r" && path[base + 1] === "t");
 }
 
-function parseWorksheet(
-  xml: string,
-  sharedStrings: readonly string[],
-  dateStyles: ReadonlySet<number>,
-  date1904: boolean,
-  limits: XlsxLimits,
-): XlsxRow[] {
+function appendText(current: string, value: string, line?: number, column?: string): string {
+  if (current.length + value.length > EXCEL_MAX_CELL_TEXT) {
+    throw new XlsxResultError("XLSX_TEXT_TOO_LONG", line, column, `Arquivo .xlsx tem texto longo demais${line === undefined ? "" : ` na linha ${line}, coluna ${column}`}.`);
+  }
+  return current + value;
+}
+
+type TemporalFormat = "date" | "time" | undefined;
+
+function parseCellStyles(xml: string | undefined): TemporalFormat[] | undefined {
+  if (!xml) return undefined;
+  const custom = new Map<number, string>();
+  const formatIds: number[] = [];
+  walkXml(xml, "xl/styles.xml", {
+    open(path, attributes) {
+      if (path[0] !== "styleSheet") throw corrupt();
+      if (path.length !== 3) return;
+      if (path[1] === "numFmts" && path[2] === "numFmt") custom.set(Number(attributes.get("numFmtId")), attributes.get("formatCode") ?? "");
+      if (path[1] === "cellXfs" && path[2] === "xf") formatIds.push(Number(attributes.get("numFmtId") ?? 0));
+    },
+  });
+  const customKinds = new Map([...custom].map(([id, format]) => [id, temporalFormat(format)] as const));
+  return formatIds.map((id) => BUILTIN_TIME_FORMATS.has(id) ? "time" : BUILTIN_DATE_FORMATS.has(id) ? "date" : customKinds.get(id));
+}
+
+const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+
+const BUILTIN_TIME_FORMATS = new Set([18, 19, 20, 21, 45, 46, 47]);
+
+/** Lê o código do formato uma vez, pulando o que é literal, e diz se ele mostra data ou hora. */
+function temporalFormat(format: string): TemporalFormat {
+  let hasDate = false;
+  let hasMonthOrMinute = false;
+  let hasTime = false;
+  for (let index = 0; index < format.length; index++) {
+    const character = format[index]!.toLowerCase();
+    if (character === "\\" || character === "_" || character === "*") index++;
+    else if (character === '"' || character === "[") {
+      const end = format.indexOf(character === "[" ? "]" : '"', index + 1);
+      if (end < 0) break;
+      if (character === "[" && /^(?:h+|m+|s+)$/i.test(format.slice(index + 1, end))) hasTime = true;
+      index = end;
+    } else if (character === "d" || character === "y") hasDate = true;
+    else if (character === "m") hasMonthOrMinute = true;
+    else if (character === "h" || character === "s") hasTime = true;
+  }
+  if (hasDate) return "date";
+  if (hasTime) return "time";
+  return hasMonthOrMinute ? "date" : undefined;
+}
+
+interface WorksheetContext {
+  readonly sharedStrings: readonly string[];
+  readonly styles: readonly TemporalFormat[] | undefined;
+  readonly date1904: boolean;
+  readonly limits: XlsxLimits;
+  readonly textBudget: { remaining: number };
+}
+
+interface CellDraft {
+  readonly column: string;
+  readonly columnIndex: number;
+  readonly line: number;
+  readonly type: string;
+  readonly style: number;
+  value: string;
+  inline: string;
+  hasValue: boolean;
+  hasFormula: boolean;
+}
+
+/** Devolve undefined quando a aba não é uma planilha de células (gráfico, por exemplo). */
+function parseWorksheet(xml: string, part: string, context: WorksheetContext): XlsxRow[] | undefined {
+  const { limits } = context;
   const rows: XlsxRow[] = [];
-  for (const match of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/gi)) {
-    const rowAttributes = xmlAttributes(match[1] ?? "");
-    const line = Number(rowAttributes.r ?? rows.length + 1);
-    if (!Number.isSafeInteger(line) || line <= 0) throw corrupt();
-    if (rows.length + 1 > limits.maxRows) throw new XlsxResultError("XLSX_TOO_MANY_ROWS", line, undefined, "Arquivo .xlsx excede o limite de linhas.");
-    const cells: XlsxCell[] = [];
-    for (const cellMatch of (match[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi)) {
-      const attributes = xmlAttributes(cellMatch[1] ?? "");
-      const reference = attributes.r;
-      const position = reference ? /^([A-Z]+)(\d+)$/i.exec(reference) : null;
-      if (!position) throw corrupt();
-      const column = position[1]!.toUpperCase();
-      const columnIndex = columnIndexFromName(column);
-      const body = cellMatch[2] ?? "";
-      const valueMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/i.exec(body);
-      if (/<f\b/i.test(body) && !valueMatch) {
-        throw fieldError("FORMULA_WITHOUT_RESULT", line, column, "fórmula sem resultado salvo");
-      }
-      const rawValue = valueMatch ? decodeXml(valueMatch[1] ?? "") : "";
-      const type = attributes.t ?? "n";
-      let raw = rawValue;
-      let text = rawValue;
-      let cellType: XlsxCellType = "number";
-      if (type === "s") {
-        const index = Number(rawValue);
-        if (!Number.isSafeInteger(index) || index < 0 || sharedStrings[index] === undefined) throw corrupt();
-        raw = sharedStrings[index]!; text = raw; cellType = "text";
-      } else if (type === "inlineStr") {
-        raw = textNodes(body); text = raw; cellType = "text";
-      } else if (type === "str") {
-        cellType = "text";
-      } else if (type === "b") {
-        cellType = "boolean"; text = rawValue === "1" ? "TRUE" : "FALSE";
-      } else if (type === "e") {
-        cellType = "error";
-      } else {
-        const style = Number(attributes.s ?? -1);
-        if (dateStyles.has(style) && rawValue !== "") {
-          cellType = "date";
-          text = excelSerialToIso(rawValue, date1904, line, column);
+  const state: { line: number; cells: XlsxCell[]; cell: CellDraft | undefined; cellCount: number; worksheet: boolean } = {
+    line: 0, cells: [], cell: undefined, cellCount: 0, worksheet: true,
+  };
+  walkXml(xml, part, {
+    line: () => state.line || undefined,
+    open(path, attributes) {
+      if (path.length === 1) state.worksheet = path[0] === "worksheet";
+      if (!state.worksheet || path[1] !== "sheetData") return;
+      const name = path[path.length - 1];
+      if (path.length === 3) {
+        if (name !== "row") throw corrupt();
+        state.line = rowNumber(attributes.get("r"), state.line);
+        state.cells = [];
+      } else if (path.length === 4 && name === "c") {
+        state.cellCount++;
+        if (state.cellCount > limits.maxCells) throw new XlsxResultError("XLSX_TOO_MANY_CELLS", state.line, undefined, "Arquivo .xlsx excede o limite de células.");
+        state.cell = startCell(attributes, state.line, state.cells[state.cells.length - 1]?.columnIndex ?? -1, limits);
+      } else if (path.length === 5 && state.cell) {
+        if (name === "f") state.cell.hasFormula = true;
+        if (name === "v") {
+          if (state.cell.hasValue) throw corrupt();
+          state.cell.hasValue = true;
         }
       }
-      cells.push({ column, columnIndex, line, type: cellType, raw, text });
-    }
-    rows.push({ line, cells });
+    },
+    text(path, value) {
+      const cell = state.cell;
+      if (!cell) return;
+      if (path.length === 5 && path[4] === "v") cell.value = appendText(cell.value, value, cell.line, cell.column);
+      else if (path[4] === "is" && isTextNode(path, 5)) cell.inline = appendText(cell.inline, value, cell.line, cell.column);
+    },
+    close(path) {
+      if (!state.worksheet || path[1] !== "sheetData") return;
+      if (path.length === 4 && state.cell) {
+        const cell = finishCell(state.cell, context);
+        state.cell = undefined;
+        context.textBudget.remaining -= cell.text.length;
+        if (context.textBudget.remaining < 0) throw tooLarge();
+        state.cells.push(cell);
+      } else if (path.length === 3 && state.cells.length > 0) {
+        if (rows.length + 1 > limits.maxRows) throw new XlsxResultError("XLSX_TOO_MANY_ROWS", state.line, undefined, "Arquivo .xlsx excede o limite de linhas.");
+        rows.push({ line: state.line, cells: state.cells });
+      }
+    },
+  });
+  return state.worksheet ? rows : undefined;
+}
+
+/** O número da linha é o da planilha (atributo r); linha sem ele vem logo depois da anterior. */
+function rowNumber(reference: string | undefined, previous: number): number {
+  if (reference !== undefined && !/^\d{1,7}$/.test(reference)) throw corrupt();
+  const line = reference === undefined ? previous + 1 : Number(reference);
+  if (line <= previous || line > EXCEL_MAX_ROW) throw corrupt();
+  return line;
+}
+
+function startCell(attributes: ReadonlyMap<string, string>, line: number, previousColumn: number, limits: XlsxLimits): CellDraft {
+  const position = /^([A-Z]{1,3})(\d{1,7})$/i.exec(attributes.get("r") ?? "");
+  // Célula repetida, fora de ordem ou de outra linha: não há como saber qual vale.
+  if (!position || Number(position[2]) !== line) throw corrupt();
+  const column = position[1]!.toUpperCase();
+  const columnIndex = columnIndexFromName(column);
+  if (columnIndex <= previousColumn) throw corrupt();
+  if (columnIndex >= limits.maxColumns) throw new XlsxResultError("XLSX_TOO_MANY_COLUMNS", line, column, `Arquivo .xlsx excede o limite de colunas na linha ${line}.`);
+  const style = attributes.get("s") ?? "0";
+  if (!/^\d{1,6}$/.test(style)) throw corrupt();
+  return { column, columnIndex, line, type: attributes.get("t") ?? "n", style: Number(style), value: "", inline: "", hasValue: false, hasFormula: false };
+}
+
+function finishCell(draft: CellDraft, context: WorksheetContext): XlsxCell {
+  const { column, columnIndex, line, type, value } = draft;
+  const cell = (cellType: XlsxCellType, raw: string, text = raw): XlsxCell => ({ column, columnIndex, line, type: cellType, raw, text });
+  // Fórmula de texto pode ter resultado vazio de verdade; nas demais, vazio é resultado que não foi salvo.
+  if (draft.hasFormula && (!draft.hasValue || (value === "" && type !== "str"))) {
+    throw fieldError("FORMULA_WITHOUT_RESULT", line, column, "fórmula sem resultado salvo");
   }
-  return rows;
+  if (type === "inlineStr") return cell("text", draft.inline);
+  if (type === "str" || !draft.hasValue) return cell("text", value);
+  if (type === "s") {
+    const shared = /^\d{1,9}$/.test(value) ? context.sharedStrings[Number(value)] : undefined;
+    if (shared === undefined) throw corrupt();
+    return cell("text", shared);
+  }
+  if (type === "b") {
+    if (!/^(?:[01]|true|false)$/.test(value)) throw corrupt();
+    return cell("boolean", value, value === "1" || value === "true" ? "TRUE" : "FALSE");
+  }
+  if (type === "e") return cell("error", value);
+  if (type === "d") {
+    const iso = value.slice(0, 10);
+    if (!isIsoDate(iso) || !/^(?:T[\d:.]*Z?)?$/.test(value.slice(10))) throw fieldError("DATE_INVALID", line, column, "data inválida");
+    return cell("date", value, iso);
+  }
+  if (type !== "n") throw corrupt();
+  const raw = value.trim();
+  if (raw === "") return cell("text", "");
+  if (raw.length > MAX_NUMBER_TEXT || !/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)) throw fieldError("NUMBER_INVALID", line, column, "número inválido");
+  if (draft.style > 0 && (!context.styles || draft.style >= context.styles.length)) throw corrupt();
+  const temporal = context.styles?.[draft.style];
+  if (temporal === "date") return cell("date", raw, excelSerialToIso(raw, context.date1904, line, column));
+  return cell(temporal ?? "number", raw);
 }
 
 function headerScore(rows: readonly XlsxRow[]): number {
@@ -399,9 +676,15 @@ function findHeader(rows: readonly XlsxRow[]): { line: number; columns: Map<Auct
   let best = { line: rows[0]?.line ?? 1, columns: new Map<AuctionResultColumnKey, number>() };
   for (const row of rows.slice(0, 20)) {
     const columns = new Map<AuctionResultColumnKey, number>();
+    let repeated: XlsxCell | undefined;
     for (const cell of row.cells) {
       const column = resultColumnForTitle(cell.text);
-      if (column && !columns.has(column.key)) columns.set(column.key, cell.columnIndex);
+      if (!column) continue;
+      if (columns.has(column.key)) repeated ??= cell;
+      else columns.set(column.key, cell.columnIndex);
+    }
+    if (repeated && columns.size === RESULT_COLUMNS.length) {
+      throw fieldError("RESULT_COLUMN_REPEATED", row.line, repeated.column, "título repetido; deixe só uma coluna com esse título");
     }
     if (columns.size > best.columns.size) best = { line: row.line, columns };
     if (columns.size === RESULT_COLUMNS.length) return { line: row.line, columns };
@@ -423,62 +706,85 @@ function parseResult(value: string, line: number, column: string): AuctionResult
   throw fieldError("RESULT_INVALID", line, column, "resultado inválido");
 }
 
+/** Um único número, em formato brasileiro ou com ponto decimal e até duas casas. O que deixa dúvida é recusado. */
 function decimalTextToCents(raw: string): bigint | null {
-  const text = raw.trim().replace(/\s+/g, "");
-  if (text === "") return null;
-  if (/[eE]/.test(text)) return scientificDecimalToCents(text);
-  const brazilian = text.includes(",");
-  const normalized = brazilian
-    ? (/^-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?$|^-?\d+(?:,\d{1,2})?$/.test(text) ? text.replace(/\./g, "").replace(",", ".") : "")
-    : (/^-?\d+(?:\.\d{1,2})?$/.test(text) ? text : "");
-  if (normalized === "") return null;
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(normalized);
+  const text = raw.trim();
+  if (text.length > MAX_NUMBER_TEXT) return null;
+  // Espaço só separa milhar em grupos de três e com os centavos escritos: "10 200" pode ser dois números.
+  const match = /^(-?)(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))$/.exec(text)
+    ?? /^(-?)(\d{1,3}(?:([ \u00a0\u202f])\d{3})(?:\3\d{3})*),(\d{2})$/.exec(text)
+    ?? /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(text);
   if (!match) return null;
-  const cents = BigInt(match[2]!) * 100n + BigInt((match[3] ?? "").padEnd(2, "0") || "0");
+  const integer = match[2]!.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  if (integer.length > MAX_MONEY_INTEGER_DIGITS) return null;
+  const cents = BigInt(integer) * 100n + BigInt((match[4] ?? match[3] ?? "").padEnd(2, "0"));
   return match[1] ? -cents : cents;
 }
 
-function normalizeExcelNumericMoney(raw: string): string {
-  const match = /^(-?)(\d+)\.(\d{3,})$/.exec(raw);
-  if (!match) return raw;
-  const scale = 10n ** BigInt(match[3]!.length - 2);
-  const unscaledCents = BigInt(`${match[2]}${match[3]}`);
-  const nearestCents = (unscaledCents + scale / 2n) / scale;
-  const distance = unscaledCents > nearestCents * scale
-    ? unscaledCents - nearestCents * scale
-    : nearestCents * scale - unscaledCents;
-  if (distance * 1_000_000_000n > scale) return raw;
-  const absolute = nearestCents;
-  const normalized = `${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
-  return match[1] ? `-${normalized}` : normalized;
+/**
+ * Número do Excel em reais com exatamente duas casas, ou null se não for dinheiro. Só contas inteiras.
+ *
+ * O Excel guarda o double mais próximo e o escreve com 17 algarismos: 611073,57 vira 611073.56999999995.
+ * O desvio de gravar é de até um ulp, e o de uma conta simples (preço × taxa), de mais um. A tolerância é
+ * de 2 ulp do próprio valor, com piso de 1e-11 real: abaixo de um trilhão isso é menos de um quarto de
+ * milésimo de real, então uma terceira casa digitada nunca passa.
+ */
+function normalizeExcelNumericMoney(raw: string): string | null {
+  // Tamanho e expoente são conferidos antes de qualquer conta: 1E300000000 nunca vira BigInt.
+  if (raw.length > MAX_NUMBER_TEXT) return null;
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/.exec(raw);
+  if (!match) return null;
+  const exponent = Number(match[4] ?? 0);
+  if (Math.abs(exponent) > MAX_NUMBER_EXPONENT) return null;
+  const decimals = (match[3]?.length ?? 0) - exponent;
+  const scale = Math.max(decimals, 2);
+  const unscaled = BigInt(`${match[2]}${match[3] ?? ""}`) * 10n ** BigInt(scale - decimals);
+  const one = 10n ** BigInt(scale);
+  if (unscaled >= one * 10n ** BigInt(MAX_MONEY_INTEGER_DIGITS)) return null;
+  const cent = one / 100n;
+  const cents = (unscaled + cent / 2n) / cent;
+  const distance = unscaled > cents * cent ? unscaled - cents * cent : cents * cent - unscaled;
+  const integer = unscaled / one;
+  const integerBits = integer === 0n ? 0 : integer.toString(2).length;
+  const isDoubleNoise = distance * 100_000_000_000n <= one || distance * 2n ** BigInt(52 - integerBits) <= one;
+  if (!isDoubleNoise) return null;
+  return `${match[1]}${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
-function scientificDecimalToCents(value: string): bigint | null {
-  const match = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(value);
-  if (!match) return null;
-  const digits = `${match[2]}${match[3] ?? ""}`;
-  const decimalPlaces = (match[3]?.length ?? 0) - Number(match[4]);
-  if (!Number.isSafeInteger(decimalPlaces)) return null;
-  let cents: bigint;
-  if (decimalPlaces <= 2) cents = BigInt(digits) * (10n ** BigInt(2 - decimalPlaces));
-  else {
-    const divisor = 10n ** BigInt(decimalPlaces - 2);
-    const integer = BigInt(digits);
-    if (integer % divisor !== 0n) return null;
-    cents = integer / divisor;
-  }
-  return match[1] ? -cents : cents;
+/** Diz o que veio na célula sem repetir o conteúdo dela. */
+function invalidMoney(cell: XlsxCell): XlsxResultError {
+  const text = cell.raw.trim();
+  let found = "um texto que não é um valor em reais";
+  if (cell.type === "date" || /^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}$/.test(text.slice(0, 20))) found = "uma data";
+  else if (cell.type === "time") found = "uma hora";
+  else if (cell.type === "boolean") found = "VERDADEIRO ou FALSO";
+  else if (cell.type === "number") found = "um número com mais de duas casas decimais ou fora do limite";
+  else if (/[\r\n]/.test(text)) found = "um texto com quebra de linha";
+  else if (/\d\s+\d/.test(text.slice(0, 200))) found = "mais de um número";
+  return fieldError("INVALID_MONEY", cell.line, cell.column, `valor monetário inválido: veio ${found}`);
+}
+
+const EXCEL_ERRORS: Readonly<Record<string, string>> = {
+  "#N/A": "#N/D", "#REF!": "#REF!", "#VALUE!": "#VALOR!", "#DIV/0!": "#DIV/0!", "#NAME?": "#NOME?", "#NUM!": "#NÚM!", "#NULL!": "#NULO!",
+};
+
+function excelErrorLabel(raw: string): string {
+  return Object.hasOwn(EXCEL_ERRORS, raw) ? EXCEL_ERRORS[raw]! : "do Excel";
 }
 
 function parseDateCell(cell: XlsxCell | undefined, line: number, column: string): string | null {
   if (!cell || cell.text.trim() === "") return null;
   if (cell.type === "date") return cell.text;
   const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(cell.text.trim());
-  if (!match) throw fieldError("DATE_INVALID", line, column, "data inválida");
-  const iso = `${match[3]}-${match[2]}-${match[1]}`;
-  const date = new Date(`${iso}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) throw fieldError("DATE_INVALID", line, column, "data inválida");
+  const iso = match ? `${match[3]}-${match[2]}-${match[1]}` : "";
+  if (!isIsoDate(iso)) throw fieldError("DATE_INVALID", line, column, "data inválida");
   return iso;
+}
+
+function isIsoDate(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const date = new Date(`${iso}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso;
 }
 
 function excelSerialToIso(raw: string, date1904: boolean, line: number, column: string): string {
@@ -516,18 +822,8 @@ function validCpfOrCnpj(value: string): boolean {
 
 function digits(value: string): string { return value.replace(/\D/g, ""); }
 
-function xmlAttributes(source: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const match of source.matchAll(/([:\w-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) result[match[1]!] = match[3] ?? match[4] ?? "";
-  return result;
-}
-
-function textNodes(source: string): string {
-  return [...source.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map((match) => decodeXml(match[1] ?? "")).join("");
-}
-
 function decodeXml(value: string): string {
-  return value.replace(/&#(x[0-9a-f]+|\d+);|&(amp|lt|gt|quot|apos);/gi, (whole, numeric: string | undefined, named: string | undefined) => {
+  return value.replace(/&#(x[0-9a-f]{1,8}|\d{1,8});|&(amp|lt|gt|quot|apos);/gi, (whole, numeric: string | undefined, named: string | undefined) => {
     if (numeric) {
       const codePoint = numeric[0]?.toLowerCase() === "x" ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10);
       return Number.isSafeInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : whole;

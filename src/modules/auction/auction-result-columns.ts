@@ -52,5 +52,7 @@ const columnsByTitle = new Map<string, AuctionResultColumn>(
 );
 
 export function resultColumnForTitle(value: string): AuctionResultColumn | undefined {
+  // Título nenhum é tão longo: um texto enorme nem chega a ser normalizado.
+  if (value.length > 200) return undefined;
   return columnsByTitle.get(normalizeResultColumnTitle(value));
 }
