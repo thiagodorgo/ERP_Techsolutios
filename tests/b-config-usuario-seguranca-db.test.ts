@@ -386,11 +386,14 @@ if (!url) {
 
     // Permissão dada direto à pessoa obriga, como na entrada (esta chave nasce por migração).
     const permissao = await admin.permission.findUniqueOrThrow({ where: { key: "charging:reverse_settlement" } });
+    const horas = (n: number) => new Date(Date.now() + n * 3_600_000);
     const concessao = await admin.userPermissionGrant.create({
-      data: { tenant_id: ana.tenantId, user_id: ana.id, permission_id: permissao.id, effect: "allow", reason: "teste", created_by: bruno.id, updated_by: bruno.id },
+      data: { tenant_id: ana.tenantId, user_id: ana.id, permission_id: permissao.id, effect: "allow", reason: "teste", starts_at: horas(-2), expires_at: horas(1), created_by: bruno.id, updated_by: bruno.id },
     });
     try {
       assert.equal((await call(ana, sessao, "GET", "/me/security")).json.data.secondFactorRequired, true);
+      await admin.userPermissionGrant.update({ where: { id: concessao.id }, data: { expires_at: horas(-1) } });
+      assert.equal((await call(ana, sessao, "GET", "/me/security")).json.data.secondFactorRequired, false, "permissão vencida não obriga");
     } finally {
       await admin.userPermissionGrant.delete({ where: { id: concessao.id } });
     }
