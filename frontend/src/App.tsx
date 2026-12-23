@@ -78,6 +78,7 @@ const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/F
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
+const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockCustodyPage").then((m) => ({ default: m.StockCustodyPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
 const CitiesPage = lazy(() => import("./modules/registry/cities/pages/CitiesPage").then((m) => ({ default: m.CitiesPage })));
@@ -536,6 +537,18 @@ export function App() {
                 <PermissionGuard permissions={["reports:read", "reports:yard_removals"]}>
                   <PermissionGuard permissions={["screen:reports.removals"]}>
                     <RemovalsPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/relatorios/estoque"
+              element={
+                <PermissionGuard permissions={["reports:read"]}>
+                  <PermissionGuard permissions={["reports:money:read"]}>
+                    <PermissionGuard permissions={["screen:reports.stock"]}>
+                      <StockCustodyPage />
+                    </PermissionGuard>
                   </PermissionGuard>
                 </PermissionGuard>
               }

@@ -10,6 +10,7 @@ import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 // B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
+const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
 
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
@@ -333,6 +334,7 @@ export const PERMISSION_CATALOG = [
   SCREEN_REPORTS_PROCESS_MOVEMENTS,
   SCREEN_REPORTS_REMOVALS,
   "reports:money:read",
+  SCREEN_REPORTS_STOCK,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -982,7 +984,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202|2631)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1014,11 +1016,16 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
   { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  // D-DONO-2212-RODADA-11 item 3 (decisoes-dono.md:2631, 22/12): "administrador, gestor, financeiro, auditor". Só o
+  // administrador da organização; os dois da plataforma não foram citados e ficam de fora.
+  { permission: "screen:reports.stock", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2631" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
+  { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1255,6 +1262,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     "screen:reports.removals",
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "reports:export",
     "field_location:read",
     "field_location:history",
@@ -1639,6 +1647,7 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:approve",
     "reports:read",
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "reports:export",
     "commissions:read",
     "commissions:calculate",
@@ -1877,6 +1886,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
+    SCREEN_REPORTS_STOCK,
     "work_orders:read",
     "field_location:read",
     "field_location:history",

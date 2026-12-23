@@ -424,6 +424,18 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). A busca de telas aceita QUALQUER permissão da lista, por isso só a
+    // chave da tela entra: com reports:read aqui, quem não vê valores acharia o item. A rota exige as três.
+    id: "tenant-reports-stock",
+    label: "Estoque em custódia",
+    path: "/relatorios/estoque",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["screen:reports.stock"],
+    icon: "CarFront",
+    status: "implemented",
+  },
+  {
     id: "tenant-commissions",
     label: "Remunerações",
     path: "/finance/commissions",
