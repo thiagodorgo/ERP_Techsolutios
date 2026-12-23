@@ -5,6 +5,7 @@ import '../../core/auth/auth_notifier.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
+import '../../shared/brand/patiosul_brand.dart';
 import '../../shared/theme/ps_cores.dart';
 import '../../shared/ui/mobile_kit.dart';
 import '../../shared/ui/organization_avatar.dart';
@@ -166,7 +167,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        'Conexão segura · TLS 1.3',
+                        'Conexão segura',
                         style: TextStyle(
                           fontSize: 11,
                           color: context.psCores.textoMudo,
@@ -276,14 +277,11 @@ class _BrandCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
+          Image.asset(
+            patiosulIconeAsset,
             width: 44,
             height: 44,
-            decoration: BoxDecoration(
-              color: context.psCores.sucessoFundo,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(Icons.eco, color: context.psCores.sucesso, size: 24),
+            fit: BoxFit.contain,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -291,7 +289,7 @@ class _BrandCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'TechSolutions ERP',
+                  patiosulNome,
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
