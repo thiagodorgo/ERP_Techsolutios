@@ -6,6 +6,7 @@ import test, { after, afterEach, before, mock } from "node:test";
 
 import type { User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -146,7 +147,7 @@ async function prontaParaLiberar(options: { tenantId?: string; timezone?: string
     processId,
     { account_id: conta.id, payment_method: "cash", amount: ((due?.dueCents ?? 0) / 100).toFixed(2), client_action_id: randomUUID() },
   );
-  const aprovada = await http("POST", tenantId, `${processId}/release/approve`, { authority_reference: "OFICIO-1" });
+  const aprovada = await http("POST", tenantId, `${processId}/release/approve`, { authority_reference: "OFICIO-1", ...(await attachReleaseDocument({ tenantId }, processId)) });
   assert.equal(aprovada.status, 200, aprovada.text);
   return { processId, releaseId: iniciada.body.data.id as string };
 }
@@ -314,7 +315,7 @@ test("carrier without an authorization date cannot leave by release or repair", 
   const sair = (body: Json) => http("POST", ORG_A, `${reparoId}/release/for-repair/start`, body);
   const montado = await sair({ ...terceiro, repair_deadline: "2027-01-15T12:00:00.000Z", recipient_name: "Quem Transporta" });
   assert.equal(montado.status, 201, montado.text);
-  assert.equal((await http("POST", ORG_A, `${reparoId}/release/approve`, {})).status, 200);
+  assert.equal((await http("POST", ORG_A, `${reparoId}/release/approve`, { authority_reference: "AUT", ...(await attachReleaseDocument({ tenantId: ORG_A }, reparoId)) })).status, 200);
   const barrada = await sair({});
   assert.deepEqual([barrada.status, barrada.body.error], [409, erroDaRota]);
   await assert.rejects(

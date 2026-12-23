@@ -46,6 +46,7 @@ export async function uploadAttachment(
   file: File,
   clientActionId?: string,
   description?: string,
+  documentType?: string,
 ): Promise<AttachmentView | null> {
   const body = new FormData();
   body.set("file", file);
@@ -53,6 +54,7 @@ export async function uploadAttachment(
   body.set("entity_id", entityId);
   if (clientActionId?.trim()) body.set("client_action_id", clientActionId.trim()); // idempotência (RN-ANEXO-06)
   if (description?.trim()) body.set("description", description.trim());
+  if (documentType) body.set("document_type", documentType); // só o documento de custódia tem tipo
 
   const response = await apiFormDataRequest<unknown>("/attachments", { ...context, method: "POST", body });
   const [view] = adaptAttachments([readData(response)]);

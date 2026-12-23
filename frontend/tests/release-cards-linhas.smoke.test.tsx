@@ -79,7 +79,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });
-    if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: server.release, checks: [] }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
+    if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: server.release, checks: [], approval: APPROVAL }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
     if (path === `/impound-processes/${PID}/parties`) return json(200, { data: PEOPLE });
     if (path === `/impound-processes/${PID}/parties/insights`) return json(200, { data: [] });
     if (path === `${BASE}/carrier-check`) {
@@ -165,6 +165,17 @@ const disabled = (el: MiniDomElement | undefined) => {
   assert.ok(el, "controle esperado na tela");
   return Boolean(propsOf(el).disabled);
 };
+// O documento guardado que a autorização da saída exige (B-SUPERVISOR-AUTORIZA-SAIDA).
+const APPROVAL = { documentType: "oficio", documents: [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-20T10:00:00.000Z", uploadedByName: null }], checkedLegacy: false, samePersonReason: null };
+async function fillApproval(root: MiniDomNode) {
+  const change = async (el: MiniDomElement | undefined, value: string) => {
+    assert.ok(el, "campo da autorização");
+    await act(async () => (propsOf(el).onChange as (event: unknown) => void)({ target: { value } }));
+  };
+  await change(all(root, (el) => el.localName === "input" && propsOf(el).type === "radio" && propsOf(el).name === "release-document")[0], "doc-1");
+  await change(byId(root, "release-authority-reference"), "OF-1");
+  await settle();
+}
 async function click(el: MiniDomElement | undefined, what: string) {
   assert.ok(el, `não achei: ${what}`);
   await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} }));
@@ -244,6 +255,7 @@ test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão
   await click(card(view.container, "Pendências"), "Pendências");
   assert.deepEqual(rows(view.container).map((row) => row.getAttribute("data-row-key")), ["authority_missing"]);
   assert.equal(disabled(button(view.container, "Consumar liberação")), true, "filtrar não muda o que a conclusão exige");
+  await fillApproval(view.container);
   await click(button(view.container, "Registrar autorização da autoridade"), "Registrar autorização");
   assert.match(text(view.container), /Nenhuma pendência/);
   assert.equal(disabled(button(view.container, "Consumar liberação")), false);

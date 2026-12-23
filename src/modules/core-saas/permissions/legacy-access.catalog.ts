@@ -399,6 +399,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "impound_payments:requery",
       "impound:correct_entry_date",
       "impound:notify",
+      "release:approve",
       "release:revert",
       "impound:read_notifications",
       "screen:financial_receipt_detail",
@@ -411,7 +412,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     key: "legacy_unit_manager",
     name: "Gestor de unidade",
     kind: "principal",
-    permissions: [...UNIT_MANAGEMENT, "impound:void"],
+    permissions: [...UNIT_MANAGEMENT, "impound:void", "release:approve"],
   },
   {
     key: "legacy_unit_authority_manager",

@@ -1,6 +1,7 @@
 import type {
   ImpoundRelease,
   RecipientRelationship,
+  ReleaseApprovalView,
   ReleaseKind,
   ReleaseRequirementCheck,
   ReleaseStatus,
@@ -9,6 +10,7 @@ import type {
   TransportMode,
 } from "./release.types.js";
 import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
+import { approvedWithoutDocument } from "./release-approval.js";
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
@@ -65,6 +67,9 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     authorityApprovedAt: release.authorityApprovedAt ? release.authorityApprovedAt.toISOString() : null,
     authorityReference: release.authorityReference ?? null,
     authorityNote: release.authorityNote ?? null,
+    // Marcas da autorização dada por dentro. O motivo escrito não sai aqui: só em `approval`, para quem autoriza.
+    approvedWithoutDocument: approvedWithoutDocument(release),
+    approvedBySamePerson: release.authoritySamePersonReason !== undefined,
     recipientName: personalDataRead ? release.recipientName ?? null : maskName(release.recipientName),
     recipientDocument: personalDataRead ? release.recipientDocument ?? null : maskDocument(release.recipientDocument),
     recipientRelationship: release.recipientRelationship ?? null,
@@ -121,6 +126,22 @@ export function toReleaseViewDto(view: ReleaseView, personalDataRead = false, ch
   return {
     data: toImpoundReleaseDto(view.release, personalDataRead, chargingRead),
     checks: view.checks.map(toReleaseRequirementCheckDto),
+    approval: view.approval ? toReleaseApprovalDto(view.approval) : null,
+  };
+}
+
+// Lista fechada: tipo, data e quem anexou. Nunca o nome do arquivo, que pode trazer dado pessoal.
+function toReleaseApprovalDto(approval: ReleaseApprovalView) {
+  return {
+    documentType: approval.documentType,
+    documents: approval.documents.map((document) => ({
+      id: document.id,
+      documentType: document.documentType,
+      uploadedAt: document.uploadedAt.toISOString(),
+      uploadedByName: document.uploadedByName ?? null,
+    })),
+    checkedLegacy: approval.checkedLegacy,
+    samePersonReason: approval.samePersonReason ?? null,
   };
 }
 

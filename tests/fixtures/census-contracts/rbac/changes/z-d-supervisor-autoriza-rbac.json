@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-supervisor-autoriza-rbac",
+  "reason": "Supervisor de pátio e Gestor de unidade passam a autorizar a saída, só nos pátios que alcançam e só com o documento guardado, na mesma lista da migração 20261224070000. O Gestor de unidade — autoridade não recebe a chave.",
+  "decisionRef": "D-DONO-2212-RODADA-17-AUTORIZACAO",
+  "operations": [
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "release:approve", "after": "impound:notify" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "release:approve", "after": "impound:void" }
+  ]
+}

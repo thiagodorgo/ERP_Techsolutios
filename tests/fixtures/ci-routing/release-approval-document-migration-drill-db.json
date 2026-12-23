@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/release-approval-document-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-SUPERVISOR-AUTORIZA-SAIDA: ensaio da migração (duas concessões e duas colunas) em base descartável, com volta, repetição e corte no meio."
+}

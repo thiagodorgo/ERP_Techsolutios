@@ -301,7 +301,7 @@ test("§2.8: documento/referência do ato renderizam SÓ no comprovante — no d
 });
 
 test("selo da autoridade mostra SÓ o instante do ato (nunca o id interno do aprovador nem a referência)", () => {
-  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} canApprove busy={false} error={null} onApprove={() => {}} />);
+  const html = renderToString(<AprovacaoAutoridade release={readyRelease()} processId="proc-1" context={{}} canApprove canAttach busy={false} error={null} onAttached={async () => undefined} onApprove={() => {}} />);
   assert.match(html, /Autorização registrada/);
   assert.match(html, /Autorizada pela autoridade solicitante em/);
   assert.doesNotMatch(html, /Ofício 4521\/2026/); // referência do ato só no comprovante

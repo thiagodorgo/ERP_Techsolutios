@@ -250,7 +250,17 @@ function ProcessReleasePanel({
 
   const handleCheck = (code: string, satisfied: boolean) => void saveCheck(code, satisfied);
   const checksSaving = savingCodes.size > 0;
-  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input));
+  // Recusada, relê: o documento escolhido pode ter sido apagado, ou outra pessoa já autorizou.
+  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input)).then((saved) => (saved ? undefined : reload(true)));
+  const approvalCard = {
+    processId: process.id,
+    context,
+    canApprove,
+    canAttach: can("impound:create"),
+    busy,
+    onAttached: () => reload(true),
+    onApprove: handleApprove,
+  };
   const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
   // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
@@ -484,7 +494,7 @@ function ProcessReleasePanel({
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
-              <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+              <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
               {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
           </div>
@@ -495,7 +505,7 @@ function ProcessReleasePanel({
       {stage === "for_repair_prep" && release ? (
         <div style={twoColumns}>
           <div data-liberacao-secao="autoridade">
-            <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+            <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
           </div>
           <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>

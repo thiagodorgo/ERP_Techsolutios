@@ -22,6 +22,7 @@ import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetRe
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-FECHA-BALCAO-QUITACAO-TELA, fatia A — a conta da quitação no servidor. Remoção R$ 200,00 e diária R$ 50,00; horários em
 // São Paulo (UTC-3). TODO valor esperado foi contado à mão no calendário (Emendas 1 e 2 do plano): nenhum sai da função
@@ -567,7 +568,7 @@ async function start(w: World) {
   await release.start(releaseActor(w), w.processId, { recipient_name: "Quem retira" });
   // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
   await release.setRecipient(releaseActor(w), w.processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
-  await release.approve(releaseActor(w), w.processId, { authority_reference: "AUT" });
+  await release.approve(releaseActor(w), w.processId, { authority_reference: "AUT", ...(await attachReleaseDocument(releaseActor(w), w.processId)) });
   await release.setRecipient(releaseActor(w), w.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   return async () => (await release.consume(releaseActor(w), w.processId)).release.status;
 }

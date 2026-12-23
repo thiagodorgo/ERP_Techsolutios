@@ -26,6 +26,7 @@ import { InMemoryAuthorityCredentialRepository } from "../src/modules/authority/
 import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-order.repository.js";
 import { InMemoryAuthorityRemovalRepository } from "../src/modules/authority/authority-removal.repository.js";
 import { AntiAbuse, InMemoryPortalAccessLogRepository, signAuthoritySession } from "../src/modules/portal-shared/index.js";
+import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -101,7 +102,7 @@ async function makeActiveProcess(
 async function approveRelease(tenantId: string, processId: string, approverId = randomUUID()): Promise<{ releaseId: string; decisionId: string; approverId: string }> {
   const release = createMemoryReleaseService();
   const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano de Tal" });
-  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   const decisionId = randomUUID();
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, decisionId);
   return { releaseId: started.release.id, decisionId, approverId };
@@ -226,7 +227,7 @@ test("T-05 matriz de papéis em memória (admin, manager, operator, finance, aud
     const release = createMemoryReleaseService();
     const started = await release.start(actor(tenantId), processId, { recipient_name: "Fulano" });
     const approverId = randomUUID();
-    await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+    await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
     getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
     // Revogador DISTINTO: o papel não é o que autoriza (a permissão fica na rota) — o serviço revoga.
@@ -244,7 +245,7 @@ test("T-05b auto-reversão: o próprio aprovador é recusado (409 release_author
   const release = createMemoryReleaseService();
   const started = await release.start(actor(tenantId), processId, { recipient_name: "Fulano" });
   const approverId = randomUUID();
-  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
   await assert.rejects(
@@ -410,7 +411,7 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
   const release = createMemoryReleaseService();
   const approverId = randomUUID();
   const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano" });
-  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
   await withReleaseRouter(release, async (baseUrl) => {
@@ -437,7 +438,7 @@ test("T-23 positivo e negativo PELA ROTA: revogador distinto, permissionado e co
   const release = createMemoryReleaseService();
   const approverId = randomUUID();
   const started = await release.start(actor(tenantId, approverId), processId, { recipient_name: "Fulano" });
-  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV" });
+  await release.approve(actor(tenantId, approverId), processId, { authority_reference: "OF-APROV", ...(await attachReleaseDocument(actor(tenantId, approverId), processId)) });
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
   const releaseRepo = getMemoryReleaseRepositoryForTests();

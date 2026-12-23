@@ -7,6 +7,10 @@ import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impo
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
+import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { assertLegacyBilledPeriodConfirmedTx, isLegacyPaidInFull } from "./release-legacy-billed-period.js";
@@ -15,11 +19,14 @@ import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
+  type ApproveWithDocumentInput,
   type CarrierResolution,
   type ConsumeReleaseInput,
   type ExitForRepairInput,
   type ImpoundRelease,
   type RecipientRelationship,
+  type ReleaseApprovalDocument,
+  type ReleaseApprovalQuery,
   type ReleaseKind,
   type ReleaseAuthorityReversal,
   type ReleaseRequirementCheck,
@@ -357,6 +364,99 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
     return mapRelease(current); // já aprovada — no-op idempotente
+  }
+
+  // Autorização dada por dentro. Ordem das travas: processo, pátio, pessoa (a de `assertChargeProcessInScopeInTx`) e
+  // liberação. Apagar documento de custódia e registrar conferência do antigo travam o mesmo processo: um vê o outro.
+  async approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease> {
+    const tx = this.client as Prisma.TransactionClient;
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw processNotFound();
+    const scope = await this.readApproverScopeForShare(input, locked.yard_id);
+    if (!canAccessRequiredYard(scope, locked.yard_id)) throw processNotFound(); // APPROVAL_OWN_YARD
+    await tx.$queryRaw`
+      SELECT id FROM impound_releases
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND id = ${input.releaseId}::uuid
+      FOR UPDATE
+    `;
+    const current = await tx.impoundRelease.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, id: input.releaseId },
+    });
+    if (!current) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
+    if (!ACTIVE_STATUSES.includes(current.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    if (current.authority_approved_at !== null) return mapRelease(current); // quem autorizou primeiro fica
+
+    const checks = await tx.releaseRequirementCheck.findMany({
+      where: { tenant_id: input.tenantId, release_id: input.releaseId },
+      select: { code: true },
+    });
+    const [document] = await this.readProofDocuments({ ...input, types: [releaseDocumentTypeFor(checks)] });
+    if (!document) throw documentRequired(); // APPROVAL_NEEDS_DOCUMENT
+    const checkedLegacy = await this.hasLegacyCheckBy({ ...input, userId: input.actorId }); // APPROVER_CHECKED_LEGACY
+    if (checkedLegacy && !input.samePersonReason) throw secondPersonRequired(); // SAME_PERSON_NEEDS_REASON
+
+    const approved = await tx.impoundRelease.update({
+      where: { id: input.releaseId },
+      data: {
+        status: "AUTHORIZED",
+        authority_approved_by: input.actorId,
+        authority_approved_at: new Date(),
+        authority_reference: input.reference,
+        authority_note: input.note ?? null,
+        authority_document_id: document.id,
+        authority_same_person_reason: checkedLegacy ? input.samePersonReason : null,
+        updated_by: input.actorId,
+      },
+    });
+    return mapRelease(approved);
+  }
+
+  async readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }> {
+    const documents = await this.readProofDocuments({ tenantId: input.tenantId, processId: input.processId, types: [input.documentType] });
+    const uploaders = [...new Set(documents.flatMap((document) => (document.uploadedBy ? [document.uploadedBy] : [])))];
+    const users = uploaders.length === 0
+      ? []
+      : await this.client.user.findMany({ where: { tenant_id: input.tenantId, id: { in: uploaders } }, select: { id: true, name: true } });
+    const names = new Map(users.map((user) => [user.id, user.name]));
+    return {
+      documents: documents.map(({ uploadedBy, ...document }) => ({ ...document, uploadedByName: uploadedBy ? names.get(uploadedBy) : undefined })),
+      checkedLegacy: await this.hasLegacyCheckBy(input),
+    };
+  }
+
+  private async readProofDocuments(input: Parameters<typeof storedCustodyDocumentWhere>[0]): Promise<readonly StoredCustodyDocument[]> {
+    const rows = await this.client.attachment.findMany({
+      where: storedCustodyDocumentWhere(input),
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      select: custodyDocumentProofSelect,
+    });
+    return acceptedCustodyDocuments(rows, input);
+  }
+
+  private async hasLegacyCheckBy(input: Parameters<typeof legacyCheckByWhere>[0]): Promise<boolean> {
+    return (await this.client.legacyBilledPeriodCheck.findFirst({ where: legacyCheckByWhere(input), select: { id: true } })) !== null;
+  }
+
+  // Relido sob a trava: a concessão pode ter mudado entre o portão da rota e a gravação.
+  private async readApproverScopeForShare(
+    input: Pick<ApproveWithDocumentInput, "tenantId" | "actorId">,
+    yardId: string | null,
+  ): Promise<EffectiveUserAccessScope> {
+    if (yardId) {
+      await this.client.$queryRaw`SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${yardId}::uuid FOR SHARE`;
+    }
+    const users = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.actorId}::uuid FOR SHARE
+    `;
+    if (users.length === 0) throw processNotFound();
+    return resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
+      { tenantId: input.tenantId, userId: input.actorId },
+    );
   }
 
   async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
@@ -988,6 +1088,14 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).approve(input));
   }
 
+  approveWithDocument(input: ApproveWithDocumentInput): Promise<ImpoundRelease> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).approveWithDocument(input));
+  }
+
+  readApproval(input: ReleaseApprovalQuery): Promise<{ readonly documents: readonly ReleaseApprovalDocument[]; readonly checkedLegacy: boolean }> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).readApproval(input));
+  }
+
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).consumeReleaseAtomic(input));
   }
@@ -1025,6 +1133,8 @@ type ReleaseRecord = {
   readonly authority_reference: string | null;
   readonly authority_note: string | null;
   readonly authority_credential_id: string | null;
+  readonly authority_document_id: string | null;
+  readonly authority_same_person_reason: string | null;
   readonly recipient_name: string | null;
   readonly recipient_document: string | null;
   readonly recipient_relationship: string | null;
@@ -1088,6 +1198,8 @@ function mapRelease(record: ReleaseRecord): ImpoundRelease {
     authorityReference: record.authority_reference ?? undefined,
     authorityNote: record.authority_note ?? undefined,
     authorityCredentialId: record.authority_credential_id ?? undefined,
+    authorityDocumentId: record.authority_document_id ?? undefined,
+    authoritySamePersonReason: record.authority_same_person_reason ?? undefined,
     recipientName: record.recipient_name ?? undefined,
     recipientDocument: record.recipient_document ?? undefined,
     recipientRelationship: (record.recipient_relationship ?? undefined) as RecipientRelationship | undefined,

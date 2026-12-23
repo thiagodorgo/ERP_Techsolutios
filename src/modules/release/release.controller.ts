@@ -143,14 +143,17 @@ export class ReleaseController {
   async approve(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const release = await service.approve(actor, readRouteParam(request.params.processId), request.body ?? {});
-    // §2.8: só id/status (NUNCA authority_reference/note — podem carregar contexto).
+    // §2.8: só id/status e a marca de mesma pessoa (NUNCA número, nota, motivo nem nome do arquivo).
     await recordRequestAuditBestEffort(request, {
       action: "release.authority_approved",
       resourceType: "impound_release",
       resourceId: release.id,
       outcome: "success",
       severity: "info",
-      metadata: { status: release.status },
+      metadata: {
+        status: release.status,
+        ...(release.authoritySamePersonReason && release.authorityApprovedBy === actor.userId ? { samePerson: true } : {}),
+      },
     });
     return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) } };
   }

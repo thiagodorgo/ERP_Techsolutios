@@ -2154,6 +2154,7 @@ model Attachment {
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]
+  authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -6580,6 +6581,8 @@ model ImpoundRelease {
   authority_reference    String?                          // nº do ato/decisão (white-label; mascarado no payload da cadeia)
   authority_note         String?
   authority_credential_id String?  @db.Uuid                // Ω5P PR-19 — proveniência: credencial do authority-portal que APROVOU (D-Ω5P-AUTH-09); NULL = via stand-in release:approve
+  authority_document_id  String?   @db.Uuid               // B-SUPERVISOR-AUTORIZA-SAIDA — anexo que sustenta a autorização dada por dentro; NULL = portal da autoridade ou anterior à regra
+  authority_same_person_reason String? @db.VarChar(500)    // motivo de quem conferiu o sistema antigo e também autorizou (só na tabela de domínio, nunca no audit)
   recipient_name         String?                          // quem retira (§2.8: só na tabela de domínio, nunca no evento/audit)
   recipient_document     String?                          // idem — PII, jamais na cadeia hash nem no audit
   recipient_relationship String?                          // OWNER|ATTORNEY|DRIVER|THIRD_PARTY (app-validado)
@@ -6610,6 +6613,7 @@ model ImpoundRelease {
   process                ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   requirement_checks     ReleaseRequirementCheck[]
   authority_credential   AuthorityCredential? @relation("ReleaseAuthorityApprover", fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_document     Attachment? @relation("ReleaseAuthorityDocument", fields: [tenant_id, authority_document_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
   authority_reversals    ReleaseAuthorityReversal[]
   presentation           ImpoundPresentation?
@@ -6620,6 +6624,7 @@ model ImpoundRelease {
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
+  @@index([tenant_id, authority_document_id])
   @@index([tenant_id, recipient_party_id])
   @@index([tenant_id, carrier_vehicle_id])
   @@map("impound_releases")
