@@ -206,7 +206,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   await click(card(view.container, "Débitos"), "Débitos");
   assert.equal(focusedTitle(), "Quitação");
   await click(card(view.container, "Autoridade"), "Autoridade");
-  assert.equal(focusedTitle(), "Autorização da autoridade");
+  assert.equal(focusedTitle(), "Autorização da saída");
   await click(card(view.container, "Quem retira e como sai"), "Quem retira e como sai");
   assert.equal(focusedTitle(), "Como o veículo sai", "leva à primeira parte que falta");
 
@@ -249,7 +249,7 @@ test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão
   assert.match(text(details(view.container)[0]), /débitos exigíveis estão quitados/);
   assert.equal(await key(authority(), " "), true, "Espaço abre sem rolar a página");
   await click(button(view.container, "Ir para a seção: Autorização da autoridade"), "Ir para a seção");
-  assert.equal(focusedTitle(), "Autorização da autoridade");
+  assert.equal(focusedTitle(), "Autorização da saída");
   assert.equal(all(authority(), (el) => el.localName === "button").length, 0, "linha sem botão");
 
   await click(card(view.container, "Pendências"), "Pendências");

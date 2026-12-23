@@ -22,9 +22,11 @@ export function AprovacaoAutoridade({
   busy,
   error,
   undoError,
+  undoRefused,
   carrierWarning = null,
   onAttached,
   onApprove,
+  onUndoOpen,
   onUndo,
 }: {
   readonly release: ReleaseDto;
@@ -35,20 +37,22 @@ export function AprovacaoAutoridade({
   readonly busy: boolean;
   readonly error: string | null;
   readonly undoError: string | null;
+  readonly undoRefused: boolean;
   /** B-LEG-M01-06b — reboque recusado: avisa, não impede (o servidor também não impede; quem trava é a conclusão). */
   readonly carrierWarning?: string | null;
   readonly onAttached: () => Promise<unknown>;
   readonly onApprove: (input: ApproveInput) => void;
+  readonly onUndoOpen: () => void;
   readonly onUndo: (input: UndoApprovalInput) => void;
 }) {
   const approved = Boolean(release.authorityApprovedAt);
   const approval = release.approval ?? null;
-  // Dada por dentro, a autorização é da equipe, não da autoridade: o cartão diz de quem é o ato.
-  const internal = Boolean(release.approvalUndo);
+  // Só é "da autoridade" o ato que foi dela. Sem autorização, ou dada por dentro, o cartão fala da saída.
+  const byAuthority = approved && !release.approvalUndo;
   const canUndo = Boolean(release.authorityApprovedAt && release.approvalUndo?.allowed);
 
   return (
-    <Card title={internal ? "Autorização da saída" : "Autorização da autoridade"}>
+    <Card title={byAuthority ? "Autorização da autoridade" : "Autorização da saída"}>
       {error ? (
         <div role="alert">
           <Alert title="Não foi possível registrar a autorização" tone="danger">
@@ -79,7 +83,7 @@ export function AprovacaoAutoridade({
             <ShieldCheck size={18} aria-hidden color="#16A34A" />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <strong style={{ fontSize: 14, color: "#166534" }}>Autorização registrada</strong>
-              <span style={{ fontSize: 12, color: "#475569" }}>{internal ? "Autorizada em " : "Autorizada pela autoridade solicitante em "}{formatDateTime(release.authorityApprovedAt)}.</span>
+              <span style={{ fontSize: 12, color: "#475569" }}>{byAuthority ? "Autorizada pela autoridade solicitante em " : "Autorizada em "}{formatDateTime(release.authorityApprovedAt)}.</span>
             </div>
             <Badge tone="success">Autorizada</Badge>
             {release.approvedWithoutDocument ? <Badge tone="warning">Autorizada sem documento, antes da regra</Badge> : null}
@@ -91,7 +95,7 @@ export function AprovacaoAutoridade({
             </p>
           ) : null}
           {canUndo ? (
-            <DesfazerAutorizacao key={release.authorityApprovedAt} approvedAt={release.authorityApprovedAt!} busy={busy} error={undoError} onUndo={onUndo} />
+            <DesfazerAutorizacao key={release.authorityApprovedAt} approvedAt={release.authorityApprovedAt!} busy={busy} error={undoError} refused={undoRefused} onOpen={onUndoOpen} onUndo={onUndo} />
           ) : null}
         </>
       ) : canApprove && approval ? (

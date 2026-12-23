@@ -21,18 +21,23 @@ export function DesfazerAutorizacao({
   approvedAt,
   busy,
   error,
+  refused,
+  onOpen,
   onUndo,
 }: {
   readonly approvedAt: string;
   readonly busy: boolean;
   readonly error: string | null;
+  /** Recusa definitiva: tentar de novo nesta janela não muda a resposta. */
+  readonly refused: boolean;
+  readonly onOpen: () => void;
   readonly onUndo: (input: UndoApprovalInput) => void;
 }) {
   // Um id por janela aberta: reenviar a mesma janela repete o id, e o servidor devolve o que já gravou.
   const [clientActionId, setClientActionId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const open = clientActionId !== null;
-  const ready = (reason.match(/\p{L}/gu)?.length ?? 0) >= REASON_MIN_LETTERS;
+  const ready = !refused && (reason.match(/\p{L}/gu)?.length ?? 0) >= REASON_MIN_LETTERS;
   const refusal = error ? (
     <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
       <Alert title="A autorização não foi desfeita" tone="danger">
@@ -42,6 +47,7 @@ export function DesfazerAutorizacao({
   ) : null;
 
   function start(): void {
+    onOpen();
     setReason("");
     setClientActionId(globalThis.crypto.randomUUID());
   }

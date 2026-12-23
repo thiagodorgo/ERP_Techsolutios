@@ -157,6 +157,7 @@ for (const profile of ["legacy_yard_supervisor", "legacy_unit_manager", "manager
       assert.equal(view.dialog(), undefined, "a janela fecha");
       assert.match(view.text(), /Falta anexar o ofício de liberação/, "o cartão volta a pedir o documento");
       assert.equal(view.button(OPEN), undefined);
+      assert.equal(view.title(), "Autorização da saída", "sem autorização, o título é neutro");
       await view.unmount();
     });
   }
@@ -206,6 +207,13 @@ test("o cartao desfaz e a linha do tempo conta (recusas)", async () => {
     assert.match(view.text(), message, code);
     assert.doesNotMatch(view.text(), TECHNICAL, code);
     assert.equal(propsOf(view.field()!).value, "Documento errado", "o que a pessoa escreveu fica");
+    // Só o motivo recusado e a autorização trocada têm conserto nesta tela; nas outras resta voltar.
+    const retry = code === "undo_reason_invalid" || code === "release_approval_changed";
+    assert.equal(disabled(view.button(CONFIRM)), !retry, `${code}: confirmar`);
+    assert.equal(disabled(view.button("Voltar")), false, code);
+    await view.click("Voltar");
+    await view.click(OPEN);
+    assert.doesNotMatch(view.text(), message, "janela nova não repete a recusa antiga");
     await view.unmount();
   }
 
@@ -252,6 +260,7 @@ test("o cartao desfaz e a linha do tempo conta (sem resposta, reenvia o mesmo pe
   await view.write("Documento errado");
   await view.click(CONFIRM);
   assert.ok(view.dialog(), "a janela continua aberta");
+  assert.equal(disabled(view.button(CONFIRM)), false, "sem resposta, dá para tentar de novo");
   server.offline = false;
   await view.click(CONFIRM);
   assert.equal(server.undos.length, 2);

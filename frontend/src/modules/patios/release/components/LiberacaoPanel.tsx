@@ -18,6 +18,7 @@ import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, normalizeC
 import {
   approveRelease,
   consumeRelease,
+  isFinalUndoRefusal,
   returnFromRepair,
   ReleaseActionError,
   revertRelease,
@@ -131,7 +132,7 @@ function ProcessReleasePanel({
   const canRevert = permissions.includes("release:revert") && can("impound:transition");
 
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string } | null>(null);
+  const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string; readonly reason?: string | null } | null>(null);
   // Resposta que não chegou ao iniciar, concluir ou sair para reparo: não se sabe se o ato aconteceu. Até uma leitura boa
   // depois disso, a tela não oferece o mesmo ato de novo.
   const [lostAnswerAt, setLostAnswerAt] = useState<string | null>(null);
@@ -178,7 +179,7 @@ function ProcessReleasePanel({
         onDone();
         return false;
       }
-      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação." });
+      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação.", reason: err instanceof ReleaseActionError ? err.reason : null });
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
       if (err instanceof ReleaseActionError && err.status === 409) {
@@ -263,6 +264,8 @@ function ProcessReleasePanel({
     onApprove: handleApprove,
     onUndo: (input: Parameters<typeof undoApproval>[2]) => void run("desfazer", () => undoApproval(context, process.id, input)),
     undoError: errorIn("desfazer"),
+    undoRefused: actionError?.scope === "desfazer" && isFinalUndoRefusal(actionError.reason ?? null),
+    onUndoOpen: () => setActionError(null),
   };
   const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →

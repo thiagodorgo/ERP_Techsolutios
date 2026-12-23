@@ -199,6 +199,16 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
   }
 }
 
+// Recusas que tentar de novo não resolve: o veículo saiu, a autorização já não está de pé ou não é desta pessoa.
+const FINAL_UNDO_REFUSALS: ReadonlySet<string | null> = new Set([
+  "vehicle_already_left", "release_not_active", "approval_already_undone", "release_approved_in_portal",
+  "release_undo_not_allowed", "process_not_found", "undo_client_action_payload_mismatch",
+]);
+
+export function isFinalUndoRefusal(reason: string | null): boolean {
+  return FINAL_UNDO_REFUSALS.has(reason);
+}
+
 // POST /release/approve/undo — desfaz a autorização dada por dentro, com o motivo. A liberação segue aberta; quem pode, e
 // até quando, é o servidor que decide. O painel relê, não adapta a resposta.
 export async function undoApproval(context: ReleaseApiContext, processId: string, input: UndoApprovalInput): Promise<void> {
