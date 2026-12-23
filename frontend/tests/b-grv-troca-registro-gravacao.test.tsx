@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
-// B-GRV-TELA-TROCA-DE-REGISTRO (F1b) — o que a pessoa digitou no registro A nunca é gravado no B. `App` real, casca real e
+// B-GRV-TELA-TROCA-DE-REGISTRO (F1b e F1c) — o que a pessoa digitou no registro A nunca é gravado no B. `App` real, casca real e
 // um servidor dublado que aceita tudo e anota: a prova é o PEDIDO enviado. Depois da troca, o teste faz o que a pessoa faria
 // com o que ficou na tela (se o texto do A ainda está lá, ele salva); com o defeito, o texto do A chega ao B.
 process.env.VITE_USE_MOCKS = "false";
@@ -96,13 +96,16 @@ const statement = (call: Call) => {
 const permissions = [
   ...new Set([...fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").matchAll(/"([a-z_]+[:.][a-zA-Z_:.]+)"/g)].map((match) => match[1]!)),
   "impound:read", "impound:update", "impound:inspect", "impound:transition", "impound:void", "impound:hold", "charging:read", "charging:create", "screen:impound_charges", "screen:patios:processo:fotos",
-  "work_orders:read", "work_orders:cancel", "professional_statements:read", "professional_statements:create", "professional_statements:update", "platform:tenants:read", "platform:modules:manage",
+  "work_orders:read", "work_orders:cancel", "professional_statements:read", "professional_statements:create", "professional_statements:update", "platform:tenants:read", "platform:modules:manage", "checklist_runs:read", "checklist_runs:reopen",
 ];
 
 let location = "";
+let query = "";
 let go: (to: string) => void = () => undefined;
 function Probe() {
-  location = useLocation().pathname;
+  const place = useLocation();
+  location = place.pathname;
+  query = place.search;
   go = useNavigate();
   return null;
 }
@@ -408,5 +411,289 @@ test("T-21 na página da ficha, trocar de veículo com a recepção aberta não 
     assert.equal(propsOf(target(reception(page)!, "field:paintState")).value, "PINTURA SALVA NO A", "o que já estava salvo reaparece no A");
     assert.equal(typedOnScreen(page).length, 0, "o que não tinha sido salvo se perde, como ao sair para a lista");
     assert.deepEqual(sentTo(B), []);
+  });
+});
+
+// ── F1c: a ficha do veículo por cima do Pátio (T-06, T-22 e T-23) ───────────────────────────────────────────────
+// Aqui o endereço da tela é o do pátio; o veículo vem depois do `?`, e a moldura da rota não recomeça nada.
+const YARD = "33333333-3333-4333-8333-333333333333";
+const inYard = (id: string) => `/patios/patios/${YARD}?dossie=${id}`;
+const RUN = (id: string) => `run-${plateOf(id)}`;
+/** Leituras que o teste manda falhar (trecho do endereço). */
+const broken = new Set<string>();
+const laudo = (id: string, done: boolean): Json => ({ id: `insp-${id}`, processId: id, inspectedAt: "2026-12-20T12:00:00.000Z", completedAt: done ? "2026-12-20T13:00:00.000Z" : null, signatureStatus: "ABSENT", bodyworkState: `Lataria de ${plateOf(id)}` });
+const versionItem = (id: string, version: number): Json => ({ id: `v${version}-${id}`, version, state: version === 1 ? "ORIGINAL" : "CORRECTION", reason: version === 1 ? null : MARK, previousVersionId: null, createdAt: "2026-12-20T13:00:00.000Z", inspection: laudo(id, true), laudo: laudo(id, true) });
+function yardServer(status: string) {
+  broken.clear();
+  let conflict = false;
+  answer = (call) => {
+    if (call.method === "GET" && [...broken].some((part) => call.path.endsWith(part))) return json(503, { error: { code: "IMPOUND", reason: "unavailable" } });
+    if (call.method === "POST" && call.path.endsWith("/reopen")) return json(201, { data: { run: { id: "run-nova", status: "in_progress" }, answers: [], attachments: [], markers: [], acknowledgements: [], previousRunId: "run" } });
+    const [, id, rest] = /^\/impound-processes\/([^/?]+)(\/.*)?$/.exec(call.path) ?? [];
+    if (id !== A && id !== B) return undefined;
+    if (!rest) return json(200, { data: processOf(id, status) });
+    if (rest === "/checklist-runs") return json(200, { items: [{ id: RUN(id), templateId: "t", templateName: `Checklist de ${plateOf(id)}`, templateVersion: 1, role: "collection", status: "completed", startedAt: "2026-12-20T10:00:00.000Z", completedAt: "2026-12-20T10:30:00.000Z", reopenedFromRunId: null, supersededByRunId: null, currentRunId: null }] });
+    if (rest === "/inspection/versions") {
+      if (call.method === "GET") return json(200, { data: { currentVersion: 1, items: [] } });
+      return conflict ? json(409, { error: { code: "IMPOUND", reason: "inspection_version_stale" } }) : json(201, { data: { version: versionItem(id, 2), previous: versionItem(id, 1) } });
+    }
+    if (rest === "/inspection" && call.method === "GET") return json(200, { inspection: laudo(id, status !== "RECEPTION"), photos: [], requiredSets: ["ROOF"], complete: status !== "RECEPTION", draftRevision: "rev-1", stages: [{ code: "ENTRY", label: "Entrada" }], positions: [{ stage: "ENTRY", code: "ROOF", label: "Teto", howTo: "Enquadre o teto.", recommended: false, compareKey: "ROOF" }] });
+    if (rest === "/inspection") return json(200, { data: { ...laudo(id, false), observations: call.body.observations, draftRevision: "rev-2" } });
+    return undefined;
+  };
+  return { refuseCorrection: () => void (conflict = true) };
+}
+const FICHA = "Dossiê do veículo";
+const ficha = (root: MiniDomElement) => dialog(root, FICHA);
+const shownIn = (root: MiniDomElement) => (ficha(root) ? seen(ficha(root)!) : "");
+const plateShown = (root: MiniDomElement) => text(byTag(ficha(root)!, "h3")[0]!).trim();
+const tabOpen = (root: MiniDomElement) => elements(ficha(root)!, (el) => el.getAttribute("role") === "tabpanel")[0]?.getAttribute("aria-label");
+async function openYard(id: string, run: (page: MiniDomElement) => Promise<void>) {
+  await withApp(inYard(id), async (page) => {
+    await until(page, plateOf(id));
+    await settle();
+    await run(page);
+  });
+}
+/** A troca de veículo com a mesma tela: Voltar, Avançar, link ou a vaga de trás. */
+const switchTo = (id: string) => move(inYard(id));
+const byId = (root: MiniDomElement, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0]!;
+
+const CORRECT = "Corrigir a vistoria de recepção";
+const REOPEN = "Reabrir checklist para correção";
+const startCorrection = async (page: MiniDomElement) => {
+  await press(page, /^Vistoria de Recepção/);
+  await press(page, /^Corrigir vistoria/);
+  const window = dialog(page, CORRECT)!;
+  await type(elements(window, (el) => el.getAttribute("data-campo") === "bodyworkState")[0]!, "AMASSADO DO A");
+  await type(byId(window, "motivo-correcao-vistoria"), MARK);
+};
+const saveCorrection = (page: MiniDomElement) => press(dialog(page, CORRECT)!, /^Salvar como versão 2/);
+
+type YardWindow = { readonly name: string; readonly title: string; readonly status: string; readonly notice: RegExp | null; readonly fill: (page: MiniDomElement) => Promise<void>; readonly save: (page: MiniDomElement) => Promise<void>; readonly target: string };
+const YARD_WINDOWS: readonly YardWindow[] = [
+  { name: "corrigir a vistoria", title: CORRECT, status: "ACTIVE_CUSTODY", notice: /Vistoria corrigida: versão 2 gravada/, fill: startCorrection, save: saveCorrection, target: `/impound-processes/${A}/inspection/versions` },
+  {
+    name: "reabrir checklist",
+    title: REOPEN,
+    status: "ACTIVE_CUSTODY",
+    notice: /Checklist reaberto para correção/,
+    fill: async (page) => {
+      await press(page, /^Checklist do Guincho/);
+      await press(page, /Reabrir para correção/);
+      await type(byId(dialog(page, REOPEN)!, "motivo-reabertura-checklist"), MARK);
+    },
+    save: (page) => press(dialog(page, REOPEN)!, /Reabrir para correção/),
+    target: `/mobile/checklist-runs/${RUN(A)}/reopen`,
+  },
+  {
+    name: "lançar valor",
+    title: "Lançar encargo manual",
+    status: "ACTIVE_CUSTODY",
+    notice: null,
+    fill: async (page) => {
+      await press(page, /^Débitos/);
+      await press(page, /Lançar encargo manual/);
+      await CHARGE.fill(page);
+    },
+    save: CHARGE.save,
+    target: `/impound-processes/${A}/charges`,
+  },
+  {
+    name: "recepção",
+    title: "Recepção do veículo",
+    status: "RECEPTION",
+    notice: null,
+    fill: async (page) => {
+      await press(page, /^Vistoria de Recepção/);
+      await press(page, /^Continuar vistoria/);
+      await type(elements(page, (el) => el.getAttribute("data-recepcao-alvo") === "field:observations")[0]!, MARK);
+    },
+    // Fechar a janela grava o campo em que a pessoa está.
+    save: (page) => press(dialog(page, "Recepção do veículo")!, /\|Fechar$/),
+    target: `/impound-processes/${A}/inspection`,
+  },
+];
+
+test("T-06 no Pátio a ficha troca limpa e não troca com janela aberta", async (t) => {
+  await t.test("sem janela aberta, a do novo abre limpa: nada do anterior enquanto carrega, e a aba volta ao começo", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await press(page, /^Vistoria de Recepção/);
+      assert.match(shownIn(page), /Lataria de AAA1A11/);
+      hold(B);
+      await switchTo(B);
+      assert.doesNotMatch(shownIn(page), /AAA1A11/, "a ficha do anterior ficou no endereço do novo");
+      await release(B);
+      await until(page, "BBB2B22");
+      assert.equal(plateShown(page), "BBB2B22");
+      assert.equal(tabOpen(page), "Visão Geral");
+    });
+  });
+
+  await t.test("resposta do anterior chegando por último não aparece", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(B, async (page) => {
+      hold(A);
+      await switchTo(A);
+      await switchTo(B);
+      await until(page, "BBB2B22");
+      await release(A);
+      assert.equal(plateShown(page), "BBB2B22");
+      assert.doesNotMatch(shownIn(page), /AAA1A11/);
+    });
+  });
+
+  for (const window of YARD_WINDOWS) {
+    await t.test(`${window.name}: aberta, o veículo não muda e o que foi digitado é gravado nele`, async () => {
+      yardServer(window.status);
+      await openYard(A, async (page) => {
+        await window.fill(page);
+        await switchTo(B);
+        await settle();
+        const kept = typedOnScreen(page).length;
+        const plate = plateShown(page);
+        if (kept > 0) await window.save(page);
+        await settle();
+        assert.deepEqual(sentTo(B), [], "o que foi digitado no A foi gravado no B");
+        assert.equal(kept, 1, "o que a pessoa digitou se perdeu");
+        assert.equal(plate, "AAA1A11", "a ficha trocou de veículo por baixo da janela");
+        assert.deepEqual(writes.map((call) => call.path), [window.target]);
+        assert.match(JSON.stringify(writes[0]!.body), new RegExp(MARK));
+        assert.equal(Boolean(dialog(page, window.title)), false, "a janela fecha depois de gravar");
+        if (window.notice) {
+          assert.match(shownIn(page), window.notice);
+          await press(page, /^Entendi/);
+        }
+        await until(page, "BBB2B22");
+        assert.equal(plateShown(page), "BBB2B22");
+        assert.doesNotMatch(shownIn(page), /AAA1A11/);
+        assert.equal(typedOnScreen(page).length, 0);
+        assert.equal(writes.length, 1, "abrir o novo não grava nada");
+      });
+    });
+  }
+
+  await t.test("desistir da janela abre a ficha do novo, sem gravar", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await switchTo(B);
+      await press(dialog(page, CORRECT)!, /^Voltar/);
+      await until(page, "BBB2B22");
+      assert.equal(plateShown(page), "BBB2B22");
+      assert.deepEqual(writes, []);
+    });
+  });
+
+  await t.test("voltar para o pátio, sem outro veículo: a janela fica com o texto, e a ficha fecha depois dela", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await move(`/patios/patios/${YARD}`);
+      assert.equal(typedOnScreen(page).length, 1, "o que a pessoa digitou se perdeu");
+      assert.equal(plateShown(page), "AAA1A11");
+      await saveCorrection(page);
+      assert.match(shownIn(page), /Vistoria corrigida: versão 2 gravada/);
+      await press(page, /^Entendi/);
+      assert.equal(Boolean(ficha(page)), false);
+      assert.deepEqual(writes.map((call) => call.path), [`/impound-processes/${A}/inspection/versions`]);
+    });
+  });
+
+  await t.test("fechar a ficha com a janela aberta fecha tudo e solta", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await switchTo(B);
+      await press(ficha(page)!, /\|Fechar$/);
+      assert.equal(Boolean(ficha(page)), false);
+      assert.equal(query, "");
+      assert.deepEqual(writes, []);
+      await switchTo(B);
+      await until(page, "BBB2B22");
+      assert.equal(plateShown(page), "BBB2B22");
+      assert.equal(Boolean(dialog(page, CORRECT)), false);
+    });
+  });
+});
+
+test("T-22 a ficha não fica presa sem janela à vista", async (t) => {
+  await t.test("correção pedida, mas sem versão lida: não há janela, e a ficha troca", async () => {
+    const server = yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      server.refuseCorrection();
+      await saveCorrection(page);
+      broken.add(`${A}/inspection`);
+      await press(dialog(page, CORRECT)!, /^Recarregar a vistoria/);
+      assert.equal(Boolean(dialog(page, CORRECT)), false, "sem a versão, a janela não é desenhada");
+      await switchTo(B);
+      await until(page, "BBB2B22");
+      assert.equal(plateShown(page), "BBB2B22");
+    });
+  });
+
+  // ER-4: o aviso prende em todas as abas, então aparece em todas; e também quando a releitura falha.
+  await t.test("presa pelo aviso, ele e o Entendi estão à vista em qualquer aba", async () => {
+    for (const tab of ["Visão Geral", "Fotos", "Linha do Tempo", "Débitos", "Leilão/Liquidação"]) {
+      yardServer("ACTIVE_CUSTODY");
+      await openYard(A, async (page) => {
+        await startCorrection(page);
+        await saveCorrection(page);
+        await press(page, new RegExp(`^${tab}`));
+        assert.doesNotMatch(shownIn(page), /Vistoria corrigida/, "sem troca pendente, as outras abas ficam como sempre");
+        await switchTo(B);
+        assert.equal(plateShown(page), "AAA1A11");
+        assert.equal(tabOpen(page), tab);
+        assert.match(shownIn(page), /Vistoria corrigida: versão 2 gravada/, `presa na aba ${tab} sem dizer por quê`);
+        await press(page, /^Entendi/);
+        await until(page, "BBB2B22");
+        assert.equal(plateShown(page), "BBB2B22");
+      });
+    }
+  });
+
+  await t.test("presa pelo aviso com a releitura falhando, o aviso e o Entendi continuam à vista", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await switchTo(B);
+      broken.add(`/impound-processes/${A}`);
+      await saveCorrection(page);
+      assert.match(shownIn(page), /Não foi possível carregar o dossiê/);
+      assert.match(shownIn(page), /Vistoria corrigida: versão 2 gravada/);
+      await press(page, /^Entendi/);
+      await until(page, "BBB2B22");
+    });
+  });
+});
+
+test("T-23 salva a correção com a ficha presa, o aviso fica até Entendi", async (t) => {
+  await t.test("com troca pendente", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await switchTo(B);
+      await saveCorrection(page);
+      await settle();
+      assert.equal(plateShown(page), "AAA1A11", "a ficha pulou para o B sem dizer que gravou");
+      assert.equal(elements(ficha(page)!, (el) => el.hasAttribute("data-aviso-correcao")).length, 1, "um aviso só");
+      assert.match(shownIn(page), /Vistoria corrigida: versão 2 gravada/);
+      await press(page, /^Entendi/);
+      await until(page, "BBB2B22");
+      assert.equal(plateShown(page), "BBB2B22");
+      assert.doesNotMatch(shownIn(page), /Vistoria corrigida/);
+    });
+  });
+
+  await t.test("sem troca pendente, o aviso aparece como sempre, sem botão", async () => {
+    yardServer("ACTIVE_CUSTODY");
+    await openYard(A, async (page) => {
+      await startCorrection(page);
+      await saveCorrection(page);
+      assert.match(shownIn(page), /Vistoria corrigida: versão 2 gravada/);
+      assert.equal(buttons(page, /^Entendi/).length, 0);
+    });
   });
 });
