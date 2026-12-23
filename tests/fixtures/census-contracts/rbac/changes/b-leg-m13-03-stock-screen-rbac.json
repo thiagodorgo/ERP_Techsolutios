@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-03-stock-screen",
+  "reason": "Tela Estoque em custodia (B-LEG-M13-03, fatia 03f2): a chave de tela entra apos reports:money:read para administrador da organizacao, gestor, financeiro e auditor, por resposta do dono (RODADA-11, item 3).",
+  "decisionRef": "B-LEG-M13-03",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:reports.stock", "after": "reports:money:read" },
+    { "kind": "grant", "role": "manager", "permission": "screen:reports.stock", "after": "reports:money:read" },
+    { "kind": "grant", "role": "finance", "permission": "screen:reports.stock", "after": "reports:money:read" },
+    { "kind": "grant", "role": "auditor", "permission": "screen:reports.stock", "after": "reports:money:read" }
+  ]
+}
