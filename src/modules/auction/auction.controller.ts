@@ -118,7 +118,7 @@ export class AuctionEventController {
     await recordRequestAuditBestEffort(request, { action: "auction.result.recorded", resourceType: "auction_event",
       resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
       metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount, differs_count: countDiffers(result.rows) } });
-    return { status: 207, body: toRecordResultsDto(result) };
+    return { status: 207, body: toRecordResultsDto(result, (actor.permissions ?? []).includes("auction:appraise")) };
   }
 
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.

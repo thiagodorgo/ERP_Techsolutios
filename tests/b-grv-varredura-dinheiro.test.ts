@@ -106,7 +106,7 @@ const MINIMO_ROTAS_ALCANCAVEIS = 200;
 
 // Vazamentos REAIS ainda abertos, por rota e chave, registrados no fixture. O número só DIMINUI: aumentar é registrar
 // falha de produto, nunca aceite. Enquanto não for zero, é trava de deploy.
-const VAZAMENTOS_ABERTOS = 47;
+const VAZAMENTOS_ABERTOS = 0;
 
 test("T-VAR-03a · controle do escâner: plantado pega, null/ausente/zero não", () => {
   assert.deepEqual(varrerCorpo({ a: { settledTotal: "1500.00" } }), ["a.settledTotal"]);
