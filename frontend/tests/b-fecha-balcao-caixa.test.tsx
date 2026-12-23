@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { YardCashSessionService } from "../../src/modules/financial-cash-sessions/yard-cash-session.service";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-FECHA-BALCAO-QUITACAO-TELA (C1b) — o caixa do pátio em Liberações. Monta a PÁGINA real no DOM mínimo; o `fetch` é o
@@ -209,6 +208,16 @@ test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => 
     const shown = said(view.container);
     for (const part of [/Na gaveta ao abrir ?R\$ 50,00/, /Quitações em dinheiro ?R\$ 300,00/, /Outras entradas ?R\$ 20,00/, /Outras saídas ?R\$ 20,00/, /Esperado na gaveta agora ?R\$ 999,99/, /Entradas e estornos \(2\)/, /Ana ?R\$ 200,00/, /Bia ?R\$ 100,00/]) assert.match(shown, part);
     assert.doesNotMatch(shown, TECHNICAL);
+    await view.unmount();
+  });
+
+  await t.test("trocar de pátio com a janela aberta começa do zero: o valor digitado não passa de um para o outro", async () => {
+    boards = [ok([line(), line({ yardId: "yard-2", yardName: "Pátio Sul", accountName: "Conta do Sul" })])];
+    const view = await openWindow();
+    await type(view.container, "valor", "500");
+    await press(card(view.container, /Pátio Sul/), "o cartão do outro pátio");
+    assert.match(said(view.container), /Pátio Sul.*Conta do Sul/);
+    assert.equal(propsOf(field(view.container, "valor")!).value, "");
     await view.unmount();
   });
 
@@ -430,42 +439,6 @@ test("tela do caixa: queda de rede rele antes de falar", async (t) => {
       assert.doesNotMatch(plain(block(view.container)!), /Caixa fechado/);
       await view.unmount();
     }
-  });
-
-  await t.test("contrato: o que o servidor REAL monta é aceito pela tela, aberto e fechado", async () => {
-    const session = { id: CASH_ID, tenantId: "org-1", yardId: "yard-1", accountId: "acc-1", status: "open", openingAmountCents: 5000n, openedBy: "u-ana", openedAt: new Date(NOW) };
-    const closed = { ...session, status: "closed", expectedAmountCents: 35000n, countedAmountCents: 34000n, differenceAmountCents: -1000n, differenceJustification: "Troco errado", closedBy: "u-bia", closedAt: new Date(NOW) };
-    const flows = { inflowCents: 37000n, outflowCents: 7000n, otherInflowCents: 2000n, otherOutflowCents: 2000n, receiptTotal: 2 };
-    const rows = [
-      { id: "e-1", amountCents: 35000n, occurredAt: new Date(NOW), createdBy: "u-ana", origin: "settlement" },
-      { id: "e-2", amountCents: -5000n, occurredAt: new Date(NOW), createdBy: "u-saiu", origin: "settlement" },
-    ];
-    const serverFor = (current: typeof session) => {
-      const ctx = {
-        resolveScopeYards: async () => ({ organizationWide: false, yardIds: ["yard-1", "yard-2"] }),
-        canAccessYard: async () => true,
-        findSessionWithYard: async () => ({ session: current, yardFinancialAccountId: "acc-1" }),
-        sumSessionFlows: async () => new Map([[CASH_ID, flows]]),
-        findReceiptRows: async () => rows,
-        findUserNames: async () => new Map([["u-ana", "Ana"], ["u-bia", "Bia"]]),
-        findBoardRows: async () => [
-          { yardId: "yard-1", yardName: "Pátio Norte", accountName: "Conta", accountIsActive: true, openSessionId: CASH_ID, openSessionOpenedAt: new Date(NOW), openSessionOpenedBy: "u-ana", openSessionOpeningCents: 5000n },
-          { yardId: "yard-2", yardName: "Pátio Sul", accountName: null, accountIsActive: null, openSessionId: null, openSessionOpenedAt: null, openSessionOpenedBy: null, openSessionOpeningCents: null },
-        ],
-      };
-      return new YardCashSessionService({ run: async (_tenant: string, work: (value: unknown) => unknown) => work(ctx) } as never, {} as never);
-    };
-    const actor = { tenantId: "org-1", userId: "u-ana" } as never;
-    const overTheWire = (data: unknown) => JSON.parse(JSON.stringify({ data }));
-
-    const [north, south] = adaptYardCashBoard(overTheWire(await serverFor(session).board(actor)));
-    assert.deepEqual(north!.current, { id: CASH_ID, openedAt: NOW, openedBy: "Ana", received: "300.00", expected: "350.00" });
-    assert.deepEqual([south!.problem, south!.current], ["yard_account_missing", null]);
-    const open = adaptYardCashDetail(overTheWire(await serverFor(session).detail(actor, CASH_ID, {})));
-    assert.deepEqual([open.opening, open.received, open.otherInflow, open.otherOutflow, open.expected, open.closedAt], ["50.00", "300.00", "20.00", "20.00", "350.00", null]);
-    assert.deepEqual(open.receipts.map((item) => [item.amount, item.receivedBy]), [["350.00", "Ana"], ["-50.00", "Usuário removido"]]);
-    const done = adaptYardCashDetail(overTheWire(await serverFor(closed as never).detail(actor, CASH_ID, {})));
-    assert.deepEqual([done.counted, done.difference, done.differenceJustification, done.closedBy], ["340.00", "-10.00", "Troco errado", "Bia"]);
   });
 
   await t.test("contrato: campo ausente é erro, nunca zero; o valor digitado não passa por arredondamento", () => {

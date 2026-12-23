@@ -110,7 +110,7 @@ function CaixaPatioQuadro({ context }: { readonly context: ReleaseApiContext }) 
           </div>
         )}
       </Card>
-      {opened ? <CaixaPatioModal context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
+      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
     </div>
   );
 }
