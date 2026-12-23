@@ -381,6 +381,11 @@ export type ListWorkOrdersInput = {
   readonly paginate?: "cursor";
   // `id` da última OS da página anterior (só no modo cursor; ausente na 1ª página) → página `id < cursor`.
   readonly cursorId?: string;
+  // B-SEG-OS-PATIO — recorte de quem não vê a empresa inteira: as OS dos pátios da pessoa e as atribuídas a ela. Imposto
+  // pelo serviço (`yardReadScopeFor`); nunca vem do pedido.
+  readonly yardRead?: WorkOrderYardReadScope;
+  // B-SEG-OS-PATIO — só estas OS: a porta do detalhe confere a OS pela própria lista, com o mesmo filtro.
+  readonly workOrderIds?: readonly string[];
 };
 
 export type ListWorkOrdersResult = {
@@ -397,6 +402,12 @@ export type ListWorkOrdersResult = {
 export type WorkOrderAssignedToActorScope = {
   readonly userId: string;
   readonly operatorProfileId?: string;
+};
+
+/** B-SEG-OS-PATIO — o que lê quem não vê a empresa inteira: os pátios gravados para a pessoa e quem ela é como técnico. */
+export type WorkOrderYardReadScope = {
+  readonly yardIds: readonly string[];
+  readonly assignedToActor: WorkOrderAssignedToActorScope;
 };
 
 /**
