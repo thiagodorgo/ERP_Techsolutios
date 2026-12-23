@@ -91,6 +91,8 @@ const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse",
 // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — dar e tirar a Visão da organização: dos três administradores, só
 // tenant_admin.
 const ORGANIZATION_VIEW_TENANT_ONLY: readonly string[] = ["users:grant_organization_view"];
+// B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a tela Estoque em custódia: dos três administradores, só tenant_admin.
+const STOCK_SCREEN_TENANT_ONLY: readonly string[] = ["screen:reports.stock"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
@@ -107,6 +109,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
         ...REVERSE_ADMIN_WITHDRAWN,
         ...ORGANIZATION_VIEW_TENANT_ONLY,
+        ...STOCK_SCREEN_TENANT_ONLY,
       ].includes(key),
   ),
 );
@@ -224,6 +227,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
     ...ORGANIZATION_VIEW_TENANT_ONLY,
+    ...STOCK_SCREEN_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -238,6 +242,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
     "purchase_orders:approve",
     ...ORGANIZATION_VIEW_TENANT_ONLY,
+    ...STOCK_SCREEN_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

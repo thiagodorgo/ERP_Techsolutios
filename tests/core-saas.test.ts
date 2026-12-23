@@ -122,6 +122,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   CHAVE_INDIVIDUAL_RETIRADA,
   // B-USERS-CONCESSAO-PAINEL (decisoes-dono.md:1216) — só o tenant_admin a recebe, por nome.
   "users:grant_organization_view",
+  // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a mesma regra na tela Estoque em custódia.
+  "screen:reports.stock",
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
@@ -153,6 +155,7 @@ test("mantem catalogo de permissoes integro", () => {
     "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
+    "screen:reports.stock",
     "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
     "legacy_import:run",
