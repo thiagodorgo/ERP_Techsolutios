@@ -96,6 +96,13 @@ function tallyImport(lines: readonly ImportLine[]) {
   return { appliedCount: count("APPLIED"), replayedCount: count("REPLAYED"), rejectedCount, status: rejectedCount > 0 ? "PARTIAL" : "COMPLETE" };
 }
 
+// B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta está desativada até ordem do dono. Vem antes de qualquer leitura ou
+// gravação: o ato lança diárias e desfaz congelamento antes de mudar a situação, e a resposta não revela o veículo.
+function assertDirectRecyclingEnabled(): void {
+  if (env.AUCTION_INTERNAL_CONDUCT_ENABLED === true) return;
+  throw new AuctionError(409, "AUCTION_GUARD_FAILED", "direct_recycling_disabled", "A reciclagem direta está desativada. O veículo continua no pátio.");
+}
+
 export class AuctionService {
   constructor(
     private readonly repository: AuctionRepository,
@@ -298,6 +305,7 @@ export class AuctionService {
   // Reclassify PURA, 3 reasons 409 DISTINTOS) e, se passam, aciona reclassifyScrapAtomic (re-verifica sob FOR UPDATE,
   // expectedFrom=AUCTION_ELIGIBLE). setFrozenAt=true (T_stop §5). AUCTION_ELIGIBLE→DIRECT_RECYCLING.
   async reclassifyScrap(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
+    assertDirectRecyclingEnabled(); // RECYCLE_SCRAP_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
@@ -341,6 +349,7 @@ export class AuctionService {
   // (fundamento) é EXIGIDO pela guarda (reason_required) mas NÃO entra no payload da cadeia (§2.8 — a cadeia carrega
   // só o reason CODIFICADO unrecoverable_direct); vai ao audit best-effort (trilha interna do ato).
   async reclassifyUnrecoverable(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
+    assertDirectRecyclingEnabled(); // RECYCLE_UNRECOVERABLE_OFF
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {

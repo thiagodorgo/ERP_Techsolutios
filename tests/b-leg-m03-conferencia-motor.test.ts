@@ -6,6 +6,7 @@ import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import { computeDuePeriods, summarizeAccrual, type AccrualParams } from "../src/modules/charging/charge.accrual.js";
 import {
   computeReleaseChargeState,
@@ -24,6 +25,9 @@ import { decideLegacyBilledPeriod, decideLegacyChargeBasis } from "../src/module
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 // B-LEG-M03-CONFERENCIA-PERIODO, fatia F1 — o motor de diárias respeita o que o sistema antigo já cobrou.
 // Diária de R$ 45,00; horários do pátio em São Paulo (UTC-3).

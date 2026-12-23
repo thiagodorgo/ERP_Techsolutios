@@ -6,6 +6,7 @@ import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { env } from "../src/config/env.js";
 import { AuctionService, createMemoryAuctionService, getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
 import {
   AuctionSettlementService,
@@ -26,6 +27,9 @@ import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetRe
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+
+// B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte em memória, plano §5.3 e Emendas 1 a 10). Cada caso chama o SERVIÇO de leilão,
 // da liquidação, da cobrança ou o repositório em memória de verdade e afirma o comportamento que o plano pede. Escrita

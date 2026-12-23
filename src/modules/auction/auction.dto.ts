@@ -151,7 +151,7 @@ export function toAuctionAttemptDto(attempt: AuctionAttempt) {
   };
 }
 
-export function toAuctionViewDto(view: AuctionView, canAppraise = false) {
+export function toAuctionViewDto(view: AuctionView, canAppraise = false, directRecyclingEnabled = false) {
   return {
     data: {
       strikeCount: view.strikeCount,
@@ -164,6 +164,8 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false) {
       financialInstitutionName: view.financialInstitutionName ?? null,
       // Elegível quando ainda não esgotou o teto de rodadas (visão HINT p/ a UI; o backend é a autoridade).
       strikesRemaining: Math.max(view.maxAttempts - view.strikeCount, 0),
+      // B-RECICLAGEM-DIRETA-DESLIGA — a tela só oferece reciclar com `true`; quem decide é o serviço.
+      directRecyclingEnabled,
     },
     attempts: view.attempts.map(toAuctionAttemptDto),
     edicts: view.edicts.map((edict) => toAuctionEdictDto(edict, canAppraise)),

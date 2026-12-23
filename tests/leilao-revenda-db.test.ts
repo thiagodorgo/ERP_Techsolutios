@@ -1174,7 +1174,7 @@ if (!connectionString) {
     check({ result, edital3: (await edicts(ctx))[3], eventos: await eventsAfter(ctx, seq) }, { result: "409 auction_debts_settled", edital3: "DESIGNATED", eventos: [] });
   });
 
-  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos nove da leitura", async () => {
+  test("RV14 · leitura pela rota em quatro momentos: resalePending falso, verdadeiro, falso, falso; custodySeq inteiro em todos; nenhum campo além dos dez da leitura", async () => {
     const ctx = await seed("RV14", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
@@ -1194,11 +1194,13 @@ if (!connectionString) {
     await snap();
     const venda3 = await outcome(() => auction.recordSale(actor(ctx), ctx.processId, saleBody("7000.00", 3)));
     await snap();
-    // O nono campo (B-GRV-LEILAO-SEGREGACAO) avisa quem registrou o arremate de que outra pessoa confirma o pagamento.
+    // O décimo campo, `directRecyclingEnabled` (B-RECICLAGEM-DIRETA-DESLIGA), diz se a tela pode oferecer a reciclagem.
+    // `closeBlockedReason` (B-GRV-LEILAO-SEGREGACAO) avisa quem registrou o arremate de que outra pessoa confirma o pagamento.
     // O valor é conferido exato em cada momento: só o código fixo ou nulo, nunca nome nem identificador de quem registrou.
     const campos = [
       "closeBlockedReason",
       "custodySeq",
+      "directRecyclingEnabled",
       "financialInstitutionId",
       "financialInstitutionName",
       "maxAttempts",

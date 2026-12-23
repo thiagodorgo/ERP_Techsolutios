@@ -386,6 +386,9 @@ export const envSchema = z.object({
   // ── B-ASS-05 — cofre de credenciais dos provedores de pagamento e nota (plano §3.9, §4.5) ─────────────────────
   // Mestre do canal: sem ele, nada de outbox, webhook nem test-connection (B-ASS-06..08). DESLIGADO por padrão.
   BILLING_PROVIDERS_ENABLED: booleanFlag(false),
+  // B-RECICLAGEM-DIRETA-DESLIGA — condução interna do leilão. Nasce desligada e só liga com ordem do dono; hoje guarda as
+  // duas reciclagens diretas. Ausente, vazia ou escrita errada = desligada.
+  AUCTION_INTERNAL_CONDUCT_ENABLED: booleanFlag(false),
   // Chave do cofre: base64 de 32 bytes, NUNCA no banco nem no código. Vazia → cofre `unavailable` (gravar
   // credencial responde 503; o resto do app segue). Gates G-BILLING-VAULT e G-BILLING-VAULT-PREV abaixo.
   BILLING_VAULT_KEY: z.string().trim().default(""),
