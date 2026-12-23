@@ -822,7 +822,7 @@ if (!connectionString) {
     assert.deepEqual(reason(waiting), [409, "exit_blocked_by_active_release"]);
     await ok("autoriza a liberação", call(people.supervisor, "POST", `/impound-processes/${opening}/release/approve`, { authority_reference: "OF-2", document_id: openingBody.document_id }), 200);
     const [revoked, trying] = await whileLocked(opening, [
-      () => call(people.admin, "POST", `/impound-processes/${opening}/release/revert`, { reason: "Autorizada por engano" }), () => exit(people.supervisor, opening, openingBody),
+      () => call(people.supervisor2, "POST", `/impound-processes/${opening}/release/revert`, { reason: "Autorizada por engano" }), () => exit(people.supervisor, opening, openingBody),
     ]);
     assert.ok(revoked.status < 300, JSON.stringify(revoked.body));
     assert.deepEqual(reason(trying), [409, "exit_blocked_by_active_release"], "enquanto a revogação não confirma, a liberação aberta trava");

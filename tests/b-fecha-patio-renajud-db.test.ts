@@ -81,7 +81,6 @@ if (!baseUrl) {
     tenants.push(tenant.id);
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Operador", email: `renajud-${suffix}@example.invalid` } });
-    await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     return { tenantId: tenant.id, profileId: profile.id, userId: user.id };
   }
 
@@ -172,10 +171,17 @@ if (!baseUrl) {
     outcomeOf(impound().moveSpotAtomic({ tenantId: org.tenantId, processId, fromSpotId, toSpotId, occurredAt: new Date() }));
   const vacate = (org: Organization, processId: string, spotId: string) =>
     outcomeOf(impound().vacateSpotAtomic({ tenantId: org.tenantId, processId, spotId, occurredAt: new Date() }));
-  const otherDestination = async (org: Organization, processId: string) => outcomeOf(impound().performOtherDestinationExit({
-    tenantId: org.tenantId, processId, destinationType: "OTHER", exitAt: new Date(), recordedAt: new Date(), reason: "Retirada documentada", actorId: org.userId,
-    authorization: await exitAuthorization({ tenantId: org.tenantId }, processId, admin),
-  }));
+  /** A saída relê, sob a trava, o alcance de quem autoriza: só quem passa por ela recebe a organização inteira. */
+  const reachAll = (org: Organization) => admin.$executeRaw`
+    INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+    VALUES (${org.tenantId}::uuid, ${org.userId}::uuid, 'ORGANIZATION', ${org.userId}::uuid, ${org.userId}::uuid) ON CONFLICT DO NOTHING`;
+  const otherDestination = async (org: Organization, processId: string) => {
+    await reachAll(org);
+    const authorization = await exitAuthorization({ tenantId: org.tenantId }, processId, admin);
+    return outcomeOf(impound().performOtherDestinationExit({
+      tenantId: org.tenantId, processId, destinationType: "OTHER", exitAt: new Date(), recordedAt: new Date(), reason: "Retirada documentada", actorId: org.userId, authorization,
+    }));
+  };
 
   const RELEASE = "409 release_renajud_active";
   const EXIT = "409 exit_blocked_by_renajud";
@@ -650,9 +656,7 @@ if (!baseUrl) {
     }
 
     // Pela rota: campos de venda no corpo do pedido não fazem um leiloado.
-    await admin.$executeRaw`
-      INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
-      VALUES (${org.tenantId}::uuid, ${org.userId}::uuid, 'ORGANIZATION', ${org.userId}::uuid, ${org.userId}::uuid)`;
+    await reachAll(org);
     const { app } = await import("../src/app.js");
     const server = app.listen(0);
     try {
