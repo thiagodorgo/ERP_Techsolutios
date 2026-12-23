@@ -270,6 +270,105 @@ export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessC
   return isWaivedDaily(line, lines) && line.refDate !== undefined && dueDates.has(line.refDate); // WAIVED_ONLY_INSIDE_PERIOD
 }
 
+// B-GRV-DESCONTO-PARCIAL — ajustes de PESSOA sobre uma diária (os que NÃO são texto de estorno do sistema). Soma
+// assinada em centavos: desconto (negativo) e acréscimo (positivo) contam; o estorno automático, não.
+export function personAdjustmentCents(line: ProcessCharge, lines: readonly ProcessCharge[]): number {
+  let cents = 0;
+  for (const other of lines) {
+    if (other.kind === "ADJUSTMENT" && other.clientActionId === undefined && other.adjustmentOfChargeId === line.id
+      && !isSystemDailyReversalText(other.description)) {
+      cents += moneyToCents(other.totalAmount);
+    }
+  }
+  return cents;
+}
+
+// A última linha do dia (maior period_seq físico), sem depender da ordem de leitura do ledger.
+function lastLineOfDay(lines: readonly ProcessCharge[], refDate: string): ProcessCharge | undefined {
+  let last: ProcessCharge | undefined;
+  for (const line of lines) {
+    if (line.kind !== "DAILY" || line.refDate !== refDate) continue;
+    if (last === undefined || (line.periodSeq ?? 0) > (last.periodSeq ?? 0)) last = line;
+  }
+  return last;
+}
+
+// B-GRV-DESCONTO-PARCIAL (Emenda 1) — o dia que tinha ajuste de pessoa e cuja última linha foi estornada pelo SISTEMA é
+// um dia "protegido": diária de fora NÃO PAGA e sem ajuste não o cobre; ele é relançado com o ajuste mantido.
+function isProtectedDay(refDate: string, lines: readonly ProcessCharge[]): boolean {
+  const last = lastLineOfDay(lines, refDate);
+  if (last === undefined) return false;
+  return isFullyReversedDaily(last, lines) && !isWaivedDaily(last, lines) && personAdjustmentCents(last, lines) !== 0;
+}
+
+// B-GRV-DESCONTO-PARCIAL — o ajuste de pessoa segue o dia. Ao relançar um dia que o sistema estornou, devolve em
+// centavos o ajuste de pessoa da ÚLTIMA linha daquele dia, limitado ao valor da diária (nunca deixa o dia negativo).
+export function carriedDayAdjustmentCents(lines: readonly ProcessCharge[], refDate: string, unitCents: number): number {
+  const ofDay = lines
+    .filter((line) => line.kind === "DAILY" && line.refDate === refDate)
+    .sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  if (ofDay.length === 0) return 0;
+  const source = ofDay[ofDay.length - 1]; // LAST_LINE_OF_DAY_ONLY
+  if (!isFullyReversedDaily(source, lines) || isWaivedDaily(source, lines)) return 0;
+  return Math.max(-unitCents, personAdjustmentCents(source, lines)); // NEVER_BELOW_ZERO
+}
+
+// "2026-01-02" → "02/01/2026". O texto do ajuste mantido NUNCA entra na SYSTEM_DAILY_REVERSAL_TEXTS: ele vale como
+// ajuste de pessoa e volta a ser carregado se o dia sair e voltar de novo, sem somar duas vezes.
+export function carriedAdjustmentDescription(refDate: string): string {
+  const [year, month, day] = refDate.slice(0, 10).split("-");
+  return `Ajuste mantido do dia ${day}/${month}/${year}`;
+}
+
+// B-GRV-DESCONTO-PARCIAL — a fila das diárias devidas, ordenada pelo DIA (não mais pelo period_seq físico), que é o
+// que decide o corte das sobre-acumuladas. Primeiro, UMA linha por dia devido; depois, o resto. No mesmo dia: já paga,
+// depois a de menor líquido (a dispensada vence a relançada), depois a mais antiga. O resto: já paga, sem ajuste de
+// pessoa, com ajuste, e por data de criação.
+export function dailyQueue(lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): readonly ProcessCharge[] {
+  const counted = lines
+    .filter((line) => line.kind === "DAILY")
+    .filter((line) => countsInDailyQueue(line, lines, dueDates));
+  const byDate = new Map<string, ProcessCharge[]>();
+  for (const line of counted) {
+    const key = line.refDate ?? "";
+    const bucket = byDate.get(key);
+    if (bucket !== undefined) bucket.push(line);
+    else byDate.set(key, [line]);
+  }
+  const dayOrder = (left: ProcessCharge, right: ProcessCharge): number => {
+    const leftPaid = left.settledAt !== undefined ? 0 : 1;
+    const rightPaid = right.settledAt !== undefined ? 0 : 1;
+    if (leftPaid !== rightPaid) return leftPaid - rightPaid;
+    const byNet = dailyNetCents(left.id, lines) - dailyNetCents(right.id, lines); // WAIVED_FIRST_IN_DAY
+    if (byNet !== 0) return byNet;
+    return left.createdAt.getTime() - right.createdAt.getTime();
+  };
+  const head: ProcessCharge[] = [];
+  const rest: ProcessCharge[] = [];
+  for (const [refDate, dayLines] of byDate) {
+    dayLines.sort(dayOrder);
+    if (dueDates.has(refDate)) {
+      const first = dayLines[0]!;
+      head.push(first);
+      rest.push(...dayLines.slice(1));
+    } else {
+      rest.push(...dayLines);
+    }
+  }
+  head.sort((left, right) => (left.refDate ?? "").localeCompare(right.refDate ?? ""));
+  const restOrder = (left: ProcessCharge, right: ProcessCharge): number => {
+    const leftPaid = left.settledAt !== undefined ? 0 : 1;
+    const rightPaid = right.settledAt !== undefined ? 0 : 1;
+    if (leftPaid !== rightPaid) return leftPaid - rightPaid;
+    const leftAdj = personAdjustmentCents(left, lines) === 0 ? 0 : 1;
+    const rightAdj = personAdjustmentCents(right, lines) === 0 ? 0 : 1;
+    if (leftAdj !== rightAdj) return leftAdj - rightAdj;
+    return left.createdAt.getTime() - right.createdAt.getTime();
+  };
+  rest.sort(restOrder);
+  return [...head, ...rest];
+}
+
 // B-LEG-M03-CONFERENCIA-PERIODO — o veículo do sistema antigo está em conferência: a diária não nasce sob a trava.
 export function legacyHoldUnderLockError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before daily charges are posted.");
@@ -323,20 +422,40 @@ export function dailyOrphanCount(lines: readonly ProcessCharge[], horizonRefDate
 // R3 — resolve a cobertura do horizonte como E/U/O, sem confundir ordinal lógico com period_seq físico:
 // E cobre as ocorrências exatas por refDate; U preserva a ordem das ocorrências ainda descobertas; O (DAILYs
 // positivas fora do horizonte) cobre o prefixo de U. Só o restante de U pode gerar nova cobrança.
+//
+// B-GRV-DESCONTO-PARCIAL (Emenda 1) — a diária de fora cobre o dia conforme o SEU estado e o do dia descoberto:
+// a JÁ PAGA cobre qualquer dia; a não paga SEM ajuste de pessoa cobre só os dias livres; a não paga COM ajuste
+// não cobre nenhum (o dia protegido é relançado com o ajuste mantido, e a de fora vira excedente).
 export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], periods: readonly DuePeriod[]): ReadonlySet<number> {
   const exactCoverage = dailyCoverageByRefDate(lines);
   const occurrences = new Map<string, number>();
-  const uncovered: number[] = [];
+  const remaining: DuePeriod[] = [];
 
   for (const period of periods) {
     const occurrence = (occurrences.get(period.refDate) ?? 0) + 1;
     occurrences.set(period.refDate, occurrence);
-    if ((exactCoverage.get(period.refDate) ?? 0) < occurrence) uncovered.push(period.periodSeq);
+    if ((exactCoverage.get(period.refDate) ?? 0) < occurrence) remaining.push(period);
   }
 
   const horizonRefDates = new Set(periods.map((period) => period.refDate));
-  const orphanCount = dailyOrphanCount(lines, horizonRefDates);
-  return new Set(uncovered.slice(orphanCount));
+  const orphans = lines.filter(
+    (line) => line.kind === "DAILY" && line.refDate !== undefined && !horizonRefDates.has(line.refDate) && dailyNetCents(line.id, lines) > 0,
+  );
+  const paidOrphans = orphans.filter((line) => line.settledAt !== undefined); // PAID_COVERS_ANY_DAY
+  const unpaidOrphans = orphans.filter((line) => line.settledAt === undefined);
+  const fillers = unpaidOrphans.filter((line) => personAdjustmentCents(line, lines) === 0); // ADJUSTED_DAY_COVERS_ONLY_ITSELF
+  const free = remaining.filter((period) => !isProtectedDay(period.refDate, lines)); // DAY_WITH_ADJUSTMENT_IS_POSTED_AGAIN
+  const freeBySeq = new Set(free.map((period) => period.periodSeq));
+
+  const uncovered: number[] = [];
+  let paidLeft = paidOrphans.length;
+  let fillersLeft = fillers.length;
+  for (const period of remaining) {
+    if (paidLeft > 0) { paidLeft -= 1; continue; }
+    if (freeBySeq.has(period.periodSeq) && fillersLeft > 0) { fillersLeft -= 1; continue; }
+    uncovered.push(period.periodSeq);
+  }
+  return new Set(uncovered);
 }
 
 type LegacyConferenceForTests = {
@@ -783,6 +902,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
         : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
     if (periodSeq === undefined) return { created: false };
+    // B-GRV-DESCONTO-PARCIAL — o ajuste de pessoa segue o dia: lê o livro ANTES de gravar a linha nova (o ajuste
+    // mantido nasce da última linha daquele dia, que o sistema tinha estornado).
+    const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, moneyToCents(input.unitAmount));
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -810,6 +933,21 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processId: input.processId,
       event: { type: "CHARGE_ACCRUAL", payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    if (carriedCents !== 0) {
+      await this.createManualCharge({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        kind: "ADJUSTMENT",
+        description: carriedAdjustmentDescription(input.refDate),
+        quantity: "1.00",
+        unitAmount: centsToMoney(Math.abs(carriedCents)),
+        totalAmount: centsToMoney(carriedCents),
+        currency: input.currency,
+        adjustmentOfChargeId: charge.id,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      });
+    }
     return { created: true, charge };
   }
 

@@ -96,8 +96,9 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
 
 // ------------------------------------------------------------------------------------------------- C-2
 
-test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (3 e 3)", () => {
-  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 3, [CH_MEMORY]: 3 });
+test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (4 e 4)", () => {
+  // 3 → 4 em B-GRV-DESCONTO-PARCIAL F2: o ajuste mantido que acompanha a diária relançada nasce em accrueDailyCharge.
+  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 4, [CH_MEMORY]: 4 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-3
@@ -105,8 +106,11 @@ test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de
 test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () => {
   // createManualCharge({ : 2 na memória + 1 no serviço + 2 no impound-memória (entrada e anulação de repetido) + 1 no
   // impound-banco (B-GRV-PROCESSO-ENTRADA-REENVIO F2). O repetido passa pela guarda fiscal do próprio createManualCharge.
+  // B-GRV-DESCONTO-PARCIAL F2: o ajuste mantido chama createManualCharge também no accrueDailyCharge dos dois repos
+  // (memória 2 → 3; prisma 0 → 1).
   assert.deepEqual(tally(/createManualCharge\(\{/g), {
-    [CH_MEMORY]: 2,
+    [CH_MEMORY]: 3,
+    [CH_PRISMA]: 1,
     [CH_SERVICE]: 1,
     "src/modules/impound/impound.repository.ts": 2,
     [IMP_PRISMA]: 1,
