@@ -37,6 +37,7 @@ export type CustodyEventType =
   | "NOTIFICATION"
   | "STATUS_CHANGE"
   | "RELEASE"
+  | "SETTLEMENT_REVERSAL"
   | "AUCTION_PREP"
   | "AUCTION_LOTTED"
   | "AUCTION_SOLD"

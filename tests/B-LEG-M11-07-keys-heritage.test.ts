@@ -85,7 +85,8 @@ const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:updat
 // super_admin e platform_admin (entram em DELIBERATE_REVOCATIONS no catalog); tenant_admin/finance seguem com ela.
 // B-J4-FINANCEIRO-DIA (trem 20/12, união com o #979) — a mesma retirada, pela EMENDA R2 do B-J4; uma constante só
 // para não duplicar a chave nas uniões abaixo.
-const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse"];
+// B-LEG-M03-08a — a mesma retirada no estorno da quitação do pátio (plataforma sozinha não estorna).
+const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse", "charging:reverse_settlement"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(

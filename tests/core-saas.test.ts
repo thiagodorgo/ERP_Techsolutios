@@ -97,6 +97,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "legacy_import:write",
   "legacy_import:run",
   "financial_entries:reverse",
+  // B-LEG-M03-08a — o estorno da quitação do pátio segue a mesma regra: sai de super_admin e platform_admin.
+  "charging:reverse_settlement",
   "screen:patios:termos:imprimir",
   "fiscal_documents:cancel",
   "fiscal_documents:refresh",
@@ -143,6 +145,7 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:receive",
     "purchase_orders:approve",
     ...FLEET_SCREEN_PERMISSION_KEYS,
+    "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
     "auction:send_lot",
     "mobile:tow:intake",

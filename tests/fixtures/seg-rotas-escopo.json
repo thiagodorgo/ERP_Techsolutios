@@ -630,6 +630,7 @@
   "POST /api/v1/impound-processes/:processId/release/revert": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/release/start": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/release/transport": {"escopo":"PATIO","prova":"src/modules/release/release.service.ts#canAccessScopedResource"},
+  "POST /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
   "POST /api/v1/impound-processes/:processId/spot": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/spot/move": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/transitions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

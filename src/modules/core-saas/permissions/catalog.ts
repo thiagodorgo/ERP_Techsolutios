@@ -511,6 +511,23 @@ export function applyFinancialEntriesReverseBornBlock<T extends string>(permissi
   return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-LEG-M03-08a — `charging:reverse_settlement` (estornar a quitação do pátio) segue a mesma regra do estorno do
+// Financeiro (D-DONO-2012-ESTORNO-PAPEL-MISTO): papel de plataforma SOZINHO não estorna, nem com concessão individual;
+// junto com um papel da organização que tem o estorno POR PAPEL, fica. `finance` e `legacy_finance` NÃO estão na lista:
+// eles não têm esta chave, e plataforma + Financeiro estornaria só com o que a plataforma dá.
+export const SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export const SETTLEMENT_REVERSE_KEEPER_ROLES: ReadonlySet<Role> = new Set<Role>([
+  "tenant_admin",
+  "manager",
+  "legacy_yard_supervisor",
+  "legacy_unit_manager",
+]);
+export function applySettlementReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => SETTLEMENT_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  if (roles.some((role) => SETTLEMENT_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => permission !== "charging:reverse_settlement"); // SETTLEMENT_REVERSE_BORN_BLOCK
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -1019,6 +1036,10 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
   { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+  // B-LEG-M03-08a — estornar a quitação do pátio devolve o mesmo dinheiro: a regra do estorno do Financeiro vale aqui
+  // (leitura declarada no plano). Esta chave estava na herança do marco; a retirada nominal vence a baseline.
+  { permission: "charging:reverse_settlement", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "charging:reverse_settlement", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1028,6 +1049,7 @@ export function isAdminRole(role: string): role is AdminRole {
 const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
 
 export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  if (ADMIN_POST_MARK_WITHDRAWN.some((item) => item.role === role && item.permission === permission)) return false;
   return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
 }
 
@@ -1908,6 +1930,16 @@ export const ROLE_PERMISSIONS = {
 export const DELIBERATE_REVOCATIONS = [
   {
     role: "super_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
+  {
+    role: "platform_admin",
+    permission: "charging:reverse_settlement",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206), estendida à quitação do pátio pelo B-LEG-M03-08a — plataforma sozinha não estorna",
+  },
+  {
+    role: "super_admin",
     permission: "fiscal_documents:cancel",
     decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
   },
@@ -2042,8 +2074,11 @@ export function resolvePermissionsForRoles(
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
     applyLegacyMediaUploadBornBlock(
-      applyFinancialEntriesReverseBornBlock(
-        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+      applySettlementReverseBornBlock(
+        applyFinancialEntriesReverseBornBlock(
+          applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+          roles,
+        ),
         roles,
       ),
       roles,

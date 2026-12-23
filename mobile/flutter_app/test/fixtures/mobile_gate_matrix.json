@@ -35,7 +35,6 @@
           "charging:online_payment",
           "charging:project",
           "charging:read",
-          "charging:reverse_settlement",
           "charging:settle",
           "checklist_runs:acknowledge",
           "checklist_runs:complete",

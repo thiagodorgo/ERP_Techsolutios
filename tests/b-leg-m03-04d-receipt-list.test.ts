@@ -1,7 +1,7 @@
 // B-LEG-M03-04d — T-41 (CA-41, CA-43): a lista de recibos de quitação do processo, pela rota de produção
 // `createChargeRouter` com o serviço em memória.
 //   - só os atos do processo pedido, do mais novo para o mais antigo (`paidAt` desc; no empate, `id` desc);
-//   - cada item tem exatamente as 5 chaves do contrato; processo sem ato devolve lista vazia;
+//   - cada item tem exatamente as 6 chaves do contrato; processo sem ato devolve lista vazia;
 //   - outra organização e processo desconhecido dão o mesmo 404.
 // O recorte de pátio, a RLS e os 403 são medidos no Postgres por `tests/b-leg-m03-04d-receipt-list-db.test.ts`.
 import assert from "node:assert/strict";
@@ -32,7 +32,7 @@ import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/i
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 
-const ITEM_KEYS = ["amount", "currency", "id", "paidAt", "paymentMethod"];
+const ITEM_KEYS = ["amount", "currency", "id", "paidAt", "paymentMethod", "reversedAt"];
 type Item = { id: string; paidAt: string; amount: string; currency: string; paymentMethod: string };
 type Reply = { status: number; body: { data?: Item[]; error?: { reason?: string } } };
 
@@ -128,7 +128,7 @@ async function list(tenantId: string, processId: string): Promise<Reply> {
   return { status: response.status, body: json ? ((await response.json()) as Reply["body"]) : {} };
 }
 
-test("T-41 a lista traz só os atos do processo, do mais novo para o mais antigo, com as 5 chaves do contrato", async () => {
+test("T-41 a lista traz só os atos do processo, do mais novo para o mais antigo, com as 6 chaves do contrato", async () => {
   const tenantId = randomUUID();
   const actor = manager(tenantId);
   const processA = await openProcess(tenantId);
@@ -145,10 +145,10 @@ test("T-41 a lista traz só os atos do processo, do mais novo para o mais antigo
   const reply = await list(tenantId, processA);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.deepEqual(Object.keys(reply.body), ["data"]);
-  for (const item of reply.body.data!) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 5 chaves do contrato");
+  for (const item of reply.body.data!) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 6 chaves do contrato");
   assert.deepEqual(reply.body.data, [
-    { id: newest, paidAt: newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash" },
-    { id: oldest, paidAt: older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix" },
+    { id: newest, paidAt: newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash", reversedAt: null },
+    { id: oldest, paidAt: older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix", reversedAt: null },
   ]);
 
   const fromB = await list(tenantId, processB);

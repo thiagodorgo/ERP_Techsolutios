@@ -2623,6 +2623,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/spot": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

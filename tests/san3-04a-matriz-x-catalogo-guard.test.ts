@@ -638,8 +638,10 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
       "legacy_unit_authority_manager → charging:settle",
       "manager → checklist_runs:acknowledge",
       "manager → checklist_runs:update",
+      "platform_admin → charging:reverse_settlement", // B-LEG-M03-08a
       "platform_admin → financial_entries:reverse",
       "platform_admin → fiscal_documents:cancel",
+      "super_admin → charging:reverse_settlement", // B-LEG-M03-08a
       "super_admin → financial_entries:reverse",
       "super_admin → fiscal_documents:cancel",
       "tenant_admin → fiscal_documents:cancel",

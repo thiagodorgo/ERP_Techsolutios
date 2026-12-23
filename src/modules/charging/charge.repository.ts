@@ -22,14 +22,18 @@ import {
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementStore,
+  type ReopenSettledChargesInput,
+  type SettlementReversalStore,
+  type StoredSettlementReversal,
+  SettlementReversalDuplicateError,
   type ProcessCharge,
   type RegisterEntryCompositionInput,
   type RegisterEntryCompositionResult,
   type RemovalUnitContext,
   type RemovalUnitRunner,
   type ReverseDailyChargesInput,
-  type SettlementChargePort,
   type ChargeLockedYardScope,
+  type DailyPoster,
   type SettlementProcessRef,
   type SettlementReceiptListItem,
   type SettlementReceiptSources,
@@ -186,6 +190,16 @@ export function buildSettlementEventPayload(settledTotal: string, chargeIds: rea
     event: "SETTLEMENT",
     settledTotal,
     chargeIds: [...chargeIds].sort(),
+  };
+}
+
+// B-LEG-M03-08a — payload canônico do SETTLEMENT_REVERSAL: só referências e contagem (sem nome, valor nem motivo).
+export function buildSettlementReversalEventPayload(settlementId: string, chargeIds: readonly string[]): CanonicalValue {
+  return {
+    event: "SETTLEMENT_REVERSAL",
+    settlementId,
+    chargeIds: [...chargeIds].sort(),
+    reopenedCount: chargeIds.length,
   };
 }
 
@@ -693,6 +707,39 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
   }
 
+  // B-LEG-M03-08a — reabre as cobranças do ato estornado. Confere TODAS antes de mexer na primeira.
+  async reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number> {
+    const indexes = this.charges.flatMap((charge, index) =>
+      charge.tenantId === input.tenantId &&
+      charge.processId === input.processId &&
+      input.chargeIds.includes(charge.id) &&
+      charge.settledAt?.getTime() === input.settledAt.getTime()
+        ? [index]
+        : [],
+    );
+    if (indexes.length !== input.chargeIds.length) throw settlementStateChangedError();
+    for (const index of indexes) {
+      this.charges[index] = {
+        ...this.charges[index]!,
+        settledAt: undefined,
+        settlementNote: undefined,
+        updatedBy: input.actorId,
+        updatedAt: new Date(),
+      };
+    }
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: "SETTLEMENT_REVERSAL",
+        payload: buildSettlementReversalEventPayload(input.settlementId, input.chargeIds),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
+    });
+    return indexes.length;
+  }
+
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only)
   // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
   async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
@@ -968,6 +1015,11 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
   }
 
+  // B-LEG-M03-08a — a unidade de memória recusou: tira as linhas que ela mesma lançou.
+  discardUnitCharges(ids: ReadonlySet<string>): void {
+    for (let index = this.charges.length - 1; index >= 0; index -= 1) if (ids.has(this.charges[index]!.id)) this.charges.splice(index, 1);
+  }
+
   reset(): void {
     this.charges.length = 0;
     this.runs.length = 0;
@@ -1005,8 +1057,50 @@ function sortCharge(left: ProcessCharge, right: ProcessCharge): number {
 // Dublê honesto (mesmo contrato do Prisma): a prova REAL de atomicidade/RLS é a suíte -db; aqui as três
 // unicidades da migration são simuladas para o replay/409 do serviço ser exercitável em memória.
 
+/** B-LEG-M03-08a — o ledger ou o título mudou entre a leitura e a gravação do estorno: nada é gravado. */
+export function settlementStateChangedError(): ChargeError {
+  return new ChargeError(
+    409,
+    "CHARGE_CONFLICT",
+    "settlement_state_changed",
+    "The charges or the title of this settlement changed; nothing was reversed.",
+  );
+}
+
+export class InMemorySettlementReversalStore implements SettlementReversalStore {
+  private readonly rows: StoredSettlementReversal[] = [];
+
+  async insert(record: StoredSettlementReversal): Promise<StoredSettlementReversal> {
+    if (await this.findBySettlement(record.tenantId, record.settlementId)) {
+      throw new SettlementReversalDuplicateError("impound_settlement_reversals_settlement_key");
+    }
+    if (await this.findByAction(record.tenantId, record.actorUserId, record.clientActionId)) {
+      throw new SettlementReversalDuplicateError("impound_settlement_reversals_actor_action_key");
+    }
+    this.rows.push(record);
+    return record;
+  }
+
+  async findBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.settlementId === settlementId);
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.actorUserId === actorUserId && row.clientActionId === clientActionId,
+    );
+  }
+
+  reset(): void {
+    this.rows.length = 0;
+  }
+}
+
 export class InMemoryManualSettlementStore implements ManualSettlementStore {
   private readonly rows: StoredManualSettlement[] = [];
+
+  // B-LEG-M03-08a — sem o depósito de estornos, todo ato conta como vigente (a unicidade continua a mais estrita).
+  constructor(private readonly reversals?: Pick<SettlementReversalStore, "findBySettlement">) {}
 
   async insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement> {
     if (
@@ -1019,11 +1113,14 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     if (this.rows.some((row) => row.tenantId === input.tenantId && row.entryId === input.entryId)) {
       throw new ManualSettlementDuplicateActionError("impound_manual_settlements_entry_key");
     }
-    const settledLines = new Set(
-      this.rows.filter((row) => row.tenantId === input.tenantId).flatMap((row) => row.lines.map((line) => line.chargeId)),
-    );
+    // Um ato VIGENTE por cobrança (no banco, o gatilho impound_settlement_line_single_active): o estornado não conta.
+    const settledLines = new Set<string>();
+    for (const row of this.rows) {
+      if (row.tenantId !== input.tenantId || (await this.reversals?.findBySettlement(row.tenantId, row.id))) continue;
+      for (const line of row.lines) settledLines.add(line.chargeId);
+    }
     if (input.lines.some((line) => settledLines.has(line.chargeId))) {
-      throw new ManualSettlementDuplicateActionError("impound_manual_settlement_lines_charge_key");
+      throw new ManualSettlementDuplicateActionError("impound_settlement_line_single_active");
     }
     const stored: StoredManualSettlement = {
       id: input.id,
@@ -1057,16 +1154,19 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
   }
 
   async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
-    return this.rows
+    const rows = this.rows
       .filter((row) => row.tenantId === tenantId && row.processId === processId)
-      .sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime() || (a.id < b.id ? 1 : -1))
-      .map((row) => ({
+      .sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime() || (a.id < b.id ? 1 : -1));
+    return Promise.all(
+      rows.map(async (row) => ({
         id: row.id,
         paidAt: row.paidAt,
         amount: row.amount,
         currency: row.receipt.currency,
         paymentMethod: row.paymentMethod,
-      }));
+        reversedAt: (await this.reversals?.findBySettlement(tenantId, row.id))?.occurredAt ?? null,
+      })),
+    );
   }
 
   // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
@@ -1079,7 +1179,12 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
   }
 }
 
-const memoryManualSettlementStore = new InMemoryManualSettlementStore();
+const memorySettlementReversalStore = new InMemorySettlementReversalStore();
+const memoryManualSettlementStore = new InMemoryManualSettlementStore(memorySettlementReversalStore);
+
+export function getMemorySettlementReversalStoreForTests(): InMemorySettlementReversalStore {
+  return memorySettlementReversalStore;
+}
 
 export function getMemoryManualSettlementStoreForTests(): InMemoryManualSettlementStore {
   return memoryManualSettlementStore;
@@ -1112,19 +1217,35 @@ export function withReceiptEntryNotice(
 // ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
 // single-thread; corrida real só no Postgres).
 export function createMemorySettlementUnitRunner(
-  charges: SettlementChargePort,
+  charges: InMemoryChargeRepository,
   impound: Pick<ImpoundRepository, "findProcessById">,
+  // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
+  postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
   // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
   yards?: Pick<YardRepository, "findYardById">,
+  reversals: SettlementReversalStore = memorySettlementReversalStore,
 ): SettlementUnitRunner {
   return {
     async run(tenantId, work) {
       const uow = await createDefaultFinancialUnitOfWork();
+      // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
+      // de memória não volta atrás; no banco volta.
+      const posted = new Set<string>();
       return uow.run(tenantId, async (fin) =>
         work({
           fin,
           charges,
+          reversals,
+          async postDueDailies(tenant, processId, now, actorId) {
+            const before = new Set((await charges.listCharges({ tenantId: tenant, processId })).map((line) => line.id));
+            const result = await postDailies(tenant, processId, now, actorId);
+            for (const line of await charges.listCharges({ tenantId: tenant, processId })) if (!before.has(line.id)) posted.add(line.id);
+            return result;
+          },
+          // B-LEG-M03-08a — em memória não faz nada: a liberação de memória não tem a linha do requisito nesta unidade.
+          // A prova de que `DEBTS_SETTLED` volta a pendente é o T-02, no banco.
+          resetDebtsSettledRequirement: async () => undefined,
           async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
             const process = await impound.findProcessById(tenant, processId);
             if (!process) return undefined;
@@ -1151,10 +1272,18 @@ export function createMemorySettlementUnitRunner(
             return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
           },
         }),
-      );
+      ).catch((error: unknown) => {
+        charges.discardUnitCharges(posted);
+        throw error;
+      });
     },
-    peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+    async peekSettlement(tenantId, actorUserId, clientActionId) {
+      const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);
+      return stored && { ...stored, reversed: Boolean(await reversals.findBySettlement(tenantId, stored.id)) };
+    },
     findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
+    peekReversal: (tenantId, actorUserId, clientActionId) => reversals.findByAction(tenantId, actorUserId, clientActionId),
+    findReversalBySettlement: (tenantId, settlementId) => reversals.findBySettlement(tenantId, settlementId),
     listSettlementsByProcess: (tenantId, processId) => settlements.listByProcess(tenantId, processId),
   };
 }
