@@ -114,6 +114,7 @@ if (!connectionString) {
     const h = await harnessPromise;
 
     try {
+      await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
@@ -496,6 +497,10 @@ if (!connectionString) {
     const h = await harness();
     const org = await seedOrganization(h, "s3p2");
     const manager = await addUser(h, org, "gestor-s3p2", { roleKeys: ["operator"] });
+    // Preparo: quem pede alcança a empresa inteira, para só a regra do último administrador decidir.
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: org.tenantId, user_id: manager.id, scope_type: "ORGANIZATION", created_by: manager.id, updated_by: manager.id },
+    });
     const service = await buildService(h);
     const actor = actorFor(org, manager.id);
     const isLastAdmin = (error: unknown) =>

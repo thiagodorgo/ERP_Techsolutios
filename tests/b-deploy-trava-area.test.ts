@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test, { before } from "node:test";
 
 import { instalarRegistroDeCaminhos, percorrerApp } from "./helpers/route-walk.js";
@@ -150,6 +150,38 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       assert.equal(areas.classifyYardArea(method, `${PREFIXO}${path}`).class, classe, chave);
     }
   });
+});
+
+// Decidir sobre outra pessoa (ver, gerir, dar alcance, convidar) usa UMA conta de alcance, para o autor e para o alvo. A
+// leitura crua não aplica a regra do administrador sem alcance gravado, e quem decidiu por ela já deixou um administrador de
+// filial rebaixar quem vê a empresa inteira. Estas listas só mudam com o porquê ao lado.
+test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
+  const fontes = (readdirSync("src", { recursive: true }) as string[]).filter((nome) => nome.endsWith(".ts")).map((nome) => `src/${nome.replaceAll("\\", "/")}`);
+  const semComentario = (arquivo: string) => readFileSync(arquivo, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const quemUsa = (nomes: RegExp, pastas = /^src\//) => fontes.filter((arquivo) => pastas.test(arquivo) && nomes.test(semComentario(arquivo))).sort();
+
+  const PREDICADOS = /\b(canReadUserTarget|canManageUserTarget|canGrantUserAccessScopes|scopeFitsWithin)\b/;
+  const CRUA = /\b(resolveActorAccessScope|resolveUserAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository|UserAccessScopeRepository|listByUserForTenant)\b/;
+  assert.deepEqual(quemUsa(PREDICADOS), [
+    "src/modules/auth/routes/auth.routes.ts", // convite
+    "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
+    "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
+    "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
+  ]);
+  for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
+    assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);
+    assert.doesNotMatch(semComentario(rota), /\b(resolveActorAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository)\b/, `${rota} não lê a crua`);
+  }
+  // Quem, no núcleo de acesso, ainda encosta na leitura crua.
+  assert.deepEqual(quemUsa(CRUA, /^src\/(app\.ts|modules\/(core-saas|auth)\/)/).filter((arquivo) => /resolveActorAccessScope|resolveCanonicalUserAccessScopes|AccessScopeRepository/.test(semComentario(arquivo))), [
+    "src/app.ts", // `GET /me`: diz à própria pessoa; não decide sobre ninguém
+    "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única parte dela
+    "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
+    "src/modules/core-saas/access-scope/user-target-reach.ts", // só no modo memória, que não guarda perfil no banco
+    "src/modules/core-saas/repositories/user-access-scope.repository.ts", // o leitor
+  ]);
+  const alvo = semComentario("src/modules/core-saas/access-scope/user-target-reach.ts");
+  assert.match(alvo, /const actorScope = await reachOf\(input\.actorUserId, input\.tenantId\);\s*const targetScope = await reachOf\(input\.targetUserId, input\.tenantId\);/, "autor e alvo pela mesma função");
 });
 
 // Pergunta à própria guarda da rota, com uma pessoa sem permissão nenhuma, o que ela exige.

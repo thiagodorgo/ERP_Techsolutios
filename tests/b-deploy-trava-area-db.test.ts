@@ -24,7 +24,8 @@ import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsu
 //   T-23c · o balcão INTEIRO passa com pessoa restrita: entrada, vistoria, diárias, liberação, quitação, saída e OS;
 //   T-25  · administrador restrito não cria nem redefine pessoa de outro pátio; o da empresa inteira faz as seis ações.
 //           O administrador sem alcance gravado (o segundo da organização) vale como empresa inteira.
-//   T-25b · nenhuma escrita de perfil ou de alcance deixa alguém alcançar mais que o autor: rota, serviço e corrida.
+//   T-25b · quem escreve perfil ou alcance não deixa ninguém alcançar mais que ele, nem mexe em quem já alcança mais: rota,
+//           serviço e corrida.
 // A pessoa das T-23, T-23b e T-25 tem TODAS as permissões do catálogo gravadas: a recusa medida é a do alcance.
 const connectionString = process.env.DATABASE_URL;
 const ESTE_ARQUIVO = "tests/b-deploy-trava-area-db.test.ts";
@@ -155,6 +156,12 @@ if (!connectionString) {
         }
       : {};
     return linha.pattern.replace(/:([A-Za-z0-9_]+)/g, (_tudo, nome: string) => ids[nome] ?? randomUUID());
+  }
+
+  /** A mesma conta que a trava faz: vê a empresa inteira? Serve para quem é só alvo e não precisa entrar. */
+  async function inteira(userId: string, tenantId = org): Promise<boolean> {
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    return (await new RlsUserAccessScopeRepository(h!.client).readEffectiveReachForTenant(userId, tenantId)).organizationWide;
   }
 
   /** Retrato de tudo o que é da organização. A sessão fica fora: o próprio pedido pode registrar o último uso dela. */
@@ -384,7 +391,7 @@ if (!connectionString) {
     const gestor = await doPatioA("gestor-a", "manager");
     const supervisor = await doPatioA("supervisor-a", "legacy_yard_supervisor");
     const operador = await doPatioA("operador-a", "operator");
-    const tecnico = await doPatioA("tecnico-a", "field_technician");
+    const tecnico = await cadastrar("tecnico-a", "field_technician", ROLE_PERMISSIONS.field_technician, { tipo: "YARD", id: a.patio });
     await admin.$executeRawUnsafe(`INSERT INTO operator_profiles (tenant_id, user_id) VALUES ($1::uuid, $2::uuid)`, org, tecnico.userId);
 
     const passo = async (quem: Pessoa, metodo: string, caminho: string, corpo?: Json | FormData): Promise<Json> => {
@@ -495,7 +502,7 @@ if (!connectionString) {
   test("T-25 administrador restrito não cria nem redefine pessoa de outro pátio", async (t) => {
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
     const deB = await pessoa("pessoa-b", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
-    const deA = await pessoa("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
+    const deA = await cadastrar("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
     const acoes = (rotulo: string): ReadonlyArray<readonly [string, string, string, Json]> => [
       ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, roles: ["operator"], branchIds: [b.filial] }],
       ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com` }],
@@ -565,12 +572,11 @@ if (!connectionString) {
       // Filial antiga só no cadastro, sem alcance gravado: não restringe o administrador, e segue restringindo os outros.
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: a.filial } });
       assert.equal((await chamar(segundo, "GET", "/users")).status, 200, "administrador com a filial antiga no cadastro");
-      const comum = await pessoa("auditor-filial-antiga", "auditor", []);
+      const comum = await cadastrar("auditor-filial-antiga", "auditor", []);
       await admin.user.update({ where: { id: comum.userId }, data: { branch_id: a.filial } });
-      assert.deepEqual((await chamar(comum, "GET", "/users")).corpo, RECUSA, "quem não é administrador segue na filial");
+      assert.equal(await inteira(comum.userId), false, "quem não é administrador segue na filial");
       // A mesma filial, agora gravada no alcance: restringe.
-      const gravada = await pessoa("admin-filial-gravada", "tenant_admin", [], { tipo: "BRANCH", id: a.filial });
-      assert.deepEqual((await chamar(gravada, "GET", "/users")).corpo, RECUSA, "filial gravada");
+      assert.deepEqual((await chamar(restritos["só da filial A"]!, "GET", "/users")).corpo, RECUSA, "filial gravada");
       await admin.user.update({ where: { id: segundo.userId }, data: { branch_id: null } });
 
       // O token ainda diz administrador; o banco, não.
@@ -579,22 +585,30 @@ if (!connectionString) {
     });
 
     await t.test("administrador de OUTRA organização, com a mesma identidade nas duas, não conta como administrador nesta", async () => {
-      const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+      const { normalizePairIdentity } = await import("../src/modules/auth/services/identity-resolver.js");
       const outraOrg = (await novaOrganizacao(h!, "trava-area-outra")).tenantId;
-      const aqui = await pessoa("comum-aqui", "operator", ROLE_PERMISSIONS.operator);
+      const aqui = await cadastrar("comum-aqui", "operator", ROLE_PERMISSIONS.operator);
       const la = await novoUsuario(h!, outraOrg, "admin-la", "tenant_admin");
-      await entrar(h!, { tenantId: outraOrg, email: la.email, password: la.password });
+      for (const [tenantId, userId] of [[org, aqui.userId], [outraOrg, la.userId]] as const) {
+        await admin.$transaction((tx: any) => normalizePairIdentity(tx, tenantId, userId));
+      }
       const ligadas = await admin.$executeRawUnsafe(
         "UPDATE auth_identity_links SET identity_id = (SELECT identity_id FROM auth_identity_links WHERE tenant_id = $1::uuid AND user_id = $2::uuid) WHERE tenant_id = $3::uuid AND user_id = $4::uuid",
         org, aqui.userId, outraOrg, la.userId,
       );
       assert.equal(ligadas, 1, "as duas contas são da mesma pessoa");
-      const leitor = new RlsUserAccessScopeRepository(h!.client);
-      const inteira = async (userId: string, tenantId: string) => (await leitor.readEffectiveReachForTenant(userId, tenantId)).organizationWide;
       assert.equal(await inteira(la.userId, outraOrg), true, "controle: lá ela é administradora");
       assert.equal(await inteira(aqui.userId, org), false, "aqui, não");
       assert.equal(await inteira(la.userId, org), false, "a conta de lá não vale aqui");
-      assert.deepEqual((await chamar(aqui, "GET", "/users")).corpo, RECUSA);
+    });
+
+    await t.test("o segundo administrador, sem alcance gravado, lê e troca o alcance de um operador do pátio B e o convida", async () => {
+      const segundo = await pessoa("segundo-admin-gere", "tenant_admin", []);
+      const operador = await cadastrar("operador-b-gerido", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
+      assert.equal((await chamar(segundo, "GET", `/users/${operador.userId}/access-scope`)).status, 200);
+      const troca = await chamar(segundo, "PUT", `/users/${operador.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] });
+      assert.equal(troca.status, 200, troca.texto);
+      assert.ok(![403, 404].includes((await chamar(segundo, "POST", `/auth/users/${operador.userId}/invite`, {})).status));
     });
 
     await t.test("o que já separa segue: convidar e ler o alcance de quem é do pátio dela; o de B é 404", async () => {
@@ -605,6 +619,14 @@ if (!connectionString) {
       assert.equal((await chamar(quem, "POST", `/auth/users/${deB.userId}/invite`, {})).status, 404);
       assert.equal((await chamar(quem, "GET", `/users/${deB.userId}/access-scope`)).status, 404);
       assert.equal((await chamar(quem, "GET", `/users/${deA.userId}/access-scope`)).status, 200);
+      // Sem alcance gravado, só o administrador vale empresa inteira: quem tem a permissão de gerir pessoas e não é
+      // administrador não vê ninguém além de si.
+      const naoAdministrador = restritos["sem pátio"]!;
+      for (const alvo of [deA, deB]) {
+        const leitura = await chamar(naoAdministrador, "GET", `/users/${alvo.userId}/access-scope`);
+        assert.equal(leitura.status, 404, `não administrador, sem alcance: ${leitura.texto}`);
+      }
+      assert.equal((await chamar(naoAdministrador, "GET", `/users/${naoAdministrador.userId}/access-scope`)).status, 200, "a permissão ela tem");
     });
 
     await t.test("o administrador da empresa inteira chega ao serviço nas seis", async () => {
@@ -636,18 +658,28 @@ if (!connectionString) {
     const autorA = restritos["só do pátio A"]!;
     const linhas = (userId: string) => admin.userAccessScope.findMany({ where: { tenant_id: org, user_id: userId }, select: { scope_type: true, yard_id: true, branch_id: true } });
     const perfis = async (userId: string) => ((await admin.userRoleAssignment.findMany({ where: { tenant_id: org, user_id: userId }, include: { role: true } })) as Json[]).map((item) => item.role.key as string).sort();
-    const recusado = (promessa: Promise<unknown>, rotulo: string) =>
-      assert.rejects(promessa, (erro: Json) => erro.statusCode === 403 && erro.reason === "scope_not_grantable", rotulo);
+    const recusado = (promessa: Promise<unknown>, rotulo: string, razao = "scope_not_grantable") =>
+      assert.rejects(promessa, (erro: Json) => erro.statusCode === 403 && erro.reason === razao, rotulo);
+    /** Espera até `quantos` pedidos estarem parados na linha da pessoa. */
+    const esperandoALinha = async (quantos: number): Promise<void> => {
+      const prazo = Date.now() + 30_000;
+      for (let esperando = 0; esperando < quantos; ) {
+        assert.ok(Date.now() < prazo, "os pedidos têm de esperar a linha da pessoa");
+        [{ esperando }] = (await admin.$queryRawUnsafe(
+          "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users%'",
+        )) as [{ esperando: number }];
+      }
+    };
     const recusadoPelaRota = (resposta: Resposta, rotulo: string) => assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], `${rotulo}: ${resposta.texto}`);
 
     await t.test("esvaziar o alcance de outro administrador do pátio: 403, nada muda e ele segue restrito", async () => {
       const gerente = await pessoa("gerente-unidade-a", "legacy_unit_manager", (ROLE_PERMISSIONS as Record<string, readonly string[]>).legacy_unit_manager!, doPatioA);
-      const alvo = await pessoa("admin-alvo-a", "tenant_admin", [], doPatioA);
+      const alvo = await cadastrar("admin-alvo-a", "tenant_admin", [], doPatioA);
       const antes = await linhas(alvo.userId);
       for (const [nome, quem] of [["administrador do pátio A", autorA], ["gestor de unidade do pátio A", gerente]] as const) {
         recusadoPelaRota(await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] }), nome);
         assert.deepEqual(await linhas(alvo.userId), antes, nome);
-        assert.deepEqual((await chamar(alvo, "GET", "/users")).corpo, RECUSA, nome);
+        assert.equal(await inteira(alvo.userId), false, nome);
       }
       // Com a filial antiga no cadastro, esvaziar também promoveria: a conta é a mesma da trava.
       await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: a.filial } });
@@ -656,7 +688,7 @@ if (!connectionString) {
       // Controles: trocar pelo mesmo pátio passa; e quem vê a empresa inteira pode esvaziar.
       assert.equal((await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
       assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] })).status, 200);
-      assert.equal((await chamar(alvo, "GET", "/users")).status, 200);
+      assert.equal(await inteira(alvo.userId), true);
     });
 
     await t.test("esvaziar o alcance de quem não é administrador passa, a não ser que a filial do cadastro dê mais pátios", async () => {
@@ -673,10 +705,9 @@ if (!connectionString) {
     });
 
     await t.test("dar o perfil de administrador a quem não tem alcance gravado: recusado, e o perfil não muda", async () => {
-      const alvo = await pessoa("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
+      const alvo = await cadastrar("sem-alcance-perfil", "operator", ROLE_PERMISSIONS.operator);
       await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(autorA)), "promover sem alcance");
       assert.deepEqual(await perfis(alvo.userId), ["operator"]);
-      assert.equal((await chamar(alvo, "GET", "/me")).status, 200, "a recusa também não derruba a sessão");
       await servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["operator", "tenant_admin"] }, comoAtor(amplo));
       assert.deepEqual(await perfis(alvo.userId), ["operator", "tenant_admin"]);
     });
@@ -692,17 +723,61 @@ if (!connectionString) {
       await servico.createUser(nova("comum", ["operator"]), comoAtor(autorA));
       assert.equal(await pessoas(), antes + 1, "criar quem não alcança nada continua passando");
       const semAlcance = await cadastrar("admin-sem-alcance", "tenant_admin", []);
-      assert.equal((await chamar(autorA, "POST", `/auth/users/${semAlcance.userId}/invite`, {})).status, 404, "e não o convida");
+      assert.equal((await chamar(autorA, "POST", `/auth/users/${semAlcance.userId}/invite`, {})).status, 403, "e não o convida");
     });
 
     await t.test("reativar administrador sem alcance gravado: recusado, e ele segue inativo", async () => {
       const alvo = await cadastrar("admin-inativo", "tenant_admin", []);
       await admin.user.update({ where: { id: alvo.userId }, data: { status: "inactive" } });
       const situacao = async () => (await admin.user.findUniqueOrThrow({ where: { id: alvo.userId } })).status as string;
-      await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, status: "active" }, comoAtor(autorA)), "reativar");
+      await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, status: "active" }, comoAtor(autorA)), "reativar", "target_not_manageable");
       assert.equal(await situacao(), "inactive");
       await servico.updateUser({ userId: alvo.userId, tenantId: org, status: "active" }, comoAtor(amplo));
       assert.equal(await situacao(), "active");
+    });
+
+    await t.test("quem alcança menos não rebaixa, renomeia, desativa nem convida quem alcança mais", async () => {
+      // O alvo vale empresa inteira: administrador sem alcance gravado, com a filial A só no cadastro antigo.
+      const alvo = await cadastrar("admin-filial-antiga", "tenant_admin", []);
+      await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: a.filial } });
+      const daFilial = restritos["só da filial A"]!;
+      const gerenteDaFilial = await pessoa("gerente-filial-a", "legacy_unit_manager", [], { tipo: "BRANCH", id: a.filial });
+      const retratoDoAlvo = async () => {
+        const { name, status } = await admin.user.findUniqueOrThrow({ where: { id: alvo.userId } });
+        return { name, status, perfis: await perfis(alvo.userId), linhas: await linhas(alvo.userId), inteira: await inteira(alvo.userId) };
+      };
+      const antes = await retratoDoAlvo();
+      assert.equal(antes.inteira, true);
+      for (const [nome, quem] of [["administrador da filial A", daFilial], ["gestor de unidade da filial A", gerenteDaFilial], ["administrador do pátio A", autorA]] as const) {
+        for (const escopos of [[{ scope_type: "YARD", resource_id: a.patio }], []]) {
+          const resposta = await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: escopos });
+          assert.deepEqual([resposta.status, motivo(resposta)], [403, "target_not_manageable"], `${nome}: ${resposta.texto}`);
+        }
+        const convite = await chamar(quem, "POST", `/auth/users/${alvo.userId}/invite`, {});
+        assert.deepEqual([convite.status, motivo(convite)], [403, "target_not_manageable"], `${nome} convida: ${convite.texto}`);
+      }
+      for (const [rotulo, mudanca] of [["renomear", { name: "Outro nome" }], ["desativar", { status: "inactive" }], ["trocar o perfil", { roles: ["operator"] }]] as const) {
+        await recusado(servico.updateUser({ userId: alvo.userId, tenantId: org, ...mudanca } as never, comoAtor(daFilial)), rotulo, "target_not_manageable");
+      }
+      assert.deepEqual(await retratoDoAlvo(), antes);
+      // Controle: quem vê a empresa inteira rebaixa.
+      assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
+      assert.equal(await inteira(alvo.userId), false);
+    });
+
+    await t.test("o alvo passa a alcançar mais enquanto a troca espera a linha dele: recusada, e o alcance novo fica", async () => {
+      const alvo = await cadastrar("admin-que-cresce", "tenant_admin", [], doPatioA);
+      const alcances = new PrismaUserAccessScopeStore(h!.client);
+      let troca: Promise<string> = Promise.resolve("");
+      await admin.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
+        await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
+        troca = alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [{ scopeType: "YARD", resourceId: a.patio }] })
+          .then(() => "passou", (erro: Json) => String(erro.reason ?? erro.message));
+        await esperandoALinha(1);
+      }, { timeout: 60_000 });
+      assert.equal(await troca, "target_not_manageable");
+      assert.deepEqual(await linhas(alvo.userId), []);
     });
 
     await t.test("dar o perfil e esvaziar o alcance ao mesmo tempo: um só passa, nas duas ordens possíveis", async () => {
@@ -719,13 +794,7 @@ if (!connectionString) {
         await admin.$transaction(async (tx: any) => {
           await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
           pedidos = Promise.all(rodada % 2 === 0 ? [promover(), esvaziar()] : [esvaziar(), promover()]);
-          const prazo = Date.now() + 30_000;
-          for (let esperando = 0; esperando < 2; ) {
-            assert.ok(Date.now() < prazo, "os dois pedidos têm de esperar a linha da pessoa");
-            [{ esperando }] = (await admin.$queryRawUnsafe(
-              "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users%'",
-            )) as [{ esperando: number }];
-          }
+          await esperandoALinha(2);
         }, { timeout: 60_000 });
         assert.deepEqual((await pedidos).sort(), ["passou", "scope_not_grantable"], `rodada ${rodada}`);
         const virouAdministrador = (await perfis(alvo.userId)).includes("tenant_admin");

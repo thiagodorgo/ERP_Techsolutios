@@ -27,20 +27,30 @@ export async function readEffectiveReachInTx(
   return (await isOrganizationAdministratorInTx(tx, input.userId, input.tenantId)) ? { ...scope, organizationWide: true } : scope;
 }
 
-// Nenhuma escrita deixa alguém com alcance efetivo maior que o de quem escreve. Mede o RESULTADO, depois de gravar e dentro
-// da mesma transação, com a linha da pessoa travada por quem chama: assim vale para toda porta (trocar ou esvaziar o alcance,
-// dar perfil, criar, reativar) e para duas escritas ao mesmo tempo. A recusa desfaz tudo o que a transação gravou.
-// Sem autor da organização (console da plataforma, carga), não há alcance a comparar.
-export async function assertWriterCoversTarget(
-  tx: Prisma.TransactionClient,
-  input: { readonly tenantId: string; readonly actorUserId: string | undefined; readonly targetUserId: string },
-): Promise<void> {
-  if (input.actorUserId === undefined) return;
-  const target = await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.targetUserId });
-  // Autor que não é pessoa cadastrada (id fora do formato) não alcança nada: só passa o que também não alcança.
+// Quem escreve perfil ou alcance só mexe em quem cabe no alcance dele, antes E depois da escrita:
+//   · antes (`assertWriterMayTouchTarget`): não toca em quem alcança mais que ele, nem para rebaixar, renomear ou desativar;
+//   · depois (`assertWriterCoversTarget`): não deixa ninguém alcançar mais que ele, seja qual for a forma do pedido.
+// As duas contas são feitas dentro da transação da escrita, com a linha da pessoa travada por quem chama: valem para toda
+// via e para duas escritas ao mesmo tempo, e a recusa desfaz tudo o que a transação gravou.
+type WriterAndTarget = { readonly tenantId: string; readonly actorUserId: string | undefined; readonly targetUserId: string };
+
+export async function assertWriterMayTouchTarget(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<void> {
+  if (await targetFitsWriter(tx, input)) return;
+  throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope.");
+}
+
+export async function assertWriterCoversTarget(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<void> {
+  if (await targetFitsWriter(tx, input)) return;
+  throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
+}
+
+async function targetFitsWriter(tx: Prisma.TransactionClient, input: WriterAndTarget): Promise<boolean> {
+  // Sem autor da organização (console da plataforma, carga), não há alcance a comparar.
+  if (input.actorUserId === undefined) return true;
+  // Autor que não é pessoa cadastrada (id fora do formato) não alcança nada: só mexe em quem também não alcança.
   const writer = UUID_RE.test(input.actorUserId)
     ? await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.actorUserId })
     : resolveUserAccessScope([]);
-  if (scopeFitsWithin(target, writer)) return;
-  throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
+  if (writer.organizationWide) return true;
+  return scopeFitsWithin(await readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.targetUserId }), writer);
 }

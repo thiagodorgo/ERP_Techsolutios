@@ -803,6 +803,9 @@ if (!connectionString) {
     const w = await seedWorld("r21");
     const a = w.a1.userId;
     const b = w.ao.userId;
+    // Preparo: os dois autores partem da empresa inteira e cada um dá só um pátio ao outro. Quem alcança um pátio não troca
+    // o alcance de quem alcança a empresa, e aqui o assunto é só a fila das travas.
+    await admin.$executeRawUnsafe(`UPDATE user_access_scopes SET scope_type = 'ORGANIZATION', yard_id = NULL WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, w.tenantId, a);
     // Barreira: uma transação de fora segura as concessões dos dois usuários. Cada troca toma a trava do SEU alvo e
     // fica presa no deleteMany; solta a barreira, cada uma precisa da chave do OUTRO usuário pela FK created_by.
     let releaseBarrier!: () => void;
@@ -827,7 +830,7 @@ if (!connectionString) {
       .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
       .then(() => results.push("ok"), (error: any) => results.push(String(error?.message ?? error)));
     const replaceBA = scopeStore
-      .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
+      .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "YARD", resourceId: w.yardY }] })
       .then(() => results.push("ok"), (error: any) => results.push(String(error?.message ?? error)));
     // As duas trocas já seguram a trava do seu alvo e esperam a barreira (observado no catálogo).
     let waiting = 0;

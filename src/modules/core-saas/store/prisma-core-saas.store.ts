@@ -18,7 +18,7 @@ import {
   UserRepository,
   UserRoleRepository,
 } from "../repositories/index.js";
-import { assertWriterCoversTarget } from "../access-scope/effective-reach.js";
+import { assertWriterCoversTarget, assertWriterMayTouchTarget } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
@@ -507,6 +507,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         }
       }
 
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
+      // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
+      const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
+      await assertWriterMayTouchTarget(tx, writerAndTarget);
+
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
         await txUsers.updateProfile(input.userId, {
@@ -550,11 +555,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         }
       }
 
-      // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil ou reativar não deixa a pessoa alcançar mais que quem gravou.
-      // Desativar só tira, e não entra na conta.
-      if (input.roles !== undefined || input.status === "active") {
-        await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId });
-      }
+      // Step 2-bis (B-DEPLOY-ACESSOS-INICIAIS F6): dar perfil não deixa a pessoa alcançar mais que quem gravou. Nome e
+      // situação não mudam o alcance: para eles basta a conta feita antes.
+      if (input.roles !== undefined) await assertWriterCoversTarget(tx, writerAndTarget);
 
       // Step 3: audit inside the transaction — if audit fails, the update rolls back.
       const actorId = isUuid(input.actorUserId ?? "")
