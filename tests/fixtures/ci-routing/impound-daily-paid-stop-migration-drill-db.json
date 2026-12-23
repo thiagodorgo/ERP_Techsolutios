@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/impound-daily-paid-stop-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill da migração da parada exige PostgreSQL: catálogo, RLS e volta atrás em base própria."
+}

@@ -23,6 +23,8 @@ import {
   type ListChargesInput,
   type ManualSettlementStore,
   type ReopenSettledChargesInput,
+  type ResumeDailiesAfterReversalInput,
+  type StopDailiesPaidInFullInput,
   type SettlementReversalStore,
   type StoredSettlementReversal,
   SettlementReversalDuplicateError,
@@ -364,6 +366,8 @@ type MemoryAccrualRun = DailyAccrualRun & {
   readonly lastProgressAt?: Date;
 };
 
+type MemoryPaidStop = { readonly stoppedAt: Date; readonly recordedAt: Date };
+
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/idempotência REAL roda no teste DB-gated). Compõe o
 // impound repo de MEMÓRIA para (a) ler o processo (t0/frozen/yard/profile) e (b) ENCADEAR o CustodyEvent na cadeia
 // existente (reusa impound.appendEvent — NÃO duplica a lógica probatória). Perfis/timezone são injetados por teste.
@@ -377,6 +381,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
   // Chave do lançamento à mão → cobrança (o par das colunas manual_action_id/manual_request_hash).
   private readonly manualActions = new Map<string, { readonly chargeId: string; readonly manualRequestHash: string }>();
   private readonly legacyConference = new Map<string, LegacyConferenceForTests>();
+  // B-PAGOU-PARA-DIARIA — o par das colunas daily_paid_stop_*, por `organização:processo`.
+  private readonly paidStops = new Map<string, MemoryPaidStop>();
 
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
@@ -740,6 +746,28 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return indexes.length;
   }
 
+  // B-PAGOU-PARA-DIARIA — a primeira parada vale, como no banco.
+  async stopDailiesPaidInFull(input: StopDailiesPaidInFullInput): Promise<void> {
+    const key = `${input.tenantId}:${input.processId}`;
+    if (!this.paidStops.has(key)) this.paidStops.set(key, { stoppedAt: input.stoppedAt, recordedAt: input.recordedAt });
+  }
+
+  async resumeDailiesAfterReversal(input: ResumeDailiesAfterReversalInput): Promise<void> {
+    const key = `${input.tenantId}:${input.processId}`;
+    const stop = this.paidStops.get(key);
+    if (stop && stop.recordedAt.getTime() >= input.reversedActRecordedAt.getTime()) this.paidStops.delete(key);
+  }
+
+  // A unidade de memória recusou: as paradas da organização voltam ao que eram (no banco, a transação desfaz).
+  snapshotPaidStops(tenantId: string): () => void {
+    const ofTenant = (key: string): boolean => key.startsWith(`${tenantId}:`);
+    const before = [...this.paidStops].filter(([key]) => ofTenant(key));
+    return () => {
+      for (const key of [...this.paidStops.keys()]) if (ofTenant(key)) this.paidStops.delete(key);
+      for (const [key, stop] of before) this.paidStops.set(key, stop);
+    };
+  }
+
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only)
   // reusado pela reconciliação da correção da data de entrada. Idempotente por valor (dailyNetCents == 0 ⇒ skip).
   async reverseDailyCharges(input: ReverseDailyChargesInput): Promise<number> {
@@ -883,6 +911,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       enteredAt: process.billingEntryLockedAt ? process.billingEnteredAt : process.enteredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
       frozenAt: process.frozenAt ?? process.voidedAt,
+      dailyPaidStopAt: this.paidStops.get(`${tenantId}:${processId}`)?.stoppedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
@@ -1028,6 +1057,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.timezones.clear();
     this.entryReceipts.clear();
     this.legacyConference.clear();
+    this.paidStops.clear();
   }
 }
 
@@ -1232,8 +1262,10 @@ export function createMemorySettlementUnitRunner(
       // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
       // de memória não volta atrás; no banco volta.
       const posted = new Set<string>();
-      return uow.run(tenantId, async (fin) =>
-        work({
+      let restorePaidStops: (() => void) | undefined;
+      return uow.run(tenantId, async (fin) => {
+        restorePaidStops = charges.snapshotPaidStops(tenantId);
+        return work({
           fin,
           charges,
           reversals,
@@ -1271,9 +1303,10 @@ export function createMemorySettlementUnitRunner(
             const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
             return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
           },
-        }),
-      ).catch((error: unknown) => {
+        });
+      }).catch((error: unknown) => {
         charges.discardUnitCharges(posted);
+        restorePaidStops?.();
         throw error;
       });
     },
