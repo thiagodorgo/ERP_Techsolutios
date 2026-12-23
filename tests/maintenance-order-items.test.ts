@@ -30,7 +30,7 @@ const USER = randomUUID();
 const VEHICLE_V = randomUUID();
 const VEHICLE_W = randomUUID();
 
-const actor: MaintenanceOrderActorContext = { tenantId: TENANT, userId: USER, roles: [], permissions: [] };
+const actor: MaintenanceOrderActorContext = { tenantId: TENANT, userId: USER, roles: [], permissions: ["screen:fleet.maintenance"] };
 const otherActor: MaintenanceOrderActorContext = { tenantId: OTHER_TENANT, userId: randomUUID(), roles: [], permissions: [] };
 
 type Harness = {
@@ -313,7 +313,7 @@ test("[MANUT-11/R-Ω4C-PR06] ator SEM notifications:create não escala: lembrete
     tenantId: TENANT,
     userId: NOTIF_LESS_USER,
     roles: [],
-    permissions: ["maintenance_orders:create"],
+    permissions: ["maintenance_orders:create", "screen:fleet.maintenance"],
   };
   notifRepo.setRecipientCandidatesForTests(TENANT, [
     { userId: NOTIF_LESS_USER, status: "active", roles: [], permissions: ["maintenance_orders:create"] },

@@ -14,6 +14,7 @@ import {
   InMemoryNotificationRepository,
   type NotificationRepository,
 } from "./notification.repository.js";
+import { hiddenFleetSources } from "./fleet-notice-access.js";
 import { NotificationRecipientResolver } from "./notification.recipient-resolver.js";
 
 export class NotificationService {
@@ -52,6 +53,7 @@ export class NotificationService {
     return this.repository.listByRecipient({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // lista
       filters,
     });
   }
@@ -60,6 +62,7 @@ export class NotificationService {
     return this.repository.countUnread({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // contagem
     });
   }
 
@@ -67,6 +70,7 @@ export class NotificationService {
     const notification = await this.repository.markAsRead({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // ler
       notificationId,
     });
 
@@ -81,6 +85,7 @@ export class NotificationService {
     return this.repository.markAllAsRead({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // ler todos
     });
   }
 
@@ -88,6 +93,7 @@ export class NotificationService {
     const notification = await this.repository.archive({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // arquivar
       notificationId,
     });
 

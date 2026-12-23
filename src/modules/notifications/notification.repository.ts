@@ -9,20 +9,27 @@ import type {
   NotificationStatus,
 } from "./notification.types.js";
 
+/** De quem é a caixa de avisos e que origens ficam escondidas dela: obrigatório, para nenhum chamador esquecer o recorte. */
+export type NotificationInboxScope = {
+  readonly tenantId: string;
+  readonly recipientUserId: string;
+  readonly hiddenSourceTypes: readonly string[];
+};
+
 export interface NotificationRepository {
   create(input: CreateNotificationInput): Promise<Notification>;
   createMany(inputs: readonly CreateNotificationInput[]): Promise<readonly Notification[]>;
-  listByRecipient(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly filters?: ListNotificationFilters;
-  }): Promise<readonly Notification[]>;
-  countUnread(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number>;
-  markAsRead(input: { readonly tenantId: string; readonly recipientUserId: string; readonly notificationId: string }): Promise<Notification | null>;
-  markAllAsRead(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number>;
-  archive(input: { readonly tenantId: string; readonly recipientUserId: string; readonly notificationId: string }): Promise<Notification | null>;
+  listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]>;
+  countUnread(input: NotificationInboxScope): Promise<number>;
+  markAsRead(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null>;
+  markAllAsRead(input: NotificationInboxScope): Promise<number>;
+  archive(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null>;
   listRecipientCandidates(tenantId: string): Promise<readonly NotificationRecipientCandidate[]>;
 }
+
+// No repositório em memória o recorte é opcional: os testes leem a caixa crua para conferir o que foi gravado. O serviço,
+// que enxerga só a interface acima, é obrigado a informar.
+type InMemoryInboxScope = Omit<NotificationInboxScope, "hiddenSourceTypes"> & Partial<Pick<NotificationInboxScope, "hiddenSourceTypes">>;
 
 export class InMemoryNotificationRepository implements NotificationRepository {
   private readonly notifications = new Map<string, Notification & { readonly idempotencyKey?: string }>();
@@ -74,41 +81,33 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return created;
   }
 
-  async listByRecipient(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly filters?: ListNotificationFilters;
-  }): Promise<readonly Notification[]> {
+  async listByRecipient(input: InMemoryInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
     const limit = input.filters?.limit ?? 50;
 
     return [...this.notifications.values()]
-      .filter((notification) => matchesRecipient(notification, input.tenantId, input.recipientUserId))
+      .filter((notification) => isVisibleInInbox(notification, input))
       .filter((notification) => matchesFilters(notification, input.filters))
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .slice(0, limit);
   }
 
-  async countUnread(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  async countUnread(input: InMemoryInboxScope): Promise<number> {
     return [...this.notifications.values()].filter(
       (notification) =>
-        matchesRecipient(notification, input.tenantId, input.recipientUserId) &&
+        isVisibleInInbox(notification, input) &&
         notification.status === "unread",
     ).length;
   }
 
-  async markAsRead(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  async markAsRead(input: InMemoryInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     return this.updateStatus(input, "read");
   }
 
-  async markAllAsRead(input: { readonly tenantId: string; readonly recipientUserId: string }): Promise<number> {
+  async markAllAsRead(input: InMemoryInboxScope): Promise<number> {
     let count = 0;
 
     for (const notification of this.notifications.values()) {
-      if (!matchesRecipient(notification, input.tenantId, input.recipientUserId) || notification.status !== "unread") {
+      if (!isVisibleInInbox(notification, input) || notification.status !== "unread") {
         continue;
       }
 
@@ -124,11 +123,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return count;
   }
 
-  async archive(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }): Promise<Notification | null> {
+  async archive(input: InMemoryInboxScope & { readonly notificationId: string }): Promise<Notification | null> {
     return this.updateStatus(input, "archived");
   }
 
@@ -148,14 +143,13 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     this.recipientsByTenant.clear();
   }
 
-  private async updateStatus(input: {
-    readonly tenantId: string;
-    readonly recipientUserId: string;
-    readonly notificationId: string;
-  }, status: NotificationStatus): Promise<Notification | null> {
+  private async updateStatus(
+    input: InMemoryInboxScope & { readonly notificationId: string },
+    status: NotificationStatus,
+  ): Promise<Notification | null> {
     const notification = this.notifications.get(input.notificationId);
 
-    if (!notification || !matchesRecipient(notification, input.tenantId, input.recipientUserId)) {
+    if (!notification || !isVisibleInInbox(notification, input)) {
       return null;
     }
 
@@ -172,8 +166,9 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   }
 }
 
-function matchesRecipient(notification: Notification, tenantId: string, userId: string): boolean {
-  return notification.tenantId === tenantId && notification.recipientUserId === userId;
+function isVisibleInInbox(notification: Notification, scope: InMemoryInboxScope): boolean {
+  if (notification.tenantId !== scope.tenantId || notification.recipientUserId !== scope.recipientUserId) return false;
+  return notification.sourceType === undefined || !(scope.hiddenSourceTypes ?? []).includes(notification.sourceType);
 }
 
 function matchesFilters(notification: Notification, filters: ListNotificationFilters | undefined): boolean {

@@ -37,6 +37,8 @@ export type AttachmentEntityDescriptor = {
   // Ausente/vazio = guarda única de hoje. Decisão 03/12 (D-MIG): custody_document usa esta lista para
   // exigir impound:read E legacy_archive:read_people.
   readonly additionalReadPermissions?: readonly Permission[];
+  // O mesmo, para ESCRITA: exigidas em CONJUNÇÃO com permCreate (enviar) e com permUpdate (apagar).
+  readonly additionalWritePermissions?: readonly Permission[];
   // Retorna a entidade se visível ao tenant do ator; undefined se ausente/cross-tenant (→ 404 posse).
   get(actor: AttachmentActorContext, entityId: string): Promise<ResolvedAttachmentEntity | undefined>;
   // Opcional: recusa ESCRITA (anexar/substituir/excluir) numa entidade FECHADA. Ex.: ofício anulado continua
@@ -95,8 +97,12 @@ export function resetAttachmentEntityResolverForTests(): void {
 function buildDefaultResolver(): AttachmentEntityResolver {
   const registry = new Map<string, AttachmentEntityDescriptor>();
 
+  // Os 4 tipos da Frota (dano, multa, seguro, manutenção) pedem também a TELA da Frota, liberada por pessoa: sem ela o
+  // anexo não se lista, não se baixa, não se envia e não se apaga — a mesma porta das rotas de cada módulo.
   registry.set("damage", {
     permRead: "damages:read",
+    additionalReadPermissions: ["screen:fleet.damages"],
+    additionalWritePermissions: ["screen:fleet.damages"],
     permCreate: "damages:create",
     permUpdate: "damages:update",
     get: (actor, entityId) =>
@@ -112,6 +118,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("fine", {
     permRead: "fines:read",
+    additionalReadPermissions: ["screen:fleet.fines"],
+    additionalWritePermissions: ["screen:fleet.fines"],
     permCreate: "fines:create",
     permUpdate: "fines:update",
     get: (actor, entityId) =>
@@ -127,6 +135,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("insurance_policy", {
     permRead: "insurance_policies:read",
+    additionalReadPermissions: ["screen:fleet.insurance"],
+    additionalWritePermissions: ["screen:fleet.insurance"],
     permCreate: "insurance_policies:create",
     permUpdate: "insurance_policies:update",
     get: (actor, entityId) =>
@@ -142,6 +152,8 @@ function buildDefaultResolver(): AttachmentEntityResolver {
 
   registry.set("maintenance_order", {
     permRead: "maintenance_orders:read",
+    additionalReadPermissions: ["screen:fleet.maintenance"],
+    additionalWritePermissions: ["screen:fleet.maintenance"],
     permCreate: "maintenance_orders:create",
     permUpdate: "maintenance_orders:update",
     get: (actor, entityId) =>
