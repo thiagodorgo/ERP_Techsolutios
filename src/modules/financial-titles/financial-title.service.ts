@@ -451,11 +451,9 @@ export class FinancialTitleService {
     const launchRepository = await this.resolveLaunchRepository();
     const existing = await launchRepository.findByKey(actor.tenantId, actor.userId, clientActionId);
     if (existing) {
-      return {
-        launch: existing,
-        titles: await replayLaunchTitles(this.repository, actor.tenantId, existing, prepared.requestFingerprint),
-        replayed: true,
-      };
+      const titles = await replayLaunchTitles(this.repository, actor.tenantId, existing, prepared.requestFingerprint);
+      await this.assertReplayTitlesVisible(actor, titles);
+      return { launch: existing, titles, replayed: true };
     }
 
     // (4) pré-checagem de período (erro rápido; a trava REAL é a shared dentro da unidade).
@@ -480,11 +478,9 @@ export class FinancialTitleService {
         // Relê o vencedor e classifica pela impressão digital (replay × 409). Nada mais é escrito.
         const winner = await ctx.launches.findByKey(actor.tenantId, actor.userId, clientActionId);
         if (!winner) throw clientActionConflictError();
-        return {
-          launch: winner,
-          titles: await replayLaunchTitles(ctx.titles, actor.tenantId, winner, prepared.requestFingerprint),
-          replayed: true,
-        };
+        const titles = await replayLaunchTitles(ctx.titles, actor.tenantId, winner, prepared.requestFingerprint);
+        await this.assertReplayTitlesVisible(actor, titles);
+        return { launch: winner, titles, replayed: true };
       }
       const party = await this.resolveLaunchParty(ctx, actor, prepared);
       const titles: FinancialTitle[] = [];
@@ -564,13 +560,19 @@ export class FinancialTitleService {
     const existing = await launchRepository.findByKey(actor.tenantId, actor.userId, clientActionId);
     if (existing) {
       const [title] = await replayLaunchTitles(this.repository, actor.tenantId, existing, requestFingerprint);
-      if (title) return { title, replayed: true };
+      if (title) {
+        await this.assertReplayTitlesVisible(actor, [title]);
+        return { title, replayed: true };
+      }
     }
     // E1-3 — janela da chave LEGADA: título criado ANTES do merge com a mesma chave pelo MESMO ator.
     // A consulta filtra por tenant + ator + client_action_id. Devolve o título do ator como replay;
     // título de outro ator não é replay e o ator cria o próprio.
     const legacy = await this.repository.findFirstByClientActionId(actor.tenantId, actor.userId, clientActionId);
-    if (legacy) return { title: legacy, replayed: true };
+    if (legacy) {
+      await this.assertReplayTitlesVisible(actor, [legacy]);
+      return { title: legacy, replayed: true };
+    }
 
     // (4) pré-checagem de período (erro rápido).
     await this.assertPeriodOpen(actor.tenantId, baseInput.competencia);
@@ -1248,6 +1250,17 @@ export class FinancialTitleService {
     if (yardId !== undefined && !linked.includes(yardId)) throw accountNotLinkedToYardError();
   }
 
+  // B-SEG-FIN-PATIO (F2 §4.3-4bis) — repetição de chave só devolve título VISÍVEL: título achado fora
+  // do alcance de hoje (e este pedido não traz pátio) vira 409, sem devolver o título (o 404 yard_not_found
+  // do pátio perdido ESCRITO já saiu antes, no resolveTitleYard).
+  private async assertReplayTitlesVisible(actor: FinancialTitleActorContext, titles: readonly FinancialTitle[]): Promise<void> {
+    const scope = await this.actorScope(actor);
+    if (scope === undefined) return;
+    for (const title of titles) {
+      if (!canSeeFinancialRow(scope, title.yardId)) throw clientActionConflictError();
+    }
+  }
+
   // CHOKEPOINT reutilizável (D-Ω4-A3): consulta financial_period_closes por (tenant_id, period=competencia).
   // period ∈ {closing, closed} → 422 period_closed (guard M2, Ω4-6). Desde o Ω4-6 o endpoint de fechar POVOA a
   // tabela e o guard BLOQUEIA de verdade (reconcile NÃO passa por aqui → fica exento, D-Ω4-5-RECONCILE-META).
@@ -1446,8 +1459,10 @@ function buildNormalizedLaunchRequest(
     financial_category_id: input.financialCategoryId ?? null,
     origin_category_id: input.originCategoryId ?? null,
     document_type_id: input.documentTypeId ?? null,
-    // Só entra quando informado: a impressão dos pedidos anteriores ao B-J4 não muda.
-    ...(input.yardId === undefined ? {} : { yard_id: input.yardId }),
+    // Só entra quando informado: a impressão dos pedidos anteriores ao B-J4 não muda. B-SEG-FIN-PATIO
+    // (C-08) — a impressão digital usa o pátio PEDIDO, nunca o resolvido: a mesma chave com outro pátio
+    // é 409; `null` escrito entra como nulo; campo ausente mantém a impressão de hoje.
+    ...(body.yard_id === undefined && body.yardId === undefined ? {} : { yard_id: body.yard_id ?? body.yardId }),
     total_centavos: totalCentavos,
     installments: grades.map((grade) => ({
       number: grade.number,
