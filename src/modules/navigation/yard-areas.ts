@@ -738,20 +738,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /inventory-items",
-    "POST /inventory-items",
-    "GET /inventory-items/:itemId",
-    "PATCH /inventory-items/:itemId",
     "GET /inventory-items/:itemId/custody-summary",
     "POST /inventory-items/abc-recalculate",
     "GET /inventory-items/consumption-ranking",
-    "GET /stock-movements",
-    "POST /stock-movements",
-    "GET /stock-movements/:movementId",
     "POST /stock-movements/:movementId/reverse",
-    "GET /cycle-counts",
     "POST /cycle-counts",
-    "GET /cycle-counts/:cycleCountId",
     "POST /cycle-counts/:cycleCountId/cancel",
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
@@ -1258,6 +1249,27 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PUT /parties/legal-entities/branches/:targetId/:partyId",
     "GET /parties/legal-entities/yards/:targetId",
     "PUT /parties/legal-entities/yards/:targetId/:partyId",
+  ]),
+  // Decisão do dono (D-DONO-2212-RODADA-12, item 4): quem é de um pátio vê a QUANTIDADE, que é da empresa inteira (o estoque
+  // não separa por pátio), sem custo nem preço. O serviço recusa preço no cadastro e todo movimento que não seja a entrada
+  // de compra. Ranking por valor, custódia, estorno, curva ABC e as gravações da contagem seguem trancados, acima.
+  ...area({
+    area: "estoque-quantidade", class: "ABERTA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
+    reach: [
+      "cycle_counts:read", "inventory_items:create", "inventory_items:read", "inventory_items:update",
+      "stock_movements:create", "stock_movements:read",
+    ],
+    evidence: "tests/b-seg-orcamento-estoque-patio-db.test.ts",
+  }, [
+    "GET /inventory-items",
+    "POST /inventory-items",
+    "GET /inventory-items/:itemId",
+    "PATCH /inventory-items/:itemId",
+    "GET /stock-movements",
+    "POST /stock-movements",
+    "GET /stock-movements/:movementId",
+    "GET /cycle-counts",
+    "GET /cycle-counts/:cycleCountId",
   ]),
   ...area({
     area: "material-do-tecnico", class: "ABERTA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",

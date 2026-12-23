@@ -121,7 +121,7 @@ function makeMovement(partial: Partial<StockMovement> & Pick<StockMovement, "id"
 }
 
 // ── Modal "Item" — abas Editar | Resumo | Movimentação + campos AutEM + inativar ─────────────
-async function renderItemModal(permissions: readonly string[]): Promise<string> {
+async function renderItemModal(permissions: readonly string[], costsVisible = true): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -139,7 +139,7 @@ async function renderItemModal(permissions: readonly string[]): Promise<string> 
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <InventoryItemFormModal item={makeItem()} context={{}} costsVisible onClose={() => {}} onSaved={() => {}} />
+            <InventoryItemFormModal item={makeItem()} context={{}} costsVisible={costsVisible} onClose={() => {}} onSaved={() => {}} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>
@@ -469,4 +469,48 @@ test("rótulos PT-BR dos tipos e custódia (Vincular/Desvincular/Base/Profission
   assert.equal(getCustodyTypeLabel("vehicle"), "Viatura");
   // O seletor de tipo da aba Movimentações segue com os 4 tipos base (link/unlink têm sub-modais próprios).
   assert.equal(STOCK_MOVEMENT_TYPE_OPTIONS.length, 4);
+});
+
+// ── B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — pessoa de um pátio: quantidade, sem custo ───────────
+test("Pessoa de um pátio: o formulário do item não mostra Compra, Venda nem Resumo", async () => {
+  const comCusto = await renderItemModal(["inventory_items:update"]);
+  const semCusto = await renderItemModal(["inventory_items:update"], false);
+  for (const marca of [/inventory-item-field-purchase-price/, /inventory-item-field-sale-price/, />\s*Resumo\s*</]) {
+    assert.match(comCusto, marca);
+    assert.doesNotMatch(semCusto, marca);
+  }
+  assert.match(semCusto, /inventory-item-field-min-quantity|Estoque mínimo/);
+});
+
+test("Pessoa de um pátio: só a entrada aparece; vincular, saída, desvincular e estornar não", () => {
+  const html = renderToString(
+    <ItemMovementsPanel
+      item={makeItem({ costsVisible: false })}
+      movements={[makeMovement({ id: "mv-1", type: "entrada", quantidadeSinalizada: 50 })]}
+      loading={false}
+      error={null}
+      canCreateMovement
+      operatorNameById={new Map()}
+      vehiclePlateById={new Map()}
+      reversingId={null}
+      onReverse={() => {}}
+      onOpenEntry={() => {}}
+      onOpenLink={() => {}}
+      onOpenExit={() => {}}
+      onOpenUnlink={() => {}}
+    />,
+  );
+  assert.match(html, /Registrar entrada de estoque/);
+  assert.doesNotMatch(html, /Vincular estoque|Registrar saída|Desvincular estoque|Estornar/);
+});
+
+test("Pessoa de um pátio: o formulário de movimento só oferece a entrada", async () => {
+  const { StockMovementFormModal } = await import("../src/modules/inventory/components/StockMovementFormModal");
+  const montar = (costsVisible: boolean) =>
+    renderToString(
+      <StockMovementFormModal items={[makeItem()]} workOrders={[]} vehicles={[]} context={{}} costsVisible={costsVisible} onClose={() => {}} onSaved={() => {}} />,
+    );
+  assert.match(montar(true), /value="ajuste"/);
+  assert.match(montar(false), /value="entrada"/);
+  assert.doesNotMatch(montar(false), /value="(ajuste|saida|consumo)"/);
 });

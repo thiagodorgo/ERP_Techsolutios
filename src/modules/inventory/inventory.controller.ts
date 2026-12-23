@@ -35,8 +35,8 @@ export class InventoryController {
 
   async createItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.createItem(actor, request.body ?? {});
     const costsVisible = await service.resolveCostsVisible(actor);
+    const item = await service.createItem(actor, request.body ?? {});
 
     await recordRequestAuditBestEffort(request, {
       action: "inventory_item.created",
@@ -71,8 +71,8 @@ export class InventoryController {
   async updateItem(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const item = await service.updateItem(actor, readRouteParam(request.params.itemId), body);
     const costsVisible = await service.resolveCostsVisible(actor);
+    const item = await service.updateItem(actor, readRouteParam(request.params.itemId), body);
 
     const deactivating = body.is_active === false || body.isActive === false;
 
@@ -154,8 +154,8 @@ export class InventoryController {
 
   async createMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const outcome = await service.createMovement(actor, request.body ?? {});
     const costsVisible = await service.resolveCostsVisible(actor);
+    const outcome = await service.createMovement(actor, request.body ?? {});
 
     if (outcome.kind === "transfer") {
       const { from, to } = outcome.transfer;
@@ -207,12 +207,12 @@ export class InventoryController {
 
   async reverseMovement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const costsVisible = await service.resolveCostsVisible(actor);
     const movements = await service.reverseMovement(
       actor,
       readRouteParam(request.params.movementId),
       request.body ?? {},
     );
-    const costsVisible = await service.resolveCostsVisible(actor);
 
     await recordRequestAuditBestEffort(request, {
       action: "stock_movement.reversed",

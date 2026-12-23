@@ -606,6 +606,10 @@ test("T-OE-06 valor escondido aparece como traço", async () => {
   assert.equal("purchasePrice" in hiddenPayload, false);
   assert.equal("salePrice" in hiddenPayload, false);
 
+  // A tela mostra o traço, nunca R$ 0,00.
+  const { formatValor } = await import("../src/modules/inventory/inventory.adapter");
+  assert.equal(formatValor(restrictedItem?.avgCost), "—");
+
   // Quem VÊ custo continua enviando os campos (null limpa o preço).
   const visiblePayload = buildInventoryItemPayload({ ...draft, purchasePrice: 9.9 }, true) as Record<string, unknown>;
   assert.equal(visiblePayload.purchasePrice, 9.9);

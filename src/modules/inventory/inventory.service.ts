@@ -10,6 +10,7 @@ import { BASE_CUSTODY_LABEL, resolveActorStockCustody } from "./inventory.actor-
 import { deriveReorder, roundToDecimalPrecision, signQuantity } from "./inventory.calculations.js";
 import { InMemoryInventoryRepository, type InventoryRepository } from "./inventory.repository.js";
 import {
+  accessScopeUnavailable,
   costFieldsForbidden,
   custodyLookupUnavailableError,
   invalidCustodyError,
@@ -107,8 +108,9 @@ export type InventoryReferenceResolvers = {
   readonly resolveActorOperatorProfile?: (actor: InventoryActorContext) => Promise<ActorOperatorProfile | undefined>;
   /**
    * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolvedor do "enxerga custo/preço do estoque"
-   * (= alcance de organização inteira). AUSENTE = `true` (fail-open compatível com as suítes legadas
-   * em memória que montam o serviço sem escopo). Em produção o leitor canônico vai sempre ligado.
+   * (= alcance de organização inteira). AUSENTE = `true`: é o serviço INTERNO (baixa do abastecimento, suítes que
+   * montam o serviço à mão), que não responde a uma pessoa. As rotas usam `createDefaultInventoryService`, que
+   * liga sempre o leitor canônico.
    */
   readonly resolveCostsVisible?: ResolveCostsVisible;
 };
@@ -122,7 +124,7 @@ export class InventoryService {
   /**
    * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — o serviço devolve `costsVisible`: quem vê a
    * organização inteira enxerga custo/preço na resposta; o restrito por pátio/filial recebe `null`.
-   * Sem resolvedor (memória/suítes legadas) vale `true` — o comportamento antigo não muda.
+   * Quem grava lê ANTES de gravar: se a leitura do alcance falhar, nada foi gravado e repetir é seguro.
    */
   async resolveCostsVisible(actor: InventoryActorContext): Promise<boolean> {
     const resolver = this.references.resolveCostsVisible;
@@ -297,6 +299,10 @@ export class InventoryService {
   async createMovement(actor: InventoryActorContext, body: RawRecord): Promise<CreateMovementOutcome> {
     const itemId = parseRequiredUuid(body.item_id ?? body.itemId, "itemId");
     const type = parseMovementType(body.type);
+
+    // B-SEG-ORCAMENTO-ESTOQUE-PATIO — a rota abre ao restrito só para a entrada de compra. Saída, consumo, ajuste e
+    // vínculo mexem no estoque da empresa inteira, e o custo avulso deles muda o valor consumido.
+    if (type !== "entrada" && !(await this.resolveCostsVisible(actor))) throw organizationScopeRequired(); // so entrada
 
     if (type === "link" || type === "unlink") {
       const transfer = await this.createTransferMovement(actor, itemId, type, body);
@@ -872,8 +878,8 @@ export function createActorOperatorProfileResolver(
 /**
  * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolve "enxerga custo/preço do estoque" sobre o LEITOR CANÔNICO
  * do alcance efetivo (`readEffectiveReach*`, nunca a leitura crua — REGRAS-DEV-2312). `true` = alcance de organização
- * inteira. Em memória (teste/dev) não há alcance gravado: fail-open `true` para preservar as suítes legadas. A falha de
- * leitura do alcance PROPAGA (a rota responde 503, nunca "vê tudo" de graça).
+ * inteira. Em memória (teste e desenvolvimento; `src/config/env.ts` a recusa em produção) não há alcance gravado, como na
+ * trava por pátio. Falha na leitura vira 503: nunca "vê tudo" por falha.
  */
 export async function resolveCostsVisibleForActor(actor: {
   readonly tenantId: string;
@@ -881,9 +887,11 @@ export async function resolveCostsVisibleForActor(actor: {
 }): Promise<boolean> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return true;
 
-  const scope = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
-
-  return scope.organizationWide;
+  try {
+    return (await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId })).organizationWide;
+  } catch {
+    throw accessScopeUnavailable();
+  }
 }
 
 /**

@@ -196,9 +196,12 @@ export function InventoryItemFormModal({
             <button type="button" role="tab" aria-selected={tab === "editar"} style={tabButtonStyle(tab === "editar")} onClick={() => setTab("editar")}>
               Editar
             </button>
-            <button type="button" role="tab" aria-selected={tab === "resumo"} style={tabButtonStyle(tab === "resumo")} onClick={() => setTab("resumo")}>
-              Resumo
-            </button>
+            {/* O resumo por custódia abrange a empresa inteira: o servidor o recusa a quem é de um pátio. */}
+            {costsVisible ? (
+              <button type="button" role="tab" aria-selected={tab === "resumo"} style={tabButtonStyle(tab === "resumo")} onClick={() => setTab("resumo")}>
+                Resumo
+              </button>
+            ) : null}
             <button
               type="button"
               role="tab"

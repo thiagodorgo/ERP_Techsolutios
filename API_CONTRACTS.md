@@ -1084,6 +1084,17 @@ Fonte: `inventory/inventory.routes.ts` (+ `cycle-count.routes.ts`).
 | GET/POST | `/cycle-counts` (+ `/:id`, `/:id/entries/:entryId`, `/:id/close`, `/:id/cancel`) | `cycle_counts:read` / `:create` | Contagens cíclicas de inventário. |
 | GET | `/mobile/technician/stock` | `inventory.read` | B-SAN3-15a: o estoque sob a responsabilidade do **ator** (contrato abaixo). |
 
+**Custo do estoque só para quem vê a empresa inteira (B-SEG-ORCAMENTO-ESTOQUE-PATIO, PR 1).** Quem é de um pátio ou de uma
+filial entra em itens (lista, detalhe, criar, alterar), movimentos (lista, detalhe, entrada) e leitura da contagem, e vê as
+quantidades. Para essa pessoa:
+
+- `avgCost`, `purchasePrice`, `salePrice`, `unitCost` e `totalVarianceValue` vêm `null`, nunca zero, também nas respostas de
+  gravação. `costsVisible` (no item e no topo da lista de itens) diz se os valores aparecem.
+- Criar ou alterar item com preço ou custo no corpo, mesmo `null`: 403 `cost_fields_forbidden`, nada gravado.
+- `POST /stock-movements` aceita só `entrada`; os outros tipos: 403 `organization_scope_required`.
+- `consumption-ranking`, `custody-summary`, `abc-recalculate`, estorno e gravações da contagem: 403 `area_needs_whole_company`.
+- Se o alcance não puder ser lido: 503 `access_scope_unavailable`, nada gravado.
+
 **Estoque do técnico (`technician_stock@2026-11.b-san3-15a`, B-SAN3-15a, plano `plano-B-SAN3-15-v2.md` §2.1):**
 - A custódia é escolhida pelo **servidor**, pelo ator autenticado (organização e usuário do token); query, corpo e cabeçalho de usuário são ignorados. Com token, o `X-Tenant-Id` não troca a organização. Ator com cadastro de profissional **ativo** → a custódia profissional dele (`kind: "professional"`, `label` = nome do profissional); ator **sem** cadastro ativo e com papel `tenant_wide` (o gerente; Pergunta 5 (a), resposta do dono de 11/11) → a BASE (`kind: "base"`, `label: "Base da organização"`); qualquer outro ator → `custody: null`, `items: []` (vazio honesto, 200).
 - Resposta: `{ data: { custody: { kind, label } | null, items: [{ itemId, sku, name, unit, available }], generatedAt } }`. Só itens **ativos** com saldo **> 0** na custódia; `available` é número (decimal). Nunca leva `tenant_id`, id de perfil, ids de custódia nem custo (§2.8).

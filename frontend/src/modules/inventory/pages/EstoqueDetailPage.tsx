@@ -325,7 +325,7 @@ export function EstoqueDetailPage() {
           key={item.id}
           item={item}
           context={context}
-          costsVisible={item.costsVisible ?? true}
+          costsVisible={item.costsVisible}
           onClose={() => setItemFormOpen(false)}
           onSaved={() => {
             setItemFormOpen(false);
@@ -341,6 +341,7 @@ export function EstoqueDetailPage() {
           workOrders={workOrders}
           vehicles={vehicles}
           context={context}
+          costsVisible={item.costsVisible}
           onClose={() => setMovementFormOpen(false)}
           onSaved={() => {
             setMovementFormOpen(false);

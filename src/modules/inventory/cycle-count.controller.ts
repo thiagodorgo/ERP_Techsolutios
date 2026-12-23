@@ -88,10 +88,8 @@ export class CycleCountController {
 
   async close(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const [report, costsVisible] = await Promise.all([
-      service.close(actor, readRouteParam(request.params.cycleCountId)),
-      resolveCostsVisibleForActor(actor),
-    ]);
+    const costsVisible = await resolveCostsVisibleForActor(actor);
+    const report = await service.close(actor, readRouteParam(request.params.cycleCountId));
 
     await recordRequestAuditBestEffort(request, {
       action: "cycle_count.closed",

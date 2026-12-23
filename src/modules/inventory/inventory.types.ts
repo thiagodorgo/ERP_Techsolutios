@@ -53,8 +53,7 @@ export type InventoryActorContext = {
 /**
  * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 4) — resolve se o ator ENXERGA custo/preço do estoque.
  * `true` = alcance de organização inteira (lê a empresa toda); `false` = restrito por pátio/filial (custo
- * vira `null` na resposta e custo enviado em create/update é recusado). SEM resolvedor o serviço assume
- * `true` (fail-open compatível com memória e com suítes legadas que montam o serviço sem escopo).
+ * vira `null` na resposta e custo enviado em create/update é recusado).
  */
 export type ResolveCostsVisible = (actor: InventoryActorContext) => Promise<boolean>;
 
@@ -578,19 +577,29 @@ export function costFieldsForbidden(): InventoryError {
     403,
     "FORBIDDEN",
     "cost_fields_forbidden",
-    "Este usuário não pode informar custo ou preço (alcance restrito por pátio/filial).",
+    "Só quem vê a empresa inteira informa custo ou preço.",
   );
 }
 
 /**
- * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — o ranking por valor (consumption-ranking) revela o valor
- * pela própria ordem; só quem vê a organização inteira consulta. 403 `organization_scope_required`.
+ * B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1, §3 item 5) — 403 `organization_scope_required`: o ranking por valor (a própria
+ * ordem já revela o valor) e os movimentos que não são entrada de compra.
  */
 export function organizationScopeRequired(): InventoryError {
   return new InventoryError(
     403,
     "FORBIDDEN",
     "organization_scope_required",
-    "Esta consulta revela valor pela ordem e exige alcance de organização inteira.",
+    "Só quem vê a empresa inteira pode fazer isto no estoque.",
+  );
+}
+
+/** O alcance da pessoa não pôde ser lido: a rota responde 503 e nada é mostrado nem gravado. */
+export function accessScopeUnavailable(): InventoryError {
+  return new InventoryError(
+    503,
+    "STOCK_UNAVAILABLE",
+    "access_scope_unavailable",
+    "Não foi possível conferir o seu acesso agora. Nada foi alterado; tente de novo.",
   );
 }

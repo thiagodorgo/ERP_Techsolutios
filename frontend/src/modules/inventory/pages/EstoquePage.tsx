@@ -146,6 +146,7 @@ export function EstoquePage() {
   // [] = janela sem consumo. Carregando começa true; sem contexto, nada se carrega.
   const [ranking, setRanking] = useState<ConsumptionRankingItem[] | null>(null);
   const [rankingCarregando, setRankingCarregando] = useState(true);
+  const [rankingNegado, setRankingNegado] = useState(false);
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState<string | null>(null);
 
   const context = useMemo(
@@ -163,7 +164,8 @@ export function EstoquePage() {
     async (background = false) => {
       if (!background) setRankingCarregando(true);
       const resultado = await listConsumptionRankingFromApi(context);
-      setRanking(resultado);
+      setRankingNegado(resultado === "negado");
+      setRanking(resultado === "negado" ? null : resultado);
       setRankingCarregando(false);
     },
     [context],
@@ -326,6 +328,8 @@ export function EstoquePage() {
     podeCriar: canCreateItem,
     podeMover: canCreateMovement,
     podeEditar: canUpdateItem,
+    // Curva ABC e contagem mexem na empresa inteira: quem é de um pátio não as executa (o servidor recusa).
+    podeRecalcularAbc: canUpdateItem && costsVisible,
     podeContar: canReadCycleCount,
     carregando: loading,
     erro: tab === "itens" ? error : tab === "movimentacoes" ? movementsError : null,
@@ -341,8 +345,9 @@ export function EstoquePage() {
     movimentos: movimentoRows,
     ranking,
     rankingCarregando,
+    rankingNegado,
     contagensNode: canReadCycleCount ? (
-      <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount} canManage={canCreateCycleCount} />
+      <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount && costsVisible} canManage={canCreateCycleCount && costsVisible} />
     ) : null,
     abaixoMinOnly: belowMinOnly,
     needsReorderOnly,
@@ -412,6 +417,7 @@ export function EstoquePage() {
           workOrders={workOrders}
           vehicles={vehicles}
           context={context}
+          costsVisible={costsVisible}
           onClose={() => setMovementFormOpen(false)}
           onSaved={() => {
             setMovementFormOpen(false);

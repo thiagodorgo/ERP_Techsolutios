@@ -191,6 +191,16 @@ test("T-08B-03: Estoque entrega A B C com ranking clicável e operações preser
     assert.equal(html.includes("Novo item"), true, `view ${letter}: o resto da tela segue inteiro`);
   }
 
+  // (8b) Ranking recusado a quem é de um pátio: diz que o acesso não é permitido; recalcular a curva ABC some.
+  for (const [letter, View] of VIEWS) {
+    const html = render(<View {...model({ ranking: null, rankingNegado: true, podeRecalcularAbc: false, itens: [{ ...ITEM, avgCost: null }] })} />);
+    assert.equal(html.includes("Acesso não permitido"), true, `view ${letter}: recusa dita`);
+    assert.equal(html.includes("Ranking de consumo indisponível"), false, `view ${letter}: recusa não é falha`);
+    assert.equal(html.includes("Recalcular ABC"), false, `view ${letter}: sem recalcular`);
+    assert.equal(html.includes("Editar"), true, `view ${letter}: editar segue`);
+    assert.equal(html.includes("R$ 0,00") || html.includes("R$\u00a00,00"), false, `view ${letter}: custo escondido não vira zero`);
+  }
+
   // (9) Ranking carregando: diz que está carregando, não inventa linha.
   for (const [, View] of VIEWS) {
     const html = render(<View {...model({ rankingCarregando: true, ranking: [] })} />);
