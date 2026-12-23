@@ -430,7 +430,9 @@ export function adaptSettleResult(response: unknown): SettleResult {
   const settledTotal = readString(record, ["settledTotal", "settled_total"]);
   const settledCount = readNumber(record, ["settledCount", "settled_count"]);
   // Dinheiro: resposta sem o total não prova que o ato foi registrado. Quem chama confere no servidor.
-  if (!settledTotal || !MONEY.test(settledTotal) || settledCount === undefined) throw new SettlementContractError();
+  const settlement = readRecord(record?.settlement);
+  const amount = settlement ? readString(settlement, ["amount"]) : null; // ACT_AMOUNT
+  if (!settledTotal || !MONEY.test(settledTotal) || settledCount === undefined || (amount !== null && !MONEY.test(amount ?? ""))) throw new SettlementContractError();
   const chargeIds = (readArray(record?.chargeIds) ?? readArray(record?.charge_ids) ?? [])
     .map((value) => (typeof value === "string" ? value : String(value)))
     .filter(Boolean);
@@ -439,10 +441,14 @@ export function adaptSettleResult(response: unknown): SettleResult {
     settledCount,
     estornoCount: readNumber(record, ["estornoCount", "estorno_count"]) ?? 0,
     chargeIds,
-    titleId: readString(readRecord(record?.settlement), ["titleId", "title_id"]) ?? null,
+    titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
+    amount: amount ?? null,
     replayed: record.replayed === true,
   };
 }
+
+/** O livro do processo soma mais do que entrou neste ato: houve pagamento antes, e ele tem rótulo próprio. */
+export const hasEarlierPayments = (result: SettleResult): boolean => result.settledTotal !== (result.amount ?? "0.00");
 
 /** Resposta da quitação fora do contrato: a tela mostra erro, nunca troca o que falta por zero. */
 export class SettlementContractError extends Error {
@@ -505,6 +511,8 @@ export function settlementRefusalMessage(reason: string | null | undefined, stat
       return "Não há mais nada em aberto neste veículo: o débito já foi quitado em outro registro. Confira os recebimentos antes de receber de novo.";
     case "duplicate_action":
       return "Este envio já tinha sido usado em outro registro. Confira os dados e registre de novo.";
+    case "settlement_reversed":
+      return "Ela foi estornada depois de registrada, e o débito voltou a ficar em aberto. Para receber, registre outra.";
     case "ledger_conflict_retry":
       return "Outra pessoa alterou os débitos deste veículo ao mesmo tempo, e nada foi gravado. Envie de novo.";
     case "settle_after_auction_list":

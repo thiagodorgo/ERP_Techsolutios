@@ -7,8 +7,8 @@ import { titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { useImpoundPayment } from "../../payments/useImpoundPayment";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { AMOUNT_NOT_AVAILABLE_MESSAGE, settlementRefusalMessage } from "../release.adapter";
-import type { ReleaseApiContext, SettlementPaymentMethod, SettlementPreview, SettleResult } from "../release.types";
+import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments, settlementRefusalMessage } from "../release.adapter";
+import type { RegisteredSettlement, ReleaseApiContext, SettlementPaymentMethod, SettlementPreview } from "../release.types";
 import { useSettlement, type SettlementNotice } from "../useSettlement";
 
 // B-FECHA-BALCAO-QUITACAO-TELA (fatia B) — quem atende o balcão avisa que o dinheiro já entrou. Tela-modelo:
@@ -63,7 +63,7 @@ export function QuitacaoModal({
   readonly context: ReleaseApiContext;
   readonly canViewReceipt: boolean;
   readonly canSeeOnlinePayment: boolean;
-  readonly onChanged: (result: SettleResult | null) => void;
+  readonly onChanged: (result: RegisteredSettlement | null) => void;
   readonly onClose: () => void;
 }) {
   const { preview, phase, notice, remaining, form, patchForm, submit, check, reload } = useSettlement({ context, processId: process.id, onChanged });
@@ -148,7 +148,7 @@ export function QuitacaoModal({
     if (phase.name === "checking") {
       return (
         <>
-          <Notice notice={{ tone: "info", title: "Conferindo no servidor", text: "A resposta do envio não chegou. A tela está vendo o que ficou registrado." }} />
+          <Notice notice={{ tone: "info", title: "Conferindo no servidor", text: "A tela está vendo o que ficou registrado do seu envio." }} />
           <Skeleton lines={3} />
         </>
       );
@@ -166,6 +166,18 @@ export function QuitacaoModal({
             <Button type="button" variant="secondary" onClick={close}>
               Fechar
             </Button>
+            {phase.action === "resend" ? (
+              <>
+                <Button type="button" variant="secondary" onClick={() => void check("stop")}>
+                  Desistir do envio
+                </Button>
+                {preview?.kind === "payment" ? (
+                  <Button type="button" variant="secondary" onClick={() => void check("change")}>
+                    Trocar a forma
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             <Button type="button" data-foco="" onClick={() => void (phase.action === "resend" ? submit() : check())}>
               {phase.action === "resend" ? "Enviar de novo" : "Conferir de novo"}
             </Button>
@@ -182,22 +194,24 @@ export function QuitacaoModal({
       );
     }
     if (phase.name === "done") {
-      const { result, body: sent } = phase;
+      const { result, body: sent, late } = phase;
       const currency = preview?.currency ?? "BRL";
       const method = methodOf(sent.payment_method);
       const receiptHref = canViewReceipt ? titleFocusHref(result.titleId) : null;
       return (
         <>
           <p className="quitacao__registrada" role="status">
-            <CheckCircle2 size={20} aria-hidden /> {result.replayed ? "Esta quitação já estava registrada. Nada entrou em dobro." : method ? "Quitação registrada" : "Acerto registrado"}
+            <CheckCircle2 size={20} aria-hidden /> {late ? "O envio anterior chegou ao servidor e foi registrado" : result.replayed ? "Esta quitação já estava registrada. Nada entrou em dobro." : method ? "Quitação registrada" : "Acerto registrado"}
           </p>
+          {late ? <Notice notice={{ tone: "warning", title: "Só este envio foi registrado", text: "Nada entrou em dobro. Se o pagamento entrou de outra forma, fale com o Financeiro para corrigir." }} /> : null}
           <div className="quitacao__colunas">
             <section className="quitacao__coluna">
-              <h3>{method ? "Total recebido" : "Sem valor a receber"}</h3>
-              {method ? <p className="quitacao__valor">{formatMoney(result.settledTotal, currency)}</p> : null}
+              <h3>{result.amount !== null ? "Total recebido" : "Sem valor a receber"}</h3>
+              {result.amount !== null ? <p className="quitacao__valor">{formatMoney(result.amount, currency)}</p> : null}
               <dl className="quitacao__fatos">
-                <Fact label="Cobranças quitadas">{result.settledCount}</Fact>
+                {result.amount !== null ? <Fact label="Cobranças quitadas">{result.chargeCount}</Fact> : null}
                 {result.estornoCount > 0 ? <Fact label="Diárias acertadas">{result.estornoCount}</Fact> : null}
+                {hasEarlierPayments(result) ? <Fact label={result.amount !== null ? "Total pago neste veículo, com este" : "Já pago antes neste veículo"}>{formatMoney(result.settledTotal, currency)}</Fact> : null}
               </dl>
             </section>
             {method ? (
@@ -234,6 +248,7 @@ export function QuitacaoModal({
     if (preview.kind === "nothing_due") {
       return (
         <>
+          {notice ? <Notice notice={notice} /> : null}
           <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
           <footer className="quitacao__rodape">{footerClose}</footer>
         </>

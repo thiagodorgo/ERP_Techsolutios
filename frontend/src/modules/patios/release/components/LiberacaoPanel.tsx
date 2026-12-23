@@ -27,7 +27,7 @@ import {
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, SettleResult, TransportInput } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
 import { useRelease } from "../useRelease";
 import { pendingSettlementKey, readPendingSettlement } from "../useSettlement";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
@@ -138,7 +138,7 @@ function ProcessReleasePanel({
   const [onlyPending, setOnlyPending] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
-  const [settleResult, setSettleResult] = useState<SettleResult | null>(null);
+  const [settleResult, setSettleResult] = useState<RegisteredSettlement | null>(null);
   const [settleOpen, setSettleOpen] = useState(false);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
   // Requisitos em gravação, por código. Cada requisito grava sozinho (não trava o painel inteiro) e fica
@@ -209,7 +209,7 @@ function ProcessReleasePanel({
   }
 
   // O débito mudou no servidor (por esta pessoa ou por outra): a liberação e a guia são relidas.
-  function handleSettled(result: SettleResult | null): void {
+  function handleSettled(result: RegisteredSettlement | null): void {
     if (result) setSettleResult(result);
     void reload(true);
     onDone();

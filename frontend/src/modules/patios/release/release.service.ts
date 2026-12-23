@@ -9,6 +9,7 @@ import {
   adaptSettlementPreview,
   adaptSettleResult,
   releaseActionErrorMessage,
+  SettlementContractError,
 } from "./release.adapter";
 import type {
   ApproveInput,
@@ -239,7 +240,10 @@ export async function settleCharges(context: ReleaseApiContext, processId: strin
       method: "POST",
       body,
     });
-    return adaptSettleResult(response);
+    const result = adaptSettleResult(response);
+    // Pagamento sem o valor do ato não prova o que entrou: quem chama confere no servidor.
+    if (body.payment_method !== undefined && result.amount === null) throw new SettlementContractError();
+    return result;
   } catch (error) {
     rethrow(error);
   }

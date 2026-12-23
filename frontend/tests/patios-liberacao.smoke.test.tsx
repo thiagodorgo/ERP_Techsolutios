@@ -239,7 +239,7 @@ test("QuitacaoPanel: com débito em aberto exibe o Total apurado, mas NÃO afirm
   assert.match(html, /Registrar quitação/);
   // Honestidade: nada de "quitação registrada"/"total quitado" antes de existir um resultado de settle.
   assert.doesNotMatch(html, /Quitação registrada/);
-  assert.doesNotMatch(html, /Total quitado/);
+  assert.doesNotMatch(html, /Recebido nesta quitação/);
 });
 
 test("QuitacaoPanel: sob reconciliação pendente o total é 'apurado' (memória de cálculo), não 'devido'", () => {
@@ -248,19 +248,20 @@ test("QuitacaoPanel: sob reconciliação pendente o total é 'apurado' (memória
   assert.doesNotMatch(html, /Total devido/);
 });
 
-test("QuitacaoPanel: após o settle exibe settledTotal + estornoCount REAIS do backend (BRL, sem float cru)", () => {
+test("QuitacaoPanel: após o settle exibe o valor DESTE ato, o total do veículo à parte e o estornoCount do backend (BRL, sem float cru)", () => {
   const html = renderToString(
     <QuitacaoPanel
       statement={settledStatement()}
-      settleResult={{ settledTotal: "150.00", settledCount: 1, estornoCount: 2, chargeIds: ["c1"], titleId: null, replayed: false }}
+      settleResult={{ settledTotal: "150.00", settledCount: 3, estornoCount: 2, chargeIds: ["c1"], titleId: null, amount: "40.00", chargeCount: 1, replayed: false }}
       canSettle
       busy={false}
       onSettle={() => {}}
     />,
   );
   assert.match(html, /Quitação registrada/);
-  assert.match(html, /Total quitado/);
-  assert.match(html, /150,00/);
+  assert.match(html, /Recebido nesta quitação<\/span><span>R\$\u00a040,00/);
+  assert.match(html, /1 encargo</);
+  assert.match(html, /Total pago neste veículo, com esta quitação: R\$\u00a0150,00/);
   assert.match(html, /2 estornos de reconciliação lançados/);
 });
 

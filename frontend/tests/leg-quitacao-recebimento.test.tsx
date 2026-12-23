@@ -371,11 +371,13 @@ test("titleId atravessa o adaptador e conciliação devolve null", () => {
   assert.equal(settled.titleId, TITLE_ID, "o id do recebimento criado chega à tela, exato");
   assert.deepEqual(settled.chargeIds, ["charge-1", "charge-2"], "chargeIds preservados");
   assert.equal(settled.settledTotal, "150.00");
+  assert.equal(settled.amount, "150.00", "o valor do ato vem do recibo, não do total do processo");
   assert.equal(settled.settledCount, 2);
   assert.equal(settled.estornoCount, 0);
 
   const reconciled = adaptSettleResult({ data: RECONCILIATION });
   assert.equal(reconciled.titleId, null, "conciliação (devido zero) não tem recebimento");
+  assert.equal(reconciled.amount, null, "e não recebeu nada");
   assert.deepEqual(reconciled.chargeIds, ["charge-9"]);
   assert.equal(reconciled.estornoCount, 1);
 

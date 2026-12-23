@@ -60,6 +60,9 @@ const settled = (over: Record<string, unknown> = {}) => ({
     ...over,
   },
 });
+/** Um ato de `amount` num veículo que já tinha pago antes: o livro do processo (`settledTotal`) é maior que o ato. */
+const settledAfterEarlier = (amount: string, settledTotal: string, over: Record<string, unknown> = {}) =>
+  settled({ settledTotal, settlement: { ...settled().data.settlement, amount }, ...over });
 const RECONCILED = settled({ settledTotal: "0.00", settledCount: 0, estornoCount: 2, settlement: null });
 
 const RELEASE = {
@@ -495,4 +498,232 @@ test("dinheiro: so com caixa aberto e data de hoje", async () => {
   assert.equal(sent()[0].occurred_at, "2026-12-22");
   assert.equal(sent()[0].payment_method, "cash");
   await view.unmount();
+});
+
+// ── Conserto da junta: valor DESTE ato, quitação desfeita e envio deixado de lado ─────────────────────────────────────
+
+const cardSays = (root: MiniDomNode) => text(root).replace(/\u00a0/g, " ");
+const AFTER_EARLIER = { ...PREVIEW, amount: "50.00", chargeCount: 1 };
+
+test("tela: com quitacao anterior, mostra o que entrou neste ato", async (t) => {
+  await t.test("pagamento: o valor e as cobranças são deste ato; o total do veículo tem rótulo próprio", async () => {
+    // 50,00 entram agora; o livro soma 350,00; o servidor carimbou 3 linhas, duas delas diárias estornadas.
+    const view = await sendPix({
+      previews: [preview({ ...AFTER_EARLIER, reversedDailyCount: 2 }), preview(NOTHING)],
+      settles: [ok(settledAfterEarlier("50.00", "350.00", { settledCount: 3, estornoCount: 2 }))],
+    });
+    assert.match(said(view.container), /Total recebidoR\$ 50,00/);
+    assert.match(said(view.container), /Cobranças quitadas1Diárias acertadas2/, "a diária estornada não é cobrança quitada");
+    assert.match(said(view.container), /Total pago neste veículo, com esteR\$ 350,00/);
+    await press(button(dialog(view.container)!, /^Fechar$/), "Fechar");
+    assert.match(cardSays(view.container), /Recebido nesta quitaçãoR\$ 50,00/);
+    assert.match(cardSays(view.container), /Quitação registrada1 encargo[^s]/);
+    assert.match(cardSays(view.container), /Total pago neste veículo, com esta quitação: R\$ 350,00/);
+    assert.doesNotMatch(cardSays(view.container), /Total quitado/);
+    await view.unmount();
+  });
+
+  await t.test("sem pagamento anterior, o total do veículo não aparece", async () => {
+    const view = await sendPix({ previews: [preview(PREVIEW), preview(NOTHING)], settles: [ok(settled())] });
+    assert.match(said(view.container), /Total recebidoR\$ 300,00/);
+    assert.doesNotMatch(said(view.container), /Total pago neste veículo/);
+    await view.unmount();
+  });
+
+  await t.test("depois de recarregar, a contagem continua a do envio, não a da prévia nova", async () => {
+    const before = await sendPix({ previews: [preview(AFTER_EARLIER)], settles: ["offline"] });
+    await before.unmount();
+    previews = [preview({ ...PREVIEW, amount: "80.00", chargeCount: 7 })];
+    settles = [ok(settledAfterEarlier("50.00", "350.00", { replayed: true, settledCount: 3, estornoCount: 2 }))];
+    const view = await mountPanel({ keepTab: true });
+    await open(view.container);
+    assert.match(said(view.container), /Total recebidoR\$ 50,00Cobranças quitadas1D/);
+    await view.unmount();
+  });
+
+  await t.test("acerto: nenhum valor recebido; o que já estava pago aparece como anterior", async () => {
+    previews = [preview(RECONCILE), preview(NOTHING)];
+    settles = [ok({ data: { ...RECONCILED.data, settledTotal: "100.00", settledCount: 2 } })];
+    const view = await mountPanel();
+    await open(view.container);
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Acerto registrado/);
+    assert.doesNotMatch(said(view.container), /Total recebido|Cobranças quitadas/);
+    assert.match(said(view.container), /Já pago antes neste veículoR\$ 100,00/);
+    await press(button(dialog(view.container)!, /^Fechar$/), "Fechar");
+    assert.match(cardSays(view.container), /Foi um acerto, sem valor recebido\.Já pago antes neste veículo: R\$ 100,00/);
+    assert.doesNotMatch(cardSays(view.container), /Recebido nesta quitação/);
+    await view.unmount();
+  });
+
+  await t.test("resposta de pagamento sem o valor do ato não vira registro", async () => {
+    for (const settlement of [null, { ...settled().data.settlement, amount: undefined }]) {
+      const view = await sendPix({ previews: [preview(PREVIEW)], settles: [ok(settled({ settlement }))] });
+      assert.doesNotMatch(said(view.container), RECORDED);
+      assert.match(said(view.container), /continua em aberto/);
+      await view.unmount();
+    }
+  });
+});
+
+test("tela: quitacao desfeita comeca outra, com chave nova", async (t) => {
+  await t.test("o reenvio de um ato estornado diz que foi desfeito e abre uma quitação nova", async () => {
+    const view = await sendPix({ previews: [preview(PREVIEW)], settles: ["offline", refusal(409, "settlement_reversed"), ok(settled())] });
+    await press(button(dialog(view.container)!, /Enviar de novo/), "Enviar de novo");
+    assert.match(said(view.container), /Esta quitação foi desfeita/);
+    assert.match(said(view.container), /foi estornada/);
+    assert.equal(button(dialog(view.container)!, /Enviar de novo/), undefined, "o envio antigo não volta a ser oferecido");
+    assert.equal(tabStorage.size, 0, "e não fica guardado");
+    assert.equal(Boolean(propsOf(method(view.container, "pix")).checked), false, "quem atende escolhe a forma de novo");
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.notEqual(sent()[2].client_action_id, sent()[0].client_action_id, "quitação nova, chave nova");
+    assert.match(said(view.container), RECORDED);
+    await view.unmount();
+  });
+
+  await t.test("desfeita e sem nada em aberto: diz as duas coisas", async () => {
+    const view = await sendPix({ previews: [preview(PREVIEW), preview(NOTHING)], settles: ["offline", refusal(409, "settlement_reversed")] });
+    assert.match(said(view.container), /Nada em aberto/);
+    assert.match(said(view.container), /foi estornada/);
+    assert.doesNotMatch(said(view.container), /outro registro/);
+    await view.unmount();
+  });
+});
+
+test("tela: envio que o servidor nao recebeu pode ser trocado ou deixado de lado, sem gravar duas vezes", async (t) => {
+  const lostPix = async () => {
+    const view = await sendPix({ previews: [preview(PREVIEW)], settles: ["offline"] });
+    assert.match(said(view.container), /Enviar de novo/);
+    return view;
+  };
+
+  await t.test("trocar a forma: o envio novo leva a MESMA chave, e o servidor só aceita um dos dois", async () => {
+    const view = await lostPix();
+    const reads = previewReads();
+    await press(button(dialog(view.container)!, /Trocar a forma/), "Trocar a forma");
+    assert.equal(previewReads(), reads + 1, "confere no servidor antes de largar o envio");
+    assert.equal(sent().length, 1, "trocar não envia");
+    assert.match(said(view.container), /Escolha de novo como o pagamento entrou/);
+    settles = [ok(settled())];
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.equal(sent()[1].payment_method, "card");
+    assert.equal(sent()[1].client_action_id, sent()[0].client_action_id, "a mesma chave: o pedido antigo, se chegar, é recusado");
+    assert.match(said(view.container), /Quitação registrada/);
+    assert.equal(tabStorage.size, 0);
+    await view.unmount();
+  });
+
+  await t.test("o pedido antigo chega antes do novo: a tela mostra o que entrou, e não o que foi escolhido", async () => {
+    const view = await lostPix();
+    await press(button(dialog(view.container)!, /Trocar a forma/), "Trocar a forma");
+    previews = [preview(NOTHING)];
+    settles = [refusal(409, "duplicate_action"), ok(settled({ replayed: true }))];
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.deepEqual(sent()[2], sent()[0], "pergunta com o pedido antigo, igual");
+    assert.match(said(view.container), /O envio anterior chegou ao servidor e foi registrado/);
+    assert.match(said(view.container), /Pix já recebido na conta/);
+    assert.match(said(view.container), /Nada entrou em dobro/);
+    assert.doesNotMatch(said(view.container), /Cartão/);
+    assert.equal(tabStorage.size, 0);
+    await view.unmount();
+  });
+
+  await t.test("a chave já tem registro e a resposta não vem: não afirma, e guarda tudo", async () => {
+    const view = await lostPix();
+    await press(button(dialog(view.container)!, /Trocar a forma/), "Trocar a forma");
+    settles = [refusal(409, "duplicate_action"), "offline"];
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Ainda sem confirmação/);
+    assert.doesNotMatch(said(view.container), RECORDED);
+    assert.ok(button(dialog(view.container)!, /Conferir de novo/));
+    assert.equal(tabStorage.size, 2, "o envio novo e o deixado de lado");
+    await view.unmount();
+  });
+
+  await t.test("o deixado de lado foi registrado e depois estornado: diz que foi desfeito, com chave nova", async () => {
+    const view = await lostPix();
+    await press(button(dialog(view.container)!, /Trocar a forma/), "Trocar a forma");
+    settles = [refusal(409, "duplicate_action"), refusal(409, "settlement_reversed"), ok(settled())];
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Esta quitação foi desfeita/);
+    await change(method(view.container, "card"), "card");
+    await submitTimes(view.container);
+    assert.notEqual(sent()[3].client_action_id, sent()[0].client_action_id);
+    await view.unmount();
+  });
+
+  await t.test("desistir: nada é enviado, o cartão volta ao normal e a chave fica guardada", async () => {
+    const view = await lostPix();
+    const [first] = sent();
+    await press(button(dialog(view.container)!, /Desistir do envio/), "Desistir do envio");
+    assert.equal(sent().length, 1);
+    assert.match(said(view.container), /Você desistiu deste envio/);
+    assert.match(said(view.container), /R\$ 300,00 continua em aberto/);
+    assert.doesNotMatch(said(view.container), NOT_RECORDED);
+    await press(button(dialog(view.container)!, /^Fechar$/), "Fechar");
+    assert.ok(button(view.container, /^Registrar quitação$/), "sem envio à espera de conferência");
+    await view.unmount();
+
+    // O mesmo valor em aberto: abre o formulário, avisa e não reenvia o antigo.
+    const again = await mountPanel({ keepTab: true });
+    await open(again.container);
+    assert.equal(sent().length, 0, "o pedido antigo não é repetido: poderia entrar agora");
+    assert.match(said(again.container), /Há um envio anterior que você deixou de lado/);
+    settles = [ok(settled())];
+    await change(method(again.container, "transfer"), "transfer");
+    await submitTimes(again.container);
+    assert.equal(sent()[0].client_action_id, first.client_action_id, "a mesma chave, mesmo depois de recarregar");
+    await again.unmount();
+  });
+
+  await t.test("o pedido chega depois da desistência: ao abrir, a tela conta o que entrou", async () => {
+    const view = await lostPix();
+    const [first] = sent();
+    await press(button(dialog(view.container)!, /Desistir do envio/), "Desistir do envio");
+    await view.unmount();
+    previews = [preview(NOTHING)];
+    settles = [ok(settled({ replayed: true }))];
+    const again = await mountPanel({ keepTab: true });
+    await open(again.container);
+    assert.deepEqual(sent(), [first]);
+    assert.match(said(again.container), /O envio anterior chegou ao servidor e foi registrado/);
+    await again.unmount();
+  });
+
+  await t.test("sem conseguir perguntar pelo antigo: avisa e continua guardando", async () => {
+    const view = await lostPix();
+    await press(button(dialog(view.container)!, /Desistir do envio/), "Desistir do envio");
+    await view.unmount();
+    previews = [preview(NOTHING)];
+    settles = ["offline"];
+    const again = await mountPanel({ keepTab: true });
+    await open(again.container);
+    assert.match(said(again.container), /Não foi possível conferir agora se ele entrou/);
+    assert.equal(tabStorage.size, 1);
+    await again.unmount();
+  });
+
+  await t.test("sem a confirmação do servidor não dá para largar o envio", async () => {
+    const view = await lostPix();
+    previews = ["offline"];
+    await press(button(dialog(view.container)!, /Trocar a forma/), "Trocar a forma");
+    assert.match(said(view.container), /não foi possível confirmar/i);
+    assert.equal(button(dialog(view.container)!, /Trocar a forma|Desistir do envio/), undefined);
+    assert.equal(tabStorage.size, 1);
+    await view.unmount();
+
+    // O débito mudou no meio: quem decide é o servidor, com o mesmo pedido.
+    const changed = await lostPix();
+    previews = [preview(NOTHING)];
+    settles = [ok(settled({ replayed: true }))];
+    await press(button(dialog(changed.container)!, /Desistir do envio/), "Desistir do envio");
+    assert.deepEqual(sent()[1], sent()[0]);
+    assert.match(said(changed.container), /já estava registrada/);
+    await changed.unmount();
+  });
 });
