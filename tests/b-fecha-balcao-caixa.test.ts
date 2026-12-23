@@ -26,6 +26,8 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
 import { LEGACY_FIXED_ACCESS_PROFILES } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
 const connectionString = process.env.DATABASE_URL?.trim() ?? "";
@@ -78,8 +80,8 @@ async function buildHarness(): Promise<Harness> {
 
   const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos] = await Promise.all([
     import("../src/app.js"),
-    import("../src/modules/core-saas/prisma-core-saas.service.js"),
-    import("../src/modules/core-saas/prisma-core-saas.store.js"),
+    import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+    import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
     import("../src/modules/core-saas/repositories/index.js"),
   ]);
   const service = new PrismaCoreSaasService(
@@ -98,13 +100,28 @@ async function buildHarness(): Promise<Harness> {
   return { baseUrl, admin, server, role, tenantIds: [] };
 }
 
+/** O papel da fixture nasce só com a chave: aqui ele recebe no banco as permissões do catálogo. */
+async function concederCatalogo(admin: PrismaClient, roleId: string, roleKey: string): Promise<void> {
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const keys = (ROLE_PERMISSIONS as Record<string, readonly string[]>)[roleKey];
+  assert.ok(keys, `papel ${roleKey} fora do catálogo`);
+  const ids: string[] = [];
+  for (const key of keys) ids.push((await ensurePermission(admin, key)).id);
+  await admin.rolePermission.createMany({
+    data: ids.map((permission_id) => ({ role_id: roleId, permission_id })),
+    skipDuplicates: true,
+  });
+}
+
 type Org = { tenantId: string; email: string; password: string };
 
 async function loginAs(h: Harness, org: Org): Promise<Record<string, string>> {
-  const reply = await requestJson(h.baseUrl, "/api/v1/auth/login", {
+  let reply: { status: number; body: any } = await requestJson(h.baseUrl, "/api/v1/auth/login", {
     method: "POST",
     body: { tenantId: org.tenantId, email: org.email, password: org.password },
   });
+  // Quem quita mexe com dinheiro e entra com o segundo fator: o teste atravessa o desafio pela API.
+  if (reply.status === 401) reply = await completarSegundoFator(h.baseUrl, org.email, reply.body.error);
   assert.equal(reply.status, 200, `login falhou: ${JSON.stringify(reply.body)}`);
   const data = reply.body.data as { access_token?: string } | undefined;
   assert.ok(data?.access_token, `token de sessão ausente: ${JSON.stringify(reply.body)}`);
@@ -150,6 +167,7 @@ if (!connectionString) {
         roleKey,
       });
       h.tenantIds.push(org.tenantId);
+      await concederCatalogo(h.admin, org.roleId, roleKey);
       // O balcão funciona SÓ com o módulo de pátios ligado (CA-17): Financeiro desligado.
       await h.admin.tenant.update({
         where: { id: org.tenantId },

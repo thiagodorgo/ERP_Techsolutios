@@ -29,6 +29,8 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
@@ -73,8 +75,8 @@ async function buildHarness(): Promise<Harness> {
 
   const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos] = await Promise.all([
     import("../src/app.js"),
-    import("../src/modules/core-saas/prisma-core-saas.service.js"),
-    import("../src/modules/core-saas/prisma-core-saas.store.js"),
+    import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+    import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
     import("../src/modules/core-saas/repositories/index.js"),
   ]);
   const service = new PrismaCoreSaasService(
@@ -98,14 +100,29 @@ async function harness(): Promise<Harness> {
   return cached;
 }
 
+/** O papel da fixture nasce só com a chave: aqui ele recebe no banco as permissões do catálogo. */
+async function concederCatalogo(admin: Db, roleId: string, roleKey: string): Promise<void> {
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const keys = (ROLE_PERMISSIONS as Record<string, readonly string[]>)[roleKey];
+  assert.ok(keys, `papel ${roleKey} fora do catálogo`);
+  const ids: string[] = [];
+  for (const key of keys) ids.push((await ensurePermission(admin, key)).id);
+  await admin.rolePermission.createMany({
+    data: ids.map((permission_id) => ({ role_id: roleId, permission_id })),
+    skipDuplicates: true,
+  });
+}
+
 async function loginAs(
   h: Harness,
   org: { tenantId: string; email: string; password: string },
 ): Promise<Record<string, string>> {
-  const reply = await requestJson(h.baseUrl, "/api/v1/auth/login", {
+  let reply: { status: number; body: any } = await requestJson(h.baseUrl, "/api/v1/auth/login", {
     method: "POST",
     body: { tenantId: org.tenantId, email: org.email, password: org.password },
   });
+  // Quem quita mexe com dinheiro e entra com o segundo fator: o teste atravessa o desafio pela API.
+  if (reply.status === 401) reply = await completarSegundoFator(h.baseUrl, org.email, reply.body.error);
   assert.equal(reply.status, 200, `login falhou: ${JSON.stringify(reply.body)}`);
   const token = (reply.body.data as { access_token?: string } | undefined)?.access_token;
   assert.ok(token, "token de sessão ausente");
@@ -142,6 +159,7 @@ async function seedCounter(
     roleKey: opts.roleKey ?? "legacy_release_operator",
   });
   h.tenantIds.push(org.tenantId);
+  await concederCatalogo(h.admin, org.roleId, opts.roleKey ?? "legacy_release_operator");
   await h.admin.tenant.update({
     where: { id: org.tenantId },
     data: { modules: opts.modules ?? ["patios"] },
@@ -321,8 +339,7 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   assert.equal(foraDoEscopo.status, 404);
   assert.equal(reasonOf(foraDoEscopo), "cash_session_not_found");
 
-  // Sessão de OUTRA conta do mesmo pátio → 404 no detalhe e no fechamento.
-  // Nasce fechada de propósito: só pode haver uma sessão aberta por pátio.
+  // Caixa ABERTO de OUTRA conta do mesmo pátio (o do Financeiro) → 404 no detalhe e no fechamento.
   const accountB = await h.admin.financialAccount.create({
     data: { tenant_id: c.tenantId, name: "Caixa B" },
   });
@@ -331,15 +348,9 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
       tenant_id: c.tenantId,
       yard_id: c.yardId,
       account_id: accountB.id,
-      status: "closed",
+      status: "open",
       opening_amount: 10,
-      expected_amount: 10,
-      counted_amount: 10,
-      difference_amount: 0,
       opened_by: c.userId,
-      opened_at: new Date(),
-      closed_by: c.userId,
-      closed_at: new Date(),
     },
   });
   const detalheB = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${sB.id}`, { headers: c.headers });
@@ -352,6 +363,17 @@ test("caixa: so o patio e a conta de quem atende", opcoes(120_000), async () => 
   });
   assert.equal(closeB.status, 404);
   assert.equal(reasonOf(closeB), "cash_session_not_found");
+  assert.equal((await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: sB.id } })).status, "open");
+  // Aberto DEPOIS do caixa do balcão, e mesmo assim o quadro mostra o da conta do pátio.
+  const quadroComDois = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers });
+  assert.equal(boardOf(quadroComDois)[0]?.current?.id, s1);
+  // Pátio desativado segue no quadro enquanto tem caixa a fechar, e sai dele depois.
+  await h.admin.yard.update({ where: { id: c.yardId }, data: { active: false } });
+  const quadroInativo = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: c.headers });
+  assert.equal(boardOf(quadroInativo)[0]?.current?.id, s1);
+  await h.admin.yard.update({ where: { id: other.yardId }, data: { active: false } });
+  const quadroSemPatio = await requestJson(h.baseUrl, "/api/v1/yard-cash-sessions", { headers: other.headers });
+  assert.deepEqual(boardOf(quadroSemPatio), []);
 
   // Sessão fantasma → 404.
   const ghost = randomUUID();
@@ -662,6 +684,77 @@ test("caixa: receber enquanto fecha nao deixa dinheiro fora", opcoes(180_000), a
       "entrada recusada não pode deixar linha escrita",
     );
   }
+});
+
+test("caixa: dinheiro na quitacao so com o caixa do patio aberto", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  // Processo do pátio com uma cobrança em aberto, semeado como administrador do banco.
+  const [profile] = await h.admin.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
+    VALUES (${c.tenantId}::uuid, 'Perfil do balcão', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
+  const [process] = await h.admin.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+    VALUES (${c.tenantId}::uuid, ${profile!.id}::uuid, ${c.yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
+    RETURNING id`;
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const lancador = {
+    tenantId: c.tenantId,
+    userId: c.userId,
+    roles: ["manager"],
+    permissions: ["charging:create", "impound:read"],
+  } as never;
+  await (await createDefaultChargeService()).createManual(lancador, process!.id, {
+    kind: "ADDITIONAL",
+    quantity: "1",
+    unit_amount: "150.00",
+  });
+
+  // Chamada direta de quem atende, sem passar pela tela.
+  const quitar = () =>
+    requestJson(h.baseUrl, `/api/v1/impound-processes/${process!.id}/charges/settle`, {
+      method: "POST",
+      headers: c.headers,
+      body: { account_id: c.accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() },
+    });
+  const gravados = async () => ({
+    lancamentos: await h.admin.financialEntry.count({ where: { tenant_id: c.tenantId } }),
+    titulos: await h.admin.financialTitle.count({ where: { tenant_id: c.tenantId } }),
+    emAberto: await h.admin.processCharge.count({ where: { tenant_id: c.tenantId, settled_at: null } }),
+  });
+
+  const antes = await gravados();
+  const semCaixa = await quitar();
+  assert.equal(semCaixa.status, 422, `sem caixa: ${JSON.stringify(semCaixa.body)}`);
+  assert.equal(reasonOf(semCaixa), "cash_session_required");
+  assert.deepEqual(await gravados(), antes, "a recusa não pode gravar nada");
+
+  // Com o caixa aberto pela própria pessoa, entra no caixa com o nome dela.
+  const s = await openCash(h, c, "50.00");
+  const comCaixa = await quitar();
+  assert.equal(comCaixa.status, 200, `com caixa: ${JSON.stringify(comCaixa.body)}`);
+  const d = detailOf(await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}`, { headers: c.headers }));
+  assert.equal(d.expected, "200.00");
+  assert.deepEqual(
+    d.receipts.map((r) => [r.amount, r.receivedBy, r.origin]),
+    [["150.00", "Atendente Um", "settlement"]],
+  );
+  assert.equal(d.otherInflow, "0.00");
+
+  // Fechado o caixa, dinheiro volta a ser recusado.
+  const fecha = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${s}/close`, {
+    method: "POST",
+    headers: c.headers,
+    body: { counted_amount: "200.00" },
+  });
+  assert.equal(fecha.status, 200);
+  const avulso = await requestJson(h.baseUrl, `/api/v1/impound-processes/${process!.id}/charges/settle`, {
+    method: "POST",
+    headers: c.headers,
+    body: { account_id: c.accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() },
+  });
+  assert.notEqual(avulso.status, 200, "nada em aberto e caixa fechado: não pode receber de novo");
+  assert.equal((await gravados()).lancamentos, 1);
 });
 
 test("caixa: virada do dia nao fecha o caixa", opcoes(120_000), async () => {
