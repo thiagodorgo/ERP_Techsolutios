@@ -1099,6 +1099,15 @@ export function deriveActiveHold(events: readonly CustodyEventItem[]): ActiveHol
   return null;
 }
 
+/** B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — de qual processo este anulado é repetido, lido do evento da anulação. */
+export function deriveDuplicateOf(events: readonly CustodyEventItem[]): string | null {
+  for (const item of events) {
+    const original = item.payload?.duplicateOfProcessId;
+    if (item.payload?.to === "CANCELLED" && typeof original === "string" && original) return original;
+  }
+  return null;
+}
+
 function coerceEventType(value: string | undefined): CustodyEventType {
   return value && EVENT_TYPES.includes(value as CustodyEventType) ? (value as CustodyEventType) : "STATUS_CHANGE";
 }

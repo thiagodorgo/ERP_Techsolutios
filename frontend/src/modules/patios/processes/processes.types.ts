@@ -791,5 +791,6 @@ export type ReentryReason = "ERROR_CORRECTION" | "CUSTODY_EXTENSION" | "NEW_REMO
 
 export type HoldProcessInput = { readonly foundation: string };
 export type ReleaseProcessHoldInput = { readonly reason: string; readonly documentReference: string };
-export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string };
+// `duplicateOfProcessId` só vai quando a pessoa marca "É repetido de outro processo" e escolhe o que fica.
+export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string; readonly duplicateOfProcessId?: string };
 export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };

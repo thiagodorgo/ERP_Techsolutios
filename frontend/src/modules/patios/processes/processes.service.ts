@@ -721,13 +721,36 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
 // As 4 rotas já existem no servidor (05a/05b), que é a autoridade: permissão própria, recorte de pátio e organização
 // (404 uniforme), estado e efeitos. A tela só molda, esconde e traduz a recusa (D7), nunca mostra o código interno.
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — o que impede anular um repetido, pelo código que o servidor manda junto do motivo.
+const DUPLICATE_VOID_MESSAGES: Readonly<Record<string, string>> = {
+  VOID_EFFECT_STAGE: "Só dá para anular como repetido o processo que ainda está em remoção ou recepção.",
+  VOID_EFFECT_PAYMENT: "Não é possível anular: o processo já tem pagamento registrado ou cobrança on-line em aberto.",
+  VOID_EFFECT_FISCAL_DOCUMENT: "Não é possível anular: o processo já tem nota fiscal emitida ou em emissão.",
+  VOID_EFFECT_NOTIFICATION: "Não é possível anular: o processo já tem notificação emitida.",
+  VOID_EFFECT_EXIT: "Não é possível anular: o processo já tem saída registrada.",
+  VOID_EFFECT_RELEASE: "Não é possível anular: o processo já tem liberação iniciada ou pedida.",
+  VOID_EFFECT_HOLD: "Não é possível anular: o processo está bloqueado.",
+  VOID_EFFECT_RESTRICTION: "Este processo tem restrição ativa. Registre a restrição no processo que fica e encerre a deste antes de anular.",
+  VOID_EFFECT_AUCTION: "Não é possível anular: o processo já está em leilão.",
+  VOID_EFFECT_EVIDENCE: "Não é possível anular: o processo já tem vistoria concluída, foto, pertence ou documento registrado, e isso é prova.",
+  VOID_EFFECT_ADJUSTMENT: "Este processo tem ajuste maior que a cobrança. Confira os lançamentos antes de anular.",
+};
+
 /** D7 — recusa do servidor em frase de negócio. */
-export function impoundActionErrorMessage(reason: string | null, status: number): string {
+export function impoundActionErrorMessage(reason: string | null, status: number, code: string | null = null): string {
   switch (reason) {
     case "void_effect_exists":
-      return "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
+      return DUPLICATE_VOID_MESSAGES[code ?? ""] ?? "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
     case "void_blocked_by_renajud":
       return "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.";
+    case "void_charge_permission_required":
+      return "Este processo tem cobrança. Para anulá-lo, é preciso também a permissão de lançar ajuste de cobrança.";
+    case "duplicate_not_same_fact":
+      return "Os dois processos não são a mesma entrada. Confira o pátio, a placa, o chassi e o horário das aberturas; se for o caso, ajuste as cobranças à mão.";
+    case "survivor_not_arrived":
+      return "O processo que fica ainda não tem a chegada registrada. Registre a chegada nele e tente de novo.";
+    case "void_retry":
+      return "A vaga mudou enquanto o processo era anulado. Nada foi gravado; tente de novo.";
     case "hold_already_active":
       return "O processo já está bloqueado.";
     case "hold_not_active":
@@ -754,15 +777,16 @@ export class ImpoundActionError extends Error {
   constructor(
     readonly status: number,
     readonly reason: string | null,
+    code: string | null = null,
   ) {
-    super(impoundActionErrorMessage(reason, status));
+    super(impoundActionErrorMessage(reason, status, code));
     this.name = "ImpoundActionError";
   }
 }
 
 function impoundActionError(error: unknown): ImpoundActionError {
   if (error instanceof ImpoundActionError) return error;
-  if (error instanceof ApiError) return new ImpoundActionError(error.status, error.reason ?? null);
+  if (error instanceof ApiError) return new ImpoundActionError(error.status, error.reason ?? null, error.code ?? null);
   return new ImpoundActionError(0, "network");
 }
 
@@ -800,7 +824,11 @@ export async function releaseProcessHold(context: ProcessesApiContext, processId
 /** POST /impound-processes/:id/void (impound:void), idempotente por `client_action_id`. */
 export async function voidProcess(context: ProcessesApiContext, processId: string, input: VoidProcessInput): Promise<void> {
   if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
-  const voidBody = { reason: input.reason.trim(), client_action_id: input.clientActionId };
+  const voidBody = {
+    reason: input.reason.trim(),
+    client_action_id: input.clientActionId,
+    ...(input.duplicateOfProcessId ? { duplicate_of_process_id: input.duplicateOfProcessId } : {}),
+  };
   try {
     await apiRequest<unknown>(actPath(processId, "void"), { ...context, method: "POST", body: voidBody });
   } catch (error) {

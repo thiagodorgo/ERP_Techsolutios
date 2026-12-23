@@ -103,11 +103,13 @@ test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de
 // ------------------------------------------------------------------------------------------------- C-3
 
 test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () => {
-  // createManualCharge({ : 2 na memória + 1 no serviço + 1 no impound-memória.
+  // createManualCharge({ : 2 na memória + 1 no serviço + 2 no impound-memória (entrada e anulação de repetido) + 1 no
+  // impound-banco (B-GRV-PROCESSO-ENTRADA-REENVIO F2). O repetido passa pela guarda fiscal do próprio createManualCharge.
   assert.deepEqual(tally(/createManualCharge\(\{/g), {
     [CH_MEMORY]: 2,
     [CH_SERVICE]: 1,
-    "src/modules/impound/impound.repository.ts": 1,
+    "src/modules/impound/impound.repository.ts": 2,
+    [IMP_PRISMA]: 1,
   });
   // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
