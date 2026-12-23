@@ -69,9 +69,9 @@ test("motivo, numero e nome nao vazam", async () => {
   const [detail] = await impound.listApprovalUndos(tenantId, processId);
   assert.equal(detail!.reason, SECRET.reason);
   const enriched = [{ ...event, approvalUndo: { ...detail!, samePersonReason: "SOZINHO-MARCADO" } }];
-  const reader = toCustodyEventListDto(enriched, false, false).items[0] as any;
+  const reader = toCustodyEventListDto(enriched, false, false, false).items[0] as any;
   assert.deepEqual([reader.approvalUndo.reason, reader.approvalUndo.samePersonReason], [null, null], "quem só consulta recebe os motivos vazios");
-  const actsHere = toCustodyEventListDto(enriched, false, true).items[0] as any;
+  const actsHere = toCustodyEventListDto(enriched, false, false, true).items[0] as any;
   assert.deepEqual([actsHere.approvalUndo.reason, actsHere.approvalUndo.samePersonReason], [SECRET.reason, "SOZINHO-MARCADO"]);
   assert.deepEqual(reader.payload, event.payload, "o conteúdo encadeado sai igual");
 
