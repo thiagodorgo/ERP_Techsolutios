@@ -144,9 +144,16 @@ export function isPositiveMoney(value: string | null | undefined): boolean {
   return Number.isFinite(amount) && amount > 0;
 }
 
-// Há saldo ao proprietário a movimentar? (settlement.ownerBalanceAmount > 0).
+// O servidor só manda os valores a quem pode ver dinheiro; o arremate existe em toda liquidação, logo a falta dele é a
+// falta do acesso.
+export function hasSettlementAmounts(settlement: SettlementDto): boolean {
+  return settlement.hammerAmount !== null;
+}
+
+// Há saldo ao proprietário a movimentar? (settlement.ownerBalanceAmount > 0). Sem os valores a tela não sabe: a ação
+// fica disponível e quem responde se há saldo é o servidor.
 export function hasOwnerBalance(settlement: SettlementDto): boolean {
-  return isPositiveMoney(settlement.ownerBalanceAmount);
+  return !hasSettlementAmounts(settlement) || isPositiveMoney(settlement.ownerBalanceAmount);
 }
 
 // Houve shortfall? (arremate < Σ despesas → tiers inferiores e saldo ficam 0). Informativo, honesto.
@@ -197,7 +204,7 @@ function adaptSettlement(input: Record<string, unknown> | undefined): Settlement
     id,
     processId: readString(input, ["processId", "process_id"]) ?? "",
     soldRound: readNumber(input, ["soldRound", "sold_round"]) ?? null,
-    hammerAmount: readMoney(input, ["hammerAmount", "hammer_amount"]) ?? "0.00",
+    hammerAmount: readMoney(input, ["hammerAmount", "hammer_amount"]) ?? null,
     auctionCostAmount: readMoney(input, ["auctionCostAmount", "auction_cost_amount"]) ?? null,
     removalStorageClaim: readMoney(input, ["removalStorageClaim", "removal_storage_claim"]) ?? null,
     ownerBalanceAmount: readMoney(input, ["ownerBalanceAmount", "owner_balance_amount"]) ?? null,
@@ -227,7 +234,7 @@ function adaptAllocation(input: unknown): SettlementAllocationDto | null {
     orderSeq: readNumber(item, ["orderSeq", "order_seq"]) ?? 0,
     beneficiaryKind: kind,
     beneficiaryLabel: readString(item, ["beneficiaryLabel"]) ?? getBeneficiaryLabel(kind),
-    amount: readMoney(item, ["amount"]) ?? "0.00",
+    amount: readMoney(item, ["amount"]) ?? null,
     claimAmount: readMoney(item, ["claimAmount", "claim_amount"]) ?? null,
     reference: readString(item, ["reference"]) ?? null, // já mascarada pelo backend (§2.8)
   };

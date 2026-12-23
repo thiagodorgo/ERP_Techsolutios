@@ -4,9 +4,11 @@ import { Chip } from "../../../../components/ui";
 import {
   formatMoney,
   getSettlementStatusTone,
+  hasSettlementAmounts,
   hasShortfall,
   splitCascade,
 } from "../settlement.adapter";
+import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../../release/release.adapter";
 import type { SettlementAllocationDto, SettlementDto } from "../settlement.types";
 
 // §11 — tabela da CASCATA §6º: linhas ordenadas por orderSeq (a ordem legal) → cada tier com valor RECLAMADO e
@@ -31,6 +33,7 @@ export function CascataTable({
   const { tiers, ownerBalance } = splitCascade(allocations);
   const currency = settlement.currency || "BRL";
   const shortfall = hasShortfall(settlement);
+  const showAmounts = hasSettlementAmounts(settlement);
 
   return (
     <div>
@@ -50,8 +53,12 @@ export function CascataTable({
             <tr>
               <th style={headCellStyle}>Ordem</th>
               <th style={headCellStyle}>Beneficiário</th>
-              <th style={numHead}>Reclamado</th>
-              <th style={numHead}>Alocado</th>
+              {showAmounts ? (
+                <>
+                  <th style={numHead}>Reclamado</th>
+                  <th style={numHead}>Alocado</th>
+                </>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -66,8 +73,12 @@ export function CascataTable({
                     {tier.reference ? <span style={refStyle}>{tier.reference}</span> : null}
                   </div>
                 </td>
-                <td style={numCell}>{tier.claimAmount != null ? formatMoney(tier.claimAmount, currency) : <span style={mutedStyle}>—</span>}</td>
-                <td style={numCell}>{formatMoney(tier.amount, currency)}</td>
+                {showAmounts ? (
+                  <>
+                    <td style={numCell}>{tier.claimAmount != null ? formatMoney(tier.claimAmount, currency) : <span style={mutedStyle}>—</span>}</td>
+                    <td style={numCell}>{formatMoney(tier.amount, currency)}</td>
+                  </>
+                ) : null}
               </tr>
             ))}
 
@@ -81,29 +92,37 @@ export function CascataTable({
                   <strong>{ownerBalance.beneficiaryLabel}</strong>
                   <span style={{ ...refStyle, display: "block" }}>Resíduo da cascata</span>
                 </td>
-                <td style={numCell}>
-                  <span style={mutedStyle}>—</span>
-                </td>
-                <td style={{ ...numCell, fontWeight: 700 }}>{formatMoney(ownerBalance.amount, currency)}</td>
+                {showAmounts ? (
+                  <>
+                    <td style={numCell}>
+                      <span style={mutedStyle}>—</span>
+                    </td>
+                    <td style={{ ...numCell, fontWeight: 700 }}>{formatMoney(ownerBalance.amount, currency)}</td>
+                  </>
+                ) : null}
               </tr>
             ) : null}
           </tbody>
-          <tfoot>
-            {/* PROVA VISUAL do I7: Σ das alocações == ARREMATE. Exibimos o hammerAmount CRU do DTO (a soma é
-                imposta pelo backend por construção — a UI não recalcula o total). */}
-            <tr>
-              <td style={{ ...cellStyle, borderTop: "2px solid #CBD5E1" }} colSpan={2}>
-                <strong style={{ fontSize: 14 }}>Σ das alocações = arremate</strong>
-                <span style={{ ...refStyle, display: "block" }}>Soma garantida pelo backend (invariante I7).</span>
-              </td>
-              <td style={{ ...numCell, borderTop: "2px solid #CBD5E1" }} />
-              <td style={{ ...numCell, borderTop: "2px solid #CBD5E1", fontWeight: 700, fontSize: 15, color: "#0F172A" }}>
-                {formatMoney(settlement.hammerAmount, currency)}
-              </td>
-            </tr>
-          </tfoot>
+          {showAmounts ? (
+            <tfoot>
+              {/* PROVA VISUAL do I7: Σ das alocações == ARREMATE. Exibimos o hammerAmount CRU do DTO (a soma é
+                  imposta pelo backend por construção — a UI não recalcula o total). */}
+              <tr>
+                <td style={{ ...cellStyle, borderTop: "2px solid #CBD5E1" }} colSpan={2}>
+                  <strong style={{ fontSize: 14 }}>Σ das alocações = arremate</strong>
+                  <span style={{ ...refStyle, display: "block" }}>Soma garantida pelo backend (invariante I7).</span>
+                </td>
+                <td style={{ ...numCell, borderTop: "2px solid #CBD5E1" }} />
+                <td style={{ ...numCell, borderTop: "2px solid #CBD5E1", fontWeight: 700, fontSize: 15, color: "#0F172A" }}>
+                  {formatMoney(settlement.hammerAmount, currency)}
+                </td>
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
+
+      {showAmounts ? null : <p style={{ fontSize: 13, color: "#475569", margin: "10px 0 0" }}>{AMOUNT_NOT_AVAILABLE_MESSAGE}.</p>}
 
       {/* Honestidade: se as despesas excederam o arremate, os tiers inferiores e o saldo ficaram 0 — sem implicar
           pagamento integral. */}
