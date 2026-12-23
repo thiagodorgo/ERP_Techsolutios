@@ -1271,7 +1271,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const appended = this.appendInternal({
       ...current, status: "CANCELLED", voidedAt: input.occurredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anular congela as diárias no instante do ato; congelamento anterior é preservado.
-      frozenAt: current.frozenAt ?? input.occurredAt,
+      // Quem ainda não chegou ao pátio não tem diária a congelar (no banco, congelar exige a entrada).
+      frozenAt: current.frozenAt ?? (current.enteredAt ? input.occurredAt : undefined),
     }, voidEventDraft(input, process.status, action.id));
     this.voidActions.set(key, action);
     return { process: appended.process, voidAction: action };

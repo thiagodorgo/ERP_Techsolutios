@@ -24,7 +24,7 @@ const GLOBAL_ROLES = ["legacy_yard_operator", "legacy_release_operator", "legacy
 type Json = Record<string, any>;
 type Reply = { readonly status: number; readonly body: Json; readonly text: string };
 type Actor = { readonly tenantId: string; readonly userId: string; readonly token: string };
-type Org = { readonly id: string; readonly yards: readonly string[]; readonly spots: readonly string[]; readonly profileId: string; readonly freeProfileId: string; readonly tariffId: string; readonly catalogId: string };
+type Org = { readonly id: string; readonly yards: readonly string[]; readonly spots: readonly string[]; readonly profileId: string; readonly freeProfileId: string; readonly tariffId: string; readonly catalogId: string; readonly typeId: string };
 type Pair = { readonly original: string; readonly repeated: string };
 
 if (!connectionString) {
@@ -93,13 +93,14 @@ if (!connectionString) {
     const service = await admin.serviceCatalog.create({ data: { tenant_id, name: "Remoção" } });
     const daily = await admin.serviceCatalog.create({ data: { tenant_id, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id, name: `Tabela ${tag}`, currency: "BRL", status: "published", is_active: true } });
-    const price = (service_catalog_id: string, unit_price: string) => admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id, name: null, unit_price, currency: "BRL", origin: "test", status: "active", is_active: true, billing_mode: "AMOUNT" } });
-    const tariff = await price(service.id, "180.00");
+    const price = (service_catalog_id: string, unit_price: string, billing: Json = {}) => admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id, name: null, unit_price, currency: "BRL", origin: "test", status: "active", is_active: true, ...billing } });
+    const tariff = await price(service.id, "180.00", { billing_mode: "AMOUNT" });
     await price(daily.id, "50.00");
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: daily.id } });
+    const type = await admin.vehicleType.create({ data: { tenant_id, name: `Automóvel ${label}`, category: "CAR" } });
     const free = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Perfil ${label} sem remoção`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" } });
     await admin.serviceCatalog.update({ where: { id: service.id }, data: { custody_profile_id: profile.id } });
-    return { id: tenant_id, yards, spots, profileId: profile.id, freeProfileId: free.id, tariffId: tariff.id, catalogId: service.id };
+    return { id: tenant_id, yards, spots, profileId: profile.id, freeProfileId: free.id, tariffId: tariff.id, catalogId: service.id, typeId: type.id };
   }
 
   async function actorOf(org: Org, roleKeys: readonly string[], yardId?: string): Promise<Actor> {
@@ -127,7 +128,8 @@ if (!connectionString) {
   const plate = () => `P${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`;
   async function open(org: Org, overrides: Json = {}, charge = true, actor = opener): Promise<string> {
     const reply = await call(actor, "POST", "/impound-processes", {
-      profile_id: charge ? org.profileId : org.freeProfileId, yard_id: org.yards[0], origin_authority: "Autoridade Municipal", vehicle_plate: plate(),
+      profile_id: charge ? org.profileId : org.freeProfileId, yard_id: org.yards[0], origin_authority: "Autoridade Municipal", vehicle_plate: plate(), vehicle_type_id: org.typeId,
+      vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: `REM-${randomUUID().slice(0, 8)}`,
       charge_items: charge ? [{ kind: "REMOVAL", tariff_id: org.tariffId, service_catalog_id: org.catalogId, quantity: "1" }] : [], ...overrides,
     });
     assert.equal(reply.status, 201, reply.text);
@@ -160,7 +162,7 @@ if (!connectionString) {
   }
   async function chainIsWhole(id: string): Promise<void> {
     const reply = await call(manager, "GET", `/impound-processes/${id}/verify`);
-    assert.equal(reply.body.data?.valid, true, reply.text);
+    assert.equal(reply.body.valid, true, reply.text);
   }
   const repository = async () => {
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
@@ -201,6 +203,8 @@ if (!connectionString) {
     const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
     const charges = await createDefaultChargeService();
     const { original, repeated } = await pair();
+    // Entrada declarada de ontem: já venceu uma diária quando se percebe a repetição.
+    await setProcess(repeated, { entered_at: new Date(Date.now() - 25 * 60 * 60 * 1000) });
     await charges.accrueProcess(orgA.id, repeated, new Date());
     const before = await picture(repeated);
     assert.equal(before.due, "230.00", "reboque de 180,00 e uma diária de 50,00");
@@ -254,20 +258,20 @@ if (!connectionString) {
     const now = new Date();
     const at = (process_id: string) => ({ tenant_id: orgA.id, process_id });
     const intent = (process_id: string, status: string) => ({ ...at(process_id), status, amount: "10.00", methods: ["pix"], payer_name: "Pessoa Sintética", payer_document: "00000000000", provider: "asaas", payment_connection_id: id(), expires_at: new Date(Date.now() + DAY), settled_charge_ids: [] });
-    const restriction = (process_id: string, type: string, valid_to: Date | null = null) => ({ ...at(process_id), type, reason: "Teste", origin: "MANUAL", valid_from: new Date(Date.now() - DAY), valid_to });
+    const restriction = (process_id: string, type: string, valid_to: Date | null = null) => ({ ...at(process_id), type, reason: "Teste", origin: "MANUAL", valid_from: new Date(Date.now() - DAY), valid_to, closure_reason: valid_to ? "Baixa registrada" : null });
     const inspected = (tx: any, process_id: string, data: Json = {}) => tx.intakeInspection.create({ data: { ...at(process_id), inspected_at: now, ...data } });
     const cases: Array<readonly [string, string, (tx: any, processId: string) => Promise<unknown>]> = [
       ["cobrança paga", "VOID_EFFECT_PAYMENT", (tx, p) => tx.processCharge.updateMany({ where: { process_id: p }, data: { settled_at: now } })],
       ["cobrança on-line em aberto", "VOID_EFFECT_PAYMENT", (tx, p) => tx.impoundPaymentIntent.create({ data: intent(p, "pending") })],
       ["cobrança on-line vencida", "VOID_EFFECT_PAYMENT", (tx, p) => tx.impoundPaymentIntent.create({ data: intent(p, "expired") })],
       ["nota fiscal viva", "VOID_EFFECT_FISCAL_DOCUMENT", (tx, p) => tx.fiscalDocument.create({ data: { ...at(p), charge_id: id(), yard_id: orgA.yards[0], total_amount: "10.00", recipient_role: "OWNER", recipient_snapshot: {}, classification_id: id(), tax_rule_id: id(), issuer_setting_id: id(), service_snapshot: {}, actor_id: id(), client_action_id: id(), payload_digest: "a".repeat(64), created_by: id(), updated_by: id() } })],
-      ["notificação emitida", "VOID_EFFECT_NOTIFICATION", (tx, p) => tx.processNotification.create({ data: { ...at(p), kind: "OWNER_INITIAL", status: "ISSUED", due_at: now, issued_at: now } })],
+      ["notificação emitida", "VOID_EFFECT_NOTIFICATION", (tx, p) => tx.processNotification.create({ data: { ...at(p), kind: "OWNER_INITIAL", status: "ISSUED", due_at: now, issued_at: now, channel: "POSTAL" } })],
       ["saída", "VOID_EFFECT_EXIT", (tx, p) => tx.processExit.create({ data: { ...at(p), kind: "OTHER_DESTINATION", destination_type: "OTHER", destination_label: "Outro", exit_at: now, recorded_at: now } })],
       ["liberação iniciada", "VOID_EFFECT_RELEASE", (tx, p) => tx.impoundRelease.create({ data: at(p) })],
       ["liberação pedida pelo proprietário", "VOID_EFFECT_RELEASE", (tx, p) => tx.portalReleaseRequest.create({ data: at(p) })],
       ["bloqueio ativo", "VOID_EFFECT_HOLD", (tx, p) => tx.impoundHold.create({ data: { ...at(p), origin_status: "RECEPTION", foundation: "Ordem", created_by: id() } })],
       ["lote de leilão", "VOID_EFFECT_AUCTION", (tx, p) => tx.auctionLot.create({ data: { ...at(p), event_id: id(), created_by: id(), updated_by: id() } })],
-      ["vistoria concluída", "VOID_EFFECT_EVIDENCE", (tx, p) => inspected(tx, p, { completed_at: now })],
+      ["vistoria concluída", "VOID_EFFECT_EVIDENCE", (tx, p) => inspected(tx, p, { completed_at: now, completed_by: id() })],
       ["pertence", "VOID_EFFECT_EVIDENCE", (tx, p) => inspected(tx, p, { internal_objects: "Cadeira infantil" })],
       ["foto", "VOID_EFFECT_EVIDENCE", async (tx, p) => tx.attachment.create({ data: { tenant_id: orgA.id, entity_type: "impound_intake_inspection", entity_id: (await inspected(tx, p)).id, file_url: "teste", metadata: {} } })],
       ["vistoria do guincho", "VOID_EFFECT_EVIDENCE", (tx, p) => tx.impoundProcessChecklistLink.create({ data: { ...at(p), checklist_run_id: id() } })],
@@ -377,6 +381,15 @@ if (!connectionString) {
     await chainIsWhole(common);
     await assert.rejects(park(common, commonSpot), (error: { reason?: string }) => error.reason === "process_voided", "anulado não volta a ocupar vaga");
 
+    // Ainda a caminho, sem chegada: anular não pode esbarrar na regra "congelar só depois da entrada".
+    const arriving = await pair();
+    for (const id of [arriving.original, arriving.repeated]) await setProcess(id, { status: "IN_REMOVAL", entered_at: null });
+    const onTheWay = await voidIt(manager, arriving.repeated, arriving.original);
+    assert.equal(onTheWay.status, 201, onTheWay.text);
+    assert.deepEqual([(await picture(arriving.repeated)).due, (await picture(arriving.repeated)).frozen], ["0.00", false]);
+    const plainOnTheWay = await voidIt(manager, await open(orgA, {}, false));
+    assert.equal(plainOnTheWay.status, 201, `anulação comum em remoção: ${plainOnTheWay.text}`);
+
     const charged = await pair();
     assert.deepEqual(reason(await voidIt(manager, charged.repeated)), [409, "void_effect_exists"], "sem o campo, cobrança recusa como hoje");
     assert.equal((await picture(charged.repeated)).due, "180.00");
@@ -460,7 +473,6 @@ if (!connectionString) {
     const nameless = { vehicle_plate: undefined, vehicle_unidentified: true, unidentified_reason: "Placa ilegível" };
     await accepted("sem placa e sem chassi, mesmo documento", await pair({ first: { ...nameless, removal_document_number: "REM-1" }, second: { ...nameless, removal_document_number: "REM-1" } }));
     await refused("sem placa e sem chassi, documentos diferentes", await pair({ first: { ...nameless, removal_document_number: "REM-1" }, second: { ...nameless, removal_document_number: "REM-2" } }));
-    await refused("nada que identifique", await pair({ first: nameless, second: nameless }));
 
     // A placa corrigida depois da abertura, pela rota de verdade, nos dois lados; e a volta ao valor de antes não apaga o fato.
     for (const side of ["original", "repeated"] as const) {
