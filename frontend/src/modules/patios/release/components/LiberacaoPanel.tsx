@@ -18,6 +18,7 @@ import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBi
 import {
   approveRelease,
   consumeRelease,
+  isFinalUndoRefusal,
   returnFromRepair,
   ReleaseActionError,
   revertRelease,
@@ -26,6 +27,7 @@ import {
   setTransport,
   startForRepair,
   startRelease,
+  undoApproval,
 } from "../release.service";
 import type { ApproveInput, ForRepairInput, RecipientInput, RegisteredSettlement, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, TransportInput } from "../release.types";
 import { useLegacyBilledPeriod, useRelease } from "../useRelease";
@@ -60,7 +62,7 @@ const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repe
 const fitColumn: CSSProperties = { gridTemplateColumns: "minmax(0, 1fr)" };
 
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
-type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "conclusao" | "reparo";
+type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo";
 
 export async function saveRequirementAndReload({
   code,
@@ -147,7 +149,7 @@ function ProcessReleasePanel({
   const canRevert = permissions.includes("release:revert") && can("impound:transition");
 
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string } | null>(null);
+  const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string; readonly reason?: string | null } | null>(null);
   // Resposta que não chegou ao iniciar, concluir ou sair para reparo: não se sabe se o ato aconteceu. Até uma leitura boa
   // depois disso, a tela não oferece o mesmo ato de novo.
   const [lostAnswerAt, setLostAnswerAt] = useState<string | null>(null);
@@ -211,7 +213,7 @@ function ProcessReleasePanel({
         onDone();
         return false;
       }
-      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação." });
+      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação.", reason: err instanceof ReleaseActionError ? err.reason : null });
       // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
       // "autorizado" embaixo da recusa.
       if (err instanceof ReleaseActionError && err.status === 409) {
@@ -296,6 +298,10 @@ function ProcessReleasePanel({
     busy,
     onAttached: () => reload(true),
     onApprove: handleApprove,
+    onUndo: (input: Parameters<typeof undoApproval>[2]) => void run("desfazer", () => undoApproval(context, process.id, input)),
+    undoError: errorIn("desfazer"),
+    undoRefused: actionError?.scope === "desfazer" && isFinalUndoRefusal(actionError.reason ?? null),
+    onUndoOpen: () => setActionError(null),
   };
   const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
@@ -559,7 +565,7 @@ function ProcessReleasePanel({
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
               <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
-              {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
+              {canRevert && release.authorityApprovedAt && !release.approvalUndo ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
             </div>
           </div>
           <FotosSaidaPanel processId={process.id} context={context} />

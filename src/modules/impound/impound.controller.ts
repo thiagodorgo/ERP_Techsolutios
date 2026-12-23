@@ -251,7 +251,8 @@ export class ImpoundController {
   async listEvents(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const events = await service.listEvents(actor, readRouteParam(request.params.processId));
-    return { body: toCustodyEventListDto(events, actor.permissions.includes("charging:read"), canReadNonDebtMoney(actor.permissions)) };
+const showReasons = actor.permissions.includes("release:approve") || actor.permissions.includes("release:revert");
+    return { body: toCustodyEventListDto(events, actor.permissions.includes("charging:read"), canReadNonDebtMoney(actor.permissions), showReasons) };
   }
 
   async verify(request: Request) {

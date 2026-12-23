@@ -112,6 +112,11 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       await lockCustodyProcess(this.client, tenantId, current.entityId);
       current = await this.findById(tenantId, attachmentId);
       if (!current) return undefined;
+      const undone = await this.client.releaseInternalApprovalUndo.findFirst({
+        where: { tenant_id: tenantId, document_id: attachmentId },
+        select: { id: true },
+      });
+      if (undone) throw attachmentSupportsRelease(); // HISTORY_KEEPS_ITS_DOCUMENT
       // Autorizar trava o mesmo processo: ou a autorização já confirmou e aparece aqui, ou ela espera e não acha o documento.
       const supported = await this.client.impoundRelease.findFirst({
         where: { tenant_id: tenantId, authority_document_id: attachmentId, status: { not: "REVOKED" } },

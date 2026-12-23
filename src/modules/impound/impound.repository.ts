@@ -44,6 +44,7 @@ import type {
 import { entryDraftContentMatches, entryDraftRevision } from "./impound.intake.js";
 import type {
   AppendEventInput,
+  ApprovalUndoDetail,
   AppendEventResult,
   ApplyTransitionInput,
   CreateLegalRestrictionInput,
@@ -405,6 +406,8 @@ export interface ImpoundRepository {
   createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant>;
   findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined>;
   listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]>;
+  // B-AUTORIZACAO-INTERNA-DESFAZER — a história das autorizações de saída desfeitas nas liberações deste processo.
+  listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]>;
   // Trilha do cross-anchor (audit_logs / lista InMemory) para a reconciliação do verifyChain (I2). Só seq/hash.
   listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]>;
 
@@ -1108,6 +1111,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.events
       .filter((event) => event.tenantId === tenantId && event.processId === processId)
       .sort((left, right) => left.seq - right.seq);
+  }
+
+  async listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]> {
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    return getMemoryReleaseRepositoryForTests().listUndosByProcess(tenantId, processId).map((undo) => ({
+      undoId: undo.id,
+      approvedAt: undo.approvedAt,
+      authorityReference: undo.authorityReference,
+      samePersonReason: undo.samePersonReason,
+      undoneAt: undo.undoneAt,
+      reason: undo.reason,
+    }));
   }
 
   async listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]> {

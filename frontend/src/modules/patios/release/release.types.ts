@@ -63,6 +63,8 @@ export type ReleaseDto = {
   readonly approvedBySamePerson?: boolean;
   /** O que falta para autorizar; só vem para quem autoriza neste pátio. */
   readonly approval?: ReleaseApproval | null;
+  /** Só quando a autorização de pé foi dada por dentro; a do portal da autoridade vem vazia. */
+  readonly approvalUndo?: { readonly allowed: boolean } | null;
   readonly recipientName: string | null;
   readonly recipientDocument: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly recipientRelationship: RecipientRelationship | null;
@@ -198,6 +200,14 @@ export type RevertInput = {
   readonly reason: string;
   readonly reference: string;
   // B-LEG-M01-05 (05c, D6) — idempotência do servidor: UUID criado uma vez por cartão e repetido em todo reenvio.
+  readonly clientActionId: string;
+};
+
+// B-AUTORIZACAO-INTERNA-DESFAZER — `approvedAt` é a hora da autorização que a pessoa está vendo: se outra tomou o lugar
+// dela, o servidor recusa. `clientActionId` nasce uma vez por janela aberta e se repete em todo reenvio.
+export type UndoApprovalInput = {
+  readonly reason: string;
+  readonly approvedAt: string;
   readonly clientActionId: string;
 };
 

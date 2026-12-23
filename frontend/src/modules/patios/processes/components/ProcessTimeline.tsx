@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 import { EmptyState } from "../../../../components/ui";
-import { describeEventPayload, formatDateTime, truncateHash } from "../processes.adapter";
+import { describeApprovalUndo, describeEventPayload, formatDateTime, truncateHash } from "../processes.adapter";
 import type { CustodyEventItem } from "../processes.types";
 
 // Timeline vertical densa (§11) da cadeia de custódia (I2). Ordenada por seq (garantido no adapter). Cada evento
@@ -32,7 +32,7 @@ export function ProcessTimeline({ events }: { readonly events: readonly CustodyE
   return (
     <ol style={listStyle}>
       {ordered.map((event) => {
-        const entries = describeEventPayload(event.payload);
+        const entries = event.approvalUndo ? describeApprovalUndo(event.approvalUndo) : describeEventPayload(event.payload);
         return (
           <li key={event.id} style={itemStyle}>
             <span style={dotStyle} aria-hidden />

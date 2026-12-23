@@ -1706,8 +1706,14 @@ export class ImpoundService {
   }
 
   async listEvents(actor: ImpoundActorContext, processId: string): Promise<readonly CustodyEvent[]> {
-    await this.get(actor, processId);
-    return this.repository.listEvents(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    const { id } = await this.get(actor, processId);
+    const events = await this.repository.listEvents(actor.tenantId, id);
+    if (!events.some((event) => event.type === "RELEASE_APPROVAL_UNDONE")) return events;
+    const undos = new Map((await this.repository.listApprovalUndos(actor.tenantId, id)).map((undo) => [undo.undoId, undo]));
+    return events.map((event) => {
+      if (event.type !== "RELEASE_APPROVAL_UNDONE") return event;
+      return { ...event, approvalUndo: undos.get(String((event.payload as { undoId?: unknown } | null)?.undoId)) };
+    });
   }
 
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo

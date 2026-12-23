@@ -421,7 +421,8 @@ export function adaptReleaseView(response: unknown): ReleaseView | null {
   const checks = (readArray(payload?.checks) ?? readArray(dataRecord?.checks) ?? [])
     .map((item) => adaptCheck(item))
     .filter((item): item is ReleaseCheckDto => Boolean(item));
-  return { data: { ...release, approval: adaptApproval(payload?.approval) }, checks };
+  const allowed = readBoolean(readRecord(payload?.approvalUndo), ["allowed"]);
+  return { data: { ...release, approval: adaptApproval(payload?.approval), approvalUndo: allowed === undefined ? null : { allowed } }, checks };
 }
 
 // Só entra o que a tela entende: tipo desconhecido ou documento sem id não viram opção.
