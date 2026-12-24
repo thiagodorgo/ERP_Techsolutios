@@ -57,7 +57,7 @@ Widget _loginApp(ThemeData theme) => ProviderScope(
     key: capturaKey,
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: theme,
+      theme: _comFonte(theme),
       themeAnimationDuration: Duration.zero,
       home: const LoginScreen(),
     ),
@@ -73,7 +73,7 @@ Widget _changeApp(ThemeData theme) => ProviderScope(
     key: capturaKey,
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: theme,
+      theme: _comFonte(theme),
       themeAnimationDuration: Duration.zero,
       home: const ChangePasswordScreen(),
     ),
@@ -95,7 +95,7 @@ Widget _splashApp(ThemeData theme) {
     key: capturaKey,
     child: MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      theme: theme,
+      theme: _comFonte(theme),
       themeAnimationDuration: Duration.zero,
       routerConfig: router,
     ),
@@ -108,6 +108,36 @@ Future<void> _assentaImagem(WidgetTester t) async {
     () => Future<void>.delayed(const Duration(milliseconds: 250)),
   );
   await t.pump();
+}
+
+/// Aplaca a Roboto do repositório nos botões, como o bapp_perda_de_campo faz:
+/// sem isso o texto dos botões sai em retângulos na captura (o tema real do app
+/// não crava `fontFamily` na hora do botão).
+ThemeData _comFonte(ThemeData base) {
+  ButtonStyle fonte(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+    textStyle: WidgetStatePropertyAll(
+      (s?.textStyle?.resolve(const {}) ?? const TextStyle()).copyWith(
+        fontFamily: 'Roboto',
+      ),
+    ),
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: fonte(base.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: fonte(base.outlinedButtonTheme.style),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: fonte(base.textButtonTheme.style),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: fonte(base.elevatedButtonTheme.style),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      labelStyle: base.chipTheme.labelStyle?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
 }
 
 void main() {
