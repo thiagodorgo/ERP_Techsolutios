@@ -21,7 +21,7 @@
 //   2. TAP sem `# tests`, ou com `# tests 0` -> falha alto (o processo rodou, mas não executou teste)
 // Os guards são MONOTÔNICOS: só podem transformar um verde em vermelho, nunca um vermelho em verde.
 //
-// O relatório é forçado para TAP (`--test-reporter=tap`) em vez de depender do default, que muda
+// O reporter do backend delega ao TAP do Node, em vez de depender do default, que muda
 // conforme stdout seja TTY (`spec`) ou não (`tap`). Um guard que lê a saída não pode ter o formato
 // dessa saída decidido pelo terminal de quem chamou.
 //

@@ -54,6 +54,7 @@ export function canonicalFile(file) {
  * vermelho, nunca verde.
  */
 export function parseSliceText(text, label = "<tap>") {
+  /** @type {Record<string, number>} */
   const summary = {};
   for (const match of text.matchAll(/^# (tests|pass|fail|skipped|todo|cancelled) (\d+)$/gm)) {
     summary[match[1]] = Number(match[2]);
@@ -104,6 +105,8 @@ function postgresOkStatus(text) {
 /**
  * Núcleo da conferência. `slices` é uma lista de { summary, files, text, label }. Devolve
  * { ok, problems, totals }; cada problem é UMA linha que NOMEIA o arquivo/a fatia que viola.
+ * @param {Array<{summary: Record<string, number>, files: string[], text: string, label: string}>} slices
+ * @param {{expectedFiles?: string[], skipBudget?: number, expectedParts?: number, discovery?: string, env?: NodeJS.ProcessEnv, repoRoot?: string}} [options]
  */
 export function verifySlices(
   slices,
