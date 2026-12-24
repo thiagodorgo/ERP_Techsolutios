@@ -39,9 +39,9 @@ function setup() {
     return id;
   };
   const org = actor([{ type: "ORGANIZATION", resourceId: null }]);
+  // M-32: semear no ARRANJO (como legado), para não depender da regra de completude da rota de criação.
   const supplier = async (name: string, links: { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string; active?: boolean }[] = [], tenantId = tenant) => {
-    const owner = tenantId === tenant ? org : actor([{ type: "ORGANIZATION", resourceId: null }], tenantId);
-    const created = await svc.create(owner, { name });
+    const created = await repo.create({ tenantId, name, status: "active" });
     for (const link of links) repo.seedLinkForTests(tenantId, created.id, { type: link.type, resourceId: link.resourceId }, link.active ?? true);
     return created.id;
   };
@@ -252,7 +252,7 @@ test("T-05-escrita-post-restrito: omitido e [] → 422 access_scope_required sem
   await assert.rejects(() => t.svc.create(ctx, { name: "Omitido" }), isErr(422, "access_scope_required"));
   await assert.rejects(() => t.svc.create(ctx, { name: "Vazio", accessScopes: [] }), isErr(422, "access_scope_required"));
   assert.equal(t.repo.memoryRows().suppliers.size, before);
-  const created = await t.svc.create(ctx, { name: "Ok", accessScopes: [{ type: "BRANCH", resourceId: b }] });
+  const created = await t.svc.create(ctx, { name: "Ok", document: "111", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: b }] });
   assert.deepEqual(created.accessScopes, [{ type: "BRANCH", resourceId: b }]);
   assert.equal((await t.svc.get(ctx, created.id)).id, created.id);
 });
@@ -351,7 +351,7 @@ test("T-05-escrita-fora-payload: array mistura permitido e proibido + nome → 4
   await assert.rejects(() => t.svc.update(ctx, s, { name: "Z", accessScopes: mixed }), isErr(403));
   assert.equal(t.snapshot(s), before);
   const n = t.repo.memoryRows().suppliers.size;
-  await assert.rejects(() => t.svc.create(ctx, { name: "Novo", accessScopes: mixed }), isErr(403));
+  await assert.rejects(() => t.svc.create(ctx, { name: "Novo", document: "11", phone: "11", accessScopes: mixed }), isErr(403));
   assert.equal(t.repo.memoryRows().suppliers.size, n);
 });
 
@@ -360,9 +360,9 @@ test("T-05-escrita-dimensoes: cada dimensão explícita autoriza o próprio alvo
   for (const type of ["BRANCH", "YARD", "AUTHORITY"] as const) {
     const mine = t.target(type); const other = t.target(type);
     const ctx = t.actor([{ type, resourceId: mine }]);
-    const created = await t.svc.create(ctx, { name: `D-${type}`, accessScopes: [{ type, resourceId: mine }] });
+    const created = await t.svc.create(ctx, { name: `D-${type}`, document: "11", phone: "11", accessScopes: [{ type, resourceId: mine }] });
     assert.deepEqual(created.accessScopes, [{ type, resourceId: mine }]);
-    await assert.rejects(() => t.svc.create(ctx, { name: `X-${type}`, accessScopes: [{ type, resourceId: other }] }), isErr(403));
+    await assert.rejects(() => t.svc.create(ctx, { name: `X-${type}`, document: "11", phone: "11", accessScopes: [{ type, resourceId: other }] }), isErr(403));
   }
   const team = t.actor([{ type: "TEAM", resourceId: randomUUID() }]);
   await assert.rejects(() => t.svc.create(team, { name: "Team" }), isErr(422));
@@ -405,7 +405,7 @@ test("T-05-escrita-organizacao-total e T-05-escrita-reativa-id: ORGANIZATION sub
   assert.equal(t.repo.linksForTests(s).find((l) => l.resourceId === b2)!.isActive, true);
 });
 
-test("T-05-escrita-omissao: PATCH sem campo preserva todos os vínculos; null é 400; POST organizacional omitido/[] cria sem vínculo", async () => {
+test("T-05-escrita-omissao: PATCH sem campo preserva todos os vínculos; null é 400; POST organizacional omitido/[] agora 422 (CA-F12-4)", async () => {
   const t = setup();
   const b = t.target("BRANCH");
   const s = await t.supplier("S", [{ type: "BRANCH", resourceId: b }]);
@@ -413,9 +413,11 @@ test("T-05-escrita-omissao: PATCH sem campo preserva todos os vínculos; null é
   await t.svc.update(t.org, s, { name: "S2" });
   assert.equal(JSON.stringify(t.repo.linksForTests(s)), links);
   await assert.rejects(() => t.svc.update(t.org, s, { accessScopes: null }), isErr(400, "invalid_access_scopes"));
-  const c1 = await t.svc.create(t.org, { name: "O1" });
-  const c2 = await t.svc.create(t.org, { name: "O2", accessScopes: [] });
-  assert.equal(t.repo.linksForTests(c1.id).length + t.repo.linksForTests(c2.id).length, 0);
+  // CA-F12-4: escopo obrigatório para QUALQUER autor. Organização-inteira omitido/[] não cria mais sem vínculo.
+  const before = t.repo.memoryRows().suppliers.size;
+  await assert.rejects(() => t.svc.create(t.org, { name: "O1", document: "1", phone: "1" }), isErr(422, "access_scope_required"));
+  await assert.rejects(() => t.svc.create(t.org, { name: "O2", document: "2", phone: "2", accessScopes: [] }), isErr(422, "access_scope_required"));
+  assert.equal(t.repo.memoryRows().suppliers.size, before);
 });
 
 test("T-05-escrita-formato: não array, tipo proibido, UUID inválido, campo extra, duplicata com caixa diferente → 400 antes de alterar", async () => {
@@ -475,7 +477,7 @@ test("T-05-escrita-atomicidade (memória): falha injetada após a 1ª escrita de
   await assert.rejects(() => failing.update(t.org, s, { name: "Z", accessScopes: [{ type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
   assert.equal(t.snapshot(s), before);
   const n = t.repo.memoryRows().suppliers.size;
-  await assert.rejects(() => failing.create(t.org, { name: "Novo", accessScopes: [{ type: "BRANCH", resourceId: b1 }, { type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
+  await assert.rejects(() => failing.create(t.org, { name: "Novo", document: "11", phone: "11", accessScopes: [{ type: "BRANCH", resourceId: b1 }, { type: "BRANCH", resourceId: b2 }] }), /falha-injetada/);
   assert.equal(t.repo.memoryRows().suppliers.size, n);
 });
 
@@ -508,16 +510,21 @@ test("T-05-volta-titulos-consumidor (ponte, memória): ID invisível não existe
 
 test("T-05-recorte-filial-patio-perfil-filtros (filhos) e T-05-volta-nulos (filhos): filho de prestador invisível ou sem prestador não é enumerado nem lido pelo restrito/motorista; ORGANIZATION vê o histórico", async () => {
   const t = setup();
-  const { createMemoryProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+  const { ProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
+  const { InMemoryProviderVehicleRepository } = await import("../src/modules/provider-vehicles/provider-vehicle.repository.js");
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
   const { createMemoryTowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
-  const pv = createMemoryProviderVehicleService();
-  const td = createMemoryTowDriverService();
   const b = t.target("BRANCH");
+  const pvRepo = new InMemoryProviderVehicleRepository();
+  const pv = new ProviderVehicleService(pvRepo);
+  const td = createMemoryTowDriverService();
   const vis = await t.supplier("Vis", [{ type: "BRANCH", resourceId: b }]);
   const inv = await t.supplier("Inv");
-  const vVis = await pv.create(t.org, { plate: "AAA1A11", kind: "RAMPA", supplier_id: vis });
-  const vInv = await pv.create(t.org, { plate: "BBB2B22", kind: "RAMPA", supplier_id: inv });
-  const vNul = await pv.create(t.org, { plate: "CCC3C33", kind: "RAMPA" });
+  const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId: t.tenant, branchId: b, name: "Pátio filhos", address: "sint" });
+  const vVis = await pv.create(t.org, { plate: "AAA1A11", kind: "RAMPA", supplier_id: vis, yard_id: yard.id, authorized_until: "2099-12-31" });
+  const vInv = await pv.create(t.org, { plate: "BBB2B22", kind: "RAMPA", supplier_id: inv, yard_id: yard.id, authorized_until: "2099-12-31" });
+  // Legado: reboque sem prestador só existe como carga antiga; a rota de criação não permite mais.
+  const vNul = pvRepo.seedLegacyForTests({ tenantId: t.tenant, plate: "CCC3C33", kind: "RAMPA" });
   const dVis = await td.create(t.org, { full_name: "Motorista Vis", supplier_id: vis });
   const dInv = await td.create(t.org, { full_name: "Motorista Inv", supplier_id: inv });
   const dNul = await td.create(t.org, { full_name: "Motorista Nulo" });
@@ -636,6 +643,8 @@ test("T-05-volta-fuel-consumidor: referência invisível → 400 invalid_supplie
     const mkSupplier = async (name: string, branch: string) => {
       const res = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/suppliers", {
         name,
+        document: "123",
+        phone: "11",
         accessScopes: [{ type: "BRANCH", resourceId: branch }],
       });
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -691,6 +700,8 @@ test("T-05-vinculo-escrita-permissao e T-05-escrita-permissoes: sem create/updat
 
     const created = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/suppliers", {
       name: "Com permissão",
+      document: "123",
+      phone: "11",
       accessScopes: [{ type: "BRANCH", resourceId: seed.branchVisible }],
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));

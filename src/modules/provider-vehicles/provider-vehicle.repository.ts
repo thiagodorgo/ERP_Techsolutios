@@ -18,7 +18,7 @@ export interface ProviderVehicleRepository {
   findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined>;
   // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
   findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined>;
-  findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]>;
+  findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]>;
   update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined>;
   reset?(): void;
 }
@@ -36,17 +36,19 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
   constructor(private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter) {}
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
-    if (input.supplierId) {
-      const duplicates = await this.findByPlate(input.tenantId, input.supplierId, input.plate);
-      const activeDuplicate = duplicates.find((v) => v.isActive);
-      if (activeDuplicate) {
-        throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
-      }
+    const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+    const yard = await getMemoryYardRepositoryForTests().findYardById(input.tenantId, input.yardId);
+    if (!yard) throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "yard_not_found", "Pátio não encontrado nesta organização.");
+
+    const duplicates = await this.findByPlateInTenant(input.tenantId, input.plate);
+    if (duplicates.some((v) => v.isActive)) {
+      throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "Já existe um reboque com esta placa nesta organização.");
     }
 
     const now = new Date();
     const vehicle: ProviderVehicle = {
       ...input,
+      branchId: input.branchId ?? yard.branchId,
       id: randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -88,9 +90,9 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     return vehicle?.tenantId === tenantId ? vehicle : undefined;
   }
 
-  async findByPlate(tenantId: string, supplierId: string, plate: string): Promise<ProviderVehicle[]> {
+  async findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]> {
     return [...this.vehicles.values()].filter(
-      (v) => v.tenantId === tenantId && v.supplierId === supplierId && v.plate === plate,
+      (v) => v.tenantId === tenantId && v.plate === plate,
     );
   }
 
@@ -98,17 +100,24 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     const current = await this.findById(input.tenantId, input.vehicleId);
     if (!current) return undefined;
 
-    // B-LEG-M09-03a (D345.3/D345.4): pré-checagem de placa ATIVA duplicada do mesmo prestador
-    // (quando a placa, is_active ou supplier_id mudam e o resultado fica ativo).
+    // Pátio informado precisa existir na organização; a filial vem do pátio quando não informada.
+    let derivedBranch: string | undefined;
+    if (input.yardId !== undefined) {
+      const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+      const yard = await getMemoryYardRepositoryForTests().findYardById(input.tenantId, input.yardId);
+      if (!yard) throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "yard_not_found", "Pátio não encontrado nesta organização.");
+      derivedBranch = yard.branchId;
+    }
+
+    // Placa única por organização: pré-checagem da placa ATIVA (o índice único parcial garante a corrida no Prisma).
     if (input.plate !== undefined || input.isActive === true || input.supplierId !== undefined) {
       const targetPlate = input.plate ?? current.plate;
-      const targetSupplierId = input.supplierId !== undefined ? (input.supplierId ?? undefined) : current.supplierId;
       const targetIsActive = input.isActive ?? current.isActive;
-      if (targetSupplierId && targetIsActive) {
-        const duplicates = await this.findByPlate(input.tenantId, targetSupplierId, targetPlate);
+      if (targetIsActive) {
+        const duplicates = await this.findByPlateInTenant(input.tenantId, targetPlate);
         const activeDuplicate = duplicates.find((v) => v.isActive && v.id !== input.vehicleId);
         if (activeDuplicate) {
-          throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "An active vehicle with this plate already exists for this supplier.");
+          throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "Já existe um reboque com esta placa nesta organização.");
         }
       }
     }
@@ -124,11 +133,44 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     const updated: ProviderVehicle = {
       ...latest,
       ...definedFields(rest),
+      branchId: input.branchId !== undefined ? input.branchId : (input.yardId !== undefined ? derivedBranch : latest.branchId),
       authorizedUntil: authorizedUntil === undefined ? latest.authorizedUntil : authorizedUntil ?? undefined,
       updatedAt: new Date(),
     };
     this.vehicles.set(updated.id, updated);
     return updated;
+  }
+
+  /** Teste (forma do R3): semear reboque LEGADO no arranjo, sem a regra de completude da rota (ex.: sem prestador). */
+  seedLegacyForTests(vehicle: {
+    readonly tenantId: string;
+    readonly plate: string;
+    readonly kind: ProviderVehicleKind;
+    readonly supplierId?: string;
+    readonly yardId?: string;
+    readonly branchId?: string;
+    readonly authorizedUntil?: Date;
+    readonly isActive?: boolean;
+  }): ProviderVehicle {
+    const now = new Date();
+    const id = randomUUID();
+    const row: ProviderVehicle = {
+      id,
+      tenantId: vehicle.tenantId,
+      supplierId: vehicle.supplierId,
+      yardId: vehicle.yardId,
+      branchId: vehicle.branchId,
+      plate: vehicle.plate,
+      kind: vehicle.kind,
+      isActive: vehicle.isActive ?? true,
+      authorizedUntil: vehicle.authorizedUntil,
+      createdBy: "seed",
+      updatedBy: "seed",
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.vehicles.set(id, row);
+    return row;
   }
 
   reset(): void {

@@ -115,6 +115,10 @@ if (!process.env.DATABASE_URL) {
     const supplier = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
     const supplierB = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Prestador B ${suffix}`, created_by: orgUser.id, updated_by: orgUser.id } });
 
+    // Cadastros 2412: o reboque agora exige fornecedor + pátio + validade; um pátio sintético por tenant.
+    const libBranch = await admin.branch.create({ data: { tenant_id: tenant.id, name: `Filial reg ${suffix}`, code: `REG-${suffix}` } });
+    const libYard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: libBranch.id, name: `Pátio reg ${suffix}`, address: "Endereço sintético" } });
+
     const pvPermissions = ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"] as const;
     const tdPermissions = ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update"] as const;
     const org: ProviderVehicleActorContext = { tenantId: tenant.id, userId: orgUser.id, roles: ["manager"], permissions: pvPermissions };
@@ -138,6 +142,7 @@ if (!process.env.DATABASE_URL) {
       foreignTenantId: foreignTenant.id,
       supplierId: supplier.id,
       supplierBId: supplierB.id,
+      yardId: libYard.id,
       orgUser,
       restrictedUser,
       inactiveUser,
@@ -158,7 +163,7 @@ if (!process.env.DATABASE_URL) {
     const w = await world();
 
     // POST real: placa normalizada no banco ("abc-1d23" → "ABC1D23").
-    const v = await w.pvSvc.create(w.org, { plate: "abc-1d23", kind: "LANCA", supplier_id: w.supplierId });
+    const v = await w.pvSvc.create(w.org, { plate: "abc-1d23", kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     assert.equal(v.plate, "ABC1D23");
     assert.equal(v.kind, "LANCA");
     assert.equal(v.isActive, true);
@@ -175,27 +180,29 @@ if (!process.env.DATABASE_URL) {
     assert.equal(PROVIDER_VEHICLE_KINDS.length, 8);
     for (let i = 0; i < PROVIDER_VEHICLE_KINDS.length; i += 1) {
       const kind = PROVIDER_VEHICLE_KINDS[i]!;
-      const created = await w.pvSvc.create(w.org, { plate: w.plate(`K${i}`), kind, supplier_id: w.supplierBId });
+      const created = await w.pvSvc.create(w.org, { plate: w.plate(`K${i}`), kind, supplier_id: w.supplierBId, yard_id: w.yardId, authorized_until: "2099-12-31" });
       assert.equal(created.kind, kind);
       assert.equal((await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: created.id } }))?.kind, kind);
     }
     await assert.rejects(() => w.pvSvc.create(w.org, { plate: w.plate("X1"), kind: "JET_SKI" }), isPvErr(400));
     await assert.rejects(() => w.pvSvc.create(w.org, { plate: "AB-12", kind: "RAMPA" }), isPvErr(400));
 
-    // Placa ATIVA duplicada do MESMO prestador → 409; prestador DIFERENTE → OK (escopo por prestador).
-    await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "RAMPA", supplier_id: w.supplierId });
+    // Placa ATIVA duplicada → 409 por ORGANIZAÇÃO (o prestador não importa mais).
+    await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await assert.rejects(
-      () => w.pvSvc.create(w.org, { plate: w.plate("DU").toLowerCase(), kind: "LANCA", supplier_id: w.supplierId }),
+      () => w.pvSvc.create(w.org, { plate: w.plate("DU").toLowerCase(), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
       isPvErr(409, "duplicate_plate"),
     );
     assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("DU") } }), 1);
-    const outroPrestador = await w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "LANCA", supplier_id: w.supplierBId });
-    assert.ok(outroPrestador.id);
+    await assert.rejects(
+      () => w.pvSvc.create(w.org, { plate: w.plate("DU"), kind: "LANCA", supplier_id: w.supplierBId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
+      isPvErr(409, "duplicate_plate"),
+    );
 
     // Duplicata histórica preservada: inativa + nova ativa com a mesma placa → OK, as duas linhas ficam.
-    const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId });
+    const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await w.pvSvc.update(w.org, old.id, { is_active: false });
-    const nova = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId });
+    const nova = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     assert.equal(nova.isActive, true);
     assert.notEqual(nova.id, old.id);
     assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 2);
@@ -203,9 +210,9 @@ if (!process.env.DATABASE_URL) {
     // B-LEG-M09-03a (D345.4): PEND-2 — casos de update com pré-checagem de placa ATIVA duplicada.
 
     // (i) reativar por PATCH (is_active: true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409.
-    const vInactive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "RAMPA", supplier_id: w.supplierId });
+    const vInactive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await w.pvSvc.update(w.org, vInactive.id, { is_active: false });
-    const vActive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "LANCA", supplier_id: w.supplierId });
+    const vActive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await assert.rejects(
       () => w.pvSvc.update(w.org, vInactive.id, { is_active: true }),
       isPvErr(409, "duplicate_plate"),
@@ -216,8 +223,8 @@ if (!process.env.DATABASE_URL) {
     assert.equal(vInactiveAfter?.plate, w.plate("RX"));
 
     // (ii) trocar a placa por PATCH para uma placa ATIVA do mesmo prestador → 409.
-    const vSwap = await w.pvSvc.create(w.org, { plate: w.plate("SW"), kind: "RAMPA", supplier_id: w.supplierId });
-    const vTarget = await w.pvSvc.create(w.org, { plate: w.plate("TG"), kind: "MUNK", supplier_id: w.supplierId });
+    const vSwap = await w.pvSvc.create(w.org, { plate: w.plate("SW"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
+    const vTarget = await w.pvSvc.create(w.org, { plate: w.plate("TG"), kind: "MUNK", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await assert.rejects(
       () => w.pvSvc.update(w.org, vSwap.id, { plate: w.plate("TG") }),
       isPvErr(409, "duplicate_plate"),
@@ -226,20 +233,16 @@ if (!process.env.DATABASE_URL) {
     const vSwapAfter = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vSwap.id } });
     assert.equal(vSwapAfter?.plate, w.plate("SW"));
 
-    // (iii) trocar o prestador por PATCH para um prestador que já tem a mesma placa ATIVA → 409.
-    const vSP1 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "RAMPA", supplier_id: w.supplierId });
-    const vSP2 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "LANCA", supplier_id: w.supplierBId });
-    await assert.rejects(
-      () => w.pvSvc.update(w.org, vSP1.id, { supplier_id: w.supplierBId }),
-      isPvErr(409, "duplicate_plate"),
-    );
-    // Estado gravado não muda.
+    // (iii) placa é única por ORGANIZAÇÃO, não por prestador: trocar o prestador de uma placa única não conflita.
+    const vSP1 = await w.pvSvc.create(w.org, { plate: w.plate("SP"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
+    const vSP1Swapped = await w.pvSvc.update(w.org, vSP1.id, { supplier_id: w.supplierBId });
+    assert.equal(vSP1Swapped.supplierId, w.supplierBId);
     const vSP1After = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vSP1.id } });
-    assert.equal(vSP1After?.supplier_id, w.supplierId);
+    assert.equal(vSP1After?.supplier_id, w.supplierBId);
 
     // Recorte do pai: ator ORGANIZATION vê tudo; restrito sem vínculo não vê nada (lista vazia, detalhe 404).
     const orgList = await w.pvSvc.list(w.org, {});
-    assert.equal(orgList.total, 19);
+    assert.equal(orgList.total, 17);
     assert.ok(orgList.items.every((item) => item.tenantId === w.tenantId));
     const restrictedList = await w.pvSvc.list(w.restricted, {});
     assert.equal(restrictedList.total, 0);

@@ -64,6 +64,8 @@ export type ProviderVehicle = {
   readonly tenantId: string;
   readonly branchId?: string;
   readonly supplierId?: string;
+  // Pátio de lotação do reboque (cadastro novo exige; o legado incompleto fica null até completar).
+  readonly yardId?: string;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
   readonly isActive: boolean;
@@ -96,11 +98,19 @@ export type ListProviderVehicleResult = {
   readonly offset: number;
 };
 
-export type CreateProviderVehicleInput = Omit<
-  ProviderVehicle,
-  "id" | "isActive" | "createdAt" | "updatedAt"
-> & {
+// Criação de reboque: prestador, pátio e validade são OBRIGATÓRIOS (linha 14 da tabela do dono).
+// A filial é derivada do pátio quando o corpo não a informa (nunca obrigatória no corpo).
+export type CreateProviderVehicleInput = {
+  readonly tenantId: string;
+  readonly plate: string;
+  readonly kind: ProviderVehicleKind;
+  readonly supplierId: string;
+  readonly yardId: string;
+  readonly branchId?: string;
+  readonly authorizedUntil: Date;
   readonly isActive?: boolean;
+  readonly createdBy?: string;
+  readonly updatedBy?: string;
 };
 
 export type UpdateProviderVehicleInput = Partial<
@@ -110,6 +120,7 @@ export type UpdateProviderVehicleInput = Partial<
     | "kind"
     | "supplierId"
     | "branchId"
+    | "yardId"
     | "isActive"
     | "updatedBy"
   >

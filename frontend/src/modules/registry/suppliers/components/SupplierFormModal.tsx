@@ -1,11 +1,22 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { useBranches } from "../../branches/useBranches";
+import type { BranchesFilters } from "../../branches/branches.types";
+import { useYards } from "../../../patios/yards/useYards";
+import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { parseWorkshopSpecialties, validateSupplier } from "../suppliers.adapter";
 import { createSupplier, updateSupplier } from "../suppliers.service";
-import type { SupplierCreatePayload, SupplierField, SupplierItem, SuppliersApiContext } from "../suppliers.types";
+import type {
+  SupplierAccessScopeItem,
+  SupplierCreatePayload,
+  SupplierField,
+  SupplierItem,
+  SuppliersApiContext,
+} from "../suppliers.types";
 
 const FIELD_ID: Record<string, string> = {
   name: "supplier-field-name",
@@ -16,7 +27,13 @@ const FIELD_ID: Record<string, string> = {
   category: "supplier-field-category",
   notes: "supplier-field-notes",
   workshopSpecialties: "supplier-field-workshop-specialties",
+  accessScopes: "supplier-field-scopes",
 };
+
+// O escopo é escolhido por CHECKBOXES de duas listas (read): Pátios (YARD) e Filiais (BRANCH). Mesma janela
+// da tela — a busca/paginação client-side não cabe dentro do pop-up; o backend recebe só o `limit`.
+const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+const STABLE_BRANCH_FILTERS: BranchesFilters = { search: "", isActive: "all", kind: "FILIAL", limit: DENSE_LIST_FETCH_LIMIT };
 
 const gridStyle: CSSProperties = {
   display: "grid",
@@ -26,6 +43,46 @@ const gridStyle: CSSProperties = {
 
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+const scopeColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const scopeList: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-4)", marginTop: "var(--space-4)" };
+const scopeGroupTitle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
+const scopeFieldset: CSSProperties = { border: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "var(--space-4)" };
+
+function scopeKey(item: SupplierAccessScopeItem): string {
+  return `${item.type}:${item.resourceId.toLowerCase()}`;
+}
+
+function toggleScopeEntry(
+  entries: readonly SupplierAccessScopeItem[],
+  item: SupplierAccessScopeItem,
+): readonly SupplierAccessScopeItem[] {
+  const key = scopeKey(item);
+  if (entries.some((entry) => scopeKey(entry) === key)) {
+    return entries.filter((entry) => scopeKey(entry) !== key);
+  }
+  return [...entries, item];
+}
+
+function sameScopeSet(a: readonly SupplierAccessScopeItem[], b: readonly SupplierAccessScopeItem[]): boolean {
+  const aKeys = new Set(a.map(scopeKey));
+  const bKeys = new Set(b.map(scopeKey));
+  if (aKeys.size !== bKeys.size) return false;
+  for (const key of bKeys) if (!aKeys.has(key)) return false;
+  return true;
+}
+
+// União de carregados + já vinculados (para pré-marcar vínculos fora da janela carregada, sem sumi-los).
+function buildScopeOptions(
+  loaded: readonly { id: string; name: string }[],
+  type: "YARD" | "BRANCH",
+  entries: readonly SupplierAccessScopeItem[],
+): readonly { id: string; label: string; checked: boolean }[] {
+  const selected = new Set(entries.filter((entry) => entry.type === type).map((entry) => entry.resourceId));
+  const known = new Map<string, string>();
+  for (const item of loaded) known.set(item.id, item.name);
+  for (const id of selected) if (!known.has(id)) known.set(id, "(vínculo existente)");
+  return [...known.entries()].map(([id, label]) => ({ id, label, checked: selected.has(id) }));
+}
 
 export function SupplierFormModal({
   supplier,
@@ -43,6 +100,9 @@ export function SupplierFormModal({
   readonly onSaved: (saved?: SupplierItem) => void;
 }) {
   const isEdit = Boolean(supplier);
+  const yards = useYards(STABLE_YARD_FILTERS);
+  const branches = useBranches(STABLE_BRANCH_FILTERS);
+
   // O NOME é a chave natural do 409, mas o backend aceita renomear — na edição ele
   // permanece EDITÁVEL (diferente do `code` de Filiais, que é imutável).
   const [name, setName] = useState(supplier?.name ?? "");
@@ -55,9 +115,16 @@ export function SupplierFormModal({
   const [isActive, setIsActive] = useState(supplier?.isActive ?? true);
   const [isWorkshop, setIsWorkshop] = useState(supplier?.isWorkshop ?? false);
   const [specialtiesText, setSpecialtiesText] = useState((supplier?.workshopSpecialties ?? []).join(", "));
+  // CA-F12-4 (linha 18): vínculo (pátio/filial) obrigatório. Edição pré-marca os vínculos do detalhe
+  // (a página resolve o DTO único antes de abrir); vínculos AUTHORITY existentes são mantidos sem checkbox.
+  const [scopeEntries, setScopeEntries] = useState<readonly SupplierAccessScopeItem[]>(supplier?.accessScopes ?? []);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<SupplierField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const yardOptions = useMemo(() => buildScopeOptions(yards.items, "YARD", scopeEntries), [yards.items, scopeEntries]);
+  const branchOptions = useMemo(() => buildScopeOptions(branches.items, "BRANCH", scopeEntries), [branches.items, scopeEntries]);
+  const otherScopes = useMemo(() => scopeEntries.filter((entry) => entry.type === "AUTHORITY"), [scopeEntries]);
 
   function buildPayload(): SupplierCreatePayload {
     return {
@@ -68,6 +135,7 @@ export function SupplierFormModal({
       address: address.trim() || undefined,
       category: category.trim() || undefined,
       notes: notes.trim() || undefined,
+      accessScopes: scopeEntries.map((entry) => ({ type: entry.type, resourceId: entry.resourceId })),
       ...(canManageWorkshop
         ? { isWorkshop, workshopSpecialties: isWorkshop ? parseWorkshopSpecialties(specialtiesText) : [] }
         : {}),
@@ -90,7 +158,13 @@ export function SupplierFormModal({
     setSaving(true);
     try {
       if (isEdit && supplier) {
-        const updated = await updateSupplier(context, supplier.id, { ...payload, isActive });
+        // Edição manda `accessScopes` SÓ se os vínculos mudaram: reenviar apagaria vínculos que a tela não
+        // mostrou (AUTHORITY ou fora da janela). O backend, sem a chave, mantém os vínculos atuais.
+        const scopesChanged = !sameScopeSet(supplier.accessScopes ?? [], scopeEntries);
+        const base = { ...payload };
+        const withoutScopes = scopesChanged ? base : (() => { const { accessScopes: _omit, ...rest } = base; return rest; })();
+        const patch: SupplierCreatePayload & { isActive?: boolean } = { ...withoutScopes, isActive };
+        const updated = await updateSupplier(context, supplier.id, patch);
         onSaved(updated ?? undefined);
       } else {
         const created = await createSupplier(context, payload);
@@ -121,13 +195,59 @@ export function SupplierFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome único do fornecedor na organização." />
           </div>
-          <Field id={FIELD_ID.document} label="CNPJ/CPF" value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" />
+          <Field id={FIELD_ID.document} label="CNPJ/CPF" required value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" helper="Obrigatório no cadastro." />
           <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Peças, Combustível, Serviços" />
-          <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" />
-          <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" />
+          <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" helper="Informe e-mail ou telefone." />
+          <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} />
           </div>
+
+          <div style={fullWidth}>
+            <fieldset id={FIELD_ID.accessScopes} style={scopeFieldset} tabIndex={-1} aria-invalid={fieldErrors.accessScopes ? true : undefined}>
+              <legend style={{ ...scopeGroupTitle, padding: 0 }}>Pátios e filiais *</legend>
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Vincule ao menos um pátio ou uma filial.</span>
+              {fieldErrors.accessScopes ? (
+                <small className="form-error" id={`${FIELD_ID.accessScopes}-error`}>
+                  {fieldErrors.accessScopes}
+                </small>
+              ) : null}
+              <div style={scopeColumns}>
+                <div>
+                  <span style={scopeGroupTitle}>Pátios</span>
+                  <div style={scopeList} role="group" aria-label="Pátios">
+                    {yardOptions.length === 0 ? <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Nenhum pátio disponível.</span> : null}
+                    {yardOptions.map((option) => (
+                      <Checkbox
+                        key={option.id}
+                        label={option.label}
+                        checked={option.checked}
+                        onChange={() => setScopeEntries((current) => toggleScopeEntry(current, { type: "YARD", resourceId: option.id }))}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <span style={scopeGroupTitle}>Filiais</span>
+                  <div style={scopeList} role="group" aria-label="Filiais">
+                    {branchOptions.length === 0 ? <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Nenhuma filial disponível.</span> : null}
+                    {branchOptions.map((option) => (
+                      <Checkbox
+                        key={option.id}
+                        label={option.label}
+                        checked={option.checked}
+                        onChange={() => setScopeEntries((current) => toggleScopeEntry(current, { type: "BRANCH", resourceId: option.id }))}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {otherScopes.length > 0 ? (
+                <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Outros vínculos existentes são mantidos.</span>
+              ) : null}
+            </fieldset>
+          </div>
+
           {isEdit ? (
             <div style={fullWidth}>
               <Checkbox label="Fornecedor ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />

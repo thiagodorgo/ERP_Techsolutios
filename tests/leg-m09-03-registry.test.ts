@@ -14,12 +14,34 @@ import { getMemorySupplierRepositoryForTests } from "../src/modules/suppliers/su
 // Cobre T-01, T-02, T-03, T-04, T-06, T-07 (parcial), T-16 (parcial)
 // ---------------------------------------------------------------------------
 
-function pvActor(tenantId = randomUUID()): ProviderVehicleActorContext {
+// Cadastros 2412: o cadastro de reboque exige prestador + pátio + validade; os testes de placa/CRUD
+// passam a semear um pátio real por organização (o repositório de memória valida a existência do pátio).
+const AUTHORIZED_UNTIL = "2099-12-31";
+
+const seededYards = new Map<string, string>();
+async function ensureYard(tenantId: string): Promise<string> {
+  let yardId = seededYards.get(tenantId);
+  if (!yardId) {
+    const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+    const yard = await getMemoryYardRepositoryForTests().createYard({
+      tenantId,
+      branchId: randomUUID(),
+      name: `Pátio ${tenantId.slice(0, 6)}`,
+      address: "Endereço sintético",
+    });
+    yardId = yard.id;
+    seededYards.set(tenantId, yardId);
+  }
+  return yardId;
+}
+
+async function pvActor(tenantId = randomUUID()): Promise<ProviderVehicleActorContext & { readonly yardId: string }> {
   const userId = randomUUID();
   getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, userId, { type: "ORGANIZATION", resourceId: null });
   return {
     tenantId,
     userId,
+    yardId: await ensureYard(tenantId),
     roles: ["manager"],
     permissions: ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update"],
   };
@@ -57,8 +79,8 @@ afterEach(() => {
 
 test("T-01a: cria ProviderVehicle com tipo válido e placa normalizada", async () => {
   const svc = pvService();
-  const ctx = pvActor();
-  const v = await svc.create(ctx, { plate: "ABC1D23", kind: "PLATAFORMA_HIDRAULICA" });
+  const ctx = await pvActor();
+  const v = await svc.create(ctx, { plate: "ABC1D23", kind: "PLATAFORMA_HIDRAULICA", supplier_id: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   assert.equal(v.plate, "ABC1D23");
   assert.equal(v.kind, "PLATAFORMA_HIDRAULICA");
   assert.equal(v.isActive, true);
@@ -66,53 +88,55 @@ test("T-01a: cria ProviderVehicle com tipo válido e placa normalizada", async (
 
 test("T-01b: todos os 8 tipos são aceitos", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   for (const kind of PROVIDER_VEHICLE_KINDS) {
-    const v = await svc.create(ctx, { plate: randomUUID().slice(0, 7).toUpperCase().replace(/-/g, "A"), kind });
+    const v = await svc.create(ctx, { plate: randomUUID().slice(0, 7).toUpperCase().replace(/-/g, "A"), kind, supplier_id: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
     assert.equal(v.kind, kind);
   }
 });
 
 test("T-01c: placa inválida → 400", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   await assert.rejects(() => svc.create(ctx, { plate: "AB12", kind: "RAMPA" }), (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 400);
   await assert.rejects(() => svc.create(ctx, { plate: "ABC-123", kind: "RAMPA" }), (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 400);
 });
 
 test("T-01d: placa normalizada para maiúsculas e remove símbolos", async () => {
   const svc = pvService();
-  const ctx = pvActor();
-  const v = await svc.create(ctx, { plate: "abc-1d23", kind: "LANCA" });
+  const ctx = await pvActor();
+  const v = await svc.create(ctx, { plate: "abc-1d23", kind: "LANCA", supplier_id: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   assert.equal(v.plate, "ABC1D23");
 });
 
 test("T-01e: placa ATIVA duplicada do mesmo prestador → 409", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const supplierId = randomUUID();
-  await svc.create(ctx, { plate: "XYZ1234", kind: "RAMPA", supplierId });
+  await svc.create(ctx, { plate: "XYZ1234", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await assert.rejects(
-    () => svc.create(ctx, { plate: "XYZ1234", kind: "LANCA", supplierId }),
+    () => svc.create(ctx, { plate: "XYZ1234", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL }),
     (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
   );
 });
 
-test("T-01f: placa duplicada de prestador DIFERENTE → OK", async () => {
+test("T-01f: placa duplicada de prestador DIFERENTE → 409 (placa é única por ORGANIZAÇÃO)", async () => {
   const svc = pvService();
-  const ctx = pvActor();
-  await svc.create(ctx, { plate: "DUPE001", kind: "RAMPA", supplierId: randomUUID() });
-  const v2 = await svc.create(ctx, { plate: "DUPE001", kind: "LANCA", supplierId: randomUUID() });
-  assert.ok(v2.id);
+  const ctx = await pvActor();
+  await svc.create(ctx, { plate: "DUPE001", kind: "RAMPA", supplierId: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  await assert.rejects(
+    () => svc.create(ctx, { plate: "DUPE001", kind: "LANCA", supplierId: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
+  );
 });
 
 test("T-01g: placa inativa + nova ativa mesmo prestador → OK (histórico preservado)", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const supplierId = randomUUID();
-  const v1 = await svc.create(ctx, { plate: "OLD0010", kind: "RAMPA", supplierId });
+  const v1 = await svc.create(ctx, { plate: "OLD0010", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await svc.update(ctx, v1.id, { isActive: false });
-  const v2 = await svc.create(ctx, { plate: "OLD0010", kind: "LANCA", supplierId });
+  const v2 = await svc.create(ctx, { plate: "OLD0010", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   assert.equal(v2.isActive, true);
   assert.notEqual(v2.id, v1.id);
 });
@@ -121,11 +145,11 @@ test("T-01g: placa inativa + nova ativa mesmo prestador → OK (histórico prese
 
 test("T-01g2: reativar (isActive=true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409 (memória)", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const supplierId = randomUUID();
-  const vInactive = await svc.create(ctx, { plate: "RX00101", kind: "RAMPA", supplierId });
+  const vInactive = await svc.create(ctx, { plate: "RX00101", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await svc.update(ctx, vInactive.id, { isActive: false });
-  await svc.create(ctx, { plate: "RX00101", kind: "LANCA", supplierId });
+  await svc.create(ctx, { plate: "RX00101", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await assert.rejects(
     () => svc.update(ctx, vInactive.id, { isActive: true }),
     (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
@@ -138,10 +162,10 @@ test("T-01g2: reativar (isActive=true) viatura inativa cuja placa já está ATIV
 
 test("T-01g3: trocar placa para uma placa ATIVA do mesmo prestador → 409 (memória)", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const supplierId = randomUUID();
-  const vSwap = await svc.create(ctx, { plate: "SW00101", kind: "RAMPA", supplierId });
-  await svc.create(ctx, { plate: "TG00101", kind: "MUNK", supplierId });
+  const vSwap = await svc.create(ctx, { plate: "SW00101", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  await svc.create(ctx, { plate: "TG00101", kind: "MUNK", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await assert.rejects(
     () => svc.update(ctx, vSwap.id, { plate: "TG00101" }),
     (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
@@ -151,31 +175,27 @@ test("T-01g3: trocar placa para uma placa ATIVA do mesmo prestador → 409 (mem�
   assert.equal(after.plate, "SW00101");
 });
 
-test("T-01g4: trocar prestador para um prestador que já tem a mesma placa ATIVA → 409 (memória)", async () => {
+test("T-01g4: trocar prestador não conflita por placa (unicidade é por ORGANIZAÇÃO, não por prestador) → OK", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const s1 = randomUUID();
   const s2 = randomUUID();
-  const vSP1 = await svc.create(ctx, { plate: "SP00101", kind: "RAMPA", supplierId: s1 });
-  await svc.create(ctx, { plate: "SP00101", kind: "LANCA", supplierId: s2 });
-  await assert.rejects(
-    () => svc.update(ctx, vSP1.id, { supplierId: s2 }),
-    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
-  );
-  // Estado gravado não muda.
+  const vSP1 = await svc.create(ctx, { plate: "SP00101", kind: "RAMPA", supplierId: s1, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  const updated = await svc.update(ctx, vSP1.id, { supplierId: s2 });
+  assert.equal(updated.supplierId, s2);
   const after = await svc.get(ctx, vSP1.id);
-  assert.equal(after.supplierId, s1);
+  assert.equal(after.supplierId, s2);
 });
 
 
 test("T-01h: list com filtros (supplierId, kind, isActive)", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   const s1 = randomUUID();
   const s2 = randomUUID();
-  await svc.create(ctx, { plate: "AAA1111", kind: "RAMPA", supplierId: s1 });
-  await svc.create(ctx, { plate: "BBB2222", kind: "LANCA", supplierId: s1 });
-  await svc.create(ctx, { plate: "CCC3333", kind: "RAMPA", supplierId: s2 });
+  await svc.create(ctx, { plate: "AAA1111", kind: "RAMPA", supplierId: s1, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  await svc.create(ctx, { plate: "BBB2222", kind: "LANCA", supplierId: s1, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  await svc.create(ctx, { plate: "CCC3333", kind: "RAMPA", supplierId: s2, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   const bySupplier = await svc.list(ctx, { supplierId: s1 });
   assert.equal(bySupplier.total, 2);
   const byKind = await svc.list(ctx, { kind: "LANCA" });
@@ -184,8 +204,8 @@ test("T-01h: list com filtros (supplierId, kind, isActive)", async () => {
 
 test("T-01i: get/update vehicle", async () => {
   const svc = pvService();
-  const ctx = pvActor();
-  const v = await svc.create(ctx, { plate: "GET0001", kind: "MUNK" });
+  const ctx = await pvActor();
+  const v = await svc.create(ctx, { plate: "GET0001", kind: "MUNK", supplier_id: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   const found = await svc.get(ctx, v.id);
   assert.equal(found.plate, "GET0001");
   const updated = await svc.update(ctx, v.id, { plate: "GET0002", kind: "ASA_DELTA" });
@@ -335,7 +355,7 @@ test("T-06c: getMeInfo NÃO vaza outro tenant", async () => {
 
 test("T-07a: ator sem permissão falha", async () => {
   const svc = pvService();
-  const ctx = pvActor();
+  const ctx = await pvActor();
   // Create with a different context that has no permissions
   const noPermUserId = randomUUID();
   getMemorySupplierRepositoryForTests().accessDirectory.grant(ctx.tenantId, noPermUserId, { type: "ORGANIZATION", resourceId: null });
@@ -343,16 +363,16 @@ test("T-07a: ator sem permissão falha", async () => {
   // Note: permission enforcement is at the route level via requirePermission middleware;
   // the service layer does not check permissions. The route layer blocks.
   // This test exercises that the service layer is tenant-scoped regardless.
-  const v = await svc.create(ctx, { plate: "NOP0010", kind: "RAMPA" });
+  const v = await svc.create(ctx, { plate: "NOP0010", kind: "RAMPA", supplier_id: randomUUID(), yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   const found = await svc.get(noPermCtx as unknown as ProviderVehicleActorContext, v.id);
   assert.equal(found.plate, "NOP0010");
 });
 
 test("T-07b: cross-tenant: vehicle de tenant A invisível em B", async () => {
   const svc = pvService();
-  const ctxA = pvActor();
-  const ctxB = pvActor();
-  const v = await svc.create(ctxA, { plate: "CROSS01", kind: "RAMPA" });
+  const ctxA = await pvActor();
+  const ctxB = await pvActor();
+  const v = await svc.create(ctxA, { plate: "CROSS01", kind: "RAMPA", supplier_id: randomUUID(), yard_id: ctxA.yardId, authorized_until: AUTHORIZED_UNTIL });
   await assert.rejects(
     () => svc.get(ctxB, v.id),
     (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 404,
@@ -386,9 +406,12 @@ test("T-05-tenant-predicado-repositorio-mem-pv: repositorio de memoria de viatur
   getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantA, uA, { type: "ORGANIZATION", resourceId: null });
   getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantB, uB, { type: "ORGANIZATION", resourceId: null });
 
-  const vA1 = await repo.create({ tenantId: tenantA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, createdBy: uA, updatedBy: uA });
-  const vA2 = await repo.create({ tenantId: tenantA, plate: "TMA0002", kind: "MUNK", supplierId: sA, createdBy: uA, updatedBy: uA });
-  const vB1 = await repo.create({ tenantId: tenantB, plate: "TMB0001", kind: "RAMPA", supplierId: sB, createdBy: uB, updatedBy: uB });
+  const yardA = await ensureYard(tenantA);
+  const yardB = await ensureYard(tenantB);
+  const until = new Date("2099-12-31");
+  const vA1 = await repo.create({ tenantId: tenantA, plate: "TMA0001", kind: "RAMPA", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
+  const vA2 = await repo.create({ tenantId: tenantA, plate: "TMA0002", kind: "MUNK", supplierId: sA, yardId: yardA, authorizedUntil: until, createdBy: uA, updatedBy: uA });
+  const vB1 = await repo.create({ tenantId: tenantB, plate: "TMB0001", kind: "RAMPA", supplierId: sB, yardId: yardB, authorizedUntil: until, createdBy: uB, updatedBy: uB });
 
   const listA = await repo.list({ tenantId: tenantA, actorUserId: uA, limit: 50, offset: 0 });
   const idsA = listA.items.map((v) => v.id);

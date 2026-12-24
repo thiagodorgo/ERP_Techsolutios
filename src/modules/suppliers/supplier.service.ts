@@ -106,7 +106,15 @@ export class SupplierService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    return this.repository.withAccessUnit(actor, (unit) => createSupplierInUnit(unit, actor, input, desired, this.probes));
+    return this.repository.withAccessUnit(actor, async (unit) => {
+      // CA-F12-4 (linha 18 da tabela do dono): documento + um contato + escopo, para QUALQUER autor.
+      const access = await unit.resolveAccess();
+      if (!access.isLinkedDriver) {
+        supplierScopeAlwaysRequired(desired);
+        assertSupplierDocumentAndContact(input);
+      }
+      return createSupplierInUnit(unit, actor, input, desired, this.probes);
+    });
   }
 
   async get(actor: SupplierActorContext, supplierId: string): Promise<Supplier> {
@@ -213,6 +221,27 @@ export async function createSupplierInUnit(
     await unit.recordScopeAudit(created.id, actor.userId, { activated: result.activated, deactivated: 0 });
   }
   return { ...created, accessScopes: projectAccessScopes(access, explicitScope, await unit.listLinks(created.id)) };
+}
+
+// CA-F12-4: o escopo é OBRIGATÓRIO para QUALQUER autor (inclusive organização-inteira). Motorista nunca chega
+// aqui (é barrado antes, com 403). Migração de teste M-32 neutraliza chamando `void supplierScopeAlwaysRequired(...)`.
+export function supplierScopeAlwaysRequired(desired: readonly SupplierAccessScopeItem[]): void {
+  if (desired.length === 0) throw accessScopeRequiredError();
+}
+
+// CA-F12-4 (linha 18 da tabela): documento + ao menos um contato (telefone ou e-mail) no cadastro do prestador.
+function assertSupplierDocumentAndContact(input: CreateSupplierInput): void {
+  const missing: string[] = [];
+  if (!input.document) missing.push("documento");
+  if (!input.email && !input.phone) missing.push("contato (telefone ou e-mail)");
+  if (missing.length > 0) {
+    throw new SupplierError(
+      422,
+      "SUPPLIER_INVALID",
+      "supplier_incomplete",
+      `Fornecedor incompleto. Informe: ${missing.join(", ")}.`,
+    );
+  }
 }
 
 // Validação integral ANTES de mutar: alçada (403, sem revelar existência) e depois existência no tenant (404).

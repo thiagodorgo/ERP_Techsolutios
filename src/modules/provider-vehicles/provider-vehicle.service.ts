@@ -65,13 +65,34 @@ export class ProviderVehicleService {
   }
 
   async create(actor: ProviderVehicleActorContext, body: RawRecord): Promise<ProviderVehicle> {
+    const plate = parsePlate(body.plate);
+    const kind = parseKind(body.kind);
+    const supplierId = parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId");
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    const authorizedUntil = parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil);
+
+    // Linha 14 da tabela do dono: prestador, pátio e validade explícita são obrigatórios no cadastro.
+    const missing: string[] = [];
+    if (!supplierId) missing.push("fornecedor");
+    if (!yardId) missing.push("pátio");
+    if (!authorizedUntil) missing.push("validade");
+    if (missing.length > 0) {
+      throw new ProviderVehicleError(
+        422,
+        "PROVIDER_VEHICLE_UNPROCESSABLE",
+        "provider_vehicle_incomplete",
+        `Reboque incompleto. Informe: ${missing.join(", ")}.`,
+      );
+    }
+
     return this.repository.create({
       tenantId: actor.tenantId,
-      plate: parsePlate(body.plate),
-      kind: parseKind(body.kind),
-      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      plate,
+      kind,
+      supplierId: supplierId as string,
+      yardId: yardId as string,
       branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
-      authorizedUntil: parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil),
+      authorizedUntil: authorizedUntil as Date,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
@@ -129,6 +150,9 @@ export class ProviderVehicleService {
         : undefined,
       branchId: body.branch_id !== undefined || body.branchId !== undefined
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
+        : undefined,
+      yardId: body.yard_id !== undefined || body.yardId !== undefined
+        ? parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")
         : undefined,
       authorizedUntil,
       expectedAuthorizedUntil,

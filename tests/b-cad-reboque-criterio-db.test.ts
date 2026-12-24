@@ -1,0 +1,176 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
+import { PrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
+import { ProviderVehicleError, type ProviderVehicleActorContext } from "../src/modules/provider-vehicles/provider-vehicle.types.js";
+
+// Cadastros 2412 — reboque na rota e no banco (linha 14 da tabela do dono):
+// - prestador + pátio + validade são OBRIGATÓRIOS em todo cadastro;
+// - pátio precisa existir na MESMA organização (filial derivada do pátio);
+// - placa única por organização, à prova de corrida (índice único parcial);
+// - legado com placa repetida NÃO é apagado (fica listado, marcado como isento).
+
+const connectionString = process.env.DATABASE_URL;
+
+function plate(tag: string): string {
+  // 7 caracteres alfanuméricos (padrão Mercosul), únicos por tag.
+  const digits = tag.replaceAll("-", "").slice(0, 6).toUpperCase();
+  return (digits + "Z").padStart(7, "A").slice(-7).replace(/[^A-Z0-9]/g, "A");
+}
+
+async function uniquePlate(tag: string): Promise<string> {
+  const candidate = plate(tag);
+  // Colisões de 7 caracteres na mesma org não importam entre mundos; um sufixo aleatório garante exclusividade.
+  return `${candidate.slice(0, 4)}${randomUUID().replaceAll("-", "").slice(0, 3)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A").padStart(7, "A").slice(-7);
+}
+
+if (!connectionString) {
+  test("b-cad-reboque-criterio (-db): exige DATABASE_URL e banco migrado", { skip: "Executado no backend-postgres do CI." });
+} else {
+  const admin = createPrismaClient(connectionString);
+  const tenantIds: string[] = [];
+
+  after(async () => {
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+      for (const table of ["provider_vehicles", "suppliers", "yards", "branches", "tenants"]) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = ANY($1::uuid[]) OR id = ANY($1::uuid[])`, tenantIds);
+      }
+    });
+    await admin.$disconnect();
+  });
+
+  async function world() {
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+    const tenant = await admin.tenant.create({ data: { name: `Reboque sintético ${suffix}`, slug: `reb-${suffix}` } });
+    tenantIds.push(tenant.id);
+    const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: `F-${suffix}` } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Endereço sintético" } });
+    const supplier = await admin.supplier.create({ data: { tenant_id: tenant.id, name: `Fornecedor ${suffix}`, document: "12345678000190", email: `f-${suffix}@example.invalid` } });
+    const actor: ProviderVehicleActorContext = { tenantId: tenant.id, userId: "00000000-0000-0000-0000-000000000001", roles: ["manager"], permissions: ["provider_vehicles:create"] };
+    const service = new ProviderVehicleService(new PrismaProviderVehicleRepository(admin));
+    return { tenantId: tenant.id, branch, yard, supplier, actor, service, suffix };
+  }
+
+  const isErr = (status: number, reason?: string) => (e: unknown) =>
+    e instanceof ProviderVehicleError && e.statusCode === status && (reason === undefined || e.reason === reason);
+
+  test("T-01 reboque-incompleto (-db): prestador, pátio e validade são obrigatórios", async () => {
+    const w = await world();
+    const base = { kind: "RAMPA" };
+    await assert.rejects(() => w.service.create(w.actor, { plate: await uniquePlate("A"), ...base }), isErr(422, "provider_vehicle_incomplete"));
+    await assert.rejects(
+      () => w.service.create(w.actor, { plate: await uniquePlate("B"), supplier_id: w.supplier.id, kind: "RAMPA" }),
+      isErr(422, "provider_vehicle_incomplete"),
+    );
+    await assert.rejects(
+      () => w.service.create(w.actor, { plate: await uniquePlate("C"), supplier_id: w.supplier.id, yard_id: w.yard.id, kind: "RAMPA" }),
+      isErr(422, "provider_vehicle_incomplete"),
+    );
+    // Nada foi gravado no cadastro incompleto.
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId } }), 0);
+  });
+
+  test("T-02 pátio-de-outra-organização (-db): 404 yard_not_found, nada gravado", async () => {
+    const w = await world();
+    const other = await world();
+    await assert.rejects(
+      () =>
+        w.service.create(w.actor, {
+          plate: await uniquePlate("D"),
+          kind: "RAMPA",
+          supplier_id: w.supplier.id,
+          yard_id: other.yard.id,
+          authorized_until: "2030-01-15",
+        }),
+      isErr(404, "yard_not_found"),
+    );
+    await assert.rejects(
+      () =>
+        w.service.create(w.actor, {
+          plate: await uniquePlate("E"),
+          kind: "RAMPA",
+          supplier_id: w.supplier.id,
+          yard_id: randomUUID(),
+          authorized_until: "2030-01-15",
+        }),
+      isErr(404, "yard_not_found"),
+    );
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId } }), 0);
+  });
+
+  test("T-03 filial-derivada-do-patio (-db): cadastro completo grava yard_id e a filial vem do pátio", async () => {
+    const w = await world();
+    const created = await w.service.create(w.actor, {
+      plate: await uniquePlate("F"),
+      kind: "RAMPA",
+      supplier_id: w.supplier.id,
+      yard_id: w.yard.id,
+      authorized_until: "2030-01-15",
+    });
+    assert.equal(created.yardId, w.yard.id);
+    assert.equal(created.branchId, w.branch.id);
+    const row = await admin.providerVehicle.findUnique({ where: { id: created.id } });
+    assert.equal(row?.yard_id, w.yard.id);
+    assert.equal(row?.branch_id, w.branch.id);
+    assert.equal(row?.plate_duplicate_exempt, false);
+  });
+
+  test("T-04 placa-única-por-organização (-db): corrida de duas criações grava uma e recusa a outra", async () => {
+    const w = await world();
+    const same = await uniquePlate("G");
+    const results = await Promise.allSettled([
+      w.service.create(w.actor, { plate: same, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" }),
+      w.service.create(w.actor, { plate: same, kind: "LANCA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    assert.equal(fulfilled.length, 1, `exatamente uma criação vence: ${JSON.stringify(results)}`);
+    assert.equal(rejected.length, 1);
+    assert.ok(rejected[0].status === "rejected" && isErr(409, "duplicate_plate")((rejected[0] as PromiseRejectedResult).reason));
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: same } }), 1);
+
+    // A mesma placa em OUTRA organização é permitida (unicidade é por organização).
+    const other = await world();
+    const cross = await other.service.create(other.actor, {
+      plate: same,
+      kind: "RAMPA",
+      supplier_id: other.supplier.id,
+      yard_id: other.yard.id,
+      authorized_until: "2030-01-15",
+    });
+    assert.equal(cross.plate, same);
+  });
+
+  test("T-05 índice-único-parcial (-db): o banco recusa duas linhas novas de mesma placa; o legado isento fica listado", async () => {
+    const w = await world();
+    // Legado: duas linhas de mesma placa marcadas como isentas (gravadas antes da trava) — NÃO são apagadas.
+    const legacyPlate = await uniquePlate("H");
+    const base = {
+      tenant_id: w.tenantId,
+      plate: legacyPlate,
+      kind: "RAMPA",
+      supplier_id: w.supplier.id,
+      yard_id: w.yard.id,
+      branch_id: w.branch.id,
+      authorized_until: new Date("2030-01-15T23:59:59Z"),
+      plate_duplicate_exempt: true,
+    };
+    await admin.providerVehicle.create({ data: base });
+    await admin.providerVehicle.create({ data: base });
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: legacyPlate } }), 2, "legado repetido fica listado, nunca apagado");
+
+    // Linhas NOVAS (isenta = false) colidindo direto no banco: o índice único parcial trava a 2ª.
+    const newPlate = await uniquePlate("I");
+    const fresh = { ...base, plate: newPlate, plate_duplicate_exempt: false };
+    await admin.providerVehicle.create({ data: fresh });
+    await assert.rejects(admin.providerVehicle.create({ data: fresh }), /P2002|unique|23505/i);
+  });
+}

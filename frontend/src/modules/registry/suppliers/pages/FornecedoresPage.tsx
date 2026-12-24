@@ -10,7 +10,8 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { SupplierFormModal } from "../components/SupplierFormModal";
-import { filterSuppliers, formatSupplierContact, getSupplierStatusLabel, getSupplierStatusTone } from "../suppliers.adapter";
+import { filterSuppliers, formatSupplierContact, getSupplierStatusLabel, getSupplierStatusTone, supplierMissingListFields } from "../suppliers.adapter";
+import { getSupplier } from "../suppliers.service";
 import type { SupplierActiveFilter, SupplierItem, SuppliersFilters } from "../suppliers.types";
 import { useSuppliers } from "../useSuppliers";
 
@@ -40,6 +41,9 @@ export function FornecedoresPage() {
 
   const [editing, setEditing] = useState<SupplierItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  // Detalhe único antes de editar: a LISTA não expõe accessScopes; o modal precisa dos vínculos para
+  // pré-marcar os pátios/filiais e para não reenviar array vazio no PATCH.
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const canCreate = can("suppliers:create");
   const canUpdate = can("suppliers:update");
@@ -61,9 +65,18 @@ export function FornecedoresPage() {
     setModalOpen(true);
   }
 
-  function openEdit(supplier: SupplierItem) {
-    setEditing(supplier);
+  async function openEdit(supplier: SupplierItem) {
+    if (openingId) return;
+    setOpeningId(supplier.id);
+    let detail: SupplierItem | null = null;
+    try {
+      detail = await getSupplier(context, supplier.id);
+    } catch {
+      detail = null;
+    }
+    setEditing(detail ?? supplier);
     setModalOpen(true);
+    setOpeningId(null);
   }
 
   function closeModal() {
@@ -72,7 +85,25 @@ export function FornecedoresPage() {
   }
 
   const columns: DenseColumn<SupplierItem>[] = [
-    { key: "name", header: "Nome", sortable: true, sortValue: (supplier) => supplier.name, render: (supplier) => <strong>{supplier.name}</strong> },
+    {
+      key: "name",
+      header: "Nome",
+      sortable: true,
+      sortValue: (supplier) => supplier.name,
+      render: (supplier) => {
+        const missing = supplierMissingListFields(supplier);
+        return (
+          <span style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", alignItems: "flex-start" }}>
+            <strong>{supplier.name}</strong>
+            {missing.length > 0 ? (
+              <span title={`Falta: ${missing.join(", ")}`}>
+                <Chip tone="warning">Falta completar</Chip>
+              </span>
+            ) : null}
+          </span>
+        );
+      },
+    },
     {
       key: "document",
       header: "CNPJ/CPF",
@@ -111,8 +142,8 @@ export function FornecedoresPage() {
       render: (supplier) =>
         canUpdate ? (
           <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar fornecedor ${supplier.name}`} onClick={() => openEdit(supplier)}>
-              <Pencil size={14} aria-hidden /> Editar
+            <Button type="button" size="sm" variant="secondary" disabled={openingId === supplier.id} aria-label={`Editar fornecedor ${supplier.name}`} onClick={() => void openEdit(supplier)}>
+              <Pencil size={14} aria-hidden /> {openingId === supplier.id ? "Carregando…" : "Editar"}
             </Button>
           </div>
         ) : (

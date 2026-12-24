@@ -45,6 +45,16 @@ export function getReboqueStatusTone(isActive: boolean) {
   return isActive ? ("success" as const) : ("default" as const);
 }
 
+// Cadastro antigo incompleto: lista o que falta para a linha 14 da tabela do dono (fornecedor, pátio, validade).
+// Nada some: a linha continua na lista; o rótulo só declara o que falta.
+export function reboqueMissingFields(item: ReboqueItem): string[] {
+  const missing: string[] = [];
+  if (!item.supplierId) missing.push("fornecedor");
+  if (!item.yardId) missing.push("pátio");
+  if (item.authorizationStatus === "NONE") missing.push("validade");
+  return missing;
+}
+
 export function formatReboqueDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -70,6 +80,7 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     plate,
     kind: readString(item, ["kind"]) ?? "",
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
+    yardId: "yardId" in item || "yard_id" in item ? readNullableString(item, ["yardId", "yard_id"]) : undefined,
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
     authorizationStatus: readAuthorizationStatus(item),

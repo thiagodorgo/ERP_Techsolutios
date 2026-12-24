@@ -4,6 +4,8 @@ import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
+import { useYards } from "../../../patios/yards/useYards";
+import type { YardsFilters } from "../../../patios/yards/yards.types";
 import { describeReboqueError } from "../reboques.adapter";
 import { createReboque, updateReboque } from "../reboques.service";
 import { getProviderVehicleKindLabel, PROVIDER_VEHICLE_KINDS } from "../reboques.types";
@@ -16,6 +18,7 @@ const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3,
 // O fornecedor é escolhido por SELECT populado pela listagem de fornecedores (read). Mesma janela
 // da tela — a busca/paginação client-side não cabe dentro do pop-up; o backend recebe só o `limit`.
 const STABLE_SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+const STABLE_YARD_FILTERS: YardsFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 type Props = {
   readonly reboque: ReboqueItem | null;
@@ -27,6 +30,7 @@ type Props = {
 export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) {
   const isEdit = Boolean(reboque);
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
+  const yards = useYards(STABLE_YARD_FILTERS);
 
   // A página resolve o DTO único antes de editar; por isso a vigência atual chega preenchida.
   const [plate, setPlate] = useState(reboque?.plate ?? "");
@@ -36,30 +40,37 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   const initialAuthorizedUntil = reboque?.authorizedUntil?.slice(0, 10) ?? "";
   const [authorizedUntil, setAuthorizedUntil] = useState(initialAuthorizedUntil);
   const [supplierId, setSupplierId] = useState(reboque?.supplierId ?? "");
+  const [yardId, setYardId] = useState(reboque?.yardId ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function buildPayload(): ReboqueCreatePayload {
+  // Cadastro NOVO nasce completo: fornecedor, pátio e validade são obrigatórios (linha 14 da tabela do dono).
+  function buildCreatePayload(): ReboqueCreatePayload {
     return {
       plate: plate.trim(),
       kind,
       isActive,
-      authorizedUntil: authorizedUntil ? authorizedUntil : null,
-      supplierId: supplierId ? supplierId : null,
+      authorizedUntil: authorizedUntil,
+      supplierId: supplierId,
+      yardId: yardId,
     };
   }
 
-  // Edição manda SÓ o que a pessoa mudou: reenviar a validade, o fornecedor ou `isActive` de uma tela aberta há tempo
-  // desfaria o que outra pessoa gravou (a data nula tira a autorização; `isActive` reativaria um reboque inativado).
+  // Edição manda SÓ o que a pessoa mudou: reenviar a validade, o fornecedor, o pátio ou `isActive` de uma tela
+  // aberta há tempo desfaria o que outra pessoa gravou (a data nula tira a autorização; `isActive` reativaria).
+  // O legado pode ter pátio nulo: vazio no formulário NÃO é "trocar para vazio", é "deixar como está".
   function buildChanges(): ReboqueUpdatePayload {
-    const next = buildPayload();
+    const next = buildCreatePayload();
     const authorizationChanged = authorizedUntil !== initialAuthorizedUntil;
+    const nextSupplierId = supplierId || null;
+    const nextYardId = yardId || null;
     return {
       ...(next.plate !== reboque?.plate ? { plate: next.plate } : {}),
       ...(next.kind !== reboque?.kind ? { kind: next.kind } : {}),
       ...(next.isActive !== reboque?.isActive ? { isActive: next.isActive } : {}),
-      ...(next.supplierId !== (reboque?.supplierId ?? null) ? { supplierId: next.supplierId } : {}),
-      ...(authorizationChanged ? { authorizedUntil: next.authorizedUntil } : {}),
+      ...(nextSupplierId !== (reboque?.supplierId ?? null) ? { supplierId: nextSupplierId } : {}),
+      ...(nextYardId !== (reboque?.yardId ?? null) && nextYardId !== null ? { yardId: nextYardId } : {}),
+      ...(authorizationChanged ? { authorizedUntil: next.authorizedUntil ? next.authorizedUntil : null } : {}),
     };
   }
 
@@ -69,6 +80,11 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
 
     if (!plate.trim() || !kind) {
       setError("Preencha a placa e o tipo do reboque.");
+      return;
+    }
+    // A regra de completude vale para o cadastro NOVO; a edição de um reboque legado pode ser parcial.
+    if (!isEdit && (!supplierId || !yardId || !authorizedUntil)) {
+      setError("Reboque novo precisa de fornecedor, pátio e validade (Autorizado até).");
       return;
     }
 
@@ -83,7 +99,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
         const updated = await updateReboque(context, reboque.id, changes);
         onSaved(updated ?? undefined);
       } else {
-        const created = await createReboque(context, buildPayload());
+        const created = await createReboque(context, buildCreatePayload());
         onSaved(created ?? undefined);
       }
     } catch (cause) {
@@ -113,12 +129,20 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
               </option>
             ))}
           </Select>
-          <Input id="reboque-authorized-until" label="Autorizado até" helper="Sem data, o reboque não pode retirar veículo." type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
-          <Select id="reboque-supplier" label="Fornecedor" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
+          <Input id="reboque-authorized-until" label="Autorizado até *" helper="Sem data, o reboque não pode retirar veículo." type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
+          <Select id="reboque-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
             {suppliers.items.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
                 {supplier.name}
+              </option>
+            ))}
+          </Select>
+          <Select id="reboque-yard" label="Pátio *" value={yardId} onChange={(event) => setYardId(event.target.value)}>
+            <option value="">Escolha o pátio</option>
+            {yards.items.map((yard) => (
+              <option key={yard.id} value={yard.id}>
+                {yard.name}
               </option>
             ))}
           </Select>
