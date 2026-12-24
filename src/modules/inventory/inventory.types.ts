@@ -215,14 +215,14 @@ export type UpdateInventoryItemInput = Partial<
     | "isActive"
     | "isFuel"
     | "itemType"
-    | "purchasePrice"
-    | "salePrice"
     | "description"
     | "updatedBy"
   >
 > & {
   readonly tenantId: string;
   readonly itemId: string;
+  readonly purchasePrice?: number | null;
+  readonly salePrice?: number | null;
 };
 
 export type ListStockMovementsInput = {

@@ -339,6 +339,21 @@ if (!connectionString) {
     });
   });
 
+  test("troca para equipamento limpa preços no banco, sem permitir alteração indireta pelo pátio", async () => {
+    const criado = await gravou(amplo, "POST", "/inventory-items", { sku: novoSku("E"), name: "Conversão", unit: "un", itemType: "product", purchasePrice: COMPRA, salePrice: VENDA });
+    const negada = await chamar(restritos["só do pátio A"]!, "PATCH", `/inventory-items/${criado.id}`, { itemType: "equipment" });
+    assert.equal(negada.status, 403, negada.texto);
+    const antes = await linhaDoItem(criado.id);
+    assert.deepEqual([antes.item_type, Number(antes.purchase_price), Number(antes.sale_price)], ["product", COMPRA, VENDA]);
+    const alterada = await chamar(amplo, "PATCH", `/inventory-items/${criado.id}`, { itemType: "equipment", purchasePrice: null, salePrice: null });
+    assert.equal(alterada.status, 200, alterada.texto);
+    const linha = await linhaDoItem(criado.id);
+    assert.deepEqual([linha.item_type, linha.purchase_price, linha.sale_price], ["equipment", null, null]);
+    const lida = await chamar(amplo, "GET", `/inventory-items/${criado.id}`);
+    assert.equal(lida.status, 200, lida.texto);
+    assert.deepEqual([lida.corpo.data.itemType, lida.corpo.data.purchasePrice, lida.corpo.data.salePrice], ["equipment", null, null]);
+  });
+
   test("falha ao ler o alcance: 503, nunca 'vê tudo'", async () => {
     const { resolveCostsVisibleForActor } = await import("../src/modules/inventory/inventory.service.js");
     const global = globalThis as { prisma?: unknown };

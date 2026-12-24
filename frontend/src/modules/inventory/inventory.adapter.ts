@@ -198,7 +198,7 @@ export function adaptInventoryItemsResponse(response: unknown, source: Inventory
   const costsVisible =
     readBoolean(dataRecord ?? {}, ["costsVisible", "costs_visible"]) ??
     readBoolean(payload ?? {}, ["costsVisible", "costs_visible"]) ??
-    true;
+    false;
 
   return {
     items,
@@ -274,8 +274,8 @@ function adaptInventoryItem(input: unknown): InventoryItem | null {
     salePrice: readNullableNumber(item, ["salePrice", "sale_price"]),
     description: readNullableString(item, ["description", "descricao"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
-    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 1) — mock/legado sem o sinal vira true (não esconde custo em demo).
-    costsVisible: readBoolean(item, ["costsVisible", "costs_visible"]) ?? true,
+    // Sem confirmação explícita, nunca conceder ações de custo.
+    costsVisible: readBoolean(item, ["costsVisible", "costs_visible"]) ?? false,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };

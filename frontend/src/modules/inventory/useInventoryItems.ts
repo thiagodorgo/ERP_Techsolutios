@@ -8,7 +8,7 @@ import type { InventoryItemsData, InventoryItemsFilters } from "./inventory.type
 export function useInventoryItems(filters: InventoryItemsFilters) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<InventoryItemsData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api", costsVisible: true });
+  const [data, setData] = useState<InventoryItemsData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api", costsVisible: false });
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function useInventoryItems(filters: InventoryItemsFilters) {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
-    costsVisible: data.costsVisible,
+    costsVisible: data.costsVisible && !loading && !isRefreshing && !error,
     loading,
     isRefreshing,
     error,

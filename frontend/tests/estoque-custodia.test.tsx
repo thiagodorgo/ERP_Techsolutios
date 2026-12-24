@@ -479,6 +479,8 @@ test("Pessoa de um pátio: o formulário do item não mostra Compra, Venda nem R
     assert.match(comCusto, marca);
     assert.doesNotMatch(semCusto, marca);
   }
+  assert.match(comCusto, /inventory-item-field-type/);
+  assert.doesNotMatch(semCusto, /inventory-item-field-type/);
   assert.match(semCusto, /inventory-item-field-min-quantity|Estoque mínimo/);
 });
 

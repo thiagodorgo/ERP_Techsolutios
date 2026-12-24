@@ -243,8 +243,15 @@ export class InventoryService {
 
   async updateItem(actor: InventoryActorContext, itemId: string, body: RawRecord): Promise<InventoryItemView> {
     await this.assertCostFieldsAllowed(actor, body);
-    await this.getItemEntity(actor, itemId);
+    const current = await this.getItemEntity(actor, itemId);
 
+    const itemType = parseOptionalItemType(body.item_type ?? body.itemType);
+    const mayClearPrices = itemType === "equipment" ? await this.resolveCostsVisible(actor) : false;
+    if (itemType === "equipment" && current.itemType !== "equipment" && !mayClearPrices) throw costFieldsForbidden();
+    const price = (snake: string, camel: string) => {
+      const raw = body[snake] !== undefined ? body[snake] : body[camel];
+      return raw === null ? null : parseOptionalPrice(raw, camel);
+    };
     const input: UpdateInventoryItemInput = {
       tenantId: actor.tenantId,
       itemId: parseRequiredUuid(itemId, "itemId"),
@@ -260,9 +267,9 @@ export class InventoryService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       // Ω4C PR-08 — AutEM item fields. Inativar (is_active=false) preserva o histórico do ledger (sem hard delete).
       isFuel: readOptionalBoolean(body.is_fuel ?? body.isFuel, "isFuel"),
-      itemType: parseOptionalItemType(body.item_type ?? body.itemType),
-      purchasePrice: parseOptionalPrice(body.purchase_price ?? body.purchasePrice, "purchasePrice"),
-      salePrice: parseOptionalPrice(body.sale_price ?? body.salePrice, "salePrice"),
+      itemType,
+      purchasePrice: itemType === "equipment" && mayClearPrices ? null : price("purchase_price", "purchasePrice"),
+      salePrice: itemType === "equipment" && mayClearPrices ? null : price("sale_price", "salePrice"),
       description: parseOptionalDescription(body.description),
       updatedBy: actor.userId,
     };

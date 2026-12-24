@@ -65,6 +65,11 @@ type ItemState = {
 };
 
 export function EstoqueDetailPage() {
+  const { activeContext } = useTenantContext();
+  return <EstoqueDetailPageForContext key={activeContext?.tenantId ?? ""} />;
+}
+
+function EstoqueDetailPageForContext() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { session } = useAuth();
@@ -226,7 +231,7 @@ export function EstoqueDetailPage() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginBottom: 16 }}>
             <DetailStat value={formatQuantity(item.saldo, item.unit)} label="Saldo atual" color={item.belowMin ? "#D97706" : "#0F172A"} />
             <DetailStat value={formatQuantity(item.minQuantity, item.unit)} label="Estoque mínimo" color="#0F172A" />
-            <DetailStat value={formatValor(item.avgCost)} label="Custo médio un." color="#0F172A" />
+            <DetailStat value={formatValor(item.costsVisible ? item.avgCost : null)} label="Custo médio un." color="#0F172A" />
             <DetailStat value={movements30d.toLocaleString("pt-BR")} label="Movimentações 30d" color="#0F172A" />
           </div>
 
@@ -297,7 +302,7 @@ export function EstoqueDetailPage() {
                       </span>
                       <span style={{ fontSize: 13, color: "#1E293B" }}>{movement.reason ?? "—"}</span>
                       <span style={{ fontSize: 13, color: "#475569", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                        {formatValor(movement.unitCost)}
+                        {formatValor(item.costsVisible ? movement.unitCost : null)}
                       </span>
                       <span style={{ fontSize: 13 }}>
                         {movement.workOrderId ? (

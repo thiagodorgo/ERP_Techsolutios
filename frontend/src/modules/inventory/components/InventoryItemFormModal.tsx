@@ -215,8 +215,8 @@ export function InventoryItemFormModal({
         </>
       ) : null}
 
-      {tab === "resumo" && item ? <ItemResumoTab item={item} /> : null}
-      {tab === "movimentacao" && item ? <ItemMovimentacaoTab item={item} context={context} canCreateMovement={canCreateMovement} /> : null}
+      {tab === "resumo" && item && costsVisible ? <ItemResumoTab item={item} /> : null}
+      {tab === "movimentacao" && item ? <ItemMovimentacaoTab item={{ ...item, costsVisible: costsVisible && item.costsVisible }} context={context} canCreateMovement={canCreateMovement} /> : null}
 
       {tab === "editar" ? (
         <form onSubmit={handleSubmit} noValidate>
@@ -238,7 +238,7 @@ export function InventoryItemFormModal({
               helper="Código único do item nesta organização. Ex.: ELE-0021"
             />
 
-            <div>
+            {(!isEdit || costsVisible) ? <div>
               <Select
                 id={FIELD_ID.itemType}
                 label="Tipo *"
@@ -251,7 +251,7 @@ export function InventoryItemFormModal({
                   </option>
                 ))}
               </Select>
-            </div>
+            </div> : null}
 
             <div style={fullWidth}>
               <Field

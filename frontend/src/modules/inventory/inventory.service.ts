@@ -34,7 +34,7 @@ const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
 export async function listInventoryItemsFromApi(context: InventoryApiContext, params: Partial<InventoryItemsFilters> = {}): Promise<InventoryItemsData> {
   if (isMockMode()) {
-    return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock", costsVisible: true };
+    return { items: [], pagination: { ...EMPTY_PAGINATION }, source: "mock", costsVisible: false };
   }
 
   try {
@@ -46,7 +46,7 @@ export async function listInventoryItemsFromApi(context: InventoryApiContext, pa
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os itens de estoque.",
-      costsVisible: true,
+      costsVisible: false,
     };
   }
 }

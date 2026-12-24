@@ -86,6 +86,11 @@ const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const alertSectionStyle: CSSProperties = { marginBottom: 14 };
 
 export function EstoquePage() {
+  const { activeContext } = useTenantContext();
+  return <EstoquePageForContext key={activeContext?.tenantId ?? ""} />;
+}
+
+function EstoquePageForContext() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -341,11 +346,11 @@ export function EstoquePage() {
       repor: totals.needsReorderItems,
       movimentosPeriodo: totals.movementsCount,
     },
-    itens: items,
-    movimentos: movimentoRows,
-    ranking,
+    itens: items.map((item) => costsVisible && item.costsVisible ? item : { ...item, avgCost: null, purchasePrice: null, salePrice: null }),
+    movimentos: costsVisible ? movimentoRows : movimentoRows.map((movement) => ({ ...movement, unitCost: null })),
+    ranking: costsVisible ? ranking : null,
     rankingCarregando,
-    rankingNegado,
+    rankingNegado: !costsVisible || rankingNegado,
     contagensNode: canReadCycleCount ? (
       <CycleCountsTab context={context} itemById={itemById} canCreate={canCreateCycleCount && costsVisible} canManage={canCreateCycleCount && costsVisible} />
     ) : null,
@@ -398,7 +403,7 @@ export function EstoquePage() {
           key={editingItem?.id ?? "new"}
           item={editingItem}
           context={context}
-          costsVisible={costsVisible}
+          costsVisible={costsVisible && (editingItem?.costsVisible ?? true)}
           onClose={() => {
             setItemFormOpen(false);
             setEditingItem(null);
