@@ -1284,11 +1284,13 @@ class WorkOrderSyncReplayService {
     WorkOrderSyncEntityUpdater? entityUpdater,
     TowIntakeDraftStore? towIntakeDraftStore,
     WorkOrderEvidenceLocalResolver? evidenceLocalResolver,
+    bool Function(SyncAction)? canRecoverCreation,
   }) : _queue = queue,
        _api = api,
        _entityUpdater = entityUpdater,
        _towIntakeDraftStore = towIntakeDraftStore,
-       _evidenceLocalResolver = evidenceLocalResolver;
+       _evidenceLocalResolver = evidenceLocalResolver,
+       _canRecoverCreation = canRecoverCreation;
 
   final SyncQueueRepository _queue;
   final WorkOrderSyncBatchApi _api;
@@ -1296,6 +1298,7 @@ class WorkOrderSyncReplayService {
   final WorkOrderSyncEntityUpdater? _entityUpdater;
   final TowIntakeDraftStore? _towIntakeDraftStore;
   final WorkOrderEvidenceLocalResolver? _evidenceLocalResolver;
+  final bool Function(SyncAction)? _canRecoverCreation;
 
   TowIntakeDraftStore get _intakeDraftStore =>
       _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
@@ -1512,6 +1515,25 @@ class WorkOrderSyncReplayService {
       final serverId = _readBackendWorkOrderId(create.payload['result_ref']);
       final localId = _readBackendWorkOrderId(create.payload['local_id']);
       if (serverId == null || localId == null) continue;
+      // A fila expõe ações de todas as pessoas para religar dependentes; a
+      // própria OS, porém, só pode ser recuperada pelo dono da sessão.
+      if (create.lastErrorCode == null &&
+          !_isLocalWorkOrderId(serverId) &&
+          (_canRecoverCreation?.call(create) ?? false)) {
+        try {
+          await _entityUpdater?.call(
+            create,
+            SyncActionResult(
+              clientActionId: create.clientActionId,
+              status: 'processed',
+              resultRef: serverId,
+            ),
+            SyncStatus.synced,
+          );
+        } catch (_) {
+          // Mantém a OS local para uma próxima tentativa, sem impedir fotos.
+        }
+      }
       try {
         await _mapDependentActions(
           tenantId: tenantId,

@@ -221,10 +221,13 @@ final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>(
   ref,
 ) {
   final store = DriftWorkOrderLocalStore(ref.watch(appDatabaseProvider));
+  final queue = ref.watch(replaySyncQueueRepositoryProvider);
   return WorkOrderSyncReplayService(
-    queue: ref.watch(replaySyncQueueRepositoryProvider),
+    queue: queue,
     api: ref.watch(workOrderSyncBatchApiProvider),
-    entityUpdater: buildWorkOrderSyncEntityUpdater(store),
+    entityUpdater: buildWorkOrderSyncEntityUpdater(store, queue: queue),
+    canRecoverCreation: (action) =>
+        isOwnedBy(action, ref.read(syncQueueOwnerIdProvider)),
     // Fatia B — foto antiga (sem `local_id`) de OS criada sem internet: o aceite
     // da criação resolve o `workOrderLocalId` pelo `local_evidence_id` no store.
     evidenceLocalResolver: (localEvidenceId) async =>
@@ -267,8 +270,9 @@ final workOrderConflictResolutionServiceProvider =
     });
 
 WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
-  WorkOrderLocalStore store,
-) {
+  WorkOrderLocalStore store, {
+  SyncQueueRepository? queue,
+}) {
   return (action, result, status) async {
     final rawLocalId = action.payload['local_id'];
     if (rawLocalId is! String || rawLocalId.trim().isEmpty) return;
@@ -276,7 +280,34 @@ WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
     final localId = rawLocalId.trim();
     final orders = await store.loadWorkOrders();
     for (final current in orders) {
-      if (current.localId != localId) continue;
+      if (current.localId != localId || current.tenantId != action.tenantId)
+        continue;
+
+      // A recuperação recebe a criação já sincronizada. Nunca sobrescreve um
+      // id que já existe nem apaga o selo de alterações posteriores pendentes.
+      if (action.status == SyncStatus.synced &&
+          action.type == WorkOrderSyncActionTypes.create) {
+        if (current.serverId != null && current.serverId!.trim().isNotEmpty)
+          return;
+        final pending = queue == null
+            ? <SyncAction>[]
+            : await queue.actionsForTenant(action.tenantId);
+        final hasLaterWork = pending.any(
+          (other) =>
+              other.clientActionId != action.clientActionId &&
+              other.status != SyncStatus.synced &&
+              other.payload['local_id'] == localId &&
+              (other.type.startsWith('work_order.') ||
+                  other.type.startsWith('work_order_material.')),
+        );
+        await store.saveWorkOrder(
+          current.copyWith(
+            serverId: result.resultRef,
+            syncStatus: hasLaterWork ? current.syncStatus : SyncStatus.synced,
+          ),
+        );
+        return;
+      }
 
       final next = switch (status) {
         SyncStatus.synced => current.copyWith(
