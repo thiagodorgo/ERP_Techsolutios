@@ -108,9 +108,11 @@ if (!url) {
     tenantId, processId, destinationType: "OTHER", exitAt: new Date(), reason: "Saída de teste", actorId: userId, recordedAt: new Date(),
     authorization: { ...(await exitAuthorization({ tenantId }, processId, admin)), samePersonReason: "Quem conferiu estava só no plantão" },
   });
-  const lockedJudicial = (processId: string) => repository.performJudicialExit({
+  const lockedJudicial = async (processId: string) => repository.performJudicialExit({
     tenantId, processId, courtCaseNumber: "0001234-56.2026.8.26.0100", courtName: "1ª Vara Cível", officerName: "Oficial de Justiça",
-    officerFunctionalId: "FUNC-1", orderReference: "Ofício 1/2026", exitAt: new Date(), debtOpenAmount: "270.00", debtSnapshot: {}, actorId: userId, recordedAt: new Date(),
+    officerFunctionalId: "FUNC-1", orderReference: "Ofício 1/2026", exitAt: new Date(),
+    orderDocumentId: (await judicialMandado({ tenantId }, processId, admin)).document_id,
+    debtOpenAmount: "270.00", debtSnapshot: {}, actorId: userId, recordedAt: new Date(),
   });
 
   const reasonIs = (reason: string) => (error: unknown): boolean =>
@@ -292,8 +294,9 @@ if (!url) {
       assert.equal(await dailies(leaving.id), 6, "a saída lança os dias vencidos de todo veículo: eles entram na dívida gravada");
 
       const ordered = await seed(origin);
-      assert.deepEqual(await charges.accrueProcess(tenantId, ordered.id, new Date()), { examined: true, accrued: 6, errors: 0 }, origin);
-      const judicial = new ImpoundExitService(repository, (t, p, now) => charges.getReleaseChargeState(t, p, now), (t, p) => charges.getPublicSummary(t, p));
+      // T35/EF-2 (devlib2b): a própria saída judicial apura o que falta até a hora do registro — não há pré-apuração
+      // aqui; sem o conserto a Porta de diárias fica shortfall e recusa 409 (controle vermelho→verde do conserto).
+      const judicial = new ImpoundExitService(repository, (t, p, now) => charges.getReleaseChargeState(t, p, now), (t, p) => charges.getPublicSummary(t, p), (t, p, now, actorId) => charges.accrueProcess(t, p, now, actorId));
       const process = await repository.findProcessById(tenantId, ordered.id);
       const result = await judicial.exitByCourtOrder(actor, process!, {
         court_case_number: "0001234-56.2026.8.26.0100", court_name: "1ª Vara Cível", officer_name: "Oficial de Justiça",
@@ -302,6 +305,7 @@ if (!url) {
       });
       assert.equal(result.process.status, "RELEASED_BY_COURT", origin);
       assert.equal(result.exit.debtOpenAmount, "270.00", origin);
+      assert.equal(await dailies(ordered.id), 6, "a saída judicial lança os dias vencidos até a hora do registro");
     }
   });
 }

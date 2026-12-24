@@ -78,9 +78,9 @@ if (!connectionString) {
 
       // 3) Saídas antigas (anteriores à regra) sobem sem mandado: a coluna nasce e fica vazia para elas.
       const tenant = (await client.query(
-        `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, databaseName)).rows[0].id;
+        `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, [databaseName])).rows[0].id;
       const profile = (await client.query(
-        `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap) VALUES ($1::uuid, 'P', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`, tenant)).rows[0].id;
+        `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap) VALUES ($1::uuid, 'P', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`, [tenant])).rows[0].id;
       let plate = 0;
       const vehicle = async () => (await client.query(
         `INSERT INTO impound_processes (tenant_id, profile_id, vehicle_plate, status, origin_authority) VALUES ($1::uuid, $2::uuid, $3, 'TRANSFERRED_OUT', 'Órgão') RETURNING id`,
@@ -114,7 +114,7 @@ if (!connectionString) {
       // 5) O documento fica preso: com o ato gravado apontando para o mandado, deletar o anexo é recusado.
       const paper = (await client.query(
         `INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata) VALUES ($1::uuid, 'custody_document', gen_random_uuid(), 'local://mandado', 'stored', '{"documentType":"mandado"}') RETURNING id`,
-        tenant)).rows[0].id;
+        [tenant])).rows[0].id;
       const judicialProcess = await client.query(
         `INSERT INTO impound_processes (tenant_id, profile_id, vehicle_plate, status, origin_authority) VALUES ($1::uuid, $2::uuid, $3, 'RELEASED_BY_COURT', 'Órgão') RETURNING id`,
         [tenant, profile, `MAND${String(++plate).padStart(4, "0")}`]);
