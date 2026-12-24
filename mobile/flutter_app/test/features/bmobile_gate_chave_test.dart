@@ -46,9 +46,9 @@ const _papeis = [
 ];
 const _gates = ['G1', 'G1b', 'G6', 'G7', 'G9'];
 
-final Map<String, dynamic> _fixture =
-    jsonDecode(File('test/fixtures/mobile_gate_matrix.json').readAsStringSync())
-        as Map<String, dynamic>;
+final Map<String, dynamic> _fixture = jsonDecode(
+  File('test/fixtures/mobile_gate_matrix.json').readAsStringSync(),
+) as Map<String, dynamic>;
 
 Map<String, dynamic> _celula(String papel) =>
     (_fixture['papeis'] as Map<String, dynamic>)[papel] as Map<String, dynamic>;
@@ -327,14 +327,16 @@ void main() {
   group('T5 — Diagnóstico na tela inicial só com modoDev', () {
     Finder icone() => find.byTooltip('Diagnóstico');
     Finder atalho() => find.widgetWithText(MobileActionTile, 'Diagnóstico');
-    Finder sincronizar() =>
-        find.widgetWithText(MobileActionTile, 'Sincronizar');
+    // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (sincronização
+    // automática). A âncora de rolagem vira "Despesas", o atalho fixo do
+    // tenant_admin (que tem expense_report:create).
+    Finder despesas() => find.widgetWithText(MobileActionTile, 'Despesas');
 
     // COMUM-APP-VISUAL-2412: os atalhos ficam abaixo de "Seu dia"; no estoque
     // vazio da fixture eles caem abaixo da dobra — rola até a fileira (o
     // ícone do cabeçalho é fixo e continua achável). A régua do teste não muda.
     Future<void> rolarAteAtalhos(WidgetTester tester) async {
-      await tester.scrollUntilVisible(sincronizar(), 300);
+      await tester.scrollUntilVisible(despesas(), 300);
       await tester.pumpAndSettle();
     }
 
@@ -373,14 +375,14 @@ void main() {
     );
 
     // J-561, C2B-04: o app de verdade monta `const HomeScreen()` (router.dart), que lê a sessão pelo provider. O
-    // atalho "Sincronizar" prova que a home do provider foi montada (não é o carregamento nem o erro).
+    // atalho "Despesas" prova que a home do provider foi montada (não é o carregamento nem o erro).
     testWidgets(
       'pelo ramo do provider (const HomeScreen(), o do app) → sem Diagnóstico',
       (tester) async {
         final sessao = _sessaoDoPapel('tenant_admin');
         await _montar(tester, _inicio(sessao, tela: const HomeScreen()));
         await rolarAteAtalhos(tester);
-        expect(sincronizar(), findsOneWidget);
+        expect(despesas(), findsOneWidget);
         expect(icone(), findsNothing);
         expect(atalho(), findsNothing);
       },
@@ -394,7 +396,7 @@ void main() {
           _inicio(sessao, tela: const HomeScreen(modoDev: true)),
         );
         await rolarAteAtalhos(tester);
-        expect(sincronizar(), findsOneWidget);
+        expect(despesas(), findsOneWidget);
         expect(icone(), findsOneWidget);
         expect(atalho(), findsOneWidget);
       },

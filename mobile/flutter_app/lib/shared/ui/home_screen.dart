@@ -271,8 +271,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         PsEmptyState(
                           icon: Icons.check_circle_outline,
                           title: 'Nenhuma OS para você agora',
-                          message:
-                              'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
+                          message: 'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
                           action: PsSecondaryButton(
                             label: 'Atualizar',
                             icon: Icons.sync,
@@ -325,17 +324,9 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                                 onTap: () => context.go('/expenses'),
                               ),
                             ),
-                            const SizedBox(width: 10),
+                            if (modoDev) const SizedBox(width: 10),
                           ],
-                          Expanded(
-                            child: MobileActionTile(
-                              icon: Icons.sync_outlined,
-                              label: 'Sincronizar',
-                              onTap: () => context.go('/sync'),
-                            ),
-                          ),
-                          if (modoDev) ...[
-                            const SizedBox(width: 10),
+                          if (modoDev)
                             Expanded(
                               child: MobileActionTile(
                                 icon: Icons.shield_outlined,
@@ -343,7 +334,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                                 onTap: () => context.go('/diagnostics'),
                               ),
                             ),
-                          ],
                         ],
                       ),
                       const SizedBox(height: 18),

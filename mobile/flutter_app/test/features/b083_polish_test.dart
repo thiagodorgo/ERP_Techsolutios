@@ -641,13 +641,15 @@ void main() {
       tester,
     ) async {
       // B-MOBILE-GATE-CHAVE (resposta 2.2): o atalho de Diagnóstico só existe no modo de desenvolvimento.
+      // D-DONO-2412 (19:45): o atalho "Sincronizar" saiu do Início (a sincronização é automática).
       await tester.pumpWidget(
         _wrapExp(HomeScreen(session: _sessionFull, modoDev: true)),
       );
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Sincronizar'), 300);
-      expect(find.text('Sincronizar'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
+      expect(find.text('Sincronizar'), findsNothing);
       expect(find.text('Diagnóstico'), findsOneWidget);
     });
 
