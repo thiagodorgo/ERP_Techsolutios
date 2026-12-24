@@ -143,6 +143,8 @@ export type ReleaseView = {
   readonly checks: readonly ReleaseRequirementCheck[];
   /** Só na leitura e só para quem autoriza neste pátio. */
   readonly approval?: ReleaseApprovalView;
+  /** Só na leitura e só quando a autorização de pé foi dada por dentro; `allowed`: esta pessoa pode desfazê-la agora. */
+  readonly approvalUndo?: ApprovalUndoView;
 };
 
 export type ReleaseApprovalDocument = {
@@ -386,6 +388,54 @@ export type RevertReleaseInput = {
   readonly requestHash: string;
   readonly occurredAt: Date;
 };
+
+// B-AUTORIZACAO-INTERNA-DESFAZER — desfaz uma autorização dada POR DENTRO (release:approve), sem apagar história.
+// approvedAt é a hora da autorização que a pessoa está vendo (anti-TOCTOU); a história copia os valores sob a trava.
+export type UndoApprovalInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly permissions: readonly string[];
+  readonly approvedAt: Date;
+  readonly reason: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
+  readonly occurredAt: Date;
+};
+
+/** `undoId` e `ownAct` vêm da história: no reenvio a liberação já não diz quem tinha autorizado. */
+export type UndoApprovalResult = {
+  readonly view: ReleaseView;
+  readonly undoId: string;
+  readonly ownAct: boolean;
+  readonly replayed: boolean;
+};
+
+// Linha da história append-only: retrato de QUEM autorizou, quando, com qual referência/documento e o texto livre
+// de mesma pessoa (M-04), além de quem desfez, quando e por quê. Nada é apagado da autorização original.
+export type ReleaseInternalApprovalUndo = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly approvedBy?: string;
+  readonly approvedAt: Date;
+  readonly authorityReference?: string;
+  readonly authorityNote?: string;
+  readonly documentId?: string;
+  readonly samePersonReason?: string;
+  readonly undoneBy: string;
+  readonly undoneAt: Date;
+  readonly reason: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
+  readonly createdAt: Date;
+};
+
+// Presente só quando a autorização de pé foi dada por dentro: é o que separa o cartão de desfazer do cartão do portal.
+export type ApprovalUndoView = {
+  readonly allowed: boolean;
+};
+
 // B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no
 // construtor do serviço para não quebrar composições existentes; sem ele, o caminho por pessoa recusa.
 export type ReleasePartiesPort = {

@@ -32,6 +32,7 @@ import { ApprovalService } from "../src/modules/work-orders/approval.service.js"
 import { ApprovalError } from "../src/modules/work-orders/approval.types.js";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { LEITURA_DA_EMPRESA_INTEIRA } from "./helpers/approval-read-scope.js";
 
 // B-FROTA-COMPRAS fatia (a) — contra o Postgres REAL, sob papel NOSUPERUSER/NOBYPASSRLS (createEphemeralRole) e
 // RLS FORCE: oficina no fornecedor (padrão do banco) e o vínculo TIPADO manutenção → fornecedor, tenant-first na
@@ -223,7 +224,7 @@ if (!connectionString) {
       // Os MESMOS adaptadores de produção, todos no papel sem bypass.
       resolveSupplier: createPurchaseQuoteSupplierResolver(async () => new SupplierService(new RlsPrismaSupplierRepository(role!.client))),
       accessScopes: new RlsUserAccessScopeRepository(role!.client),
-      resolveApprovals: async () => new ApprovalService(new RlsPrismaApprovalRepository(role!.client)),
+      resolveApprovals: async () => new ApprovalService(new RlsPrismaApprovalRepository(role!.client), undefined, LEITURA_DA_EMPRESA_INTEIRA),
     });
     const supplier = await w.suppliers.create(w.org, { name: `Distribuidora ${randomUUID().slice(0, 8)}` });
     const item = await admin.inventoryItem.create({ data: { tenant_id: w.tenantId, sku: `SKU-${randomUUID().slice(0, 8)}`, name: "Pastilha", unit: "un" } });
@@ -284,7 +285,7 @@ if (!connectionString) {
     assert.equal(await a.snapshot(), before, "zero escrita nas tentativas negadas");
 
     // A pendência da cotação, pela porta genérica, também não cruza a organização (404 APPROVAL_NOT_FOUND).
-    const otherApprovals = new ApprovalService(new RlsPrismaApprovalRepository(role!.client));
+    const otherApprovals = new ApprovalService(new RlsPrismaApprovalRepository(role!.client), undefined, LEITURA_DA_EMPRESA_INTEIRA);
     await assert.rejects(
       () => otherApprovals.approve(otherOrg as never, submitted.approval_id!, {}),
       (error: unknown) => error instanceof ApprovalError && error.statusCode === 404,

@@ -640,10 +640,16 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/release/recipient",
       "POST /api/v1/impound-processes/:processId/release/checks",
       "POST /api/v1/impound-processes/:processId/release/approve",
+      "POST /api/v1/impound-processes/:processId/release/approve/undo",
       "POST /api/v1/impound-processes/:processId/release/consume",
       "POST /api/v1/impound-processes/:processId/release/for-repair/start",
       "POST /api/v1/impound-processes/:processId/release/for-repair/return",
       "POST /api/v1/impound-processes/:processId/charges/settle",
+      // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão: mesmo portão da liquidação (M-23).
+      "GET /api/v1/yard-cash-sessions",
+      "GET /api/v1/yard-cash-sessions/:cashSessionId",
+      "POST /api/v1/yard-cash-sessions/open",
+      "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada

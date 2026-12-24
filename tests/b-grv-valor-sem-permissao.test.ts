@@ -11,6 +11,8 @@ process.env.JWT_SECRET ??= "dev-only-change-me";
 process.env.JWT_EXPIRES_IN ??= "15m";
 process.env.LOG_LEVEL = "silent";
 
+const SEM_DEBITO = "operador-sem-debito";
+
 test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
     const [
       { default: express },
@@ -38,7 +40,7 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
 
       assert.equal(grants.legacy_yard_operator.includes("impound:read"), true);
       assert.equal(grants.legacy_yard_operator.includes("release:process"), true);
-      assert.equal(grants.legacy_yard_operator.includes("charging:read"), false);
+      assert.equal(grants.legacy_yard_operator.includes("charging:read"), true);
       assert.equal(grants.legacy_release_operator.includes("charging:read"), true);
 
       const createActor = async (label: string, keys: readonly (typeof roleKeys)[number][]) => {
@@ -53,7 +55,10 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
         return { token, userId };
       };
 
-      const yardOnly = await createActor("patio", ["legacy_yard_operator"]);
+      // B-OPERADOR-VE-DEBITOS-LIBERACAO: o perfil passou a ver débito. Quem não vê valor aqui é o Operador com charging:read
+      // negada à pessoa. Sem banco não há negação gravada: entra pelos cabeçalhos, que só retiram permissão do perfil. A
+      // negação gravada, com sessão real, está em tests/b-operador-ve-debitos-db.test.ts.
+      const yardOnly = { token: SEM_DEBITO };
       const summed = await createActor("somado", ["legacy_yard_operator", "legacy_release_operator"]);
       const processId = randomUUID();
       const release = {
@@ -237,11 +242,15 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
       await new Promise<void>((resolve) => server!.once("listening", resolve));
       const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
+      const semDebito = {
+        "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": "legacy_yard_operator",
+        "x-permissions": grants.legacy_yard_operator.filter((key) => key !== "charging:read").join(","),
+      };
       const request = async (token: string, path: string, method = "GET", body?: unknown, screenOverride?: string) => {
         const screenPath = screenOverride ?? (path.includes("/release") ? "/patios/liberacoes" : `/patios/processos/${processId}`);
         const response = await fetch(`${baseUrl}/api/v1${path}`, {
           method,
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": screenPath },
+          headers: { ...(token === SEM_DEBITO ? semDebito : { authorization: `Bearer ${token}` }), "content-type": "application/json", "x-screen-path": screenPath },
           body: body === undefined ? undefined : JSON.stringify(body),
         });
         const text = await response.text();
@@ -373,7 +382,7 @@ test("B-GRV-VALOR-SEM-PERMISSAO · JWT + RBAC canonico", async (t) => {
         assert.equal(hidden.body.data.debtSnapshot.exigibleCount, 2);
         assert.equal(hidden.body.data.termDocumentId, judicialTermDocumentId);
         assert.equal(visible.body.data.termDocumentId, judicialTermDocumentId);
-        // controle: operador de patio (JWT legacy_yard_operator) na rota irma POST /exits — nao
+        // controle: operador de patio (sem charging:read) na rota irma POST /exits — nao
         // classificada em tela nenhuma, guarda so impound:transition (que ele tem): 201 e nenhuma
         // chave de dinheiro na resposta (a saida OTHER_DESTINATION nao carrega retrato de debito).
         const sibling = await request(yardOnly.token, `/impound-processes/${processId}/exits`, "POST", {});

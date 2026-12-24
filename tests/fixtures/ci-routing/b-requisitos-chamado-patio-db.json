@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-requisitos-chamado-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "O pedido do órgão sem pátio ativo é recusado à vista, com aviso e com a origem fechada, provado com sessão real e corridas no banco, sob papel efêmero sem bypass de RLS."
+}

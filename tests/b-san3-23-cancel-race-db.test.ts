@@ -13,6 +13,7 @@ import {
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
+import { ALCANCE_DA_EMPRESA_INTEIRA, concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-23 (item 23 do portão) — cancelamento da OS × escrita financeira, em PostgreSQL REAL.
@@ -526,10 +527,10 @@ async function bootstrap(connection: string) {
     withTenantRls,
     deriveCompetencia: titles.deriveCompetencia as (date: Date) => string,
     workOrders,
-    // O cancelamento pelo serviço REAL, com a unidade escutada (C1-02); o cancelamento não usa resolvedores.
-    cancels: new workOrderService.WorkOrderService(tapRawErrors(workOrderRepository, ["cancelWithFinancialDecision"]), {}),
+    // O cancelamento pelo serviço REAL, com a unidade escutada (C1-02); dos resolvedores, o cancelamento só usa o do alcance.
+    cancels: new workOrderService.WorkOrderService(tapRawErrors(workOrderRepository, ["cancelWithFinancialDecision"]), { resolveActorReach: ALCANCE_DA_EMPRESA_INTEIRA }),
     // O serviço de OS REAL sobre o repositório Prisma real, com os resolvedores que o teste injeta (A15b).
-    workOrdersWith: (references: Record<string, unknown>) => new workOrderService.WorkOrderService(workOrderRepository, references as never),
+    workOrdersWith: (references: Record<string, unknown>) => new workOrderService.WorkOrderService(workOrderRepository, { resolveActorReach: ALCANCE_DA_EMPRESA_INTEIRA, ...references } as never),
     financials: new financialService.WorkOrderFinancialService(itemRepository, workOrders, tariffResolver),
     invoicing: new financialService.WorkOrderInvoicingService(await itemPrisma.createPrismaWorkOrderFinancialItemRepository(), tappedUow as never),
     // A8 — o serviço financeiro com o repositório sobre o PAPEL EFÊMERO (NOSUPERUSER, sem BYPASSRLS).
@@ -561,6 +562,7 @@ async function bootstrap(connection: string) {
             "audit_logs",
             "cloud_usage_events",
             "work_orders",
+            "user_access_scopes",
             "users",
           ]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
@@ -590,6 +592,7 @@ async function seed(tag: string, options: { status?: string; items?: number[] } 
     tx.user.create({ data: { tenant_id: tenant.id, name: "Gestor B-SAN3-23", email: `san323-${marca}@example.com` } }),
   );
   const actor: Actor = { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: PERMISSIONS };
+  await concederEmpresaInteira(h.admin, tenant.id, user.id);
   return newWorkOrderIn({ tenantId: tenant.id, userId: user.id, workOrderId: "", status: "", itemIds: [], actor }, marca, options);
 }
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Client } from "pg";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -34,6 +35,7 @@ if (!connectionString) {
     const titleId = randomUUID();
     await prisma.tenant.create({ data: { id: tenantId, name: "T15 abatimento", slug: `t15-${tenantId}` } });
     await prisma.financialAccount.create({ data: { id: accountId, tenant_id: tenantId, name: "Caixa T15" } });
+    await concederOrganizacao(prisma, tenantId, actorId); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
     await prisma.financialTitle.create({ data: {
       id: titleId, tenant_id: tenantId, direction: "receivable", party_type: "customer", party_name: "Cliente T15",
       amount: 100, currency: "BRL", issue_date: new Date("2026-12-01T12:00:00Z"), due_date: new Date("2026-12-20T12:00:00Z"),

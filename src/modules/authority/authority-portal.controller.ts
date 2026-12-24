@@ -35,6 +35,18 @@ function userAgent(request: Request): string | undefined {
 const AUTH_FAILED_BODY = {
   error: { code: "AUTHENTICATION_FAILED", message: "Usuário ou senha inválidos." },
 };
+const YARD_UNAVAILABLE_BODY = {
+  error: {
+    code: "YARD_UNAVAILABLE",
+    message: "Pedido NÃO registrado: sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.",
+  },
+};
+const REMOVAL_UNAVAILABLE_BODY = {
+  error: {
+    code: "REMOVAL_UNAVAILABLE",
+    message: "Pedido NÃO registrado: não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.",
+  },
+};
 const RATE_LIMITED_BODY = {
   error: { code: "RATE_LIMITED", message: "Muitas tentativas. Tente novamente mais tarde." },
 };
@@ -146,7 +158,8 @@ export class AuthorityPortalController {
 
   // POST /portal/v1/authority/removals — exige sessão JWE (Authorization: Bearer). O credentialId vem SEMPRE da
   // sessão; credentialId/authority_name/tenant/service_catalog do CORPO são IGNORADOS (anti-spoof). O corpo só traz
-  // placa (obrig)/local/fundamento. Resposta genérica 200 {received:true} p/ {originada, enfileirada, duplicada}.
+  // placa (obrig)/local/fundamento. Resposta genérica 200 {received:true} p/ {originada, duplicada};
+  // 422 quando a unidade está sem pátio ativo ou falta o serviço de remoção: nada foi gravado, e o órgão precisa saber.
   async requestRemoval(request: Request): Promise<ControllerResult> {
     let body;
     try {
@@ -174,6 +187,10 @@ export class AuthorityPortalController {
         return { status: 401, body: SESSION_INVALID_BODY };
       case "rate_limited":
         return { status: 429, body: RATE_LIMITED_BODY };
+      case "yard_unavailable":
+        return { status: 422, body: YARD_UNAVAILABLE_BODY };
+      case "service_unavailable":
+        return { status: 422, body: REMOVAL_UNAVAILABLE_BODY };
     }
   }
 

@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import {
@@ -166,6 +167,7 @@ if (!connectionString) {
       tenantId,
     );
     await exec(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro no balcão exige caixa
     return {
       tenantId, yardX, yardY, profile, account,
       org: await user("Organização"), org2: await user("Outro da organização"),
@@ -696,7 +698,7 @@ if (!connectionString) {
     const old = await newProcess(w, new Date(Date.now() - 40 * DAY));
     await addCharge(w, old, "150.00");
     const paidAt = new Date(Date.now() - 35 * DAY); // sempre outro mês
-    const oldAct = await pay(w, old, "150.00", { occurred_at: paidAt.toISOString() });
+    const oldAct = await pay(w, old, "150.00", { occurred_at: paidAt.toISOString(), payment_method: "pix" });
     for (const month of [deriveCompetencia(new Date()), deriveCompetencia(paidAt)]) {
       await closeMonth(w, month);
       await refuses(`mês ${month}`, old, oldAct.id, "422 period_closed");
@@ -1003,7 +1005,7 @@ if (!connectionString) {
     const w = await seedTariffed("e1a");
     // Caso 3: total com data para trás, antes da varredura. Pagou 5 dias; os outros 5 foram zerados.
     const p = await parked(w, 10.5);
-    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString(), payment_method: "pix" });
     // C-N2: mês fechado recusa inteiro, e nenhum dia é lançado.
     const before = await picture(w.tenantId);
     await closeMonth(w, deriveCompetencia(new Date()));
@@ -1038,7 +1040,7 @@ if (!connectionString) {
   test("estorno: o dia que volta usa a tarifa da entrada", async () => {
     const w = await seedTariffed("e1b");
     const p = await parked(w, 10.5);
-    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString(), payment_method: "pix" });
     // De 7 dias para cá a diária é 60: o veículo que já estava no pátio segue em 50 (com a tarifa do dia seriam 750).
     await exec(`UPDATE tariffs SET valid_to = $2 WHERE id = $1::uuid`, w.tariff, daysAgo(7));
     await exec(
@@ -1052,7 +1054,7 @@ if (!connectionString) {
   test("estorno: dia devido sem tarifa recusa e nao grava", async () => {
     const w = await seedTariffed("e1c");
     const p = await parked(w, 10.5); // caso 13
-    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString(), payment_method: "pix" });
     const r = await paidThenCorrectedInRelease(w); // caso 14
     await setTariff(w, false);
     for (const [processId, settlementId] of [[p, act.id], [r.processId, r.settlementId]] as const) {
@@ -1069,7 +1071,7 @@ if (!connectionString) {
   test("estorno: ao mesmo tempo que a varredura, cada dia entra uma vez so", async () => {
     const w = await seedTariffed("e1d");
     const p = await parked(w, 10.5);
-    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString() });
+    const act = await pay(w, p, "450.00", { occurred_at: daysAgo(5).toISOString(), payment_method: "pix" });
     const holder = await holdProcess(w, p);
     const undoing = undo(w.org, p, act.id);
     await untilBlocked(1, "estorno parado no processo");
@@ -1087,7 +1089,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`, tenantId);
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
-        "financial_title_changes", "financial_entries", "financial_titles", "financial_period_closes", "release_requirement_checks",
+        "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
         "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
         "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {

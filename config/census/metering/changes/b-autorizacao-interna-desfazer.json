@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-autorizacao-interna-desfazer",
+  "reason": "B-AUTORIZACAO-INTERNA-DESFAZER cria a historia tenant-scoped das autorizacoes de saida desfeitas, so de inclusao e com RLS forcado; entra no censo de medicao.",
+  "decisionRef": "D-DONO-2312-DESFAZER-AUTORIZACAO-E-LIMITE-95",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "release_internal_approval_undos"
+    }
+  ]
+}

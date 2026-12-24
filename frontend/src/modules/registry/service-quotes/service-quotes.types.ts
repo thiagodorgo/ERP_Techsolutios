@@ -85,6 +85,8 @@ export type ServiceQuoteApprovePayload = {
   readonly activationMode?: string;
   readonly priority?: string;
   readonly title?: string;
+  // Pátio responsável da OS que a aprovação cria.
+  readonly yardId?: string;
 };
 
 export type ServiceQuoteApproveResult = {

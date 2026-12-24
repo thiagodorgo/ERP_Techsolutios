@@ -103,10 +103,13 @@ export function AuctionStatePanel({
                     {row.attempt ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                         <Chip tone={getOutcomeTone(row.attempt.outcome)}>{row.attempt.outcomeLabel}</Chip>
-                        {row.attempt.outcome === "SOLD" ? (
+                        {row.attempt.outcome === "SOLD" && (row.attempt.soldAmount || row.attempt.winnerRef) ? (
                           <span style={{ fontSize: 11, color: "#166534" }}>
-                            Arremate: {formatMoney(row.attempt.soldAmount)}
-                            {row.attempt.winnerRef ? ` · arrematante ${row.attempt.winnerRef}` : ""}
+                            {/* Sem acesso a dinheiro o servidor não manda o arremate: a linha fica só com o arrematante. */}
+                            {[
+                              row.attempt.soldAmount ? `Arremate: ${formatMoney(row.attempt.soldAmount)}` : null,
+                              row.attempt.winnerRef ? `arrematante ${row.attempt.winnerRef}` : null,
+                            ].filter(Boolean).join(" · ")}
                           </span>
                         ) : null}
                       </div>

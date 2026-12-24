@@ -20,12 +20,15 @@ import type {
 } from "./approval.types.js";
 import { APPROVAL_ENTITY_TYPES, ApprovalError } from "./approval.types.js";
 import type { WorkOrderService } from "./work-order.service.js";
-import { actorReadsAssignedOnly, WorkOrderError, type WorkOrderAssignedToActorScope } from "./work-order.types.js";
+import { actorReadsAssignedOnly, WorkOrderError, type WorkOrderAssignedToActorScope, type WorkOrderYardReadScope } from "./work-order.types.js";
 
 /** B-WO-LEITURA — a porta de leitura da OS, injetada (import preguiçoso do serviço de OS, como `checklist.service`). */
 export type ApprovalReadScope = {
   readScopeFor(actor: ApprovalActorContext): Promise<WorkOrderAssignedToActorScope | undefined>;
   canRead(actor: ApprovalActorContext, workOrderId: string): Promise<boolean>;
+  // B-SEG-OS-PATIO (F2) — o recorte por pátio do ator, e destas OS as que ele lê (`undefined` = sem recorte).
+  yardReadScopeFor(actor: ApprovalActorContext): Promise<WorkOrderYardReadScope | undefined>;
+  readableWorkOrderIds(actor: ApprovalActorContext, workOrderIds: readonly string[]): Promise<ReadonlySet<string> | undefined>;
 };
 
 export class ApprovalService {
@@ -50,7 +53,7 @@ export class ApprovalService {
       workOrderId: optionalText(query.work_order_id ?? query.workOrderId),
     });
     const entityVisible = approvals.filter((approval) => canReadApprovalEntity(actor, approval));
-    if (!canRead) return entityVisible;
+    if (!canRead) return this.withinYards(actor, entityVisible); // OS-PATIO:aprovacao-lista
     const visible: OperationalApproval[] = [];
     for (const approval of entityVisible) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
     return visible;
@@ -62,23 +65,36 @@ export class ApprovalService {
     if (!approval) throw approvalNotFoundError();
     if (!canReadApprovalEntity(actor, approval)) throw approvalNotFoundError();
     if (canRead && !(approval.workOrderId && (await canRead(approval.workOrderId)))) throw approvalNotFoundError(); // B-WO-LEITURA:aprovacao-detalhe
+    if (!canRead && (await this.withinYards(actor, [approval])).length === 0) throw approvalNotFoundError(); // OS-PATIO:aprovacao-detalhe
     return approval;
   }
 
   /**
-   * B-WO-LEITURA — `undefined` para quem lê a organização inteira; para o campo, a função memoizada por OS. Sem a
+   * B-WO-LEITURA — `undefined` para quem não é do campo (o pátio dele se confere em `withinYards`); para o campo, a função memoizada por OS. Sem a
    * dependência: 503 fail-closed, como a lista de OS. `readScopeFor` é chamado aqui para que a falha do resolvedor
    * (503) nasça ANTES de qualquer leitura — inexistente e alheia respondem igual também nessa janela.
    */
   private async readFilterFor(actor: ApprovalActorContext): Promise<((workOrderId: string) => Promise<boolean>) | undefined> {
-    if (!actorReadsAssignedOnly(actor)) return undefined;
     const readScope = this.readScope;
+    const assignedOnly = actorReadsAssignedOnly(actor);
+    if (!readScope && !assignedOnly && env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined; // em memória não há alcance gravado
     if (!readScope) {
       throw new ApprovalError(503, "APPROVAL_SCOPE_UNAVAILABLE", "scope_resolver_unavailable", "Não foi possível montar as suas aprovações agora. Tente de novo.");
+    }
+    if (!assignedOnly) {
+      await readScope.yardReadScopeFor(actor); // a falha do alcance também nasce antes de qualquer leitura
+      return undefined;
     }
     await readScope.readScopeFor(actor);
     const memo = new Map<string, Promise<boolean>>();
     return (workOrderId) => memo.get(workOrderId) ?? memo.set(workOrderId, readScope.canRead(actor, workOrderId)).get(workOrderId)!;
+  }
+
+  /** B-SEG-OS-PATIO (F2) — tira a aprovação de OS que a pessoa não lê. A que não tem OS fica: não é desta regra. */
+  private async withinYards(actor: ApprovalActorContext, approvals: readonly OperationalApproval[]): Promise<readonly OperationalApproval[]> {
+    const workOrderIds = [...new Set(approvals.flatMap((approval) => approval.workOrderId ?? []))];
+    const readable = workOrderIds.length > 0 ? await this.readScope?.readableWorkOrderIds(actor, workOrderIds) : undefined;
+    return readable ? approvals.filter((approval) => !approval.workOrderId || readable.has(approval.workOrderId)) : approvals;
   }
 
   approve(actor: ApprovalActorContext, approvalId: string, body: Record<string, unknown>, context?: ApprovalAuditContext) {
@@ -235,6 +251,8 @@ export function createWorkOrderReadScope(service?: WorkOrderService): ApprovalRe
     service ?? (await (await import("./work-order.service.js")).createDefaultWorkOrderService());
   return {
     readScopeFor: async (actor) => (await resolve()).readScopeFor(actor),
+    yardReadScopeFor: async (actor) => (await resolve()).yardReadScopeFor(actor),
+    readableWorkOrderIds: async (actor, workOrderIds) => (await resolve()).readableWorkOrderIds(actor, workOrderIds),
     canRead: async (actor, workOrderId) => {
       try {
         await (await resolve()).getForRead(actor, workOrderId);

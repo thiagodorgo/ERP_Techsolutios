@@ -15,6 +15,8 @@ import '../../core/sync/sync_stalled_resolver.dart';
 import '../../core/sync/sync_user_scope.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
+import '../../features/work_orders/data/work_order_yard_options.dart';
+import '../../features/work_orders/ui/work_order_detail_screen.dart';
 import '../theme/ps_cores.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
@@ -68,6 +70,16 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       ),
     );
     if (mounted) setState(() => _reloadKey++);
+  }
+
+  /// B-REQUISITOS-OS-PATIO-APP — a OS que voltou por causa do pátio tem UMA saída: escolher o pátio.
+  Future<void> _chooseYard(SyncAction action) async {
+    void reload() {
+      if (mounted) setState(() => _reloadKey++);
+    }
+
+    await chooseWorkOrderYard(context, ref, action, onSynced: reload);
+    reload();
   }
 
   /// Aplica "Tentar de novo"/"Descartar" sobre a versão FRESCA da ação: uma
@@ -267,6 +279,42 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               showLeft: false,
                               onLeft: () {},
                               onRight: () => _redoCheckin(c, workOrderLocalId),
+                            )
+                          else if (isYardChoiceConflict(c))
+                            _ConflictCard(
+                              action: c,
+                              keyPrefix: 'conflict',
+                              leftKeyName: 'none',
+                              rightKeyName: 'choose-yard',
+                              title: 'Falta o pátio · ${_domainLabel(c.type)}',
+                              body: _creationConflictBody(
+                                c,
+                                yardConflictText(c),
+                              ),
+                              leftLabel: '',
+                              rightLabel: 'Escolher o pátio',
+                              showLeft: false,
+                              onLeft: () {},
+                              onRight: () => _chooseYard(c),
+                            )
+                          else if (isWorkOrderCreationWithoutServerVersion(c))
+                            _ConflictCard(
+                              action: c,
+                              keyPrefix: 'conflict',
+                              leftKeyName: 'none',
+                              rightKeyName: 'resend',
+                              title:
+                                  'Envio não confirmado · ${_domainLabel(c.type)}',
+                              body: _creationConflictBody(
+                                c,
+                                _kCreationNotConfirmed,
+                              ),
+                              leftLabel: '',
+                              rightLabel: 'Enviar de novo',
+                              showLeft: false,
+                              onLeft: () {},
+                              onRight: () =>
+                                  _resolveConflict(c, ConflictChoice.keepMine),
                             )
                           else
                             _ConflictCard(
@@ -505,6 +553,18 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     }
     return map;
   }
+}
+
+const _kCreationNotConfirmed =
+    'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
+
+/// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
+String _creationConflictBody(SyncAction action, String reason) {
+  final os = [
+    for (final key in const ['title', 'customer_name'])
+      if (action.payload[key] case final String text when text.isNotEmpty) text,
+  ].join(' · ');
+  return os.isEmpty ? reason : '$os. $reason';
 }
 
 // ── Conflict card (resolucao manual) ─────────────────────────────────────────
@@ -946,7 +1006,12 @@ class _ActionRow extends StatelessWidget {
             ),
             if (action.lastSafeError != null && !awaiting)
               Text(
-                action.lastSafeError!,
+                // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
+                isYardChoiceConflict(action)
+                    ? yardConflictText(action)
+                    : isWorkOrderCreationWithoutServerVersion(action)
+                    ? _kCreationNotConfirmed
+                    : action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,
                   color: discarded

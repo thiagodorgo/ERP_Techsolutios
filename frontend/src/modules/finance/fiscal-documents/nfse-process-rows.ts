@@ -45,7 +45,7 @@ export function serviceLabel(line: NfseChargeLine): string {
 }
 
 /** A nota mais recente de cada serviço (a lista do servidor vem da mais nova para a mais antiga). */
-function latestByCharge(documents: readonly FiscalDocument[]): Map<string, FiscalDocument> {
+export function latestByCharge(documents: readonly FiscalDocument[]): Map<string, FiscalDocument> {
   const map = new Map<string, FiscalDocument>();
   for (const document of documents) if (!map.has(document.chargeId)) map.set(document.chargeId, document);
   return map;

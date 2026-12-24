@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recibo de quitação · referência</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #d7d7d7; color: #282828; font-family: Arial, Helvetica, sans-serif; }
+    body { padding: 24px; }
+    .screen-note { width: 210mm; margin: 0 auto 12px; padding: 10px 14px; background: #fff8d8; border: 1px solid #d7bd58; font-size: 12px; line-height: 1.45; }
+    .sheet { position: relative; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 15pt 20pt 22pt; background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,.22); }
+    .letterhead { position: relative; min-height: 85pt; display: flex; align-items: center; gap: 10pt; padding-top: 18pt; }
+    .logo { flex: 0 0 100pt; height: 70pt; display: grid; place-items: center start; }
+    .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .company { margin-left: 0; padding-top: 0; }
+    .company .legal-name { margin-bottom: 4pt; font-size: 16pt; font-weight: 700; }
+    .company p { margin: 0 0 2pt; font-size: 8pt; }
+    .issued { position: absolute; top: 2pt; right: 0; font-size: 8pt; }
+    h1 { margin: 27pt 0 7pt; text-align: center; font-size: 16pt; line-height: 1; }
+    .vehicle { border-top: 1px solid #282828; padding: 10pt 10pt 6pt; }
+    .vehicle h2 { margin: 0 0 8pt; font-size: 12pt; }
+    .vehicle-grid { display: grid; grid-template-columns: 125pt 145pt 1fr; row-gap: 6pt; font-size: 8pt; }
+    .field { display: grid; grid-template-columns: 36pt minmax(0, 1fr); column-gap: 4pt; min-width: 0; }
+    .field.third { grid-template-columns: 46pt minmax(0, 1fr); }
+    .field.wide { grid-column: span 2; grid-template-columns: 58pt minmax(0, 1fr); }
+    .label { font-weight: 400; text-align: right; white-space: nowrap; }
+    .value { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .field.origin .value { overflow: visible; text-overflow: clip; white-space: normal; }
+    table { width: 100%; margin-top: 4pt; border-collapse: collapse; font-size: 7pt; }
+    th, td { border: .6pt solid #2c3e50; padding: 5pt 4pt; vertical-align: middle; }
+    th { background: #2980b9; color: #fff; font-weight: 400; text-align: left; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tbody tr:nth-child(even) { background: #f0f0f0; }
+    .observation { margin-top: 12pt; font-size: 8pt; line-height: 1.35; text-align: justify; hyphens: auto; }
+    .observation strong { display: block; font-weight: 400; }
+    .receipt-total { margin-top: 78pt; }
+    .receipt-total p { margin: 0 0 7pt; }
+    .receipt-total .declaration { text-align: justify; hyphens: auto; line-height: 1.45; }
+    .amount { font-size: 12pt; font-weight: 700; }
+    .date { font-size: 10pt; font-weight: 700; }
+    .declaration { margin-top: 8pt !important; font-size: 8pt; }
+    .signature { width: 220pt; margin: 58pt auto 0; text-align: center; font-size: 8pt; }
+    .signature-line { border-top: 1px solid #282828; margin-bottom: 5pt; }
+    @page { size: A4 portrait; margin: 0; }
+    @media print {
+      html, body { background: #fff; }
+      body { padding: 0; }
+      .screen-note { display: none; }
+      .sheet { margin: 0; box-shadow: none; page-break-after: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="screen-note" aria-label="Nota da referência">
+    Referência aprovada do recibo de quitação (D-DONO-1612-RECIBO-QUITACAO-APROVADO), no molde do impresso do sistema antigo.
+    Todos os dados são fictícios. "Quant. Máx." e "Período de Cobrança" só entram na tabela quando o recibo os tem.
+  </aside>
+
+  <main class="sheet" aria-label="Recibo de quitação manual">
+    <header class="letterhead">
+      <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180" width="100%" height="100%" role="img" aria-label="Logotipo fictício"><rect width="300" height="180" rx="16" fill="#0f766e"/><text x="150" y="112" font-family="Arial" font-size="64" font-weight="700" fill="#fff" text-anchor="middle">DEMO</text></svg></div>
+      <div class="company">
+        <div class="legal-name">EMPRESA DEMONSTRAÇÃO LTDA.</div>
+        <p>CNPJ: 00.000.000/0000-00</p>
+        <p>Endereço: Avenida Exemplo, 100</p>
+        <p>Bairro: Centro</p>
+        <p>Cidade: Município de Exemplo - UF</p>
+        <p>Telefone: (00) 0000-0000</p>
+        <p>E-mail: atendimento@example.invalid</p>
+      </div>
+      <div class="issued">Emitido em 16/12/2026 15:30:00</div>
+    </header>
+
+    <h1>RECIBO</h1>
+
+    <section class="vehicle" aria-labelledby="vehicle-title">
+      <h2 id="vehicle-title">Dados do Veículo</h2>
+      <div class="vehicle-grid">
+        <div class="field"><span class="label">Entrada:</span><span class="value">10/12/2026</span></div>
+        <div class="field"><span class="label">Hora:</span><span class="value">08:45</span></div>
+        <div></div>
+        <div class="field origin"><span class="label">Origem:</span><span class="value">REMOÇÃO ADMINISTRATIVA</span></div>
+        <div class="field"><span class="label">DRV:</span><span class="value">000123</span></div>
+        <div class="field third"><span class="label">Tipo:</span><span class="value">AUTOMÓVEL</span></div>
+        <div class="field"><span class="label">Placa:</span><span class="value">TST0A00</span></div>
+        <div class="field"><span class="label">Marca:</span><span class="value">MARCA TESTE</span></div>
+        <div class="field third"><span class="label">Modelo:</span><span class="value">MODELO DEMONSTRAÇÃO</span></div>
+        <div class="field"><span class="label">Cor:</span><span class="value">PRATA</span></div>
+        <div class="field"><span class="label">Chassi:</span><span class="value">TST00000000000000</span></div>
+        <div class="field third"><span class="label">Renavam:</span><span class="value">00000000000</span></div>
+        <div class="field wide"><span class="label">Proprietário:</span><span class="value">PESSOA DEMONSTRAÇÃO</span></div>
+        <div class="field third"><span class="label">CPF/CNPJ:</span><span class="value">000.000.000-00</span></div>
+      </div>
+    </section>
+
+    <table aria-label="Itens quitados">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>Tipo de Cobrança</th>
+          <th class="num">Quantidade</th>
+          <th class="num">Valor Unit.</th>
+          <th class="num">Valor Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Diárias de permanência</td><td>Diária</td><td class="num">3</td><td class="num">R$ 80,00</td><td class="num">R$ 240,00</td></tr>
+        <tr><td>Remoção do veículo</td><td>Serviço</td><td class="num">1</td><td class="num">R$ 180,00</td><td class="num">R$ 180,00</td></tr>
+      </tbody>
+    </table>
+
+    <div class="observation"><strong>Observações:</strong>Quitação presencial registrada para demonstração do molde.</div>
+
+    <section class="receipt-total" aria-label="Confirmação do recebimento">
+      <p class="amount">Valor Recebido R$ 420,00</p>
+      <p class="date">Data do Recebimento 16/12/2026</p>
+      <p class="declaration">Recebemos de PESSOA DEMONSTRAÇÃO a importância de R$ 420,00 (quatrocentos e vinte reais), referente aos itens acima discriminados, pelo que damos plena e geral quitação.</p>
+    </section>
+
+    <footer class="signature"><div class="signature-line"></div>EMPRESA DEMONSTRAÇÃO LTDA.</footer>
+  </main>
+</body>
+</html>

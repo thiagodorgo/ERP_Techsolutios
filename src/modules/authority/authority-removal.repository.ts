@@ -19,8 +19,8 @@ import type {
 } from "./authority-removal.types.js";
 
 // Ω5P PR-18b — repositório da AuthorityRemovalRequest (memory×prisma pelo mesmo env-gate das demais fatias) + porta
-// de CONSUMO estreita. A escrita é ATÔMICA: INSERT da solicitação (OPEN) + (catálogo resolvido → origina a
-// WorkOrder(open) SISTEMA na MESMA tx + UPDATE work_order_id). A partial-unique (tenant, plate) WHERE status='OPEN'
+// de CONSUMO estreita. A escrita é ATÔMICA: INSERT da solicitação (OPEN) + origem da
+// WorkOrder(open) SISTEMA na MESMA tx + UPDATE work_order_id; sem pátio ou sem catálogo, nada é gravado). A partial-unique (tenant, plate) WHERE status='OPEN'
 // é a barreira anti-spam: a 2ª solicitação ABERTA da mesma placa bate 23505 → created:false (tx aborta, NADA extra).
 
 // ── porta de CONSUMO (resolve credencial + catálogo de remoção do tenant, sob RLS) ──────────────────────────────
@@ -125,6 +125,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         removalTowType: input.towType,
         removalRequestedAt: input.requestedAt,
         authorityUnitId: input.authorityUnitId ?? null,
+        yardId: input.yardId ?? null,
         vehicleDetail: input.vehicleDetail ?? undefined,
         vehicleQuantity: input.vehicleQuantity,
       });
@@ -204,6 +205,20 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
           if (yardRows.length === 0) return { created: false, originated: false, rejected: "invalid_yard" };
         }
 
+        // B-REQUISITOS-DE-CRIACAO (J1154-G1) — sem pátio no pedido, vale o padrão ATIVO da unidade; sem nenhum, o pedido é
+        // recusado antes de qualquer escrita, com ou sem catálogo. Quem desativa o pátio espera esta transação, e vice-versa.
+        let yardId = input.yardId ?? null;
+        if (!yardId && input.authorityUnitId) {
+          const defaultYard = await tx.$queryRaw<Array<{ id: string }>>`SELECT y.id FROM authority_units u JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id WHERE u.tenant_id = ${input.tenantId}::uuid AND u.id = ${input.authorityUnitId}::uuid AND y.active = true FOR SHARE OF y`; // OS-PATIO-CRIA:portal
+          yardId = defaultYard[0]?.id ?? null;
+        }
+        if (!yardId) return { created: false, originated: false, rejected: "yard_unavailable" }; // CHAMADO-PATIO:recusa
+        // Sem um único serviço de remoção ligado à custódia, nenhuma OS nasceria: recusado também, em vez de guardado sem ninguém ver.
+        if (!input.removalServiceCatalogId) return { created: false, originated: false, rejected: "service_unavailable" }; // CHAMADO-PATIO:servico
+        // O chamado anterior da placa cuja OS já terminou, ou que nem tem OS, é encerrado aqui: aberto, ele faria este pedido
+        // passar por repetido. Com a OS em andamento ele fica, e o índice único segue decidindo os pedidos simultâneos.
+        await tx.$executeRaw`UPDATE authority_removal_requests SET status = CASE WHEN EXISTS (SELECT 1 FROM work_orders o WHERE o.tenant_id = authority_removal_requests.tenant_id AND o.id = authority_removal_requests.work_order_id AND o.status = 'completed') THEN 'DISPATCHED' ELSE 'CANCELLED' END, updated_at = now() WHERE tenant_id = ${input.tenantId}::uuid AND plate = ${input.plate} AND status = 'OPEN' AND NOT EXISTS (SELECT 1 FROM work_orders o WHERE o.tenant_id = authority_removal_requests.tenant_id AND o.id = authority_removal_requests.work_order_id AND o.status NOT IN ('completed', 'cancelled', 'rejected'))`; // CHAMADO-PATIO:encerra
+
         // INSERT PRIMEIRO: se já houver uma solicitação ABERTA para a placa, a partial-unique dispara 23505 AQUI
         // (antes de qualquer OS ser criada) → a tx inteira aborta. RAW insert (a partial-unique é raw-only).
         const inserted = await tx.$queryRaw<Array<{ id: string }>>`
@@ -227,7 +242,7 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
             ${input.vehicleQuantity ?? null},
             ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
             ${input.authorityUnitId ?? null}::uuid,
-            ${input.yardId ?? null}::uuid,
+            ${yardId /* CHAMADO-PATIO:grava */}::uuid,
             'OPEN',
             ${input.sessionRef ?? null},
             ${input.requestedAt}
@@ -236,34 +251,31 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
         `;
         const requestId = inserted[0].id;
 
-        let workOrderId: string | undefined;
-        if (input.removalServiceCatalogId) {
-          // Origina a OS(open) na MESMA tx (ator SISTEMA), pelo método estreito. A FK composta tenant-first
-          // (tenant_id, work_order_id) → work_orders é ligada logo em seguida.
-          const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), {
-            tenantId: input.tenantId,
-            plate: input.plate,
-            serviceCatalogId: input.removalServiceCatalogId,
-            serviceAddress: input.address,
-            serviceCity: input.city,
-            serviceState: input.state,
-            serviceLatitude: input.latitude,
-            serviceLongitude: input.longitude,
-            occurrenceType: input.occurrenceType,
-            removalTowType: input.towType,
-            removalRequestedAt: input.requestedAt,
-            authorityUnitId: input.authorityUnitId ?? null,
-            vehicleDetail: input.vehicleDetail ?? undefined,
-            vehicleQuantity: input.vehicleQuantity,
-          });
-          workOrderId = workOrder.id;
-          await tx.$executeRaw`
-            UPDATE authority_removal_requests
-            SET work_order_id = ${workOrder.id}::uuid, updated_at = now()
-            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${requestId}::uuid
-          `;
-        }
-        return { created: true, originated: workOrderId !== undefined, workOrderId };
+        // Origina a OS(open) na MESMA tx (ator SISTEMA), pelo método estreito. A FK composta tenant-first
+        // (tenant_id, work_order_id) → work_orders é ligada logo em seguida.
+        const workOrder = await originateSystemRemovalWorkOrder(new PrismaWorkOrderRepository(tx), {
+          tenantId: input.tenantId,
+          plate: input.plate,
+          serviceCatalogId: input.removalServiceCatalogId,
+          serviceAddress: input.address,
+          serviceCity: input.city,
+          serviceState: input.state,
+          serviceLatitude: input.latitude,
+          serviceLongitude: input.longitude,
+          occurrenceType: input.occurrenceType,
+          removalTowType: input.towType,
+          removalRequestedAt: input.requestedAt,
+          authorityUnitId: input.authorityUnitId ?? null,
+          yardId,
+          vehicleDetail: input.vehicleDetail ?? undefined,
+          vehicleQuantity: input.vehicleQuantity,
+        });
+        await tx.$executeRaw`
+          UPDATE authority_removal_requests
+          SET work_order_id = ${workOrder.id}::uuid, updated_at = now()
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${requestId}::uuid
+        `;
+        return { created: true, originated: true, workOrderId: workOrder.id };
       });
     } catch (error) {
       if (isOpenRemovalUniqueViolation(error)) return { created: false, originated: false };

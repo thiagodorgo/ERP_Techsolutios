@@ -516,6 +516,7 @@ export function PatioDetailPage() {
           processId={spotAction.processId}
           mode="move"
           fromSpotId={spotAction.spot.id}
+          currentYardId={processIndex.get(spotAction.processId)?.status === "IN_REMOVAL" ? null : yardId}
           context={context}
           onClose={() => setSpotAction(null)}
           onDone={reloadAfterAction}

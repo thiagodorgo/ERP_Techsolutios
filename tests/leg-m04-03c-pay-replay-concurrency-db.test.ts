@@ -10,6 +10,7 @@ import {
   captureSettled,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const rawConnection = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("pay-replay-concurrency");
@@ -67,6 +68,7 @@ if (!rawConnection) {
     try {
       const seed = await seedTenant(h, "t12-diff");
       const actorB = { ...seed.actor, userId: randomUUID() };
+      await concederOrganizacao(client, seed.tenantId, actorB.userId);
       const body = { account_id: seed.accountId, amount: 40, payment_method: "pix", client_action_id: randomUUID() };
       const results = await Promise.allSettled([
         h.entryService.payTitle(seed.actor, seed.titleId, body),
@@ -319,6 +321,7 @@ async function seedTenant(h: Harness, tag: string) {
   const user = await h.withTenantRls(client, tenant.id, (tx: any) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro corrida", email: `corrida-${marca}@example.com` } }),
   );
+  await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(client, tenant.id, (tx: any) =>
     tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${marca}`, kind: "cash", currency: "BRL", is_active: true } }),
   );
@@ -362,6 +365,7 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      await limparMontagem(client, tenantId);
       await client.$transaction([
         client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
         client.$executeRawUnsafe("delete from financial_title_changes where tenant_id = $1::uuid", tenantId),

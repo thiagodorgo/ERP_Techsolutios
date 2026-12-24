@@ -15,6 +15,7 @@ import {
   WORK_ORDER_PRIORITY_LABEL,
   WORK_ORDER_STATUS_LABEL,
 } from "../../work-orders-row.logic";
+import { workOrderYardLabel } from "../../work-orders.adapter";
 import { listStatusKind, type WorkOrdersListStatus } from "../../work-orders.state";
 import type { WorkOrderFinancialCancellationDecision, WorkOrderListItem, WorkOrderPriority, WorkOrderStatus } from "../../work-orders.types";
 import type { WorkOrdersListState, WorkOrdersTabKey, WorkOrdersViewModel } from "./work-orders.view-model";
@@ -709,17 +710,24 @@ export function PriorityMark({ priority, inline = false }: { readonly priority: 
   );
 }
 
+/** "Pátio: nome" ou "Sem pátio", antes do serviço para não ser o cortado; `null` quando o servidor não informou. */
+function yardText(order: WorkOrderListItem): string | null {
+  const label = workOrderYardLabel(order);
+  return label && order.yardName ? `Pátio: ${label}` : label;
+}
+
 export function ClientCell({ order }: { readonly order: WorkOrderListItem }) {
   const service = workOrderServiceLine(order);
+  const yard = yardText(order);
   return (
     <>
       {order.customerName ? (
         <>
-          <span className="aparos-cli">{order.customerName}</span> <span className="aparos-svc">· {service}</span>
+          <span className="aparos-cli">{order.customerName}</span> <span className="aparos-svc">· {yard ? `${yard} · ` : ""}{service}</span>
         </>
       ) : (
         <>
-          <span className="pat-os-noclient">Sem cliente vinculado</span> <span className="aparos-svc">{service}</span>
+          <span className="pat-os-noclient">Sem cliente vinculado</span> <span className="aparos-svc">{yard ? `${yard} · ` : ""}{service}</span>
         </>
       )}
       {order.checklistId ? <span className="aparos-ck">Checklist</span> : null}
@@ -727,7 +735,8 @@ export function ClientCell({ order }: { readonly order: WorkOrderListItem }) {
   );
 }
 
-export const clientCellTitle = (order: WorkOrderListItem) => `${order.code} · ${order.customerName || "Sem cliente vinculado"} · ${workOrderServiceLine(order)}`;
+export const clientCellTitle = (order: WorkOrderListItem) =>
+  [order.code, order.customerName || "Sem cliente vinculado", yardText(order), workOrderServiceLine(order)].filter(Boolean).join(" · ");
 
 export function TechnicianCell({ order }: { readonly order: WorkOrderListItem }) {
   if (order.assignedOperatorId) {
@@ -806,6 +815,7 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
             </Field>
           ) : null}
           <Field label="Origem">{place || "—"}</Field>
+          <Field label="Pátio">{workOrderYardLabel(order) ?? "Não informado"}</Field>
         </div>
         <div className="pat-ab-detail-col">
           <Field label="Situação">{WORK_ORDER_STATUS_LABEL[order.status]}</Field>

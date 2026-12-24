@@ -4,6 +4,7 @@
     "DELETE /api/v1/impound-processes/:processId/spot",
     "DELETE /api/v1/letter-cadastros/auctioneers/:id",
     "DELETE /api/v1/letter-cadastros/authority-seals/:id",
+    "DELETE /api/v1/me/photo",
     "GET /api/v1",
     "GET /api/v1/attachments",
     "GET /api/v1/attachments/:attachmentId/download",
@@ -38,11 +39,15 @@
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/auction",
     "GET /api/v1/impound-processes/:processId/auction/settlement",
+    "GET /api/v1/impound-processes/:processId/charge-comments",
+    "GET /api/v1/impound-processes/:processId/charges",
+    "GET /api/v1/impound-processes/:processId/charges/statement",
     "GET /api/v1/impound-processes/:processId/checklist-runs",
     "GET /api/v1/impound-processes/:processId/custody-history",
     "GET /api/v1/impound-processes/:processId/documents",
     "GET /api/v1/impound-processes/:processId/documents/:documentId",
     "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "GET /api/v1/impound-processes/:processId/entry-charges",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/exit-documents/:documentType",
     "GET /api/v1/impound-processes/:processId/exit-documents/prints",
@@ -70,6 +75,7 @@
     "GET /api/v1/impound-processes/:processId/yard-checklist-comparison",
     "GET /api/v1/impound-processes/auction-funnel",
     "GET /api/v1/impound-processes/branch-options",
+    "GET /api/v1/impound-processes/entry-charge-preview",
     "GET /api/v1/impound-processes/entry-charge-suggestion",
     "GET /api/v1/impound-processes/entry-options",
     "GET /api/v1/impound-processes/exit-aggregates",
@@ -83,7 +89,10 @@
     "GET /api/v1/letter-cadastros/authority-seals",
     "GET /api/v1/me",
     "GET /api/v1/me/account",
+    "GET /api/v1/me/photo",
     "GET /api/v1/me/preferences",
+    "GET /api/v1/me/security",
+    "GET /api/v1/me/sessions",
     "GET /api/v1/me/tenants",
     "GET /api/v1/mobile",
     "GET /api/v1/mobile/bootstrap",
@@ -214,6 +223,9 @@
     "POST /api/v1/impound-processes/:processId/transitions",
     "POST /api/v1/letter-cadastros/auctioneers",
     "POST /api/v1/letter-cadastros/authority-seals",
+    "POST /api/v1/me/photo",
+    "POST /api/v1/me/sessions/:id/revoke",
+    "POST /api/v1/me/sessions/revoke-others",
     "POST /api/v1/mobile/checklist-runs",
     "POST /api/v1/mobile/checklist-runs/:runId/attachments",
     "POST /api/v1/mobile/checklist-runs/:runId/complete",
@@ -236,165 +248,6 @@
     "PUT /api/v1/parties/registry/preferences"
   ],
   "quarentena": [
-    {
-      "rota": "GET /api/v1/impound-processes/:processId/auction",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/eligibility",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/reclassify-scrap",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/prep",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/lot",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/close",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/relot",
-      "tipo": "vazamento",
-      "chaves": [
-        "attempts[].soldAmount"
-      ],
-      "motivo": "Valor do arremate sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/sale",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.attempt.soldAmount",
-        "data.attempt.debt_snapshot_amount",
-        "data.attempt.saldo_devedor_residual"
-      ],
-      "motivo": "Arremate, dívida congelada e saldo residual sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/default",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.attempt.soldAmount",
-        "data.attempt.debt_snapshot_amount",
-        "data.attempt.saldo_devedor_residual"
-      ],
-      "motivo": "Arremate, dívida congelada e saldo residual sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/auction-events/:eventId/results",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.rows[].result.attempt.soldAmount",
-        "data.rows[].result.attempt.debtSnapshotAmount"
-      ],
-      "motivo": "A linha devolve o registro interno, com arremate e dívida, sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "GET /api/v1/impound-processes/:processId/auction/settlement",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.settlement.hammerAmount",
-        "data.settlement.auctionCostAmount",
-        "data.settlement.removalStorageClaim",
-        "data.settlement.ownerBalanceAmount",
-        "data.settlement.shortfallAmount",
-        "data.allocations[].amount",
-        "data.allocations[].claimAmount"
-      ],
-      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.settlement.hammerAmount",
-        "data.settlement.auctionCostAmount",
-        "data.settlement.removalStorageClaim",
-        "data.settlement.ownerBalanceAmount",
-        "data.settlement.shortfallAmount",
-        "data.allocations[].amount",
-        "data.allocations[].claimAmount"
-      ],
-      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement/claim-balance",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.settlement.hammerAmount",
-        "data.settlement.auctionCostAmount",
-        "data.settlement.removalStorageClaim",
-        "data.settlement.ownerBalanceAmount",
-        "data.settlement.shortfallAmount",
-        "data.allocations[].amount",
-        "data.allocations[].claimAmount"
-      ],
-      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "POST /api/v1/impound-processes/:processId/auction/settlement/revert-funset",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.settlement.hammerAmount",
-        "data.settlement.auctionCostAmount",
-        "data.settlement.removalStorageClaim",
-        "data.settlement.ownerBalanceAmount",
-        "data.settlement.shortfallAmount",
-        "data.allocations[].amount",
-        "data.allocations[].claimAmount"
-      ],
-      "motivo": "Arremate, custos e saldo do antigo dono sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
-    {
-      "rota": "GET /api/v1/patios/dashboard/summary",
-      "tipo": "vazamento",
-      "chaves": [
-        "data.auctionRevenue.currentMonthTotal",
-        "data.auctionRevenue.grandTotal",
-        "data.auctionRevenue.byBeneficiary[].totalAmount"
-      ],
-      "motivo": "Receita de leilão no painel de pátios sem charging:read. Falha de produto aberta: não é aceite; é trava de deploy."
-    },
     {
       "rota": "GET /api/v1/impound-processes",
       "tipo": "contagem",
@@ -467,6 +320,150 @@
         "items[].value"
       ],
       "motivo": "Preço de tabela, liberado pela permissão própria price_tables:read; não é valor de processo."
+    }
+  ],
+  "debitosDaLiberacao": [
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/charges",
+      "chaves": [
+        "items[].totalAmount",
+        "items[].unitAmount"
+      ],
+      "motivo": "Cobranças lançadas no veículo: valor unitário e total de cada linha."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/charges/statement",
+      "chaves": [
+        "balance",
+        "lines[].totalAmount",
+        "lines[].unitAmount",
+        "paidTotal",
+        "subtotals[].balance",
+        "subtotals[].total",
+        "total"
+      ],
+      "motivo": "Extrato do veículo: total, pago, saldo e as linhas que os formam."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents",
+      "chaves": [
+        "items[].payload.debtOpenAmount",
+        "items[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
+      "chaves": [
+        "versions[].payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/events",
+      "chaves": [
+        "items[].payload.settledTotal",
+        "items[].payload.totalAmount",
+        "items[].payload.unitAmount"
+      ],
+      "motivo": "Linha do tempo: valor da cobrança lançada, da quitação e da liberação. O dinheiro da venda continua vazio."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/release",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/:processId/release/term",
+      "chaves": [
+        "data.amount.receivedTotal",
+        "data.charges.items[].total",
+        "data.charges.items[].unitAmount",
+        "data.charges.total"
+      ],
+      "motivo": "Termo de liberação: itens cobrados e valor recebido do veículo."
+    },
+    {
+      "rota": "GET /api/v1/impound-processes/entry-charge-preview",
+      "chaves": [
+        "data.daily.unitAmount",
+        "data.items[].totalAmount",
+        "data.items[].unitAmount"
+      ],
+      "motivo": "Preço de tabela da remoção e da diária que o veículo vai dever ao entrar; é a mesma permissão de ver débito."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/documents",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/documents/:documentId/versions",
+      "chaves": [
+        "data.payload.settledTotal"
+      ],
+      "motivo": "Documentos do processo: valor recebido no termo e débito em aberto na saída judicial. O valor do arremate continua vazio."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/judicial-exit",
+      "chaves": [
+        "data.debtOpenAmount",
+        "data.debtSnapshot.settledTotal"
+      ],
+      "motivo": "Saída por ordem judicial: débito que ficou em aberto e o que já tinha sido pago."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/consume",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/for-repair/return",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/for-repair/start",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/recipient",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/start",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
+    },
+    {
+      "rota": "POST /api/v1/impound-processes/:processId/release/transport",
+      "chaves": [
+        "data.settledTotal"
+      ],
+      "motivo": "Liberação em curso: valor já quitado do veículo."
     }
   ]
 }

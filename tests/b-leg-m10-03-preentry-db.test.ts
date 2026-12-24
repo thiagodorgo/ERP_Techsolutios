@@ -15,6 +15,7 @@ import {
   type SessaoRealHarness,
 } from "./helpers/users-seg-desativado-sessao.js";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-LEG-M10-03 — o braço DURÁVEL da pré-entrada (V-R5-07, §4.2/§4.4): a unidade atômica `runTowIntakeCompletionUnit`
 // (uma ÚNICA transação com trava `FOR UPDATE` + recibo durável `tow_intake_action_receipts`), exercida PELA ROTA do
@@ -52,6 +53,7 @@ if (!connectionString) {
   // exigida pelo sync (`assertSyncActor`). O papel nasce vazio — as chaves são grants EXPLÍCITOS, como o runbook.
   async function operador(h: SessaoRealHarness, tag: string) {
     const org = await novaOrganizacao(h, tag, { roleKey: "operator" });
+    await concederEmpresaInteira(h.admin, org.tenantId, org.userId);
     await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
     for (const key of ["work_orders:status", "mobile:tow:access", "mobile:tow:intake"]) {
       const permission = await ensurePermission(h.admin, key);

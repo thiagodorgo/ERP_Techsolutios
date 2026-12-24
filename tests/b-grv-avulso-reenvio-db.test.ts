@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -104,7 +105,7 @@ if (!adminUrl) {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
         "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_entries", "financial_period_closes",
-        "financial_titles", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "yards", "branches",
+        "financial_titles", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "financial_account_yards", "yards", "branches",
         "jurisdiction_profiles", "financial_accounts", "user_access_scopes", "audit_logs", "cloud_usage_events", "users",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
@@ -125,6 +126,7 @@ if (!adminUrl) {
     const tenantId = tenant.id as string;
     tenantIds.push(tenantId);
     const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Financeiro", email: `avulso-reenvio-${marca}@example.com` } });
+    await concederOrganizacao(admin, tenantId, user.id as string); // B-J4: dinheiro sem pátio só para quem vê a organização inteira
 
     async function chamar(method: string, path: string, body?: unknown, opts?: { readonly userId?: string }): Promise<Resposta> {
       const response = await fetch(runtime.base + path, {
@@ -469,6 +471,26 @@ if (!adminUrl) {
       { status: 409, reason: "client_action_conflict", details: null, linhas: 1 },
       "sem a comparação de autoria (M-08) o segundo usuário receberia o replay do primeiro",
     );
+  });
+
+  test("T-06 · C-06: o pátio entra na comparação, e quem perdeu o acesso a ele recebe a mesma recusa opaca", async () => {
+    const o = await semear();
+    const accountId = await o.conta();
+    const patio = async () => (await admin.yard.create({ data: { tenant_id: o.tenantId, name: `Pátio ${randomUUID()}`, address: "Rua do teste" } })).id as string;
+    const [a, b] = [await patio(), await patio()];
+    for (const yardId of [a, b]) await admin.financialAccountYard.create({ data: { tenant_id: o.tenantId, account_id: accountId, yard_id: yardId } });
+    const chave = randomUUID();
+    const r1 = await o.avulso(accountId, chave, { yard_id: a });
+    assert.equal(r1.status, 201, JSON.stringify(r1));
+    const igual = await o.avulso(accountId, chave, { yard_id: a });
+    assert.deepEqual([igual.status, igual.replayed, igual.data?.id], [200, true, r1.data.id]);
+    const recusa = { status: 409, reason: "client_action_conflict", details: null, data: null };
+    const visto = (r: Resposta) => ({ status: r.status, reason: r.reason, details: r.details, data: r.data });
+    assert.deepEqual(visto(await o.avulso(accountId, chave, { yard_id: b })), recusa, "o mesmo pedido em outro pátio não é repetição");
+    await admin.userAccessScope.deleteMany({ where: { tenant_id: o.tenantId, user_id: o.userId } });
+    await admin.userAccessScope.create({ data: { tenant_id: o.tenantId, user_id: o.userId, scope_type: "YARD", yard_id: b, created_by: o.userId, updated_by: o.userId } });
+    assert.deepEqual(visto(await o.avulso(accountId, chave, { yard_id: a })), recusa, "o lançamento do pátio que a pessoa não alcança mais não volta");
+    assert.equal(await lancamentos(accountId), 1);
   });
 
   test("T-06 · CA-02: a chave é por organização — a mesma chave na organização B grava, e B não lê o lançamento de A", async () => {
