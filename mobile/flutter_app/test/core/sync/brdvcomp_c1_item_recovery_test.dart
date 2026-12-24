@@ -30,7 +30,6 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
-import 'package:erp_techsolutions_mobile/core/sync/sync_resolution_side_effects.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_sync_entity_updater.dart';
@@ -281,24 +280,20 @@ void main() {
             'caso 2: o item em conflito segura o relatório (não vira "submitted" sem o item)',
       );
 
-      // ── Caso 3: a cascata `SUPERSEDED_BY_SERVER` só existe quando o servidor DEVOLVEU a versão
-      //    (payload_mismatch com `result_ref`); o relatório resolvido pela "Versão do gestor". ──
+      // ── Caso 3: estado histórico já gravado pela antiga cascata.
+      // Mesmo agora que ela não é permitida, comprovante sem id do item
+      // continua local e não pode ser enviado nem apagado.
       final c3 = await _scene(
         queue: InMemorySyncQueueRepository(),
         store: InMemoryExpenseLocalStore(),
       );
-      final reportCreate = (await c3.queue.actionsForTenant(
-        _tenant,
-      )).singleWhere((a) => a.type == ExpenseSyncActionTypes.reportCreate);
-      final before = reportCreate.copyWith(
-        status: SyncStatus.conflict,
-        lastErrorCode: 'payload_mismatch',
-        payload: {...reportCreate.payload, 'result_ref': 'srv-rel-1'},
+      final previous = await c3.itemCreateAction();
+      await c3.queue.update(
+        previous.copyWith(
+          status: SyncStatus.synced,
+          lastErrorCode: 'SUPERSEDED_BY_SERVER',
+        ),
       );
-      await c3.queue.update(before);
-      final after = resolveConflictAction(before, ConflictChoice.useServer);
-      await c3.queue.update(after);
-      await SyncResolutionSideEffects(c3.queue).apply(before, after);
       final cascaded = await c3.itemCreateAction();
       expect(cascaded.status, SyncStatus.synced);
       expect(cascaded.lastErrorCode, 'SUPERSEDED_BY_SERVER');

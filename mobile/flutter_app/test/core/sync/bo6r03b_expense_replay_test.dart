@@ -248,14 +248,13 @@ void main() {
     );
 
     test(
-      'Versão do gestor num report.create com versão do servidor cascateia item e submit',
+      'referência incerta do relatório não aposenta item nem envio',
       () async {
         final queue = InMemorySyncQueueRepository();
         final report = _action(
           id: 'r1',
           status: SyncStatus.conflict,
-          // B-APP-PERDA-DE-CAMPO: o conflito carrega a versão do servidor
-          // (payload_mismatch) — só assim "Versão do gestor" é oferecida.
+          // Uma referência isolada não prova que esse relatório é o local.
           payload: {'local_id': 'PC-local-1', 'result_ref': 'server-report-1'},
         );
         await queue.enqueue(report);
@@ -284,7 +283,12 @@ void main() {
           ConflictChoice.useServer,
           resolvedAt: DateTime.utc(2026, 6, 12),
         );
+        expect(resolved, same(report));
         await SyncResolutionSideEffects(queue).apply(report, resolved);
+        // Mesmo um chamador que forje a resolução não pode encerrar filhos.
+        await SyncResolutionSideEffects(
+          queue,
+        ).apply(report, report.copyWith(status: SyncStatus.synced));
 
         final stored = await queue.actionsForTenant('tenant-demo');
         final item = stored.firstWhere(
@@ -293,11 +297,10 @@ void main() {
         final submit = stored.firstWhere(
           (a) => a.type == ExpenseSyncActionTypes.reportSubmit,
         );
-        expect(item.status, SyncStatus.synced);
-        expect(item.lastErrorCode, 'SUPERSEDED_BY_SERVER');
-        expect(item.lastSafeError, contains('gestor'));
-        expect(submit.status, SyncStatus.synced);
-        expect(submit.lastErrorCode, 'SUPERSEDED_BY_SERVER');
+        expect(item.status, SyncStatus.pending);
+        expect(item.lastErrorCode, isNull);
+        expect(submit.status, SyncStatus.pending);
+        expect(submit.lastErrorCode, isNull);
       },
     );
 
