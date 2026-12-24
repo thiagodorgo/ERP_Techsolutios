@@ -509,18 +509,21 @@ test("T-05-volta-titulos-consumidor (ponte, memória): ID invisível não existe
 test("T-05-recorte-filial-patio-perfil-filtros (filhos) e T-05-volta-nulos (filhos): filho de prestador invisível ou sem prestador não é enumerado nem lido pelo restrito/motorista; ORGANIZATION vê o histórico", async () => {
   const t = setup();
   const { createMemoryProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
-  const { createMemoryTowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
+  const { TowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
+  const { InMemoryTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver.repository.js");
   const pv = createMemoryProviderVehicleService();
-  const td = createMemoryTowDriverService();
+  const tdRepo = new InMemoryTowDriverRepository();
+  const td = new TowDriverService(tdRepo);
   const b = t.target("BRANCH");
   const vis = await t.supplier("Vis", [{ type: "BRANCH", resourceId: b }]);
   const inv = await t.supplier("Inv");
   const vVis = await pv.create(t.org, { plate: "AAA1A11", kind: "RAMPA", supplier_id: vis });
   const vInv = await pv.create(t.org, { plate: "BBB2B22", kind: "RAMPA", supplier_id: inv });
   const vNul = await pv.create(t.org, { plate: "CCC3C33", kind: "RAMPA" });
-  const dVis = await td.create(t.org, { full_name: "Motorista Vis", supplier_id: vis });
-  const dInv = await td.create(t.org, { full_name: "Motorista Inv", supplier_id: inv });
-  const dNul = await td.create(t.org, { full_name: "Motorista Nulo" });
+  const dVis = await td.create(t.org, { full_name: "Motorista Vis", supplier_id: vis, yard_id: randomUUID() });
+  const dInv = await td.create(t.org, { full_name: "Motorista Inv", supplier_id: inv, yard_id: randomUUID() });
+  // Sem prestador (cadastro antigo incompleto): só existe por carga/legado — nasce direto no repositório, NUNCA pelo serviço.
+  const dNul = await tdRepo.create({ tenantId: t.tenant, fullName: "Motorista Nulo", createdBy: t.org.userId, updatedBy: t.org.userId });
   const ids = (r: { items: readonly { id: string }[]; total: number }) => ({ ids: r.items.map((i) => i.id).sort(), total: r.total });
   const restrito = t.actor([{ type: "BRANCH", resourceId: b }]);
   assert.deepEqual(ids(await pv.list(restrito, {})), { ids: [vVis.id], total: 1 });

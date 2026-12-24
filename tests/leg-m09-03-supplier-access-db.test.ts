@@ -254,11 +254,13 @@ if (!connectionString) {
     const inv = await w.supplier("Inv");
     const pv = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role!.client));
     const td = new TowDriverService(new RlsPrismaTowDriverRepository(role!.client));
+    const y = await w.yard(b, "y");
     const vVis = await pv.create(w.org, { plate: `V${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA", supplier_id: vis });
     const vInv = await pv.create(w.org, { plate: `I${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA", supplier_id: inv });
     const vNul = await pv.create(w.org, { plate: `N${randomUUID().slice(0, 6)}`.toUpperCase().replace(/[^A-Z0-9]/g, "A"), kind: "RAMPA" });
-    const dVis = await td.create(w.org, { full_name: "Motorista Vis", supplier_id: vis });
-    const dNul = await td.create(w.org, { full_name: "Motorista Nulo" });
+    const dVis = await td.create(w.org, { full_name: "Motorista Vis", supplier_id: vis, yard_id: y });
+    // Sem prestador (cadastro antigo incompleto): só existe por carga/legado — semeado direto no banco, nunca pelo serviço.
+    const dNul = await admin.towDriver.create({ data: { tenant_id: w.tenantId, full_name: "Motorista Nulo", created_by: w.org.userId, updated_by: w.org.userId } });
     const restrito = await w.user([{ type: "BRANCH", resourceId: b }]);
     const listIds = (r: { items: readonly { id: string }[]; total: number }) => ({ ids: r.items.map((i) => i.id).sort(), total: r.total });
     assert.deepEqual(listIds(await pv.list(restrito, {})), { ids: [vVis.id], total: 1 });

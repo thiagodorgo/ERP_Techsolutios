@@ -4634,6 +4634,7 @@ model Yard {
   payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
+  tow_drivers        TowDriver[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_units    AuthorityUnit[]
   fiscal_tax_rules     FiscalTaxRule[]
@@ -8637,6 +8638,7 @@ model TowDriver {
   full_name        String?
   user_id          String?   @db.Uuid
   usual_vehicle_id String?   @db.Uuid
+  yard_id          String?   @db.Uuid
   is_active        Boolean   @default(true)
   created_by       String?   @db.Uuid
   updated_by       String?   @db.Uuid
@@ -8648,11 +8650,13 @@ model TowDriver {
   supplier      Supplier?        @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   user          User?            @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
   usual_vehicle ProviderVehicle? @relation(fields: [tenant_id, usual_vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  yard          Yard?            @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, supplier_id])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, user_id])
   @@index([tenant_id, usual_vehicle_id])
+  @@index([tenant_id, yard_id])
   @@map("tow_drivers")
 }

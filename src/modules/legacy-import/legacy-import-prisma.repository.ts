@@ -1181,11 +1181,22 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           if (!usId) return null;
           return resolveMap("usuarios", usId, "User");
         },
+        resolveTowDriverYard: async (userId) => {
+          if (!userId) return null;
+          const scopes = await tx.userAccessScope.findMany({
+            where: { tenant_id: tenantId, user_id: userId, yard_id: { not: null } },
+            select: { yard_id: true },
+            distinct: ["yard_id"],
+          });
+          return scopes.length === 1 ? scopes[0]!.yard_id : null;
+        },
         ensureTowDriver: async (driverInput) => {
           const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
           const data = {
             branch_id: driverInput.branchId,
             supplier_id: driverInput.supplierId,
+            full_name: driverInput.fullName,
+            yard_id: driverInput.yardId,
             usual_vehicle_id: driverInput.usualVehicleId,
             user_id: driverInput.userId,
             is_active: driverInput.isActive,

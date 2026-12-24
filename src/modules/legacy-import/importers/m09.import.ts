@@ -100,9 +100,13 @@ export type M09ProjectionTarget = {
   /** Todos os reboques que a linha de `veiculos_autorizados` já autorizou, em qualquer carga. */
   listProviderVehiclesAuthorizedBy(sourceKey: string): Promise<readonly LegacyAuthorizedProviderVehicle[]>;
   resolveMotoristaUserId(sourceKey: string): Promise<string | null>;
+  /** Pátio único de lotação do usuário vinculado; `null` quando não há usuário ou há mais de um pátio no alcance. */
+  resolveTowDriverYard(userId: string | null): Promise<string | null>;
   ensureTowDriver(input: {
     readonly sourceKey: string;
     readonly supplierId: string;
+    readonly fullName: string | null;
+    readonly yardId: string | null;
     readonly usualVehicleId: string | null;
     readonly userId: string | null;
     readonly isActive: boolean;
@@ -359,6 +363,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
 
   // 5) Motoristas terceirizados → TowDriver (conta de usuário opcional, por id).
   const driverPlan = planLegacyTowDrivers(input.motoristaRows ?? []);
+  // B-CADASTROS-COMPLETOS (F7): o nome legado (mt_descricao) deixa de ser descartado — vira o full_name do guincheiro.
+  const motoristaNameByKey = new Map<string, string | null>();
+  for (const row of input.motoristaRows ?? []) {
+    const raw = row.mt_descricao;
+    motoristaNameByKey.set(String(row.mt_id), typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 160) : null);
+  }
   for (const item of driverPlan.held) {
     await hold("motoristas", item.sourceKey, `Motorista fora do domínio: ${item.reason}.`, "ORPHAN_PARENT");
   }
@@ -378,11 +388,19 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
       usualVehicleId = ids[0]!;
     }
     const userId = await input.target.resolveMotoristaUserId(driver.sourceKey);
+    const fullName = motoristaNameByKey.get(driver.sourceKey) ?? null;
+    const yardId = await input.target.resolveTowDriverYard(userId);
+    if (!yardId) {
+      await hold("motoristas", driver.sourceKey, "Pátio do motorista não resolvido: sem pátio único no alcance do usuário vinculado.", "ORPHAN_PARENT");
+      continue;
+    }
     const branchId = await branchIdFor("motoristas", driver.sourceKey, driver.branchCode);
     if (driver.branchCode && !branchId) continue;
     const created = await input.target.ensureTowDriver({
       sourceKey: driver.sourceKey,
       supplierId,
+      fullName,
+      yardId,
       usualVehicleId,
       userId,
       isActive: driver.isActive,

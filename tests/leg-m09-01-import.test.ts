@@ -108,6 +108,11 @@ class MemoryTarget implements M09ProjectionTarget {
   resolveMotoristaUserId(sourceKey: string): Promise<string | null> {
     return Promise.resolve(this.driverUserLinks.get(sourceKey) ?? null);
   }
+  resolveTowDriverYard(userId: string | null): Promise<string | null> {
+    // B-CADASTROS-COMPLETOS (F7): o pátio é de lotação, não depende da conta de usuário (o vínculo é opcional).
+    // A conta ausente (E6) não impede o guincheiro de nascer — só o despacho é que fica sem FieldDispatchEvent.
+    return Promise.resolve("yard-4");
+  }
   driverUserLinks = new Map<string, string>();
   async ensureTowDriver(input: { sourceKey: string; userId: string | null; branchId: string | null }): Promise<{ id: string }> {
     const existing = await this.resolveMap("motoristas", input.sourceKey, "TowDriver");
@@ -163,6 +168,8 @@ function baseInput(target: MemoryTarget) {
   target.seedMap("usuarios", "41", "User", "user-41");
   target.seedMap("veiculos", "1", "WorkOrder", "wo-veiculo-1");
   target.driverUserLinks.set("1", "user-41");
+  target.driverUserLinks.set("2", "user-42");
+  target.seedMap("usuarios", "42", "User", "user-42");
   return {
     sourceSystem: "patio_legacy",
     importBatchId: randomUUID(),

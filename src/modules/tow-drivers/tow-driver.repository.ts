@@ -114,6 +114,8 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
       tenantId: input.tenantId,
       userId: input.userId,
       supplierId: input.supplierId,
+      fullName: input.fullName,
+      yardId: input.yardId,
       usualVehicleId: input.usualVehicleId,
       isActive: true,
       createdBy: input.createdBy,

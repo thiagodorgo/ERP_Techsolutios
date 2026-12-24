@@ -200,7 +200,7 @@ test("T-01i: get/update vehicle", async () => {
 test("T-02a: cria TowDriver sem user_id", async () => {
   const svc = tdService();
   const ctx = tdActor();
-  const d = await svc.create(ctx, { fullName: "João Motorista", supplierId: randomUUID() });
+  const d = await svc.create(ctx, { fullName: "João Motorista", supplierId: randomUUID(), yardId: randomUUID() });
   assert.equal(d.fullName, "João Motorista");
   assert.equal(d.userId, undefined);
   assert.equal(d.isActive, true);
@@ -209,7 +209,7 @@ test("T-02a: cria TowDriver sem user_id", async () => {
 test("T-02b: inativo não aparece em list isActive=true", async () => {
   const svc = tdService();
   const ctx = tdActor();
-  const d = await svc.create(ctx, { fullName: "Ativo", supplierId: randomUUID() });
+  const d = await svc.create(ctx, { fullName: "Ativo", supplierId: randomUUID(), yardId: randomUUID() });
   await svc.update(ctx, d.id, { isActive: false });
   const actives = await svc.list(ctx, { isActive: true });
   assert.equal(actives.total, 0);
@@ -218,7 +218,7 @@ test("T-02b: inativo não aparece em list isActive=true", async () => {
 test("T-02c: inativo permanece no get (histórico)", async () => {
   const svc = tdService();
   const ctx = tdActor();
-  const d = await svc.create(ctx, { fullName: "Histórico", supplierId: randomUUID() });
+  const d = await svc.create(ctx, { fullName: "Histórico", supplierId: randomUUID(), yardId: randomUUID() });
   await svc.update(ctx, d.id, { isActive: false });
   const found = await svc.get(ctx, d.id);
   assert.equal(found.isActive, false);
@@ -230,8 +230,8 @@ test("T-02d: filtro por supplierId na list", async () => {
   const ctx = tdActor();
   const s1 = randomUUID();
   const s2 = randomUUID();
-  await svc.create(ctx, { fullName: "Driver A", supplierId: s1 });
-  await svc.create(ctx, { fullName: "Driver B", supplierId: s2 });
+  await svc.create(ctx, { fullName: "Driver A", supplierId: s1, yardId: randomUUID() });
+  await svc.create(ctx, { fullName: "Driver B", supplierId: s2, yardId: randomUUID() });
   const byS1 = await svc.list(ctx, { supplierId: s1 });
   assert.equal(byS1.total, 1);
   assert.equal(byS1.items[0]!.fullName, "Driver A");
@@ -246,7 +246,7 @@ test("T-03a: from-user cria vínculo e retorna driver", async () => {
   const ctx = tdActor();
   const targetUserId = randomUUID();
   const supplierId = randomUUID();
-  const d = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  const d = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId, fullName: "Motorista A", yardId: randomUUID() });
   assert.equal(d.userId, targetUserId);
   assert.equal(d.supplierId, supplierId);
   assert.equal(d.isActive, true);
@@ -257,8 +257,8 @@ test("T-03b: from-user replay retorna o mesmo (resource_state)", async () => {
   const ctx = tdActor();
   const targetUserId = randomUUID();
   const supplierId = randomUUID();
-  const d1 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
-  const d2 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  const d1 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId, fullName: "Motorista A", yardId: randomUUID() });
+  const d2 = await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId, fullName: "Motorista A", yardId: randomUUID() });
   assert.equal(d2.id, d1.id);
 });
 
@@ -266,9 +266,9 @@ test("T-03c: from-user do mesmo usuário com supplier DIFERENTE → 409", async 
   const svc = tdService();
   const ctx = tdActor();
   const targetUserId = randomUUID();
-  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID() });
+  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID(), fullName: "Motorista C1", yardId: randomUUID() });
   await assert.rejects(
-    () => svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID() }),
+    () => svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId: randomUUID(), fullName: "Motorista C2", yardId: randomUUID() }),
     (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 409,
   );
 });
@@ -292,7 +292,7 @@ test("T-04a: from-user com usualVehicleId de outro supplier → 400 supplier_mis
   );
 
   await assert.rejects(
-    () => svcWithResolver.linkUserToDriver(ctx, { userId: randomUUID(), supplierId, usualVehicleId: vehicleId }),
+    () => svcWithResolver.linkUserToDriver(ctx, { userId: randomUUID(), supplierId, fullName: "Motorista T04", yardId: randomUUID(), usualVehicleId: vehicleId }),
     (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 400 && (e as TowDriverError).reason === "supplier_mismatch",
   );
 });
@@ -306,7 +306,7 @@ test("T-06a: getMeInfo retorna vínculo ativo", async () => {
   const ctx = tdActor();
   const targetUserId = randomUUID();
   const supplierId = randomUUID();
-  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId });
+  await svc.linkUserToDriver(ctx, { userId: targetUserId, supplierId, fullName: "Motorista T06a", yardId: randomUUID() });
   const info = await svc.getMeInfo(ctx.tenantId, targetUserId);
   assert.ok(info);
   assert.equal(info!.supplierId, supplierId);
@@ -324,7 +324,7 @@ test("T-06c: getMeInfo NÃO vaza outro tenant", async () => {
   const ctxA = tdActor();
   const ctxB = tdActor();
   const targetUserId = randomUUID();
-  await svc.linkUserToDriver(ctxA, { userId: targetUserId, supplierId: randomUUID() });
+  await svc.linkUserToDriver(ctxA, { userId: targetUserId, supplierId: randomUUID(), fullName: "Motorista T06c", yardId: randomUUID() });
   const infoFromB = await svc.getMeInfo(ctxB.tenantId, targetUserId);
   assert.equal(infoFromB, undefined);
 });
@@ -363,7 +363,7 @@ test("T-07c: cross-tenant: tow-driver de tenant A invisível em B", async () => 
   const svc = tdService();
   const ctxA = tdActor();
   const ctxB = tdActor();
-  const d = await svc.create(ctxA, { fullName: "Cross Driver", supplierId: randomUUID() });
+  const d = await svc.create(ctxA, { fullName: "Cross Driver", supplierId: randomUUID(), yardId: randomUUID() });
   await assert.rejects(
     () => svc.get(ctxB, d.id),
     (e: unknown) => e instanceof TowDriverError && (e as TowDriverError).statusCode === 404,

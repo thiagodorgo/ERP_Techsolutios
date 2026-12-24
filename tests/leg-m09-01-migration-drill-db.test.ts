@@ -234,6 +234,8 @@ if (!connectionString) {
     const supplier = await db.supplier.create({ data: { tenant_id: t, name: `Prestador ${suffix}` } });
     const yard = await db.yard.create({ data: { tenant_id: t, name: `Patio ${suffix}`, address: "Endereco sintatico" } });
     const user = await db.user.create({ data: { tenant_id: t, name: "Motorista Sintetico", email: `motorista-${suffix}@example.invalid`, status: "active" } });
+    // B-CADASTROS-COMPLETOS (F7): o guincheiro exige pátio único no alcance do usuário vinculado.
+    await db.userAccessScope.create({ data: { tenant_id: t, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id } });
     const city = await db.geographicCode.create({ data: { tenant_id: t, kind: "MUNICIPIO", code: "3550308", name: "Cidade Sintetica", version: "synthetic" } });
     const veiculoWorkOrder = await db.workOrder.create({ data: { tenant_id: t, code: `LEG-VEI-${suffix}`, title: "Processo sintetico", status: "open" } });
     const seedMap = (sourceTable: string, sourceKey: string, targetModel: string, targetId: string) =>
@@ -299,12 +301,26 @@ if (!connectionString) {
     const branchA2 = await db.branch.create({ data: { tenant_id: tenantA.id, name: `Filial A2 ${suffix}`, code: `FA2-${suffix}` } });
     const branchB = await db.branch.create({ data: { tenant_id: tenantB.id, name: `Filial B ${suffix}`, code: `FB-${suffix}` } });
     const supplierA = await db.supplier.create({ data: { tenant_id: tenantA.id, name: `Prestador A ${suffix}` } });
+    const yardA = await db.yard.create({ data: { tenant_id: tenantA.id, name: `Patio A ${suffix}`, address: "Endereco sintatico" } });
+    const userA1 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A1 Sintetico", email: `ma1-${suffix}@example.invalid`, status: "active" } });
+    const userA2 = await db.user.create({ data: { tenant_id: tenantA.id, name: "Motorista A2 Sintetico", email: `ma2-${suffix}@example.invalid`, status: "active" } });
+    // B-CADASTROS-COMPLETOS (F7): cada guincheiro precisa de pátio único no alcance do usuário vinculado.
+    await db.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: userA1.id, scope_type: "YARD", yard_id: yardA.id, created_by: userA1.id, updated_by: userA1.id } });
+    await db.userAccessScope.create({ data: { tenant_id: tenantA.id, user_id: userA2.id, scope_type: "YARD", yard_id: yardA.id, created_by: userA2.id, updated_by: userA2.id } });
     const batch = await repository.createBatch(tenantA.id, {
       sourceSnapshot: "synthetic-m09-branch", extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
     });
     await repository.putRecordMap(tenantA.id, {
       sourceSystem: "patio_legacy", sourceTable: "auto_socorro", sourceKey: "26", targetModel: "Supplier",
       targetId: supplierA.id, relationType: "1:1", importBatchId: batch.id,
+    });
+    await repository.putRecordMap(tenantA.id, {
+      sourceSystem: "patio_legacy", sourceTable: "usuarios", sourceKey: "101", targetModel: "User",
+      targetId: userA1.id, relationType: "1:1", importBatchId: batch.id,
+    });
+    await repository.putRecordMap(tenantA.id, {
+      sourceSystem: "patio_legacy", sourceTable: "usuarios", sourceKey: "102", targetModel: "User",
+      targetId: userA2.id, relationType: "1:1", importBatchId: batch.id,
     });
     const inventory = readFileSync(path.join(ROOT, "docs", "migracao-legado", "inventario-esquema-m09.csv"), "utf8")
       .replace(/\r\n/g, "\n").trim().split("\n").slice(1)
@@ -321,6 +337,10 @@ if (!connectionString) {
       motoristaRows: [
         { mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },
         { mt_id: 2, mt_empresa: 9, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },
+      ],
+      userRows: [
+        { us_id: 101, us_motorista: 1 },
+        { us_id: 102, us_motorista: 2 },
       ],
       sourceOrganizationMap: { "8": branchA1.id, "9": branchA2.id },
     };

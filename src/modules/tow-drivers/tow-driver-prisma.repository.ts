@@ -26,6 +26,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           branch_id: input.branchId ?? null,
           supplier_id: input.supplierId ?? null,
           full_name: input.fullName ?? null,
+          yard_id: input.yardId ?? null,
           user_id: input.userId ?? null,
           usual_vehicle_id: input.usualVehicleId ?? null,
           is_active: input.isActive ?? true,
@@ -96,6 +97,8 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           tenant_id: input.tenantId,
           user_id: input.userId,
           supplier_id: input.supplierId,
+          full_name: input.fullName,
+          yard_id: input.yardId,
           usual_vehicle_id: input.usualVehicleId ?? null,
           is_active: true,
           created_by: input.createdBy,
@@ -126,6 +129,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           supplier_id: nullable(input.supplierId),
           branch_id: nullable(input.branchId),
           usual_vehicle_id: nullable(input.usualVehicleId),
+          yard_id: nullable(input.yardId),
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
         }),
@@ -204,6 +208,7 @@ function mapDriverRecord(record: {
   readonly full_name: string | null;
   readonly user_id: string | null;
   readonly usual_vehicle_id: string | null;
+  readonly yard_id: string | null;
   readonly is_active: boolean;
   readonly created_by: string | null;
   readonly updated_by: string | null;
@@ -218,6 +223,7 @@ function mapDriverRecord(record: {
     fullName: record.full_name ?? undefined,
     userId: record.user_id ?? undefined,
     usualVehicleId: record.usual_vehicle_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     isActive: record.is_active,
     createdBy: record.created_by ?? undefined,
     updatedBy: record.updated_by ?? undefined,
