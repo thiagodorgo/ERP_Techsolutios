@@ -14,6 +14,8 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { grantStatements } from "./helpers/migration-grant-statements.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M09-01 — drill da migração aditiva 20261203120000_add_m09_removal_foundation:
@@ -196,6 +198,13 @@ if (!connectionString) {
 
   test("B-LEG-M09-01 D4: as 9 chaves existem e estão concedidas aos admins e aos perfis legados", async () => {
     const db = getAdmin();
+    // Os papéis globais do grant não existem no job `backend` (só `prisma migrate deploy`, sem seed): cria
+    // `super_admin`/`tenant_admin` e re-aplica o corpo de grant da migração (idempotente). Os `legacy_*`
+    // já nascem da migração 20261201190000; `platform_admin` é pseudo-papel sem linha em `roles`.
+    await ensureSharedGlobalRole(db, { key: "super_admin" });
+    await ensureSharedGlobalRole(db, { key: "tenant_admin" });
+    await db.$transaction(grantStatements(MIGRATION).map((statement) => db.$executeRawUnsafe(statement)));
+
     const rows = (await db.$queryRawUnsafe(
       `SELECT r.key AS role, p.key AS permission
          FROM role_permissions rp
