@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // -----------------------------------------------------------------------------------------------
-// Corpo de GRANT de uma migração: só as sentenças de permissão e de concessão (`permissions` e
+// Corpo de concessão de uma migração: só as sentenças de permissão e de concessão (`permissions` e
 // `role_permissions`). O drill re-aplica essas sentenças num banco que já rodou a migração inteira
 // (job `backend`: `prisma migrate deploy` sem seed) para reproduzir o que a migração teria gravado se
 // os papéis GLOBAIS já existissem na hora dela — a pré-condição de produção. DDL (CREATE/ALTER/POLICY/
