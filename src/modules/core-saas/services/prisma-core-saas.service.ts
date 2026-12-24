@@ -40,8 +40,9 @@ import {
   type UserPermissionGrant,
   type UpsertUserPermissionGrantInput,
 } from "../types/core-saas.types.js";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { assertWriterMayTouchTarget, assertWriterSeesTarget, readWriterAndTargetReach } from "../access-scope/effective-reach.js";
 import type { AuthenticatedActor as AuthJwtActor } from "../../auth/types/auth.types.js";
 import { IdentityLinkRepository } from "../../auth/repositories/identity-link.repository.js";
 import { hashPassword } from "../../auth/services/password.service.js";
@@ -429,6 +430,25 @@ export class PrismaCoreSaasService {
     });
   }
 
+  // B-DEVADMUNICO-2412 (item 5) — a conferência de alcance de quem dá/tira liberação avulsa vale DENTRO da
+  // transação, sob a trava da linha da pessoa: o mesmo mutex e a mesma conta do `updateUser`. O alvo que sai do
+  // alcance de quem age entre a conferência da rota e a gravação responde como o inexistente (404) antes de
+  // qualquer 403/409, e nada é gravado.
+  private async assertManagesGrantTargetInTx(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    targetUserId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${targetUserId}::uuid FOR NO KEY UPDATE`;
+    const reach = await readWriterAndTargetReach(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      targetUserId,
+    });
+    assertWriterSeesTarget(reach, targetUserId); // USR-PATIO:liberacoes-404-antes
+    assertWriterMayTouchTarget(reach, targetUserId); // USR-PATIO:liberacoes-alcance-na-tx
+  }
+
   async upsertUserPermissionGrant(
     input: UpsertUserPermissionGrantInput,
     actor: AuthenticatedActor,
@@ -441,6 +461,7 @@ export class PrismaCoreSaasService {
     return withTenantRls(client, normalized.tenantId, async (tx) => {
       const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
       if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
+      await this.assertManagesGrantTargetInTx(tx, actor, normalized.userId);
       const repository = new UserPermissionGrantRepository(tx);
       const before = await tx.userPermissionGrant.findUnique({
         where: {
@@ -516,6 +537,7 @@ export class PrismaCoreSaasService {
       // B-USUARIOS-POR-PATIO — a liberação tem de ser da pessoa do pedido; sem `userId` não há como conferir
       // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
       if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
+      await this.assertManagesGrantTargetInTx(tx, actor, before.user_id);
       const result = await new UserPermissionGrantRepository(tx).revoke(
         grantId,
         tenantId,
