@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { discoverPostgresSuites } from "./discover-postgres-suites.mjs";
 import { findSilentTestFiles, parseTapSummary } from "./run-backend-tests.mjs";
+import { loadWeights, partitionFiles, resolvePartArg } from "./partition-tests.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -47,11 +48,20 @@ export function missingExecutedFiles(selected, results) {
   return selected.filter((file) => !executed.has(file));
 }
 
-export async function runPostgresSuites(destination = "postgres") {
+export async function runPostgresSuites(destination = "postgres", part = null) {
   if (!['postgres', 'postgres-serial'].includes(destination)) throw new Error(`destino inválido: ${destination}`);
   const concurrency = destination === "postgres-serial" ? 1 : Number(process.env.POSTGRES_TEST_CONCURRENCY ?? 4);
-  const files = discoverPostgresSuites().byDestination[destination];
+  let files = discoverPostgresSuites().byDestination[destination];
   if (files.length === 0) throw new Error(`nenhuma suíte para ${destination}`);
+
+  // `--part i/N` (matriz de 4 partes da CI): fatia SOMENTE o destino `postgres` (o grosso, 637 arquivos).
+  // O `postgres-serial` (latência, 5 arquivos) continua SOZINHO e inteiro — a fatia não o divide.
+  if (part && destination === "postgres") {
+    const weights = loadWeights();
+    const slices = partitionFiles(files, weights, part.total);
+    files = slices[part.index];
+    console.log(`[postgres-suite] fatia ${part.index + 1}/${part.total}: ${files.length}/${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`);
+  }
   const results = new Array(files.length);
   let cursor = 0;
   async function worker() {
@@ -85,6 +95,7 @@ export async function runPostgresSuites(destination = "postgres") {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const destinationArg = process.argv.indexOf("--destination");
   const destination = destinationArg >= 0 ? process.argv[destinationArg + 1] : "postgres";
-  const result = await runPostgresSuites(destination);
+  const part = resolvePartArg(process.argv.slice(2));
+  const result = await runPostgresSuites(destination, part);
   if (!result.ok) process.exitCode = 1;
 }

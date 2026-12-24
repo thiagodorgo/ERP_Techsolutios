@@ -60,8 +60,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { loadWeights, partitionFiles, resolvePartArg } from "./partition-tests.mjs";
+
 const TEST_SUFFIX = ".test.ts";
-const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
+export const EXCLUDED_FROM_DEFAULT_PARALLEL = new Set([
   "bapporg2s_latencia-db.test.ts",
   // Compila o programa TypeScript inteiro. Em paralelo com ~800 arquivos, o isolate abortou por OOM
   // duas vezes no CI do PR #687; a workflow o executa logo depois, sozinho e com teto explícito.
@@ -384,12 +386,33 @@ function main(argv = process.argv.slice(2)) {
   const persistence = resolvePersistenceMode(process.env);
   console.error(describePersistenceMode(persistence));
 
-  let files;
+  // `--part i/N` (matriz de 4 partes da CI): a suíte COMPLETA é fatia por tempo, e este processo roda
+  // só a fatia i. Sem o argumento, o comportamento é o de sempre (`npm test` roda a suíte inteira).
+  let part = null;
   try {
-    files = resolveTestTargets(argv, testsDir).map((file) => shortenPath(repoRoot, file));
+    part = resolvePartArg(argv);
   } catch (error) {
     console.error(error.message);
     process.exit(1);
+  }
+  if (part) console.error(`[run-backend-tests] fatia ${part.index + 1}/${part.total} — participando...`);
+
+  let files;
+  try {
+    files = resolveTestTargets(part ? part.rest : argv, testsDir).map((file) => shortenPath(repoRoot, file));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+
+  if (part) {
+    const weights = loadWeights();
+    const slices = partitionFiles(files, weights, part.total);
+    files = slices[part.index];
+    console.error(
+      `[run-backend-tests] fatia ${part.index + 1}/${part.total}: ${files.length} arquivo(s) · ` +
+        `suíte completa ${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`,
+    );
   }
 
   console.error(`[run-backend-tests] ${files.length} arquivo(s) de teste — executando...`);

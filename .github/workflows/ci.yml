@@ -28,14 +28,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
+  # MATRIZ EM 4 FATIAS DO BACKEND (chore/ci-em-partes). O `npm test` (suíte inteira de ~14.500
+  # testes) rodava num job só e levava 68–89 min; as 4 fatias rodam em paralelo e o job `backend`
+  # (nome que a proteção da main exige) agrega: só fica verde se as 4 vierem verdes, com skip dentro
+  # do orçamento e total idêntico ao da suíte inteira. Check/Build e os guards de carimbo/espelho
+  # rodam UMA vez, no agregador. A fatia é determinística (scripts/partition-tests.mjs + pesos em
+  # scripts/ci-test-weights.json); todo arquivo de teste entra em exatamente uma fatia.
+  backend-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     # B-CI-PSQL16 — imagem FIXADA. Em 2026-10-19 o rótulo `ubuntu-latest` passou de ubuntu-24.04
     # (psql 16) para ubuntu-26.04 (psql 18.6): run verde 39235996352 (10:14Z, ubuntu-24.04) × run
     # vermelho 39342033007 (23:30Z, ubuntu-26.04). O T14a/b de `tests/san3-05-runtime-role-guard-db.test.ts`
     # executa o CLIENTE `psql` do sistema e exige a versão 16 — o teste descreve o psql 16 e não se
-    # afrouxa. Só este job usa o `psql` do sistema (o `backend-postgres` não roda essa suíte), por isso
-    # só ele é fixado. Ao migrar de imagem: instalar `postgresql-client-16` e pôr o bin dele à frente no PATH.
+    # afrouxa. Essa suíte cai numa das 4 fatias desta matriz, por isso TODAS as fatias ficam fixadas
+    # em ubuntu-24.04 (psql 16).
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -47,7 +58,7 @@ jobs:
 
     # Ω-GATE: a suíte completa (testes *-prisma, rls-tenant-isolation, job-queue etc.) exige
     # Postgres e Redis reais. Sem estes service containers, `npm test` (suíte inteira) nunca
-    # rodava de fato no CI — o gate era ilusório.
+    # rodava de fato no CI — o gate era ilusório. Cada fatia tem o seu próprio postgres+redis.
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16
@@ -85,21 +96,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # B-MF-1 — carimbo de migração sem colisão (EM-MF-R1 EM.5). Roda no PR, fora da main: derruba o ramo
-      # cuja migração nova repita carimbo da base ou seja antiga demais (C1/C2/C3), ANTES do merge. O fetch
-      # traz a origin/main para o --base; custa segundos e falha rápido. Sai 1 com uma linha por violação.
-      - name: Migration carimbo guard (carimbos.mjs --base origin/main)
-        run: git fetch --depth=1 origin main && node scripts/main-fluida/carimbos.mjs --base origin/main
-
-      # SAN2-2 §3.1(c) — O GUARD DO ESPELHO GANHA GUARDA. `.agents/agents/` é o espelho Codex de
-      # `.claude/agents/` (D-INTEROP-CLAUDE-CODEX: "alterou um, altera o outro no mesmo PR"), mas
-      # NENHUM job executava o `--check`: drift do espelho chegava à main sem ninguém ver. Roda logo
-      # após a instalação e ANTES dos testes porque custa <1s e falha rápido. O runner é Linux, sem
-      # autocrlf — o falso-vermelho de checkout no Windows não existe aqui, e a comparação passou a
-      # ser eol-neutra de toda forma. SEM continue-on-error, SEM `|| true`: divergência REPROVA o PR.
-      - name: Agents mirror guard (sync-agent-agents --check)
-        run: node scripts/sync-agent-agents.mjs --check
-
       - name: Generate Prisma Client
         run: npm run db:generate
 
@@ -114,33 +110,103 @@ jobs:
       - name: Apply migrations (Prisma)
         run: npx prisma migrate deploy
 
+      - name: Build
+        # B-ARNES-RBAC-TIMEOUT: compila dist/ ANTES dos testes (tests/persistent-rbac-middleware.test.ts
+        # roda um filho contra dist/, sem tsx). Cada fatia builda o próprio dist/; Q-CI-HEAP (06/12):
+        # mesmo teto de heap do job `backend` original.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run build
+
+      - name: Tests (fatia)
+        # Mesmo teto de heap do job `backend` original: preserva a suíte, a concorrência e os guards.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -o pipefail
+          timeout 2400 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/4 2>&1 | tee backend-part-${{ matrix.part }}.tap
+
+      # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador poder ler o total real.
+      - name: Upload fatia TAP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-part-${{ matrix.part }}
+          path: backend-part-${{ matrix.part }}.tap
+          if-no-files-found: error
+
+  backend:
+    # AGREGADOR do backend (nome que a proteção da main exige): só fica VERDE se as 4 fatias vieram
+    # verdes e o total de testes é o da suíte inteira. Fatia pulada/cancelada/falha => sem TAP ou com
+    # `# fail`/`# skipped` acima do orçamento => vermelho aqui. Roda `if: always()` justamente para
+    # TRANSFORMAR fatia ausente em vermelho, nunca em pulo. Os guards de carimbo/espelho e o
+    # check/build continuam UMA vez só, aqui.
+    runs-on: ubuntu-24.04
+    needs: backend-part
+    if: always()
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
+      REDIS_URL: redis://localhost:6379
+      CORE_SAAS_PERSISTENCE: memory
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # B-MF-1 — carimbo de migração sem colisão (EM-MF-R1 EM.5). Roda no PR, fora da main: derruba o ramo
+      # cuja migração nova repita carimbo da base ou seja antiga demais (C1/C2/C3), ANTES do merge. O fetch
+      # traz a origin/main para o --base; custa segundos e falha rápido. Sai 1 com uma linha por violação.
+      - name: Migration carimbo guard (carimbos.mjs --base origin/main)
+        run: git fetch --depth=1 origin main && node scripts/main-fluida/carimbos.mjs --base origin/main
+
+      # SAN2-2 §3.1(c) — O GUARD DO ESPELHO GANHA GUARDA (divergência `.agents/` vs `.claude/` REPROVA).
+      - name: Agents mirror guard (sync-agent-agents --check)
+        run: node scripts/sync-agent-agents.mjs --check
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
       - name: TypeScript check
-        # Q-CI-HEAP (06/12, 2ª ocorrência): depois do conserto do Build (#773), o tsc do check passou a
-        # estourar o heap padrão de 2 GiB (SIGABRT, exit 134) na própria main (run 47695611413) e nos
-        # #775/#776. Mesmo teto do Build e dos Tests; nenhum tipo deixa de ser checado.
+        # Q-CI-HEAP (06/12, 2ª ocorrência): mesmo teto de heap do job `backend` original.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run check
 
       - name: Build
-        # B-ARNES-RBAC-TIMEOUT: compila dist/ antes dos testes. persistent-rbac-middleware roda o filho
-        # contra dist/ (sem tsx), eliminando o estouro do prazo do filho sob carga; o check acima
-        # segue gateando os tipos.
-        # Q-CI-HEAP (06/12): o tsc do build estourou o heap padrão do runner (OOM antes de qualquer teste, #765 e #755).
+        # B-ARNES-RBAC-TIMEOUT / Q-CI-HEAP (06/12): mesmo teto de heap do job `backend` original.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
 
-      - name: Tests
-        # B-LEG-M06-03: o guard global de escritores mantém um Program/TypeChecker memoizado para
-        # D1–D8; com 1087+ roots o heap padrão de 2 GiB aborta antes das fixtures. B-LEG-M11-04 CI:
-        # inventory-write-paths-guard mantém o ts.Program real e abre programas de fixture em seguida;
-        # com 1.082 raízes o Linux alcança o teto V8 padrão de 2 GiB antes das asserções (duas rodadas,
-        # SIGABRT/OOM). O heap maior (4096 >= 3072) preserva a suíte, a concorrência e os guards —
-        # nenhuma asserção, skip ou arquivo de teste é removido.
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm test
+      - name: Download fatias TAP
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-part-*
+          path: parts
+
+      # RATCHET: 14.507 = 14.500 (suíte inteira na origin/main 373c4dfa8, job 159140650902) + 7
+      # (tests do guard de partição tests/ci-partition-guard.test.ts). Sumar as 4 fatias tem de bater
+      # EXATAMENTE com este número — se a suíte crescer, atualize aqui junto com o teste novo.
+      - name: Aggregar fatias + guard anti-verde-cego (total)
+        run: |
+          for p in 1 2 3 4; do
+            test -f "parts/backend-part-$p/backend-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
+          done
+          node scripts/verify-partition-summary.mjs \
+            --expected-parts 4 --expected-tests 14507 --skip-budget 2 --expected-skipped 2 \
+            parts/backend-part-1/backend-part-1.tap \
+            parts/backend-part-2/backend-part-2.tap \
+            parts/backend-part-3/backend-part-3.tap \
+            parts/backend-part-4/backend-part-4.tap
 
   # CHECK P1 PR-03 — SUBCONJUNTO DE ROTA CONTRA O POSTGRES (autorização do dono).
   #
@@ -153,8 +219,17 @@ jobs:
   #
   # O seed roda SÓ neste job, num banco descartável do runner — o job `backend` continua com o banco
   # migrado e vazio, sem mudança de comportamento para as demais suítes.
-  backend-postgres:
+  # MATRIZ EM 4 FATIAS DO SUBCONJUNTO CONTRA O POSTGRES. O grosso (637 suítes, 4.005 testes) rodava
+  # num `run-postgres-tests.mjs --destination postgres` só e levava 53–60 min (no limite do corte de
+  # 60 min). As 4 fatias rodam em paralelo; o job `backend-postgres` (nome protegido) agrega e ainda
+  # executa sozinho as suítes SERIAIS (party-registry e a latência HC1b), que NÃO são fatias.
+  backend-postgres-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -162,11 +237,6 @@ jobs:
       JWT_SECRET: dev-only-change-me
       JWT_EXPIRES_IN: 15m
       LOG_LEVEL: silent
-      # ATIVA a paridade catálogo × banco SÓ aqui. `tests/permission-catalog-db-parity.test.ts` exige
-      # um banco provisionado (migrate + seed, passo abaixo) e se declara pulado sem esta variável.
-      # A versão anterior tentava DEDUZIR o provisionamento olhando se a tabela `roles` estava vazia —
-      # sentinela que o paralelismo do `npm test` polui (várias suítes criam papéis), fazendo o teste
-      # rodar contra um banco não semeado e reprovar o job `backend` de PRs sem relação com RBAC.
       RBAC_DB_PARITY: "1"
 
     services:
@@ -212,16 +282,106 @@ jobs:
       - name: Apply migrations (Prisma)
         run: npx prisma migrate deploy
 
-      # PROVISIONAMENTO: papéis/permissões vivem em TABELA. Sem o seed, `role_permissions` nasce vazia e
-      # o guard de paridade não teria contra o que comparar (ele se declara pulado — e o passo seguinte
-      # transforma esse pulo em falha).
+      # PROVISIONAMENTO: papéis/permissões vivem em TABELA. Cada fatia semeia o próprio banco (o
+      # `permission-catalog-db-parity` cai numa fatia e exige RBAC_DB_PARITY=1 + seed).
       - name: Provision database (seed)
         run: npm run db:seed
 
-      - name: Route suites against PostgreSQL
+      - name: Route suites against PostgreSQL (fatia)
         run: |
           set -o pipefail
-          timeout 3600 node scripts/run-postgres-tests.mjs --destination postgres 2>&1 | tee postgres-subset.tap
+          timeout 1800 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
+
+      # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador ler o total real.
+      - name: Upload fatia TAP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-part-${{ matrix.part }}
+          path: postgres-part-${{ matrix.part }}.tap
+          if-no-files-found: error
+
+  backend-postgres:
+    # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 4 fatias verdes + total de
+    # 4.005 testes / 637 arquivos e skip zero. As suítes SERIAIS (party-registry e latência HC1b)
+    # continuam SOZINHAS aqui, num banco provisionado próprio — nunca numa fatia em paralelo.
+    runs-on: ubuntu-latest
+    needs: backend-postgres-part
+    if: always()
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
+      REDIS_URL: redis://localhost:6379
+      CORE_SAAS_PERSISTENCE: prisma
+      JWT_SECRET: dev-only-change-me
+      JWT_EXPIRES_IN: 15m
+      LOG_LEVEL: silent
+      RBAC_DB_PARITY: "1"
+
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_DB: erp_techsolutions
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d erp_techsolutions"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: public.ecr.aws/docker/library/redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Apply migrations (Prisma)
+        run: npx prisma migrate deploy
+
+      - name: Provision database (seed)
+        run: npm run db:seed
+
+      - name: Download fatias TAP
+        uses: actions/download-artifact@v4
+        with:
+          pattern: postgres-part-*
+          path: parts
+
+      # GUARD ANTI-VERDE-CEGO POR PARTE E NO TOTAL: fatia ausente (pulada/cancelada) => vermelho;
+      # skip em qualquer fatia => vermelho; total diferente de 4.005 testes / 637 arquivos => vermelho.
+      - name: Aggregar fatias + guard anti-verde-cego (total)
+        run: |
+          for p in 1 2 3 4; do
+            test -f "parts/postgres-part-$p/postgres-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
+          done
+          node scripts/verify-partition-summary.mjs \
+            --expected-parts 4 --expected-tests 4005 --expected-files 637 --skip-budget 0 --expected-skipped 0 \
+            parts/postgres-part-1/postgres-part-1.tap \
+            parts/postgres-part-2/postgres-part-2.tap \
+            parts/postgres-part-3/postgres-part-3.tap \
+            parts/postgres-part-4/postgres-part-4.tap
 
       - name: Run party registry secure search against PostgreSQL
         run: |
@@ -236,16 +396,6 @@ jobs:
         run: |
           set -o pipefail
           timeout 900 node scripts/run-postgres-tests.mjs --destination postgres-serial 2>&1 | tee bapporg2s-latencia.tap
-
-      # GUARD ANTI-VERDE-CEGO: todas essas suítes AUTO-PULAM sem DATABASE_URL/banco provisionado. Um pulo
-      # aqui significaria "verde" sem ter exercido nada — o exato modo de falha que deixou os três bugs
-      # passarem. Qualquer teste pulado derruba o job.
-      - name: Fail on skipped tests (green-blind guard)
-        run: |
-          skipped=$(grep -E '^# skipped ' postgres-subset.tap | awk '{print $3}')
-          echo "testes pulados: ${skipped:-desconhecido}"
-          test -n "$skipped" || { echo "não consegui ler a contagem de pulos — tratando como falha"; exit 1; }
-          test "$skipped" -eq 0 || { echo "suíte contra o Postgres PULOU $skipped teste(s) — gate seria verde-cego"; exit 1; }
 
   antivirus:
     runs-on: ubuntu-latest
