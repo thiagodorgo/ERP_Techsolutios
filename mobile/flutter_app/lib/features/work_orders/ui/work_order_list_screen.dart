@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/theme/ps_medidas.dart';
+import '../../../shared/ui/ps_componentes.dart';
 import '../../../core/auth/auth_notifier.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/auth/listen_sessions.dart';
@@ -56,6 +60,11 @@ const kOtherPatiosOfflineMessage =
 
 enum _PendingChoice { sendFirst, switchAnyway }
 
+/// Lista (tarefa 2): a lista se atualiza sozinha a cada 15 min, como as outras
+/// telas que já têm o relógio de 15 min (`field_dispatch_decision_screen.dart`,
+/// `yard_processes_screen.dart`).
+const workOrderListAutoRefresh = Duration(minutes: 15);
+
 // ---------------------------------------------------------------------------
 // Status group filter
 // ---------------------------------------------------------------------------
@@ -104,10 +113,12 @@ class WorkOrderListScreen extends ConsumerStatefulWidget {
 class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   _WoGroup _group = _WoGroup.all;
   WorkOrderPriority? _priority;
+  WorkOrderServiceType? _tipo;
   String _query = '';
   int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
+  Timer? _refreshTimer;
 
   // ── "Outros pátios" (A2) ──
   /// Os blocos do último ciclo; `null` = ainda nenhum ciclo nesta sessão.
@@ -129,6 +140,15 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   (String, String)? _switchFailure;
 
   @override
+  void initState() {
+    super.initState();
+    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
+      if (!mounted) return;
+      ref.read(workOrderRepositoryProvider).refresh();
+    });
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final repo = ref.read(workOrderRepositoryProvider);
@@ -141,6 +161,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _repo?.removeListener(_onRepoChanged);
     _searchController.dispose();
     super.dispose();
@@ -469,6 +490,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
         future: repo.load(),
         builder: (context, _) {
           final filtered = _applyFilters(repo.workOrders);
+          final daVez = _osDaVez(repo.workOrders);
           return RefreshIndicator(
             onRefresh: () async {
               setState(() => _dispatchInboxToken++);
@@ -498,7 +520,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                 // B-APP-ACEITE-DESPACHO — a OS que a central mandou e espera resposta.
                 FieldDispatchInbox(refreshToken: _dispatchInboxToken),
 
-                // Filtros de estado (chips fieis ao prototipo)
+                // Filtros de estado, com a contagem de cada grupo (tLista).
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
@@ -509,6 +531,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                           const SizedBox(width: 8),
                         _FilterChip(
                           label: g.label,
+                          count: repo.workOrders
+                              .where((o) => g.matches(o.status))
+                              .length,
                           active: _group == g,
                           onTap: () => setState(() => _group = g),
                         ),
@@ -564,51 +589,19 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                   ),
                 ),
 
-                // Filtro de prioridade (mantido; estilo discreto)
+                // Painel de prioridade e tipo (tLista): abre a folha de filtros.
                 Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 2,
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Prioridade:',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: context.psCores.textoMudo,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      DropdownButton<WorkOrderPriority?>(
-                        value: _priority,
-                        hint: const Text('Todas'),
-                        isDense: true,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: context.psCores.texto,
-                        ),
-                        underline: const SizedBox.shrink(),
-                        items: [
-                          const DropdownMenuItem(
-                            value: null,
-                            child: Text('Todas'),
-                          ),
-                          for (final p in WorkOrderPriority.values)
-                            DropdownMenuItem(value: p, child: Text(p.label)),
-                        ],
-                        onChanged: (p) => setState(() => _priority = p),
-                      ),
-                      if (_priority != null) ...[
-                        const SizedBox(width: 4),
-                        TextButton(
-                          onPressed: () => setState(() => _priority = null),
-                          child: const Text('Limpar'),
-                        ),
-                      ],
-                    ],
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: PsSecondaryButton(
+                      key: const Key('lista-mais-filtros'),
+                      label: _priority == null && _tipo == null
+                          ? 'Mais filtros'
+                          : 'Filtros',
+                      icon: Icons.tune,
+                      onPressed: _abreFiltros,
+                    ),
                   ),
                 ),
                 Expanded(
@@ -668,30 +661,12 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                           itemBuilder: (context, i) {
                             if (i == filtered.length) return others!;
                             final wo = filtered[i];
-                            return MobileOsCard(
+                            return _OsCard(
                               key: ValueKey(wo.localId),
-                              code: wo.code,
-                              title: wo.title,
-                              customerLine: wo.customerName,
-                              accentColor: _accentForTone(
-                                wo.priority.statusTone,
-                              ),
-                              priorityLabel: wo.priority.label,
-                              priorityTone: pillToneFromStatus(
-                                wo.priority.statusTone,
-                              ),
-                              statusLabel: wo.status.label,
-                              statusTone: pillToneFromStatus(
-                                wo.status.statusTone,
-                              ),
-                              address: wo.serviceAddress,
-                              time: wo.scheduledAt != null
-                                  ? _fmtDate(wo.scheduledAt!)
-                                  : null,
-                              vehicleLabel: wo.serviceType?.label,
-                              pendingChips: _pendingChips(wo.syncStatus),
+                              wo: wo,
+                              daVez: wo.localId == daVez?.localId,
                               onTap: () =>
-                                  context.go('/work-orders/${wo.localId}'),
+                                  context.push('/work-orders/${wo.localId}'),
                             );
                           },
                         ),
@@ -907,6 +882,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
     return orders.where((o) {
       if (!_group.matches(o.status)) return false;
       if (_priority != null && o.priority != _priority) return false;
+      if (_tipo != null && o.serviceType != _tipo) return false;
       if (_query.isNotEmpty) {
         final q = _query.toLowerCase();
         if (!o.code.toLowerCase().contains(q) &&
@@ -920,13 +896,161 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
     }).toList();
   }
 
-  List<(String, PillTone)> _pendingChips(SyncStatus status) {
-    return switch (status) {
-      SyncStatus.pending => const [('Sync pendente', PillTone.scheduled)],
-      SyncStatus.failed => const [('Falha sync', PillTone.danger)],
-      SyncStatus.conflict => const [('Conflito', PillTone.danger)],
-      _ => const <(String, PillTone)>[],
-    };
+  /// A "OS da vez": a primeira já em andamento; sem nenhuma, a próxima
+  /// (agendada/despachada); na falta, a primeira da lista. Determinístico pela
+  /// hora marcada. É o destaque amarelo do cartão (tLista `.os.ja`).
+  WorkOrder? _osDaVez(List<WorkOrder> orders) {
+    if (orders.isEmpty) return null;
+    int by(WorkOrder a, WorkOrder b) {
+      final ta = a.scheduledAt;
+      final tb = b.scheduledAt;
+      if (ta == null && tb == null) return 0;
+      if (ta == null) return 1;
+      if (tb == null) return -1;
+      return ta.compareTo(tb);
+    }
+
+    final ordenada = [...orders]..sort(by);
+    for (final o in ordenada) {
+      if (_WoGroup.field.matches(o.status)) return o;
+    }
+    for (final o in ordenada) {
+      if (o.status == WorkOrderStatus.scheduled ||
+          o.status == WorkOrderStatus.dispatched) {
+        return o;
+      }
+    }
+    return ordenada.first;
+  }
+
+  /// A folha "Filtros" (tLista `.fol`): prioridade e tipo. Confirma e aplica
+  /// pelo "Ver N OS"; "Limpar" zera os dois.
+  Future<void> _abreFiltros() async {
+    final repo = ref.read(workOrderRepositoryProvider);
+    var prio = _priority;
+    var tipo = _tipo;
+    int visiveis() => repo.workOrders.where((o) {
+      if (!_group.matches(o.status)) return false;
+      if (prio != null && o.priority != prio) return false;
+      if (tipo != null && o.serviceType != tipo) return false;
+      return true;
+    }).length;
+
+    final aplicou = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.psCores.superficie,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(PsMedidas.cantoPainel),
+        ),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Filtros',
+                  style: TextStyle(
+                    fontSize: PsMedidas.letra22,
+                    fontWeight: FontWeight.w800,
+                    color: ctx.psCores.texto,
+                  ),
+                ),
+                const SizedBox(height: PsMedidas.espaco8),
+                Text(
+                  'Prioridade',
+                  style: TextStyle(
+                    fontSize: PsMedidas.letra14,
+                    fontWeight: FontWeight.w700,
+                    color: ctx.psCores.textoMudo,
+                  ),
+                ),
+                const SizedBox(height: PsMedidas.espaco8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FiltroOpcao(
+                      label: 'Todas',
+                      ativo: prio == null,
+                      onTap: () => setSheet(() => prio = null),
+                    ),
+                    for (final p in WorkOrderPriority.values)
+                      _FiltroOpcao(
+                        label: p.label,
+                        ativo: prio == p,
+                        onTap: () => setSheet(() => prio = p),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: PsMedidas.espaco16),
+                Text(
+                  'Tipo',
+                  style: TextStyle(
+                    fontSize: PsMedidas.letra14,
+                    fontWeight: FontWeight.w700,
+                    color: ctx.psCores.textoMudo,
+                  ),
+                ),
+                const SizedBox(height: PsMedidas.espaco8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FiltroOpcao(
+                      label: 'Todos',
+                      ativo: tipo == null,
+                      onTap: () => setSheet(() => tipo = null),
+                    ),
+                    for (final t in WorkOrderServiceType.values)
+                      _FiltroOpcao(
+                        label: t.label,
+                        ativo: tipo == t,
+                        onTap: () => setSheet(() => tipo = t),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: PsMedidas.espaco20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: PsSecondaryButton(
+                        key: const Key('lista-filtros-limpar'),
+                        label: 'Limpar',
+                        onPressed: () => setSheet(() {
+                          prio = null;
+                          tipo = null;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PsPrimaryButton(
+                        key: const Key('lista-filtros-ver'),
+                        label: 'Ver ${visiveis()} OS',
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (aplicou == true && mounted) {
+      setState(() {
+        _priority = prio;
+        _tipo = tipo;
+      });
+    }
   }
 
   Color _accentForTone(String tone) => switch (tone) {
@@ -983,34 +1107,241 @@ class _FilterChip extends StatelessWidget {
     required this.label,
     required this.active,
     required this.onTap,
+    this.count,
   });
 
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final int? count;
 
   @override
   Widget build(BuildContext context) {
+    final c = context.psCores;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(99),
       child: Container(
+        constraints: const BoxConstraints(minHeight: PsMedidas.toqueMinimo),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? context.psCores.link : context.psCores.superficie,
+          color: active ? c.acao : c.superficie,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? context.psCores.link : context.psCores.borda,
+            color: active ? c.acao : c.borda,
+            width: active ? 1.5 : c.larguraBorda,
           ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-            color: active
-                ? context.psCores.superficie
-                : context.psCores.textoMudo,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: PsMedidas.letra14,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                color: active ? c.sobreAcao : c.texto,
+              ),
+            ),
+            if (count != null) ...[
+              const SizedBox(width: 5),
+              Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: PsMedidas.letra13,
+                  fontWeight: FontWeight.w600,
+                  color: active ? c.sobreAcao : c.textoMudo,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FiltroOpcao extends StatelessWidget {
+  const _FiltroOpcao({
+    required this.label,
+    required this.ativo,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool ativo;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _FilterChip(label: label, active: ativo, onTap: onTap);
+  }
+}
+
+/// O cartão da lista (`tLista` `.os`): a hora na coluna da esquerda (amarela
+/// quando é a OS da vez) e o miolo com código, situação, título, cliente,
+/// endereço e etiquetas. Preserva o que o cartão de hoje mostrava (prioridade,
+/// tipo do serviço, pendências de sync).
+class _OsCard extends StatelessWidget {
+  const _OsCard({
+    required this.wo,
+    required this.daVez,
+    required this.onTap,
+    super.key,
+  });
+
+  final WorkOrder wo;
+  final bool daVez;
+  final VoidCallback onTap;
+
+  String get _hora {
+    final at = wo.scheduledAt?.toLocal();
+    if (at == null) return '';
+    final h = at.hour.toString().padLeft(2, '0');
+    final m = at.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final pendentes = switch (wo.syncStatus) {
+      SyncStatus.pending => const [('Sync pendente', PillTone.scheduled)],
+      SyncStatus.failed => const [('Falha sync', PillTone.danger)],
+      SyncStatus.conflict => const [('Conflito', PillTone.danger)],
+      _ => const <(String, PillTone)>[],
+    };
+    final hora = _hora;
+    return PsCard(
+      onTap: onTap,
+      semanticsLabel: '${wo.code}, ${wo.title}',
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // A hora, na coluna da esquerda (amarela quando é a vez).
+              Container(
+                key: daVez ? const Key('lista-os-da-vez') : null,
+                width: 62,
+                decoration: BoxDecoration(
+                  color: daVez ? c.acao : c.superficie2,
+                  border: Border(
+                    right: BorderSide(color: c.borda, width: c.larguraBorda),
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      hora,
+                      style: TextStyle(
+                        fontSize: PsMedidas.letra18,
+                        fontWeight: FontWeight.w800,
+                        color: daVez ? c.sobreAcao : c.texto,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              wo.code,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: PsMedidas.letra13,
+                                fontWeight: FontWeight.w700,
+                                color: c.textoMudo,
+                              ),
+                            ),
+                          ),
+                          MobilePill(
+                            label: wo.status.label,
+                            tone: pillToneFromStatus(wo.status.statusTone),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        wo.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: PsMedidas.letra18,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          color: c.texto,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        wo.customerName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: PsMedidas.letra13,
+                          color: c.textoMudo,
+                        ),
+                      ),
+                      if (wo.serviceAddress.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.place_outlined,
+                              size: 14,
+                              color: c.textoMudo,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                wo.serviceAddress,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: PsMedidas.letra13,
+                                  color: c.textoMudo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          MobilePill(
+                            label: wo.priority.label,
+                            tone: pillToneFromStatus(wo.priority.statusTone),
+                          ),
+                          if (wo.serviceType != null)
+                            MobilePill(
+                              label: wo.serviceType!.label,
+                              tone: PillTone.info,
+                            ),
+                          for (final (label, tone) in pendentes)
+                            MobilePill(label: label, tone: tone),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
