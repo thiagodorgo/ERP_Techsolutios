@@ -850,6 +850,7 @@ class WorkOrderSyncCodec {
     final scheduledAt = _readNonEmptyString(source['scheduled_at']);
     final description = _readNonEmptyString(source['description']);
     final priority = _readNonEmptyString(source['priority']);
+    final yardId = _readNonEmptyString(source['yard_id']);
 
     return Map.unmodifiable(
       <String, Object?>{
@@ -860,6 +861,7 @@ class WorkOrderSyncCodec {
         'service_address': serviceAddress,
         'priority': priority == null ? null : _backendPriority(priority),
         'scheduled_at': scheduledAt,
+        'yard_id': yardId,
         'metadata': const {'source': 'mobile_local_create'},
       }..removeWhere((_, value) => value == null),
     );

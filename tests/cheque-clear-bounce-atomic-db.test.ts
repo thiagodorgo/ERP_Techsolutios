@@ -14,6 +14,7 @@ import {
 } from "./helpers/pg-barrier.js";
 import { expectChequeLedgerCoherent } from "./helpers/financial-ledger.js";
 import { CHEQUE_ENTRY_LINK_FIELDS } from "../src/modules/cheques/cheque.types.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome único desta suíte (um processo por arquivo no `node --test`) — escopo da barreira (B-5).
@@ -501,6 +502,7 @@ async function seedTenant(h: Harness, tag: string) {
       data: { tenant_id: tenant.id, name: "Financeiro cheque-atomic", email: `cheque-atomic-${marca}@example.com` },
     }),
   );
+  await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(client, tenant.id, (tx) =>
     tx.financialAccount.create({
       data: { tenant_id: tenant.id, name: `Conta ${marca}`, kind: "cash", currency: "BRL", is_active: true },
@@ -707,6 +709,7 @@ async function teardown(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from cheques where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      await limparMontagem(client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
       await client.$transaction([

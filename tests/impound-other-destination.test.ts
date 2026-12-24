@@ -12,12 +12,13 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-LEG-M01-01a (T-04) - dominio da saida para outro destino em memoria (sem banco): origem permitida/negada,
 // data informada dentro dos limites, subtipo de furto e congelamento da data de saida. A contraprova de banco
 // (vaga livre, passagem ligada e atomicidade real) esta em impound-other-destination-db.test.ts e T-08.
 
-const PERMISSIONS = ["impound:read", "impound:create", "impound:transition"] as ImpoundActorContext["permissions"];
+const PERMISSIONS = ["impound:read", "impound:create", "impound:transition", "release:approve"] as ImpoundActorContext["permissions"];
 
 function actor(tenantId = randomUUID(), permissions = PERMISSIONS): ImpoundActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions };
@@ -56,6 +57,12 @@ type Ctx = {
   processId: string;
 };
 
+/** O pedido com o documento desta passagem. */
+async function authorizedBody(ctx: Ctx, overrides: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const kind = overrides.destination_type === "THEFT_REPORT" ? "POLICE_REPORT" : "WRITTEN_ORDER";
+  return body({ ...(await authorizedExit(ctx.actor, ctx.processId, undefined, kind)), ...overrides });
+}
+
 function seeded(): Ctx {
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
@@ -69,10 +76,10 @@ function isImpoundError(status: number, reason: string) {
   return (error: unknown): boolean => error instanceof ImpoundError && error.statusCode === status && error.reason === reason;
 }
 
-test("T-04: saida THEFT_REPORT marca TRANSFERRED_OUT, congela na data informada e cria o ato imutavel", async () => {
+test("T-04: saida THEFT_REPORT marca TRANSFERRED_OUT, congela na hora do registro e cria o ato imutavel", async () => {
   const ctx = seeded();
-  const exitAt = new Date();
-  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+  const exitAt = new Date(Date.now() - 30_000);
+  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
     destination_type: "THEFT_REPORT",
     exit_at: exitAt.toISOString(),
   }));
@@ -81,7 +88,8 @@ test("T-04: saida THEFT_REPORT marca TRANSFERRED_OUT, congela na data informada 
   assert.equal(result.exit.destinationType, "THEFT_REPORT");
   assert.equal(result.exit.processId, ctx.processId);
   assert.equal(result.process.status, "TRANSFERRED_OUT");
-  assert.equal(result.process.frozenAt?.getTime(), exitAt.getTime(), "frozenAt e a data de saida informada");
+  assert.equal(result.exit.exitAt.getTime(), exitAt.getTime(), "a data informada fica no ato");
+  assert.equal(result.process.frozenAt?.getTime(), result.exit.recordedAt.getTime(), "a conta vai ate a hora do registro");
   assert.equal(result.linkedProcess, undefined, "destino de furto nao reabre custodia");
 });
 
@@ -92,13 +100,13 @@ test("T-04: origens de leilao ativo e liberacao em curso sao recusadas com 409 p
 
   repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "AUCTION_ELIGIBLE" }));
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ exit_at: exitAt })),
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, { exit_at: exitAt })),
     isImpoundError(409, "exit_blocked_by_active_auction"),
   );
 
   repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "RELEASE_IN_PROGRESS" }));
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ exit_at: exitAt })),
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, { exit_at: exitAt })),
     isImpoundError(409, "exit_blocked_by_active_release"),
   );
 });
@@ -109,7 +117,7 @@ test("T-04: origem fora da lista e recusada com 409", async () => {
   repo.seedProcessForTests(buildProcess({ tenantId: ctx.tenantId, id: ctx.processId, status: "CLOSED" }));
 
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body()),
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx)),
     isImpoundError(409, "exit_origin_not_allowed"),
   );
 });
@@ -119,7 +127,7 @@ test("T-04: data informada no futuro alem da tolerancia e recusada com 400", asy
   const future = new Date(Date.now() + 10 * 60_000).toISOString();
 
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ exit_at: future })),
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, { exit_at: future })),
     isImpoundError(400, "exit_at_in_future"),
   );
 });
@@ -129,17 +137,17 @@ test("T-04: data informada anterior a entrada e recusada com 400", async () => {
   const antes = new Date(Date.now() - 10 * 60_000).toISOString();
 
   await assert.rejects(
-    () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ exit_at: antes })),
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, { exit_at: antes })),
     isImpoundError(400, "exit_at_before_entry"),
   );
 });
 
-test("T-04: saida para patio da mesma organizacao exige yard e vaga", async () => {
+test("T-04: saida para patio da mesma organizacao esta fechada", async () => {
   const ctx = seeded();
 
   await assert.rejects(
     () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({ destination_type: "SAME_TENANT_YARD" })),
-    isImpoundError(400, "required_field"),
+    isImpoundError(409, "yard_transfer_unavailable"),
   );
 });
 
@@ -153,7 +161,7 @@ test("T-04: sem permissao de transicao a saida e recusada com 403", async () => 
   );
 });
 
-test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", async () => {
+test("T-05: saida SAME_TENANT_YARD recusa e deixa o veiculo na vaga", async () => {
   const ctx = seeded();
   const yardRepository = getMemoryYardRepositoryForTests();
   const sourceYard = await yardRepository.createYard({
@@ -176,24 +184,19 @@ test("T-05: saida SAME_TENANT_YARD cria passagem ligada com origin_process_id", 
   });
   const destArea = await yardRepository.createArea({ tenantId: ctx.tenantId, yardId: destYard.id, kind: "BLOCK", name: "Q2" });
   const destSpot = await yardRepository.createSpot({ tenantId: ctx.tenantId, areaId: destArea.id, code: "B-01" });
-  const destYardId = destYard.id;
-  const destSpotId = destSpot.id;
-  const exitAt = new Date();
-  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
-    destination_type: "SAME_TENANT_YARD",
-    destination_yard_id: destYardId,
-    destination_spot_id: destSpotId,
-    exit_at: exitAt.toISOString(),
-  }));
-
-  assert.equal(result.exit.destinationType, "SAME_TENANT_YARD");
-  assert.ok(result.linkedProcess, "linkedProcess deve existir para SAME_TENANT_YARD");
-  assert.equal(result.linkedProcess!.originProcessId, ctx.processId, "linkedProcess.originProcessId referencia o processo de origem");
-  assert.equal(result.linkedProcess!.status, "IN_REMOVAL", "passagem ligada nasce em IN_REMOVAL");
-  assert.equal(result.linkedProcess!.yardId, destYardId, "linkedProcess herda o patio de destino");
-  const vacatedSpot = await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id);
-  assert.equal(vacatedSpot?.status, "FREE", "a vaga de origem fica livre");
-  assert.equal(vacatedSpot?.currentProcessId, undefined, "a vaga de origem perde o vinculo com o processo transferido");
+  // A troca de pátio volta na 2ª entrega, no mesmo processo; até lá, nem quem autoriza passa por aqui.
+  await assert.rejects(
+    async () => ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
+      destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: destYard.id,
+      destination_spot_id: destSpot.id,
+    })),
+    isImpoundError(409, "yard_transfer_unavailable"),
+  );
+  const kept = await yardRepository.findSpotById(ctx.tenantId, sourceSpot.id);
+  assert.deepEqual([kept?.status, kept?.currentProcessId], ["OCCUPIED", ctx.processId], "a vaga de origem continua com o veiculo");
+  assert.equal((await yardRepository.findSpotById(ctx.tenantId, destSpot.id))?.status, "FREE");
+  assert.equal(getMemoryImpoundRepositoryForTests().processes.size, 1, "nenhuma passagem nova nasce");
 });
 
 test("T-27: saida preserva frozenAt anterior e congela processo ainda aberto", async () => {
@@ -207,21 +210,21 @@ test("T-27: saida preserva frozenAt anterior e congela processo ainda aberto", a
   const frozenResult = await ctx.service.exitToOtherDestination(
     ctx.actor,
     ctx.processId,
-    body({ exit_at: exitAt.toISOString() }),
+    await authorizedBody(ctx, { exit_at: exitAt.toISOString() }),
   );
   assert.equal(frozenResult.process.frozenAt?.getTime(), frozenAt.getTime(), "o congelamento anterior e preservado byte a byte");
 
   const open = seeded();
-  const openExitAt = new Date();
+  const openExitAt = new Date(Date.now() - 30_000);
   const openResult = await open.service.exitToOtherDestination(
     open.actor,
     open.processId,
-    body({ exit_at: openExitAt.toISOString() }),
+    await authorizedBody(open, { exit_at: openExitAt.toISOString() }),
   );
-  assert.equal(openResult.process.frozenAt?.getTime(), openExitAt.getTime(), "processo sem congelamento congela na saida");
+  assert.equal(openResult.process.frozenAt?.getTime(), openResult.exit.recordedAt.getTime(), "processo sem congelamento congela na hora do registro");
 });
 
-test("T-28: memoria recusa vaga de outro patio da mesma organizacao sem gravar o ato", async () => {
+test("T-28: memoria recusa a troca de patio sem gravar o ato", async () => {
   const ctx = seeded();
   const repo = getMemoryImpoundRepositoryForTests();
   const yardRepository = getMemoryYardRepositoryForTests();
@@ -240,7 +243,7 @@ test("T-28: memoria recusa vaga de outro patio da mesma organizacao sem gravar o
       destination_yard_id: destinationYard.id,
       destination_spot_id: wrongSpot.id,
     })),
-    isImpoundError(400, "destination_spot_yard_mismatch"),
+    isImpoundError(409, "yard_transfer_unavailable"),
   );
 
   const after = repo.processes.get(ctx.processId);
@@ -251,7 +254,7 @@ test("T-28: memoria recusa vaga de outro patio da mesma organizacao sem gravar o
 
 test("T-05: saida para destino externo NAO cria passagem ligada", async () => {
   const ctx = seeded();
-  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, body({
+  const result = await ctx.service.exitToOtherDestination(ctx.actor, ctx.processId, await authorizedBody(ctx, {
     destination_type: "OTHER",
   }));
 

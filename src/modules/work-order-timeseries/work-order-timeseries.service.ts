@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import type { WorkOrderListReadScope } from "../work-orders/work-order.types.js";
 import {
   InMemoryWorkOrderTimeseriesRepository,
   type WorkOrderTimeseriesRepository,
@@ -11,8 +12,17 @@ import { resolveWindow } from "./work-order-timeseries.validators.js";
 
 type RawRecord = Record<string, unknown>;
 
+/** B-SEG-OS-PATIO (F2) — o recorte da lista de OS, para o número bater com ela. Falha ao resolver é 503, nunca número menor. */
+export type WorkOrderTimeseriesReadScopeResolver = (actor: WorkOrderTimeseriesActorContext) => Promise<WorkOrderListReadScope>;
+
+const defaultReadScopeFor: WorkOrderTimeseriesReadScopeResolver = async (actor) =>
+  (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).listReadScopeFor(actor);
+
 export class WorkOrderTimeseriesService {
-  constructor(private readonly repository: WorkOrderTimeseriesRepository) {}
+  constructor(
+    private readonly repository: WorkOrderTimeseriesRepository,
+    private readonly readScopeFor: WorkOrderTimeseriesReadScopeResolver,
+  ) {}
 
   // "now" fixado UMA vez aqui → a janela default (últimos N dias terminando hoje) usa uma referência única.
   async getTimeseries(
@@ -21,7 +31,7 @@ export class WorkOrderTimeseriesService {
   ): Promise<WorkOrderTimeseriesResult> {
     const window = resolveWindow(query, new Date());
 
-    return this.repository.getTimeseries({ tenantId: actor.tenantId, window });
+    return this.repository.getTimeseries({ tenantId: actor.tenantId, window, readScope: await this.readScopeFor(actor) });
   }
 }
 
@@ -29,7 +39,7 @@ const memoryRepository = new InMemoryWorkOrderTimeseriesRepository();
 let defaultServicePromise: Promise<WorkOrderTimeseriesService> | undefined;
 
 export function createMemoryWorkOrderTimeseriesService(): WorkOrderTimeseriesService {
-  return new WorkOrderTimeseriesService(memoryRepository);
+  return new WorkOrderTimeseriesService(memoryRepository, defaultReadScopeFor);
 }
 
 export async function createDefaultWorkOrderTimeseriesService(): Promise<WorkOrderTimeseriesService> {
@@ -51,5 +61,5 @@ export function resetWorkOrderTimeseriesRuntimeForTests(): void {
 async function createPrismaWorkOrderTimeseriesService(): Promise<WorkOrderTimeseriesService> {
   const { createPrismaWorkOrderTimeseriesRepository } = await import("./work-order-timeseries-prisma.repository.js");
 
-  return new WorkOrderTimeseriesService(await createPrismaWorkOrderTimeseriesRepository());
+  return new WorkOrderTimeseriesService(await createPrismaWorkOrderTimeseriesRepository(), defaultReadScopeFor);
 }

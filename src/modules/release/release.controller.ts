@@ -172,6 +172,24 @@ export class ReleaseController {
     });
     return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
   }
+
+  async undoApproval(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.undoApproval(actor, readRouteParam(request.params.processId), request.body ?? {});
+    // §2.8: só id, situação e se foi o próprio ato. Motivo, número e nome ficam na história; o reenvio não repete.
+    if (!result.replayed) {
+      await recordRequestAuditBestEffort(request, {
+        action: "release.internal_approval_undone",
+        resourceType: "impound_release",
+        resourceId: result.view.release.id,
+        outcome: "success",
+        severity: "critical",
+        metadata: { status: result.view.release.status, ownAct: result.ownAct },
+      });
+    }
+    return { body: toReleaseViewDto(result.view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
+  }
+
   async consume(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.consume(actor, readRouteParam(request.params.processId));

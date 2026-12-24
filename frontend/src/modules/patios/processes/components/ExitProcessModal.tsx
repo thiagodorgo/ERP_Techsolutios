@@ -2,33 +2,22 @@ import { AlertTriangle, Check, Info, Lock, Route, Scale, ShieldCheck } from "luc
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 
-import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Input, Modal } from "../../../../components/ui";
 import type { Appearance } from "../../../appearance";
 import { formatMoney } from "../../charges/charges.adapter";
-import { getYardOccupancy, listYardsFromApi } from "../../yards/yards.service";
-import type { YardItem, YardSpotItem } from "../../yards/yards.types";
-import { registerJudicialExit, registerOtherDestinationExit, ProcessExitError } from "../processes.service";
-import type { ProcessDetail, ProcessExitAct, ProcessExitDestinationType, ProcessesApiContext } from "../processes.types";
-import { SpotPickerSelectors } from "./SpotPickerModal";
+import { registerJudicialExit, ProcessExitError } from "../processes.service";
+import type { ProcessDetail, ProcessExitAct, ProcessesApiContext } from "../processes.types";
 
 // B-LEG-M01-01 (fatia 01c) — "Registrar saída" da ficha do processo (referência aprovada
 // `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, partes T3/T4; molde `SpotPickerModal.tsx`).
-// Dois tipos: outro destino (POST …/exits, impound:transition) e ordem judicial (POST …/judicial-exit, impound:transition +
-// release:process). A tela valida o óbvio (obrigatórios, data nunca no futuro nem antes da entrada, motivo até 500); o
+// Dois tipos: ordem judicial (POST …/judicial-exit, impound:transition + release:process) e outro destino, que exige quem
+// autorize (release:approve) e documento anexado. Os campos do outro destino voltam com o documento (B-SAIDA-SEM-AUTORIZACAO,
+// 3ª entrega); até lá a janela explica e não envia. A tela valida o óbvio (obrigatórios, data nunca no futuro); o
 // servidor decide o resto numa transação só (erro = nada muda). O débito mostrado é o SALDO que o servidor devolveu na guia
 // de débitos: a tela não soma, não recalcula e não quita (E-01C-06). As três aparências da ficha mudam só a arrumação.
 
 export type ExitKindChoice = "other" | "judicial";
 
-export const EXIT_DESTINATIONS: readonly { readonly value: ProcessExitDestinationType; readonly label: string; readonly hint: string }[] = [
-  { value: "AUTHORITY", label: "Órgão público", hint: "DETRAN, PRF, delegacia…" },
-  { value: "SAME_TENANT_YARD", label: "Outro pátio da organização", hint: "abre uma nova passagem lá" },
-  { value: "REPAIR", label: "Reparo", hint: "oficina, com o motivo" },
-  { value: "THEFT_REPORT", label: "Comunicação de furto", hint: "fica protegido na fila" },
-  { value: "OTHER", label: "Outro destino", hint: "descreva no motivo" },
-];
-
-const REASON_MAX = 500;
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 /** "Agora" no formato do campo de data e hora (local, AAAA-MM-DDTHH:mm). */
@@ -60,13 +49,19 @@ export function judicialLock(process: Pick<ProcessDetail, "status">, debtBalance
 }
 
 /**
- * Que gesto de saída a ficha oferece: o botão "Registrar saída" só com impound:transition e só com o veículo em custódia
- * (ativa ou em bloqueio judicial); a ordem judicial só com release:process também. Sem permissão, nenhum gesto aparece
- * (o servidor recusa de novo com 403).
+ * Que gesto de saída a ficha oferece, só com o veículo em custódia (ativa ou em bloqueio judicial): outro destino é de quem
+ * autoriza saídas; a ordem judicial, de quem pode liberar veículos. O botão "Registrar saída" aparece com um dos dois. Sem
+ * permissão, nenhum gesto aparece (o servidor recusa de novo com 403).
  */
-export function exitActions(can: (permission: string) => boolean, status: ProcessDetail["status"]): { readonly register: boolean; readonly judicial: boolean } {
-  const register = can("impound:transition") && (status === "ACTIVE_CUSTODY" || status === "JUDICIAL_HOLD");
-  return { register, judicial: register && can("release:process") };
+export function exitActions(
+  can: (permission: string) => boolean,
+  status: ProcessDetail["status"],
+): { readonly register: boolean; readonly other: boolean; readonly judicial: boolean } {
+  const inYard = status === "ACTIVE_CUSTODY" || status === "JUDICIAL_HOLD";
+  const other = inYard && can("impound:transition") && can("release:approve"); // OTHER_DESTINATION_FOR_APPROVER
+  const judicial = inYard && can("impound:transition") && can("release:process"); // JUDICIAL_KEEPS_ITS_RULE
+  const register = [other, judicial].includes(true); // EXIT_BUTTON_FOR_EITHER
+  return { register, other, judicial };
 }
 
 type FieldErrors = Partial<Record<string, string>>;
@@ -74,6 +69,7 @@ type FieldErrors = Partial<Record<string, string>>;
 export function ExitProcessModal({
   process,
   context,
+  canOther,
   canJudicial,
   debtBalance,
   currency,
@@ -84,6 +80,8 @@ export function ExitProcessModal({
 }: {
   readonly process: ProcessDetail;
   readonly context: ProcessesApiContext;
+  /** Só quem autoriza saídas (release:approve) vê o outro destino. */
+  readonly canOther: boolean;
   /** Só quem pode liberar veículos (release:process) vê a ordem judicial. */
   readonly canJudicial: boolean;
   /** Saldo devedor como o servidor devolveu (guia de débitos); null = sem resposta do servidor. */
@@ -94,10 +92,7 @@ export function ExitProcessModal({
   readonly onClose: () => void;
   readonly onDone: (act: ProcessExitAct) => void;
 }) {
-  const [kind, setKind] = useState<ExitKindChoice>(canJudicial ? initialKind : "other");
-  const [destination, setDestination] = useState<ProcessExitDestinationType>("AUTHORITY");
-  const [destinationRef, setDestinationRef] = useState("");
-  const [reason, setReason] = useState("");
+  const [kind, setKind] = useState<ExitKindChoice>(!canJudicial ? "other" : canOther ? initialKind : "judicial");
   const [exitAt, setExitAt] = useState(() => nowLocalInput());
   const [courtCaseNumber, setCourtCaseNumber] = useState("");
   const [courtName, setCourtName] = useState("");
@@ -109,62 +104,7 @@ export function ExitProcessModal({
   const [failure, setFailure] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
 
-  // Pátio e vaga de destino (só para "Outro pátio da organização"): o mesmo seletor do "Mover vaga".
-  const [yards, setYards] = useState<YardItem[]>([]);
-  const [yardId, setYardId] = useState("");
-  const [spots, setSpots] = useState<YardSpotItem[]>([]);
-  const [spotId, setSpotId] = useState("");
-  const [loadingYards, setLoadingYards] = useState(false);
-  const [loadingSpots, setLoadingSpots] = useState(false);
-  const [yardsError, setYardsError] = useState<string | null>(null);
-  const [spotsError, setSpotsError] = useState<string | null>(null);
-  const [yardsReload, setYardsReload] = useState(0);
-  const [spotsReload, setSpotsReload] = useState(0);
-  const needsYard = kind === "other" && destination === "SAME_TENANT_YARD";
-
-  useEffect(() => {
-    if (!needsYard) return undefined;
-    let active = true;
-    setLoadingYards(true);
-    setYardsError(null);
-    void listYardsFromApi(context, { limit: 100 })
-      .then((data) => {
-        if (active) setYards(data.items.filter((yard) => yard.id !== process.yardId));
-      })
-      .catch(() => {
-        if (active) setYardsError("Tente novamente para consultar os pátios.");
-      })
-      .finally(() => {
-        if (active) setLoadingYards(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [context, needsYard, process.yardId, yardsReload]);
-
-  useEffect(() => {
-    if (!needsYard || !yardId) {
-      setSpots([]);
-      return undefined;
-    }
-    let active = true;
-    setLoadingSpots(true);
-    setSpotsError(null);
-    void getYardOccupancy(context, yardId)
-      .then((occupancy) => {
-        if (active) setSpots(occupancy.items.filter((spot) => spot.status === "FREE"));
-      })
-      .catch(() => {
-        if (active) setSpotsError("Tente novamente para consultar as vagas livres.");
-      })
-      .finally(() => {
-        if (active) setLoadingSpots(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [context, needsYard, yardId, spotsReload]);
-
+  const closed = kind === "other";
   const lock = kind === "judicial" ? judicialLock(process, debtBalance) : null;
   const debtText = debtBalance === null ? null : formatMoney(debtBalance, currency);
 
@@ -172,22 +112,16 @@ export function ExitProcessModal({
     const errors: FieldErrors = {};
     const dateProblem = exitDateProblem(exitAt, process.enteredAt);
     if (dateProblem) errors.exitAt = dateProblem;
-    if (kind === "other") {
-      if (!reason.trim()) errors.reason = "Informe o motivo da saída.";
-      else if (reason.length > REASON_MAX) errors.reason = `O motivo tem no máximo ${REASON_MAX} caracteres.`;
-      if (needsYard && !yardId) errors.yard = "Escolha o pátio de destino.";
-      if (needsYard && !spotId) errors.spot = "Escolha a vaga de destino.";
-    } else {
-      if (!courtCaseNumber.trim()) errors.courtCaseNumber = "Informe o número do processo judicial.";
-      if (!courtName.trim()) errors.courtName = "Informe a vara.";
-      if (!officerName.trim()) errors.officerName = "Informe o nome do oficial de justiça.";
-      if (!officerFunctionalId.trim()) errors.officerFunctionalId = "Informe a identificação funcional do oficial.";
-      if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
-    }
+    if (!courtCaseNumber.trim()) errors.courtCaseNumber = "Informe o número do processo judicial.";
+    if (!courtName.trim()) errors.courtName = "Informe a vara.";
+    if (!officerName.trim()) errors.officerName = "Informe o nome do oficial de justiça.";
+    if (!officerFunctionalId.trim()) errors.officerFunctionalId = "Informe a identificação funcional do oficial.";
+    if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
     return errors;
   }
 
   async function register() {
+    if (closed) return;
     const errors = validate();
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0 || lock) return;
@@ -195,16 +129,7 @@ export function ExitProcessModal({
     setFailure(null);
     const exitIso = new Date(exitAt).toISOString();
     try {
-      const act =
-        kind === "judicial"
-          ? await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt: exitIso })
-          : await registerOtherDestinationExit(context, process.id, {
-              destinationType: destination,
-              destinationRef,
-              ...(needsYard ? { destinationYardId: yardId, destinationSpotId: spotId } : {}),
-              exitAt: exitIso,
-              reason: reason.trim(),
-            });
+      const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt: exitIso });
       onDone(act);
     } catch (error) {
       setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
@@ -216,7 +141,7 @@ export function ExitProcessModal({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (appearance === "B" && step === 1) {
+    if (appearance === "B" && step === 1 && !closed) {
       const errors = validate();
       setFieldErrors(errors);
       if (Object.keys(errors).length === 0 && !lock) setStep(2);
@@ -229,7 +154,7 @@ export function ExitProcessModal({
   const submitLabel = kind === "judicial" ? "Registrar saída judicial" : "Registrar saída";
   const lockReason = lock === "hold" ? "Registre o levantamento do bloqueio antes" : lock === "debt" ? "Calcule o débito antes de registrar a saída judicial" : null;
 
-  const kindSelector = canJudicial ? (
+  const kindSelector = canOther && canJudicial ? (
     <div className="pat-seg" role="group" aria-label="Tipo de saída" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
       <Button type="button" variant={kind === "other" ? "primary" : "secondary"} aria-pressed={kind === "other"} onClick={() => { setKind("other"); setStep(1); }}>
         <Route size={15} aria-hidden /> Outro destino
@@ -246,58 +171,18 @@ export function ExitProcessModal({
       label="Data e hora da saída *"
       value={exitAt}
       onChange={(event) => setExitAt(event.target.value)}
-      helper={fieldErrors.exitAt ?? (kind === "judicial" ? "Começa com agora; nunca no futuro." : "Começa com agora. Pode ser anterior, nunca no futuro nem antes da entrada.")}
+      helper={fieldErrors.exitAt ?? "Começa com agora; nunca no futuro."}
       aria-invalid={fieldErrors.exitAt ? true : undefined}
       data-campo="exitAt"
     />
   );
 
-  const otherFields = (
-    <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-      <Select label="Destino *" value={destination} onChange={(event) => setDestination(event.target.value as ProcessExitDestinationType)} data-campo="destination">
-        {EXIT_DESTINATIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label} — {option.hint}
-          </option>
-        ))}
-      </Select>
-      {dateField}
-      {needsYard ? (
-        <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-          <SpotPickerSelectors
-            yards={yards}
-            yardId={yardId}
-            spots={spots}
-            spotId={spotId}
-            loadingYards={loadingYards}
-            loadingSpots={loadingSpots}
-            yardsError={yardsError}
-            spotsError={spotsError}
-            onYardChange={(next) => {
-              setYardId(next);
-              setSpotId("");
-            }}
-            onSpotChange={setSpotId}
-            onRetryYards={() => setYardsReload((value) => value + 1)}
-            onRetrySpots={() => setSpotsReload((value) => value + 1)}
-          />
-          {fieldErrors.yard || fieldErrors.spot ? <small style={{ color: "var(--color-status-danger)", gridColumn: "1 / -1" }}>{fieldErrors.yard ?? fieldErrors.spot}</small> : null}
-        </div>
-      ) : null}
-      <Input label="Referência do destino" value={destinationRef} onChange={(event) => setDestinationRef(event.target.value)} placeholder="Ofício ou protocolo, se houver" helper="Opcional." maxLength={240} />
-      <label className="ui-field" style={{ gridColumn: "1 / -1" }}>
-        <span>Motivo *</span>
-        <textarea
-          className="ui-input"
-          rows={2}
-          value={reason}
-          maxLength={REASON_MAX}
-          onChange={(event) => setReason(event.target.value)}
-          aria-invalid={fieldErrors.reason ? true : undefined}
-          data-campo="reason"
-        />
-        <small>{fieldErrors.reason ?? `${reason.length} de ${REASON_MAX} caracteres. Fica na ficha; na fila aparece só para quem pode ver.`}</small>
-      </label>
+  const otherNotice = (
+    <div data-outro-destino="fechado">
+      <Alert title="A saída para outro destino exige documento anexado." tone="info">
+        Ela ainda não é feita por esta tela. Para <b>reparo</b>, use a liberação do veículo, com autorização e data de volta. Para{" "}
+        <b>outro pátio</b>, a troca ainda não está disponível: o veículo continua neste pátio, e quem orienta é o Gestor de unidade.
+      </Alert>
     </div>
   );
 
@@ -339,18 +224,9 @@ export function ExitProcessModal({
   const whatHappens = (
     <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
       <li>A vaga fica livre e as diárias param de contar na data da saída.</li>
-      {kind === "judicial" ? (
-        <>
-          <li>O débito fica registrado na saída, sem quitar.</li>
-          <li>O veículo aparece em Ordens judiciais e em Outros destinos.</li>
-          <li>O termo de liberação fica pronto para imprimir.</li>
-        </>
-      ) : (
-        <>
-          <li>O veículo sai do estoque e passa para Outros destinos.</li>
-          {needsYard ? <li>No pátio de destino nasce uma nova passagem, ligada a esta, em Recepção.</li> : null}
-        </>
-      )}
+      <li>O débito fica registrado na saída, sem quitar.</li>
+      <li>O veículo aparece em Ordens judiciais e em Outros destinos.</li>
+      <li>O termo de liberação fica pronto para imprimir.</li>
       <li>Não dá para desfazer pela tela.</li>
     </ul>
   );
@@ -358,35 +234,23 @@ export function ExitProcessModal({
   const confirmation = (
     <dl className="pat-ab-detail-grid" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 14px", margin: 0 }} data-passo="conferir">
       <dt>Tipo</dt>
-      <dd>{kind === "judicial" ? "Saída por ordem judicial" : "Saída para outro destino"}</dd>
-      {kind === "judicial" ? (
-        <>
-          <dt>Processo</dt>
-          <dd className="pat-mono">{courtCaseNumber}</dd>
-          <dt>Vara</dt>
-          <dd>{courtName}</dd>
-          <dt>Oficial</dt>
-          <dd>{officerName} · {officerFunctionalId}</dd>
-          <dt>Documento</dt>
-          <dd>{orderReference}</dd>
-          <dt>Débito</dt>
-          <dd>{debtText ?? "—"} · fica em aberto</dd>
-        </>
-      ) : (
-        <>
-          <dt>Destino</dt>
-          <dd>{EXIT_DESTINATIONS.find((option) => option.value === destination)?.label}</dd>
-          <dt>Motivo</dt>
-          <dd>{reason}</dd>
-        </>
-      )}
+      <dd>Saída por ordem judicial</dd>
+      <dt>Processo</dt>
+      <dd className="pat-mono">{courtCaseNumber}</dd>
+      <dt>Vara</dt>
+      <dd>{courtName}</dd>
+      <dt>Oficial</dt>
+      <dd>{officerName} · {officerFunctionalId}</dd>
+      <dt>Documento</dt>
+      <dd>{orderReference}</dd>
+      <dt>Débito</dt>
+      <dd>{debtText ?? "—"} · fica em aberto</dd>
       <dt>Saída</dt>
       <dd>{exitAt.replace("T", " ")}</dd>
     </dl>
   );
 
-  const fields = kind === "judicial" ? judicialFields : otherFields;
-  const body =
+  const body = closed ? otherNotice : (
     appearance === "B" && step === 2 ? (
       <>
         {confirmation}
@@ -394,7 +258,7 @@ export function ExitProcessModal({
       </>
     ) : appearance === "C" ? (
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
-        <div>{fields}</div>
+        <div>{judicialFields}</div>
         <aside aria-label="O que vai acontecer" style={{ display: "grid", gap: 10 }}>
           <strong>O que vai acontecer</strong>
           {debtPanel}
@@ -403,13 +267,14 @@ export function ExitProcessModal({
       </div>
     ) : (
       <>
-        {fields}
+        {judicialFields}
         {debtPanel}
         {appearance === "B" ? null : whatHappens}
       </>
-    );
+    )
+  );
 
-  const primaryLabel = appearance === "B" && step === 1 ? "Continuar" : saving ? "Registrando…" : submitLabel;
+  const primaryLabel = appearance === "B" && step === 1 && !closed ? "Continuar" : saving ? "Registrando…" : submitLabel;
   const memoSubtitle = useMemo(() => subtitle, [subtitle]);
 
   return (
@@ -425,7 +290,7 @@ export function ExitProcessModal({
         <div style={{ display: "grid", gap: 12 }}>{body}</div>
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
           <span className="pat-ab-detail-note" style={{ marginRight: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <ShieldCheck size={14} aria-hidden /> {kind === "judicial" ? "Só quem pode liberar veículos vê esta opção." : "Fica registrado com o seu perfil e a hora."}
+            <ShieldCheck size={14} aria-hidden /> {closed ? "Só quem autoriza saídas vê esta opção." : "Só quem pode liberar veículos vê esta opção."}
           </span>
           {appearance === "B" && step === 2 ? (
             <Button type="button" variant="secondary" onClick={() => setStep(1)} disabled={saving}>
@@ -436,7 +301,7 @@ export function ExitProcessModal({
               Cancelar
             </Button>
           )}
-          <Button type="submit" disabled={saving || Boolean(lock)} title={lockReason ?? undefined} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
+          <Button type="submit" disabled={saving || closed || Boolean(lock)} title={lockReason ?? (closed ? "Esta saída ainda não é feita por esta tela" : undefined)} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
             <Check size={14} aria-hidden /> {primaryLabel}
           </Button>
         </div>

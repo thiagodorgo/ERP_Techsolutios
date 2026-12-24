@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { assignedToActorOperatorIds, type WorkOrderYardReadScope } from "./work-order.types.js";
+import { assignedToActorOperatorIds, type WorkOrderListReadScope, type WorkOrderYardReadScope } from "./work-order.types.js";
 import { isWorkOrderUuid } from "./work-order.validators.js";
 
 /**
@@ -24,4 +24,12 @@ export function workOrderYardReadWhere(scope: WorkOrderYardReadScope): Prisma.Wo
       },
     ],
   };
+}
+
+/** B-SEG-OS-PATIO (F2) — o recorte da lista para quem soma OS por fora dela (painel, série e desempenho). */
+export function workOrderReadWhere(scope: WorkOrderListReadScope): Prisma.WorkOrderWhereInput {
+  if (scope.assignedToActor) {
+    return { assigned_operator_id: { in: assignedToActorOperatorIds(scope.assignedToActor).filter(isWorkOrderUuid) } };
+  }
+  return scope.yardRead ? workOrderYardReadWhere(scope.yardRead) : {}; // OS-PATIO:numeros
 }

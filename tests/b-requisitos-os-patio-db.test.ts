@@ -416,7 +416,7 @@ if (!databaseUrl) {
       repositorio.putRecordMap(m.org, { sourceSystem: "patio_legacy", sourceTable, sourceKey, targetModel, targetId, relationType: "1:1", importBatchId: lote.id });
     await mapa("patios", "4", "Yard", m.p1);
     await mapa("patios", "5", "Yard", m.inativo);
-    // B-ORGAO-NASCE-COM-PATIO: setor e delegacia não têm pátio no sistema antigo. Na carga real, eles
+// B-ORGAO-NASCE-COM-PATIO: setor e delegacia não têm pátio no sistema antigo. Na carga real, eles
     // JÁ existem no ERP com pátio (posto por pessoa) e o mapa legado os aponta; o reimport preserva
     // esse pátio. A origem do teste semeia esse caminho real para o setor (st_id 6) e a delegacia (de_id 7).
     const setor6 = (await m.h.admin.authorityUnit.create({ data: { tenant_id: m.org, kind: "SETOR", name: "Setor sintético", default_yard_id: m.p1 } })).id;

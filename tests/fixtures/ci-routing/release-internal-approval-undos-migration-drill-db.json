@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/release-internal-approval-undos-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-AUTORIZACAO-INTERNA-DESFAZER: ensaio da migracao da historia de autorizacoes desfeitas: catalogo, corte no meio, volta e refazer, em base descartavel."
+}

@@ -83,8 +83,8 @@ export function ProcessoDossiePage() {
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
   const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
-  // B-LEG-M01-01 (01c): registrar saída (outro destino) exige impound:transition; a ordem judicial exige também
-  // release:process (o servidor decide de novo, numa transação só).
+  // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
+  // (o servidor decide de novo, numa transação só).
   const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
   // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
@@ -463,6 +463,7 @@ export function ProcessoDossiePage() {
         <ExitProcessModal
           process={process}
           context={context}
+          canOther={exitGestures.other}
           canJudicial={exitGestures.judicial}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
@@ -528,6 +529,7 @@ export function ProcessoDossiePage() {
           processId={process.id}
           mode={moveState.kind}
           fromSpotId={moveState.kind === "move" ? moveState.fromSpotId : null}
+          currentYardId={process.status === "IN_REMOVAL" ? null : process.yardId}
           context={context}
           onClose={() => setMoveState(null)}
           onDone={() => {

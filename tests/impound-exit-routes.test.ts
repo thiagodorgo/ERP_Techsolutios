@@ -10,6 +10,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-LEG-M01-01a (T-03) - a rota HTTP REAL da saida para outro destino: 401/403/404/201 e o DTO do ato
 // com destino/data/motivo, sem os campos sensiveis do ato judicial (a fila R/O e da fatia 01b).
@@ -50,8 +51,8 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
 
     const criada = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition"]),
-      body: exitBody({ destination_type: "THEFT_REPORT", destination_ref: "BO-2026-0001" }),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:approve"]),
+      body: exitBody({ destination_type: "THEFT_REPORT", destination_ref: "BO-2026-0001", ...(await authorizedExit({ tenantId: seed.tenantA.id }, processId, undefined, "POLICE_REPORT")) }),
     });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     assert.equal(criada.body.data.kind, "OTHER_DESTINATION");
@@ -59,6 +60,7 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
     assert.equal(criada.body.data.processId, processId);
     assert.equal(criada.body.data.destinationRef, "BO-2026-0001");
     assert.equal(typeof criada.body.data.exitAt, "string");
+    assert.equal(criada.body.data.authorizationDocumentKind, "POLICE_REPORT");
 
     // par positivo: quem tem charging:read na mesma rota continua vendo o valor
     const processIdVisivel = randomUUID();
@@ -83,14 +85,14 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
   });
 });
 
-test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD sem vaga", async () => {
+test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD", async () => {
   await withImpoundExitApi(async ({ baseUrl, seed }) => {
     const processId = randomUUID();
     getMemoryImpoundRepositoryForTests().seedProcessForTests(seededProcess(seed.tenantA.id, processId));
 
     const semCorpo = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition"]),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:approve"]),
       body: {},
     });
     assert.equal(semCorpo.status, 400, JSON.stringify(semCorpo.body));
@@ -98,11 +100,11 @@ test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD sem vaga", a
 
     const semVaga = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition"]),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:approve"]),
       body: exitBody({ destination_type: "SAME_TENANT_YARD" }),
     });
-    assert.equal(semVaga.status, 400, JSON.stringify(semVaga.body));
-    assert.equal(semVaga.body.error.reason, "required_field");
+    assert.equal(semVaga.status, 409, JSON.stringify(semVaga.body));
+    assert.equal(semVaga.body.error.reason, "yard_transfer_unavailable");
   });
 });
 

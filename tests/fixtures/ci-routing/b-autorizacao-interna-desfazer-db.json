@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-autorizacao-interna-desfazer-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-AUTORIZACAO-INTERNA-DESFAZER: desfazer a autorizacao da saida por sessao real, com corridas, portal, dinheiro e documento, em base descartavel e sob papel sem bypass de RLS."
+}

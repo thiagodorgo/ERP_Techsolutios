@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
-import { PrismaFinancialEntryRepository } from "../financial-entries/financial-entry-prisma.repository.js";
+import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
   PrismaFinancialTitleRepository,
@@ -31,6 +31,7 @@ export function createFinancialUowContextForTx(
   // B-LEG-M09-03a — o PrismaClient de onde `tx` nasceu; o recorte de acesso do prestador (withAccessUnit) o exige.
   rootClient?: PrismaClient,
 ): FinancialUowContext {
+  const entries = new PrismaFinancialEntryRepository(tx);
   return {
     titles: new PrismaFinancialTitleRepository(tx),
     // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
@@ -39,7 +40,7 @@ export function createFinancialUowContextForTx(
     // B-LEG-M04-02c (§3.8) — o histórico do título roda NA transação da unidade: a linha commita
     // junto com a alteração e o rollback desfaz as duas (A20).
     titleChanges: new PrismaFinancialTitleChangeRepository(tx),
-    entries: new PrismaFinancialEntryRepository(tx),
+    entries,
     abatements: new PrismaFinancialAbatementRepository(tx),
     cheques: new PrismaChequeRepository(tx),
     // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
@@ -47,6 +48,8 @@ export function createFinancialUowContextForTx(
     // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).
     customers: new PrismaCustomerRepository(tx),
     suppliers: new PrismaSupplierRepository(tx, rootClient),
+    reserveLedgerAccounts: (accountIds) => entries.reserveLedgerAccounts(tenantId, accountIds),
+    lockCashSessionIfOpen: (cashSessionId) => lockCashSessionIfOpenTx(tx, tenantId, cashSessionId),
     assertPeriodOpenShared: (period, onClosed) => assertPeriodOpenSharedInTx(tx, tenantId, period, onClosed),
   };
 }

@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { workOrderReadWhere } from "../work-orders/work-order-yard-scope.js";
 import { computeWorkOrderTimeseries } from "./work-order-timeseries.compute.js";
 import type {
   WorkOrderTimeseriesInput,
@@ -20,7 +21,7 @@ export class PrismaWorkOrderTimeseriesRepository implements WorkOrderTimeseriesR
 
   async getTimeseries(input: WorkOrderTimeseriesInput): Promise<WorkOrderTimeseriesResult> {
     const workOrders = await this.client.workOrder.findMany({
-      where: { tenant_id: input.tenantId },
+      where: { tenant_id: input.tenantId, ...workOrderReadWhere(input.readScope) }, // OS-PATIO:serie
       select: { status: true, created_at: true, completed_at: true, cancelled_at: true },
     });
 

@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { FinancialEntryActorContext } from "../src/modules/financial-entries/financial-entry.types.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const migrationUrl = new URL(
@@ -152,6 +153,9 @@ if (!connectionString) {
         { id: ownerUserId, tenant_id: tenantA, name: "T6 owner", email: `t6-owner-${tenantA}@example.invalid` },
         { id: outsiderUserId, tenant_id: tenantB, name: "T6 outsider", email: `t6-outsider-${tenantB}@example.invalid` },
       ] });
+      // B-J4: dinheiro sem pátio (D-DONO-2112, item 17).
+      await concederOrganizacao(db, tenantA, ownerUserId);
+      await concederOrganizacao(db, tenantB, outsiderUserId);
       const account = await db.financialAccount.create({ data: { tenant_id: tenantA, name: "T6", kind: "cash", currency: "BRL", is_active: true } });
       const outsiderAccount = await db.financialAccount.create({ data: { tenant_id: tenantB, name: "T6 outro tenant", kind: "cash", currency: "BRL", is_active: true } });
       const title = await db.financialTitle.create({ data: {

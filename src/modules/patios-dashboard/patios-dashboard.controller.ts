@@ -1,6 +1,7 @@
 import type { Request } from "express";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import type { ReportExportFormat } from "../reports/report.types.js";
 import { toPatiosDashboardSummaryDto } from "./patios-dashboard.dto.js";
 import type { PatiosDashboardService } from "./patios-dashboard.service.js";
@@ -35,7 +36,7 @@ export class PatiosDashboardController {
     const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator, type: query.type, yardId: query.yardId });
 
     return {
-      data: toPatiosDashboardSummaryEnvelope(summary),
+      data: toPatiosDashboardSummaryEnvelope(summary, canReadNonDebtMoney(actor.permissions ?? [])),
     };
   }
 }
@@ -140,8 +141,8 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
 }
 
 /** Envelope público: o resumo de sempre + `statistics` (allowlist §2.8) somente quando o período foi pedido. */
-export function toPatiosDashboardSummaryEnvelope(summary: PatiosDashboardSummary) {
-  const envelope = toPatiosDashboardSummaryDto(summary);
+export function toPatiosDashboardSummaryEnvelope(summary: PatiosDashboardSummary, readsAuctionMoney = false) {
+  const envelope = toPatiosDashboardSummaryDto(summary, readsAuctionMoney);
   return summary.statistics ? { ...envelope, statistics: toPatiosStatisticsDto(summary.statistics) } : envelope;
 }
 

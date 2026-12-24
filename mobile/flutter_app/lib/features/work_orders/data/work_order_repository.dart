@@ -30,6 +30,7 @@ import '../domain/tow_intake_draft.dart';
 import 'work_order_conflict_resolution_service.dart';
 import 'work_order_local_store.dart';
 import 'work_order_remote_api.dart';
+import 'work_order_yard_options.dart';
 
 /// J-564 C3-01 — a transição recusada vira mensagem em português: as telas mostram o `StateError` como veio, e o
 /// nome do estado interno nunca chega à tela.
@@ -154,7 +155,9 @@ class WorkOrderRepository extends ChangeNotifier {
     bool allowSeedOrders = true,
     WorkOrderExternalPendingWork? hasExternalPendingWork,
     TowIntakeDraftStore? towIntakeDraftStore,
+    Object? creationDatabase,
   }) : _session = session,
+       _creationDatabase = creationDatabase,
        _allowSeedOrders = allowSeedOrders,
        _hasExternalPendingWork = hasExternalPendingWork,
        _syncQueue = syncQueue,
@@ -174,6 +177,9 @@ class WorkOrderRepository extends ChangeNotifier {
   final EvidenceBlobStore? _evidenceBlobStore;
   final ServiceRefusalTelemetryHook? _onServiceRefusalTelemetry;
   final TowIntakeDraftStore? _towIntakeDraftStore;
+
+  /// O banco onde [_localStore] grava, quando é o do aparelho: com ele, a OS criada e o envio dela são uma transação.
+  final Object? _creationDatabase;
 
   TowIntakeDraftStore get _intakeDraftStore =>
       _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
@@ -556,6 +562,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required String customerName,
     required String serviceAddress,
     required WorkOrderPriority priority,
+    WorkOrderYardOption? yard,
     DateTime? scheduledAt,
     String? checklistId,
   }) => _serial(
@@ -564,6 +571,7 @@ class WorkOrderRepository extends ChangeNotifier {
       customerName: customerName,
       serviceAddress: serviceAddress,
       priority: priority,
+      yard: yard,
       scheduledAt: scheduledAt,
       checklistId: checklistId,
     ),
@@ -866,6 +874,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required String customerName,
     required String serviceAddress,
     required WorkOrderPriority priority,
+    WorkOrderYardOption? yard,
     DateTime? scheduledAt,
     String? checklistId,
   }) async {
@@ -900,6 +909,11 @@ class WorkOrderRepository extends ChangeNotifier {
         'priority': priority.name,
         'scheduled_at': scheduledAt?.toIso8601String(),
         'checklist_id': checklistId,
+        // Sem lista de pátios no aparelho a OS é guardada sem pátio; o servidor o pede no envio.
+        if (yard != null) ...{
+          WorkOrderYardContract.yardIdField: yard.id,
+          WorkOrderYardContract.yardNameField: yard.name,
+        },
         'created_at': now.toIso8601String(),
       },
     );
@@ -913,13 +927,35 @@ class WorkOrderRepository extends ChangeNotifier {
       actorUserId: _session.user.userId,
     );
 
+    await _commitCreation(wo, timelineEvent, action);
     _orders = [..._orders, wo];
-    await _localStore.saveWorkOrder(wo);
-    await _localStore.saveTimelineEvent(timelineEvent);
-    await _syncQueue.enqueue(action);
     notifyListeners();
 
     return WorkOrderMutationResult(workOrder: wo, action: action);
+  }
+
+  /// A OS e o envio dela entram juntos no aparelho. Gravados em passos separados, o app fechado no meio deixava a OS
+  /// sem envio, e a leitura seguinte a tirava do aparelho como semente ([_isFabricated]).
+  Future<void> _commitCreation(
+    WorkOrder order,
+    WorkOrderTimelineEvent event,
+    SyncAction action,
+  ) async {
+    final queue = _syncQueue;
+    final database = _creationDatabase;
+    Future<void> saveOrder() async {
+      await _localStore.saveWorkOrder(order);
+      await _localStore.saveTimelineEvent(event);
+    }
+
+    if (database != null &&
+        queue is TransactionalSyncQueue &&
+        queue.canCommitWith(database)) {
+      await queue.enqueueAllWithin([action], saveOrder);
+      return;
+    }
+    await saveOrder();
+    await queue.enqueue(action);
   }
 
   Future<SyncAction> _createApprovalRequestLocked({
@@ -1173,11 +1209,16 @@ final workOrderRepositoryProvider = Provider<WorkOrderRepository>((ref) {
       .watch(bootstrapSessionProvider)
       .maybeWhen(data: (v) => v, orElse: () => devBootstrapSession);
 
+  final localStore = ref.watch(workOrderLocalStoreProvider);
+
   return WorkOrderRepository(
     session: session,
     syncQueue: ref.watch(syncQueueRepositoryProvider),
     actionFactory: ref.watch(syncActionFactoryProvider),
-    localStore: ref.watch(workOrderLocalStoreProvider),
+    localStore: localStore,
+    creationDatabase: localStore is DriftWorkOrderLocalStore
+        ? ref.watch(appDatabaseProvider)
+        : null,
     // troca: sem API com bootstrap de outra sessão
     remoteApi:
         bootstrapMatchesLiveSession(
