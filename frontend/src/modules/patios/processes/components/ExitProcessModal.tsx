@@ -373,7 +373,7 @@ export function ExitProcessModal({
               <input type="radio" name="exit-document" data-documento-id={item.id} checked={item.id === chosenDocument?.id} onChange={() => setDocumentId(item.id)} />
               <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
                 <span style={{ fontWeight: 600 }}>{item.documentType === "mandado" ? "Mandado" : "Ofício"}</span>
-                <span style={{ fontSize: 12, color: "var(--text-secondary, #64748b)" }}>
+                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                   Guardado em {formatDateTime(item.uploadedAt)}
                   {item.uploadedByName ? ` · por ${item.uploadedByName}` : ""}
                 </span>
@@ -403,7 +403,7 @@ export function ExitProcessModal({
       ) : (
         <p style={{ margin: "8px 0 0" }}>Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p>
       )}
-      {fieldErrors.documentId ? <small role="alert" style={{ color: "var(--danger, #b42318)" }}>{fieldErrors.documentId}</small> : null}
+      {fieldErrors.documentId ? <small role="alert" style={{ color: "var(--color-status-danger)" }}>{fieldErrors.documentId}</small> : null}
     </fieldset>
   );
 
