@@ -46,7 +46,7 @@ jobs:
     # afrouxa. Essa suíte cai numa das 4 fatias desta matriz, por isso TODAS as fatias ficam fixadas
     # em ubuntu-24.04 (psql 16).
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -56,32 +56,11 @@ jobs:
       # `prisma` veria falhas de poluição). Robustez pedida pela junta (critico J-SAN-1).
       CORE_SAAS_PERSISTENCE: memory
 
-    # Ω-GATE: a suíte completa (testes *-prisma, rls-tenant-isolation, job-queue etc.) exige
-    # Postgres e Redis reais. Sem estes service containers, `npm test` (suíte inteira) nunca
-    # rodava de fato no CI — o gate era ilusório. Cada fatia tem o seu próprio postgres+redis.
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_DB: erp_techsolutions
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d erp_techsolutions"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: public.ecr.aws/docker/library/redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    # Ω-GATE: a suíte completa exige Postgres e Redis REAIS — sem banco o gate era verde-cego.
+    # As imagens NÃO usam mais `services:` do GitHub (que puxa antes de todo passo e não tem retry):
+    # o passo "Start Postgres + Redis" roda scripts/ci-db-containers.mjs, que faz pull com retry +
+    # espera crescente e 2ª origem oficial da MESMA imagem POR DIGEST, sobe os contêineres e espera
+    # o healthcheck. Cada fatia tem o seu próprio postgres+redis.
 
     steps:
       - name: Checkout
@@ -98,6 +77,12 @@ jobs:
 
       - name: Generate Prisma Client
         run: npm run db:generate
+
+      # devci4-2412 — banco SEM `services:`: pull com retry + espera crescente + 2ª origem oficial
+      # (digest conferido), sobe postgres+redis e espera o healthcheck. Falha com CI-IMAGE-RECUSA
+      # antes de qualquer teste se as duas origens recusarem — nunca verde sem testar.
+      - name: Start Postgres + Redis (retry + 2ª origem, digest conferido)
+        run: node scripts/ci-db-containers.mjs start
 
       # Ω-GATE: falha rápido se o banco não estiver no ambiente. Vários testes (auth/*-prisma/
       # persistent-rbac) leem DATABASE_URL no load do módulo e AUTO-SKIPAM se ausente — sem este
@@ -124,7 +109,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
           set -o pipefail
-          timeout 2400 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/4 2>&1 | tee backend-part-${{ matrix.part }}.tap
+          timeout 2700 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/4 2>&1 | tee backend-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador poder ler o total real.
       - name: Upload fatia TAP
@@ -134,6 +119,10 @@ jobs:
           name: backend-part-${{ matrix.part }}
           path: backend-part-${{ matrix.part }}.tap
           if-no-files-found: error
+
+      - name: Stop service containers
+        if: always()
+        run: node scripts/ci-db-containers.mjs stop
 
   backend:
     # AGREGADOR do backend (nome que a proteção da main exige): só fica VERDE se as 4 fatias vieram
@@ -231,7 +220,7 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_techsolutions?schema=public
       REDIS_URL: redis://localhost:6379
@@ -241,30 +230,8 @@ jobs:
       LOG_LEVEL: silent
       RBAC_DB_PARITY: "1"
 
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_DB: erp_techsolutions
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d erp_techsolutions"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: public.ecr.aws/docker/library/redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
+    # Banco SEM `services:` do GitHub — scripts/ci-db-containers.mjs (pull com retry + 2ª origem
+    # por digest) sobe postgres+redis antes das migrações.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -281,6 +248,9 @@ jobs:
       - name: Generate Prisma Client
         run: npm run db:generate
 
+      - name: Start Postgres + Redis (retry + 2ª origem, digest conferido)
+        run: node scripts/ci-db-containers.mjs start
+
       - name: Apply migrations (Prisma)
         run: npx prisma migrate deploy
 
@@ -292,7 +262,7 @@ jobs:
       - name: Route suites against PostgreSQL (fatia)
         run: |
           set -o pipefail
-          timeout 1800 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
+          timeout 2100 node scripts/run-postgres-tests.mjs --destination postgres --part ${{ matrix.part }}/4 2>&1 | tee postgres-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador ler o total real.
       - name: Upload fatia TAP
@@ -302,6 +272,10 @@ jobs:
           name: postgres-part-${{ matrix.part }}
           path: postgres-part-${{ matrix.part }}.tap
           if-no-files-found: error
+
+      - name: Stop service containers
+        if: always()
+        run: node scripts/ci-db-containers.mjs stop
 
   backend-postgres:
     # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 4 fatias verdes + cobertura
@@ -320,30 +294,8 @@ jobs:
       LOG_LEVEL: silent
       RBAC_DB_PARITY: "1"
 
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_DB: erp_techsolutions
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d erp_techsolutions"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: public.ecr.aws/docker/library/redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
+    # Banco SEM `services:` do GitHub — scripts/ci-db-containers.mjs (pull com retry + 2ª origem
+    # por digest) sobe postgres+redis antes das migrações.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -359,6 +311,9 @@ jobs:
 
       - name: Generate Prisma Client
         run: npm run db:generate
+
+      - name: Start Postgres + Redis (retry + 2ª origem, digest conferido)
+        run: node scripts/ci-db-containers.mjs start
 
       - name: Apply migrations (Prisma)
         run: npx prisma migrate deploy
@@ -400,6 +355,10 @@ jobs:
         run: |
           set -o pipefail
           timeout 900 node scripts/run-postgres-tests.mjs --destination postgres-serial 2>&1 | tee bapporg2s-latencia.tap
+
+      - name: Stop service containers
+        if: always()
+        run: node scripts/ci-db-containers.mjs stop
 
   antivirus:
     runs-on: ubuntu-latest
@@ -596,6 +555,10 @@ jobs:
       JWT_EXPIRES_IN: 15m
       LOG_LEVEL: warn
 
+    # O job `e2e` é um portão de segurança com allowlist estrita (tests/e2e-gate-guard.test.ts:
+    # chaves e passos exatos). As imagens continuam em `services:` aqui — a estratégia de retry +
+    # 2ª origem (scripts/ci-db-containers.mjs) cobre os jobs de banco (backend-part,
+    # backend-postgres-part, backend-postgres), onde a divisão multiplicou os downloads.
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16
