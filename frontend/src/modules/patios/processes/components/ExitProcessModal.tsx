@@ -210,7 +210,7 @@ export function ExitProcessModal({
   const mandados = useMemo(() => attachments.filter((item) => item.status === "stored" && item.documentType === "mandado"), [attachments]);
 
   async function attachMandado(file: File | undefined): Promise<void> {
-    if (!file || uploading) return;
+    if (!canAttach || !file || uploading) return;
     setUploading(true);
     setUploadError(null);
     try {
@@ -471,7 +471,7 @@ export function ExitProcessModal({
       {loadingDocuments ? (
         <p style={{ margin: 0 }}>Procurando os documentos guardados…</p>
       ) : mandados.length === 0 ? (
-        <p style={{ margin: 0 }}>Nenhum mandado guardado para este veículo. Anexe o arquivo do mandado da ordem.</p>
+        <p style={{ margin: 0 }}>Nenhum mandado guardado para este veículo. {canAttach ? "Anexe o arquivo do mandado da ordem." : "Peça a quem pode anexar o mandado."}</p>
       ) : (
         <div className="exit-process-documents" data-lista-mandados="">
           {mandados.map((item: AttachmentView) => (
@@ -488,19 +488,21 @@ export function ExitProcessModal({
       {fieldErrors.orderDocumentId ? (
         <Alert title="Falta o mandado" tone="danger">{fieldErrors.orderDocumentId}</Alert>
       ) : null}
-      <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginTop: 8 }}>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".pdf,.jpg,.jpeg,.png,.webp"
-          hidden
-          aria-label="Arquivo do mandado judicial"
-          onChange={(event) => void attachMandado(event.target.files?.[0])}
-        />
-        <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()} disabled={uploading || loadingDocuments} data-acao="anexar-mandado">
-          <FileUp size={14} aria-hidden /> {uploading ? "Guardando…" : mandados.length > 0 ? "Anexar outro mandado" : "Anexar mandado"}
-        </Button>
-      </div>
+      {canAttach ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginTop: 8 }}>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            hidden
+            aria-label="Arquivo do mandado judicial"
+            onChange={(event) => void attachMandado(event.target.files?.[0])}
+          />
+          <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()} disabled={uploading || loadingDocuments} data-acao="anexar-mandado">
+            <FileUp size={14} aria-hidden /> {uploading ? "Guardando…" : mandados.length > 0 ? "Anexar outro mandado" : "Anexar mandado"}
+          </Button>
+        </div>
+      ) : null}
     </fieldset>
   );
 

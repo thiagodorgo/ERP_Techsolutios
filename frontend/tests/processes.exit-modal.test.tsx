@@ -709,3 +709,18 @@ test("saída retroativa: texto informa que as diárias são apuradas até o regi
     }
   }
 });
+
+test("anexar mandado só aparece para quem tem a permissão de anexar", async () => {
+  for (const canAttach of [false, true]) {
+    const m = await mount({ canOther: false, canJudicial: true, canAttach, debtBalance: STATEMENT_BALANCE, initialKind: "judicial" });
+    try {
+      const buttons = elements(m.container, (el) => el.getAttribute("data-acao") === "anexar-mandado");
+      const inputs = elements(m.container, (el) => el.getAttribute("aria-label") === "Arquivo do mandado judicial");
+      assert.equal(buttons.length, canAttach ? 1 : 0, "botão respeita permissão de anexar");
+      assert.equal(inputs.length, canAttach ? 1 : 0, "entrada de arquivo também fica oculta");
+      assert.ok(elements(m.container, (el) => el.localName === "input" && propsOf(el).name === "mandado")[0], "pode escolher mandado já guardado");
+    } finally {
+      await m.unmount();
+    }
+  }
+});
