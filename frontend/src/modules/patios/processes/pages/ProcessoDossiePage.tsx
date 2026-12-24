@@ -465,6 +465,7 @@ export function ProcessoDossiePage() {
           context={context}
           canOther={exitGestures.other}
           canJudicial={exitGestures.judicial}
+          canAttach={can("impound:create")}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}

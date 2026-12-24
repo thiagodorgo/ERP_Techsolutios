@@ -1,22 +1,56 @@
-import { AlertTriangle, Check, Info, Lock, Route, Scale, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, FileUp, Info, Lock, Route, Scale, ShieldCheck } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Button, Input, Modal } from "../../../../components/ui";
+import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import type { Appearance } from "../../../appearance";
 import { formatMoney } from "../../charges/charges.adapter";
-import { registerJudicialExit, ProcessExitError } from "../processes.service";
-import type { ProcessDetail, ProcessExitAct, ProcessesApiContext } from "../processes.types";
+import { uploadAttachment } from "../../../attachments/attachments.service";
+import {
+  listCustodyDocuments,
+  registerJudicialExit,
+  registerOtherDestinationExit,
+  ProcessExitError,
+} from "../processes.service";
+import type {
+  CustodyDocumentOption,
+  ExitDocumentKind,
+  ProcessDetail,
+  ProcessExitAct,
+  ProcessesApiContext,
+} from "../processes.types";
 
 // B-LEG-M01-01 (fatia 01c) — "Registrar saída" da ficha do processo (referência aprovada
 // `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, partes T3/T4; molde `SpotPickerModal.tsx`).
-// Dois tipos: ordem judicial (POST …/judicial-exit, impound:transition + release:process) e outro destino, que exige quem
-// autorize (release:approve) e documento anexado. Os campos do outro destino voltam com o documento (B-SAIDA-SEM-AUTORIZACAO,
-// 3ª entrega); até lá a janela explica e não envia. A tela valida o óbvio (obrigatórios, data nunca no futuro); o
-// servidor decide o resto numa transação só (erro = nada muda). O débito mostrado é o SALDO que o servidor devolveu na guia
-// de débitos: a tela não soma, não recalcula e não quita (E-01C-06). As três aparências da ficha mudam só a arrumação.
+// Dois tipos: ordem judicial (POST …/judicial-exit, impound:transition + release:process) e outro destino (B-SAIDA-SEM-
+// AUTORIZACAO, 3ª entrega), que exige quem autorize (release:approve), documento guardado do veículo e o que ele é. A tela
+// valida o óbvio (obrigatórios, data nunca no futuro); o servidor decide o resto numa transação só (erro = nada muda).
+// O débito mostrado é o SALDO que o servidor devolveu na guia de débitos: a tela não soma, não recalcula e não quita
+// (E-01C-06). As três aparências da ficha mudam só a arrumação. Reparo e troca de pátio continuam pelos caminhos deles:
+// não aparecem aqui.
 
 export type ExitKindChoice = "other" | "judicial";
+
+/** Destinos de saída que o servidor aceita nesta tela: reparo usa a liberação; a troca de pátio ainda não existe. */
+export type ExitDestination = "AUTHORITY" | "OTHER" | "THEFT_REPORT";
+
+export const EXIT_DESTINATION_LABELS: Readonly<Record<ExitDestination, string>> = {
+  AUTHORITY: "Órgão público",
+  OTHER: "Outro destino",
+  THEFT_REPORT: "Comunicação de furto",
+};
+
+export const EXIT_DOCUMENT_KIND_LABELS: Readonly<Record<ExitDocumentKind, string>> = {
+  RELEASE_DOCUMENT: "Documento de liberação",
+  WRITTEN_ORDER: "Ordem escrita",
+  POLICE_REPORT: "Boletim de furto",
+};
+
+/** O boletim entra como ofício (não há tipo próprio); os demais aceitam ofício ou mandado — igual ao servidor. */
+export function exitDocumentTypesFor(kind: ExitDocumentKind): readonly ("oficio" | "mandado")[] {
+  return kind === "POLICE_REPORT" ? ["oficio"] : ["oficio", "mandado"];
+}
 
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 
@@ -71,6 +105,7 @@ export function ExitProcessModal({
   context,
   canOther,
   canJudicial,
+  canAttach = false,
   debtBalance,
   currency,
   initialKind = "other",
@@ -84,6 +119,8 @@ export function ExitProcessModal({
   readonly canOther: boolean;
   /** Só quem pode liberar veículos (release:process) vê a ordem judicial. */
   readonly canJudicial: boolean;
+  /** Só quem pode anexar documento ao veículo (impound:create) vê o botão de anexar. */
+  readonly canAttach?: boolean;
   /** Saldo devedor como o servidor devolveu (guia de débitos); null = sem resposta do servidor. */
   readonly debtBalance: string | null;
   readonly currency: string;
@@ -99,29 +136,103 @@ export function ExitProcessModal({
   const [officerName, setOfficerName] = useState("");
   const [officerFunctionalId, setOfficerFunctionalId] = useState("");
   const [orderReference, setOrderReference] = useState("");
+  // Outro destino — o que a pessoa declara; quem confere cada um é o servidor.
+  const [destination, setDestination] = useState<ExitDestination>("AUTHORITY");
+  const [documentKind, setDocumentKind] = useState<ExitDocumentKind>("RELEASE_DOCUMENT");
+  const [documentId, setDocumentId] = useState("");
+  const [authorityReference, setAuthorityReference] = useState("");
+  const [issuerName, setIssuerName] = useState("");
+  const [issuerBody, setIssuerBody] = useState("");
+  const [samePersonReason, setSamePersonReason] = useState("");
+  const [reason, setReason] = useState("");
+  const [documents, setDocuments] = useState<readonly CustodyDocumentOption[]>([]);
+  const [attachType, setAttachType] = useState<"oficio" | "mandado">("oficio");
+  const [uploading, setUploading] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
 
-  const closed = kind === "other";
   const lock = kind === "judicial" ? judicialLock(process, debtBalance) : null;
   const debtText = debtBalance === null ? null : formatMoney(debtBalance, currency);
+  const isTheft = destination === "THEFT_REPORT";
+  const effectiveKind: ExitDocumentKind = isTheft ? "POLICE_REPORT" : documentKind;
+  const acceptedTypes = exitDocumentTypesFor(effectiveKind);
+  const offeredDocuments = documents.filter((item) => item.documentType !== null && (acceptedTypes as readonly string[]).includes(item.documentType));
+  const chosenDocument = offeredDocuments.find((item) => item.id === documentId) ?? null;
+
+  useEffect(() => {
+    if (kind !== "other") return;
+    let cancelled = false;
+    listCustodyDocuments(context, process.id).then((items) => {
+      if (!cancelled) setDocuments(items);
+    }).catch(() => {
+      if (!cancelled) setDocuments([]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, process.id, kind]);
+
+  useEffect(() => {
+    // O boletim só entra como ofício; trocou para furto, o anexo novo não é mais um mandado.
+    const only = acceptedTypes[0];
+    if (acceptedTypes.length === 1 && only && attachType !== only) setAttachType(only);
+  }, [acceptedTypes, attachType]);
 
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
     const dateProblem = exitDateProblem(exitAt, process.enteredAt);
     if (dateProblem) errors.exitAt = dateProblem;
-    if (!courtCaseNumber.trim()) errors.courtCaseNumber = "Informe o número do processo judicial.";
-    if (!courtName.trim()) errors.courtName = "Informe a vara.";
-    if (!officerName.trim()) errors.officerName = "Informe o nome do oficial de justiça.";
-    if (!officerFunctionalId.trim()) errors.officerFunctionalId = "Informe a identificação funcional do oficial.";
-    if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
+    if (kind === "judicial") {
+      if (!courtCaseNumber.trim()) errors.courtCaseNumber = "Informe o número do processo judicial.";
+      if (!courtName.trim()) errors.courtName = "Informe a vara.";
+      if (!officerName.trim()) errors.officerName = "Informe o nome do oficial de justiça.";
+      if (!officerFunctionalId.trim()) errors.officerFunctionalId = "Informe a identificação funcional do oficial.";
+      if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
+      return errors;
+    }
+    if (!documentId) errors.documentId = "Escolha ou anexe o documento que autoriza a saída.";
+    if (!authorityReference.trim()) errors.authorityReference = "Informe o número do documento que autoriza a saída.";
+    if (!reason.trim()) errors.reason = "Informe o motivo da saída.";
+    if ((!isTheft && documentKind === "WRITTEN_ORDER") || isTheft) {
+      if (!issuerBody.trim()) errors.issuerBody = isTheft ? "Informe a delegacia do boletim." : "Informe o órgão que mandou liberar.";
+    }
+    if (!isTheft && documentKind === "WRITTEN_ORDER" && !issuerName.trim()) errors.issuerName = "Informe quem mandou liberar.";
     return errors;
   }
 
   async function register() {
-    if (closed) return;
+    if (kind === "other") {
+      const errors = validate();
+      setFieldErrors(errors);
+      if (Object.values(errors).some(Boolean)) return;
+      setSaving(true);
+      setFailure(null);
+      const exitIso = new Date(exitAt).toISOString();
+      try {
+        const act = await registerOtherDestinationExit(context, process.id, {
+          destinationType: destination,
+          exitAt: exitIso,
+          reason: reason.trim(),
+          documentId,
+          documentKind: effectiveKind,
+          authorityReference: authorityReference.trim(),
+          ...(effectiveKind === "WRITTEN_ORDER" ? { issuerName: issuerName.trim(), issuerBody: issuerBody.trim() } : {}),
+          ...(effectiveKind === "POLICE_REPORT" ? { issuerBody: issuerBody.trim() } : {}),
+          ...(samePersonReason.trim() ? { samePersonReason: samePersonReason.trim() } : {}),
+        });
+        onDone(act);
+      } catch (error) {
+        setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
+        setStep(1);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const errors = validate();
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0 || lock) return;
@@ -141,13 +252,30 @@ export function ExitProcessModal({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (appearance === "B" && step === 1 && !closed) {
+    if (appearance === "B" && step === 1) {
       const errors = validate();
       setFieldErrors(errors);
-      if (Object.keys(errors).length === 0 && !lock) setStep(2);
+      if (!Object.values(errors).some(Boolean) && !lock) setStep(2);
       return;
     }
     void register();
+  }
+
+  async function attach(file: File | undefined): Promise<void> {
+    if (!file || uploading) return;
+    setUploading(true);
+    setAttachError(null);
+    try {
+      const saved = await uploadAttachment(context, "custody_document", process.id, file, undefined, undefined, attachType);
+      const items = await listCustodyDocuments(context, process.id);
+      setDocuments(items);
+      if (saved) setDocumentId(saved.id);
+    } catch (error) {
+      setAttachError(attachErrorMessage(error));
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
   }
 
   const subtitle = [process.vehiclePlate, [process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
@@ -156,10 +284,10 @@ export function ExitProcessModal({
 
   const kindSelector = canOther && canJudicial ? (
     <div className="pat-seg" role="group" aria-label="Tipo de saída" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-      <Button type="button" variant={kind === "other" ? "primary" : "secondary"} aria-pressed={kind === "other"} onClick={() => { setKind("other"); setStep(1); }}>
+      <Button type="button" variant={kind === "other" ? "primary" : "secondary"} aria-pressed={kind === "other"} onClick={() => { setKind("other"); setStep(1); setFieldErrors({}); }}>
         <Route size={15} aria-hidden /> Outro destino
       </Button>
-      <Button type="button" variant={kind === "judicial" ? "primary" : "secondary"} aria-pressed={kind === "judicial"} onClick={() => { setKind("judicial"); setStep(1); }}>
+      <Button type="button" variant={kind === "judicial" ? "primary" : "secondary"} aria-pressed={kind === "judicial"} onClick={() => { setKind("judicial"); setStep(1); setFieldErrors({}); }}>
         <Scale size={15} aria-hidden /> Ordem judicial
       </Button>
     </div>
@@ -177,12 +305,95 @@ export function ExitProcessModal({
     />
   );
 
-  const otherNotice = (
-    <div data-outro-destino="fechado">
-      <Alert title="A saída para outro destino exige documento anexado." tone="info">
-        Ela ainda não é feita por esta tela. Para <b>reparo</b>, use a liberação do veículo, com autorização e data de volta. Para{" "}
-        <b>outro pátio</b>, a troca ainda não está disponível: o veículo continua neste pátio, e quem orienta é o Gestor de unidade.
-      </Alert>
+  const documentTypeOptions = (
+    <>
+      <option value="oficio">Ofício</option>
+      {acceptedTypes.includes("mandado") ? <option value="mandado">Mandado</option> : null}
+    </>
+  );
+
+  const documentPicker = (
+    <fieldset className="pat-ab-detail-note" style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 12, margin: 0 }} data-documento-picker="">
+      <legend style={{ fontWeight: 700, padding: "0 4px" }}>Documento guardado do veículo *</legend>
+      {offeredDocuments.length === 0 ? (
+        <p style={{ margin: 0 }}>Nenhum documento guardado para este veículo. Anexe o arquivo que autoriza a saída.</p>
+      ) : (
+        offeredDocuments.map((item) => (
+          <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }}>
+            <input type="radio" name="exit-document" data-documento-id={item.id} checked={item.id === chosenDocument?.id} onChange={() => setDocumentId(item.id)} />
+            <span>
+              {item.documentType === "mandado" ? "Mandado" : "Ofício"}
+              {item.uploadedByName ? `, por ${item.uploadedByName}` : ""}
+            </span>
+          </label>
+        ))
+      )}
+      {attachError ? <Alert title="O documento não foi guardado" tone="danger">{attachError}</Alert> : null}
+      {canAttach ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", marginTop: 8, flexWrap: "wrap" }}>
+          <Select label="Tipo do arquivo" value={attachType} onChange={(event) => setAttachType(event.target.value as "oficio" | "mandado")} data-campo="attachType" style={{ maxWidth: 180 }}>
+            {documentTypeOptions}
+          </Select>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            hidden
+            aria-label="Arquivo do documento"
+            onChange={(event) => void attach(event.target.files?.[0])}
+          />
+          <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()} disabled={uploading} data-acao="anexar-documento">
+            <FileUp size={14} aria-hidden /> {uploading ? "Guardando…" : "Anexar documento"}
+          </Button>
+        </div>
+      ) : (
+        <p style={{ margin: "8px 0 0" }}>Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p>
+      )}
+      {fieldErrors.documentId ? <small role="alert" style={{ color: "var(--danger, #b42318)" }}>{fieldErrors.documentId}</small> : null}
+    </fieldset>
+  );
+
+  const otherFields = (
+    <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+      <Select label="Destino *" value={destination} onChange={(event) => { setDestination(event.target.value as ExitDestination); setDocumentKind("RELEASE_DOCUMENT"); }} data-campo="destinationType">
+        <option value="AUTHORITY">{EXIT_DESTINATION_LABELS.AUTHORITY}</option>
+        <option value="OTHER">{EXIT_DESTINATION_LABELS.OTHER}</option>
+        <option value="THEFT_REPORT">{EXIT_DESTINATION_LABELS.THEFT_REPORT}</option>
+      </Select>
+      {isTheft ? (
+        <div className="ui-field" data-documento-fixo="boletim">
+          <span>O que o documento é</span>
+          <span style={{ fontSize: 14 }}>{EXIT_DOCUMENT_KIND_LABELS.POLICE_REPORT} — o furto só sai com o boletim.</span>
+        </div>
+      ) : (
+        <Select label="O que o documento é *" value={documentKind} onChange={(event) => setDocumentKind(event.target.value as ExitDocumentKind)} data-campo="documentKind">
+          <option value="RELEASE_DOCUMENT">{EXIT_DOCUMENT_KIND_LABELS.RELEASE_DOCUMENT}</option>
+          <option value="WRITTEN_ORDER">{EXIT_DOCUMENT_KIND_LABELS.WRITTEN_ORDER}</option>
+        </Select>
+      )}
+      <Input label={isTheft ? "Número do boletim *" : "Número do documento *"} value={authorityReference} onChange={(event) => setAuthorityReference(event.target.value)} helper={fieldErrors.authorityReference} maxLength={120} data-campo="authorityReference" />
+      {!isTheft && documentKind === "WRITTEN_ORDER" ? (
+        <Input label="Quem mandou *" value={issuerName} onChange={(event) => setIssuerName(event.target.value)} helper={fieldErrors.issuerName} maxLength={160} data-campo="issuerName" />
+      ) : null}
+      {isTheft || (!isTheft && documentKind === "WRITTEN_ORDER") ? (
+        <Input label={isTheft ? "Delegacia *" : "Órgão *"} value={issuerBody} onChange={(event) => setIssuerBody(event.target.value)} helper={fieldErrors.issuerBody} maxLength={160} data-campo="issuerBody" />
+      ) : null}
+      <div style={{ gridColumn: "1 / -1" }}>{documentPicker}</div>
+      <div style={{ gridColumn: "1 / -1" }}>
+        <label className="ui-field" htmlFor="other-destination-reason">
+          <span>Motivo da saída *</span>
+          <textarea id="other-destination-reason" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={500} data-campo="reason" />
+          {fieldErrors.reason ? <small role="alert">{fieldErrors.reason}</small> : <small>Ex.: veículo reivindicado pelo órgão, com a documentação apresentada.</small>}
+        </label>
+      </div>
+      <div style={{ gridColumn: "1 / -1" }}>
+        <label className="ui-field" htmlFor="other-same-person-reason">
+          <span>Motivo de autorizar sozinho</span>
+          <textarea id="other-same-person-reason" className="ui-input" value={samePersonReason} onChange={(event) => setSamePersonReason(event.target.value)} rows={2} maxLength={500} data-campo="samePersonReason" />
+          <small>Se você conferiu a cobrança do sistema antigo deste veículo, o certo é outra pessoa autorizar; se autorizar sozinho, escreva o motivo aqui — ele fica registrado e os gestores são avisados.</small>
+        </label>
+      </div>
+      {dateField}
     </div>
   );
 
@@ -221,7 +432,15 @@ export function ExitProcessModal({
       </div>
     );
 
-  const whatHappens = (
+  const otherDebtNote: ReactNode =
+    kind !== "other" || debtBalance === null ? null : (
+      <div className="pat-banner" data-outro-debito="">
+        <Info size={15} aria-hidden="true" />
+        <span><b>Débito apurado: {debtText}</b> Recebido do servidor; a tela não soma nem quita.</span>
+      </div>
+    );
+
+  const judicialWhatHappens = (
     <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
       <li>A vaga fica livre e as diárias param de contar na data da saída.</li>
       <li>O débito fica registrado na saída, sem quitar.</li>
@@ -231,7 +450,18 @@ export function ExitProcessModal({
     </ul>
   );
 
-  const confirmation = (
+  const otherWhatHappens = (
+    <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
+      <li>A vaga fica livre e as diárias param de contar na data da saída.</li>
+      <li>O documento, o número e quem mandou ficam gravados no ato da saída.</li>
+      <li>Se houver valor a pagar, o servidor avisa e a saída não acontece.</li>
+      <li>Não dá para desfazer pela tela.</li>
+    </ul>
+  );
+
+  const whatHappens = kind === "judicial" ? judicialWhatHappens : otherWhatHappens;
+
+  const judicialConfirmation = (
     <dl className="pat-ab-detail-grid" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 14px", margin: 0 }} data-passo="conferir">
       <dt>Tipo</dt>
       <dd>Saída por ordem judicial</dd>
@@ -250,31 +480,59 @@ export function ExitProcessModal({
     </dl>
   );
 
-  const body = closed ? otherNotice : (
-    appearance === "B" && step === 2 ? (
-      <>
-        {confirmation}
-        {whatHappens}
-      </>
-    ) : appearance === "C" ? (
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
-        <div>{judicialFields}</div>
-        <aside aria-label="O que vai acontecer" style={{ display: "grid", gap: 10 }}>
-          <strong>O que vai acontecer</strong>
-          {debtPanel}
-          {whatHappens}
-        </aside>
-      </div>
-    ) : (
-      <>
-        {judicialFields}
-        {debtPanel}
-        {appearance === "B" ? null : whatHappens}
-      </>
-    )
+  const otherConfirmation = (
+    <dl className="pat-ab-detail-grid" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 14px", margin: 0 }} data-passo="conferir">
+      <dt>Destino</dt>
+      <dd>{EXIT_DESTINATION_LABELS[destination]}</dd>
+      <dt>Documento</dt>
+      <dd>{EXIT_DOCUMENT_KIND_LABELS[effectiveKind]}</dd>
+      <dt>Número</dt>
+      <dd className="pat-mono">{authorityReference}</dd>
+      {effectiveKind === "WRITTEN_ORDER" ? (
+        <>
+          <dt>Quem mandou</dt>
+          <dd>{issuerName}</dd>
+          <dt>Órgão</dt>
+          <dd>{issuerBody}</dd>
+        </>
+      ) : effectiveKind === "POLICE_REPORT" ? (
+        <>
+          <dt>Delegacia</dt>
+          <dd>{issuerBody}</dd>
+        </>
+      ) : null}
+      <dt>Motivo</dt>
+      <dd>{reason}</dd>
+      <dt>Saída</dt>
+      <dd>{exitAt.replace("T", " ")}</dd>
+    </dl>
   );
 
-  const primaryLabel = appearance === "B" && step === 1 && !closed ? "Continuar" : saving ? "Registrando…" : submitLabel;
+  const confirmation = kind === "judicial" ? judicialConfirmation : otherConfirmation;
+
+  const body = appearance === "B" && step === 2 ? (
+    <>
+      {confirmation}
+      {whatHappens}
+    </>
+  ) : appearance === "C" ? (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
+      <div>{kind === "judicial" ? judicialFields : otherFields}</div>
+      <aside aria-label="O que vai acontecer" style={{ display: "grid", gap: 10 }}>
+        <strong>O que vai acontecer</strong>
+        {kind === "judicial" ? debtPanel : otherDebtNote}
+        {whatHappens}
+      </aside>
+    </div>
+  ) : (
+    <>
+      {kind === "judicial" ? judicialFields : otherFields}
+      {kind === "judicial" ? debtPanel : otherDebtNote}
+      {appearance === "B" ? null : whatHappens}
+    </>
+  );
+
+  const primaryLabel = appearance === "B" && step === 1 ? "Continuar" : saving ? "Registrando…" : submitLabel;
   const memoSubtitle = useMemo(() => subtitle, [subtitle]);
 
   return (
@@ -290,7 +548,7 @@ export function ExitProcessModal({
         <div style={{ display: "grid", gap: 12 }}>{body}</div>
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
           <span className="pat-ab-detail-note" style={{ marginRight: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <ShieldCheck size={14} aria-hidden /> {closed ? "Só quem autoriza saídas vê esta opção." : "Só quem pode liberar veículos vê esta opção."}
+            <ShieldCheck size={14} aria-hidden /> {kind === "other" ? "Só quem autoriza saídas vê esta opção." : "Só quem pode liberar veículos vê esta opção."}
           </span>
           {appearance === "B" && step === 2 ? (
             <Button type="button" variant="secondary" onClick={() => setStep(1)} disabled={saving}>
@@ -301,11 +559,23 @@ export function ExitProcessModal({
               Cancelar
             </Button>
           )}
-          <Button type="submit" disabled={saving || closed || Boolean(lock)} title={lockReason ?? (closed ? "Esta saída ainda não é feita por esta tela" : undefined)} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
+          <Button type="submit" disabled={saving || Boolean(lock)} title={lockReason ?? undefined} aria-busy={saving ? true : undefined} data-acao="registrar-saida">
             <Check size={14} aria-hidden /> {primaryLabel}
           </Button>
         </div>
       </form>
     </Modal>
   );
+}
+
+function attachErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 503) return "A verificação de segurança dos arquivos está fora do ar. Sem ela o documento não é guardado e a saída não pode ser autorizada. Tente de novo em alguns minutos.";
+    if (error.status === 413) return "O arquivo é grande demais. Envie um arquivo menor.";
+    if (error.status === 415) return "Envie o documento em PDF, JPG, PNG ou WEBP.";
+    if (error.status === 422) return "O arquivo foi recusado na verificação de segurança. Confira o arquivo e tente com outro.";
+    if (error.status === 403) return "Você não tem permissão para anexar documentos deste veículo.";
+    if (error.status === 404) return "Este veículo não foi encontrado nos pátios em que você trabalha.";
+  }
+  return "Não foi possível enviar o arquivo. Confira a conexão e tente de novo.";
 }

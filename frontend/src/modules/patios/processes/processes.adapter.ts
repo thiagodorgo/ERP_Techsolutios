@@ -2,6 +2,7 @@ import type {
   ActiveHold,
   ExitAggregateBucket,
   ExitAggregates,
+  ExitDocumentKind,
   ExitMonthlyPoint,
   ProcessExitAct,
   ProcessExitDestinationType,
@@ -758,6 +759,7 @@ function adaptListItem(input: unknown): ProcessListItem | null {
 
 const EXIT_KINDS: readonly ProcessExitKind[] = ["OTHER_DESTINATION", "JUDICIAL"];
 const EXIT_DESTINATION_TYPES: readonly ProcessExitDestinationType[] = ["AUTHORITY", "SAME_TENANT_YARD", "REPAIR", "THEFT_REPORT", "OTHER"];
+const EXIT_DOCUMENT_KINDS: readonly ExitDocumentKind[] = ["RELEASE_DOCUMENT", "WRITTEN_ORDER", "POLICE_REPORT"];
 
 function readExitKind(value: string | undefined): ProcessExitKind | null {
   return value && EXIT_KINDS.includes(value as ProcessExitKind) ? (value as ProcessExitKind) : null;
@@ -765,6 +767,10 @@ function readExitKind(value: string | undefined): ProcessExitKind | null {
 
 function readDestinationType(value: string | undefined): ProcessExitDestinationType | null {
   return value && EXIT_DESTINATION_TYPES.includes(value as ProcessExitDestinationType) ? (value as ProcessExitDestinationType) : null;
+}
+
+function readExitDocumentKind(value: string | undefined): ExitDocumentKind | null {
+  return value && (EXIT_DOCUMENT_KINDS as readonly string[]).includes(value) ? (value as ExitDocumentKind) : null;
 }
 
 /** Resumo do ato na linha da fila. Sem tipo ou data válidos → null (a linha não inventa saída). */
@@ -870,6 +876,7 @@ export function adaptProcessExitActResponse(response: unknown): ProcessExitAct |
     orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
     debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
     termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
+    authorizationDocumentKind: readExitDocumentKind(readString(data, ["authorizationDocumentKind", "authorization_document_kind"])),
   };
 }
 

@@ -35,6 +35,7 @@ import type {
   EntryChargePreviewParams,
   ExitAggregates,
   ExitQueue,
+  CustodyDocumentOption,
   JudicialExitInput,
   OtherDestinationExitInput,
   ProcessExitAct,
@@ -683,7 +684,7 @@ export async function getExitAggregates(
   }
 }
 
-/** POST /impound-processes/:id/exits (impound:transition). Uma transação no servidor; erro = nada muda. */
+/** POST /impound-processes/:id/exits (impound:transition + release:approve). Uma transação no servidor; erro = nada muda. */
 export async function registerOtherDestinationExit(
   context: ProcessesApiContext,
   processId: string,
@@ -694,10 +695,16 @@ export async function registerOtherDestinationExit(
     destination_type: input.destinationType,
     exit_at: input.exitAt,
     reason: input.reason,
+    document_id: input.documentId,
+    document_kind: input.documentKind,
+    authority_reference: input.authorityReference.trim(),
   };
   if (input.destinationRef?.trim()) body.destination_ref = input.destinationRef.trim();
   if (input.destinationYardId) body.destination_yard_id = input.destinationYardId;
   if (input.destinationSpotId) body.destination_spot_id = input.destinationSpotId;
+  if (input.issuerName?.trim()) body.issuer_name = input.issuerName.trim();
+  if (input.issuerBody?.trim()) body.issuer_body = input.issuerBody.trim();
+  if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
   try {
     const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
     const act = adaptProcessExitActResponse(response);
@@ -706,6 +713,42 @@ export async function registerOtherDestinationExit(
   } catch (error) {
     throw exitError(error);
   }
+}
+
+/** Documento guardado do veículo oferecido para escolher na saída: o tipo (ofício/mandado) vem do metadado do anexo. */
+export async function listCustodyDocuments(context: ProcessesApiContext, processId: string): Promise<CustodyDocumentOption[]> {
+  if (isMockMode() || !processId) return [];
+  try {
+    const query = `?entityType=${encodeURIComponent("custody_document")}&entityId=${encodeURIComponent(processId)}`;
+    const response = await apiRequest<unknown>(`/attachments${query}`, context);
+    const rows = readAttachmentsList(response);
+    return rows.flatMap((row): CustodyDocumentOption[] => {
+      const id = typeof row.id === "string" && row.id ? row.id : "";
+      if (!id || row.status !== "stored") return [];
+      return [{ id, documentType: readCustodyDocumentType(row), uploadedAt: String(row.uploadedAt ?? ""), uploadedByName: typeof row.uploadedByName === "string" && row.uploadedByName ? row.uploadedByName : null }];
+    });
+  } catch {
+    return []; // erro de leitura → lista vazia honesta (D-007); quem confere o documento é o servidor.
+  }
+}
+
+function readAttachmentsList(response: unknown): ReadonlyArray<Record<string, unknown>> {
+  if (Array.isArray(response)) return response as Array<Record<string, unknown>>;
+  if (response && typeof response === "object") {
+    const record = response as Record<string, unknown>;
+    if (Array.isArray(record.items)) return record.items as Array<Record<string, unknown>>;
+    const data = record.data;
+    if (Array.isArray(data)) return data as Array<Record<string, unknown>>;
+    if (data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).items)) {
+      return (data as Record<string, unknown>).items as Array<Record<string, unknown>>;
+    }
+  }
+  return [];
+}
+
+function readCustodyDocumentType(row: Record<string, unknown>): CustodyDocumentOption["documentType"] {
+  const value = row.documentType ?? row.document_type;
+  return value === "oficio" || value === "mandado" ? value : null;
 }
 
 /** POST /impound-processes/:id/judicial-exit (impound:transition + release:process). O débito fica em aberto. */
