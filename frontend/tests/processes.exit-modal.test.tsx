@@ -658,3 +658,39 @@ test("trocar o destino para furto limpa o documento incompatível (mandado não 
     await m.unmount();
   }
 });
+
+test("trocar destino ou tipo limpa até ofício compatível e os dados do ato anterior", async () => {
+  custodyDocuments = [{ id: "doc-oficio", documentType: "oficio", uploadedAt: "2026-12-18T10:05:00.000Z", uploadedByName: null, status: "stored" }];
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  for (const change of ["destination", "kind"] as const) {
+    const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+    try {
+      await type(field(m.container, "documentKind"), "WRITTEN_ORDER");
+      await chooseDocument(m.container, "doc-oficio");
+      await type(field(m.container, "authorityReference"), "Ofício anterior");
+      await type(field(m.container, "issuerBody"), "Órgão anterior");
+      await type(field(m.container, "issuerName"), "Pessoa anterior");
+      await type(field(m.container, "reason"), "Motivo anterior");
+      if (change === "destination") {
+        await type(field(m.container, "destinationType"), "THEFT_REPORT");
+        assert.equal(propsOf(field(m.container, "issuerBody")!).value, "", "órgão não segue para outro destino");
+      } else {
+        await type(field(m.container, "documentKind"), "RELEASE_DOCUMENT");
+      }
+      const radio = elements(m.container, (el) => el.getAttribute("data-documento-id") === "doc-oficio")[0];
+      assert.ok(radio, "o ofício continua disponível, mas não pode continuar escolhido");
+      assert.equal(propsOf(radio!).checked, false, `${change}: documento não continua escolhido`);
+      assert.equal(propsOf(field(m.container, "authorityReference")!).value, "", `${change}: número limpo`);
+      assert.equal(propsOf(field(m.container, "reason")!).value, "", `${change}: motivo limpo`);
+      if (change === "kind") {
+        await type(field(m.container, "documentKind"), "WRITTEN_ORDER");
+        assert.equal(propsOf(field(m.container, "issuerBody")!).value, "", "órgão não ressurge");
+        assert.equal(propsOf(field(m.container, "issuerName")!).value, "", "pessoa não ressurge");
+      }
+      await submit(m.container);
+      assert.equal(posts().length, 0, `${change}: sem novo documento não envia`);
+    } finally {
+      await m.unmount();
+    }
+  }
+});

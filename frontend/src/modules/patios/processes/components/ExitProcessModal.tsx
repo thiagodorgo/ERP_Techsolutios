@@ -407,9 +407,21 @@ export function ExitProcessModal({
     </fieldset>
   );
 
+  // Um novo ato exige nova escolha e novos dados, mesmo quando o arquivo anterior é compatível.
+  function clearOtherActFields() {
+    setDocumentId("");
+    setAuthorityReference("");
+    setIssuerName("");
+    setIssuerBody("");
+    setReason("");
+    setSamePersonReason("");
+    setSamePersonRequired(false);
+    setFieldErrors({});
+  }
+
   const otherFields = (
     <div className="exit-process-fields">
-      <Select label="Destino *" value={destination} onChange={(event) => { setDestination(event.target.value as ExitDestination); setDocumentKind("RELEASE_DOCUMENT"); }} data-campo="destinationType">
+      <Select label="Destino *" value={destination} onChange={(event) => { const next = event.target.value as ExitDestination; if (next !== destination) clearOtherActFields(); setDestination(next); setDocumentKind("RELEASE_DOCUMENT"); }} data-campo="destinationType">
         <option value="AUTHORITY">{EXIT_DESTINATION_LABELS.AUTHORITY}</option>
         <option value="OTHER">{EXIT_DESTINATION_LABELS.OTHER}</option>
         <option value="THEFT_REPORT">{EXIT_DESTINATION_LABELS.THEFT_REPORT}</option>
@@ -420,7 +432,7 @@ export function ExitProcessModal({
           <span style={{ fontSize: 14 }}>{EXIT_DOCUMENT_KIND_LABELS.POLICE_REPORT} — o furto só sai com o boletim.</span>
         </div>
       ) : (
-        <Select label="O que o documento é *" value={documentKind} onChange={(event) => setDocumentKind(event.target.value as ExitDocumentKind)} data-campo="documentKind">
+        <Select label="O que o documento é *" value={documentKind} onChange={(event) => { const next = event.target.value as ExitDocumentKind; if (next !== documentKind) clearOtherActFields(); setDocumentKind(next); }} data-campo="documentKind">
           <option value="RELEASE_DOCUMENT">{EXIT_DOCUMENT_KIND_LABELS.RELEASE_DOCUMENT}</option>
           <option value="WRITTEN_ORDER">{EXIT_DOCUMENT_KIND_LABELS.WRITTEN_ORDER}</option>
         </Select>
