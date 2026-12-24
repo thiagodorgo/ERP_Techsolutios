@@ -137,10 +137,10 @@ jobs:
 
   backend:
     # AGREGADOR do backend (nome que a proteção da main exige): só fica VERDE se as 4 fatias vieram
-    # verdes e o total de testes é o da suíte inteira. Fatia pulada/cancelada/falha => sem TAP ou com
-    # `# fail`/`# skipped` acima do orçamento => vermelho aqui. Roda `if: always()` justamente para
-    # TRANSFORMAR fatia ausente em vermelho, nunca em pulo. Os guards de carimbo/espelho e o
-    # check/build continuam UMA vez só, aqui.
+    # verdes e a UNIÃO dos arquivos que elas declararam executar cobrir a descoberta inteira, nome a
+    # nome. Fatia pulada/cancelada/falha => sem TAP ou com `# fail`/`# skipped` acima do orçamento =>
+    # vermelho aqui. Roda `if: always()` justamente para TRANSFORMAR fatia ausente em vermelho, nunca
+    # em pulo. Os guards de carimbo/espelho e o check/build continuam UMA vez só, aqui.
     runs-on: ubuntu-24.04
     needs: backend-part
     if: always()
@@ -193,16 +193,18 @@ jobs:
           pattern: backend-part-*
           path: parts
 
-      # RATCHET: 14.507 = 14.500 (suíte inteira na origin/main 373c4dfa8, job 159140650902) + 7
-      # (tests do guard de partição tests/ci-partition-guard.test.ts). Sumar as 4 fatias tem de bater
-      # EXATAMENTE com este número — se a suíte crescer, atualize aqui junto com o teste novo.
-      - name: Aggregar fatias + guard anti-verde-cego (total)
+      # COBERTURA POR ARQUIVO (sem contagem cravada): o esperado é recomputado do commit com a MESMA
+      # descoberta dos runners (expandTestFiles, via scripts/verify-partition-summary.mjs). O agregador
+      # compara a união dos arquivos que cada fatia DECLAROU no TAP (`# file`) com o esperado, nome a
+      # nome; `# tests` é só log; pulos conferidos pelo orçamento NOMEADO do runner (SKIP_BUDGET_DB=2),
+      # por fatia e na soma, sem exigir igualdade. Arquivo novo/removido não exige editar número nenhum.
+      - name: Aggregar fatias + guard anti-verde-cego (cobertura por arquivo)
         run: |
           for p in 1 2 3 4; do
             test -f "parts/backend-part-$p/backend-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
           done
           node scripts/verify-partition-summary.mjs \
-            --expected-parts 4 --expected-tests 14507 --skip-budget 2 --expected-skipped 2 \
+            --expected-parts 4 --discovery backend --skip-budget 2 \
             parts/backend-part-1/backend-part-1.tap \
             parts/backend-part-2/backend-part-2.tap \
             parts/backend-part-3/backend-part-3.tap \
@@ -302,9 +304,10 @@ jobs:
           if-no-files-found: error
 
   backend-postgres:
-    # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 4 fatias verdes + total de
-    # 4.005 testes / 637 arquivos e skip zero. As suítes SERIAIS (party-registry e latência HC1b)
-    # continuam SOZINHAS aqui, num banco provisionado próprio — nunca numa fatia em paralelo.
+    # AGREGADOR do backend-postgres (nome protegido). Só fica VERDE se as 4 fatias verdes + cobertura
+    # por arquivo (união do que cada fatia declara == discoverPostgresSuites) e skip zero. As suítes
+    # SERIAIS (party-registry e latência HC1b) continuam SOZINHAS aqui, num banco provisionado próprio
+    # — nunca numa fatia em paralelo.
     runs-on: ubuntu-latest
     needs: backend-postgres-part
     if: always()
@@ -369,15 +372,16 @@ jobs:
           pattern: postgres-part-*
           path: parts
 
-      # GUARD ANTI-VERDE-CEGO POR PARTE E NO TOTAL: fatia ausente (pulada/cancelada) => vermelho;
-      # skip em qualquer fatia => vermelho; total diferente de 4.005 testes / 637 arquivos => vermelho.
-      - name: Aggregar fatias + guard anti-verde-cego (total)
+      # COBERTURA POR ARQUIVO (sem contagem cravada): esperado recomputado com discoverPostgresSuites
+      # (mesma descoberta do runner). União do que cada fatia declara (`# file`) == esperado, nome a
+      # nome; `# tests` é só log; pulos com orçamento nomeado 0 (o runner já exige skip 0 por arquivo).
+      - name: Aggregar fatias + guard anti-verde-cego (cobertura por arquivo)
         run: |
           for p in 1 2 3 4; do
             test -f "parts/postgres-part-$p/postgres-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
           done
           node scripts/verify-partition-summary.mjs \
-            --expected-parts 4 --expected-tests 4005 --expected-files 637 --skip-budget 0 --expected-skipped 0 \
+            --expected-parts 4 --discovery postgres --skip-budget 0 \
             parts/postgres-part-1/postgres-part-1.tap \
             parts/postgres-part-2/postgres-part-2.tap \
             parts/postgres-part-3/postgres-part-3.tap \

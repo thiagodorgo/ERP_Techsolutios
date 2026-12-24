@@ -61,6 +61,9 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
     const slices = partitionFiles(files, weights, part.total);
     files = slices[part.index];
     console.log(`[postgres-suite] fatia ${part.index + 1}/${part.total}: ${files.length}/${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`);
+    // Lista EXATA que esta fatia vai executar (e passar ao `node --test` arquivo a arquivo),
+    // gravada no TAP para o agregador conferir cobertura por arquivo (sem contagem cravada).
+    for (const file of files) console.log(`# file ${file}`);
   }
   const results = new Array(files.length);
   let cursor = 0;
@@ -88,7 +91,6 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
   );
   console.log(`1..${totals.tests}`);
   for (const key of ["tests", "pass", "fail", "cancelled", "skipped", "todo"]) console.log(`# ${key} ${totals[key]}`);
-  console.log(`# files ${results.length}`);
   return { ok: failures.length === 0, failures, results, totals };
 }
 

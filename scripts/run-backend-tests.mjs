@@ -413,6 +413,10 @@ function main(argv = process.argv.slice(2)) {
       `[run-backend-tests] fatia ${part.index + 1}/${part.total}: ${files.length} arquivo(s) · ` +
         `suíte completa ${slices.reduce((n, s) => n + s.length, 0)} arquivo(s)`,
     );
+    // Lista EXATA que esta fatia passa ao `node --test`, gravada no TAP (stdout) para o agregador
+    // conferir a cobertura por arquivo (nenhuma contagem cravada). Vai ANTES do spawn: fica no topo
+    // do TAP, antes da saída do processo filho.
+    for (const file of files) process.stdout.write(`# file ${file}\n`);
   }
 
   console.error(`[run-backend-tests] ${files.length} arquivo(s) de teste — executando...`);
