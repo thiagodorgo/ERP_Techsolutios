@@ -1,8 +1,10 @@
 {
-  "description": "Tempo (ms) por arquivo de teste, medido do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]). Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
+  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
   "reserve_db_ms": 12000,
   "reserve_non_db_ms": 2000,
   "files": {
+    "tests/wo-leitura-census-guard.test.ts": 242340,
+    "tests/san3-05-acessos-de-plataforma-guard.test.ts": 167708,
     "tests/access-profiles-screen-migration-drill-db.test.ts": 50,
     "tests/ass-02-plans-atomico-db.test.ts": 1592,
     "tests/ass-08c-estorno-manual-db.test.ts": 18039,
