@@ -10,7 +10,7 @@
 // nome: nenhum faltando, nenhum repetido, nenhum sobrando. O total de testes (`# tests`) vira
 // INFORMAÇÃO de log — não é mais gate; um arquivo novo ou removido não quebra nenhum número
 // escrito. O piso é por ARQUIVO: arquivo da lista sem nenhum teste executado é vermelho (backend:
-// ponto top-level do TAP nomeado pelo caminho; postgres: linha `[postgres-suite] ok <arquivo>`).
+// evento de conclusão por arquivo e ponto top-level para arquivos vazios; postgres: linha `[postgres-suite] ok <arquivo>`).
 // Pulados: orçamento NOMEADO (o mesmo que os runners já têm — SKIP_BUDGET_DB=2 no servidor, zero
 // no postgres), conferido por fatia e na soma, SEM exigir igualdade.
 //
@@ -35,6 +35,7 @@ import {
   evaluateDbSkipBudget,
   expandTestFiles,
   findSilentTestFiles,
+  findUnreportedTestFiles,
 } from "./run-backend-tests.mjs";
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -157,7 +158,7 @@ export function verifySlices(
 
     // Piso por arquivo: arquivo da lista sem nenhum teste executado é vermelho (se o TAP der para medir).
     if (discovery === "backend") {
-      const silent = findSilentTestFiles(s.text, s.files, repoRoot);
+      const silent = [...new Set([...findSilentTestFiles(s.text, s.files, repoRoot), ...findUnreportedTestFiles(s.text, s.files, repoRoot)])];
       for (const file of silent) note(`arquivo sem nenhum teste executado: ${file} (fatia ${i + 1})`);
     } else if (discovery === "postgres") {
       const status = postgresOkStatus(s.text);

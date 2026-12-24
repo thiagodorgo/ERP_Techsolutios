@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -35,7 +36,7 @@ const TESTS_DIR = path.join(REPO_ROOT, "tests");
 function slice(
   files: string[],
   over: Partial<Record<"tests" | "pass" | "fail" | "skipped" | "todo" | "cancelled", number>> = {},
-  text = "",
+  text = files.map((file) => `# executed ${file}`).join("\n"),
 ) {
   return {
     label: `fatia`,
@@ -238,7 +239,7 @@ test("cobertura exata em 4 fatias = VERDE (total de testes é só log, não gate
 
 test("backend: arquivo declarado sem nenhum teste executado = VERMELHO, com o nome", () => {
   // Ponto top-level do TAP nomeado pelo caminho + `# suites 0` = arquivo que não registrou teste.
-  const tapDeMudo = ["TAP version 13", "ok 1 - tests/mudo.test.ts", "# tests 1", "# suites 0", "# pass 1", "# fail 0", ""].join("\n");
+  const tapDeMudo = ["TAP version 13", "ok 1 - tests/mudo.test.ts", "# executed tests/mudo.test.ts", "# tests 1", "# suites 0", "# pass 1", "# fail 0", ""].join("\n");
   const result = verifySlices(
     [slice(["tests/mudo.test.ts"], { tests: 1, pass: 1 }, tapDeMudo)],
     { expectedFiles: ["tests/mudo.test.ts"], discovery: "backend", env: SEM_BANCO },
@@ -281,4 +282,35 @@ test("postgres: fatia com todos os arquivos `ok` = VERDE (piso por arquivo satis
   const parsed = parseSliceText(tapOk, "pg.tap");
   const result = verifySlices([parsed], { expectedFiles: ["tests/a-db.test.ts", "tests/b-db.test.ts"], discovery: "postgres", env: COM_BANCO, skipBudget: 0 });
   assert.equal(result.ok, true, result.problems.join(" | "));
+});
+test("backend: arquivo declarado mas ausente de todos os resultados do processo = VERMELHO", () => {
+  const tap = [
+    "TAP version 13",
+    "# file tests/a.test.ts",
+    "# file tests/omitido.test.ts",
+    "ok 1 - teste presente",
+    "# executed tests/a.test.ts",
+    "# tests 1", "# pass 1", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0", "",
+  ].join("\n");
+  const result = verifySlices([parseSliceText(tap)], {
+    expectedFiles: ["tests/a.test.ts", "tests/omitido.test.ts"], discovery: "backend", env: SEM_BANCO,
+  });
+  assert.equal(result.ok, false, "declaração não é prova de execução");
+  assert.ok(result.problems.some((p) => p.includes("tests/omitido.test.ts") && p.includes("sem nenhum teste")));
+});
+
+test("backend: runner real registra conclusão das duas fixtures e agregador confere", () => {
+  const fixtures = ["a", "b"].map((name) => `tests/fixtures/ci-partition-execution/${name}.fixture.mjs`);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.DATABASE_URL;
+  const run = spawnSync(process.execPath, [path.join(REPO_ROOT, "scripts/run-backend-tests.mjs"), "--part", "1/1", ...fixtures], {
+    cwd: REPO_ROOT, env, encoding: "utf8", timeout: 60_000,
+  });
+  assert.equal(run.error, undefined, run.error?.message);
+  const result = verifySlices([parseSliceText(run.stdout)], {
+    expectedFiles: fixtures, discovery: "backend", env: SEM_BANCO,
+  });
+  assert.equal(result.ok, true, result.problems.join(" | "));
+  assert.equal(run.status, 0, run.stderr);
 });

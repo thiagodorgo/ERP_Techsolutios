@@ -183,6 +183,16 @@ export function findSilentTestFiles(tapOutput, files, repoRoot = ".") {
   return mudos;
 }
 
+/** Arquivos passados que não produziram evento de conclusão do processo de arquivo. */
+export function findUnreportedTestFiles(tapOutput, files, repoRoot = ".") {
+  const key = (value) => normalizeTapPath(path.resolve(repoRoot, value));
+  const completed = new Set();
+  for (const match of String(tapOutput ?? "").matchAll(/^# executed (.+)$/gm)) {
+    completed.add(key(match[1].trim()));
+  }
+  return files.filter((file) => !completed.has(key(file)));
+}
+
 /** O default da CI (job `backend`) e o default do `env.ts`. O runner não inventa um terceiro. */
 const PERSISTENCE_FALLBACK = "memory";
 
@@ -427,7 +437,7 @@ function main(argv = process.argv.slice(2)) {
       "--test",
       "--import",
       "tsx",
-      "--test-reporter=tap",
+      `--test-reporter=${pathToFileURL(path.join(repoRoot, "scripts", "backend-test-reporter.mjs")).href}`,
       "--test-reporter-destination=stdout",
       ...files,
     ],
@@ -492,6 +502,12 @@ function main(argv = process.argv.slice(2)) {
           "não dá para saber quanto — testes que não rodaram não aparecem como falha. Sair 0 aqui é " +
           "publicar um denominador que a execução não sustenta (P-O6R-B02-RUNNER-SUMICO-SEM-SKIP).",
       );
+      process.exit(childExit === 0 ? 1 : childExit);
+    }
+
+    const unreported = findUnreportedTestFiles(tap, files, repoRoot);
+    if (unreported.length > 0) {
+      console.error(`[run-backend-tests] arquivo sem resultado de execução: ${unreported.join(", ")}`);
       process.exit(childExit === 0 ? 1 : childExit);
     }
 
