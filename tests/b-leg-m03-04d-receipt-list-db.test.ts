@@ -173,11 +173,11 @@ if (!connectionString) {
     const newer = new Date(Date.now() - 10 * 60_000);
     const older = new Date(Date.now() - 40 * 60_000);
     // O mais novo entra primeiro: a ordem da lista vem da data do pagamento, não da ordem de gravação.
-    const pxNew = await settle(ao, px, a.account, "150.00", "cash", newer);
+    const pxNew = await settle(ao, px, a.account, "150.00", "boleto", newer);
     const pxOld = await settle(ao, px, a.account, "40.50", "pix", older);
     const px2Only = await settle(ao, px2, a.account, "70.00", "card", newer);
-    const pyOnly = await settle(ao, py, a.account, "80.00", "cash", newer);
-    const pbOnly = await settle(b1, pb, b.account, "90.00", "cash", newer);
+    const pyOnly = await settle(ao, py, a.account, "80.00", "boleto", newer);
+    const pbOnly = await settle(b1, pb, b.account, "90.00", "boleto", newer);
     return { tenantId: a.tenantId, a1, a2, ao, b1, px, px2, px3, py, pb, newer, older, pxNew, pxOld, px2Only, pyOnly, pbOnly };
   }
 
@@ -193,7 +193,7 @@ if (!connectionString) {
     for (const item of own.body.data as Json[]) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 6 chaves do contrato");
     assert.deepEqual(own.body, {
       data: [
-        { id: w.pxNew, paidAt: w.newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash", reversedAt: null },
+        { id: w.pxNew, paidAt: w.newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "boleto", reversedAt: null },
         { id: w.pxOld, paidAt: w.older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix", reversedAt: null },
       ],
     });

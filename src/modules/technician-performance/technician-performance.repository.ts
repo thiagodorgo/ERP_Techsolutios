@@ -19,7 +19,7 @@ export interface TechnicianPerformanceRepository {
 export class InMemoryTechnicianPerformanceRepository implements TechnicianPerformanceRepository {
   async getPerformance(input: TechnicianPerformanceInput): Promise<TechnicianPerformanceResult> {
     const repository = getMemoryWorkOrderRepositoryForTests();
-    const result = await repository.list({ tenantId: input.tenantId, limit: FULL_SCAN_LIMIT, offset: 0 });
+    const result = await repository.list({ ...input.readScope, tenantId: input.tenantId, limit: FULL_SCAN_LIMIT, offset: 0 });
 
     const rows: WorkOrderPerformanceRow[] = result.items
       .filter((workOrder) => Boolean(workOrder.assignedUserId))

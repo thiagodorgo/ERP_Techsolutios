@@ -965,6 +965,7 @@ function installRevertFetch(server: RevertServer) {
     if (path === `/impound-processes/${PID}/release`) {
       return server.release ? json(200, { data: server.release, checks: [] }) : apiError(404, "release_not_found");
     }
+    if (path.endsWith("/legacy-billed-period")) return json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
     return apiError(404, "rota_nao_prevista_no_teste");
   }) as typeof fetch;
 }

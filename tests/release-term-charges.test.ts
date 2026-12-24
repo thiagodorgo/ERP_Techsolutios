@@ -46,8 +46,9 @@ function headers(tenantId: string, role: Role): Record<string, string> {
   };
 }
 
-async function get(path: string, tenantId: string, role: Role) {
-  const response = await fetch(`${baseUrl}/api/v1${path}`, { headers: headers(tenantId, role) });
+async function get(path: string, tenantId: string, role: Role, without?: string) {
+  const kept = without ? { "x-permissions": ROLE_PERMISSIONS[role].filter((key) => key !== without).join(",") } : {};
+  const response = await fetch(`${baseUrl}/api/v1${path}`, { headers: { ...headers(tenantId, role), ...kept } });
   const text = await response.text();
   return { status: response.status, text, body: JSON.parse(text) as Record<string, any> };
 }
@@ -210,13 +211,13 @@ test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o 
   const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
   const readers = roles.filter((role) => ROLE_PERMISSIONS[role].includes("impound:read") && ROLE_PERMISSIONS[role].includes("release:process"));
   assert.deepEqual([...readers].sort(), [...TERM_READERS].sort());
-  // A resposta A não muda o catálogo: o operador de pátio lê o termo sem ler encargos.
-  assert.equal(ROLE_PERMISSIONS.legacy_yard_operator.includes("charging:read"), false);
+  // B-OPERADOR-VE-DEBITOS-LIBERACAO: os 9 leem encargos; o Operador de pátio vê os mesmos valores que os outros.
+  assert.deepEqual(readers.filter((role) => !ROLE_PERMISSIONS[role].includes("charging:read")), []);
   const reference = (await getTerm(x1.processId)).body.data.charges;
   assert.ok(reference.items.length > 0);
-  // B-GRV-VALOR-SEM-PERMISSAO — referência redigida: mesma forma do termo, campos de VALOR em null. É o que
-  // deve ver quem lê o termo SEM charging:read (o operador de pátio). Decisão do dono: o operador de pátio vê o
-  // termo, sem recibos e sem valores (itens preservados: nome, quantidade, período, observação).
+  // B-GRV-VALOR-SEM-PERMISSAO — referência redigida: mesma forma do termo, campos de VALOR em null. É o que vê quem lê
+  // o termo SEM charging:read (itens preservados: nome, quantidade, período, observação). Hoje nenhum perfil está assim;
+  // quem fica assim é a pessoa com charging:read negada, medida no fim do teste.
   const redactedReference = {
     ...reference,
     items: reference.items.map((item: Record<string, unknown>) => ({ ...item, unitAmount: null, total: null })),
@@ -227,10 +228,7 @@ test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o 
     const got = await getTerm(x1.processId, ORG_A, role);
     if (readers.includes(role)) {
       assert.equal(got.status, 200, role);
-      // NÃO é asserção mais fraca: quem tem charging:read confere a referência cheia; quem não tem confere a
-      // forma redigida EXATA. Os 8 papéis com charging:read mantêm deepEqual contra `reference` (inalterados).
-      const expected = ROLE_PERMISSIONS[role].includes("charging:read") ? reference : redactedReference;
-      assert.deepEqual(got.body.data.charges, expected, role);
+      assert.deepEqual(got.body.data.charges, reference, role);
     } else {
       for (const sentinel of ["Remoção leve A", "Desconto combinado", "150.00"]) assert.equal(got.text.includes(sentinel), false, `${role}: ${sentinel}`);
       assert.equal(got.status, 403, role);
@@ -241,12 +239,12 @@ test("T-F2c-09: os 9 papéis que leem o termo recebem os itens (P-F2c-2 = A); o 
   assert.equal(yardOperator.status, 200);
   assert.equal(yardOperator.body.data.charges.observation, "Remoção com guincho leve / Desconto combinado");
   assert.equal(yardOperator.body.data.charges.items[0].name, "Remoção leve A");
-  // B-GRV-VALOR-SEM-PERMISSAO — o termo continua saindo para o operador de pátio, SEM campos de valor.
-  assert.equal(yardOperator.body.data.charges.items[0].unitAmount, null);
-  assert.equal(yardOperator.body.data.charges.items[0].total, null);
-  assert.equal(yardOperator.body.data.charges.total, null);
-  assert.equal(yardOperator.body.data.charges.currency, null);
-  assert.equal(yardOperator.body.data.amount.receivedTotal, null);
+  assert.deepEqual(yardOperator.body.data, (await getTerm(x1.processId, ORG_A, "legacy_release_operator")).body.data, "o mesmo termo da Liberação");
+  // A mesma pessoa SEM charging:read: o termo continua saindo, sem campos de valor (o cabeçalho só retira permissão).
+  const denied = await get(`/impound-processes/${x1.processId}/release/term`, ORG_A, "legacy_yard_operator", "charging:read");
+  assert.equal(denied.status, 200);
+  assert.deepEqual(denied.body.data.charges, redactedReference);
+  assert.equal(denied.body.data.amount.receivedTotal, null);
 });
 
 test("T-F2c-11: outra organização e outro pátio dão 404 sem dado e sem chamar o leitor", async () => {
@@ -280,14 +278,20 @@ test("T-F2c-11: outra organização e outro pátio dão 404 sem dado e sem chama
   assert.equal(ownB.body.data.charges.items[0].name, "ITEM_B_TERMO");
 });
 
-test("T-F2c-12: as rotas de cobrança seguem fechadas para o operador de pátio", async () => {
+test("T-F2c-12: o operador de pátio lê as cobranças como a Liberação, e o recibo segue fechado", async () => {
   for (const path of ["charges", "charges/statement", "charge-comments"]) {
+    const [mine, release] = await Promise.all((["legacy_yard_operator", "legacy_release_operator"] as Role[]).map((role) => get(`/impound-processes/${x1.processId}/${path}`, ORG_A, role)));
+    assert.equal(mine!.status, 200, path);
+    for (const got of [mine!, release!]) delete got.body.asOf; // a hora da leitura
+    assert.deepEqual(mine!.body, release!.body, path);
+  }
+  for (const path of ["settlement-receipts", `settlement-receipt/${randomUUID()}`]) {
     const got = await get(`/impound-processes/${x1.processId}/${path}`, ORG_A, "legacy_yard_operator");
     for (const sentinel of ["Remoção leve A", "Desconto combinado", "150.00"]) assert.equal(got.text.includes(sentinel), false, `${path}: ${sentinel}`);
     assert.equal(got.status, 403, path);
     assert.equal("data" in got.body, false, path);
-    // Controle positivo: quem lê encargos abre a mesma rota.
-    assert.equal((await get(`/impound-processes/${x1.processId}/${path}`, ORG_A, "manager")).status, 200, path);
+    // Controle positivo: quem lê o recibo passa pela mesma permissão.
+    assert.notEqual((await get(`/impound-processes/${x1.processId}/${path}`, ORG_A, "manager")).status, 403, path);
   }
 });
 

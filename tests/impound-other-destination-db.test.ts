@@ -8,13 +8,14 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-05 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
 
 type Json = Record<string, any>;
 
-test("T-05: rota real transfere entre patios numa unica passagem ligada e destino externo nao reabre custodia", async () => {
+test("T-05: rota real recusa a troca de patio sem gravar e destino externo nao reabre custodia", async () => {
   const admin = createPrismaClient(connectionString);
   const role = await createEphemeralRole(admin, connectionString);
   let server: Server | undefined;
@@ -138,7 +139,7 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
       "x-tenant-id": tenant.id,
       "x-user-id": user.id,
       "x-role": "manager",
-      "x-permissions": "impound:read,impound:transition",
+      "x-permissions": "impound:read,impound:transition,release:approve",
     };
 
     const localResponse = await fetch(`${baseUrl}/api/v1/impound-processes/${local.process.id}/exits`, {
@@ -153,7 +154,7 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
       }),
     });
     const localBody = (await localResponse.json()) as Json;
-    assert.equal(localResponse.status, 201, JSON.stringify(localBody));
+    assert.deepEqual([localResponse.status, localBody.error?.reason], [409, "yard_transfer_unavailable"], JSON.stringify(localBody));
 
     const [sourceAfter, destinationAfter, linked, exits, audits] = await Promise.all([
       admin.yardSpot.findUnique({ where: { id: local.spot.id } }),
@@ -165,23 +166,9 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
         tenant.id,
       ),
     ]);
-    assert.equal(sourceAfter?.status, "FREE");
-    assert.equal(sourceAfter?.current_process_id, null);
-    assert.equal(linked.length, 1, "uma unica passagem ligada foi criada");
-    assert.equal(linked[0]?.yard_id, destinationYard.id);
-    assert.equal(linked[0]?.origin_process_id, local.process.id);
-    assert.equal(destinationAfter?.status, "OCCUPIED");
-    assert.equal(destinationAfter?.current_process_id, linked[0]?.id);
-    assert.equal(exits.length, 1, "um unico ato final foi gravado");
-    assert.equal(audits.length, 1, "a rota grava uma auditoria para o ato final");
-    const forbiddenAuditKeys = ["court_case_number", "courtCaseNumber", "destinationRef", "reason", "tenantId", "tenant_id"];
-    for (const key of forbiddenAuditKeys) {
-      assert.equal(key in audits[0]!.metadata, false, `a auditoria nao pode carregar ${key}`);
-    }
-    const occupiedForPair = await admin.yardSpot.count({
-      where: { tenant_id: tenant.id, status: "OCCUPIED", current_process_id: { in: [local.process.id, linked[0]!.id] } },
-    });
-    assert.equal(occupiedForPair, 1, "origem e passagem ligada nunca ficam em duas vagas simultaneamente");
+    assert.deepEqual([sourceAfter?.status, sourceAfter?.current_process_id], ["OCCUPIED", local.process.id], "o veiculo continua na vaga dele");
+    assert.equal(destinationAfter?.status, "FREE");
+    assert.deepEqual([linked.length, exits.length, audits.length], [0, 0, 0], "nem passagem nova, nem ato, nem auditoria");
 
     const beforeMismatch = await admin.impoundProcess.findUniqueOrThrow({ where: { id: mismatch.process.id } });
     const mismatchResponse = await fetch(`${baseUrl}/api/v1/impound-processes/${mismatch.process.id}/exits`, {
@@ -196,8 +183,8 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
       }),
     });
     const mismatchBody = (await mismatchResponse.json()) as Json;
-    assert.equal(mismatchResponse.status, 400, JSON.stringify(mismatchBody));
-    assert.equal(mismatchBody.error?.reason, "destination_spot_yard_mismatch");
+    assert.equal(mismatchResponse.status, 409, JSON.stringify(mismatchBody));
+    assert.equal(mismatchBody.error?.reason, "yard_transfer_unavailable");
 
     const observer = createPrismaClient(connectionString);
     try {
@@ -228,6 +215,7 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
         destination_ref: "REF-EXTERNA-T05",
         exit_at: new Date().toISOString(),
         reason: "Entrega a orgao externo",
+        ...(await authorizedExit({ tenantId: tenant.id }, external.process.id, admin)),
       }),
     });
     assert.equal(externalResponse.status, 201, await externalResponse.text());
@@ -236,6 +224,14 @@ test("T-05: rota real transfere entre patios numa unica passagem ligada e destin
       0,
       "destino externo nao abre passagem local",
     );
+    const [externalAudit, ...moreAudits] = await admin.$queryRawUnsafe<Array<{ metadata: Record<string, unknown> }>>(
+      `SELECT metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'impound.exit_to_other_destination'`,
+      tenant.id,
+    );
+    assert.ok(externalAudit && moreAudits.length === 0, "a rota grava uma auditoria para o ato final");
+    for (const key of ["court_case_number", "courtCaseNumber", "destinationRef", "reason", "tenantId", "tenant_id", "reference", "issuerName", "issuerBody"]) {
+      assert.equal(key in externalAudit.metadata, false, `a auditoria nao pode carregar ${key}`);
+    }
     const externalSpot = await admin.yardSpot.findUnique({ where: { id: external.spot.id } });
     assert.equal(externalSpot?.status, "FREE");
     assert.equal(externalSpot?.current_process_id, null);

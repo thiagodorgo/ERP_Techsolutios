@@ -29,7 +29,10 @@ if (!connectionString) {
           (${tenantA.id}::uuid,'Ativo','Rua A',true),(${tenantA.id}::uuid,'Inativo','Rua I',false)
         RETURNING id,active
       `;
-      return { credentialId: credential.id, active: yards.find((y) => y.active)!.id, inactive: yards.find((y) => !y.active)!.id };
+      const [service] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO service_catalog (tenant_id,name) VALUES (${tenantA.id}::uuid,'Remoção') RETURNING id
+      `;
+      return { serviceId: service.id, credentialId: credential.id, active: yards.find((y) => y.active)!.id, inactive: yards.find((y) => !y.active)!.id };
     });
     const [yardB] = await withTenantRls(admin, tenantB.id, (tx) => tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO yards (tenant_id,name,address,active) VALUES (${tenantB.id}::uuid,'Outro','Rua B',true) RETURNING id
@@ -37,17 +40,18 @@ if (!connectionString) {
     const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 2 }));
     try {
       const repository = new PrismaAuthorityRemovalRepository(role.client);
-      const base = { tenantId: tenantA.id, credentialId: seed.credentialId, legalBasis: "Teste", removalServiceCatalogId: null, requestedAt: new Date() };
+      const base = { tenantId: tenantA.id, credentialId: seed.credentialId, legalBasis: "Teste", removalServiceCatalogId: seed.serviceId, requestedAt: new Date() };
       for (const [yardId, plate] of [[yardB.id, "BAD1A11"], [seed.inactive, "BAD2A22"], [randomUUID(), "BAD3A33"]] as const) {
         assert.deepEqual(await repository.createRemoval({ ...base, yardId, plate }), { created: false, originated: false, rejected: "invalid_yard" });
       }
       assert.equal(await count(admin, tenantA.id), 0);
-      assert.deepEqual(await repository.createRemoval({ ...base, yardId: seed.active, plate: "OKA1A11" }), { created: true, originated: false, workOrderId: undefined });
-      assert.deepEqual(await repository.createRemoval({ ...base, plate: "OKB2B22" }), { created: true, originated: false, workOrderId: undefined });
+      const accepted = await repository.createRemoval({ ...base, yardId: seed.active, plate: "OKA1A11" });
+      assert.deepEqual([accepted.created, accepted.originated], [true, true]);
+      assert.deepEqual(await repository.createRemoval({ ...base, plate: "OKB2B22" }), { created: false, originated: false, rejected: "yard_unavailable" });
       const rows = await admin.$queryRawUnsafe<Array<{ plate: string; yard_id: string | null }>>(
         "SELECT plate,yard_id FROM authority_removal_requests WHERE tenant_id=$1::uuid ORDER BY plate", tenantA.id,
       );
-      assert.deepEqual(rows, [{ plate: "OKA1A11", yard_id: seed.active }, { plate: "OKB2B22", yard_id: null }]);
+      assert.deepEqual(rows, [{ plate: "OKA1A11", yard_id: seed.active }]);
     } finally {
       await role.drop();
       await cleanTenant(admin, tenantA.id);
@@ -64,6 +68,9 @@ async function count(admin: PrismaClient, tenantId: string): Promise<number> {
 async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void> {
   await withTenantRls(admin, tenantId, async (tx) => {
     await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.workOrderEvent.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
   });

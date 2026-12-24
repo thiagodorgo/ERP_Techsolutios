@@ -102,6 +102,7 @@ export function SpotPickerModal({
   processId,
   mode,
   fromSpotId,
+  currentYardId,
   context,
   onClose,
   onDone,
@@ -109,6 +110,8 @@ export function SpotPickerModal({
   readonly processId: string;
   readonly mode: "allocate" | "move";
   readonly fromSpotId?: string | null;
+  /** Pátio em que o veículo já está: só ele é oferecido. Vazio enquanto está em remoção ou sem pátio. */
+  readonly currentYardId?: string | null;
   readonly context: ProcessesApiContext;
   readonly onClose: () => void;
   readonly onDone: () => void;
@@ -132,7 +135,9 @@ export function SpotPickerModal({
     setYardsError(null);
     void listYardsFromApi(context, { limit: 100 })
       .then((data) => {
-        if (active) setYards(data.items);
+        if (!active) return;
+        setYards(currentYardId ? data.items.filter((yard) => yard.id === currentYardId) : data.items);
+        if (currentYardId) setYardId(currentYardId);
       })
       .catch(() => {
         if (!active) return;
@@ -145,7 +150,7 @@ export function SpotPickerModal({
     return () => {
       active = false;
     };
-  }, [context, yardsReload]);
+  }, [context, currentYardId, yardsReload]);
 
   useEffect(() => {
     if (!yardId) {
@@ -259,6 +264,8 @@ export function messageFor(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.reason === "exit_blocked_by_renajud") return "Veículo com Renajud ativo não pode mudar de pátio. Escolha uma vaga neste mesmo pátio.";
     if (err.reason === "spot_process_mismatch") return "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.";
+    if (err.reason === "yard_transfer_unavailable") return "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.";
+    if (err.reason === "process_left_yard") return "O veículo já saiu do pátio e não ocupa vaga. Atualize a tela.";
     if (err.status === 409) return "A vaga não está mais livre ou o processo já está estacionado. Recarregue e tente novamente.";
     if (err.status === 422) return "Movimentação não permitida para o estado atual do processo.";
     return err.safeMessage;

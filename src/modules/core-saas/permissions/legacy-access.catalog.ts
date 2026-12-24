@@ -358,7 +358,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     key: "legacy_yard_operator",
     name: "Operador de pátio",
     kind: "principal",
-    permissions: YARD_WORK,
+    // Vê o que o veículo deve (cobranças e extrato); não recebe, não lança e não vê recibo. Fora de YARD_WORK de propósito.
+    permissions: [...YARD_WORK, "charging:read", "screen:impound_charges"],
   },
   {
     key: "legacy_release_operator",

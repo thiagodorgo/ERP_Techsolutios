@@ -240,11 +240,13 @@ if (!connectionString) {
         (await sql<{ u: string | null }>("SELECT assigned_user_id::text AS u FROM work_orders WHERE id = $1::uuid", osId))[0]?.u ?? null;
       const statusDoDespacho = async (dispatchId: string) =>
         (await sql<{ s: string }>("SELECT status AS s FROM field_dispatches WHERE id = $1::uuid", dispatchId))[0]?.s;
-      // 404 sem escrita: forma igual à da OS inexistente e as contagens da organização A intactas.
-      const esperar404SemEscrita = async (rotulo: string, chamada: () => Promise<Resp>) => {
+      // 404 sem escrita: forma igual à da OS inexistente e as contagens da organização A intactas. Mexer num despacho que já
+      // existe responde como o DESPACHO inexistente (B-SEG-OS-PATIO, F3).
+      const DESPACHO_NAO_ENCONTRADO = { ...NAO_ENCONTRADO, code: "FIELD_DISPATCH_NOT_FOUND" };
+      const esperar404SemEscrita = async (rotulo: string, chamada: () => Promise<Resp>, esperado = NAO_ENCONTRADO) => {
         const antes = await contagem();
         const r = await chamada();
-        assert.deepEqual(forma(r), NAO_ENCONTRADO, `${rotulo}: ${r.text}`);
+        assert.deepEqual(forma(r), esperado, `${rotulo}: ${r.text}`);
         assert.deepEqual(await contagem(), antes, `${rotulo}: houve escrita depois do 404`);
       };
       const esperarCriado = async (rotulo: string, chamada: () => Promise<Resp>) => {
@@ -318,8 +320,9 @@ if (!connectionString) {
         assert.equal(await responsavel(osRascunho1), tecnicoA);
         const osRascunho2 = await novaOs(A, { unidade: EA.unidade2 });
         const rascunho2 = await esperarCriado("rascunho no pátio 2 (gestor)", () => despachar(gestorA, osRascunho2, "draft"));
-        await esperar404SemEscrita("YARD alheio (ativação)", () => ativar(opYard1, rascunho2));
-        await esperar404SemEscrita("BRANCH de outra filial (ativação)", () => ativar(opBranch1, rascunho2));
+        await esperar404SemEscrita("YARD alheio (ativação)", () => ativar(opYard1, rascunho2), DESPACHO_NAO_ENCONTRADO);
+        assert.deepEqual(forma(await ativar(opYard1, randomUUID())), DESPACHO_NAO_ENCONTRADO);
+        await esperar404SemEscrita("BRANCH de outra filial (ativação)", () => ativar(opBranch1, rascunho2), DESPACHO_NAO_ENCONTRADO);
         assert.equal(await statusDoDespacho(rascunho2), "draft");
         assert.equal(await responsavel(osRascunho2), null);
       });
@@ -342,12 +345,15 @@ if (!connectionString) {
         await esperarCriado("BRANCH da filial 2", () => despachar(opBranch2, osDaEquipe));
       });
 
-      await t.test("B-MAPA-OPERADOR-ALOCA db: papel misto com outra fonte de field_dispatch:create mantém o poder; operator com papel sem a chave segue restrito", async () => {
+      await t.test("B-MAPA-OPERADOR-ALOCA db: papel misto aloca só nos pátios da pessoa (B-SEG-OS-PATIO, F3); operator com papel sem a chave segue restrito", async () => {
         for (const outro of ["manager", "field_dispatcher", "tenant_admin"] as const) {
           const ator = await usuario(A, `misto-${outro}`, ["operator", outro]);
           await definirEscopo(ator, [{ type: "YARD", id: EA.patio1 }]);
+          const alheia = await novaOs(A, { unidade: EA.unidade2 });
+          await esperar404SemEscrita(`[operator, ${outro}] em pátio alheio`, () => despachar(ator, alheia));
+          await definirEscopo(ator, [{ type: "ORGANIZATION" }]);
           const antes = await contagem();
-          await esperarCriado(`[operator, ${outro}] em pátio alheio`, async () => despachar(ator, await novaOs(A, { unidade: EA.unidade2 })));
+          await esperarCriado(`[operator, ${outro}] com a empresa inteira`, () => despachar(ator, alheia));
           const depois = await contagem();
           assert.equal(depois.despachos, antes.despachos + 1, `[operator, ${outro}]: um despacho`);
         }
@@ -365,7 +371,7 @@ if (!connectionString) {
         const rascunho = await esperarCriado("rascunho legítimo no pátio 1", () => despachar(ator, os, "draft"));
         // O acesso encolhe: o pátio 1 sai, o pátio 2 entra.
         await definirEscopo(ator, [{ type: "YARD", id: EA.patio2 }]);
-        await esperar404SemEscrita("ativação fora do recorte", () => ativar(ator, rascunho));
+        await esperar404SemEscrita("ativação fora do recorte", () => ativar(ator, rascunho), DESPACHO_NAO_ENCONTRADO);
         assert.equal(await statusDoDespacho(rascunho), "draft", "o rascunho saiu de draft");
         assert.equal(await responsavel(os), null, "a OS foi atribuída");
       });

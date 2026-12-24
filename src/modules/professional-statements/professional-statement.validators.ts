@@ -1,4 +1,4 @@
-import { deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
+import { deriveCompetencia, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-item.shape.js";
 import {
   PROFESSIONAL_STATEMENT_DIRECTIONS,
@@ -195,8 +195,18 @@ export function parseFilterToken(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();
 }
 
-export function parseOptionalFilterDate(value: unknown): Date | undefined {
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// Filtro de PERÍODO do extrato (from/to sobre due_date) — LENIENTE: valor desconhecido simplesmente não casa.
+// Data pura "YYYY-MM-DD" é o DIA DE SÃO PAULO (P-EXTRATO-PROF-FILTRO-UTC): from às 00:00 BR e to às 23:59:59.999 BR
+// (senão o "to" cortava os vencimentos do fim do dia e o "from" vazava a véspera). Instante com hora/fuso vale como veio.
+export function parseOptionalFilterDate(value: unknown, field: "from" | "to"): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "string" && DATE_ONLY_PATTERN.test(value.trim())) {
+    const anchored = parseBusinessDate(value);
+    if (Number.isNaN(anchored.getTime())) return undefined;
+    return field === "to" ? endOfBusinessDay(anchored) : anchored;
+  }
   const date = new Date(String(value));
   return Number.isNaN(date.getTime()) ? undefined : date;
 }

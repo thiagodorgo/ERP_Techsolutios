@@ -71,6 +71,7 @@ function installFetch() {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (/^\/work-orders(\?|$)/.test(url)) return json(200, { items: OS_FIXTURE.map(toListDto), pagination: { limit: 20, offset: 0, total: OS_FIXTURE.length } });
+    if (/^\/work-orders\/options\/yards$/.test(url)) return json(200, { data: { yards: [{ id: "patio-1", name: "Pátio Sintético" }] } });
     if (/^\/work-orders\/os-102\/cancel$/.test(url) && init?.method === "POST") return json(200, { data: { ...DETAIL, status: "cancelled", cancellation_reason: "Cliente desistiu.", financial_cancellation_decision: "zero" } });
     if (/^\/work-orders\/os-102\/duplicate$/.test(url) && init?.method === "POST") return json(201, { data: { ...DETAIL, id: "os-900", code: "OS-000900" } });
     if (/^\/work-orders\/os-102\/timeline/.test(url)) return json(200, { data: [] });

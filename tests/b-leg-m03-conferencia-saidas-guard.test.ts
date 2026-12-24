@@ -12,6 +12,7 @@ process.env.LOG_LEVEL = "silent";
 import { getMemoryImpoundRepositoryForTests, ImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { assertLegacyConferenceBeforeExitTx, type LegacyExitDailiesCloser } from "../src/modules/impound/legacy-exit-guard.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO, CA-16 — GUARDA DE FONTE: todo ato que encerra a custódia de um veículo passa pela
 // conferência do sistema antigo. ALCANCE DECLARADO: gravação de `status` FINAL em src/modules/{impound,release,auction}/
@@ -139,7 +140,7 @@ test("saidas: pendente nao sai; promovido e comum saem", async () => {
 test("saidas: outro destino fecha as diarias do veiculo do antigo antes de gravar", async () => {
   resetImpoundRuntimeForTests();
   const repo = getMemoryImpoundRepositoryForTests();
-  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] as ImpoundActorContext["permissions"] };
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:approve"] as ImpoundActorContext["permissions"] };
   const now = new Date();
   const process: ImpoundProcess = {
     id: randomUUID(), tenantId: actor.tenantId, vehicleUnidentified: false, profileId: randomUUID(), status: "ACTIVE_CUSTODY",
@@ -147,14 +148,17 @@ test("saidas: outro destino fecha as diarias do veiculo do antigo antes de grava
   };
   repo.seedProcessForTests(process);
   const calls: unknown[][] = [];
+  const authorization = await authorizedExit(actor, process.id);
   const exit = (result: { hold: boolean; errors: number }) => {
     const closer: LegacyExitDailiesCloser = async (...args) => { calls.push(args); return result; };
     const service = new ImpoundService(repo, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, closer);
-    return service.exitToOtherDestination(actor, process.id, { destination_type: "OTHER", exit_at: now.toISOString(), reason: "Saída de teste" });
+    return service.exitToOtherDestination(actor, process.id, { destination_type: "OTHER", exit_at: now.toISOString(), reason: "Saída de teste", ...authorization });
   };
   await assert.rejects(exit({ hold: true, errors: 0 }), reasonIs("legacy_billed_period_unconfirmed"));
   await assert.rejects(exit({ hold: false, errors: 1 }), reasonIs("legacy_daily_charges_unpostable"));
   assert.equal((await repo.findProcessById(actor.tenantId, process.id))?.status, "ACTIVE_CUSTODY", "recusa não grava");
   assert.equal((await exit({ hold: false, errors: 0 })).process.status, "TRANSFERRED_OUT");
-  assert.deepEqual(calls[2], [actor.tenantId, process.id, now, actor.userId], "fecha até o instante da saída");
+  const [tenantId, processId, until, by] = calls[2]!;
+  assert.deepEqual([tenantId, processId, by], [actor.tenantId, process.id, actor.userId]);
+  assert.ok((until as Date).getTime() >= now.getTime(), "fecha até a hora do registro, não até a data digitada");
 });

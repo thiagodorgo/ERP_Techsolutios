@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,8 +7,10 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
+import '../../../core/sync/sync_user_scope.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -17,9 +21,11 @@ import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_conflict_resolution_service.dart';
 import '../data/work_order_repository.dart';
+import '../data/work_order_yard_options.dart';
 import '../domain/work_order_models.dart';
 import 'checkin_confirm_dialog.dart';
 import 'detalhe_os_view.dart';
+import 'new_work_order_screen.dart';
 import 'registry_assignment_section.dart';
 import 'work_order_operational_map_screen.dart';
 
@@ -442,6 +448,9 @@ class _WorkOrderConflictResolutionPanelState
         // B-SAN3-26 (C26-02, N-02) — chegada recusada pela placa: o cartão mostra o motivo e UMA saída.
         final checkinRedo = conflicts.any(isCheckinRefusalAction);
         if (checkinRedo) return _checkinRedoCard(context, service, conflicts);
+        // B-REQUISITOS-OS-PATIO-APP — a criação voltou por causa do pátio: UMA saída, escolher o pátio.
+        final yardAction = conflicts.where(isYardChoiceConflict).firstOrNull;
+        if (yardAction != null) return _yardCard(context, yardAction);
         final safeMessage = _firstSafeMessage(conflicts);
         final canAcceptServer = conflicts.any(_hasRemoteReference);
 
@@ -516,6 +525,55 @@ class _WorkOrderConflictResolutionPanelState
         );
       },
     );
+  }
+
+  Widget _yardCard(BuildContext context, SyncAction action) {
+    return Card(
+      key: const Key('work-order-yard-conflict-card'),
+      color: Theme.of(context).colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.warning_amber_outlined),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Falta o pátio desta OS',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const OperationalStatusChip(
+                  label: 'Conflito',
+                  status: 'danger',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(yardConflictText(action)),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('work-order-yard-choose'),
+              onPressed: _resolving ? null : () => _chooseYard(action),
+              icon: const Icon(Icons.warehouse_outlined),
+              label: const Text('Escolher o pátio'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseYard(SyncAction action) async {
+    setState(() => _resolving = true);
+    try {
+      await chooseWorkOrderYard(context, ref, action);
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
   }
 
   Widget _checkinRedoCard(
@@ -650,4 +708,127 @@ class _WorkOrderConflictResolutionPanelState
       if (mounted) setState(() => _resolving = false);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// "Escolher o pátio" (B-REQUISITOS-OS-PATIO-APP): a saída do conflito de pátio, aqui e na Sincronização
+// ---------------------------------------------------------------------------
+
+/// A pessoa escolhe, a MESMA ação volta para a fila com o pátio e, com internet, segue na hora. Devolve `true` quando a
+/// escolha foi gravada; [onSynced] roda quando o envio termina.
+///
+/// Tudo o que vem depois do diálogo é lido antes dele: ao gravar, a OS sai de "conflito" e o cartão some da tela.
+Future<bool> chooseWorkOrderYard(
+  BuildContext context,
+  WidgetRef ref,
+  SyncAction action, {
+  VoidCallback? onSynced,
+}) async {
+  final service = ref.read(workOrderConflictResolutionServiceProvider);
+  final repository = ref.read(workOrderRepositoryProvider);
+  final sync = ref.read(autoSyncCoordinatorProvider.notifier);
+  final container = ProviderScope.containerOf(context, listen: false);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  void say(String text) =>
+      messenger?.showSnackBar(SnackBar(content: Text(text)));
+
+  final yard = await showDialog<WorkOrderYardOption>(
+    context: context,
+    builder: (_) => _WorkOrderYardDialog(action: action),
+  );
+  if (yard == null) return false;
+
+  final bool saved;
+  try {
+    saved = await service.chooseYardAndRetry(
+      tenantId: action.tenantId,
+      clientActionId: action.clientActionId,
+      yard: yard,
+    );
+  } on SyncOwnershipError {
+    say('Só quem criou esta OS pode escolher o pátio.');
+    return false;
+  }
+  await repository.refreshLocalState();
+  if (!saved) {
+    say('Esta OS já não espera o pátio.');
+    return false;
+  }
+
+  if (container.read(networkStatusProvider) == NetworkStatus.offline) {
+    say('Pátio guardado. A OS segue quando a internet voltar.');
+    return true;
+  }
+  say('Pátio guardado. Enviando a OS.');
+  unawaited(
+    sync.triggerManual().then((_) async {
+      await repository.refreshLocalState();
+      onSynced?.call();
+    }),
+  );
+  return true;
+}
+
+class _WorkOrderYardDialog extends ConsumerStatefulWidget {
+  const _WorkOrderYardDialog({required this.action});
+
+  final SyncAction action;
+
+  @override
+  ConsumerState<_WorkOrderYardDialog> createState() =>
+      _WorkOrderYardDialogState();
+}
+
+class _WorkOrderYardDialogState extends ConsumerState<_WorkOrderYardDialog> {
+  String? _chosenId;
+
+  @override
+  Widget build(BuildContext context) {
+    final yard = watchWorkOrderYards(ref).effectiveYard(_chosenId);
+    return AlertDialog(
+      title: const Text('Escolher o pátio'),
+      scrollable: true,
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(yardConflictText(widget.action)),
+            const SizedBox(height: 16),
+            WorkOrderYardField(
+              chosenId: _chosenId,
+              onChosen: (id) => setState(() => _chosenId = id),
+              unavailableMessage:
+                  'Não foi possível carregar os seus pátios. Conecte à internet e tente de novo.',
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          key: const Key('work-order-yard-confirm'),
+          onPressed: yard == null
+              ? null
+              : () => Navigator.of(context).pop(yard),
+          child: const Text('Enviar com este pátio'),
+        ),
+      ],
+    );
+  }
+}
+
+/// O motivo do conflito em linguagem de quem usa, com o nome do pátio recusado quando o aparelho o conhece.
+String yardConflictText(SyncAction action) {
+  final name = WorkOrderYardContract.yardNameOf(action.payload);
+  if (action.lastErrorCode == WorkOrderYardContract.yardNotAvailable &&
+      name != null) {
+    return 'O pátio "$name" não está disponível para você. Escolha outro.';
+  }
+  return WorkOrderYardContract.conflictMessage(action.lastErrorCode) ??
+      'Escolha o pátio responsável por esta OS.';
 }

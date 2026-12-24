@@ -129,7 +129,7 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "POST /auth/users/x/reset-password": "FECHADA",
       "POST /auth/users/x/reset-second-factor": "FECHADA",
       "GET /work-orders/vehicle-options": "DA_ORGANIZACAO",
-      "GET /work-orders/x": "ABERTA",
+      "GET /work-orders/x": "SEPARA",
       "GET /financial-cash-sessions/current": "SEPARA",
       "POST /financial-cash-sessions/open": "SEPARA",
       "POST /financial-cash-sessions/x/close": "SEPARA",

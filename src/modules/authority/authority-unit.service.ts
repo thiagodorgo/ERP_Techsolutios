@@ -24,6 +24,11 @@ import { parseCreateUnitBody, parseUpdateUnitBody } from "./authority-unit.valid
 
 type RawRecord = Record<string, unknown>;
 
+// O alcance efetivo é a conta do resto do sistema: administrador da organização sem acesso gravado vale como empresa inteira.
+export type AuthorityUnitScopeReader = UserAccessScopeReader & {
+  readEffectiveReachForTenant?(userId: string, tenantId: string): Promise<EffectiveUserAccessScope>;
+};
+
 // B-LEG-M09-02 — serviço do CRUD de unidades da autoridade (console /api/v1, RBAC authority_units:*).
 // Regras: pai EXISTE no tenant (FK composta tenant-first ⇒ pai de outro tenant é invisível = 404); update
 // NÃO aceita self nem descendente como pai (422, ciclo); desativação é LÓGICA (is_active=false — nunca
@@ -37,7 +42,7 @@ type RawRecord = Record<string, unknown>;
 export class AuthorityUnitService {
   constructor(
     private readonly repository: AuthorityUnitRepository,
-    private readonly scopeReader?: UserAccessScopeReader,
+    private readonly scopeReader?: AuthorityUnitScopeReader,
   ) {}
 
   async create(actor: AuthorityUnitActorContext, body: RawRecord): Promise<AuthorityUnit> {
@@ -75,6 +80,7 @@ export class AuthorityUnitService {
     const parsed = parseUpdateUnitBody(body);
     const current = await this.repository.findById(actor.tenantId, id);
     if (!current) throw this.notFound();
+    if (parsed.defaultYardId === null) throw this.yardRequired(); // CHAMADO-PATIO:retirar
     if (parsed.parentUnitId !== undefined && parsed.parentUnitId !== null) {
       if (parsed.parentUnitId === id) {
         throw new AuthorityUnitError(422, "AUTHORITY_UNIT_CYCLE", "self_parent", "A unit cannot be its own parent.");
@@ -122,11 +128,16 @@ export class AuthorityUnitService {
     if (!this.scopeReader) {
       throw new AuthorityUnitError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
+    if (this.scopeReader.readEffectiveReachForTenant) return this.scopeReader.readEffectiveReachForTenant(actor.userId, actor.tenantId); // CHAMADO-PATIO:alcance
     return resolveActorAccessScope(this.scopeReader, actor);
   }
 
   private orgScopeForbidden(): AuthorityUnitError {
     return new AuthorityUnitError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may change authority units.");
+  }
+
+  private yardRequired(): AuthorityUnitError {
+    return new AuthorityUnitError(422, "AUTHORITY_UNIT_INVALID", "authority_unit_yard_required", "A unidade precisa de um pátio. Escolha outro em vez de retirar.");
   }
 
   private notFound(reason = "not_found", message = "Authority unit was not found."): AuthorityUnitError {
@@ -145,7 +156,7 @@ export function createMemoryAuthorityUnitService(): AuthorityUnitService {
 
 export async function buildPrismaAuthorityUnitService(client: PrismaClient): Promise<AuthorityUnitService> {
   const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
-  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10c wire
+  const scopeReader: AuthorityUnitScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10c wire
   return new AuthorityUnitService(new PrismaAuthorityUnitRepository(client), scopeReader);
 }
 

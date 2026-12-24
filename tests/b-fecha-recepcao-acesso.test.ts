@@ -28,6 +28,7 @@ import { resetVehicleTypeRuntimeForTests } from "../src/modules/vehicle-types/ve
 
 const OPERADOR = "legacy_yard_operator";
 const LIBERACAO = "legacy_release_operator";
+const SEM_PRECO = "operador sem ver preço";
 // A tela que faz a chamada: o cliente web manda o caminho da página em X-Screen-Path, e o servidor confere tela × rota.
 const SCREEN = "/patios/processos";
 const REMOVAL_PRICE = "317.43";
@@ -97,10 +98,13 @@ async function scenario(options: { readonly withRemoval?: boolean } = {}): Promi
   return { tenantId, userId: randomUUID(), profileId, yardId, otherYardId, removalCatalogId, additionalCatalogId, removalTariffId, additionalTariffId };
 }
 
-async function call(ctx: Ctx, role: string, method: string, path: string, body?: Json): Promise<{ status: number; body: Json; text: string }> {
+async function call(ctx: Ctx, asRole: string, method: string, path: string, body?: Json): Promise<{ status: number; body: Json; text: string }> {
+  // SEM_PRECO: o Operador com `charging:read` negada à pessoa. O cabeçalho só retira permissão do perfil, nunca acrescenta.
+  const role = asRole === SEM_PRECO ? OPERADOR : asRole;
+  const kept = asRole === SEM_PRECO ? { "x-permissions": (ROLE_PERMISSIONS as Record<string, readonly string[]>)[OPERADOR]!.filter((key) => key !== "charging:read").join(",") } : {};
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": ctx.userId, "x-role": role, "x-screen-path": SCREEN },
+    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": ctx.userId, "x-role": role, "x-screen-path": SCREEN, ...kept },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -140,16 +144,16 @@ function assertNoMoney(response: { body: Json; text: string }, label: string): v
   }
 }
 
-test("premissa: Operador não lança nem vê cobrança; Liberação vê e não lança; os dois abrem o processo", () => {
+test("premissa: Operador e Liberação veem cobrança e não lançam; os dois abrem o processo", () => {
   const has = (role: string, key: string) => (ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!.includes(key);
   assert.deepEqual([OPERADOR, LIBERACAO].map((role) => ["impound:create", "charging:read", "charging:create"].map((key) => has(role, key))), [
-    [true, false, false],
+    [true, true, false],
     [true, true, false],
   ]);
 });
 
 test("T-REC-12a: Operador e Liberação criam com o item sugerido e o preço é o do servidor", async () => {
-  for (const role of [OPERADOR, LIBERACAO]) {
+  for (const role of [OPERADOR, LIBERACAO, SEM_PRECO]) {
     const ctx = await scenario();
     const suggestion = await call(ctx, role, "GET", suggestionPath(ctx));
     assert.equal(suggestion.status, 200, suggestion.text);
@@ -159,7 +163,7 @@ test("T-REC-12a: Operador e Liberação criam com o item sugerido e o preço é 
     const [item] = suggestion.body.data.items;
     const created = await create(ctx, role, [{ kind: item.kind, tariff_id: item.tariffId, service_catalog_id: item.serviceCatalogId, quantity: item.quantity, unit_amount: "" }]);
     assert.equal(created.status, 201, `${role}: ${created.text}`);
-    if (role === OPERADOR) {
+    if (role === SEM_PRECO) {
       assertNoMoney(suggestion, "sugestão");
       assertNoMoney(created, "criação");
     }
@@ -211,18 +215,20 @@ test("T-REC-12d (R-3): quem não vê preço não confirma palpite; valor certo e
   const answers: string[] = [];
   for (const amount of [REMOVAL_PRICE, "1.00"]) {
     const ctx = await scenario();
-    const response = await create(ctx, OPERADOR, [suggestedItem(ctx, { unit_amount: amount })]);
+    const response = await create(ctx, SEM_PRECO, [suggestedItem(ctx, { unit_amount: amount })]);
     assert.deepEqual([response.status, response.body.error?.reason], [403, "charge_items_forbidden"], `${amount}: ${response.text}`);
     assert.deepEqual(await recorded(ctx), { processes: 0, charges: [] });
     answers.push(JSON.stringify([response.body.error.code, response.body.error.reason, response.body.error.message]));
   }
   assert.equal(answers[0], answers[1], "a resposta não distingue o palpite certo");
-  // Quem vê o preço (Liberação) manda o valor que viu: certo grava, vencido recusa.
-  const ctx = await scenario();
-  const stale = await create(ctx, LIBERACAO, [suggestedItem(ctx, { unit_amount: "300.00" })]);
-  assert.deepEqual([stale.status, stale.body.error?.reason], [422, "entry_charge_preview_stale"]);
-  assert.deepEqual(await recorded(ctx), { processes: 0, charges: [] });
-  assert.equal((await create(ctx, LIBERACAO, [suggestedItem(ctx, { unit_amount: REMOVAL_PRICE })])).status, 201);
+  // Quem vê o preço (Operador e Liberação) manda o valor que viu: certo grava, vencido recusa.
+  for (const role of [OPERADOR, LIBERACAO]) {
+    const ctx = await scenario();
+    const stale = await create(ctx, role, [suggestedItem(ctx, { unit_amount: "300.00" })]);
+    assert.deepEqual([stale.status, stale.body.error?.reason], [422, "entry_charge_preview_stale"], role);
+    assert.deepEqual(await recorded(ctx), { processes: 0, charges: [] }, role);
+    assert.equal((await create(ctx, role, [suggestedItem(ctx, { unit_amount: REMOVAL_PRICE })])).status, 201, role);
+  }
 });
 
 test("T-REC-12e: sem o item sugerido é 422; sem sugestão, qualquer item é 403 e o processo salva sem item", async () => {
@@ -252,9 +258,14 @@ test("T-REC-12f (R-2): recorte de autoridade igual ao perfil não abre sugestão
   assert.deepEqual(await recorded(ctx), { processes: 0, charges: [] });
 });
 
-test("T-REC-12g: a prévia com valores segue negada ao Operador, sem nenhuma quantia na recusa", async () => {
+test("T-REC-12g: a prévia com valores abre ao Operador, igual à da Liberação; sem ver preço é negada, sem nenhuma quantia", async () => {
   const ctx = await scenario();
-  const refused = await call(ctx, OPERADOR, "GET", `/impound-processes/entry-charge-preview?profile_id=${ctx.profileId}&yard_id=${ctx.yardId}`);
+  const preview = (role: string) => call(ctx, role, "GET", `/impound-processes/entry-charge-preview?profile_id=${ctx.profileId}&yard_id=${ctx.yardId}`);
+  const [mine, release] = [await preview(OPERADOR), await preview(LIBERACAO)];
+  assert.equal(mine.status, 200, mine.text);
+  assert.deepEqual([mine.body.data.items[0].unitAmount, mine.body.data.daily.unitAmount], [REMOVAL_PRICE, DAILY_PRICE]);
+  assert.deepEqual([mine.body.data.items, mine.body.data.daily], [release.body.data.items, release.body.data.daily]);
+  const refused = await preview(SEM_PRECO);
   assert.deepEqual([refused.status, refused.body.error?.reason], [403, "permission_required"], refused.text);
   assertNoMoney(refused, "prévia negada");
 });

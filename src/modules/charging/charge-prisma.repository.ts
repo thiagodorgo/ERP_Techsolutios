@@ -27,6 +27,8 @@ import {
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
+  carriedAdjustmentDescription,
+  carriedDayAdjustmentCents,
   settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
@@ -62,6 +64,8 @@ import {
   type ManualSettlementStore,
   type PeekedManualSettlement,
   type ReopenSettledChargesInput,
+  type ResumeDailiesAfterReversalInput,
+  type StopDailiesPaidInFullInput,
   type SettlementReversalStore,
   type StoredSettlementReversal,
   SettlementReversalDuplicateError,
@@ -660,6 +664,27 @@ export class PrismaChargeRepository implements ChargeRepository {
     return reopened.length;
   }
 
+  // B-PAGOU-PARA-DIARIA — só dentro da unidade do ato, com o processo já travado. A primeira parada vale: pagar depois uma
+  // taxa nova não a empurra. Zero linha não é erro.
+  async stopDailiesPaidInFull(input: StopDailiesPaidInFullInput): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE impound_processes
+      SET daily_paid_stop_at = ${input.stoppedAt}, daily_paid_stop_recorded_at = ${input.recordedAt}, updated_at = now()
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+        AND daily_paid_stop_at IS NULL -- FIRST_STOP_WINS
+    `;
+  }
+
+  // B-PAGOU-PARA-DIARIA — recibo gravado DEPOIS da parada (a taxa paga depois) não a sustenta: estorná-lo não religa a conta.
+  async resumeDailiesAfterReversal(input: ResumeDailiesAfterReversalInput): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE impound_processes
+      SET daily_paid_stop_at = NULL, daily_paid_stop_recorded_at = NULL, updated_at = now()
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+        AND daily_paid_stop_recorded_at >= ${input.reversedActRecordedAt} -- STOP_SUPPORTED_BY_ACT
+    `;
+  }
+
   // B-LEG-M03-08a — o requisito de quitação da liberação EM ANDAMENTO volta a pendente. A nota e o anexo ficam; a
   // autorização da autoridade não é tocada.
   async resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void> {
@@ -752,6 +777,10 @@ export class PrismaChargeRepository implements ChargeRepository {
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
         : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
     if (periodSeq === undefined) return { created: false };
+    // B-GRV-DESCONTO-PARCIAL — lido sob a trava e ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
+    const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const unitCents = moneyToCents(input.unitAmount);
+    const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, unitCents); // ADJUSTMENT_FOLLOWS_DAY
     const chargeRow = await this.client.processCharge.create({
       data: {
         tenant_id: input.tenantId,
@@ -777,6 +806,21 @@ export class PrismaChargeRepository implements ChargeRepository {
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
+    if (carriedCents !== 0) {
+      await this.createManualCharge({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        kind: "ADJUSTMENT",
+        description: carriedAdjustmentDescription(input.refDate),
+        quantity: "1.00",
+        unitAmount: centsToMoney(Math.abs(carriedCents)),
+        totalAmount: centsToMoney(carriedCents),
+        currency: input.currency,
+        adjustmentOfChargeId: charge.id,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      });
+    }
     return { created: true, charge };
   }
 
@@ -847,6 +891,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_date_overnight_rule: boolean;
         regime_daily_free_allowance: unknown;
         regime_daily_quantity_cap: unknown;
+        daily_paid_stop_at: Date | null;
       }>
     >`
       SELECT ${BILLING_ENTRY_SQL} AS entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
@@ -854,7 +899,7 @@ export class PrismaChargeRepository implements ChargeRepository {
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
              ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
-             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status
+             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status, ip.daily_paid_stop_at
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
@@ -876,6 +921,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       processStatus: row.status,
       enteredAt: row.entered_at ?? undefined,
       frozenAt: row.frozen_at ?? undefined,
+      dailyPaidStopAt: row.daily_paid_stop_at ?? undefined,
       timezone: row.timezone,
       scope: row.scope as ProfileScope,
       model: row.daily_model as DailyModel,
@@ -1572,6 +1618,11 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);
         },
         resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
+        // B-FECHA-BALCAO-QUITACAO-TELA (C1c) — só leitura, sem travar o caixa: quem recebe em dinheiro trava e confere de novo.
+        hasOpenCashSession: async (tenant, yardId, accountId) =>
+          (await tx.financialCashSession.count({
+            where: { tenant_id: tenant, yard_id: yardId, account_id: accountId, status: "open" }, // YARD_ACCOUNT_CASH
+          })) > 0,
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),

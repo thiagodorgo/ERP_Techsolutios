@@ -3,6 +3,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../domain/work_order_models.dart';
 import 'work_order_local_store.dart';
+import 'work_order_yard_options.dart';
 
 enum WorkOrderConflictResolution {
   keepLocalAndRetry,
@@ -177,6 +178,42 @@ class WorkOrderConflictResolutionService {
       case WorkOrderConflictResolution.redoCheckin:
         return;
     }
+  }
+
+  /// B-REQUISITOS-OS-PATIO-APP — grava o pátio escolhido na criação que o servidor devolveu e a põe de volta na fila,
+  /// com o MESMO `client_action_id`: é ele que impede a OS em dobro. Só vale para a ação que AINDA está em conflito de
+  /// pátio: nesse estado o servidor não gravou nada. Em qualquer outro (ex.: envio sem resposta), a OS pode já existir
+  /// lá com o conteúdo antigo, e mudar o pátio abriria outra. Devolve `false` quando não há o que mudar.
+  Future<bool> chooseYardAndRetry({
+    required String tenantId,
+    required String clientActionId,
+    required WorkOrderYardOption yard,
+  }) async {
+    if (yard.id.trim().isEmpty) return false;
+    for (final action in await _queue.actionsForTenant(tenantId)) {
+      if (action.clientActionId != clientActionId) continue;
+      if (!isYardChoiceConflict(action)) return false;
+      await _queue.update(
+        action.copyWith(
+          payload: {
+            ...action.payload,
+            WorkOrderYardContract.yardIdField: yard.id.trim(),
+            WorkOrderYardContract.yardNameField: yard.name,
+          },
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
+      );
+      final localId = action.payload['local_id'];
+      if (localId is String) {
+        await _updateOrder(localId, syncStatus: SyncStatus.pending);
+      }
+      return true;
+    }
+    return false;
   }
 
   /// B-SAN3-26 (C26-02, N-02) — desfaz a chegada recusada: a OS volta ao status de antes da chegada (`previous_status`

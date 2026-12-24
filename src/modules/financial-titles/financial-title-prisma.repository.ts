@@ -68,6 +68,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
           status: input.status,
           competencia: input.competencia,
           account_id: input.accountId ?? null,
+          yard_id: input.yardId ?? null,
           // Ω4-3 — proveniência + âncora da idempotência parcial. Só o faturamento popula (create público: null).
           work_order_id: input.workOrderId ?? null,
           // Ω4C PR-02 — par genérico de proveniência (frota) + âncora da idempotência por origem. Só o
@@ -638,6 +639,7 @@ function mapRecord(record: {
   readonly source_type: string | null;
   readonly source_id: string | null;
   readonly parent_title_id: string | null;
+  readonly yard_id: string | null;
   readonly client_action_id: string | null;
   // B-LEG-M04-02b — vínculo de parcela + origem + forma.
   readonly launch_id: string | null;
@@ -677,6 +679,7 @@ function mapRecord(record: {
     sourceType: record.source_type ?? undefined,
     sourceId: record.source_id ?? undefined,
     parentTitleId: record.parent_title_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,
     launchId: record.launch_id ?? undefined,
     installmentNumber: record.installment_number ?? undefined,

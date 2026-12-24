@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { createDefaultLegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
@@ -119,6 +119,14 @@ export function createReleaseRouter(
     requirePermission(RELEASE_PERMISSIONS.approve),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.approve(request));
+    }),
+  );
+  // B-AUTORIZACAO-INTERNA-DESFAZER — a porta abre com qualquer das duas; quem pode o quê é de `mayUndoApproval`, sob a trava.
+  router.post(
+    "/impound-processes/:processId/release/approve/undo",
+    requireAnyPermission([RELEASE_PERMISSIONS.approve, RELEASE_PERMISSIONS.revert]),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.undoApproval(request));
     }),
   );
   // B-LEG-M09-05 — REVOGAR o ato da autoridade (Q3=A: dupla porta release:revert + impound:transition).
