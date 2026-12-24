@@ -61,6 +61,7 @@ import type {
   WorkOrderStatus,
   WorkOrderTeamLink,
   WorkOrderVehicleLink,
+  WorkOrderListReadScope,
   WorkOrderYardReadScope,
 } from "./work-order.types.js";
 import {
@@ -124,6 +125,17 @@ import {
 } from "./work-order-checklists.types.js";
 import type { ChecklistApplicabilityMatch } from "../checklists/applicability/checklist-applicability.resolution.js";
 import type { MemoryWorkOrderScope, WorkOrderAssignRepository, WorkOrderWriteRepository } from "./work-order-scope.js";
+import {
+  buildCreateReceiptKey,
+  buildCreateReceiptRef,
+  isSameCreateContent,
+  parseCreateReceiptRef,
+  WorkOrderCreateAlreadyClaimedError,
+  workOrderCreateBusyError,
+  yardNotAvailableError,
+  yardRequiredError,
+  type FieldCreateOutcome,
+} from "./work-order-create-unit.js";
 
 type RawRecord = Record<string, unknown>;
 
@@ -238,6 +250,11 @@ export type WorkOrderReferenceResolvers = {
     readonly tenantId: string;
     readonly userId: string;
   }) => Promise<{ readonly scope: EffectiveUserAccessScope; readonly recorded: boolean }>;
+  // B-REQUISITOS-DE-CRIACAO — em que pátios a pessoa pode abrir OS: a conta ÚNICA do alcance efetivo (a da trava por área, com
+  // o perfil do banco, nunca o do token) e os pátios ATIVOS, por nome (`undefined` = todos os da organização). Sem `catch`:
+  // erro propaga e a criação responde 503. Montadas só na raiz com banco.
+  readonly resolveCreationReach?: (actor: { readonly tenantId: string; readonly userId: string }) => Promise<EffectiveUserAccessScope>;
+  readonly listActiveYards?: (tenantId: string, yardIds: readonly string[] | undefined) => Promise<readonly WorkOrderYardOption[]>;
   // B-O6R-07c-b1 ciclo 2 (P-TRAVA) — existe despacho ATIVO desta OS em "No local" (`arrived`/`in_service`)? É a
   // metade do predicado "atendimento iniciado" que só o despacho sabe. AUSENTE = a trava RECUSA toda troca de técnico
   // (fail-closed por composição incompleta, como `assertMutationObjectScope`). Sem `catch`: erro de leitura propaga.
@@ -250,6 +267,8 @@ export type WorkOrderReferenceResolvers = {
     workOrderId: string,
   ) => Promise<readonly { readonly role: string | null; readonly status: string }[]>;
 };
+
+export type WorkOrderYardOption = { readonly id: string; readonly name: string };
 
 // B-SAN3-14 (R-R2-01) — a recusa da trava da entrega é 422 ("tente de novo"), não 409. No sync do app, 409 vira
 // `conflict` parado; 422 vira `rejected` → `failed`, que volta no passe seguinte com o MESMO `client_action_id`: a OS
@@ -585,14 +604,101 @@ export class WorkOrderService {
     // bloquearia orçamentos MANUAIS ou de tarifa arquivada). Ver D-Ω3F-4B-APPROVE-SKIP-TARIFF.
     options?: { readonly skipApplicableTariffCheck?: boolean },
   ): Promise<WorkOrder> {
-    return this.persistPreparedCreate(this.repository, await this.prepareCreate(actor, body, options), actor);
+    const prepared = await this.prepareCreate(actor, body, options);
+    return this.repository.runCreateUnit(actor.tenantId, (unit) => this.persistPreparedCreate(unit, prepared, actor));
+  }
+
+  /**
+   * B-REQUISITOS-DE-CRIACAO — a OS criada pelo app. O recibo do envio é gravado na transação da OS: o reenvio é reconhecido
+   * mesmo depois de o servidor reiniciar, e dois envios ao mesmo tempo dão uma OS só. Recusa não grava recibo, então a mesma
+   * ação volta com o pátio escolhido.
+   */
+  async createFromField(
+    actor: WorkOrderActorContext,
+    body: RawRecord,
+    action: { readonly clientActionId: string; readonly contentHash: string },
+  ): Promise<FieldCreateOutcome> {
+    const receipt = { tenantId: actor.tenantId, receiptKey: buildCreateReceiptKey(action.clientActionId), actorUserId: actor.userId };
+    const replay = await this.findFieldCreateReplay(actor, receipt.receiptKey, action.contentHash);
+    if (replay) return replay;
+
+    const prepared = await this.prepareCreate(actor, body);
+    try {
+      const workOrder = await this.repository.runCreateUnit(actor.tenantId, async (unit) => {
+        await unit.claimCreateReceipt(receipt);
+        const created = await this.persistPreparedCreate(unit, prepared, actor);
+        await unit.completeCreateReceipt({ ...receipt, resultRef: buildCreateReceiptRef(created.id, action.contentHash) });
+        return created;
+      });
+      return { kind: "accepted", workOrder };
+    } catch (error) {
+      if (!(error instanceof WorkOrderCreateAlreadyClaimedError)) throw error;
+    }
+
+    const winner = await this.findFieldCreateReplay(actor, receipt.receiptKey, action.contentHash);
+    if (!winner) throw workOrderCreateBusyError();
+    return winner;
+  }
+
+  private async findFieldCreateReplay(
+    actor: WorkOrderActorContext,
+    receiptKey: string,
+    contentHash: string,
+  ): Promise<FieldCreateOutcome | undefined> {
+    const receipt = await this.repository.findCreateReceipt(actor.tenantId, receiptKey);
+    if (!receipt) return undefined;
+    if (receipt.actorUserId !== actor.userId) return { kind: "other_actor" };
+    const recorded = parseCreateReceiptRef(receipt.resultRef);
+    if (!recorded) return undefined;
+    const { workOrderId } = recorded;
+    if (!isSameCreateContent(recorded.contentHash, contentHash)) return { kind: "payload_mismatch", workOrderId };
+
+    try {
+      return { kind: "already_applied", workOrderId, workOrder: await this.getForRead(actor, workOrderId) };
+    } catch (error) {
+      // Quem deixou de alcançar o pátio recebe só o identificador da OS que criou.
+      if (error instanceof WorkOrderError && error.statusCode === 404) return { kind: "already_applied", workOrderId };
+      throw error;
+    }
+  }
+
+  /**
+   * B-REQUISITOS-DE-CRIACAO — os pátios em que a pessoa pode abrir OS: os ativos que ela alcança (a filial vale pelos pátios
+   * dela; equipe e autoridade não contam). `undefined` só no servidor em memória, que não tem alcance gravado.
+   */
+  async creatableYards(actor: WorkOrderActorContext): Promise<readonly WorkOrderYardOption[] | undefined> {
+    const { resolveCreationReach, listActiveYards } = this.references;
+    if (!resolveCreationReach || !listActiveYards) {
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
+      throw yardScopeUnavailableError("scope_resolver_unavailable");
+    }
+    try {
+      const reach = await resolveCreationReach({ tenantId: actor.tenantId, userId: actor.userId });
+      const wholeCompany = reach.organizationWide; // OS-PATIO-CRIA:pessoas
+      return await listActiveYards(actor.tenantId, wholeCompany ? undefined : [...reach.yardIds]);
+    } catch {
+      throw yardScopeUnavailableError("scope_resolution_failed"); // OS-PATIO-CRIA:falha
+    }
+  }
+
+  // O servidor nunca escolhe entre vários: sem pedido, só vale o pátio único. Esta escolha é de antes da transação; quem
+  // garante o alcance na hora de gravar é `confirmCreationYard`.
+  private async resolveCreationYard(actor: WorkOrderActorContext, requested: string | undefined): Promise<string | null> {
+    const options = await this.creatableYards(actor);
+    if (!options) return requested ?? null;
+    if (requested) {
+      if (!options.some((yard) => yard.id === requested)) throw yardNotAvailableError(); // OS-PATIO-CRIA:alcance
+      return requested;
+    }
+    if (options.length === 1) return options[0]!.id; // OS-PATIO-CRIA:unico
+    throw yardRequiredError(); // OS-PATIO-CRIA:obrigatorio
   }
 
   // B-O6R-09 · fatia 6 (emenda 1 §1.4; emenda 1.1 EM1-07) — o `create` dividido em duas fases, SEM mudar conteúdo nem
   // ordem: `prepareCreate` faz as leituras e validações (cliente, veículo, equipe, catálogo, destino, tarifa e vistorias)
-  // e devolve o que resolveu, mais o corpo e as opções; `persistPreparedCreate` monta a entrada da OS e grava `nextCode`,
-  // `create` e `createEvent` pelo repositório RECEBIDO. O `create` público segue com `this.repository` (uma transação por
-  // chamada, como antes); a aprovação do orçamento passa o repositório preso ao `tx` dela, e as leituras ficam fora da
+  // e devolve o que resolveu, mais o corpo e as opções; `persistPreparedCreate` confirma o pátio, monta a entrada da OS e
+  // grava `nextCode`, `create` e `createEvent` pelo repositório RECEBIDO. O `create` público usa a unidade da criação
+  // (`runCreateUnit`, uma transação só); a aprovação do orçamento passa o repositório preso ao `tx` dela, e as leituras ficam fora da
   // transação (não pedem uma 2ª conexão). Declarado: a validação do título passa a rodar dentro dela.
   async prepareCreate(
     actor: WorkOrderActorContext,
@@ -606,6 +712,7 @@ export class WorkOrderService {
     // CHECKLIST P1 PR-04c-A — tri-state do conjunto de vistorias, lido cedo para o 400 de corpo contraditório
     // (conjunto novo + campo antigo juntos) acontecer antes de qualquer efeito.
     const checklistSelection = parseChecklistSetSelection(body);
+    const yardId = await this.resolveCreationYard(actor, parseYardId(body));
 
     // Validate every provided reference against the acting tenant. A missing or
     // cross-tenant id resolves to "not found" and is rejected with a 400.
@@ -657,6 +764,7 @@ export class WorkOrderService {
       destination,
       serviceDetails,
       checklists,
+      yardId,
     };
   }
 
@@ -665,7 +773,8 @@ export class WorkOrderService {
     prepared: PreparedWorkOrderCreate,
     actor: WorkOrderActorContext,
   ): Promise<WorkOrder> {
-    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, checklists } = prepared;
+    const { body, customerId, vehicleId, teamId, serviceCatalogId, customerSnapshot, destination, serviceDetails, checklists, yardId } = prepared;
+    await repository.confirmCreationYard({ tenantId: actor.tenantId, actorUserId: actor.userId, yardId });
     const code = await repository.nextCode(actor.tenantId);
     const workOrder = await repository.create({
       tenantId: actor.tenantId,
@@ -695,6 +804,7 @@ export class WorkOrderService {
       // primária da junção, derivado no repositório. Uma coluna com dois escritores é como o espelho
       // dessincronizaria e o despacho congelaria o formulário errado.
       checklists,
+      yardId,
       customerId,
       vehicleId,
       teamId,
@@ -718,6 +828,7 @@ export class WorkOrderService {
       metadata: {
         code: workOrder.code,
         priority: workOrder.priority,
+        ...(yardId ? { yardId } : {}),
       },
     });
 
@@ -1130,16 +1241,15 @@ export class WorkOrderService {
   }
 
   /**
-   * B-O6R-07c-a (`P-O6R-SUBRECURSO-OBJECT-SCOPE`) — a OS para quem vai ESCREVER num subrecurso dela: anexo,
-   * comentário, tag de comentário, geocode e a km pela fila do app. É `get` (404 do cross-tenant, inalterado)
-   * seguido do escopo por objeto do 07a (`assertMutationObjectScope`, corpo intocado): o técnico de campo só
-   * escreve na OS atribuída a ele. Leitura (listar, baixar) passa pela porta irmã `getForRead` (B-WO-LEITURA).
-   *
-   * A porta da regra é `assertMutationObjectScope`, não este método: `update` e `changeStatus` a chamam direto.
+   * A porta ÚNICA de quem vai ESCREVER na OS: editar, mudar a situação, cancelar, atribuir, ajustar vistorias, anexo,
+   * comentário, etiqueta, geocodificação, quilometragem, material e evidência. Todo ator cai em UMA das duas regras, aqui:
+   *  · papel de campo (B-O6R-07a e 07c-a): só a OS atribuída a ele, senão 403 `not_assigned_to_actor`, de que o app depende;
+   *  · os demais (B-SEG-OS-PATIO): só a OS que leem, senão o 404 da inexistente, antes de olhar o corpo ou gravar.
    */
   async getForMutation(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
+    if (!actorMutatesAssignedOnly(actor)) return this.getForRead(actor, workOrderId); // OS-PATIO:escrita
     const workOrder = await this.get(actor, workOrderId);
-    await this.assertMutationObjectScope(actor, workOrder);
+    await this.assertMutationObjectScope(actor, workOrder); // OS-PATIO:escrita-campo
     return workOrder;
   }
 
@@ -1191,6 +1301,14 @@ export class WorkOrderService {
     return { yardIds: [...reach.scope.yardIds], assignedToActor: await this.resolveListActorScope(actor) };
   }
 
+  /** B-SEG-OS-PATIO (F2) — o recorte que a lista aplica ao ator sem filtro no pedido. Os números usam este, e batem com ela. */
+  async listReadScopeFor(actor: WorkOrderActorContext): Promise<WorkOrderListReadScope> {
+    const assignedToActor = await this.readScopeFor(actor);
+    if (assignedToActor) return { assignedToActor };
+    const yardRead = await this.yardReadScopeFor(actor);
+    return yardRead ? { yardRead } : {};
+  }
+
   /** B-SEG-OS-PATIO — destas OS, as que o recorte por pátio do ator deixa ler; `undefined` = sem recorte. */
   async readableWorkOrderIds(actor: WorkOrderActorContext, workOrderIds: readonly string[]): Promise<ReadonlySet<string> | undefined> {
     const yardRead = await this.yardReadScopeFor(actor);
@@ -1211,10 +1329,9 @@ export class WorkOrderService {
 
     // Ω3F-2a — reusa o current (tipo IMUTÁVEL pós-create): a regra de destino no update lê o
     // service_catalog_id PERSISTIDO, nunca um do corpo (update não aceita troca de tipo).
-    const current = await this.get(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
-    // B-O6R-07a (§3.3) — antes de QUALQUER parse ou escrita: ator de campo só muta a ordem dele.
-    await this.assertMutationObjectScope(actor, current);
+    // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, antes de QUALQUER parse ou escrita.
 
     // CHECKLIST P1 PR-04c-A — o conjunto de vistorias no UPDATE.
     //
@@ -1421,7 +1538,7 @@ export class WorkOrderService {
    * sem motivo. Toda retirada vira linha na timeline que o guincheiro vê.
    */
   async adjustChecklists(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord) {
-    const current = await this.get(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
     // §10.2.6 — ordem encerrada (concluída/cancelada/recusada) não ajusta vistoria: o conjunto dela já é
     // histórico, e histórico não se reescreve.
@@ -1807,12 +1924,11 @@ export class WorkOrderService {
     // "No local" sem os dígitos só por ela); a fila passa `mobile_sync`. Sem o parâmetro: `internal`, estrita.
     options?: { readonly entry?: CheckinEntry },
   ): Promise<WorkOrder> {
-    const current = await this.get(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
-    // B-O6R-07a (§3.3) — mesma guarda do update. Este é também o caminho da FILA OFFLINE do mobile
+    // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, como no update. Este é também o caminho da FILA OFFLINE do mobile
     // (`work_order.status_change` em mobile-work-order-sync.ts chama este método), então o técnico não
     // contorna o escopo por objeto sincronizando em vez de chamar a rota.
-    await this.assertMutationObjectScope(actor, current);
 
     const nextStatus = parseWorkOrderStatus(body.status);
     const cancellationReason = optionalString(body.cancellationReason) ?? optionalString(body.reason);
@@ -2059,7 +2175,7 @@ export class WorkOrderService {
    * deleted_at para auditoria); `keep`/`keep_unpaid` não tocam os itens.
    */
   async cancel(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const current = await this.get(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
 
     // Motivo é obrigatório: cancelamento sem justificativa não é auditável (mesmo reason do endpoint
     // de status legado, que já exigia motivo ao cancelar).
@@ -2171,7 +2287,7 @@ export class WorkOrderService {
    * (cancelamento/decisão financeira). 404 cross-tenant · 409 replay do client_action_id.
    */
   async duplicate(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const source = await this.get(actor, workOrderId);
+    const source = await this.getForRead(actor, workOrderId); // OS-PATIO-CRIA:porta-da-fonte
 
     // Idempotência tenant-scoped (§6): replay → 409 ANTES de consumir número de OS (nextCode). O unique
     // PARCIAL do Postgres é a rede contra corrida (P2002 → 409 no repositório Prisma).
@@ -2182,6 +2298,8 @@ export class WorkOrderService {
         throw duplicateWorkOrderError();
       }
     }
+
+    const yardId = await this.resolveCreationYard(actor, parseYardId(body) ?? source.yardId ?? undefined); // OS-PATIO-CRIA:copia
 
     const copyComments = body.copy_comments === true || body.copyComments === true;
     const copyChecklist = body.copy_checklist === true || body.copyChecklist === true;
@@ -2203,74 +2321,82 @@ export class WorkOrderService {
     // VAZIO — "não copiar a vistoria" nunca pode virar "resolver uma vistoria nova".
     const checklists = copyChecklist ? await this.copyChecklistSetFrom(actor, source) : [];
 
-    const code = await this.repository.nextCode(actor.tenantId);
-    const workOrder = await this.repository.create({
-      tenantId: actor.tenantId,
-      code,
-      title: source.title,
-      description: source.description,
-      // Snapshot do cliente: cópia literal do congelado na fonte (não re-resolve o cadastro).
-      customerName: source.customerName,
-      customerDocument: source.customerDocument,
-      customerPhone: source.customerPhone,
-      // Origem + destino (o mesmo trajeto).
-      serviceAddress: source.serviceAddress,
-      serviceCity: source.serviceCity,
-      serviceState: source.serviceState,
-      serviceZipCode: source.serviceZipCode,
-      serviceLatitude: source.serviceLatitude,
-      serviceLongitude: source.serviceLongitude,
-      destinationAddress: source.destinationAddress,
-      destinationCity: source.destinationCity,
-      destinationState: source.destinationState,
-      destinationZipCode: source.destinationZipCode,
-      destinationLatitude: source.destinationLatitude,
-      destinationLongitude: source.destinationLongitude,
-      serviceDetails: source.serviceDetails,
-      priority: source.priority,
-      // Vínculos de cadastro (cliente/viatura/equipe/tipo de serviço).
-      // RESSALVA HONESTA (pós-análise Ω3F-6): `vehicleId`/`teamId` são DUAL-ORIGIN — nascem no create, mas o
-      // `assign` também os grava (work-order.repository.ts). Numa OS já despachada, a cópia nasce `open` e
-      // SEM operador/assignment, porém COM a viatura e a equipe do despacho anterior. É o comportamento
-      // aceito (a cópia herda o plano de recurso, não a atribuição), mas não diga "sem atribuição" como se
-      // nenhum resíduo do despacho viesse junto — vem.
-      customerId: source.customerId,
-      vehicleId: source.vehicleId,
-      teamId: source.teamId,
-      serviceCatalogId: source.serviceCatalogId,
-      // Checklist: opt-in. Template + snapshot congelado andam JUNTOS — herdar o id sem o snapshot (ou
-      // vice-versa) produziria uma OS cujo checklist exibido não é o que o despacho congelou. As duas colunas
-      // são DERIVADAS da linha primária do conjunto copiado (espelho); ficam aqui só como intenção explícita.
-      checklists,
-      checklistId: copyChecklist ? source.checklistId : undefined,
-      checklistSnapshot: copyChecklist ? source.checklistSnapshot : null,
-      // NOVO ciclo: sem agendamento, sem atribuição, sem desfecho da fonte (cancelled_at/
-      // cancellation_reason/financial_cancellation_decision nascem vazios).
-      status: "open",
-      scheduledFor: undefined,
-      clientActionId,
-      createdBy: actor.userId,
-      updatedBy: actor.userId,
+    const workOrder = await this.repository.runCreateUnit(actor.tenantId, async (unit) => {
+      await unit.confirmCreationYard({ tenantId: actor.tenantId, actorUserId: actor.userId, yardId });
+      const code = await unit.nextCode(actor.tenantId);
+      const created = await unit.create({
+        tenantId: actor.tenantId,
+        code,
+        yardId,
+        title: source.title,
+        description: source.description,
+        // Snapshot do cliente: cópia literal do congelado na fonte (não re-resolve o cadastro).
+        customerName: source.customerName,
+        customerDocument: source.customerDocument,
+        customerPhone: source.customerPhone,
+        // Origem + destino (o mesmo trajeto).
+        serviceAddress: source.serviceAddress,
+        serviceCity: source.serviceCity,
+        serviceState: source.serviceState,
+        serviceZipCode: source.serviceZipCode,
+        serviceLatitude: source.serviceLatitude,
+        serviceLongitude: source.serviceLongitude,
+        destinationAddress: source.destinationAddress,
+        destinationCity: source.destinationCity,
+        destinationState: source.destinationState,
+        destinationZipCode: source.destinationZipCode,
+        destinationLatitude: source.destinationLatitude,
+        destinationLongitude: source.destinationLongitude,
+        serviceDetails: source.serviceDetails,
+        priority: source.priority,
+        // Vínculos de cadastro (cliente/viatura/equipe/tipo de serviço).
+        // RESSALVA HONESTA (pós-análise Ω3F-6): `vehicleId`/`teamId` são DUAL-ORIGIN — nascem no create, mas o
+        // `assign` também os grava (work-order.repository.ts). Numa OS já despachada, a cópia nasce `open` e
+        // SEM operador/assignment, porém COM a viatura e a equipe do despacho anterior. É o comportamento
+        // aceito (a cópia herda o plano de recurso, não a atribuição), mas não diga "sem atribuição" como se
+        // nenhum resíduo do despacho viesse junto — vem.
+        customerId: source.customerId,
+        vehicleId: source.vehicleId,
+        teamId: source.teamId,
+        serviceCatalogId: source.serviceCatalogId,
+        // Checklist: opt-in. Template + snapshot congelado andam JUNTOS — herdar o id sem o snapshot (ou
+        // vice-versa) produziria uma OS cujo checklist exibido não é o que o despacho congelou. As duas colunas
+        // são DERIVADAS da linha primária do conjunto copiado (espelho); ficam aqui só como intenção explícita.
+        checklists,
+        checklistId: copyChecklist ? source.checklistId : undefined,
+        checklistSnapshot: copyChecklist ? source.checklistSnapshot : null,
+        // NOVO ciclo: sem agendamento, sem atribuição, sem desfecho da fonte (cancelled_at/
+        // cancellation_reason/financial_cancellation_decision nascem vazios).
+        status: "open",
+        scheduledFor: undefined,
+        clientActionId,
+        createdBy: actor.userId,
+        updatedBy: actor.userId,
+      });
+
+      await unit.createEvent({
+        tenantId: actor.tenantId,
+        workOrderId: created.id,
+        eventType: "work_order_created",
+        toStatus: created.status,
+        actorUserId: actor.userId,
+        message: "Ordem de servico duplicada.",
+        // Metadata curada (§2.8): rastreia a origem da cópia. Sem tenant_id, sem service_details.
+        metadata: {
+          code: created.code,
+          priority: created.priority,
+          duplicatedFrom: source.id,
+          ...(yardId ? { yardId } : {}),
+        },
+      });
+
+      return created;
     });
 
+    // Depois da unidade: os comentários são de outro módulo, em outra transação, e precisam da OS já gravada.
     if (copyComments) {
       await this.copyComments(actor, source.id, workOrder.id);
     }
-
-    await this.repository.createEvent({
-      tenantId: actor.tenantId,
-      workOrderId: workOrder.id,
-      eventType: "work_order_created",
-      toStatus: workOrder.status,
-      actorUserId: actor.userId,
-      message: "Ordem de servico duplicada.",
-      // Metadata curada (§2.8): rastreia a origem da cópia. Sem tenant_id, sem service_details.
-      metadata: {
-        code: workOrder.code,
-        priority: workOrder.priority,
-        duplicatedFrom: source.id,
-      },
-    });
 
     return workOrder;
   }
@@ -2325,7 +2451,7 @@ export class WorkOrderService {
   }
 
   async assign(actor: WorkOrderActorContext, workOrderId: string, body: RawRecord): Promise<WorkOrder> {
-    const current = await this.get(actor, workOrderId);
+    const current = await this.getForMutation(actor, workOrderId);
     // D1 — the assign action gains optional viatura/equipe selection, carried by the
     // mobile `work_order.assign` sync action and accepted on the REST body. Each
     // provided reference is validated tenant-scoped via the same B1 resolvers used on
@@ -3072,6 +3198,8 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
   const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
   const { prisma } = await import("../../database/prisma.js");
   const reachReader = new RlsUserAccessScopeRepository(prisma);
+  const { createPrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
+  const yards = await createPrismaYardRepository();
   const references: WorkOrderReferenceResolvers = {
     ...createDefaultReferenceResolvers(),
     // Id fora da forma de UUID (o `sub` de bancada, o ator do console) não tem linha gravada: alcance vazio, sem consultar.
@@ -3082,10 +3210,31 @@ async function createPrismaWorkOrderService(): Promise<WorkOrderService> {
       // O leitor devolve a filial antiga do cadastro como linha sintética, só quando não há nenhuma gravada.
       return { scope, recorded: rows.length > 0 && !rows.some((row) => row.id.startsWith("legacy-branch:")) };
     },
+    resolveCreationReach: async ({ tenantId, userId }) =>
+      isWorkOrderUuid(tenantId) && isWorkOrderUuid(userId)
+        ? reachReader.readEffectiveReachForTenant(userId, tenantId)
+        : resolveUserAccessScope([]),
+    listActiveYards: async (tenantId, yardIds) => {
+      if (yardIds?.length === 0) return [];
+      const within = yardIds ? { allowedYardIds: yardIds, allowedBranchIds: [] } : {};
+      const found = new Map<string, WorkOrderYardOption>();
+      for (let offset = 0; ; offset += ACTIVE_YARDS_PAGE) {
+        const { items, total } = await yards.listYards({ tenantId, active: true, limit: ACTIVE_YARDS_PAGE, offset, ...within });
+        for (const { id, name } of items) found.set(id, { id, name });
+        if (items.length === 0 || offset + ACTIVE_YARDS_PAGE >= total) break;
+      }
+      return [...found.values()].sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
+    },
   };
 
   // Ω1b-2 — só o serviço Prisma recebe o geocoder real (gated por GEOCODING_ENABLED, default noop).
   return new WorkOrderService(repository, references, createDefaultGeocoder());
+}
+
+const ACTIVE_YARDS_PAGE = 500;
+
+function parseYardId(body: RawRecord): string | undefined {
+  return parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")?.toLowerCase();
 }
 
 function yardScopeUnavailableError(reason: "scope_resolver_unavailable" | "scope_resolution_failed"): WorkOrderError {

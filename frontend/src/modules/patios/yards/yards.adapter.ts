@@ -1,3 +1,4 @@
+import { normalizeDigits } from "../../../lib/mascaras-br";
 import type {
   YardAreaItem,
   YardAreaKind,
@@ -318,6 +319,7 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "account_link_forbidden") return ACCOUNT_REMOVAL_FORBIDDEN;
   if (reason === "financial_account_inactive") return ACCOUNT_INACTIVE;
   if (reason === "shared_account_confirmation_required") return sharedAccountQuestion(undefined);
+  if (reason === "yard_serves_authority_units") return "Este pátio atende unidades de órgãos com acesso ativo. Troque o pátio delas ou suspenda as credenciais em Credenciais da autoridade antes de desativar.";
   if (status === 404) return "Pátio não encontrado.";
   if (status === 409) return "Já existe um pátio com estes dados nesta organização.";
   return undefined;
@@ -363,27 +365,11 @@ export function validateSheetItemValue(text: string, mode: YardPricingMode): str
 // ------------------------------------------------------------------------------------------------
 // B-LEG-M01-10 (V3) — máscaras de exibição. O dado gravado é só dígitos; a tela mostra o formato de leitura.
 // ------------------------------------------------------------------------------------------------
-export function formatDocumentBr(value: string | null | undefined): string {
-  const digits = normalizeDigits(value);
-  if (digits.length === 14) return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-  if (digits.length === 11) return digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
-  return value ?? "";
-}
+export { formatDocumentBr, formatPhoneBr } from "../../../lib/mascaras-br";
 
 export function formatZipCodeBr(value: string | null | undefined): string {
   const digits = normalizeDigits(value);
   return digits.length === 8 ? digits.replace(/^(\d{5})(\d{3})$/, "$1-$2") : value ?? "";
-}
-
-export function formatPhoneBr(value: string | null | undefined): string {
-  const digits = normalizeDigits(value);
-  if (digits.length === 10) return digits.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
-  if (digits.length === 11) return digits.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
-  return value ?? "";
-}
-
-function normalizeDigits(value: string | null | undefined): string {
-  return (value ?? "").replace(/\D/g, "");
 }
 
 export function validateSpotCode(code: string): string | null {

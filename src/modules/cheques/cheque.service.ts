@@ -3,7 +3,9 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accoun
 import {
   currencyMismatchError,
   periodClosedError as entryPeriodClosedError,
+  accountNotLinkedToYardError,
   titleRestoreConflictError,
+  type FinancialYardAccess,
 } from "../financial-entries/financial-entry.repository.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import {
@@ -152,6 +154,8 @@ export class ChequeService {
     // vínculo como UMA unidade (falha → o cheque volta ao estado anterior PELO BANCO).
     private readonly resolveUow: FinancialUowResolver = createDefaultFinancialUnitOfWork,
     private readonly resolveTitleService: FinancialTitleServiceResolver = createDefaultFinancialTitleService,
+    // B-J4 (EC-5) — pátio pedido no cheque avulso. Ausente só na memória.
+    private readonly yardAccess?: FinancialYardAccess,
   ) {}
 
   async list(actor: ChequeActorContext, query: RawRecord): Promise<ListChequeResult> {
@@ -190,16 +194,20 @@ export class ChequeService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
-    if (titleId === undefined) return this.repository.create(input);
+    const requestedYardId = parseNullableUuid(body.yard_id ?? body.yardId, "yardId") ?? undefined;
+    if (titleId === undefined) {
+      return this.repository.create({ ...input, yardId: await this.resolveChequeYard(actor, account.id, requestedYardId) });
+    }
 
     // B-SAN3-12a (§4.2, R2-02) — VINCULAR trava a linha do título. Fast-fail pelo pool (precedência pública) e
     // re-validação SOB o lock, dentro da unidade: a baixa (`payTitle`) trava a MESMA linha antes de reler o conjunto
     // pendente, então vínculo e baixa do mesmo título se serializam.
-    await this.validateTitleLink(actor, titleId, direction, amount, currency);
+    const title = await this.validateTitleLink(actor, titleId, direction, amount, currency);
+    const yardId = await this.resolveChequeYard(actor, account.id, chequeYardWithTitle(requestedYardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
       await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, direction, amount, currency);
-      return ctx.cheques.create(input);
+      return ctx.cheques.create({ ...input, yardId });
     });
   }
 
@@ -246,11 +254,12 @@ export class ChequeService {
 
     // 1º vínculo = travar o título e revalidar sob o lock (§4.2, R2-02) e, na escrita, o CAS do título LIDO (A27): só
     // grava se o cheque continua SEM título — quem vinculou no meio vence, e este perde com 409.
-    await this.validateTitleLink(actor, titleId, current.direction, current.amount, current.currency);
+    const title = await this.validateTitleLink(actor, titleId, current.direction, current.amount, current.currency);
+    const yardId = await this.resolveChequeYard(actor, current.accountId, chequeYardWithTitle(current.yardId, title));
     const uow = await this.resolveUow();
     return uow.run(actor.tenantId, async (ctx) => {
       await this.revalidateTitleLinkUnderLock(ctx, actor, titleId, current.direction, current.amount, current.currency);
-      const updated = await ctx.cheques.update({ ...input, expectedTitleId: current.titleId ?? null });
+      const updated = await ctx.cheques.update({ ...input, yardId, expectedTitleId: current.titleId ?? null });
       if (!updated) return this.throwChequeWriteConflict(actor, current.id, current.titleId);
       return updated;
     });
@@ -433,6 +442,7 @@ export class ChequeService {
       tenantId: actor.tenantId,
       accountId: reserved.accountId,
       titleId: input.toStatus === "cleared" ? reserved.titleId : undefined,
+      yardId: reserved.yardId, // patio do cheque
       direction: input.direction,
       amount: reserved.amount,
       currency: reserved.currency,
@@ -613,6 +623,23 @@ export class ChequeService {
     if (!retried) throw overpaymentError();
   }
 
+  // B-J4 (EC-5, E-2) — o cheque guarda o pátio pedido, o do título ou, na falta dos dois, o único da conta; o que valer tem
+  // de estar ao alcance de quem registra. Sem nenhum, ele nasce sem pátio, e o dinheiro da compensação só aparece a quem vê
+  // a organização inteira.
+  private async resolveChequeYard(
+    actor: ChequeActorContext,
+    accountId: string,
+    requestedYardId: string | undefined,
+  ): Promise<string | undefined> {
+    if (this.yardAccess === undefined) return requestedYardId;
+    const linked = await this.yardAccess.linkedYardIds(actor.tenantId, accountId);
+    const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
+    if (yardId === undefined) return undefined;
+    await this.yardAccess.assertUsable(actor, yardId);
+    if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
+    return yardId;
+  }
+
   // Cheque ESCREVÍVEL (existe, do tenant, não deletado) — fonte do 404 das mutações/get.
   private async getWritable(actor: ChequeActorContext, chequeId: string): Promise<Cheque> {
     const current = await this.repository.findById(actor.tenantId, parseRequiredUuid(chequeId, "chequeId"));
@@ -627,6 +654,12 @@ export class ChequeService {
 function assertExactOpenBalance(title: FinancialTitle, chequeAmount: number): void {
   const openBalance = roundMoney(title.amount - title.paidAmount);
   if (roundMoney(chequeAmount) !== openBalance) throw chequeAmountMismatchError(roundMoney(chequeAmount), openBalance);
+}
+
+/** B-J4 — cheque e título do mesmo pátio: sem pátio, o cheque herda o do título; pátios diferentes não se vinculam. */
+function chequeYardWithTitle(chequeYardId: string | undefined, title: FinancialTitle): string | undefined {
+  if (chequeYardId !== undefined && title.yardId !== undefined && chequeYardId.toLowerCase() !== title.yardId) throw invalidTitleReferenceError();
+  return chequeYardId ?? title.yardId;
 }
 
 const memoryChequeRepository = new InMemoryChequeRepository();
@@ -666,9 +699,16 @@ export function resetChequeRuntimeForTests(): void {
 }
 
 async function createPrismaChequeService(): Promise<ChequeService> {
-  const [{ createPrismaChequeRepository }, { createPrismaAccountReader }] = await Promise.all([
+  const [{ createPrismaChequeRepository }, { createPrismaAccountReader, RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
     import("./cheque-prisma.repository.js"),
     import("../financial-entries/financial-entry-prisma.repository.js"),
+    import("../../database/prisma.js"),
   ]);
-  return new ChequeService(await createPrismaChequeRepository(), await createPrismaAccountReader());
+  return new ChequeService(
+    await createPrismaChequeRepository(),
+    await createPrismaAccountReader(),
+    undefined,
+    undefined,
+    new RlsPrismaFinancialYardAccess(prisma),
+  );
 }

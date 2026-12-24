@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-requisitos-os-patio-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "A migração do pátio da OS é aplicada, desfeita e reaplicada num banco próprio, com prefixos de falha e linhas antigas."
+}

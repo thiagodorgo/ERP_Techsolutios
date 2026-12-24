@@ -17,6 +17,7 @@ import {
   waitForOwnBlockedOrSettled,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M04-04 · F2 — guarda do saldo de abertura (R3), sob Postgres REAL e papel NOSUPERUSER NOBYPASSRLS.
@@ -99,7 +100,7 @@ if (!adminUrl) {
   });
 
   async function teardownTenant(tenantId: string): Promise<void> {
-    for (const table of ["financial_entries", "financial_titles", "financial_accounts", "audit_logs", "cloud_usage_events", "users"]) {
+    for (const table of ["financial_entries", "financial_titles", "financial_accounts", "audit_logs", "cloud_usage_events", "user_access_scopes", "users"]) {
       await admin.$executeRawUnsafe(`delete from ${table} where tenant_id = $1::uuid`, tenantId);
     }
     await admin.$executeRawUnsafe("delete from tenants where id = $1::uuid", tenantId);
@@ -111,6 +112,7 @@ if (!adminUrl) {
     const tenant = await admin.tenant.create({ data: { name: `Organização ${marca}`, slug: `m0404f2-${marca}`, modules: ["finance"] } });
     tenantIds.push(tenant.id);
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Financeiro F2", email: `m0404f2-${marca}@example.com` } });
+    await concederOrganizacao(admin, tenant.id, user.id); // B-J4: dinheiro sem pátio só para quem vê a organização inteira
     const actor = {
       tenantId: tenant.id as string,
       userId: user.id as string,

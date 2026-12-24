@@ -27,6 +27,8 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   "modules/financial-entries/financial-entry.service.ts · unidade": 2,
   // Baixa pela rota do título.
   "modules/financial-entries/financial-entry.service.ts · baixa": 1,
+  // Baixa agrupada (B-J4): período → títulos por id → caixas por id → contas por id → INSERT.
+  "modules/financial-entries/financial-settlement-batch.service.ts · baixa": 1,
   // Quitação do pátio: processo → pátio → usuário → título → conta → INSERT.
   "modules/charging/charge.service.ts · baixa": 1,
   // Compensar e devolver cheque: título → cheque → conta → INSERT.

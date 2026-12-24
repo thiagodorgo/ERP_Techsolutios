@@ -27,7 +27,8 @@ import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { approvalProcessNotFound, parseApproval, releaseDocumentTypeFor } from "./release-approval.js";
-import { createSamePersonNotice, readSamePersonAudience, type SamePersonNotice } from "./release-approval.notifications.js";
+import { isVehicleInYard, mayUndoApproval, parseUndoApproval } from "./release-approval-undo.js";
+import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type SamePersonNotice, type UndoApprovalNotice } from "./release-approval.notifications.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
@@ -41,6 +42,7 @@ import {
 } from "./release-legacy-billed-period.js";
 import {
   ReleaseError,
+  type ApprovalUndoView,
   type CarrierCheckView,
   type ImpoundRelease,
   type InvoiceRecipientRole,
@@ -50,6 +52,7 @@ import {
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
+  type UndoApprovalResult,
   type ReleaseTerm,
   type ReleaseTermReaders,
   type YardExitProofPort,
@@ -150,6 +153,7 @@ export class ReleaseService {
       legacyBilledThrough: null,
     }),
     private readonly noticeSamePerson?: SamePersonNotice,
+    private readonly noticeUndo?: UndoApprovalNotice,
   ) {}
 
   // B-GRV-RELEASE-FAIL-CLOSED — a alçada é obrigatória: sem o leitor injetado a operação recusa com 503 próprio
@@ -407,7 +411,23 @@ export class ReleaseService {
     }
     const derived = await this.withDerivedYardExit(view);
     const approves = actor.permissions?.includes(RELEASE_PERMISSIONS.approve) && canAccessRequiredYard(scope, process.yardId);
-    return approves && actor.userId ? { ...derived, approval: await this.readApproval(actor.tenantId, actor.userId, derived) } : derived;
+    const approval = approves && actor.userId ? await this.readApproval(actor.tenantId, actor.userId, derived) : undefined;
+    return { ...derived, approval, approvalUndo: this.approvalUndoFor(scope, process, derived.release, actor) };
+  }
+
+  // Autorização dada pelo portal ou ausente: vazio. A regra é a mesma da gravação, com o pátio e o veículo ainda dentro.
+  private approvalUndoFor(
+    scope: EffectiveUserAccessScope,
+    process: ImpoundProcess,
+    release: ImpoundRelease,
+    actor: { userId?: string; permissions?: readonly string[] },
+  ): ApprovalUndoView | undefined {
+    if (!release.authorityApprovedAt || release.authorityCredentialId) return undefined;
+    const allowed = Boolean(actor.userId)
+      && canAccessRequiredYard(scope, process.yardId)
+      && isVehicleInYard(release.kind, process.status)
+      && mayUndoApproval({ approvedBy: release.authorityApprovedBy, actorId: actor.userId!, permissions: actor.permissions ?? [] });
+    return { allowed };
   }
 
   // O que a tela precisa para autorizar: o documento pedido, os que servem e se a pessoa conferiu o sistema antigo.
@@ -657,8 +677,8 @@ export class ReleaseService {
       actorId: actor.userId,
       ...parseApproval(body),
     });
-    if (release.authoritySamePersonReason && release.authorityApprovedBy) {
-      await this.noticeSamePerson?.({ tenantId: actor.tenantId, processId: process.id, releaseId: release.id, approverId: release.authorityApprovedBy });
+    if (release.authoritySamePersonReason && release.authorityApprovedBy && release.authorityApprovedAt) {
+      await this.noticeSamePerson?.({ tenantId: actor.tenantId, processId: process.id, releaseId: release.id, approverId: release.authorityApprovedBy, approvedAt: release.authorityApprovedAt });
     }
     return release;
   }
@@ -705,6 +725,36 @@ export class ReleaseService {
       occurredAt,
     });
   }
+
+  // POST /impound-processes/:id/release/approve/undo — B-AUTORIZACAO-INTERNA-DESFAZER. Quem pode, e sobre qual autorização,
+  // decide-se sob a trava: aqui só o pedido e o pátio.
+  async undoApproval(
+    actor: { tenantId: string; userId?: string; permissions?: readonly string[] },
+    processId: string,
+    body: RawRecord,
+  ): Promise<UndoApprovalResult> {
+    const request = parseUndoApproval(body);
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    if (!canAccessRequiredYard(scope, process.yardId)) throw approvalProcessNotFound(); // o recorte por autoridade só lê
+    if (!actor.userId) throw new ReleaseError(403, "RELEASE_FORBIDDEN", "actor_required", "An authenticated user is required.");
+    const result = await this.repository.undoInternalApproval({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      actorId: actor.userId,
+      permissions: actor.permissions ?? [],
+      ...request,
+      requestHash: createHash("sha256").update(JSON.stringify({ reason: request.reason, approvedAt: request.approvedAt.toISOString() })).digest("hex"),
+      occurredAt: new Date(),
+    });
+    if (!result.replayed) {
+      await this.noticeUndo?.({
+        tenantId: actor.tenantId, processId: process.id, releaseId: result.view.release.id, undoId: result.undoId, undoneById: actor.userId,
+      });
+    }
+    return result;
+  }
+
   // POST /impound-processes/:id/release/consume — SALTO B (impound:transition): consuma a liberação (I5 real).
   // As 5 pré-condições viram flags; resolveTransition (guardReleaseGate PURA) lança o 409 DISTINTO; a consumação
   // RE-VERIFICA sob lock e aplica o efeito atômico (RELEASE + release COMPLETED + vacate).
@@ -1020,6 +1070,10 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
     createPrismaLegacyBilledPeriodReader(prisma),
     createSamePersonNotice({
+      readAudience: readSamePersonAudience(prisma),
+      notifications: async () => (await import("../notifications/notification.service.js")).createDefaultNotificationService(),
+    }),
+    createUndoNotice({
       readAudience: readSamePersonAudience(prisma),
       notifications: async () => (await import("../notifications/notification.service.js")).createDefaultNotificationService(),
     }),

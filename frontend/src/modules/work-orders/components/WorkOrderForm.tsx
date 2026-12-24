@@ -7,8 +7,10 @@ import { ServiceFormModal } from "../../registry/service-catalog/components/Serv
 import { TeamFormModal } from "../../registry/teams/components/TeamFormModal";
 import { VehicleFormModal } from "../../registry/vehicles/components/VehicleFormModal";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { buildRegistryLinksPayload, buildServiceDetails, getWorkOrderPriorityLabel, toApiDateTime, validateWorkOrderForm } from "../work-orders.adapter";
+import { buildRegistryLinksPayload, buildServiceDetails, getWorkOrderPriorityLabel, toApiDateTime, validateWorkOrderForm, WORK_ORDER_YARD_REQUIRED_MESSAGE } from "../work-orders.adapter";
 import { useRegistryLinkOptions } from "../useRegistryLinkOptions";
+import { useWorkOrderYardOptions, type WorkOrderYardChoice } from "../useWorkOrderYardOptions";
+import type { CreateWorkOrderOutcome } from "../work-orders-create.handlers";
 import { WORK_ORDER_PRIORITIES, type WorkOrderCreatePayload } from "../work-orders.types";
 
 type FormState = {
@@ -102,6 +104,63 @@ export function showsVehiclePlateField(serviceType: string | null): boolean {
   return serviceType !== "residencial";
 }
 
+/**
+ * O campo "Pátio responsável *" das três portas que criam OS (Nova OS, duplicar, aprovar orçamento). Tela-modelo: o campo
+ * "Pátio *" de `NovoProcessoModal.tsx`; só componentes da biblioteca. Um pátio: preenchido e só leitura. Vários: a pessoa
+ * escolhe, nada marcado. Nenhum e falha: o campo diz o que fazer, e quem o usa desliga o envio (`yard.canSubmit`).
+ */
+export function WorkOrderYardField({ yard, id, error }: { readonly yard: WorkOrderYardChoice; readonly id: string; readonly error?: string | null }) {
+  const label = "Pátio responsável *";
+  const helper = "O pátio que atende esta OS, mesmo quando o veículo não entra nele.";
+  const single = yard.status === "ready" && yard.yards.length === 1;
+  const empty = yard.status === "ready" && yard.yards.length === 0;
+  const helperId = `${id}-ajuda`;
+  const errorId = `${id}-erro`;
+
+  if (single) return <Input id={id} label={label} value={yard.yards[0].name} readOnly aria-required helper={`É o único pátio liberado para você. ${helper}`} />;
+
+  return (
+    <div className="ui-field">
+      <Select
+        id={id}
+        label={label}
+        value={yard.yardId}
+        disabled={yard.status !== "ready" || empty}
+        aria-required
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${errorId} ${helperId}` : helperId}
+        onChange={(event) => yard.select(event.target.value)}
+      >
+        <option value="">
+          {yard.status === "loading" ? "Carregando pátios…" : yard.status !== "ready" ? "Pátios não carregados" : empty ? "Nenhum pátio liberado" : "Escolha o pátio"}
+        </option>
+        {yard.yards.map((option) => (
+          <option key={option.id} value={option.id}>{option.name}</option>
+        ))}
+      </Select>
+      {error ? <small id={errorId} className="form-error" role="alert" style={{ color: "var(--color-status-danger)" }}>{error}</small> : null}
+      <small id={helperId}>{helper}</small>
+      {empty ? (
+        <div role="alert">
+          <Alert title="Você ainda não tem pátio liberado." tone="warning">Peça ao administrador.</Alert>
+        </div>
+      ) : null}
+      {yard.status === "forbidden" ? (
+        <div role="alert">
+          <Alert title="O seu acesso não permite escolher o pátio." tone="warning">Peça ao administrador.</Alert>
+        </div>
+      ) : null}
+      {yard.status === "error" ? (
+        <div role="alert">
+          <Alert title="Não foi possível carregar os pátios." tone="danger">
+            <Button type="button" variant="secondary" size="sm" onClick={yard.reload}>Tentar de novo</Button>
+          </Alert>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type ServiceDetailsFields = Pick<
   FormState,
   "detailPlate" | "detailVehicle" | "detailColor" | "detailAccessCode" | "detailObject" | "detailDescription"
@@ -125,13 +184,15 @@ export function WorkOrderForm({
 }: {
   readonly saving?: boolean;
   readonly onCancel: () => void;
-  readonly onSubmit: (payload: WorkOrderCreatePayload) => Promise<void>;
+  readonly onSubmit: (payload: WorkOrderCreatePayload) => Promise<CreateWorkOrderOutcome | void>;
 }) {
   const [state, setState] = useState<FormState>(initialState);
   const [errors, setErrors] = useState<string[]>([]);
   const [quickCreate, setQuickCreate] = useState<QuickCreateKind>(null);
   const { customers, vehicles, teams, services, users, context, addOption } = useRegistryLinkOptions();
   const { can } = usePermissions();
+  const yard = useWorkOrderYardOptions(context);
+  const [yardError, setYardError] = useState<string | null>(null);
 
   const selectedCustomer = state.customerId ? customers.find((customer) => customer.id === state.customerId) : undefined;
   const customerLinked = Boolean(state.customerId);
@@ -144,13 +205,17 @@ export function WorkOrderForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextErrors = validateWorkOrderForm({ ...state, requiresDestination });
+    const missingYard = yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE;
+    setYardError(missingYard);
+    if (missingYard) nextErrors.unshift(missingYard); // OS-PATIO-CRIA:tela
     setErrors(nextErrors);
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
     const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state));
 
-    await onSubmit({
+    const outcome = await onSubmit({
+      yard_id: yard.yardId || undefined,
       title: state.title.trim(),
       description: state.description.trim() || undefined,
       // Com cliente vinculado, o backend deriva o snapshot (nome/documento/telefone).
@@ -180,6 +245,7 @@ export function WorkOrderForm({
         serviceCatalogId: state.serviceCatalogId,
       }),
     });
+    if (outcome?.reloadYards) yard.reload();
   }
 
   return (
@@ -193,6 +259,7 @@ export function WorkOrderForm({
         <section className="work-order-form-grid">
           <Card title="Identificação">
             <div className="form-section">
+              <WorkOrderYardField yard={yard} id="work-order-yard" error={yard.yardId ? null : yardError} />
               <Input label="Título" value={state.title} onChange={(event) => setState({ ...state, title: event.target.value })} />
               <label className="ui-field">
                 <span>Descrição</span>
@@ -336,7 +403,7 @@ export function WorkOrderForm({
         </section>
         <div className="erp-sticky-action-bar">
           <Button type="button" variant="secondary" onClick={onCancel}>Cancelar</Button>
-          <Button type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar OS"}</Button>
+          <Button type="submit" disabled={saving || !yard.canSubmit}>{saving ? "Salvando..." : "Salvar OS"}</Button>
         </div>
       </form>
 

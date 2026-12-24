@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import type { WorkOrderListReadScope } from "../work-orders/work-order.types.js";
 import {
   InMemoryTechnicianPerformanceRepository,
   type TechnicianPerformanceRepository,
@@ -13,8 +14,17 @@ import { parseOptionalDate, parseOptionalUuid } from "./technician-performance.v
 
 type RawRecord = Record<string, unknown>;
 
+/** B-SEG-OS-PATIO (F2) — o recorte da lista de OS, para o número bater com ela. Falha ao resolver é 503, nunca número menor. */
+export type TechnicianPerformanceReadScopeResolver = (actor: TechnicianPerformanceActorContext) => Promise<WorkOrderListReadScope>;
+
+const defaultReadScopeFor: TechnicianPerformanceReadScopeResolver = async (actor) =>
+  (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).listReadScopeFor(actor);
+
 export class TechnicianPerformanceService {
-  constructor(private readonly repository: TechnicianPerformanceRepository) {}
+  constructor(
+    private readonly repository: TechnicianPerformanceRepository,
+    private readonly readScopeFor: TechnicianPerformanceReadScopeResolver,
+  ) {}
 
   async getPerformance(
     actor: TechnicianPerformanceActorContext,
@@ -33,7 +43,7 @@ export class TechnicianPerformanceService {
       );
     }
 
-    const result = await this.repository.getPerformance({ tenantId: actor.tenantId, operatorUserId, from, to });
+    const result = await this.repository.getPerformance({ tenantId: actor.tenantId, operatorUserId, from, to, readScope: await this.readScopeFor(actor) });
 
     // Técnico pedido EXPLICITAMENTE sem OS atribuída na janela → linha zerada com completionRate=null
     // (nunca 0 fabricado, nunca lista vazia enganosa). NÃO se aplica quando operatorUserId não foi pedido
@@ -58,7 +68,7 @@ const memoryRepository = new InMemoryTechnicianPerformanceRepository();
 let defaultServicePromise: Promise<TechnicianPerformanceService> | undefined;
 
 export function createMemoryTechnicianPerformanceService(): TechnicianPerformanceService {
-  return new TechnicianPerformanceService(memoryRepository);
+  return new TechnicianPerformanceService(memoryRepository, defaultReadScopeFor);
 }
 
 export async function createDefaultTechnicianPerformanceService(): Promise<TechnicianPerformanceService> {
@@ -80,5 +90,5 @@ export function resetTechnicianPerformanceRuntimeForTests(): void {
 async function createPrismaTechnicianPerformanceService(): Promise<TechnicianPerformanceService> {
   const { createPrismaTechnicianPerformanceRepository } = await import("./technician-performance-prisma.repository.js");
 
-  return new TechnicianPerformanceService(await createPrismaTechnicianPerformanceRepository());
+  return new TechnicianPerformanceService(await createPrismaTechnicianPerformanceRepository(), defaultReadScopeFor);
 }

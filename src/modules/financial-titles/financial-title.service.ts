@@ -223,6 +223,8 @@ export class FinancialTitleService {
     // B-LEG-M04-02c (§3.8) — repositório do histórico na LEITURA (GET …/history, fora da unidade; a
     // gravação é sempre ctx.titleChanges DENTRO dela, na mesma transação da alteração).
     private readonly resolveChangeRepository: () => Promise<FinancialTitleChangeRepository> = createDefaultFinancialTitleChangeRepository,
+    // B-J4 (F1) — o pátio pedido existe na organização e está ao alcance do ator, ou 404. Só a memória aceita qualquer um.
+    private readonly assertYardUsable: (actor: FinancialTitleActorContext, yardId: string) => Promise<void> = async () => undefined,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
@@ -371,6 +373,8 @@ export class FinancialTitleService {
     if (financialCategoryId !== undefined && !(await this.classificationResolver.financialCategory(actor.tenantId, financialCategoryId))) {
       throw invalidFinancialCategoryReferenceError();
     }
+    const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
+    if (yardId !== undefined) await this.assertYardUsable(actor, yardId);
     // B-LEG-M04-02b (§3.6) — origem (categoria kind=ORIGEM ativa e visível) e forma prevista (DocumentType
     // ativo da organização). financial_category_id NÃO muda de regra (histórico continua aceitando qualquer
     // tipo; estreitar quebraria contrato em uso — M12-08/#707).
@@ -406,6 +410,7 @@ export class FinancialTitleService {
       status: parseInitialStatus(body.status),
       competencia,
       accountId,
+      yardId,
       originCategoryId,
       documentTypeId,
       clientActionId: parseOptionalClientActionId(body.client_action_id ?? body.clientActionId),
@@ -1336,6 +1341,8 @@ function buildNormalizedLaunchRequest(
     financial_category_id: input.financialCategoryId ?? null,
     origin_category_id: input.originCategoryId ?? null,
     document_type_id: input.documentTypeId ?? null,
+    // Só entra quando informado: a impressão dos pedidos anteriores ao B-J4 não muda.
+    ...(input.yardId === undefined ? {} : { yard_id: input.yardId }),
     total_centavos: totalCentavos,
     installments: grades.map((grade) => ({
       number: grade.number,
@@ -1503,5 +1510,20 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
       return item !== undefined && item.isActive;
     },
   };
-  return new FinancialTitleService(repository, periodCloseRepository, async () => true, createDefaultFinancialUnitOfWork, classificationResolver);
+  const [{ prisma }, { RlsPrismaFinancialYardAccess }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../financial-entries/financial-entry-prisma.repository.js"),
+  ]);
+  const yards = new RlsPrismaFinancialYardAccess(prisma);
+  return new FinancialTitleService(
+    repository,
+    periodCloseRepository,
+    async () => true,
+    createDefaultFinancialUnitOfWork,
+    classificationResolver,
+    undefined,
+    undefined,
+    undefined,
+    (actor, yardId) => yards.assertUsable(actor, yardId),
+  );
 }

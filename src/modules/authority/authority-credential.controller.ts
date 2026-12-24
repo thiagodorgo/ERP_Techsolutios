@@ -26,8 +26,8 @@ export class AuthorityCredentialController {
       ...(query.authorityUnitId ? { authorityUnitId: query.authorityUnitId } : {}),
     });
     const unitIds = [...new Set(credentials.map((c) => c.authorityUnitId).filter((id): id is string => id !== null))];
-    const unitNames = await service.unitNames(actor, unitIds);
-    return { body: toAuthorityCredentialListDto(credentials, unitNames) };
+    const [unitNames, unitYards] = await Promise.all([service.unitNames(actor, unitIds), service.unitYards(actor, unitIds)]);
+    return { body: toAuthorityCredentialListDto(credentials, unitNames, unitYards) };
   }
 
   async create(request: Request) {
@@ -133,9 +133,10 @@ export class AuthorityCredentialController {
     actor: AuthorityActorContext,
     credential: AuthorityCredential,
   ): Promise<ReturnType<typeof toAuthorityCredentialDto>> {
-    if (!credential.authorityUnitId) return toAuthorityCredentialDto(credential, null);
-    const unitNames = await service.unitNames(actor, [credential.authorityUnitId]);
-    return toAuthorityCredentialDto(credential, unitNames.get(credential.authorityUnitId) ?? null);
+    const unitId = credential.authorityUnitId;
+    if (!unitId) return toAuthorityCredentialDto(credential, null);
+    const [unitNames, unitYards] = await Promise.all([service.unitNames(actor, [unitId]), service.unitYards(actor, [unitId])]);
+    return toAuthorityCredentialDto(credential, unitNames.get(unitId) ?? null, unitYards.get(unitId) ?? null);
   }
 
   private async resolve(request: Request): Promise<readonly [AuthorityCredentialService, AuthorityActorContext]> {

@@ -6,13 +6,25 @@ import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransa
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import type { CanonicalValue, CustodyEventType, ImpoundStatus } from "../impound/impound.types.js";
 import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import {
+  approvalChanged,
+  approvedInPortal,
+  authorityMissing,
+  isReleaseHalted,
+  isVehicleInYard,
+  mayUndoApproval,
+  releaseNotActive,
+  undoClientActionPayloadMismatch,
+  undoNotAllowed,
+  vehicleAlreadyLeft,
+} from "./release-approval-undo.js";
 import { assertLegacyBilledPeriodConfirmedTx, isLegacyPaidInFull } from "./release-legacy-billed-period.js";
 import { assertNoActiveRenajudTx } from "./release-renajud-guard.js";
 import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
@@ -41,6 +53,8 @@ import {
   type StartForRepairInput,
   type StartReleaseInput,
   type TransportMode,
+  type UndoApprovalInput,
+  type UndoApprovalResult,
 } from "./release.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -475,7 +489,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       if (existingReversal.request_hash !== input.requestHash || replayRelease?.process_id !== input.processId) {
         throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
       }
-      return this.revertReplayView(input.tenantId, existingReversal.release_id);
+      return this.releaseViewById(input.tenantId, existingReversal.release_id);
     }
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
@@ -564,7 +578,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     return { release: mapRelease(updated), checks: checks.map(mapCheck) };
   }
 
-  private async revertReplayView(tenantId: string, releaseId: string): Promise<ReleaseView> {
+  private async releaseViewById(tenantId: string, releaseId: string): Promise<ReleaseView> {
     const [release, checks] = await Promise.all([
       this.client.impoundRelease.findFirst({ where: { tenant_id: tenantId, id: releaseId } }),
       this.client.releaseRequirementCheck.findMany({ where: { tenant_id: tenantId, release_id: releaseId }, orderBy: [{ code: "asc" }] }),
@@ -572,6 +586,89 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
     return { release: mapRelease(release), checks: checks.map(mapCheck) };
   }
+
+  // B-AUTORIZACAO-INTERNA-DESFAZER — só a autorização cai: a liberação segue aberta e nada de dinheiro, prazo ou nota muda.
+  // Mesma ordem de travas de `approveWithDocument`; sair, sair para reparo e apagar documento travam o mesmo processo.
+  async undoInternalApproval(input: UndoApprovalInput): Promise<UndoApprovalResult> {
+    const tx = this.client as Prisma.TransactionClient;
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw processNotFound();
+    const scope = await this.readApproverScopeForShare(input, locked.yard_id);
+    if (!canAccessRequiredYard(scope, locked.yard_id)) throw processNotFound(); // UNDO_OWN_YARD
+    const replay = await tx.releaseInternalApprovalUndo.findFirst({
+      where: { tenant_id: input.tenantId, undone_by: input.actorId, client_action_id: input.clientActionId },
+      select: { id: true, release_id: true, approved_by: true, request_hash: true, release: { select: { process_id: true } } },
+    });
+    if (replay) {
+      if (replay.request_hash !== input.requestHash || replay.release.process_id !== input.processId) throw undoClientActionPayloadMismatch();
+      const view = await this.releaseViewById(input.tenantId, replay.release_id);
+      return { view, undoId: replay.id, ownAct: replay.approved_by === input.actorId, replayed: true };
+    }
+    await tx.$queryRaw`
+      SELECT id FROM impound_releases
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND status IN ('IN_PROGRESS', 'AUTHORIZED')
+      FOR UPDATE
+    `;
+    const row = await tx.impoundRelease.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, status: { in: ACTIVE_STATUSES } },
+      orderBy: [{ created_at: "desc" }],
+    });
+    if (!row) throw releaseNotActive();
+    const current = { ...row, kind: row.kind as ReleaseKind };
+    const status = locked.status as ImpoundStatus;
+    if (isReleaseHalted(current.kind, status)) throw releaseNotActive();
+    if (!isVehicleInYard(current.kind, status)) throw vehicleAlreadyLeft(); // UNDO_BEFORE_EXIT
+    if (current.authority_approved_at === null) throw authorityMissing();
+    if (current.authority_credential_id !== null) throw approvedInPortal(); // PORTAL_ACT_STAYS
+    if (current.authority_approved_at.getTime() !== input.approvedAt.getTime()) throw approvalChanged(); // SAME_APPROVAL_SEEN
+    if (!mayUndoApproval({ approvedBy: current.authority_approved_by ?? undefined, actorId: input.actorId, permissions: input.permissions })) throw undoNotAllowed();
+
+    const undo = await tx.releaseInternalApprovalUndo.create({
+      data: {
+        tenant_id: input.tenantId,
+        release_id: current.id,
+        approved_by: current.authority_approved_by,
+        approved_at: current.authority_approved_at,
+        authority_reference: current.authority_reference,
+        authority_note: current.authority_note,
+        document_id: current.authority_document_id, // HISTORY_COPIES_THE_DOCUMENT
+        same_person_reason: current.authority_same_person_reason,
+        undone_by: input.actorId,
+        undone_at: input.occurredAt,
+        reason: input.reason,
+        client_action_id: input.clientActionId,
+        request_hash: input.requestHash,
+      },
+      select: { id: true },
+    });
+    await tx.impoundRelease.update({
+      where: { id: current.id },
+      data: {
+        status: "IN_PROGRESS", // RELEASE_STAYS_OPEN
+        authority_approved_by: null,
+        authority_approved_at: null,
+        authority_reference: null,
+        authority_note: null,
+        authority_document_id: null,
+        authority_same_person_reason: null,
+        updated_by: input.actorId,
+      },
+    });
+    // A cadeia não se corrige nunca: só referências, nada de motivo, número ou nome.
+    await this.appendEventTx(input.tenantId, input.processId, locked, {
+      type: "RELEASE_APPROVAL_UNDONE",
+      payload: { releaseId: current.id, undoId: undo.id },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return {
+      view: await this.releaseViewById(input.tenantId, current.id),
+      undoId: undo.id,
+      ownAct: current.authority_approved_by === input.actorId,
+      replayed: false,
+    };
+  }
+
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -1101,6 +1198,10 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
   }
   revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).revertReleaseAtomic(input));
+  }
+
+  undoInternalApproval(input: UndoApprovalInput): Promise<UndoApprovalResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).undoInternalApproval(input));
   }
 
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView> {

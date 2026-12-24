@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-os-patio-numeros-db.test.ts",
+  "destination": "postgres",
+  "reason": "Os números da OS e as aprovações por pátio são provados com sessão real e alcance gravado no banco, sob papel efêmero sem bypass de RLS, contra a lista que a mesma pessoa vê."
+}

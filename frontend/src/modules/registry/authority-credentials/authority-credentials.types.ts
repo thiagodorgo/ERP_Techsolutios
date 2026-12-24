@@ -1,5 +1,7 @@
 export type AuthorityCredentialStatus = "ACTIVE" | "SUSPENDED" | "REVOKED";
 
+export type AuthorityUnitYard = { readonly name: string; readonly active: boolean };
+
 export type AuthorityCredentialItem = {
   readonly id: string;
   readonly authorityName: string;
@@ -9,11 +11,14 @@ export type AuthorityCredentialItem = {
   readonly functionalCard: string | null;
   readonly authorityUnitId: string | null;
   readonly authorityUnitName: string | null;
+  readonly authorityUnitYard: AuthorityUnitYard | null;
   readonly status: AuthorityCredentialStatus;
   readonly canUploadPhotos: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
+
+export type YardOption = { readonly id: string; readonly name: string };
 
 export type AuthorityUnitOption = {
   readonly id: string;

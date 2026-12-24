@@ -29,6 +29,7 @@ import { getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from 
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOUR = 3_600_000;
@@ -340,7 +341,7 @@ test("deserto tem saida e reciclado antigo continua igual", async () => {
     const yardId = (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, recycled))!.yardId!;
     const [spot] = await getMemoryYardRepositoryForTests().listSpotsByYard({ tenantId, yardId });
     ok(await api.as("legacy_yard_operator", "DELETE", `/impound-processes/${recycled}/spot`, { spot_id: spot!.id }), "a vaga é liberada");
-    ok(await api.as("tenant_admin", "POST", `/impound-processes/${recycled}/exits`, { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada da sucata" }), "saída física");
+    ok(await api.as("tenant_admin", "POST", `/impound-processes/${recycled}/exits`, { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada da sucata", ...(await authorizedExit({ tenantId }, recycled)) }), "saída física");
     assert.equal(await situation(tenantId, recycled), "TRANSFERRED_OUT");
   });
 });

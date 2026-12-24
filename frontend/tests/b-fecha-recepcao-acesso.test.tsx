@@ -38,7 +38,9 @@ const settle = async () => {
 };
 
 const FIVE = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
-const permissionsOf = (role: string) => [...(ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!];
+// O Operador com `charging:read` negada à pessoa: abre a entrada e não vê preço.
+const NO_PRICE = "operador sem ver preço";
+const permissionsOf = (role: string) => (ROLE_PERMISSIONS as Record<string, readonly string[]>)[role === NO_PRICE ? FIVE[0] : role]!.filter((key) => role !== NO_PRICE || key !== "charging:read");
 const ORG = "org-sintetica";
 const YARD = "22222222-2222-4222-8222-222222222222";
 const YARD_2 = "22222222-2222-4222-8222-222222222223";
@@ -143,7 +145,7 @@ test("T-REC-13a: os cinco perfis abrem e salvam com o item sugerido, sem pedir n
     assert.deepEqual([post!.body.yard_id, post!.body.profile_id, post!.body.vehicle_type_id], [YARD, PROFILE, TYPE]);
     assert.deepEqual(
       post!.body.charge_items.map((item: any) => [item.kind, item.tariff_id, item.service_catalog_id, item.quantity, item.unit_amount]),
-      [["REMOVAL", TARIFF, SERVICE, "1", asRole === FIVE[0] ? "" : "317.43"]],
+      [["REMOVAL", TARIFF, SERVICE, "1", "317.43"]],
       asRole,
     );
     const can = permissionsOf(asRole);
@@ -157,19 +159,21 @@ test("T-REC-13a: os cinco perfis abrem e salvam com o item sugerido, sem pedir n
   }
 });
 
-test("T-REC-13b: Operador não vê valor, forma de cobrança nem diária; Liberação vê os dois", async () => {
+test("T-REC-13b: Operador e Liberação veem valor e diária; sem ver preço, nenhuma quantia aparece", async () => {
   draft();
-  const operator = await mount("legacy_yard_operator");
+  const operator = await mount(NO_PRICE);
   const shown = text(operator.container);
   assert.match(shown, /Remoção, conforme a tabela do pátio/);
   assert.doesNotMatch(shown, /317|41,87|R\$|Valor|Cobrança\b(?! da)|[Dd]iária|prévia/, "nada de preço na tela");
   await operator.unmount();
 
-  draft();
-  const release = await mount("legacy_release_operator");
-  assert.match(text(chargeBox(release)), /R\$\s*317,43/);
-  assert.match(text(chargeBox(release)), /R\$\s*41,87/);
-  await release.unmount();
+  for (const asRole of ["legacy_yard_operator", "legacy_release_operator"]) {
+    draft();
+    const seer = await mount(asRole);
+    assert.match(text(chargeBox(seer)), /R\$\s*317,43/, asRole);
+    assert.match(text(chargeBox(seer)), /R\$\s*41,87/, asRole);
+    await seer.unmount();
+  }
 });
 
 test("T-REC-13c: sem tarifa de remoção, os cinco perfis salvam sem item", async () => {
@@ -235,7 +239,7 @@ test("T-REC-13f: sem pátio e sem perfil, a tela diz o que fazer; pátio que sai
 
 test("T-REC-13g: sugestão que mudou no meio recarrega o item e avisa que nada foi gravado", async () => {
   draft();
-  const m = await mount("legacy_yard_operator", { refuseCreate: "charge_items_forbidden" });
+  const m = await mount(NO_PRICE, { refuseCreate: "charge_items_forbidden" });
   const reads = () => calls.filter((call) => call.path === "/impound-processes/entry-charge-suggestion").length;
   const before = reads();
   await submit(m);

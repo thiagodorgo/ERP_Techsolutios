@@ -13,6 +13,7 @@ import { getMemoryPartyRepositoryForTests, resetPartyRuntimeForTests } from "../
 import { resetProcessPartyRuntimeForTests, getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-LEG-M06-05a — retirada física pelo arrematante, porta de memória pelo serviço real (a corrida, a atomicidade e o
 // RLS reais ficam nos arquivos -db). Fixture: processo semeado no estado pedido, venda efetiva semeada, pessoas reais
@@ -174,10 +175,11 @@ test("T-A08 — servidor define instantes e ignora campos temporais extras", asy
 test("T-A12 — saída genérica recusa AUCTION_CLOSED com exit_requires_auction_pickup", async () => {
   const ctx = await setup();
   const impoundService = createMemoryImpoundService();
-  const impoundActor: ImpoundActorContext = { tenantId: ctx.tenantId, userId: ctx.actor.userId, roles: ["manager"], permissions: ["impound:read", "impound:create", "impound:transition"] as ImpoundActorContext["permissions"] };
+  const impoundActor: ImpoundActorContext = { tenantId: ctx.tenantId, userId: ctx.actor.userId, roles: ["manager"], permissions: ["impound:read", "impound:create", "impound:transition", "release:approve"] as ImpoundActorContext["permissions"] };
+  const authorization = await authorizedExit(impoundActor, ctx.processId);
   const before = getMemoryImpoundRepositoryForTests().processes.get(ctx.processId);
   await assert.rejects(
-    () => impoundService.exitToOtherDestination(impoundActor, ctx.processId, { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Saída genérica" }),
+    () => impoundService.exitToOtherDestination(impoundActor, ctx.processId, { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Saída genérica", ...authorization }),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 409 && error.reason === "exit_requires_auction_pickup",
   );
   assert.deepEqual(getMemoryImpoundRepositoryForTests().processes.get(ctx.processId), before, "o bypass não muda nada");

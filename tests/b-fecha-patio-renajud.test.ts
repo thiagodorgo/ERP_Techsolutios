@@ -40,6 +40,7 @@ import {
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
@@ -275,7 +276,7 @@ test("RENAJUD-09: com Renajud ativo a saída judicial passa (201) e a liberaçã
   });
 });
 
-test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_blocked_by_renajud em Reparo, Pátio da mesma organização e Órgão público, sem efeito", async () => {
+test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_blocked_by_renajud em Órgão público e Outro; Reparo e Pátio da mesma organização estão fechados; tudo sem efeito", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tenantId = seed.tenantA.id;
     const origin = await yardWithSpots(tenantId, "Pátio de origem");
@@ -295,7 +296,9 @@ test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_block
       const id = await seedReady(tenantId, { status, yardId: origin.yardId });
       await restrict(tenantId, id);
       const before = await fingerprint(tenantId, id);
-      assert.deepEqual(outcome(await exit(id, body)), EXIT_BLOCKED, label);
+      // B-SAIDA-SEM-AUTORIZACAO: estes dois destinos fecharam para todos, com ou sem Renajud; a recusa é a do caminho certo.
+      const closed = { REPAIR: "repair_uses_release_flow", SAME_TENANT_YARD: "yard_transfer_unavailable" }[String(body.destination_type)];
+      assert.deepEqual(outcome(await exit(id, body)), closed ? { status: 409, reason: closed } : EXIT_BLOCKED, label);
       assert.deepEqual(await fingerprint(tenantId, id), before, label);
     }
     assert.deepEqual(await spotOf(tenantId, destination.s1), { status: "FREE", processId: undefined }, "a vaga de destino segue livre");
@@ -416,16 +419,18 @@ test("RENAJUD-14: com Renajud ativo o veículo não troca de pátio pela vaga, e
     assert.equal((await fingerprint(tenantId, id)).yardId, A.yardId);
     ok(await park(id, A.s1), "volta para vaga do mesmo pátio");
 
-    // Seguem livres: veículo em remoção, veículo leiloado e Renajud encerrado.
+    // Em remoção segue livre. O leiloado e o de Renajud encerrado já chegaram: a troca de pátio está fechada para todos.
     const onTheWay = await seedReady(tenantId, { status: "IN_REMOVAL", yardId: A.yardId });
     const sold = await seedReady(tenantId, { status: "AUCTION_CLOSED", yardId: A.yardId });
     const ended = await seedReady(tenantId, { yardId: A.yardId });
     await restrict(tenantId, onTheWay);
     await restrict(tenantId, sold);
     await restrict(tenantId, ended, ENDED());
-    for (const [other, spot, label] of [[onTheWay, B.s1, "em remoção"], [sold, B.s2, "leiloado"], [ended, B.s3, "Renajud encerrado"]] as const) {
-      ok(await park(other, spot), label);
-      assert.equal((await fingerprint(tenantId, other)).yardId, B.yardId, label);
+    ok(await park(onTheWay, B.s1), "em remoção");
+    assert.equal((await fingerprint(tenantId, onTheWay)).yardId, B.yardId, "em remoção");
+    for (const [other, spot, label] of [[sold, B.s2, "leiloado"], [ended, B.s3, "Renajud encerrado"]] as const) {
+      assert.deepEqual(outcome(await park(other, spot)), { status: 409, reason: "yard_transfer_unavailable" }, label);
+      assert.equal((await fingerprint(tenantId, other)).yardId, A.yardId, label);
     }
   });
 });
@@ -563,9 +568,13 @@ function authHeaders(seed: SeedData, permissions: readonly string[]): Record<str
 }
 
 function exitApi(baseUrl: string, seed: SeedData) {
-  const headers = authHeaders(seed, ["impound:read", "impound:transition"]);
-  return (id: string, body: Record<string, unknown>) => requestJson(baseUrl, `/api/v1/impound-processes/${id}/exits`, {
-    method: "POST", headers, body: { exit_at: new Date().toISOString(), reason: "Motivo de teste da rota", ...body },
+  const headers = authHeaders(seed, ["impound:read", "impound:transition", "release:approve"]);
+  return async (id: string, body: Record<string, unknown>) => requestJson(baseUrl, `/api/v1/impound-processes/${id}/exits`, {
+    method: "POST", headers, body: {
+      exit_at: new Date().toISOString(), reason: "Motivo de teste da rota",
+      ...(await authorizedExit({ tenantId: seed.tenantA.id }, id, undefined, body.destination_type === "THEFT_REPORT" ? "POLICE_REPORT" : "WRITTEN_ORDER")),
+      ...body,
+    },
   });
 }
 

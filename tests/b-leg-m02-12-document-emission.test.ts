@@ -357,7 +357,9 @@ async function withEmissionController(callback: (context: EmissionControllerCont
         const request = {
           params: { processId, documentType },
           body,
-          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process", "charging:read"] },
+          // O ator é a Liberação com a tela de impressão concedida à pessoa: libera, vê o débito e quita. O valor do arremate
+          // pede as duas últimas (canReadNonDebtMoney); quem só vê débito recebe vazio: tests/b-operador-ve-debitos.test.ts.
+          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process", "charging:read", "charging:settle"] },
         } as unknown as import("express").Request;
         const result = await controller.issueAndPrintDocument(request);
         return result as { status: number; data: { document: Record<string, any>; print: Record<string, any> } };

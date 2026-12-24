@@ -6,6 +6,7 @@ import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { ALCANCE_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 
 // B-MATERIAL-REENVIO — RC3: o material usa o razão PostgreSQL real como autoridade de idempotência.
 // O serviço roda por dois papéis efêmeros NOSUPERUSER/NOBYPASSRLS; o admin só semeia, observa e limpa.
@@ -79,7 +80,7 @@ if (!connectionString) {
       );
       const workOrders = new workOrderModule.WorkOrderService(
         new workOrderRepository.RlsPrismaWorkOrderRepository(role.client),
-        { resolveActorOperatorProfileId: async () => undefined },
+        { resolveActorOperatorProfileId: async () => undefined, resolveActorReach: ALCANCE_DA_EMPRESA_INTEIRA },
       );
       return { inventory, workOrders, workOrdersModuleEnabled: async () => true };
     };

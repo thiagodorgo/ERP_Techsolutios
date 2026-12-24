@@ -36,7 +36,8 @@ export type SettlementDto = {
   readonly id: string;
   readonly processId: string;
   readonly soldRound: number | null;
-  readonly hammerAmount: string;
+  /** null = o servidor não mandou os valores (perfil sem acesso a dinheiro): a tela não mostra número nenhum. */
+  readonly hammerAmount: string | null;
   readonly auctionCostAmount: string | null;
   readonly removalStorageClaim: string | null;
   readonly ownerBalanceAmount: string | null;
@@ -63,7 +64,7 @@ export type SettlementAllocationDto = {
   readonly orderSeq: number;
   readonly beneficiaryKind: SettlementBeneficiaryKind;
   readonly beneficiaryLabel: string;
-  readonly amount: string;
+  readonly amount: string | null;
   readonly claimAmount: string | null;
   readonly reference: string | null; // já mascarada pelo backend (§2.8)
 };

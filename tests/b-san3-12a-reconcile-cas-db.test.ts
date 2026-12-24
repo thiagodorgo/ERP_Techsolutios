@@ -11,6 +11,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import type { FinancialUnitOfWork } from "../src/modules/financial-uow/index.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — A13 do plano v3 (R2-05) contra o PostgreSQL REAL: o CAS da conciliação é OBRIGATÓRIO e por ESTADO
@@ -177,6 +178,7 @@ async function seed(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `SAN312a ${mark}`, slug: `san312a-${mark}` } });
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 12a", email: `${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }));
   const perms = ["financial_entries:read", "financial_entries:create", "financial_entries:update"] as const;
   return {
@@ -191,6 +193,7 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from tenant_settings where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from audit_logs where tenant_id=$1::uuid", tenantId);

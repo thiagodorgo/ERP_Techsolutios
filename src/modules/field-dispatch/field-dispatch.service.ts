@@ -320,6 +320,8 @@ export class FieldDispatchService {
       if (replay) return replay;
     }
 
+    // B-SEG-OS-PATIO — só se despacha a OS que a pessoa lê, seja qual for o perfil: a de fora do alcance responde como a inexistente.
+    if (!(await this.workOrderStillAssigned(actor, workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
     await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
@@ -772,7 +774,8 @@ export class FieldDispatchService {
     body: RawRecord,
     outcome: { changed: boolean },
   ): Promise<FieldDispatch> {
-    const current = await this.get(actor, dispatchId);
+    // B-SEG-OS-PATIO — quem não é de campo só mexe no despacho de OS que lê (o 404 do inexistente); o de campo é cobrado abaixo.
+    const current = actorMutatesAssignedOnly(actor) ? await this.get(actor, dispatchId) : await this.getForRead(actor, dispatchId); // OS-PATIO:despacho-situacao
     // B-O6R-07c-b1 (CA8, D-07c-DESPACHO-ALVO) — escopo por objeto ANTES da máquina de estados: o técnico de
     // campo só transiciona o despacho cujo `operatorUserId` é ele mesmo.
     this.assertDispatchMutationScope(actor, current);
@@ -885,7 +888,7 @@ export class FieldDispatchService {
   }
 
   async reassign(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<FieldDispatch> {
-    const current = await this.get(actor, dispatchId);
+    const current = await this.getForRead(actor, dispatchId); // OS-PATIO:despacho-reatribuir
     assertNonTerminalStatus(current.status);
     assertStatusTransition(current.status, "reassigned");
 
@@ -1446,7 +1449,7 @@ export class FieldDispatchService {
       return await this.workOrderService.get(actor, workOrderId);
     } catch (error) {
       if (error instanceof WorkOrderError && error.statusCode === 404) {
-        throw new FieldDispatchError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+        throw dispatchWorkOrderNotFoundError();
       }
       throw error;
     }
@@ -1459,7 +1462,7 @@ export class FieldDispatchService {
     workOrder: { id: string },
   ): Promise<void> {
     if (await this.allocationScopeAuthorizer(actor, workOrder)) return;
-    throw new FieldDispatchError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+    throw dispatchWorkOrderNotFoundError();
   }
 
   // D1/D3 — valida que o ALVO (operatorUserId) existe no tenant (404) E é técnico de campo (422).
@@ -1709,6 +1712,11 @@ export function buildWorkOrderChecklistSetPort(workOrderService: WorkOrderServic
 // `workOrderChecklistSet` continua sendo parâmetro daqui só como PONTO DE SUBSTITUIÇÃO de teste (um dublê que
 // conta chamadas); omitir cai no porto de verdade, sobre a MESMA instância de `WorkOrderService` que o serviço
 // usa — senão a leitura da junção viria de um repositório e a escrita iria para outro.
+// O 404 da OS no despacho, num lugar só: a inexistente e a fora do alcance respondem igual.
+function dispatchWorkOrderNotFoundError(): FieldDispatchError {
+  return new FieldDispatchError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+}
+
 // B-WO-LEITURA — o 404 do despacho, num lugar só: o `get` (id inexistente) e a porta de leitura (`getForRead`, despacho
 // que não é do papel de campo) lançam ESTE erro, e o alheio não tem como divergir do inexistente.
 function dispatchNotFoundError(): FieldDispatchError {
