@@ -694,3 +694,18 @@ test("trocar destino ou tipo limpa até ofício compatível e os dados do ato an
     }
   }
 });
+
+test("saída retroativa: texto informa que as diárias são apuradas até o registro", async () => {
+  for (const kind of ["other", "judicial"] as const) {
+    const m = await mount({ canOther: true, canJudicial: true, canAttach: true, debtBalance: STATEMENT_BALANCE, initialKind: kind });
+    try {
+      await type(field(m.container, "exitAt"), "2026-12-01T09:30");
+      const content = text(m.container);
+      assert.match(content, /diárias.*até.*registro/i, `${kind}: prazo é o registro`);
+      assert.match(content, /data anterior.*não apaga/i, `${kind}: a data retroativa não apaga diárias`);
+      assert.doesNotMatch(content, /diárias param de contar na data da saída/i);
+    } finally {
+      await m.unmount();
+    }
+  }
+});

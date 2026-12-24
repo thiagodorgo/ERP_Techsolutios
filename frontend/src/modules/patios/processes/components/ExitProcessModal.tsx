@@ -550,7 +550,7 @@ export function ExitProcessModal({
 
   const judicialWhatHappens = (
     <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
-      <li>A vaga fica livre e as diárias param de contar na data da saída.</li>
+      <li>A vaga fica livre no registro. As diárias são apuradas até o registro, se ainda não foram encerradas. Uma data anterior não apaga as diárias já apuradas.</li>
       <li>O débito fica registrado na saída, sem quitar.</li>
       <li>O veículo aparece em Ordens judiciais e em Outros destinos.</li>
       <li>O termo de liberação fica pronto para imprimir.</li>
@@ -560,7 +560,7 @@ export function ExitProcessModal({
 
   const otherWhatHappens = (
     <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
-      <li>A vaga fica livre e as diárias param de contar na data da saída.</li>
+      <li>A vaga fica livre no registro. As diárias são apuradas até o registro, se ainda não foram encerradas. Uma data anterior não apaga as diárias já apuradas.</li>
       <li>O documento, o número e quem mandou ficam gravados no ato da saída.</li>
       <li>Se houver valor a pagar, o servidor avisa e a saída não acontece.</li>
       <li>Não dá para desfazer pela tela.</li>
