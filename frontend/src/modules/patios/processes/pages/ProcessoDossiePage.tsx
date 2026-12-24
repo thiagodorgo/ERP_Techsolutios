@@ -470,6 +470,8 @@ export function ProcessoDossiePage() {
           canOther={exitGestures.other}
           canJudicial={exitGestures.judicial}
           canAttach={can("impound:create")}
+          canReadDebt={can("charging:read") && can("screen:impound_charges")}
+          onRefreshStatement={() => reloadStatement()}
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}

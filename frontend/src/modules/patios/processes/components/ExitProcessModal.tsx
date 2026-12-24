@@ -9,6 +9,7 @@ import { useEntityAttachments } from "../../../attachments";
 import { uploadAttachment } from "../../../attachments/attachments.service";
 import type { AttachmentsApiContext, AttachmentView } from "../../../attachments/attachments.types";
 import { formatMoney } from "../../charges/charges.adapter";
+import { getStatement } from "../../charges/charges.service";
 import { formatDateTime } from "../processes.adapter";
 import {
   listCustodyDocuments,
@@ -110,6 +111,8 @@ export function ExitProcessModal({
   canOther,
   canJudicial,
   canAttach = false,
+  canReadDebt = false,
+  onRefreshStatement,
   debtBalance,
   currency,
   initialKind = "other",
@@ -125,6 +128,9 @@ export function ExitProcessModal({
   readonly canJudicial: boolean;
   /** Só quem pode anexar documento ao veículo (impound:create) vê o botão de anexar. */
   readonly canAttach?: boolean;
+  /** A guia só é lida e exibida a quem tem acesso à cobrança. */
+  readonly canReadDebt?: boolean;
+  readonly onRefreshStatement?: () => Promise<void>;
   /** Saldo devedor como o servidor devolveu (guia de débitos); null = sem resposta do servidor. */
   readonly debtBalance: string | null;
   readonly currency: string;
@@ -163,10 +169,14 @@ export function ExitProcessModal({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [refusedDebt, setRefusedDebt] = useState<null | "loading" | "unavailable" | { balance: string; currency: string }>(null);
+  const [isDebtRefusal, setIsDebtRefusal] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
 
-  const lock = kind === "judicial" ? judicialLock(process, debtBalance) : null;
-  const debtText = debtBalance === null ? null : formatMoney(debtBalance, currency);
+  const visibleBalance = refusedDebt === null ? debtBalance : typeof refusedDebt === "object" ? refusedDebt.balance : null;
+  const visibleCurrency = refusedDebt !== null && typeof refusedDebt === "object" ? refusedDebt.currency : currency;
+  const lock = kind === "judicial" ? judicialLock(process, visibleBalance) : null;
+  const debtText = visibleBalance === null ? null : formatMoney(visibleBalance, visibleCurrency);
   const isTheft = destination === "THEFT_REPORT";
   const effectiveKind: ExitDocumentKind = isTheft ? "POLICE_REPORT" : documentKind;
   const acceptedTypes = exitDocumentTypesFor(effectiveKind);
@@ -256,6 +266,8 @@ export function ExitProcessModal({
       if (Object.values(errors).some(Boolean)) return;
       setSaving(true);
       setFailure(null);
+      setIsDebtRefusal(false);
+      setRefusedDebt((current) => current === null ? null : "unavailable");
       const exitIso = new Date(exitAt).toISOString();
       try {
         const act = await registerOtherDestinationExit(context, process.id, {
@@ -277,6 +289,22 @@ export function ExitProcessModal({
         }
         setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
         setStep(1);
+        if (error instanceof ProcessExitError && error.reason === "exit_debts_unsettled") {
+          setIsDebtRefusal(true);
+          // A recusa pode lançar a diferença. Nunca reapresentar o saldo anterior como atual.
+          setRefusedDebt("loading");
+          if (!canReadDebt) {
+            setRefusedDebt("unavailable");
+          } else {
+            try {
+              const latest = await getStatement(context, process.id);
+              setRefusedDebt(latest?.balance == null ? "unavailable" : { balance: latest.balance, currency: latest.currency });
+            } catch {
+              setRefusedDebt("unavailable");
+            }
+            try { await onRefreshStatement?.(); } catch { /* O saldo relido acima segue independente da guia. */ }
+          }
+        }
       } finally {
         setSaving(false);
       }
@@ -287,6 +315,8 @@ export function ExitProcessModal({
     if (Object.keys(errors).length > 0 || lock) return;
     setSaving(true);
     setFailure(null);
+    setIsDebtRefusal(false);
+    setRefusedDebt((current) => current === null ? null : "unavailable");
     const exitIso = new Date(exitAt).toISOString();
     try {
       const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: orderDocumentId!, exitAt: exitIso });
@@ -543,7 +573,7 @@ export function ExitProcessModal({
     );
 
   const otherDebtNote: ReactNode =
-    kind !== "other" || debtBalance === null ? null : (
+    kind !== "other" || visibleBalance === null ? null : (
       <div className="pat-banner" data-outro-debito="">
         <Info size={15} aria-hidden="true" />
         <span><b>Débito apurado: {debtText}</b> Recebido do servidor; a tela não soma nem quita.</span>
@@ -654,7 +684,8 @@ export function ExitProcessModal({
           <p className="pat-ab-detail-note" style={{ margin: "0 0 10px" }}>{memoSubtitle}</p>
           {failure ? (
             <Alert title="Não foi possível registrar a saída." tone="danger">
-              Nada foi alterado: o processo, a vaga e o débito continuam como estavam. {failure}
+              {isDebtRefusal ? "A saída não foi realizada." : "Não foi possível confirmar a saída. Confira a ficha e o extrato antes de tentar de novo."} {failure}
+              {isDebtRefusal ? (refusedDebt === "loading" ? " Atualizando o extrato…" : refusedDebt === "unavailable" ? " Não foi possível atualizar o extrato. Consulte a guia de débitos." : refusedDebt ? " Extrato atualizado." : null) : null}
             </Alert>
           ) : null}
           {appearance === "B" && step === 2 ? null : kindSelector}

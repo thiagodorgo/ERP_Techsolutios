@@ -642,7 +642,7 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   police_report_station_required: "Informe a delegacia do boletim.",
   police_report_is_seizure_number: "Este número é o da apreensão do veículo. Informe o número do boletim do furto.",
   release_second_person_required: "Quem conferiu o sistema antigo precisa de outra pessoa para autorizar, ou de um motivo escrito.",
-  exit_debts_unsettled: "Há valor a pagar. Ele já está no extrato do veículo; receba no caixa e repita a saída.",
+  exit_debts_unsettled: "Há valor a pagar. Confira o extrato do veículo; receba no caixa e repita a saída.",
   exit_no_charges_posted: "O veículo ainda não tem nenhuma cobrança lançada. Lance a cobrança e repita a saída.",
 };
 

@@ -72,6 +72,7 @@ const MANDADO = { id: "mand-1", entityType: "custody_document", entityId: PROCES
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };
 const calls: Call[] = [];
 let response: { status: number; body: unknown } = { status: 201, body: {} };
+let statementResponse: { status: number; body: unknown } = { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
 let custodyDocuments: ReadonlyArray<{ id: string; documentType?: string; uploadedAt?: string; uploadedByName?: string | null; status?: string }> = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -121,16 +122,18 @@ function installFetch() {
       if ((init?.method ?? "GET") === "POST") return json(200, { data: { id: "doc-novo", entityType: "custody_document", entityId: PROCESS.id, status: "stored" } });
       return json(200, { items: attachmentsItems() });
     }
+    if (url === `/impound-processes/${PROCESS.id}/charges/statement`) return json(statementResponse.status, statementResponse.body);
     if (url.startsWith("/yards")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     return json(response.status, response.body);
   }) as typeof fetch;
 }
 
-type Mounted = { container: MiniDomNode; done: unknown[]; unmount: () => Promise<void> };
+type Mounted = { container: MiniDomNode; done: unknown[]; refreshCount: () => number; unmount: () => Promise<void> };
 
-async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttach?: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C" }): Promise<Mounted> {
+async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttach?: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C"; canReadDebt?: boolean }): Promise<Mounted> {
   installFetch();
   const done: unknown[] = [];
+  let refreshCount = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
@@ -141,6 +144,8 @@ async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttac
         canOther: props.canOther ?? true,
         canJudicial: props.canJudicial,
         canAttach: props.canAttach ?? false,
+        canReadDebt: props.canReadDebt ?? false,
+        onRefreshStatement: async () => { refreshCount++; },
         debtBalance: props.debtBalance,
         currency: "BRL",
         initialKind: props.initialKind,
@@ -154,6 +159,7 @@ async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttac
   return {
     container,
     done,
+    refreshCount: () => refreshCount,
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -340,7 +346,7 @@ test("outro destino: ordem escrita envia quem mandou e o órgão", async () => {
   }
 });
 
-test("outro destino: recusa do servidor vira frase clara e nada muda", async () => {
+test("outro destino: recusa do servidor vira frase clara e nenhuma saída", async () => {
   response = { status: 409, body: { error: { code: "ERR", reason: "exit_debts_unsettled", message: "x" } } };
   custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
   const m = await mount({ canJudicial: false, canAttach: true, debtBalance: "350.00" });
@@ -351,7 +357,7 @@ test("outro destino: recusa do servidor vira frase clara e nada muda", async () 
     await submit(m.container);
     assert.equal(m.done.length, 0, "nenhum ato registrado");
     assert.match(text(m.container), /Há valor a pagar/, "a recusa fala o que fazer em português");
-    assert.match(text(m.container), /Nada foi alterado/);
+    assert.match(text(m.container), /A saída não foi realizada/);
     assert.equal(posts().length, 1, "a tentativa chegou ao servidor");
   } finally {
     await m.unmount();
@@ -415,10 +421,10 @@ test("a tela so oferece o que o servidor aceita (mover vaga so no patio atual)",
   }
 });
 
-test("T-15d 403 e 409 do servidor: aviso de que nada mudou, nenhum ato, nenhum gesto novo", async () => {
+test("T-15d 403 e 409 do servidor: aviso, nenhum ato, nenhum gesto novo", async () => {
   for (const [status, reason, message] of [
     [403, "forbidden", /não permite/],
-    [409, "debt_not_calculated", /Nada foi alterado/],
+    [409, "debt_not_calculated", /Confira a ficha e o extrato/],
   ] as const) {
     response = { status, body: { error: { code: "ERR", reason, message: "x" } } };
     const m = await mount({ canOther: false, canJudicial: true, debtBalance: STATEMENT_BALANCE });
@@ -719,6 +725,38 @@ test("anexar mandado só aparece para quem tem a permissão de anexar", async ()
       assert.equal(buttons.length, canAttach ? 1 : 0, "botão respeita permissão de anexar");
       assert.equal(inputs.length, canAttach ? 1 : 0, "entrada de arquivo também fica oculta");
       assert.ok(elements(m.container, (el) => el.localName === "input" && propsOf(el).name === "mandado")[0], "pode escolher mandado já guardado");
+    } finally {
+      await m.unmount();
+    }
+  }
+});
+
+test("recusa por débito relê o extrato e mostra saldo novo, sem afirmar que nada mudou", async () => {
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  response = { status: 409, body: { error: { code: "ERR", reason: "exit_debts_unsettled", message: "x" } } };
+  for (const mode of ["success", "failure", "no-permission"] as const) {
+    statementResponse = mode === "failure" ? { status: 503, body: {} } : { status: 200, body: { data: { processId: PROCESS.id, currency: "BRL", lines: [], total: "410.00", paidTotal: "0.00", balance: "410.00" } } };
+    const m = await mount({ canJudicial: false, canAttach: true, canReadDebt: mode !== "no-permission", debtBalance: mode === "no-permission" ? null : "350.00" });
+    try {
+      await chooseDocument(m.container, "doc-1");
+      await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+      await type(field(m.container, "reason"), "Requisição");
+      await submit(m.container);
+      const content = text(m.container);
+      assert.match(content, /saída não foi realizada/i);
+      assert.doesNotMatch(content, /Nada foi alterado|débito continuam como estavam/i);
+      assert.doesNotMatch(content, /350,00/, "saldo anterior não é mostrado como atual");
+      assert.equal(m.done.length, 0);
+      if (mode === "success") {
+        assert.match(content, /extrato atualizado/i);
+        assert.match(content, /410,00/, "mostra o saldo relido");
+        assert.equal(m.refreshCount(), 1, "atualiza também a guia de débitos da ficha");
+      } else {
+        assert.doesNotMatch(content, /410,00/, "não inventa valor");
+        assert.match(content, /não foi possível.*extrato/i);
+      }
+      const reads = calls.filter((call) => call.url.endsWith("/charges/statement"));
+      assert.equal(reads.length, mode === "no-permission" ? 0 : 1, "só consulta valor para quem pode ler");
     } finally {
       await m.unmount();
     }
