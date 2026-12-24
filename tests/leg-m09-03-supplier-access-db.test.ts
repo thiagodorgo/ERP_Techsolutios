@@ -73,12 +73,27 @@ if (!connectionString) {
     const org = await user([{ type: "ORGANIZATION", resourceId: null }]);
     const service = (probes: SupplierWriteProbes = {}) => new SupplierService(new RlsPrismaSupplierRepository(role!.client), probes);
     const svc = service();
-    // CA-F12-4: a rota de criação exige documento + contato + ≥1 vínculo. Sem vínculo é LEGADO
-    // (ex.: "Sem vínculo"/"Inv"), semeado direto no arranjo, nunca pela rota.
-    const supplier = async (name: string, links: { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string }[] = []) =>
-      links.length === 0
-        ? (await admin.supplier.create({ data: { tenant_id: tenant.id, name, status: "active" } })).id
-        : (await svc.create(org, { name, document: "12345678901", phone: "1123456789", accessScopes: links })).id;
+    // CA-F12-4: semente de ARRANJO (ex.: "Sem vínculo"/"Inv"/"Só órgão"), sempre direto no banco — nunca pela
+    // rota, para não depender das regras de completude da criação (documento+contato+≥1 pátio/filial).
+    const supplier = async (name: string, links: { type: "BRANCH" | "YARD" | "AUTHORITY"; resourceId: string }[] = []) => {
+      const created = await admin.supplier.create({ data: { tenant_id: tenant.id, name, status: "active" } });
+      for (const link of links) {
+        await admin.supplierAccessScope.create({
+          data: {
+            tenant_id: tenant.id,
+            supplier_id: created.id,
+            scope_type: link.type,
+            branch_id: link.type === "BRANCH" ? link.resourceId : null,
+            yard_id: link.type === "YARD" ? link.resourceId : null,
+            jurisdiction_profile_id: link.type === "AUTHORITY" ? link.resourceId : null,
+            is_active: true,
+            created_by: org.userId,
+            updated_by: org.userId,
+          },
+        });
+      }
+      return created.id;
+    };
     const links = async (supplierId: string) =>
       (await admin.supplierAccessScope.findMany({ where: { tenant_id: tenant.id, supplier_id: supplierId }, orderBy: { created_at: "asc" } }))
         .map((row) => ({ id: row.id, type: row.scope_type, resourceId: row.branch_id ?? row.yard_id ?? row.jurisdiction_profile_id, isActive: row.is_active }));

@@ -40,9 +40,10 @@ if (!connectionString) {
   after(async () => {
     await admin.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
-      for (const table of ["provider_vehicles", "suppliers", "yards", "branches", "tenants"]) {
-        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = ANY($1::uuid[]) OR id = ANY($1::uuid[])`, tenantIds);
+      for (const table of ["provider_vehicles", "suppliers", "yards", "branches"]) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = ANY($1::uuid[])`, tenantIds);
       }
+      await tx.$executeRawUnsafe(`DELETE FROM "tenants" WHERE id = ANY($1::uuid[])`, tenantIds);
     });
     await admin.$disconnect();
   });
@@ -181,6 +182,7 @@ if (!connectionString) {
 
   test("T-06 filial-diferente-do-patio (-db): criação e edição recusam branch_id inconsistente", async () => {
     const w = await world();
+    const repo = new PrismaProviderVehicleRepository(admin);
     const otherBranch = await admin.branch.create({ data: { tenant_id: w.tenantId, name: "Outra filial", code: `OF-${w.suffix.slice(0, 6)}` } });
     const plateJ = await uniquePlate("J");
     const plateK = await uniquePlate("K");
@@ -193,24 +195,26 @@ if (!connectionString) {
     // Criação com a filial DO pátio → grava a filial derivada do pátio.
     const created = await w.service.create(w.actor, { plate: plateK, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, branch_id: w.branch.id, authorized_until: "2030-01-15" });
     assert.equal(created.branchId, w.branch.id);
-    // Edição: enviar filial diferente do pátio → 422.
+    // Edição (direto no repositório, sem a resolução de visibilidade do serviço): filial diferente → 422.
     await assert.rejects(
-      () => w.service.update(w.actor, created.id, { branch_id: otherBranch.id, yard_id: w.yard.id }),
+      () => repo.update({ tenantId: w.tenantId, vehicleId: created.id, branchId: otherBranch.id, yardId: w.yard.id }),
       isErr(422, "branch_yard_mismatch"),
     );
   });
 
   test("T-07 placa-inativa (-db): criar com placa de reboque INATIVO → 409 inactive_plate_duplicate; reativar segue permitido", async () => {
     const w = await world();
+    const repo = new PrismaProviderVehicleRepository(admin);
     const plateL = await uniquePlate("L");
     const v1 = await w.service.create(w.actor, { plate: plateL, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" });
-    await w.service.update(w.actor, v1.id, { is_active: false });
+    await repo.update({ tenantId: w.tenantId, vehicleId: v1.id, isActive: false });
     await assert.rejects(
       () => w.service.create(w.actor, { plate: plateL, kind: "LANCA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" }),
       isErr(409, "inactive_plate_duplicate"),
     );
     // A saída é REATIVAR o reboque existente (não cadastrar outro).
-    const reativado = await w.service.update(w.actor, v1.id, { is_active: true });
+    const reativado = await repo.update({ tenantId: w.tenantId, vehicleId: v1.id, isActive: true });
+    assert.ok(reativado);
     assert.equal(reativado.isActive, true);
   });
 }

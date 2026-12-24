@@ -58,9 +58,10 @@ if (!connectionString) {
              WHERE c.conname = 'provider_vehicles_tenant_id_yard_id_fkey') AS fk`,
       );
       assert.ok(catalog, "catálogo deveria conter índice e FK da migração");
+      // O catálogo devolve o texto NORMALIZADO (identificador minúsculo sem aspas): confere por ele, não pelo .sql.
       assert.match(catalog.plate_idx, /CREATE UNIQUE INDEX/i);
-      assert.match(catalog.plate_idx, /"plate_duplicate_exempt" = false/i);
-      assert.match(catalog.yard_idx, /"yard_id"/i);
+      assert.match(catalog.plate_idx, /\(plate_duplicate_exempt = false\)/i);
+      assert.match(catalog.yard_idx, /\(tenant_id, yard_id\)/i);
       assert.match(catalog.fk, /FOREIGN KEY \(tenant_id, yard_id\) REFERENCES yards\(tenant_id, id\)/i);
       assert.match(catalog.fk, /ON DELETE RESTRICT/i);
     } finally {
