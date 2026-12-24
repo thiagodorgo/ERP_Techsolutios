@@ -26,6 +26,7 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
 import 'package:erp_techsolutions_mobile/features/auth/login_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -269,6 +270,13 @@ void main() {
         findsOneWidget,
         reason: 'o recado uniforme (entrega ligada) aparece',
       );
+      expect(
+        find.text('Confira a sua caixa de entrada'),
+        findsOneWidget,
+        reason:
+            'depois de enviar com a entrega ligada, o subtítulo aponta '
+            'para a caixa de entrada (o campo some)',
+      );
       expect(h.queue.enqueued, isEmpty, reason: 'nada entra na fila offline');
 
       // Sem conexão: a folha avisa e não tenta de novo.
@@ -312,6 +320,24 @@ void main() {
         find.text(kRecoveryDeliveryOffMessage),
         findsOneWidget,
         reason: 'a tela diz a verdade quando o envio está desligado',
+      );
+      expect(
+        find.text('Peça ao administrador a redefinição do seu acesso'),
+        findsOneWidget,
+        reason: 'com a entrega desligada, o subtítulo não promete um link',
+      );
+      expect(
+        find.byIcon(Icons.warning_amber_rounded),
+        findsOneWidget,
+        reason: 'o recado da entrega desligada usa o tom de atenção, com ícone',
+      );
+      final aviso = tester.widget<Container>(
+        find.byKey(const Key('recuperar-aviso')),
+      );
+      expect(
+        (aviso.decoration! as BoxDecoration).color,
+        PsCores.claro.atencaoFundo,
+        reason: 'o recado da entrega desligada NÃO é o verde de sucesso',
       );
     },
   );

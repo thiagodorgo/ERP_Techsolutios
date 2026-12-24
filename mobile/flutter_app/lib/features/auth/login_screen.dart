@@ -35,6 +35,13 @@ const kRecoverySentMessage =
 const kRecoveryDeliveryOffMessage =
     'O envio do link por e-mail ainda não está disponível. Peça ao '
     'administrador da sua organização para redefinir o seu acesso.';
+// B-FECHA-M11-05R (devmarcabotao-2412): o subtítulo da folha muda por estado — o
+// formulário pede o e-mail; depois de enviar, com a entrega LIGADA, aponta para
+// a caixa de entrada (o campo some) e, com a entrega DESLIGADA, diz a verdade.
+const kRecoveryFormSubtitle = 'Digite o seu e-mail para receber o link.';
+const kRecoverySentSubtitle = 'Confira a sua caixa de entrada';
+const kRecoveryDeliveryOffSubtitle =
+    'Peça ao administrador a redefinição do seu acesso';
 const kRecoveryOfflineMessage = 'Sem conexão. O pedido não foi enviado.';
 const kRecoveryRequestErrorMessage =
     'Não foi possível enviar agora. Tente novamente.';
@@ -743,6 +750,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
   bool _busy = false;
   String? _error;
   String? _notice;
+  bool _deliveryOff = false;
 
   @override
   void dispose() {
@@ -773,6 +781,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _deliveryOff = !deliveryEnabled;
         _notice = deliveryEnabled
             ? kRecoverySentMessage
             : kRecoveryDeliveryOffMessage;
@@ -784,6 +793,11 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
         _error = kRecoveryRequestErrorMessage;
       });
     }
+  }
+
+  String get _subtitle {
+    if (_notice == null) return kRecoveryFormSubtitle;
+    return _deliveryOff ? kRecoveryDeliveryOffSubtitle : kRecoverySentSubtitle;
   }
 
   @override
@@ -811,7 +825,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Digite o seu e-mail para receber o link.',
+            _subtitle,
             style: TextStyle(fontSize: 12.5, height: 1.4, color: c.textoMudo),
           ),
           const SizedBox(height: 14),
@@ -824,13 +838,33 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
-                  color: c.sucessoFundo,
+                  color: _deliveryOff ? c.atencaoFundo : c.sucessoFundo,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: c.sucesso),
+                  border: Border.all(
+                    color: _deliveryOff ? c.atencao : c.sucesso,
+                  ),
                 ),
-                child: Text(
-                  _notice!,
-                  style: TextStyle(fontSize: 12.5, color: c.sucesso),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _deliveryOff
+                          ? Icons.warning_amber_rounded
+                          : Icons.check_circle_outline,
+                      size: 18,
+                      color: _deliveryOff ? c.atencao : c.sucesso,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _notice!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: _deliveryOff ? c.atencao : c.sucesso,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

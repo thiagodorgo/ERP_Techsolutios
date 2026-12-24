@@ -137,6 +137,8 @@ test("T-06 · CA-06: Enviar link faz UMA chamada só com o e-mail e mostra o rec
     assert.equal(recados.length, 1, "T-06: o recado aparece com role=status");
     assert.equal(text(recados[0]), PASSWORD_RECOVERY_SENT_NOTICE, "T-06: recado uniforme (entrega ligada)");
     assert.ok(recados[0].getAttribute("class")!.includes("ps-login__faixa--ok"), "T-06: com a entrega ligada o recado é verde de sucesso");
+    const subtituloEnviado = elements(app.container, (el) => el.getAttribute("class") === "ps-login__sub")[0];
+    assert.equal(text(subtituloEnviado), "Confira a sua caixa de entrada", "T-06: depois de enviar com a entrega ligada, o subtítulo aponta para a caixa de entrada");
 
     assert.ok(buttonNamed(app.container, "Voltar ao login"), "o botão 'Voltar ao login' aparece");
     await click(buttonNamed(app.container, "Voltar ao login"));

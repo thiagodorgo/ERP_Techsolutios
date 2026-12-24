@@ -201,7 +201,7 @@ export function LoginPage() {
           ) : (
           <>
           <h1 className="ps-login__titulo">{recovering ? "Recuperar acesso" : "Entrar"}</h1>
-          <p className="ps-login__sub">{recovering ? (recoveryDeliveryOff ? "Peça ao administrador a redefinição do seu acesso" : "Digite o seu e-mail para receber o link") : "Acesse sua organização"}</p>
+          <p className="ps-login__sub">{recovering ? (!recoveryNotice ? "Digite o seu e-mail para receber o link" : recoveryDeliveryOff ? "Peça ao administrador a redefinição do seu acesso" : "Confira a sua caixa de entrada") : "Acesse sua organização"}</p>
 
           {!recovering && useMocks ? (
             <div className="ps-login__faixa ps-login__faixa--aviso" data-faixa="demonstracao">

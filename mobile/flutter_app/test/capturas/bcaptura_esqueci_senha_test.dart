@@ -5,7 +5,9 @@
 // golden: grava PNG fora do repositório na pasta de `ERP_CAPTURAS_DIR`; sem a
 // variável, o teste é pulado (o CI e a suíte não gravam nada).
 //
-// Nome: `app-esqueci-<tema>-<form|recado>.png`, na pasta de `ERP_CAPTURAS_DIR`.
+// Nome: `app-esqueci-<tema>-<form|recado|desligado>.png`, na pasta de `ERP_CAPTURAS_DIR`.
+// O `desligado` é o mesmo envio, mas com `delivery_enabled: false` (recado de tom de atenção
+// com ícone, avisando para pedir ao administrador).
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -32,10 +34,10 @@ import 'captura_helper.dart';
 const _email = 'marina.costa@techsolutions.example';
 const _recoveryPath = '/api/v1/auth/password-recovery/request';
 
-Map<String, dynamic> _resposta() => {
+Map<String, dynamic> _resposta({bool delivery = true}) => {
   'data': {
     'accepted': true,
-    'delivery_enabled': true,
+    'delivery_enabled': delivery,
     'message':
         'If the account is eligible, recovery instructions will be sent.',
   },
@@ -109,6 +111,74 @@ class _SpyTelemetry implements TelemetryCaptureService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Aplaca a Roboto do repositório nos botões (o estilo do botão usa outra
+/// família de fonte e sem isso as capturas saem com tarjas no lugar das letras
+/// — é reprovação), sem mudar nenhuma cor. Mesmo truque do `bmarca_capturas`.
+ThemeData _comFonte(ThemeData base) {
+  ButtonStyle fonte(ButtonStyle? s) => (s ?? const ButtonStyle()).copyWith(
+    textStyle: WidgetStatePropertyAll(
+      (s?.textStyle?.resolve(const {}) ?? const TextStyle()).copyWith(
+        fontFamily: 'Roboto',
+      ),
+    ),
+  );
+  return base.copyWith(
+    filledButtonTheme: FilledButtonThemeData(
+      style: fonte(base.filledButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: fonte(base.outlinedButtonTheme.style),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: fonte(base.textButtonTheme.style),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: fonte(base.elevatedButtonTheme.style),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      labelStyle: base.chipTheme.labelStyle?.copyWith(fontFamily: 'Roboto'),
+    ),
+  );
+}
+
+/// Monta o app de login com o adaptador [replies] e espera a abertura assentar.
+Future<void> _pumpApp(
+  WidgetTester t,
+  ThemeData theme,
+  Map<String, _Reply> replies,
+) async {
+  final repo = DioAuthRepository(
+    client: _dio(_RouteAdapter(replies)),
+    storage: InMemoryAuthTokenStorage(),
+  );
+  final container = ProviderContainer(
+    overrides: [
+      ...locationGateOpenOverrides,
+      authRepositoryProvider.overrideWithValue(repo),
+      syncQueueRepositoryProvider.overrideWithValue(_RecordingSyncQueue()),
+      telemetryCaptureServiceProvider.overrideWithValue(_SpyTelemetry()),
+    ],
+  );
+  addTearDown(container.dispose);
+
+  await t.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: RepaintBoundary(
+        key: capturaKey,
+        child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
+          theme: _comFonte(theme),
+          routerConfig: container.read(appRouterProvider),
+        ),
+      ),
+    ),
+  );
+  await t.pump(const Duration(milliseconds: 2300));
+  await t.pumpAndSettle();
+  expect(find.byType(LoginScreen), findsOneWidget);
+}
+
 void main() {
   final skip = capturasDir == null
       ? 'sem ERP_CAPTURAS_DIR: captura só sob pedido, fora do repositório'
@@ -122,57 +192,34 @@ void main() {
 
   for (final tema in AppThemeMode.values) {
     testWidgets(
-      'app-esqueci-${tema.name}: formulário e recado',
+      'app-esqueci-${tema.name}: formulário, enviado e envio desligado',
       skip: skip != null,
       (t) async {
         fixarTela(t, const Size(390, 812));
 
-        final adapter = _RouteAdapter({
+        // Entrega ligada: o formulário, depois o recado de "enviado".
+        await _pumpApp(t, temaDe(tema), {
           _recoveryPath: _Reply(200, _resposta()),
         });
-        final repo = DioAuthRepository(
-          client: _dio(adapter),
-          storage: InMemoryAuthTokenStorage(),
-        );
-        final container = ProviderContainer(
-          overrides: [
-            ...locationGateOpenOverrides,
-            authRepositoryProvider.overrideWithValue(repo),
-            syncQueueRepositoryProvider.overrideWithValue(
-              _RecordingSyncQueue(),
-            ),
-            telemetryCaptureServiceProvider.overrideWithValue(_SpyTelemetry()),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        await t.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
-            child: RepaintBoundary(
-              key: capturaKey,
-              child: MaterialApp.router(
-                debugShowCheckedModeBanner: false,
-                theme: temaDe(tema),
-                routerConfig: container.read(appRouterProvider),
-              ),
-            ),
-          ),
-        );
-        await t.pump(const Duration(milliseconds: 2300));
-        await t.pumpAndSettle();
-        expect(find.byType(LoginScreen), findsOneWidget);
-
-        // Estado "formulário": a folha aberta, antes do envio.
         await t.tap(find.widgetWithText(TextButton, 'Esqueci minha senha'));
         await t.pumpAndSettle();
         await capturar(t, 'app-esqueci-${tema.name}-form');
 
-        // Estado "recado": depois do envio (entrega ligada, recado uniforme).
         await t.enterText(find.byKey(const Key('recuperar-email')), _email);
         await t.tap(find.byKey(const Key('recuperar-enviar')));
         await t.pumpAndSettle();
         await capturar(t, 'app-esqueci-${tema.name}-recado');
+
+        // Entrega desligada: mesmo envio, recado de atenção com ícone.
+        await _pumpApp(t, temaDe(tema), {
+          _recoveryPath: _Reply(200, _resposta(delivery: false)),
+        });
+        await t.tap(find.widgetWithText(TextButton, 'Esqueci minha senha'));
+        await t.pumpAndSettle();
+        await t.enterText(find.byKey(const Key('recuperar-email')), _email);
+        await t.tap(find.byKey(const Key('recuperar-enviar')));
+        await t.pumpAndSettle();
+        await capturar(t, 'app-esqueci-${tema.name}-desligado');
       },
     );
   }
