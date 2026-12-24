@@ -252,7 +252,7 @@ if (!connectionString) {
         const createResponse = await requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers: financeHeaders,
-          body: { name: "Escalador", email: emailEscalada, roles: ["tenant_admin"] },
+          body: { cpf: "10000000108", name: "Escalador", email: emailEscalada, roles: ["tenant_admin"] },
         });
 
         assert.equal(createResponse.status, 403);
@@ -274,7 +274,7 @@ if (!connectionString) {
         const createResponse = await requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers: adminHeaders,
-          body: { name: "Subadmin", email: `b1-subadmin-${suffix}@example.com`, roles: ["tenant_admin"], scopes: [{ scope_type: "ORGANIZATION" }] },
+          body: { cpf: "10000000280", name: "Subadmin", email: `b1-subadmin-${suffix}@example.com`, roles: ["tenant_admin"], scopes: [{ scope_type: "ORGANIZATION" }] },
         });
 
         assert.equal(createResponse.status, 201);

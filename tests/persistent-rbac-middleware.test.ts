@@ -204,6 +204,7 @@ if (!connectionString) {
           ]),
         },
         body: {
+          cpf: "10000000108",
           name: "Must Not Be Created",
           email: `must-not-create-${suffix}@example.com`,
           roles: ["viewer"],
