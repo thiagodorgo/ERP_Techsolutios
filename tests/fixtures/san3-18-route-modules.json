@@ -71,6 +71,7 @@
  "GET /api/v1/cost-centers": "{finance}",
  "GET /api/v1/cost-centers/:costCenterId": "{finance}",
  "GET /api/v1/cost-centers/usage": "{finance}",
+ "GET /api/v1/creation-requirements": "NUCLEO",
  "GET /api/v1/customers": "NUCLEO",
  "GET /api/v1/customers/:customerId": "NUCLEO",
  "GET /api/v1/cycle-counts": "{inventory}",

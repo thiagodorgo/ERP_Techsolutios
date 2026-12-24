@@ -120,6 +120,9 @@
   "GET /api/v1/cost-centers/usage": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/creation-requirements": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/customers": {
     "classe": "SEM-DADO-DE-OS"
   },

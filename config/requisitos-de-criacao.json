@@ -1,0 +1,1920 @@
+{
+  "schemaVersion": 1,
+  "cadastros": {
+    "tenant": {
+      "classe": "CADASTRO",
+      "exige": [
+        "admin_name",
+        "admin_email"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform.routes.ts",
+        "funcao": "POST /platform/tenants"
+      },
+      "tela": "frontend/src/modules/platform/components/NewOrganizationDialog.tsx",
+      "teste": "tests/b-cad-estrutura-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/platform/tenants"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "organização sem admin não nasce (linha 1)"
+      }
+    },
+    "branch": {
+      "classe": "CADASTRO",
+      "exige": [
+        "company_document",
+        "address"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/branches/branch.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/branches/components/BranchFormModal.tsx",
+      "teste": "tests/b-cad-filial-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/branches"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo"
+      }
+    },
+    "yard": {
+      "classe": "CADASTRO",
+      "exige": [
+        "branch_id",
+        "yard_group_id",
+        "financial_account_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/yard/yard.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/patios/yards/components/YardFormModal.tsx",
+      "teste": "tests/b-cad-yard-grupo-422-db.test.ts",
+      "rotas": [
+        "POST /api/v1/yards"
+      ],
+      "falta": {
+        "bloco": "F3",
+        "nota": "grupo (F3) e conta financeira (F13)"
+      }
+    },
+    "yardArea": {
+      "classe": "FILHO",
+      "exige": [
+        "yard_id",
+        "kind"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/yard/yard.service.ts",
+        "funcao": "createArea"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/yards/:yardId/areas"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "tipo explícito (linha 6)"
+      }
+    },
+    "yardSpot": {
+      "classe": "FILHO",
+      "exige": [
+        "area_id",
+        "vehicle_class"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/yard/yard.service.ts",
+        "funcao": "createSpot"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/yard-areas/:areaId/spots"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "classe explícita (linha 7)"
+      }
+    },
+    "user": {
+      "classe": "CADASTRO",
+      "exige": [
+        "email",
+        "roles"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/core-saas/services/prisma-core-saas.service.ts",
+        "funcao": "createUser"
+      },
+      "tela": "frontend/src/modules/users/components/UserFormModal.tsx",
+      "teste": "tests/b-cad-pessoal-relogio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/users",
+        "POST /api/v1/users/access-grants"
+      ],
+      "falta": {
+        "bloco": "F11",
+        "nota": "cpf+telefone; alcance (B-USUARIOS-POR-PATIO)"
+      }
+    },
+    "operatorProfile": {
+      "classe": "CADASTRO",
+      "exige": [
+        "user_id",
+        "full_name",
+        "phone"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/operator-profiles/operator-profile.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts",
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/operator-profiles"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "nome+telefone+CNH quando papel de campo (linha 11)"
+      }
+    },
+    "team": {
+      "classe": "CADASTRO",
+      "exige": [
+        "leader_user_id",
+        "branch_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/teams/team.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/teams/teams.service.ts",
+      "teste": "tests/b-cad-equipe-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/teams"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "líder + filial/pátio (linha 12)"
+      }
+    },
+    "teamMember": {
+      "classe": "FILHO",
+      "exige": [
+        "team_id",
+        "user_id",
+        "role_in_team"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/teams/team.service.ts",
+        "funcao": "addMember"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/teams/:teamId/members"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "membro com papel (linha 12)"
+      }
+    },
+    "towDriver": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name",
+        "supplier_id",
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/tow-drivers/tow-driver.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-tow-driver-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/tow-drivers",
+        "POST /api/v1/tow-drivers/from-user"
+      ],
+      "falta": {
+        "bloco": "F7",
+        "nota": "nome+prestador+pátio (linha 13)"
+      }
+    },
+    "providerVehicle": {
+      "classe": "CADASTRO",
+      "exige": [
+        "supplier_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-vehicles/provider-vehicle.validators.ts",
+        "funcao": "parseProviderVehicleInput"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/provider-vehicles"
+      ],
+      "falta": {
+        "bloco": "emenda-futura",
+        "nota": "fora do plano (linha 125): reboque de terceiro não autorizado"
+      }
+    },
+    "vehicle": {
+      "classe": "CADASTRO",
+      "exige": [
+        "plate",
+        "model",
+        "base_yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/vehicles/vehicle.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/vehicles/pages/ViaturasPage.tsx",
+      "teste": "tests/b-cad-vehicle-base-yard-db.test.ts",
+      "rotas": [
+        "POST /api/v1/vehicles"
+      ],
+      "falta": {
+        "bloco": "F5",
+        "nota": "pátio de base (linha 15)"
+      }
+    },
+    "customer": {
+      "classe": "CADASTRO",
+      "exige": [
+        "document",
+        "contact"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/customers/customer.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/customers/components/CustomerFormModal.tsx",
+      "teste": "tests/b-cad-cliente-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/customers"
+      ],
+      "falta": {
+        "bloco": "F14 (proposta)",
+        "nota": "documento+contato (linha 16)"
+      }
+    },
+    "party": {
+      "classe": "CADASTRO",
+      "exige": [
+        "document",
+        "contact"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/parties/party.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/parties",
+      "teste": "tests/b-cad-pessoa-criterio-db.test.ts",
+      "rotas": [
+        "POST /api/v1/parties",
+        "POST /api/v1/parties/authorized-transporters"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "documento-ou-motivo + contato (linha 17)"
+      }
+    },
+    "partyBankAccount": {
+      "classe": "FILHO",
+      "exige": [
+        "party_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/parties/party.service.ts",
+        "funcao": "createBankAccount"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/parties/:partyId/bank-accounts"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "conta bancária da pessoa (linha 17)"
+      }
+    },
+    "supplier": {
+      "classe": "CADASTRO",
+      "exige": [
+        "document",
+        "access_scopes"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/suppliers/supplier.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "teste": "tests/b-cad-prestador-escopo-db.test.ts",
+      "rotas": [
+        "POST /api/v1/suppliers"
+      ],
+      "falta": {
+        "bloco": "F12",
+        "nota": "documento+contato+escopo sempre (linha 18)"
+      }
+    },
+    "authorityUnit": {
+      "classe": "CADASTRO",
+      "exige": [
+        "kind",
+        "name",
+        "default_yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-unit.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/authority-units"
+      ],
+      "falta": {
+        "bloco": "B-ORGAO-NASCE-COM-PATIO",
+        "nota": "pátio ativo em toda porta (linhas 19-20)"
+      }
+    },
+    "authorityCredential": {
+      "classe": "CADASTRO",
+      "exige": [
+        "authority_unit_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/authority/authority-credential.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/registry/authority-credentials/components/AuthorityCredentialFormModal.tsx",
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/authority-credentials"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "unidade + NOT NULL no banco (linha 21)"
+      }
+    },
+    "officialAuctioneer": {
+      "classe": "CADASTRO",
+      "exige": [
+        "branch_id",
+        "registration_number"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",
+        "funcao": "createAuctioneer"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/letter-cadastros/auctioneers"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "filial + registro (linha 22)"
+      }
+    },
+    "officialSignatory": {
+      "classe": "CADASTRO",
+      "exige": [
+        "authority_unit_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",
+        "funcao": "createSignatory"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/letter-cadastros/signatories"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "unidade/papel escrito (linha 23)"
+      }
+    },
+    "officialAuthoritySeal": {
+      "classe": "FILHO",
+      "exige": [
+        "branch_id",
+        "authority_unit_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/letter-cadastros.service.ts",
+        "funcao": "createSeal"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/letter-cadastros/authority-seals"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "selo (linha 23)"
+      }
+    },
+    "vehicleType": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/vehicle-types/vehicle-types.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/vehicle-types"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "serviceCatalog": {
+      "classe": "CADASTRO",
+      "exige": [
+        "category",
+        "type"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/service-catalog/service-catalog.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/service-catalog"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "categoria/tipo/preço ou tarifa (linha 24)"
+      }
+    },
+    "priceTable": {
+      "classe": "CADASTRO",
+      "exige": [
+        "validity",
+        "scope"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/price-tables/price-table.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/price-tables"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "vigência + escopo (linha 25)"
+      }
+    },
+    "yardPriceSheet": {
+      "classe": "FILHO",
+      "exige": [
+        "price_table_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/price-tables/price-table.service.ts",
+        "funcao": "createYardSheet"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/price-tables/yard-sheets"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "tabela de pátio (linha 25)"
+      }
+    },
+    "yardPriceSheetItem": {
+      "classe": "FILHO",
+      "exige": [
+        "sheet_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/price-tables/price-table.service.ts",
+        "funcao": "createYardSheetItem"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/price-tables/yard-sheets/:sheetId/items"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "item de tabela (linha 25)"
+      }
+    },
+    "tariff": {
+      "classe": "CADASTRO",
+      "exige": [
+        "service_catalog_id",
+        "validity"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/tariffs/tariff.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/tariffs"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "serviço ligado + vigência (linha 26)"
+      }
+    },
+    "tag": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/tags/tag.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/tags"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "faqItem": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/support/faq/faq.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/faq"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "poi": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/pois/poi.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/pois"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "holidayDate": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/holidays/holidays.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/holidays"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "documentType": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/document-types/document-types.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/document-types"
+      ],
+      "falta": {
+        "bloco": "criterio-dono-linha-42",
+        "nota": "segue como está; exigido no título"
+      }
+    },
+    "financialAccount": {
+      "classe": "CADASTRO",
+      "exige": [
+        "bank",
+        "agency",
+        "number"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-accounts/financial-account.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-accounts"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "banco/agência/número quando kind bank (linha 27)"
+      }
+    },
+    "financialInstitution": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-institutions/financial-institution.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-institutions"
+      ],
+      "falta": {
+        "bloco": "criterio-dono-linha-42",
+        "nota": "segue como está"
+      }
+    },
+    "costCenter": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/registry/financial-classifications/financial-classifications.service.ts",
+        "funcao": "createCostCenter"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/cost-centers"
+      ],
+      "falta": {
+        "bloco": "criterio-dono-linha-42",
+        "nota": "exigido no título"
+      }
+    },
+    "financialCategory": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/registry/financial-classifications/financial-classifications.service.ts",
+        "funcao": "createCategory"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-categories"
+      ],
+      "falta": {
+        "bloco": "criterio-dono-linha-42",
+        "nota": "exigido no título"
+      }
+    },
+    "jurisdictionProfile": {
+      "classe": "CADASTRO",
+      "exige": [
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/jurisdiction/jurisdiction.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/jurisdiction-profiles"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "vínculo com pátio (linha 38)"
+      }
+    },
+    "insurancePolicy": {
+      "classe": "CADASTRO",
+      "exige": [
+        "coverage"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/insurance-policies/insurance-policy.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/insurance-policies"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "cobertura + ≥1 bem (linha 35)"
+      }
+    },
+    "tenantFiscalSetting": {
+      "classe": "CADASTRO",
+      "exige": [
+        "scope"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal.service.ts",
+        "funcao": "configureIssuer"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fiscal/issuer-settings"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-51",
+        "nota": "escopo/pátio + responsável; regra com vigência"
+      }
+    },
+    "fiscalServiceClassification": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal.service.ts",
+        "funcao": "createServiceClassification"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fiscal/service-classifications"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-51",
+        "nota": "identificador único + responsável"
+      }
+    },
+    "fiscalTaxRule": {
+      "classe": "CADASTRO",
+      "exige": [
+        "validity"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal.service.ts",
+        "funcao": "createTaxRule"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fiscal/tax-rules"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-51",
+        "nota": "regra com vigência"
+      }
+    },
+    "cheque": {
+      "classe": "CADASTRO",
+      "exige": [
+        "good_for_date"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/cheques/cheque.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/cheques"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "data bom-para quando pré-datado (linha 29)"
+      }
+    },
+    "financialTitle": {
+      "classe": "CADASTRO",
+      "exige": [
+        "account_id",
+        "category",
+        "cost_center"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-titles/financial-title.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/financial-titles"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "conta+categoria+centro ou não-se-aplica (linha 28)"
+      }
+    },
+    "fine": {
+      "classe": "CADASTRO",
+      "exige": [
+        "driver_or_responsible"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fines/fine.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fines"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "condutor ou responsável (linha 34)"
+      }
+    },
+    "damage": {
+      "classe": "CADASTRO",
+      "exige": [
+        "responsible",
+        "work_order_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/damages/damage.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/damages"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "responsável + OS (linha 41)"
+      }
+    },
+    "fuelLog": {
+      "classe": "CADASTRO",
+      "exige": [
+        "operator",
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fuel-logs/fuel-log.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fuel-logs"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "operador + pátio; fornecedor externo (linha 32)"
+      }
+    },
+    "purchaseOrder": {
+      "classe": "CADASTRO",
+      "exige": [
+        "yard_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/purchase-orders/purchase-order.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/purchase-orders"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "pátio que gasta (linha 31)"
+      }
+    },
+    "inventoryItem": {
+      "classe": "CADASTRO",
+      "exige": [
+        "price"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/inventory/inventory.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/inventory-items"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "preço; pátio/depósito pendente (linha 30)"
+      }
+    },
+    "auctionEdict": {
+      "classe": "CADASTRO",
+      "exige": [
+        "branch_id",
+        "edict_date"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "createEvent"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/auction-events"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "filial + data do edital (linha 36)"
+      }
+    },
+    "auctionLot": {
+      "classe": "FILHO",
+      "exige": [
+        "event_id",
+        "number",
+        "classification"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "addLots"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/lots"
+      ],
+      "falta": {
+        "bloco": "F13",
+        "nota": "número + classificação (linha 37)"
+      }
+    },
+    "checklistTemplate": {
+      "classe": "CADASTRO",
+      "exige": [
+        "name"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/tenant/checklists"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "nome não repetido + responsável"
+      }
+    },
+    "checklistTemplateComponent": {
+      "classe": "FILHO",
+      "exige": [
+        "template_id"
+      ],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "proposta-linha-49",
+        "nota": "componente de checklist"
+      }
+    },
+    "thirdPartyVehicleIdentity": {
+      "classe": "CADASTRO",
+      "exige": [
+        "plate"
+      ],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/vehicle-identities"
+      ],
+      "falta": {
+        "bloco": "proposta-linha-48",
+        "nota": "trava de duplicidade"
+      }
+    }
+  },
+  "internos": {
+    "geographicCode": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/geographic-codes"
+      ],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "auditLog": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "platformAuditLog": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "userCreationLog": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "custodyEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "impoundOutboxEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "patioChargeOutbox": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyImportBatch": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyImportIssue": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyRecordMap": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyUserReconciliation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyMediaUpload": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyInspectionMap": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyRetentionOrder": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "legacyBilledPeriodCheck": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "economicGroup": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/platform/billing/economic-groups",
+        "POST /api/v1/platform/billing/economic-groups/:groupId/managers"
+      ],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "economicGroupMember": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "economicGroupManager": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "subscriptionPlan": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "subscriptionPlanVersion": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "subscriptionStatement": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "subscriptionStatementPayment": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "subscriptionCredit": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "platformFxRate": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "billingProviderCredential": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "billingProviderReconciliation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "billingProviderReconciliationDecision": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "billingProviderTariff": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "billingWebhookEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "tenantSubscription": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "tenantSubscriptionAddon": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "tenantCloudCharge": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "tenantCloudCostAllocation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudChargeCalculationRun": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudChargeRule": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudCostAllocationRun": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudCostImport": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudCostLineItem": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    },
+    "cloudUsageEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "internos/plataforma",
+        "nota": "classe INTERNO (linhas 52-53 ou infra)"
+      }
+    }
+  },
+  "semCriterio": [
+    "MODELO attachment",
+    "MODELO auctionAttempt",
+    "MODELO auctionEventChange",
+    "MODELO auctionPickup",
+    "MODELO auctionPickupAuthorization",
+    "MODELO auctionPickupAuthorizationRevocation",
+    "MODELO auctionResultImport",
+    "MODELO authIdentity",
+    "MODELO authIdentityLink",
+    "MODELO authIdentityLinkEvent",
+    "MODELO authSession",
+    "MODELO chargeEntryReceipt",
+    "MODELO checklistAcknowledgement",
+    "MODELO checklistApplicabilityRule",
+    "MODELO checklistAttachment",
+    "MODELO checklistMarker",
+    "MODELO checklistRun",
+    "MODELO checklistRunAnswer",
+    "MODELO commissionBasisEvent",
+    "MODELO commissionPolicy",
+    "MODELO commissionPolicyRule",
+    "MODELO cycleCount",
+    "MODELO cycleCountEntry",
+    "MODELO damageAttachment",
+    "MODELO expenseEvent",
+    "MODELO expenseItem",
+    "MODELO expenseReceipt",
+    "MODELO expenseReport",
+    "MODELO externalLookupCall",
+    "MODELO fieldDispatch",
+    "MODELO fieldDispatchEvent",
+    "MODELO fieldOperatorLocation",
+    "MODELO financialCashSession",
+    "MODELO financialEntry",
+    "MODELO financialSettlementBatch",
+    "MODELO financialTitleAbatement",
+    "MODELO financialTitleChange",
+    "MODELO fiscalDocument",
+    "MODELO fiscalDocumentAction",
+    "MODELO fiscalDocumentEvent",
+    "MODELO historicalLink",
+    "MODELO historicalRecord",
+    "MODELO impoundDailySuspension",
+    "MODELO impoundHold",
+    "MODELO impoundManualSettlement",
+    "MODELO impoundPaymentIntent",
+    "MODELO impoundPaymentLedgerPart",
+    "MODELO impoundPaymentRef",
+    "MODELO impoundPresentation",
+    "MODELO impoundPresentationVersion",
+    "MODELO impoundProcess",
+    "MODELO impoundProcessChecklistLink",
+    "MODELO impoundProcessDocument",
+    "MODELO impoundReceivedDocument",
+    "MODELO impoundReentry",
+    "MODELO impoundRelease",
+    "MODELO impoundSettlementReversal",
+    "MODELO impoundVoidAction",
+    "MODELO intakeInspectionVersion",
+    "MODELO localAuthCredential",
+    "MODELO maintenanceOrder",
+    "MODELO maintenanceOrderItem",
+    "MODELO mfaLoginChallenge",
+    "MODELO mfaRecoveryCode",
+    "MODELO mobileActionReceipt",
+    "MODELO mobileEvidence",
+    "MODELO notification",
+    "MODELO operationalApproval",
+    "MODELO partyBankAccountEvent",
+    "MODELO partyContact",
+    "MODELO partyDataAccessLog",
+    "MODELO partyDocument",
+    "MODELO partyKind",
+    "MODELO partyMergeEvent",
+    "MODELO passwordRecoveryChallenge",
+    "MODELO payoutRecipient",
+    "MODELO payoutRule",
+    "MODELO portalAccessLog",
+    "MODELO processCharge",
+    "MODELO processChargeComment",
+    "MODELO processDocumentPrint",
+    "MODELO processExit",
+    "MODELO processLegalRestriction",
+    "MODELO processNotification",
+    "MODELO processNotificationDispatch",
+    "MODELO processPartyRole",
+    "MODELO professionalStatementEntry",
+    "MODELO purchaseOrderItem",
+    "MODELO purchaseQuote",
+    "MODELO purchaseQuoteItem",
+    "MODELO releaseInternalApprovalUndo",
+    "MODELO releaseRequirementCheck",
+    "MODELO role",
+    "MODELO scheduledNotification",
+    "MODELO serviceQuote",
+    "MODELO serviceQuoteItem",
+    "MODELO settlement",
+    "MODELO settlementAllocation",
+    "MODELO stockMovement",
+    "MODELO supplierAccessScope",
+    "MODELO tagAssignment",
+    "MODELO telemetryEvent",
+    "MODELO thirdPartyVehicleIdentityMergeEvent",
+    "MODELO towIntakeActionReceipt",
+    "MODELO userAccessScope",
+    "MODELO userInvitation",
+    "MODELO userRoleAssignment",
+    "MODELO workOrder",
+    "MODELO workOrderAssignment",
+    "MODELO workOrderAttachment",
+    "MODELO workOrderComment",
+    "MODELO workOrderEvent",
+    "MODELO workOrderFinancialItem",
+    "MODELO yardPayoutProfile",
+    "MODELO yardPayoutProfileShare",
+    "ROTA POST /api/v1/approvals/:approvalId/approve",
+    "ROTA POST /api/v1/approvals/:approvalId/reject",
+    "ROTA POST /api/v1/approvals/legacy-archive-exports",
+    "ROTA POST /api/v1/approvals/legacy-archive-promotions",
+    "ROTA POST /api/v1/attachments",
+    "ROTA POST /api/v1/auction-events/:eventId/cancel",
+    "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches",
+    "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend",
+    "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send",
+    "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw",
+    "ROTA POST /api/v1/auction-events/:eventId/publish",
+    "ROTA POST /api/v1/auction-events/:eventId/result-import",
+    "ROTA POST /api/v1/auction-events/:eventId/results",
+    "ROTA POST /api/v1/auth/active-tenant",
+    "ROTA POST /api/v1/auth/identity-links",
+    "ROTA POST /api/v1/auth/invitations/accept",
+    "ROTA POST /api/v1/auth/login",
+    "ROTA POST /api/v1/auth/logout",
+    "ROTA POST /api/v1/auth/mfa/challenge/confirm",
+    "ROTA POST /api/v1/auth/mfa/challenge/enroll",
+    "ROTA POST /api/v1/auth/mfa/confirm",
+    "ROTA POST /api/v1/auth/mfa/enroll",
+    "ROTA POST /api/v1/auth/mfa/verify",
+    "ROTA POST /api/v1/auth/password",
+    "ROTA POST /api/v1/auth/password-recovery/complete",
+    "ROTA POST /api/v1/auth/password-recovery/request",
+    "ROTA POST /api/v1/auth/refresh",
+    "ROTA POST /api/v1/auth/users/:userId/invite",
+    "ROTA POST /api/v1/auth/users/:userId/reset-password",
+    "ROTA POST /api/v1/auth/users/:userId/reset-second-factor",
+    "ROTA POST /api/v1/authority-credentials/:credentialId/photo-upload",
+    "ROTA POST /api/v1/authority-credentials/:credentialId/reactivate",
+    "ROTA POST /api/v1/authority-credentials/:credentialId/revoke",
+    "ROTA POST /api/v1/authority-credentials/:credentialId/rotate-password",
+    "ROTA POST /api/v1/authority-credentials/:credentialId/suspend",
+    "ROTA POST /api/v1/branches/:branchId/logo",
+    "ROTA POST /api/v1/cheques/:chequeId/bounce",
+    "ROTA POST /api/v1/cheques/:chequeId/cancel",
+    "ROTA POST /api/v1/cheques/:chequeId/clear",
+    "ROTA POST /api/v1/cheques/:chequeId/deposit",
+    "ROTA POST /api/v1/cheques/:chequeId/unlink-title",
+    "ROTA POST /api/v1/commissions/basis-events",
+    "ROTA POST /api/v1/commissions/policies",
+    "ROTA POST /api/v1/commissions/reconcile",
+    "ROTA POST /api/v1/commissions/settlements",
+    "ROTA POST /api/v1/cycle-counts",
+    "ROTA POST /api/v1/cycle-counts/:cycleCountId/cancel",
+    "ROTA POST /api/v1/cycle-counts/:cycleCountId/close",
+    "ROTA POST /api/v1/damages/:damageId/attachments",
+    "ROTA POST /api/v1/damages/:damageId/discount-decision",
+    "ROTA POST /api/v1/expense-reports",
+    "ROTA POST /api/v1/expense-reports/:reportId/items",
+    "ROTA POST /api/v1/expense-reports/:reportId/items/:itemId/receipt",
+    "ROTA POST /api/v1/expense-reports/:reportId/submit",
+    "ROTA POST /api/v1/financial-cash-sessions/:cashSessionId/close",
+    "ROTA POST /api/v1/financial-cash-sessions/open",
+    "ROTA POST /api/v1/financial-entries",
+    "ROTA POST /api/v1/financial-entries/:financialEntryId/reverse",
+    "ROTA POST /api/v1/financial-periods/:period/close",
+    "ROTA POST /api/v1/financial-periods/:period/reopen",
+    "ROTA POST /api/v1/financial-title-settlement-batches",
+    "ROTA POST /api/v1/financial-titles/:financialTitleId/pay",
+    "ROTA POST /api/v1/financial-titles/installments",
+    "ROTA POST /api/v1/financial-titles/installments/preview",
+    "ROTA POST /api/v1/fines/:id/payable",
+    "ROTA POST /api/v1/fiscal/documents/:documentId/archive",
+    "ROTA POST /api/v1/fiscal/documents/:documentId/cancel",
+    "ROTA POST /api/v1/fiscal/documents/:documentId/refresh",
+    "ROTA POST /api/v1/fuel-logs/:id/payable",
+    "ROTA POST /api/v1/impound-late-entry-grants",
+    "ROTA POST /api/v1/impound-processes",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/appraisal",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/attempts",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/close",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/default",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/deserted",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/edicts",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/eligibility",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/lot",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/pickup",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/pickup-authorization",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/pickup-authorizations/:authorizationId/replace",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/prep",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/reclaim",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/reclassify-scrap",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/relot",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/sale",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/settlement",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/settlement/claim-balance",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/settlement/revert-funset",
+    "ROTA POST /api/v1/impound-processes/:processId/auction/withdraw-settled",
+    "ROTA POST /api/v1/impound-processes/:processId/charge-comments",
+    "ROTA POST /api/v1/impound-processes/:processId/charges",
+    "ROTA POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse",
+    "ROTA POST /api/v1/impound-processes/:processId/charges/removal",
+    "ROTA POST /api/v1/impound-processes/:processId/charges/settle",
+    "ROTA POST /api/v1/impound-processes/:processId/checklist-runs",
+    "ROTA POST /api/v1/impound-processes/:processId/documents",
+    "ROTA POST /api/v1/impound-processes/:processId/documents/:documentId/versions",
+    "ROTA POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print",
+    "ROTA POST /api/v1/impound-processes/:processId/entry-charges",
+    "ROTA POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints",
+    "ROTA POST /api/v1/impound-processes/:processId/exits",
+    "ROTA POST /api/v1/impound-processes/:processId/external-owner-lookup",
+    "ROTA POST /api/v1/impound-processes/:processId/external-vehicle-lookup",
+    "ROTA POST /api/v1/impound-processes/:processId/hold",
+    "ROTA POST /api/v1/impound-processes/:processId/hold/release",
+    "ROTA POST /api/v1/impound-processes/:processId/inspection/complete",
+    "ROTA POST /api/v1/impound-processes/:processId/inspection/photos",
+    "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate",
+    "ROTA POST /api/v1/impound-processes/:processId/inspection/versions",
+    "ROTA POST /api/v1/impound-processes/:processId/judicial-exit",
+    "ROTA POST /api/v1/impound-processes/:processId/legal-restrictions",
+    "ROTA POST /api/v1/impound-processes/:processId/link-checklist-run",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/return",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches/:dispatchId/void",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/letter",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive",
+    "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed",
+    "ROTA POST /api/v1/impound-processes/:processId/online-payment",
+    "ROTA POST /api/v1/impound-processes/:processId/parties",
+    "ROTA POST /api/v1/impound-processes/:processId/parties/:roleId/end",
+    "ROTA POST /api/v1/impound-processes/:processId/presentations",
+    "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/complete",
+    "ROTA POST /api/v1/impound-processes/:processId/presentations/:presentationId/void",
+    "ROTA POST /api/v1/impound-processes/:processId/received-documents",
+    "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void",
+    "ROTA POST /api/v1/impound-processes/:processId/reentry",
+    "ROTA POST /api/v1/impound-processes/:processId/release/approve",
+    "ROTA POST /api/v1/impound-processes/:processId/release/approve/undo",
+    "ROTA POST /api/v1/impound-processes/:processId/release/checks",
+    "ROTA POST /api/v1/impound-processes/:processId/release/consume",
+    "ROTA POST /api/v1/impound-processes/:processId/release/for-repair/return",
+    "ROTA POST /api/v1/impound-processes/:processId/release/for-repair/start",
+    "ROTA POST /api/v1/impound-processes/:processId/release/legacy-billed-period",
+    "ROTA POST /api/v1/impound-processes/:processId/release/recipient",
+    "ROTA POST /api/v1/impound-processes/:processId/release/revert",
+    "ROTA POST /api/v1/impound-processes/:processId/release/start",
+    "ROTA POST /api/v1/impound-processes/:processId/release/transport",
+    "ROTA POST /api/v1/impound-processes/:processId/settlement-receipt/:id/reverse",
+    "ROTA POST /api/v1/impound-processes/:processId/spot",
+    "ROTA POST /api/v1/impound-processes/:processId/spot/move",
+    "ROTA POST /api/v1/impound-processes/:processId/transitions",
+    "ROTA POST /api/v1/impound-processes/:processId/void",
+    "ROTA POST /api/v1/insurance-policies/:id/payable",
+    "ROTA POST /api/v1/inventory-items/abc-recalculate",
+    "ROTA POST /api/v1/legacy-archive/records/:recordId/promotions",
+    "ROTA POST /api/v1/legacy-import/issues/:issueId/resolve",
+    "ROTA POST /api/v1/legacy-import/media-uploads",
+    "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/abort",
+    "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/complete",
+    "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign",
+    "ROTA POST /api/v1/maintenance-orders",
+    "ROTA POST /api/v1/maintenance-orders/:id/payable",
+    "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
+    "ROTA POST /api/v1/me/photo",
+    "ROTA POST /api/v1/me/sessions/:id/revoke",
+    "ROTA POST /api/v1/me/sessions/revoke-others",
+    "ROTA POST /api/v1/mobile/checklist-runs",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/acknowledgement",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/attachments",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/complete",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/divergence",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/markers",
+    "ROTA POST /api/v1/mobile/checklist-runs/:runId/reopen",
+    "ROTA POST /api/v1/mobile/evidence-uploads",
+    "ROTA POST /api/v1/mobile/field-locations",
+    "ROTA POST /api/v1/mobile/location-consent",
+    "ROTA POST /api/v1/mobile/location-consent/revoke",
+    "ROTA POST /api/v1/mobile/sync/checklist-actions",
+    "ROTA POST /api/v1/mobile/sync/dispatch-actions",
+    "ROTA POST /api/v1/mobile/sync/evidence-actions",
+    "ROTA POST /api/v1/mobile/sync/expense-actions",
+    "ROTA POST /api/v1/mobile/sync/inventory-actions",
+    "ROTA POST /api/v1/mobile/sync/work-order-actions",
+    "ROTA POST /api/v1/mobile/telemetry",
+    "ROTA POST /api/v1/notifications/:notificationId/archive",
+    "ROTA POST /api/v1/notifications/:notificationId/read",
+    "ROTA POST /api/v1/notifications/fleet-alerts/run",
+    "ROTA POST /api/v1/notifications/read-all",
+    "ROTA POST /api/v1/notifications/scheduled",
+    "ROTA POST /api/v1/operations/dispatches",
+    "ROTA POST /api/v1/operations/map/routes",
+    "ROTA POST /api/v1/parties/:partyId/unmerge",
+    "ROTA POST /api/v1/parties/bank-accounts/:accountId/confirm",
+    "ROTA POST /api/v1/parties/merges",
+    "ROTA POST /api/v1/parties/registry/search",
+    "ROTA POST /api/v1/parties/similar",
+    "ROTA POST /api/v1/platform/billing/credits/:creditId/apply",
+    "ROTA POST /api/v1/platform/billing/credits/:creditId/write-off",
+    "ROTA POST /api/v1/platform/billing/outbox/:id/confirm-cancelled",
+    "ROTA POST /api/v1/platform/billing/outbox/:id/resolve",
+    "ROTA POST /api/v1/platform/billing/outbox/:id/retry",
+    "ROTA POST /api/v1/platform/billing/plans",
+    "ROTA POST /api/v1/platform/billing/plans/:planId/versions",
+    "ROTA POST /api/v1/platform/billing/providers/:provider/disable",
+    "ROTA POST /api/v1/platform/billing/providers/:provider/enable",
+    "ROTA POST /api/v1/platform/billing/providers/:provider/register-webhook",
+    "ROTA POST /api/v1/platform/billing/providers/:provider/tariffs",
+    "ROTA POST /api/v1/platform/billing/providers/:provider/test-connection",
+    "ROTA POST /api/v1/platform/billing/reconciliations/:id/decision",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/cancel",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/charge",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/charge/cancel",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/charge/cancel-unknown",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/invoice",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/payments",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/payments/:paymentId/reverse",
+    "ROTA POST /api/v1/platform/billing/statements/:statementId/reopen",
+    "ROTA POST /api/v1/platform/billing/statements/close",
+    "ROTA POST /api/v1/platform/billing/vault/rotate",
+    "ROTA POST /api/v1/platform/cloud-cost-allocations/runs",
+    "ROTA POST /api/v1/platform/cloud-costs/imports/manual-csv",
+    "ROTA POST /api/v1/platform/tenants/:tenantId/admin-user",
+    "ROTA POST /api/v1/professional-statements",
+    "ROTA POST /api/v1/purchase-orders/:purchaseOrderId/approve",
+    "ROTA POST /api/v1/purchase-orders/:purchaseOrderId/reject",
+    "ROTA POST /api/v1/purchase-quotes",
+    "ROTA POST /api/v1/purchase-quotes/:quoteId/approve",
+    "ROTA POST /api/v1/purchase-quotes/:quoteId/reject",
+    "ROTA POST /api/v1/service-quotes",
+    "ROTA POST /api/v1/service-quotes/:serviceQuoteId/approve",
+    "ROTA POST /api/v1/service-quotes/:serviceQuoteId/items",
+    "ROTA POST /api/v1/service-quotes/:serviceQuoteId/share",
+    "ROTA POST /api/v1/sessions/:id/revoke",
+    "ROTA POST /api/v1/stock-movements",
+    "ROTA POST /api/v1/stock-movements/:movementId/reverse",
+    "ROTA POST /api/v1/tenant/checklists/:checklistId/publish",
+    "ROTA POST /api/v1/users/:userId/permission-grants",
+    "ROTA POST /api/v1/vehicle-identities/:identityId/unmerge-admin",
+    "ROTA POST /api/v1/vehicle-identities/:targetId/merge",
+    "ROTA POST /api/v1/webhooks/billing/:provider",
+    "ROTA POST /api/v1/work-orders",
+    "ROTA POST /api/v1/work-orders/:workOrderId/assign",
+    "ROTA POST /api/v1/work-orders/:workOrderId/attachments",
+    "ROTA POST /api/v1/work-orders/:workOrderId/cancel",
+    "ROTA POST /api/v1/work-orders/:workOrderId/comments",
+    "ROTA POST /api/v1/work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+    "ROTA POST /api/v1/work-orders/:workOrderId/duplicate",
+    "ROTA POST /api/v1/work-orders/:workOrderId/financial-items",
+    "ROTA POST /api/v1/work-orders/:workOrderId/geocode",
+    "ROTA POST /api/v1/work-orders/:workOrderId/geocode-destination",
+    "ROTA POST /api/v1/work-orders/:workOrderId/invoice",
+    "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "ROTA POST /api/v1/yard-cash-sessions/open",
+    "TABELA auction_events",
+    "TABELA auction_lot_dispatch_attempts",
+    "TABELA auction_lot_dispatch_items",
+    "TABELA auction_lot_dispatch_outboxes",
+    "TABELA auction_lot_dispatch_tokens",
+    "TABELA auction_lot_dispatches",
+    "TABELA authority_credentials",
+    "TABELA authority_mobile_sessions",
+    "TABELA authority_removal_requests",
+    "TABELA authority_units",
+    "TABELA billing_invoice_sequences",
+    "TABELA billing_outbox",
+    "TABELA billing_statement_refs",
+    "TABELA checklist_reopen_actions",
+    "TABELA checklist_runs",
+    "TABELA cloud_usage_events",
+    "TABELA commission_basis_events",
+    "TABELA commission_calculations",
+    "TABELA commission_policies",
+    "TABELA daily_accrual_runs",
+    "TABELA external_lookup_daily_usages",
+    "TABELA external_lookup_reservations",
+    "TABELA financial_title_launches",
+    "TABELA geographic_codes",
+    "TABELA impound_intake_inspections",
+    "TABELA impound_payment_ledgers",
+    "TABELA legacy_import_tenant_leases",
+    "TABELA portal_access_logs",
+    "TABELA portal_release_requests",
+    "TABELA release_authority_decisions",
+    "TABELA release_authority_reversals",
+    "TABELA subscription_statement_charges",
+    "TABELA subscription_statement_invoices",
+    "TABELA tenant_usage_daily",
+    "TABELA traccar_ingress_receipts",
+    "TABELA traccar_quarantine_items",
+    "TABELA vehicle_telemetry_events",
+    "TABELA work_order_checklists"
+  ]
+}
