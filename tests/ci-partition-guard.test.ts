@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -137,3 +138,24 @@ test("P3 · união com arquivo novo via --part não perde o arquivo", () => {
 test("DEFAULT_WEIGHTS_FILE aponta dentro de scripts/", () => {
   assert.ok(DEFAULT_WEIGHTS_FILE.endsWith(path.join("scripts", "ci-test-weights.json")));
 });
+
+for (const [job, part] of [["backend", "backend-part"], ["backend-postgres", "backend-postgres-part"]] as const) {
+  test(`agregador ${job} exige resultado success das partes`, () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
+    const match = workflow.match(new RegExp(`^  ${job}:\\n([\\s\\S]*?)(?=^  [a-zA-Z][a-zA-Z0-9_-]*:|$(?![\\s\\S]))`, "m"));
+    assert.ok(match, `job ${job} não encontrado`);
+    const body = match[1];
+    assert.match(body, new RegExp(`^    needs: ${part}$`, "m"));
+    assert.match(body, /^    if: always\(\)$/m);
+    assert.doesNotMatch(body, /^    continue-on-error:/m);
+    const gate = [
+      "      - name: Require successful partitions",
+      "        env:",
+      `          PARTS_RESULT: ${"\$"}{{ needs.${part}.result }}`,
+      '        run: test "\$PARTS_RESULT" = success',
+      "",
+      "      - name: Checkout",
+    ].join("\n");
+    assert.ok(body.includes(gate), `${job}: falta gate obrigatório e não tolerante para o resultado de ${part}`);
+  });
+}

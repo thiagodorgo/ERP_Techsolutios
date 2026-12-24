@@ -139,6 +139,11 @@ jobs:
       CORE_SAAS_PERSISTENCE: memory
 
     steps:
+      - name: Require successful partitions
+        env:
+          PARTS_RESULT: ${{ needs.backend-part.result }}
+        run: test "$PARTS_RESULT" = success
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -297,6 +302,11 @@ jobs:
     # Banco SEM `services:` do GitHub — scripts/ci-db-containers.mjs (pull com retry + 2ª origem
     # por digest) sobe postgres+redis antes das migrações.
     steps:
+      - name: Require successful partitions
+        env:
+          PARTS_RESULT: ${{ needs.backend-postgres-part.result }}
+        run: test "$PARTS_RESULT" = success
+
       - name: Checkout
         uses: actions/checkout@v4
 
