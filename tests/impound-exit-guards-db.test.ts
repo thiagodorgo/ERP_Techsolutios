@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-19/T-20 exigem DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -89,7 +90,7 @@ test("T-19/T-20/T-21/T-22: rota real (outro destino e judicial) recusa leilao at
       "x-tenant-id": tenant.id,
       "x-user-id": user.id,
       "x-role": "manager",
-      "x-permissions": "impound:read,impound:transition",
+      "x-permissions": "impound:read,impound:transition,release:approve",
     };
     const state = async (processId: string) => {
       const [process, exits, events, linked] = await Promise.all([
@@ -100,13 +101,14 @@ test("T-19/T-20/T-21/T-22: rota real (outro destino e judicial) recusa leilao at
       ]);
       return { status: process.status, frozenAt: process.frozen_at?.toISOString() ?? null, exits, events, linked };
     };
-    const post = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/exits`, {
+    const post = async (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/exits`, {
       method: "POST",
       headers,
       body: JSON.stringify({
         destination_type: "OTHER",
         exit_at: new Date().toISOString(),
         reason: "Guarda de exclusao mutua",
+        ...(await authorizedExit({ tenantId: tenant.id }, processId, admin)),
       }),
     });
     // B-LEG-M01-01b (T-21/T-22) — a rota judicial dedicada recusa as mesmas situações com os MESMOS reasons

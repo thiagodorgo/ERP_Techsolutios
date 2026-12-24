@@ -179,6 +179,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA DELETE /api/v1/me/photo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA DELETE /api/v1/notifications/scheduled/:scheduledNotificationId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -1011,7 +1015,19 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/me/photo": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/me/preferences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/security": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/sessions": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1689,6 +1705,10 @@
  },
  "ROTA GET /api/v1/work-orders/:workOrderId/timeline": {
   "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/work-orders/options/yards": {
+  "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/yard-areas/:areaId": {
@@ -2651,6 +2671,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/release/approve/undo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/release/checks": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2772,6 +2796,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/me/photo": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/me/sessions/:id/revoke": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/me/sessions/revoke-others": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

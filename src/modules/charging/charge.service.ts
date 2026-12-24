@@ -38,6 +38,7 @@ import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
   dailyNetCents,
+  dailyQueue,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   getMemoryManualSettlementStoreForTests,
@@ -847,6 +848,7 @@ export class ChargeService {
           account,
           accountId: money?.accountId,
           competencia,
+          registeredAt: now,
         }),
       ));
     } catch (error) {
@@ -1575,12 +1577,12 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  const postedDailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
   // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
   const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
   const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
-  const dailies = postedDailies.filter((line) => countsInDailyQueue(line, lines, dueDates)); // REVERSED_NOT_COUNTED_STATE
+  // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.
+  const dailies = dailyQueue(lines, dueDates); // QUEUE_BY_DAY
   const persistedDailyCount = dailies.length;
   let overAccruedDailyIds: string[] = [];
   let nDueNow = 0;
@@ -1589,7 +1591,8 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
     // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
     // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
     // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
-    const summaryNow = summarizeAccrual(buildAccrualParams(ctx, now));
+    // B-PAGOU-PARA-DIARIA — sem a parada do pagamento: esta conta só recusa abrir a liberação com data para trás.
+    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
     nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
     const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
     const nAccrueAtFreeze = freezeSummary.nAccrue;
@@ -1646,6 +1649,8 @@ type ManualSettlementUnitInput = {
   // B-GRV-PATIO-INTEGRACOES — a conta pedida no corpo (`account_id`); `undefined` na reconciliação.
   readonly accountId: string | undefined;
   readonly competencia: string;
+  /** B-PAGOU-PARA-DIARIA — quando a quitação foi registrada (`occurredAt` é a data informada do pagamento). */
+  readonly registeredAt: Date;
 };
 
 // `coversAll`: o ato cobre tudo o que está em aberto. Só então ele carimba e estorna as sobre-acumuladas.
@@ -1864,6 +1869,18 @@ function selectSettlementLines(
   };
 }
 
+// B-PAGOU-PARA-DIARIA — onde a diária para quando o ato cobre tudo; undefined = a conta segue correndo.
+// ÚNICO lugar da data da parada. Com a liberação aberta é a do congelamento; sem ela, a do REGISTRO. Pagamento informado com
+// data para trás que deixa dia devido até o registro não quitou tudo: esses dias seguem devidos e a conta corre. Se o dono
+// decidir que vale o dia do pagamento (pagou no sábado, registrou na segunda), é aqui que muda: devolver `parsed.occurredAt`.
+// Veículo que ainda não entrou no pátio não tem diária a parar: pagar o reboque antes não isenta a estadia.
+function paidInFullStopAt(accrual: AccrualContext, ledger: readonly ProcessCharge[], state: ReleaseChargeState, registeredAt: Date): Date | undefined {
+  if (accrual.frozenAt) return accrual.frozenAt; // PAID_STOP_AT_FREEZE
+  if (!accrual.enteredAt) return undefined; // PAID_STOP_NEEDS_ENTRY
+  const dueAtRegistration = computeReleaseChargeState(accrual, ledger, registeredAt).nAccrueAtFreeze;
+  return dueAtRegistration <= state.nAccrueAtFreeze ? registeredAt : undefined; // PAID_STOP_COVERS_REGISTRATION
+}
+
 // Instruções PURAS de estorno das DAILYs sobre-acumuladas. O resíduo de cada uma é calculado pelo repositório
 // SOB o lock do processo (idempotente por valor: líquido já zero ⇒ não posta). Os DOIS atos — quitação e
 // reconciliação — estornam exatamente o mesmo conjunto, com a mesma semântica do settle legado.
@@ -1951,6 +1968,9 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
   const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
   if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
+  // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
+  const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
+  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt) : undefined;
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
@@ -1967,6 +1987,9 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
       occurredAt: parsed.occurredAt,
       onlyChargeIds: selection.stampChargeIds,
     });
+    // Acerto de valor zero só para a conta se já entrou dinheiro neste processo: dispensar tudo não é pagar.
+    const moneyAlreadyPaid = ledger.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, ledger) > 0); // ZERO_ACT_NEEDS_MONEY
+    if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
     return {
       kind: "reconciliation",
       processId,
@@ -2133,6 +2156,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     createdBy: actorUserId,
     createdAt: issuedAt,
   });
+  if (stoppedAt) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: issuedAt });
   return { kind: "settlement", replayed: false, receipt };
 }
 

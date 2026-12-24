@@ -38,11 +38,17 @@ function solvePow(challenge: Challenge): Promise<string> {
 }
 
 // Ω5P PR-18b — solicitar remoção. Consome a SESSÃO JWE do login (Bearer). A resposta é SEMPRE genérica
-// (200 {received:true}) para {originada, enfileirada, duplicada} — o portal não confirma/nega origem nem fila
-// (anti-oráculo). 401 = sessão expirada/revogada → volta ao login. NUNCA envia credentialId/órgão (vem da sessão).
+// (200 {received:true}) para {originada, duplicada} — o portal não confirma/nega origem
+// (anti-oráculo). 422 = recusado, nada gravado. 401 = sessão expirada/revogada → volta ao login. NUNCA envia credentialId/órgão (vem da sessão).
 export type RemovalInput = { readonly plate: string; readonly location?: string; readonly legalBasis?: string };
 
+// O título "Pedido NÃO registrado" é da tela; aqui vai o porquê e o que fazer.
+const NO_SERVICE = "Não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
+const NO_YARD = "Sua unidade está sem pátio de atendimento. Ligue para a empresa responsável pelo guincho.";
+
 export type RemovalOutcome =
+  // O pedido foi recusado e nada ficou gravado: a tela nunca pode mostrar isto como registrado.
+  | { readonly kind: "not_registered"; readonly message: string }
   | { readonly kind: "received" }
   | { readonly kind: "session_expired" }
   | { readonly kind: "rate_limited" }
@@ -57,6 +63,10 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
       body: JSON.stringify({ plate: input.plate, location: input.location, legalBasis: input.legalBasis }),
     });
     if (response.status === 200) return { kind: "received" };
+    if (response.status === 422) {
+      const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+      return { kind: "not_registered", message: body?.error?.code === "YARD_UNAVAILABLE" ? NO_YARD : NO_SERVICE };
+    }
     if (response.status === 401) return { kind: "session_expired" };
     if (response.status === 429) return { kind: "rate_limited" };
     if (response.status === 400) return { kind: "invalid" };

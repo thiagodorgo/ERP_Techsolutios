@@ -348,7 +348,7 @@ test("T-06: DTO toRecordResultsDto não expõe tenant_id; toAuctionLotDto inclui
   const { toRecordResultsDto, toAuctionLotDto, toImportResultsDto } = await import("../src/modules/auction/auction.dto.js");
 
   // toRecordResultsDto — sem tenant_id
-  const mockResult = { rows: [{ row: 1, processId: "pid", result: { attempt: { id: "aid", outcome: "SOLD" } }, created: true }], appliedCount: 1, failedCount: 0 };
+  const mockResult = { rows: [{ row: 1, processId: "pid", result: { attempt: { id: "aid", tenantId: "t1", outcome: "SOLD", createdAt: new Date("2026-12-01"), updatedAt: new Date("2026-12-01") } }, created: true }], appliedCount: 1, failedCount: 0 };
   const dto = toRecordResultsDto(mockResult);
   const json = JSON.stringify(dto);
   assert.ok(!json.includes("tenant_id"), "DTO não deve expor tenant_id");

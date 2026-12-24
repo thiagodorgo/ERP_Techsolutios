@@ -145,6 +145,7 @@ model Tenant {
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
   release_authority_reversals                ReleaseAuthorityReversal[]
+  release_internal_approval_undos            ReleaseInternalApprovalUndo[]
   suppliers                                 Supplier[]
   financial_accounts                        FinancialAccount[]
   financial_account_yards                   FinancialAccountYard[]
@@ -548,6 +549,8 @@ model User {
   external_lookup_calls            ExternalLookupCall[]
   external_lookup_reservations     ExternalLookupReservation[]
   release_authority_reversals       ReleaseAuthorityReversal[]
+  release_internal_approval_undos_approved ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoApprover")
+  release_internal_approval_undos_undone   ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoUndoer")
   impound_reentries                 ImpoundReentry[]
   authority_removal_received        AuthorityRemovalRequest[] @relation("AuthorityRemovalReceivedBy")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -2159,9 +2162,11 @@ model Attachment {
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime? @db.Timestamptz(6)
   tenant           Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  release_internal_approval_undos ReleaseInternalApprovalUndo[] @relation("ReleaseInternalApprovalUndoDocument")
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]
   authorized_releases ImpoundRelease[] @relation("ReleaseAuthorityDocument")
+  authorized_exits    ProcessExit[]    @relation("ProcessExitAuthorizationDocument")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, entity_type, entity_id])
@@ -3950,6 +3955,8 @@ model WorkOrder {
   removal_tow_type                String?
   tow_km_to_delivery              Decimal?                  @db.Decimal(10, 1)
   authority_unit_id               String?                   @db.Uuid
+  // B-REQUISITOS-DE-CRIACAO — o pátio que atende e responde pela OS. Vazio só nas de antes: nelas vale o padrão da unidade.
+  yard_id                         String?                   @db.Uuid
   created_by                      String?                   @db.Uuid
   updated_by                      String?                   @db.Uuid
   created_at                      DateTime                  @default(now()) @db.Timestamptz(6)
@@ -3986,6 +3993,7 @@ model WorkOrder {
   updated_by_user                 User?                     @relation("WorkOrderUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict)
   // B-LEG-M09-01 — unidade da autoridade solicitante do chamado (FK composta tenant-first).
   authority_unit                  AuthorityUnit?            @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
+  yard                            Yard?                     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, code])
@@ -4000,6 +4008,7 @@ model WorkOrder {
   @@index([tenant_id, scheduled_for])
   @@index([tenant_id, created_at])
   @@index([tenant_id, authority_unit_id])
+  @@index([tenant_id, yard_id])
   @@map("work_orders")
 }
 
@@ -4634,6 +4643,7 @@ model Yard {
   purchase_quotes      PurchaseQuote[]
   purchase_orders      PurchaseOrder[]
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
+  work_orders          WorkOrder[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5414,6 +5424,9 @@ model ImpoundProcess {
   // Vazias em todo processo comum. Regra de leitura em src/modules/impound/impound-billing-entry.ts.
   billing_entry_locked_at            DateTime?                     @db.Timestamptz(6)
   billing_entered_at                 DateTime?                     @db.Timestamptz(6)
+  // B-PAGOU-PARA-DIARIA — quitou tudo: a diária para neste instante. A segunda data diz quando a parada foi gravada.
+  daily_paid_stop_at                 DateTime?                     @db.Timestamptz(6)
+  daily_paid_stop_recorded_at        DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
   voided_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
@@ -5604,9 +5617,17 @@ model ProcessExit {
   debt_snapshot       Json?
   created_by          String?  @db.Uuid
   created_at          DateTime @default(now()) @db.Timestamptz(6)
+  // B-SAIDA-SEM-AUTORIZACAO — o documento que autorizou a saída para outro destino; NULL = ato antigo ou de outro tipo.
+  authorization_document_id   String? @db.Uuid
+  authorization_document_kind String?
+  authorization_reference     String?
+  authorization_issuer_name   String?
+  authorization_issuer_body   String?
+  same_person_reason          String?
 
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  authorization_document Attachment? @relation("ProcessExitAuthorizationDocument", fields: [tenant_id, authorization_document_id], references: [tenant_id, id], onDelete: Restrict, map: "process_exits_authorization_document_fkey")
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
   auction_pickups  AuctionPickup[]
 
@@ -5616,6 +5637,7 @@ model ProcessExit {
   @@index([tenant_id, destination_type])
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
+  @@index([tenant_id, authorization_document_id])
   @@map("process_exits")
 }
 
@@ -6718,6 +6740,7 @@ model ImpoundRelease {
   authority_document     Attachment? @relation("ReleaseAuthorityDocument", fields: [tenant_id, authority_document_id], references: [tenant_id, id], onDelete: Restrict)
   authority_decisions    ReleaseAuthorityDecision[] // Ω5P PR-19 — trilha formal (append-only) das decisões APPROVE/REJECT
   authority_reversals    ReleaseAuthorityReversal[]
+  internal_approval_undos ReleaseInternalApprovalUndo[]
   presentation           ImpoundPresentation?
   recipient_party        Party?         @relation("ReleaseRecipientParty", fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict)
   carrier_vehicle        ProviderVehicle? @relation(fields: [tenant_id, carrier_vehicle_id], references: [tenant_id, id], onDelete: Restrict) // B-LEG-M01-06a — retrato da autorização USADA (mesmo molde TowDriver.usual_vehicle)
@@ -6841,6 +6864,43 @@ model ReleaseAuthorityReversal {
   @@index([tenant_id, actor_credential_id])
   @@index([tenant_id, actor_user_id])
   @@map("release_authority_reversals")
+}
+
+// B-AUTORIZACAO-INTERNA-DESFAZER — desfazer uma autorizacao de saida dada POR DENTRO (release:approve), sem apagar
+// a historia. TABELA NOVA append-only: copia a autorizacao desfeita (aprovador, hora, numero, nota, documento e o
+// motivo de mesma pessoa) e guarda quem desfez, quando e por que. A liberacao volta a IN_PROGRESS com os seis campos
+// de autorizacao vazios — a prova continua aqui e na cadeia de custodia (evento RELEASE_APPROVAL_UNDONE). RLS
+// ENABLE+FORCE, FKs compostas tenant-first RESTRICT e trigger de bloqueio de UPDATE/DELETE na migracao.
+// approved_by pode ser vazio (autorizacoes antigas nao tinham registro).
+model ReleaseInternalApprovalUndo {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @db.Uuid
+  release_id           String    @db.Uuid
+  approved_by          String?   @db.Uuid
+  approved_at          DateTime  @db.Timestamptz(6)
+  authority_reference  String?
+  authority_note       String?
+  document_id          String?   @db.Uuid
+  same_person_reason   String?
+  undone_by            String    @db.Uuid
+  undone_at            DateTime  @db.Timestamptz(6)
+  reason               String
+  client_action_id     String    @db.Uuid
+  request_hash         String    @db.Char(64)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant            Tenant          @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  release           ImpoundRelease  @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
+  approver          User?           @relation("ReleaseInternalApprovalUndoApprover", fields: [tenant_id, approved_by], references: [tenant_id, id], onDelete: Restrict)
+  document          Attachment?     @relation("ReleaseInternalApprovalUndoDocument", fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict)
+  undoer            User            @relation("ReleaseInternalApprovalUndoUndoer", fields: [tenant_id, undone_by], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, release_id, approved_at], map: "release_internal_approval_undos_release_approved_at_key")
+  @@unique([tenant_id, undone_by, client_action_id], map: "release_internal_approval_undos_undone_by_action_key")
+  @@index([tenant_id, document_id])
+  @@index([tenant_id, approved_by])
+  @@map("release_internal_approval_undos")
 }
 // Ω5P PR-10a — Checklist de liberação (CTB art. 271 §1º / Res. 1025 arts. 23-24), SNAPSHOT do
 // JurisdictionProfile.releaseRequirements no ATO de abertura da liberação (I9: a história congela mesmo se o

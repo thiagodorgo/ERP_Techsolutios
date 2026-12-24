@@ -133,6 +133,8 @@ async function montarCenario(connection: string) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `b-aprov-race-${nome}-${sufixo}@example.com` } });
   const [solicitante, decisorA, decisorB] = [await usuario("solicitante"), await usuario("decisor-a"), await usuario("decisor-b")];
+  // B-SEG-OS-PATIO — a OS daqui não tem pátio: quem a lê e decide é quem tem a empresa inteira gravada.
+  for (const { id } of [solicitante, decisorA, decisorB]) await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: id, scope_type: "ORGANIZATION", created_by: id, updated_by: id } });
 
   approvals.resetApprovalRuntimeForTests();
   const servico = await approvals.createDefaultApprovalService();

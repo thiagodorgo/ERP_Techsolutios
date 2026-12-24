@@ -17,6 +17,8 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import type { Server } from "node:http";
 import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import {
   cleanupIdentityFixture,
   closeServer,
@@ -70,11 +72,7 @@ function harness(): Promise<Harness> {
 }
 
 async function buildHarness(): Promise<Harness> {
-  const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([
-    import("@prisma/adapter-pg"),
-    import("@prisma/client"),
-  ]);
-  const admin: PrismaClient = new Client({ adapter: new PrismaPg({ connectionString }) });
+  const admin: PrismaClient = createPrismaClient(connectionString);
   const role = await createEphemeralRole(admin, connectionString);
   (globalThis as { prisma?: unknown }).prisma = role.client;
 
@@ -227,9 +225,11 @@ if (!connectionString) {
     const h = await harnessPromise;
     await closeServer(h.server);
     try {
+      // `roles` fica para `cleanupIdentityFixture`, com as chaves estrangeiras ligadas: em modo réplica a cascata não corre,
+      // e as concessões dos papéis sobrariam órfãs em `role_permissions` para os drills de migração contarem.
       const tables = await h.admin.$queryRawUnsafe<Array<{ table_name: string }>>(
         `SELECT DISTINCT table_name FROM information_schema.columns
-          WHERE table_schema = 'public' AND column_name = 'tenant_id' AND data_type = 'uuid'`,
+          WHERE table_schema = 'public' AND column_name = 'tenant_id' AND data_type = 'uuid' AND table_name <> 'roles'`,
       );
       for (const tenantId of h.tenantIds) {
         await h.admin.$transaction(async (tx) => {

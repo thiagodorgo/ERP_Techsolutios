@@ -16,6 +16,7 @@ import {
 import {
   getMemoryAuthorityUnitRepository,
   type AuthorityUnitRepository,
+  type AuthorityUnitYard,
 } from "./authority-unit.repository.js";
 
 type RawRecord = Record<string, unknown>;
@@ -54,7 +55,7 @@ export class AuthorityCredentialService {
     if (!this.units) throw this.unitRequired();
     const unit = await this.units.findById(actor.tenantId, agentFields.authorityUnitId);
     if (!unit) throw this.unitNotFound();
-    if (!unit.defaultYardId) throw this.unitYardRequired();
+    await this.requireActiveYard(actor.tenantId, unit.id);
     // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — flag opcional, fail-closed: ausente/null → false (o serviço grava o
     // boolean EXPLÍCITO, sem depender só do DEFAULT do banco, e a memória segue a mesma regra). Não booleano → 400.
     const canUploadPhotos = parseCanUploadPhotos(body.can_upload_photos ?? body.canUploadPhotos) ?? false;
@@ -87,6 +88,11 @@ export class AuthorityCredentialService {
       if (unitIds.includes(unit.id)) names.set(unit.id, unit.name);
     }
     return names;
+  }
+
+  // J1154-G1 — o pátio de atendimento de cada unidade, para o console dizer quem está sem pátio.
+  async unitYards(actor: AuthorityActorContext, unitIds: readonly string[]): Promise<ReadonlyMap<string, AuthorityUnitYard>> {
+    return this.units && unitIds.length > 0 ? this.units.yardStates(actor.tenantId, unitIds) : new Map();
   }
 
   async get(actor: AuthorityActorContext, id: string): Promise<AuthorityCredential> {
@@ -137,6 +143,7 @@ export class AuthorityCredentialService {
           : "The credential is already active.",
       );
     }
+    await this.requireActiveYard(actor.tenantId, current.authorityUnitId); // CHAMADO-PATIO:reativar
     const credential = await this.repository.updateStatus(actor.tenantId, id, "ACTIVE");
     if (!credential) throw this.notFound();
     return credential;
@@ -157,6 +164,12 @@ export class AuthorityCredentialService {
     return { credential, oldValue: current.canUploadPhotos };
   }
 
+  // Credencial só fica ativa com unidade e pátio ativo: sem ele, o pedido de remoção do órgão seria recusado.
+  private async requireActiveYard(tenantId: string, unitId: string | null): Promise<void> {
+    if (!unitId || !this.units) throw this.unitRequired();
+    if (!(await this.units.yardStates(tenantId, [unitId])).get(unitId)?.active) throw this.unitYardRequired();
+  }
+
   private notFound(): AuthorityCredentialError {
     return new AuthorityCredentialError(404, "AUTHORITY_CREDENTIAL_NOT_FOUND", "not_found", "Authority credential was not found.");
   }
@@ -170,7 +183,7 @@ export class AuthorityCredentialService {
   }
 
   private unitYardRequired(): AuthorityCredentialError {
-    return new AuthorityCredentialError(400, "AUTHORITY_UNIT_YARD_REQUIRED", "authority_unit_yard_required", "Authority unit must have a yard.");
+    return new AuthorityCredentialError(400, "AUTHORITY_UNIT_YARD_REQUIRED", "authority_unit_yard_required", "Authority unit must have an active yard.");
   }
 
   private revokedIsTerminal(): AuthorityCredentialError {

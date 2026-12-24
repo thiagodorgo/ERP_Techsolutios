@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { workOrderReadWhere } from "../work-orders/work-order-yard-scope.js";
 import { computeTechnicianPerformance } from "./technician-performance.compute.js";
 import type {
   TechnicianPerformanceInput,
@@ -20,7 +21,7 @@ export class PrismaTechnicianPerformanceRepository implements TechnicianPerforma
 
   async getPerformance(input: TechnicianPerformanceInput): Promise<TechnicianPerformanceResult> {
     const workOrders = await this.client.workOrder.findMany({
-      where: { tenant_id: input.tenantId, assigned_user_id: { not: null } },
+      where: { tenant_id: input.tenantId, assigned_user_id: { not: null }, ...workOrderReadWhere(input.readScope) }, // OS-PATIO:desempenho
       select: { assigned_user_id: true, status: true, created_at: true },
     });
 

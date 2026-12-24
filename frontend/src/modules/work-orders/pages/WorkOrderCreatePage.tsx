@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Alert } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { runCreateWorkOrder } from "../work-orders-create.handlers";
+import { runCreateWorkOrder, type CreateWorkOrderOutcome } from "../work-orders-create.handlers";
 import type { WorkOrderCreatePayload } from "../work-orders.types";
 import { WorkOrderForm } from "../components/WorkOrderForm";
 
@@ -19,7 +19,7 @@ export function WorkOrderCreatePage() {
   // B-SAN3-01 (P-008) — o envio vai pelo handler de efeito com deps injetadas (runCreateWorkOrder, testado em
   // work-orders-honest-errors C1-C6; fiação conferida por S1). Recusa do backend → mensagem AQUI, sem navegar;
   // o WorkOrderForm continua montado na mesma posição da árvore, então o que o operador digitou fica onde está.
-  function submit(payload: WorkOrderCreatePayload): Promise<void> {
+  function submit(payload: WorkOrderCreatePayload): Promise<CreateWorkOrderOutcome | void> {
     if (!activeContext) return Promise.resolve();
 
     return runCreateWorkOrder(

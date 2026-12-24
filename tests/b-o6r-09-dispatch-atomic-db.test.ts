@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -16,6 +17,7 @@ import {
   runHarnessDdl,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-09 (item 7 do portão; plano v2 §3 e emenda 1 §4) — atomicidade do despacho no PostgreSQL REAL:
 //   [P1 · create]   (T1)  o evento `field_dispatch_created` falha → 0 despacho, 0 evento, OS intacta; também sob papel
@@ -277,6 +279,7 @@ async function montarCenario(connection: string) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `b-o6r-09-atomic-${nome}-${sufixo}@example.com` } });
   const [gestor, tecnicoA, tecnicoC] = [await usuario("gestor"), await usuario("tecnico-a"), await usuario("tecnico-c")];
+  await concederEmpresaInteira(admin, tenantId, gestor.id);
 
   wo.resetWorkOrderRuntimeForTests();
   fd.resetFieldDispatchRuntimeForTests();
@@ -285,6 +288,7 @@ async function montarCenario(connection: string) {
   const despachos = await fd.createDefaultFieldDispatchService(nucleo as never);
   const atorDe = (userId: string, role: "manager" | "field_technician") =>
     ({ tenantId, userId, roles: [role], permissions: resolvePermissionsForRoles([role]), explicitPermissions: true }) as never;
+  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const gestao = atorDe(gestor.id, "manager");
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
 

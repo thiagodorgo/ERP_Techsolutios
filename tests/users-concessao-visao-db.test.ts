@@ -218,14 +218,14 @@ if (!connectionString) {
           userId,
         );
 
+      // Toda OS nasce num pátio: aqui, um da filial de S (OS sem pátio não é lida por quem tem alcance de filial).
+      const patio = await admin.yard.create({ data: { tenant_id: A, branch_id: filial, name: "Pátio A", address: "Rua Sintética" } });
+      const unidade = await admin.authorityUnit.create({ data: { tenant_id: A, kind: "UOP", name: "Unidade A", default_yard_id: patio.id } });
+
       // A OS-X alheia (de ninguém), criada pelo administrador.
       const osX = await http("POST", "/api/v1/work-orders", h(u.gestor), { title: "TITCANX", priority: "urgent" });
       assert.equal(osX.s, 201, `OS-X: ${osX.text}`);
       const osXId = osX.j.data.id as string;
-      // O pátio da OS é o pátio padrão da unidade do órgão ligada a ela: aqui, um pátio da filial de S (OS sem pátio não é lida por
-      // quem tem alcance de filial).
-      const patio = await admin.yard.create({ data: { tenant_id: A, branch_id: filial, name: "Pátio A", address: "Rua Sintética" } });
-      const unidade = await admin.authorityUnit.create({ data: { tenant_id: A, kind: "UOP", name: "Unidade A", default_yard_id: patio.id } });
       await admin.workOrder.update({ where: { id: osXId }, data: { authority_unit_id: unidade.id } });
       const [{ n: totalDaOrg }] = await sql<{ n: number }>("SELECT count(*)::int AS n FROM work_orders WHERE tenant_id = $1::uuid", A);
       assert.equal(totalDaOrg, 1);

@@ -640,6 +640,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/release/recipient",
       "POST /api/v1/impound-processes/:processId/release/checks",
       "POST /api/v1/impound-processes/:processId/release/approve",
+      "POST /api/v1/impound-processes/:processId/release/approve/undo",
       "POST /api/v1/impound-processes/:processId/release/consume",
       "POST /api/v1/impound-processes/:processId/release/for-repair/start",
       "POST /api/v1/impound-processes/:processId/release/for-repair/return",

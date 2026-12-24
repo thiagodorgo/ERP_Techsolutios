@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-requisitos-os-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A OS só nasce com pátio, por todas as portas, provado com sessão real, alcance gravado e corridas no banco, sob papel efêmero sem bypass de RLS."
+}

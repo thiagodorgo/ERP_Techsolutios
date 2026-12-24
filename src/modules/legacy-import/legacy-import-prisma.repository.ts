@@ -1120,7 +1120,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             updated_by: actor,
           };
           if (existingId) {
-            const updated = await tx.authorityUnit.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            // O pátio que alguém pôs na unidade para resolver a espera fica: o sistema antigo só o traz na UOP.
+            const { default_yard_id: importedYardId, ...fields } = data;
+            const updated = await tx.authorityUnit.update({
+              where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
+              data: importedYardId ? data : fields,
+            });
             return { id: updated.id };
           }
           const created = await tx.authorityUnit.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
@@ -1224,7 +1229,14 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
           return { id: created.id };
         },
-        ensureRemovalCall: async ({ call, authorityUnitId, driverUserId, cityName }) => {
+        resolveUnitYard: async (unitId) => {
+          const unit = await tx.authorityUnit.findFirst({
+            where: { tenant_id: tenantId, id: unitId },
+            select: { default_yard: { select: { id: true, active: true } } },
+          });
+          return unit?.default_yard ?? null;
+        },
+        ensureRemovalCall: async ({ call, authorityUnitId, yardId, driverUserId, cityName }) => {
           const existingId = await resolveMap("atendimento", call.sourceKey, "WorkOrder");
           if (existingId) {
             const eventId = await resolveMap("atendimento", call.sourceKey, "FieldDispatchEvent");
@@ -1245,6 +1257,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               removal_requested_at: call.requestedAt,
               tow_km_to_delivery: call.kmToDelivery,
               authority_unit_id: authorityUnitId,
+              yard_id: yardId,
               created_by: actor,
               updated_by: actor,
             },

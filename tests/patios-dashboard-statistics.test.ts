@@ -542,7 +542,13 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
   const tenantId = randomUUID();
   await seedProcess(tenantId, new Date("2026-11-05T10:00:00.000Z"));
   await withMemoryRoute(async (base) => {
-    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
+    // A receita do leilão exige ver dinheiro (B-GRV-LEILAO-VALOR-SEM-PERMISSAO): sem a permissão, a chave não existe.
+    for (const blindTo of ["impound:read,impound:read_dashboard", "impound:read,impound:read_dashboard,charging:read"]) {
+      const blind = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, blindTo) });
+      assert.equal(blind.status, 200);
+      assert.ok(!("auctionRevenue" in ((await blind.json()) as { data: Record<string, unknown> }).data), blindTo);
+    }
+    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,charging:read,charging:settle") });
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [

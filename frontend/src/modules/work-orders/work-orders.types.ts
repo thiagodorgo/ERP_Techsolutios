@@ -37,6 +37,10 @@ export type WorkOrderListItem = {
   // defensiva — o DTO de lista pode omitir o campo; nesse caso fica null e o Mapa
   // simplesmente não exibe badges de Frota para esta OS.
   readonly vehicleId?: string | null;
+  // Pátio responsável pela OS. `null` = a OS não tem pátio (só as antigas). AUSENTE = o servidor não informou: a resposta
+  // de escrita não traz `yardName`, e isso não é "Sem pátio" (rótulo em `workOrderYardLabel`).
+  readonly yardId?: string | null;
+  readonly yardName?: string | null;
   readonly checklistId?: string | null;
   readonly scheduledFor?: string | null;
   // M-7 (J-MAPAS-8) — prazo de SLA REAL derivado pelo backend (PR-A, aditivo tenant-scoped). ISO/TIMESTAMPTZ
@@ -242,7 +246,12 @@ export type WorkOrderCreatePayload = {
   readonly vehicle_id?: string;
   readonly team_id?: string;
   readonly service_catalog_id?: string;
+  // Pátio responsável. O servidor é a autoridade (422 sem pátio ou com pátio fora do alcance).
+  readonly yard_id?: string;
 };
+
+// Um pátio que a pessoa pode pôr numa OS nova (GET /work-orders/options/yards): só id e nome.
+export type WorkOrderYardOption = { readonly id: string; readonly name: string };
 
 // Vínculos de cadastro selecionados na UI (ids camelCase internos do formulário).
 export type WorkOrderRegistryLinks = {
@@ -252,7 +261,7 @@ export type WorkOrderRegistryLinks = {
   readonly serviceCatalogId?: string;
 };
 
-export type WorkOrderUpdatePayload = Partial<WorkOrderCreatePayload> & {
+export type WorkOrderUpdatePayload = Partial<Omit<WorkOrderCreatePayload, "yard_id">> & {
   readonly checklistId?: string | null;
 };
 
@@ -275,6 +284,7 @@ export type WorkOrderDuplicatePayload = {
   readonly copyComments?: boolean;
   readonly copyChecklist?: boolean;
   readonly clientActionId?: string;
+  readonly yardId?: string;
 };
 
 export type WorkOrderAssignPayload = {
