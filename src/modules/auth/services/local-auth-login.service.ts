@@ -165,8 +165,8 @@ export class LocalAuthLoginService {
       };
     }
 
-    const credential = this.credentials.findByEmailForTenantForUpdate
-      ? await this.credentials.findByEmailForTenantForUpdate(email, tenantId)
+    const credential = "findByEmailForTenantForUpdate" in this.credentials
+      ? await this.credentials.findByEmailForTenantForUpdate!(email, tenantId)
       : await this.credentials.findByEmailForTenant(email, tenantId);
 
     if (!credential) {
@@ -284,8 +284,8 @@ export class LocalAuthLoginService {
       return { ok: false, reason: "invalid_credentials" };
     }
 
-    const credential = this.credentials.findByEmailForTenantForUpdate
-      ? await this.credentials.findByEmailForTenantForUpdate(email, tenantId)
+    const credential = "findByEmailForTenantForUpdate" in this.credentials
+      ? await this.credentials.findByEmailForTenantForUpdate!(email, tenantId)
       : await this.credentials.findByEmailForTenant(email, tenantId);
 
     if (!credential) {
