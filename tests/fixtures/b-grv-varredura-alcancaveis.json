@@ -22,6 +22,7 @@
     "GET /api/v1/branches/:branchId",
     "GET /api/v1/branches/:branchId/logo",
     "GET /api/v1/branches/logo-by-yard/:yardId",
+    "GET /api/v1/creation-requirements",
     "GET /api/v1/dashboard/summary",
     "GET /api/v1/faq",
     "GET /api/v1/faq/:faqId",

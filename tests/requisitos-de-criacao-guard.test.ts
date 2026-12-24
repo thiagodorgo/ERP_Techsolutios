@@ -7,6 +7,7 @@
 //   - `conferidoEm` aponta arquivo que não existe.
 import assert from "node:assert/strict";
 import test, { before } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   enumerarModelosComCreate,
@@ -122,6 +123,53 @@ test("T-01 #1180: interno com motivo genérico reprova", () => {
     resultado.violacoes.some((v) => v.startsWith("internos sem motivo escrito")),
     `esperava violação de motivo genérico; veio: ${resultado.violacoes.join(" | ")}`,
   );
+});
+
+test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta inédita reprova", () => {
+  const raiz = fileURLToPath(new URL("./fixtures/creation-requirements-censo/", import.meta.url));
+  const modelos = enumerarModelosComCreate(raiz);
+  const tabelas = enumerarTabelasComInsert(raiz);
+  assert.deepEqual(modelos, ["thirdPartyVehicleIdentity"], "censo do fixture deve ler o create do script e nada fora da raiz");
+  assert.ok(modelos.includes("thirdPartyVehicleIdentity"), "create do script não foi censado");
+  assert.deepEqual(tabelas, ["inventario_teste_guard"], "censo do fixture deve ler o SQL e nada fora da raiz");
+  assert.ok(tabelas.includes("inventario_teste_guard"), "INSERT do SQL não foi censado");
+  const resultado = verificarCobertura({ rotas: [], modelos, tabelas, registro: lerRegistro() });
+  assert.ok(resultado.faltando.includes("TABELA inventario_teste_guard"));
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("TABELA inventario_teste_guard")));
+});
+
+const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
+  tenant: ["admin_name", "admin_email"], branch: ["company_document", "address"],
+  yard: ["yard_group_id", "financial_account_id"], yardSpot: ["vehicle_class"],
+  operatorProfile: ["full_name", "phone"], team: ["leader_user_id", "branch_id"],
+  teamMember: ["role_in_team"], towDriver: ["name", "supplier_id", "yard_id"],
+  providerVehicle: ["supplier_id"], vehicle: ["base_yard_id"], customer: ["document", "contact"],
+  party: ["document", "contact"],
+};
+
+test("T-01 amostra: critérios ainda não cobrados são identificados com falta e fatia", () => {
+  const registro = lerRegistro();
+  for (const [modelo, campos] of Object.entries(AMOSTRA_NAO_COBRADA)) {
+    const entrada = registro.cadastros[modelo];
+    assert.deepEqual(entrada.naoCobrados, campos, `${modelo}: divergências medidas`);
+    assert.ok(entrada.falta?.bloco?.trim(), `${modelo}: falta fatia`);
+    assert.ok(entrada.falta?.nota?.trim(), `${modelo}: falta explicação`);
+  }
+});
+
+test("T-01 critério não cobrado sem falta reprova a guarda", () => {
+  const registro = JSON.parse(JSON.stringify(lerRegistro()));
+  registro.cadastros.customer.falta = null;
+  const resultado = verificarCobertura({ ...censo, registro });
+  assert.ok(resultado.violacoes.some((v: string) => v.includes("customer") && v.includes("não cobrados")), resultado.violacoes.join(" | "));
+});
+
+
+test("T-01 backfill sem placa: divergência de identidade é declarada para a F15", () => {
+  const entrada = lerRegistro().cadastros.thirdPartyVehicleIdentity;
+  assert.deepEqual(entrada.naoCobrados, ["plate"]);
+  assert.equal(entrada.falta.bloco, "F15");
+  assert.match(entrada.falta.nota, /backfill.*sem placa/i);
 });
 
 test("T-01 #1180: âncoras do congelamento e do motivo estão ligadas", () => {

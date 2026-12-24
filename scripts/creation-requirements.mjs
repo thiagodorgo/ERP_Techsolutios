@@ -93,7 +93,7 @@ export function motivoInternoEhValido(motivo) {
   return normalizado.length >= 12;
 }
 
-function listaArquivosTs(base) {
+function listaArquivosCodigo(base) {
   const saida = [];
   const empilhar = (dir) => {
     let itens;
@@ -107,7 +107,7 @@ function listaArquivosTs(base) {
       if (item.isDirectory()) {
         if (item.name === "node_modules" || item.name === "dist") continue;
         empilhar(full);
-      } else if (item.name.endsWith(".ts")) {
+      } else if (/\.(?:ts|js|mjs|cjs|sql)$/i.test(item.name)) {
         saida.push(full);
       }
     }
@@ -134,11 +134,11 @@ export function nomesDeModeloDoSchema() {
 }
 
 /** Enumera os modelos com escrita de criação pelo Prisma em `src/**`. */
-export function enumerarModelosComCreate() {
+export function enumerarModelosComCreate(raiz = ROOT) {
   const { delegados } = nomesDeModeloDoSchema();
   const encontrados = new Set();
-  for (const arquivo of listaArquivosTs(path.join(ROOT, "src"))) {
-    const texto = lerTexto(arquivo);
+  for (const arquivo of ["src", "scripts"].flatMap((diretorio) => listaArquivosCodigo(path.join(raiz, diretorio)))) {
+    const texto = semLinhasDeComentario(lerTexto(arquivo));
     for (const match of texto.matchAll(/\b([a-z][A-Za-z0-9]*)\.create(Many|ManyAndReturn)?\s*\(/g)) {
       if (delegados.has(match[1])) encontrados.add(match[1]);
     }
@@ -146,16 +146,32 @@ export function enumerarModelosComCreate() {
   return [...encontrados].sort();
 }
 
-/** Enumera as tabelas com `INSERT INTO` direto em `src/**`. */
-export function enumerarTabelasComInsert() {
+// Comentário de documentação não é porta de escrita; SQL em strings e templates continua censado.
+function semLinhasDeComentario(texto) {
+  return texto.split(/\r?\n/).filter((linha) => !/^\s*(?:\/\/|--|\*|\/\*)/.test(linha)).join("\n");
+}
+
+/** Enumera tabelas com INSERT em fontes e em scripts, inclusive arquivos SQL. */
+export function enumerarTabelasComInsert(raiz = ROOT) {
   const encontrados = new Set();
-  for (const arquivo of listaArquivosTs(path.join(ROOT, "src"))) {
-    const texto = lerTexto(arquivo);
-    for (const match of texto.matchAll(/\bINSERT\s+INTO\s+([a-z_][a-z0-9_]*)/gi)) {
+  for (const arquivo of ["src", "scripts"].flatMap((diretorio) => listaArquivosCodigo(path.join(raiz, diretorio)))) {
+    const texto = semLinhasDeComentario(lerTexto(arquivo));
+    for (const match of texto.matchAll(/\bINSERT\s+INTO\s+(?:(?:"?[a-z_][a-z0-9_]*"?)\s*\.\s*)?"?([a-z_][a-z0-9_]*)"?/gi)) {
       encontrados.add(match[1].toLowerCase());
     }
   }
   return [...encontrados].sort();
+}
+
+/** Mapeia tabela física ao mesmo modelo do registro, sem duplicar sua classificação. */
+function tabelasDoSchema() {
+  const mapa = new Map();
+  const schema = lerTexto(path.join(ROOT, "prisma", "schema.prisma"));
+  for (const match of schema.matchAll(/^model\s+([A-Z][A-Za-z0-9_]*)\s*\{([\s\S]*?)^\}/gm)) {
+    const tabela = /@@map\("([^"\n]+)"\)/.exec(match[2])?.[1] ?? match[1];
+    mapa.set(tabela.toLowerCase(), match[1][0].toLowerCase() + match[1].slice(1));
+  }
+  return mapa;
 }
 
 function arquivoExiste(relativo) {
@@ -198,6 +214,17 @@ export function verificarCobertura({ rotas, modelos, tabelas, registro, congelad
     if (linha?.classe === "FILHO" && !(Array.isArray(linha.exige) && linha.exige.some((f) => /parent|_id$/i.test(String(f))))) {
       violacoes.push(`FILHO ${nome} sem campo de pai em exige`);
     }
+    if (cadastros[nome]) {
+      for (const campo of linha?.exige ?? []) {
+        if (typeof registro.rotulos?.[campo] !== "string" || !registro.rotulos[campo].trim()) violacoes.push(`rótulo ausente: ${nome}.${campo}`);
+      }
+      if (Array.isArray(linha?.naoCobrados) && linha.naoCobrados.length > 0) {
+        const nota = linha.falta?.nota;
+        if (typeof linha.falta?.bloco !== "string" || !linha.falta.bloco.trim() || typeof nota !== "string" || !/n[aã]o cobr/i.test(nota) || linha.naoCobrados.some((campo) => !linha.exige?.includes(campo) || !nota.includes(campo))) {
+          violacoes.push(`critérios não cobrados sem falta e fatia explícitas: ${nome}`);
+        }
+      }
+    }
   }
 
   // F1 #1180 — porta nova que NÃO é cadastro entra em `internos` com o MOTIVO escrito (vazio ou genérico reprova).
@@ -230,8 +257,11 @@ export function verificarCobertura({ rotas, modelos, tabelas, registro, congelad
   for (const modelo of modelos ?? []) {
     if (!modelosCobertos.has(modelo) && !semCriterio.has(`MODELO ${modelo}`)) faltando.push(`MODELO ${modelo}`);
   }
+  const porTabela = tabelasDoSchema();
   for (const tabela of tabelas ?? []) {
-    if (!modelosCobertos.has(tabela) && !semCriterio.has(`TABELA ${tabela}`)) faltando.push(`TABELA ${tabela}`);
+    const modelo = porTabela.get(tabela);
+    if (!modelosCobertos.has(tabela) && !semCriterio.has(`TABELA ${tabela}`) &&
+        !(modelo && (modelosCobertos.has(modelo) || semCriterio.has(`MODELO ${modelo}`)))) faltando.push(`TABELA ${tabela}`);
   }
 
   if (semCriterioSomenteEncolhe && faltando.length > 0) {

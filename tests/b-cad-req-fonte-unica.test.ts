@@ -2,18 +2,14 @@
 //
 // Tela, rota e a trava do Back NÃO criam redundância: tudo lê `config/requisitos-de-criacao.json`.
 // Provamos (1) que o helper `assertCreationRequirements` lança 422 `creation_requirement_missing`
-// com o `field` vindo do MESMO registro, e (2) que a rota GET /creation-requirements devolve exatamente
-// o conteúdo do arquivo.
+// com o `field` vindo do MESMO registro, e (2) que a rota entrega apenas a projeção dos campos.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { before } from "node:test";
 
-import {
-  assertCreationRequirements,
-  readCreationRequirements,
-} from "../src/modules/creation-requirements/creation-requirements.js";
+import { assertCreationRequirements } from "../src/modules/creation-requirements/creation-requirements.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
@@ -60,7 +56,7 @@ async function subirApi() {
   return { server, base, token, app };
 }
 
-test("T-02 rota GET /creation-requirements devolve exatamente o conteúdo do arquivo (fonte única)", async () => {
+test("T-02 rota entrega apenas campos obrigatórios e textos do registro", async () => {
   const { server, base, token } = await subirApi();
   try {
     const resp = await fetch(`${base}/creation-requirements`, {
@@ -68,12 +64,38 @@ test("T-02 rota GET /creation-requirements devolve exatamente o conteúdo do arq
     });
     assert.equal(resp.status, 200, `esperava 200; veio ${resp.status}`);
     const corpo = await resp.json();
-    assert.deepEqual(corpo, REGISTRO);
-    assert.deepEqual(corpo, readCreationRequirements());
+    assert.deepEqual(Object.keys(corpo).sort(), ["cadastros", "schemaVersion"], "resposta não deve expor metadados internos");
+    const esperado = Object.fromEntries(Object.entries(REGISTRO.cadastros).map(([modelo, entrada]: [string, any]) => [
+      modelo,
+      { campos: entrada.exige.map((chave: string) => ({ chave, obrigatorio: true, texto: REGISTRO.rotulos[chave] })) },
+    ]));
+    assert.deepEqual(corpo, { schemaVersion: REGISTRO.schemaVersion, cadastros: esperado });
+    assert.equal(Object.hasOwn(corpo, "internos"), false);
+    assert.equal(Object.hasOwn(corpo, "semCriterio"), false);
+    assert.deepEqual(corpo.cadastros.customer.campos, [
+      { chave: "document", obrigatorio: true, texto: "Documento" },
+      { chave: "contact", obrigatorio: true, texto: "Contato" },
+    ]);
+    for (const entrada of Object.values(corpo.cadastros) as any[]) {
+      for (const campo of entrada.campos) assert.ok(typeof campo.texto === "string" && campo.texto.trim().length > 1);
+    }
   } finally {
     await new Promise((resolve, reject) =>
       server.close((err: Error | undefined) => (err ? reject(err) : resolve(undefined))),
     );
+  }
+});
+
+test("T-02 plataforma sem organização recebe 403", async () => {
+  const { server, base } = await subirApi();
+  try {
+    const token = await signAccessToken({ user_id: "usr_platform_teste", tenant_id: "platform", email: "platform@example.com", roles: ["platform_admin"] });
+    const resp = await fetch(`${base}/creation-requirements`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(resp.status, 403);
+    const corpo = await resp.json();
+    assert.equal(corpo.error.reason, "platform_actor_on_tenant_route");
+  } finally {
+    await new Promise((resolve, reject) => server.close((err: Error | undefined) => err ? reject(err) : resolve(undefined)));
   }
 });
 

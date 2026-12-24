@@ -2,7 +2,7 @@
 //
 // `assertCreationRequirements(model, payload)` lê `config/requisitos-de-criacao.json` e lança 422
 // `creation_requirement_missing` (com o campo) quando o payload não traz um campo de `exige`. As rotas de
-// criação chamam este helper (a cópia da virada F10/F12 chama O MESMO helper — sem régua própria), e a tela
+// criação devem ligar este helper nas fatias donas (a virada F10/F12 usará O MESMO helper), e a tela
 // lê `GET /creation-requirements` — as três bocas leem o MESMO arquivo.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,12 +15,14 @@ export type CreationRequirementEntry = {
   readonly teste: string | null;
   readonly rotas: readonly string[];
   readonly falta: { readonly bloco: string; readonly nota: string } | null;
+  readonly naoCobrados?: readonly string[];
   /** Só nos `internos` (#1180): por que a porta não é cadastro — vazio ou genérico reprova na guarda. */
   readonly motivo?: string | null;
 };
 
 export type CreationRequirementsRegistry = {
   readonly schemaVersion: number;
+  readonly rotulos: Record<string, string>;
   readonly cadastros: Record<string, CreationRequirementEntry>;
   readonly internos: Record<string, CreationRequirementEntry>;
   readonly semCriterio: readonly string[];
@@ -81,7 +83,14 @@ export function assertCreationRequirements(model: string, payload: unknown): voi
   }
 }
 
-/** Conteúdo que a rota `GET /creation-requirements` devolve (o registro inteiro, sem dado de tenant). */
-export function listCreationRequirements(): CreationRequirementsRegistry {
-  return readCreationRequirements();
+/** Projeta somente o necessário à tela; caminhos internos e pendências de engenharia não saem pela rota. */
+export function listCreationRequirements() {
+  const registro = readCreationRequirements();
+  return {
+    schemaVersion: registro.schemaVersion,
+    cadastros: Object.fromEntries(Object.entries(registro.cadastros).map(([modelo, entrada]) => [
+      modelo,
+      { campos: entrada.exige.map((chave) => ({ chave, obrigatorio: true, texto: registro.rotulos[chave] })) },
+    ])),
+  };
 }

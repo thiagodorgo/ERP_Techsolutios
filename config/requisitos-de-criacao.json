@@ -1,5 +1,64 @@
 {
   "schemaVersion": 1,
+  "rotulos": {
+    "access_scopes": "Áreas de acesso",
+    "account_id": "Conta financeira",
+    "address": "Endereço",
+    "admin_email": "E-mail do administrador",
+    "admin_name": "Nome do administrador",
+    "agency": "Agência",
+    "area_id": "Área",
+    "authority_unit_id": "Unidade da autoridade",
+    "bank": "Banco",
+    "base_yard_id": "Pátio de base",
+    "branch_id": "Filial",
+    "category": "Categoria",
+    "classification": "Classificação",
+    "company_document": "CNPJ da empresa",
+    "contact": "Contato",
+    "cost_center": "Centro de custo",
+    "coverage": "Cobertura",
+    "default_yard_id": "Pátio padrão",
+    "document": "Documento",
+    "driver_or_responsible": "Condutor ou responsável",
+    "edict_date": "Data do edital",
+    "email": "E-mail",
+    "event_id": "Evento",
+    "external_device_key": "Identificador do rastreador",
+    "financial_account_id": "Conta financeira",
+    "full_name": "Nome completo",
+    "good_for_date": "Bom para",
+    "instance_key": "Instância do rastreador",
+    "kind": "Tipo",
+    "leader_user_id": "Líder",
+    "model": "Modelo",
+    "name": "Nome",
+    "number": "Número",
+    "operator": "Operador",
+    "party_id": "Pessoa",
+    "phone": "Telefone",
+    "plate": "Placa",
+    "price": "Preço",
+    "price_table_id": "Tabela de preços",
+    "registration_number": "Número de registro",
+    "responsible": "Responsável",
+    "role_in_team": "Papel na equipe",
+    "roles": "Perfis de acesso",
+    "scope": "Abrangência",
+    "service_catalog_id": "Serviço",
+    "sheet_id": "Planilha",
+    "supplier_id": "Fornecedor",
+    "team_id": "Equipe",
+    "template_id": "Modelo",
+    "type": "Tipo",
+    "user_id": "Usuário",
+    "validity": "Vigência",
+    "vehicle_class": "Classe de veículo",
+    "vehicle_id": "Veículo",
+    "work_order_id": "Ordem de serviço",
+    "yard_group_id": "Grupo de pátios",
+    "yard_id": "Pátio"
+  },
   "cadastros": {
     "tenant": {
       "classe": "CADASTRO",
@@ -18,8 +77,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "organização sem admin não nasce (linha 1)"
-      }
+        "nota": "organização sem admin não nasce (linha 1); ainda não cobrados pelo servidor: admin_name, admin_email"
+      },
+      "naoCobrados": [
+        "admin_name",
+        "admin_email"
+      ]
     },
     "branch": {
       "classe": "CADASTRO",
@@ -38,8 +101,12 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo"
-      }
+        "nota": "CNPJ+endereço; setor/UOP com pai; UOP com pátio ativo; ainda não cobrados pelo servidor: company_document, address"
+      },
+      "naoCobrados": [
+        "company_document",
+        "address"
+      ]
     },
     "yard": {
       "classe": "CADASTRO",
@@ -59,8 +126,12 @@
       ],
       "falta": {
         "bloco": "F3",
-        "nota": "grupo (F3) e conta financeira (F13)"
-      }
+        "nota": "grupo (F3) e conta financeira (F13); ainda não cobrados pelo servidor: yard_group_id, financial_account_id"
+      },
+      "naoCobrados": [
+        "yard_group_id",
+        "financial_account_id"
+      ]
     },
     "yardArea": {
       "classe": "FILHO",
@@ -99,8 +170,11 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "classe explícita (linha 7)"
-      }
+        "nota": "classe explícita (linha 7); ainda não cobrados pelo servidor: vehicle_class"
+      },
+      "naoCobrados": [
+        "vehicle_class"
+      ]
     },
     "user": {
       "classe": "CADASTRO",
@@ -120,7 +194,7 @@
       ],
       "falta": {
         "bloco": "F11",
-        "nota": "cpf+telefone; alcance (B-USUARIOS-POR-PATIO)"
+        "nota": "cpf+telefone; alcance (B-USUARIOS-POR-PATIO) O serviço já exige nome, que ainda não consta em exige."
       }
     },
     "operatorProfile": {
@@ -141,8 +215,12 @@
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "nome+telefone+CNH quando papel de campo (linha 11)"
-      }
+        "nota": "nome+telefone+CNH quando papel de campo (linha 11); ainda não cobrados pelo servidor: full_name, phone"
+      },
+      "naoCobrados": [
+        "full_name",
+        "phone"
+      ]
     },
     "team": {
       "classe": "CADASTRO",
@@ -161,8 +239,12 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "líder + filial/pátio (linha 12)"
-      }
+        "nota": "líder + filial/pátio (linha 12); ainda não cobrados pelo servidor: leader_user_id, branch_id"
+      },
+      "naoCobrados": [
+        "leader_user_id",
+        "branch_id"
+      ]
     },
     "teamMember": {
       "classe": "FILHO",
@@ -182,8 +264,11 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "membro com papel (linha 12)"
-      }
+        "nota": "membro com papel (linha 12); ainda não cobrados pelo servidor: role_in_team"
+      },
+      "naoCobrados": [
+        "role_in_team"
+      ]
     },
     "towDriver": {
       "classe": "CADASTRO",
@@ -204,8 +289,13 @@
       ],
       "falta": {
         "bloco": "F7",
-        "nota": "nome+prestador+pátio (linha 13)"
-      }
+        "nota": "nome+prestador+pátio (linha 13); ainda não cobrados pelo servidor: name, supplier_id, yard_id"
+      },
+      "naoCobrados": [
+        "name",
+        "supplier_id",
+        "yard_id"
+      ]
     },
     "providerVehicle": {
       "classe": "CADASTRO",
@@ -213,8 +303,8 @@
         "supplier_id"
       ],
       "conferidoEm": {
-        "arquivo": "src/modules/provider-vehicles/provider-vehicle.validators.ts",
-        "funcao": "parseProviderVehicleInput"
+        "arquivo": "src/modules/provider-vehicles/provider-vehicle.service.ts",
+        "funcao": "create"
       },
       "tela": null,
       "teste": null,
@@ -222,9 +312,12 @@
         "POST /api/v1/provider-vehicles"
       ],
       "falta": {
-        "bloco": "emenda-futura",
-        "nota": "fora do plano (linha 125): reboque de terceiro não autorizado"
-      }
+        "bloco": "devcadreb-2412",
+        "nota": "Fornecedor ainda não cobrado pelo servidor (supplier_id); fatia devcadreb-2412 exige prestador, pátio e validade. O serviço já exige placa e tipo, que ainda não constam em exige."
+      },
+      "naoCobrados": [
+        "supplier_id"
+      ]
     },
     "vehicle": {
       "classe": "CADASTRO",
@@ -244,8 +337,11 @@
       ],
       "falta": {
         "bloco": "F5",
-        "nota": "pátio de base (linha 15)"
-      }
+        "nota": "pátio de base (linha 15); ainda não cobrados pelo servidor: base_yard_id"
+      },
+      "naoCobrados": [
+        "base_yard_id"
+      ]
     },
     "customer": {
       "classe": "CADASTRO",
@@ -263,9 +359,13 @@
         "POST /api/v1/customers"
       ],
       "falta": {
-        "bloco": "F14 (proposta)",
-        "nota": "documento+contato (linha 16)"
-      }
+        "bloco": "F14",
+        "nota": "documento+contato (linha 16); ainda não cobrados pelo servidor: document, contact"
+      },
+      "naoCobrados": [
+        "document",
+        "contact"
+      ]
     },
     "party": {
       "classe": "CADASTRO",
@@ -285,8 +385,12 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "documento-ou-motivo + contato (linha 17)"
-      }
+        "nota": "documento-ou-motivo + contato (linha 17); ainda não cobrados pelo servidor: document, contact"
+      },
+      "naoCobrados": [
+        "document",
+        "contact"
+      ]
     },
     "partyBankAccount": {
       "classe": "FILHO",
@@ -294,8 +398,8 @@
         "party_id"
       ],
       "conferidoEm": {
-        "arquivo": "src/modules/parties/party.service.ts",
-        "funcao": "createBankAccount"
+        "arquivo": "src/modules/parties/party-bank-account.service.ts",
+        "funcao": "create"
       },
       "tela": null,
       "teste": null,
@@ -304,7 +408,7 @@
       ],
       "falta": {
         "bloco": "F12",
-        "nota": "conta bancária da pessoa (linha 17)"
+        "nota": "conta bancária da pessoa (linha 17) O serviço já exige banco, agência, dígitos, conta e tipo, que ainda não constam em exige."
       }
     },
     "supplier": {
@@ -1027,15 +1131,40 @@
       "exige": [
         "plate"
       ],
-      "conferidoEm": null,
+      "conferidoEm": {
+        "arquivo": "src/modules/vehicle-identities/vehicle-identity.service.ts",
+        "funcao": "create"
+      },
       "tela": null,
       "teste": null,
       "rotas": [
         "POST /api/v1/vehicle-identities"
       ],
       "falta": {
-        "bloco": "proposta-linha-48",
-        "nota": "trava de duplicidade"
+        "bloco": "F15",
+        "nota": "Placa (plate) ainda não cobrada pelo servidor: o cadastro e o backfill admitem identidade sem placa; F15 deve tratar o critério e a carga sem perder os casos herdados."
+      },
+      "naoCobrados": [
+        "plate"
+      ]
+    },
+    "vehicleTrackingBinding": {
+      "classe": "FILHO",
+      "exige": [
+        "vehicle_id",
+        "instance_key",
+        "external_device_key"
+      ],
+      "conferidoEm": {
+        "arquivo": "scripts/traccar-dev-demo.mjs",
+        "funcao": "psql"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": {
+        "bloco": "F15",
+        "nota": "Vínculo de rastreador: responsável ainda não cobrado; a fatia F15 trata o cadastro de rastreador."
       }
     }
   },
@@ -1551,6 +1680,45 @@
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
       },
       "motivo": "evento de uso de nuvem; telemetria da infraestrutura, não cadastro de negócio"
+    },
+    "permission": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "scripts/provision-rbac.ts",
+        "funcao": "provisionar"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "permissão técnica provisionada automaticamente a partir do catálogo de acesso; não é cadastro de negócio"
+    },
+    "rolePermission": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "scripts/provision-rbac.ts",
+        "funcao": "provisionar"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "vínculo técnico de permissão a papel provisionado a partir do catálogo; não é cadastro de negócio"
+    },
+    "historicalAttachment": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-archive/historical-attachment-origin.ts",
+        "funcao": "lockHistoricalAttachmentByOrigin"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "metadado de mídia histórica privado, escrito pelo importador como peça de origem; não é cadastro de negócio"
     }
   },
   "semCriterio": [

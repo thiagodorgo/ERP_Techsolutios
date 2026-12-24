@@ -54,6 +54,7 @@
   "GET /api/v1/branches/logo-by-yard/:yardId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: dado institucional da organização (D-DONO-0512-LOGO-TODOS-VEEM, D-DONO-0612-POR-ENQUANTO-UMA-API)"},
   "GET /api/v1/cheques": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/cheques/:chequeId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/creation-requirements": {"escopo":"ORGANIZACAO","motivo":"REVISADO: critérios gerais de cadastro da organização, sem dados específicos de pátio"},
   "GET /api/v1/commissions/basis-events": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/commissions/calculations": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/commissions/calculations/mine": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
