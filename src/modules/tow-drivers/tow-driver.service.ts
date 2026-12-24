@@ -19,9 +19,9 @@ import {
   assertTowDriverComplete,
   parseLimit,
   parseOffset,
-  parseOptionalFullName,
   parseOptionalSearch,
   parseOptionalUuid,
+  parseRequiredFullName,
   parseRequiredUuid,
   readOptionalBoolean,
 } from "./tow-driver.validators.js";
@@ -93,14 +93,25 @@ export class TowDriverService {
   async update(actor: TowDriverActorContext, driverId: string, body: RawRecord): Promise<TowDriver> {
     const existing = await this.get(actor, parseRequiredUuid(driverId, "driverId"));
 
+    // B-CADASTROS-COMPLETOS (correção): o pátio ATUAL do registro também tem de caber no alcance de
+    // quem edita, pela mesma régua do criar. Quem é do pátio A não edita, desativa nem puxa para si o
+    // guincheiro lotado no pátio B. Guincheiro ainda sem pátio (veio da virada) segue editável por quem
+    // tem a permissão, senão ninguém consegue completar o cadastro.
+    if (existing.yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, existing.yardId, actor.userId))) {
+      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+    }
+
+    // B-CADASTROS-COMPLETOS (correção): campo obrigatório enviado nulo/em branco vira recusa 400 com o
+    // mesmo motivo que o criar usa (required_field/invalid_uuid), em vez de deixar o dado em silêncio;
+    // campo ausente no corpo segue sem mexer.
     const input: UpdateTowDriverInput = {
       tenantId: actor.tenantId,
       driverId: existing.id,
       fullName: body.full_name !== undefined || body.fullName !== undefined
-        ? parseOptionalFullName(body.full_name ?? body.fullName)
+        ? parseRequiredFullName(body.full_name ?? body.fullName)
         : undefined,
       supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
-        ? parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId")
+        ? parseRequiredUuid(body.supplier_id ?? body.supplierId, "supplierId")
         : undefined,
       branchId: body.branch_id !== undefined || body.branchId !== undefined
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
@@ -109,7 +120,7 @@ export class TowDriverService {
         ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId")
         : undefined,
       yardId: body.yard_id !== undefined || body.yardId !== undefined
-        ? parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")
+        ? parseRequiredUuid(body.yard_id ?? body.yardId, "yardId")
         : undefined,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,

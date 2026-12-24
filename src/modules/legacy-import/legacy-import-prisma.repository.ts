@@ -1192,21 +1192,51 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         ensureTowDriver: async (driverInput) => {
           const existingId = await resolveMap("motoristas", driverInput.sourceKey, "TowDriver");
-          const data = {
-            branch_id: driverInput.branchId,
-            supplier_id: driverInput.supplierId,
-            full_name: driverInput.fullName,
-            yard_id: driverInput.yardId,
-            usual_vehicle_id: driverInput.usualVehicleId,
-            user_id: driverInput.userId,
-            is_active: driverInput.isActive,
-            updated_by: actor,
-          };
+          // B-CADASTROS-COMPLETOS (correção): M09 não traz mt_descricao (a coluna é do M08 e o M08 a
+          // projeta em Party). Sem nome no legado o guincheiro fica "Falta completar" — mas, se a pessoa
+          // já foi projetada, recupera o nome dela aqui, sem mexer no inventário.
+          const fullName = driverInput.fullName ?? (await (async () => {
+            const partyId = await resolveMap("motoristas", driverInput.sourceKey, "Party");
+            if (!partyId) return null;
+            const party = await tx.party.findFirst({ where: { tenant_id: tenantId, id: partyId }, select: { display_name: true } });
+            return party?.display_name ?? null;
+          })());
           if (existingId) {
-            const updated = await tx.towDriver.update({ where: { tenant_id_id: { tenant_id: tenantId, id: existingId } }, data });
+            // Replay: dado que a carga não traz NUNCA substitui dado preenchido; nome ou pátio corrigidos
+            // pela equipe não voltam ao valor antigo. Só preenche o que está vazio.
+            const current = await tx.towDriver.findFirst({
+              where: { tenant_id: tenantId, id: existingId },
+              select: { full_name: true, yard_id: true },
+            });
+            const updated = await tx.towDriver.update({
+              where: { tenant_id_id: { tenant_id: tenantId, id: existingId } },
+              data: {
+                branch_id: driverInput.branchId,
+                supplier_id: driverInput.supplierId,
+                full_name: current?.full_name ?? fullName,
+                yard_id: current?.yard_id ?? driverInput.yardId,
+                usual_vehicle_id: driverInput.usualVehicleId,
+                user_id: driverInput.userId,
+                is_active: driverInput.isActive,
+                updated_by: actor,
+              },
+            });
             return { id: updated.id };
           }
-          const created = await tx.towDriver.create({ data: { tenant_id: tenantId, ...data, created_by: actor } });
+          const created = await tx.towDriver.create({
+            data: {
+              tenant_id: tenantId,
+              branch_id: driverInput.branchId,
+              supplier_id: driverInput.supplierId,
+              full_name: fullName,
+              yard_id: driverInput.yardId,
+              usual_vehicle_id: driverInput.usualVehicleId,
+              user_id: driverInput.userId,
+              is_active: driverInput.isActive,
+              created_by: actor,
+              updated_by: actor,
+            },
+          });
           return { id: created.id };
         },
         ensureAuthorityCredential: async (credentialInput) => {

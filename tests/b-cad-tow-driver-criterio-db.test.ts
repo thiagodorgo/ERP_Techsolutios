@@ -133,3 +133,86 @@ test("T-11g: PATCH troca o pátio e grava; pátio fora do alcance do editor → 
   const updated = await svc.update(ctx, created.id, { yard_id: yardC });
   assert.equal(updated.yardId, yardC, "pátio dentro do alcance é gravado na edição");
 });
+
+// B-CADASTROS-COMPLETOS (correção) — o alcance vale também para o pátio ATUAL do registro, não só o destino.
+test("T-11h: ator sem alcance no pátio atual não edita, desativa nem puxa o guincheiro (404, sem escrita)", async () => {
+  const ctx = actor();
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  const dono = randomUUID(); // cria com alcance em A e B
+  const ladrao = randomUUID(); // só alcança A
+  const resolveYard = async (_tenantId: string, yardId: string, userId: string) =>
+    userId === dono || yardId === yardA;
+  const repo = new InMemoryTowDriverRepository(async () => () => true);
+  const svc = new TowDriverService(repo, undefined, undefined, resolveYard);
+  const donoActor = (): TowDriverActorContext => ({ ...ctx, userId: dono });
+  const ladraoActor = (): TowDriverActorContext => ({ ...ctx, userId: ladrao });
+  const created = await svc.create(donoActor(), { full_name: "Ana", supplier_id: randomUUID(), yard_id: yardB });
+
+  await assert.rejects(
+    () => svc.update(ladraoActor(), created.id, { is_active: false }),
+    isTdErr(404, "TOW_DRIVER_YARD_NOT_FOUND"),
+  );
+  await assert.rejects(
+    () => svc.update(ladraoActor(), created.id, { yard_id: yardA }),
+    isTdErr(404, "TOW_DRIVER_YARD_NOT_FOUND"),
+  );
+
+  const intacto = await svc.get(ladraoActor(), created.id);
+  assert.equal(intacto.yardId, yardB, "pátio fora do alcance não é gravado nem puxado");
+  assert.equal(intacto.isActive, true, "desativação por fora do alcance não grava");
+});
+
+test("T-11i: guincheiro ainda sem pátio (virada) segue editável por quem tem a permissão", async () => {
+  const ctx = actor();
+  const repo = new InMemoryTowDriverRepository(async () => () => true);
+  // resolveYard recusa tudo: só o caminho "sem pátio" deixa passar.
+  const svc = new TowDriverService(repo, undefined, undefined, async () => false);
+  const semPatio = await repo.create({ tenantId: ctx.tenantId, fullName: "Sem pátio", supplierId: randomUUID(), isActive: true, createdBy: ctx.userId, updatedBy: ctx.userId });
+  const atualizado = await svc.update(ctx, semPatio.id, { full_name: "Completo agora" });
+  assert.equal(atualizado.fullName, "Completo agora");
+});
+
+// B-CADASTROS-COMPLETOS (correção) — PATCH com obrigatório nulo/em branco recusa 400; ausente segue sem mexer.
+test("T-11j: PATCH com full_name, supplier_id ou yard_id nulo/em branco → 400, sem alterar", async () => {
+  const ctx = actor();
+  const svc = new TowDriverService(
+    new InMemoryTowDriverRepository(async () => () => true),
+    undefined, undefined, async () => true,
+  );
+  const supplierId = randomUUID();
+  const yardId = randomUUID();
+  const d = await svc.create(ctx, { full_name: "Ana", supplier_id: supplierId, yard_id: yardId });
+
+  for (const body of [
+    { full_name: "" },
+    { full_name: null },
+    { full_name: "   " },
+    { supplier_id: "" },
+    { supplier_id: null },
+    { yard_id: "" },
+    { yard_id: null },
+  ]) {
+    await assert.rejects(() => svc.update(ctx, d.id, body), isTdErr(400, "TOW_DRIVER_INVALID"));
+  }
+
+  const intacto = await svc.get(ctx, d.id);
+  assert.equal(intacto.fullName, "Ana");
+  assert.equal(intacto.supplierId, supplierId);
+  assert.equal(intacto.yardId, yardId);
+});
+
+test("T-11k: PATCH com campo obrigatório ausente no corpo não mexe no que já está", async () => {
+  const ctx = actor();
+  const svc = new TowDriverService(
+    new InMemoryTowDriverRepository(async () => () => true),
+    undefined, undefined, async () => true,
+  );
+  const supplierId = randomUUID();
+  const d = await svc.create(ctx, { full_name: "Ana", supplier_id: supplierId, yard_id: randomUUID() });
+
+  const updated = await svc.update(ctx, d.id, { full_name: "Ana Renomeada" });
+  assert.equal(updated.fullName, "Ana Renomeada");
+  assert.equal(updated.supplierId, supplierId);
+  assert.equal(updated.yardId, d.yardId);
+});
