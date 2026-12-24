@@ -137,10 +137,13 @@ function fieldPaths(value: unknown, prefix = ""): string[] {
   return [prefix];
 }
 const MONEY_FIELD = /amount|price|total|currency|value|daily|debt|balance|billing|(?:^|\W)valor/i;
+// O preço vazado sai como VALOR JSON (entre aspas: "41.87"). Procurar o texto cru inteiro dá FALSO VERMELHO quando
+// createdAt/updatedAt (ISO-8601) contêm "41.87"/"4187" por acaso (ex.: "...T16:05:41.870Z"), dependendo da hora
+// do dia — é o relógio, não a regra. Delimitar por aspas mantém a detecção do valor vazado e tira essa dependência.
 function assertNoMoney(response: { body: Json; text: string }, label: string): void {
   assert.deepEqual(fieldPaths(response.body).filter((path) => MONEY_FIELD.test(path)), [], `${label}: nenhum campo de valor`);
   for (const price of [REMOVAL_PRICE, DAILY_PRICE]) {
-    for (const shape of [price, price.replace(".", ","), price.replace(".", "")]) assert.ok(!response.text.includes(shape), `${label}: ${shape} não aparece`);
+    for (const shape of [price, price.replace(".", ","), price.replace(".", "")]) assert.ok(!response.text.includes(`"${shape}"`), `${label}: ${shape} não aparece`);
   }
 }
 
