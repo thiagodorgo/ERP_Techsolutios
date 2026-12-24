@@ -417,6 +417,44 @@ export async function postAccountLink(
   }
 }
 
+// B-FECHA-M11-05R (F2) — "esqueci a senha" só com o e-mail. UMA requisição anônima por envio. A rota responde
+// sempre 202 (anti-enumeração) e devolve o estado da entrega, para a tela dizer a verdade quando o envio está
+// desligado em vez de mandar esperar um e-mail que não vem.
+export const PASSWORD_RECOVERY_SENT_NOTICE =
+  "Se este e-mail estiver cadastrado, você vai receber em alguns minutos um link para criar uma senha nova. O link vale por 30 minutos. Se não chegar, peça ao administrador da sua organização.";
+export const PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE =
+  "O envio do link por e-mail ainda não está disponível. Peça ao administrador da sua organização para redefinir o seu acesso.";
+export const PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE = "Não foi possível enviar agora. Tente novamente.";
+
+export type PasswordRecoveryRequestInput = {
+  readonly email: string;
+  readonly tenantId?: string;
+};
+
+export type PasswordRecoveryRequestResult = {
+  readonly deliveryEnabled: boolean;
+};
+
+export async function requestPasswordRecovery(
+  input: PasswordRecoveryRequestInput,
+): Promise<PasswordRecoveryRequestResult> {
+  const response = await fetch(`${apiBaseUrl()}/auth/password-recovery/request`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: input.email,
+      ...(input.tenantId ? { tenantId: input.tenantId } : {}),
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE);
+  }
+
+  const payload = (await response.json()) as { data?: { delivery_enabled?: boolean } };
+  return { deliveryEnabled: payload.data?.delivery_enabled === true };
+}
+
 async function readPasswordChangeErrorBody(response: Response): Promise<PasswordChangeErrorBody> {
   try {
     const parsed: unknown = await response.json();

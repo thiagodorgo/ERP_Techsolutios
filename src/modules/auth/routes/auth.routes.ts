@@ -805,11 +805,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     "/password-recovery/request",
     async (request, response) => {
       const body = isRecord(request.body) ? request.body : {};
-      const tenantId = readString(body.tenantId).trim();
+      // B-FECHA-M11-05R — o `tenantId` passou a ser opcional: ausente ou string vazia, o pedido vale só pelo
+      // e-mail. Presente, tem de ser string UUID. Tipo errado (número, null, objeto…) é rejeitado com 400, nunca
+      // tratado como ausência (`readString` converteria número/null em vazio e abriria o caminho só do e-mail).
+      const tenantIdWrongType = body.tenantId !== undefined && typeof body.tenantId !== "string";
+      const tenantId = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
       const email = readString(body.email).trim().toLowerCase();
-      // B-FECHA-M11-05R — o `tenantId` passou a ser opcional: ausente ou vazio, o pedido vale só pelo e-mail.
-      // Presente, tem de ser UUID, como antes.
-      if ((tenantId !== "" && !uuidPattern.test(tenantId)) || !isBasicEmail(email)) {
+      if (tenantIdWrongType || (tenantId !== "" && !uuidPattern.test(tenantId)) || !isBasicEmail(email)) {
         response.status(400).json({
           error: { code: "BAD_REQUEST", reason: "invalid_request", message: "tenantId and email must be valid." },
         });
@@ -839,8 +841,18 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           requestFingerprint,
         );
       }
+      // A resposta continua uniforme para conta existente e inexistente (anti-enumeração): o estado da entrega é
+      // global, não por conta. A tela usa `delivery_enabled` para dizer a verdade quando o envio está desligado
+      // (SES fora do ar), em vez de mandar esperar um e-mail que não vem.
+      const deliveryEnabled = typeof accountSecurity.isDeliveryAvailable === "function"
+        ? accountSecurity.isDeliveryAvailable()
+        : true;
       response.status(202).json({
-        data: { accepted: true, message: "If the account is eligible, recovery instructions will be sent." },
+        data: {
+          accepted: true,
+          delivery_enabled: deliveryEnabled,
+          message: "If the account is eligible, recovery instructions will be sent.",
+        },
       });
     },
   );
