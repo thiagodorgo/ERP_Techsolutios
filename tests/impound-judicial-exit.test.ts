@@ -86,6 +86,7 @@ function harness(state: ReleaseChargeState | undefined, totalDueCents: number) {
     repository,
     async () => state,
     async () => ({ totalDueCents }),
+    async () => ({ examined: true, accrued: 0, errors: 0 }),
   );
   return { service, captured: () => captured };
 }

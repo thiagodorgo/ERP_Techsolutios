@@ -181,6 +181,9 @@ if (!connectionString) {
   }
   async function judicial(): Promise<string> {
     const id = await inYard();
+    // T35/EF-2: a saída judicial congela na hora do registro (agora). Como os demais perfis desta suíte, congelamos
+    // em EXIT para isolar a propriedade "depois da saída o valor não muda (640 continua 640)" do relógio real.
+    await admin.impoundProcess.update({ where: { id }, data: { frozen_at: EXIT } });
     await ok(request(boss, "POST", `${id}/judicial-exit`, { court_case_number: "0001", court_name: "Vara Única", officer_name: "Oficial", officer_functional_id: "F-1", order_reference: "Ordem 1", ...(await attachReleaseDocument({ tenantId: own.id }, id, admin, "mandado")), exit_at: EXIT.toISOString() }));
     return id;
   }
