@@ -48,6 +48,23 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     if (mounted) setState(() => _reloadKey++);
   }
 
+  Future<void> _retryExpenseCollision(SyncAction action) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final queued = await ref
+        .read(expenseConflictRecoveryProvider)
+        .retry(action);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          queued
+              ? 'Despesa guardada para envio. A confirmação aparecerá após sincronizar.'
+              : 'Não foi possível confirmar esta despesa no relatório. Ela continua guardada. Confira a conexão e procure suporte.',
+        ),
+      ),
+    );
+    if (mounted) setState(() => _reloadKey++);
+  }
+
   /// B-SAN3-26 (C26R2-02) — a chegada recusada pela placa (e as ações de status que vieram depois dela, na mesma OS)
   /// tem UMA saída aqui, a mesma do cartão da OS: desfazer a chegada para o guincheiro confirmar a placa de novo.
   /// "Minha versão" reenviaria a mesma recusa; "Versão do gestor" aposentaria só uma ação, sem reverter a OS.
@@ -319,7 +336,21 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                               showLeft: false,
                               onLeft: () {},
                               onRight: () =>
-                                  _resolveConflict(c, ConflictChoice.keepMine),
+                                  ExpenseSyncActionTypes.supported.contains(
+                                        c.type,
+                                      ) &&
+                                      const {
+                                        'payload_mismatch',
+                                        'legacy_payload_unverifiable',
+                                        'receipt_unverifiable',
+                                        'receipt_ambiguous',
+                                        'action_owned_by_other_actor',
+                                      }.contains(c.lastErrorCode)
+                                  ? _retryExpenseCollision(c)
+                                  : _resolveConflict(
+                                      c,
+                                      ConflictChoice.keepMine,
+                                    ),
                             )
                           else
                             _ConflictCard(
@@ -561,7 +592,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 }
 
 const _kExpenseNotConfirmed =
-    'O servidor não confirmou esta despesa. Ela continua guardada neste aparelho.';
+    'O servidor não confirmou esta despesa. Ela continua guardada neste aparelho. Confira o relatório antes de enviar de novo.';
 
 const _kCreationNotConfirmed =
     'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';

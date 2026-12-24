@@ -156,7 +156,9 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
       'clientActionId': action.clientActionId,
       'tenantId': action.tenantId,
       'type': action.type,
-      'payload': action.payload, // already filtered by _safeReceiptPayload
+      'payload': Map<String, Object?>.of(action.payload)
+        ..remove(expenseConflictRefActionKey)
+        ..remove(expenseConflictRefValueKey),
       'retryCount': action.retryCount,
       'createdAt': action.createdAt.toIso8601String(),
     };
@@ -170,6 +172,25 @@ class DioExpenseSyncBatchApi implements ExpenseSyncBatchApi {
       errorCode: json['errorCode'] as String?,
     );
   }
+}
+
+Map<String, Object?> _expenseConflictPayload(
+  SyncAction action,
+  SyncActionResult result,
+) {
+  final payload = Map<String, Object?>.of(action.payload)
+    ..remove('result_ref')
+    ..remove(expenseConflictRefActionKey)
+    ..remove(expenseConflictRefValueKey);
+  final ref = result.resultRef;
+  if (ref != null && ref.trim().isNotEmpty) {
+    payload['result_ref'] = ref;
+    if (result.errorCode == 'payload_mismatch') {
+      payload[expenseConflictRefActionKey] = action.clientActionId;
+      payload[expenseConflictRefValueKey] = ref;
+    }
+  }
+  return payload;
 }
 
 String? _expenseErrorReason(Object? data) {
@@ -501,13 +522,9 @@ class SyncReplayService {
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
             lastSafeError: _expenseConflictText(result.errorCode),
-            // B-APP-PERDA-DE-CAMPO: quando o servidor DEVOLVEU a versão dele no
-            // conflito (payload_mismatch), a versão volta em `result_ref` e a
-            // tela pode oferecer "Versão do gestor"; sem versão (recusa), só
-            // "Enviar de novo" (`isCreationWithoutServerVersion`).
-            payload: result.resultRef != null
-                ? {...action.payload, 'result_ref': result.resultRef}
-                : action.payload,
+            // Uma referência em conflito pode ser de outra ação/relatório;
+            // preserva-se para verificação, nunca como versão confirmada.
+            payload: _expenseConflictPayload(action, result),
           ),
           'ignored' => action.copyWith(
             status: SyncStatus.synced,

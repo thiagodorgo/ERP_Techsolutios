@@ -33,6 +33,7 @@ import 'sync_queue_repository.dart';
 import 'sync_queue_reclaim_service.dart';
 import 'sync_replay_service.dart';
 import 'expense_receipt_sync.dart';
+import 'expense_conflict_recovery.dart';
 import 'inventory_sync_replay_service.dart';
 import 'sync_user_scope.dart';
 import '../auth/session_http_client.dart';
@@ -60,6 +61,30 @@ final currentSyncUserIdProvider = Provider<String?>((ref) {
   final sub = auth.session?.user.sub.trim();
   if (sub == null || sub.isEmpty) return null;
   return sub;
+});
+
+final expenseConflictRecoveryProvider = Provider<ExpenseConflictRecovery>((
+  ref,
+) {
+  final config = ref.watch(authenticatedApiConfigProvider);
+  final sessionKey = ref.watch(sessionKeyProvider);
+  final dio = config.accessToken == null || sessionKey == null
+      ? null
+      : sessionHttpClient(ref, config);
+  return ExpenseConflictRecovery(
+    queue: ref.watch(syncQueueRepositoryProvider),
+    client: dio,
+    allowed: (action) {
+      final auth = ref.read(authStateProvider).asData?.value;
+      final session = auth?.session;
+      return sessionKey != null &&
+          ref.read(sessionKeyProvider) == sessionKey &&
+          auth?.isAuthenticated == true &&
+          session != null &&
+          session.user.sub == action.userId &&
+          session.user.tenantId == action.tenantId;
+    },
+  );
 });
 
 final syncActionFactoryProvider = Provider<SyncActionFactory>(

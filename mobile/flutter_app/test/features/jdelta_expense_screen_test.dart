@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/expense_conflict_recovery.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'dart:ui' as ui;
 
@@ -78,7 +79,12 @@ ThemeData _comRoboto(ThemeData base) {
   );
 }
 
-Widget _wrap(InMemorySyncActionStore store, {ThemeData? theme}) {
+Widget _wrap(
+  InMemorySyncActionStore store, {
+  ThemeData? theme,
+  SyncQueueRepository? queue,
+  ExpenseConflictRecovery? recovery,
+}) {
   final router = GoRouter(
     initialLocation: '/sync',
     routes: [GoRoute(path: '/sync', builder: (_, _) => const SyncScreen())],
@@ -86,6 +92,9 @@ Widget _wrap(InMemorySyncActionStore store, {ThemeData? theme}) {
   return ProviderScope(
     overrides: [
       syncActionStoreProvider.overrideWithValue(store),
+      if (queue != null) syncQueueRepositoryProvider.overrideWithValue(queue),
+      if (recovery != null)
+        expenseConflictRecoveryProvider.overrideWithValue(recovery),
       currentSyncUserIdProvider.overrideWithValue('u2'),
       expenseSyncChannelOffProvider.overrideWithValue(false),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
@@ -196,7 +205,77 @@ void main() {
     );
     final resend = find.byKey(const Key('conflict-resend-item-reused'));
     expect(resend, findsOneWidget);
-    expect((await store.load()).single.status, SyncStatus.conflict);
+    await tester.ensureVisible(resend);
+    await tester.tap(resend);
+    await tester.pumpAndSettle();
+    final after = (await store.load()).single;
+    expect(
+      after.status,
+      SyncStatus.conflict,
+      reason: 'sem sessão e confirmação do servidor, preservar',
+    );
+    expect(after.clientActionId, 'item-reused');
+  });
+
+  testWidgets('colisão confirmada em outro relatório cria um único reenvio', (
+    tester,
+  ) async {
+    final action = SyncAction(
+      clientActionId: 'item-reused',
+      tenantId: _tenant,
+      userId: 'u2',
+      type: ExpenseSyncActionTypes.itemCreate,
+      payload: const {
+        'local_id': 'item-local',
+        'report_local_id': 'report-local-b',
+        'report_id': 'report-b',
+        'result_ref': 'item-a',
+        expenseConflictRefActionKey: 'item-reused',
+        expenseConflictRefValueKey: 'item-a',
+        'amount': 120,
+      },
+      lastErrorCode: 'payload_mismatch',
+      status: SyncStatus.conflict,
+      createdAt: DateTime.utc(2026, 6, 11),
+    );
+    final store = InMemorySyncActionStore([action]);
+    final queue = PersistentSyncQueueRepository(store);
+    final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:65438'));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) => handler.resolve(
+          Response(
+            requestOptions: request,
+            statusCode: 200,
+            data: const {
+              'data': {'id': 'report-b', 'items': <Object>[]},
+            },
+          ),
+        ),
+      ),
+    );
+    final recovery = ExpenseConflictRecovery(
+      queue: queue,
+      client: dio,
+      allowed: (_) => true,
+      newId: () => 'nova-chave',
+    );
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(_wrap(store, queue: queue, recovery: recovery));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('conflict-resend-item-reused'));
+    expect(button, findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final after = (await store.load()).single;
+    expect(after.clientActionId, 'nova-chave');
+    expect(after.status, SyncStatus.pending);
+    expect(after.payload['local_id'], 'item-local');
+    expect(after.payload.containsKey('result_ref'), isFalse);
   });
 
   // A Roboto e os ícones do Material são carregados fora do zone FakeAsync do

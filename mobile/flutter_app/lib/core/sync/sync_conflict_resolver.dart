@@ -47,8 +47,8 @@ const Set<String> creationActionTypes = {
 
 /// A versão que o servidor devolveu num conflito de criação, se houver. Cada família grava em chave
 /// própria: a OS grava `result_ref` (o `server_id` do conflito); a vistoria grava
-/// `conflict_server_id`. Despesa, cobrança e evidência nunca devolvem versão em conflito (refusam
-/// e/ou voltam à fila) — logo, para essas famílias, conflito ⇒ sem versão.
+/// `conflict_server_id`. Em despesa, uma referência isolada pode pertencer a
+/// outro lançamento ou relatório e não é prova da versão desta ação.
 String? _readServerVersion(SyncAction action) {
   for (final key in const ['result_ref', 'conflict_server_id']) {
     final ref = action.payload[key];
@@ -64,7 +64,8 @@ String? _readServerVersion(SyncAction action) {
 /// A criação em conflito SEM versão no servidor. Não há "versão do gestor" para aceitar: marcá-la como
 /// sincronizada encerraria o único envio, e a leitura seguinte tiraria o item do aparelho (ou, em
 /// dinheiro, deixaria a cobrança/despesa como "sincronizada" sem nunca ter chegado). A saída é
-/// reenviar; o mesmo `client_action_id` impede o item em dobro.
+/// reenviar; o mesmo `client_action_id` impede o item em dobro. Em colisões
+/// de despesa, uma nova chave só pode ser usada após comprovação específica.
 bool isCreationWithoutServerVersion(SyncAction action) {
   if (action.status != SyncStatus.conflict ||
       !creationActionTypes.contains(action.type)) {
