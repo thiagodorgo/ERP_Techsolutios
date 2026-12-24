@@ -1034,7 +1034,7 @@ if (!connectionString) {
     const antesDaRecusa = await fotoDosPatios();
     const recusada = await call(h, GRANT_PATH, {
       headers: semPosicao.headers,
-      body: { name: "Par recusado", email: emailVitima },
+      body: { cpf: "10000000108", name: "Par recusado", email: emailVitima },
     });
 
     assert.equal(recusada.status, 403, `TA-06: finance com concessao nao da acesso: ${recusada.status}: ${recusada.text}`);
@@ -1052,7 +1052,7 @@ if (!connectionString) {
     // C2 do plano nomeia como modelo; aqui ela AFIRMA, e passa pela rota real (`users.routes.ts:86`).
     const concessao = await call(h, GRANT_PATH, {
       headers: actor.headers,
-      body: { name: "Par plantado", email: emailVitima, scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "10000000108", name: "Par plantado", email: emailVitima, scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(concessao.status, 201, `TA-06: o dar acesso cria o par em X: ${concessao.status}: ${concessao.text}`);

@@ -202,6 +202,7 @@ if (!connectionString) {
         method: "POST",
         headers,
         body: {
+          cpf: role === "tenant_admin" ? "10000000108" : "10000000280",
           name: "Pela rota", email: `rota-${sufixo()}@example.com`, roles: [role],
           scopes: [{ scope_type: "ORGANIZATION" }],
           firstManagerScope: "organization", platformActorUserId: randomUUID(),

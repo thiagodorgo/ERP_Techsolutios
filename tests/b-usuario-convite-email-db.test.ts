@@ -183,7 +183,7 @@ if (!url) {
     const created = await requestJson(h.baseUrl, "/api/v1/users", {
       method: "POST",
       headers: actorOrg.headers,
-      body: { name: "Usuário Convidado", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
+      body: { cpf: "10000000108", name: "Usuário Convidado", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const data = created.body.data as Record<string, unknown>;
