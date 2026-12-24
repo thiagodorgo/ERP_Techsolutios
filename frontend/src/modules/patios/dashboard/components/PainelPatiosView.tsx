@@ -140,7 +140,7 @@ export function PainelPatiosView({
     return ORDERED_PHASE_BUCKETS.map((bucket) => ({ bucket, label: getPhaseBucketLabel(bucket), count: summary.processesByPhase[bucket] }));
   }, [summary]);
 
-  const beneficiaryRows = useMemo(() => (summary ? sortByBeneficiaryTotal(summary.auctionRevenue.byBeneficiary) : []), [summary]);
+  const beneficiaryRows = useMemo(() => (summary?.auctionRevenue ? sortByBeneficiaryTotal(summary.auctionRevenue.byBeneficiary) : []), [summary]);
 
   const sortedAlerts = useMemo(() => {
     if (!summary) return [];
@@ -170,7 +170,7 @@ export function PainelPatiosView({
         <div>
           <span>Pátios</span>
           <h1>Painel gerencial</h1>
-          <p>Ocupação, processos por fase, fila de liberação, prazos e arrecadação de leilão — visão consolidada dos pátios de recolhimento.</p>
+          <p>{`Ocupação, processos por fase, fila de liberação${summary && !summary.auctionRevenue ? " e prazos" : ", prazos e arrecadação de leilão"} — visão consolidada dos pátios de recolhimento.`}</p>
         </div>
       </header>
 
@@ -278,15 +278,17 @@ export function PainelPatiosView({
             </div>
           </ClickableKpiCard>
 
-          <ClickableKpiCard detail={kpiDetails.revenue}>
-            <div className="work-orders-kpi">
-              <span>
-                <Coins size={16} aria-hidden /> Arrecadação do mês
-              </span>
-              <strong style={tabularStyle}>{formatMoney(summary.auctionRevenue.currentMonthTotal)}</strong>
-              <span style={mutedStyle}>Total acumulado: {formatMoney(summary.auctionRevenue.grandTotal)}</span>
-            </div>
-          </ClickableKpiCard>
+          {summary.auctionRevenue && kpiDetails.revenue ? (
+            <ClickableKpiCard detail={kpiDetails.revenue}>
+              <div className="work-orders-kpi">
+                <span>
+                  <Coins size={16} aria-hidden /> Arrecadação do mês
+                </span>
+                <strong style={tabularStyle}>{formatMoney(summary.auctionRevenue.currentMonthTotal)}</strong>
+                <span style={mutedStyle}>Total acumulado: {formatMoney(summary.auctionRevenue.grandTotal)}</span>
+              </div>
+            </ClickableKpiCard>
+          ) : null}
         </div>
       ) : null}
 
@@ -321,18 +323,20 @@ export function PainelPatiosView({
             )}
           </Card>
 
-          <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" style={cardActionLinkStyle}>Ver leilões</Link>}>
-            {beneficiaryRows.length === 0 ? (
-              <EmptyState title="Sem arrecadação registrada" detail="Nenhuma liquidação de leilão foi registrada ainda." />
-            ) : (
-              beneficiaryRows.map((row) => (
-                <div key={row.beneficiaryKind} style={rowStyle}>
-                  <span>{getBeneficiaryLabel(row.beneficiaryKind)}</span>
-                  <strong style={tabularStyle}>{formatMoney(row.totalAmount)}</strong>
-                </div>
-              ))
-            )}
-          </Card>
+          {summary.auctionRevenue ? (
+            <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" style={cardActionLinkStyle}>Ver leilões</Link>}>
+              {beneficiaryRows.length === 0 ? (
+                <EmptyState title="Sem arrecadação registrada" detail="Nenhuma liquidação de leilão foi registrada ainda." />
+              ) : (
+                beneficiaryRows.map((row) => (
+                  <div key={row.beneficiaryKind} style={rowStyle}>
+                    <span>{getBeneficiaryLabel(row.beneficiaryKind)}</span>
+                    <strong style={tabularStyle}>{formatMoney(row.totalAmount)}</strong>
+                  </div>
+                ))
+              )}
+            </Card>
+          ) : null}
 
           <Card title="Próximos prazos" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
             {sortedAlerts.length === 0 ? (
@@ -628,7 +632,7 @@ export function buildKpiDetails(
   rate: number | null,
   occupied: number,
   spots: number,
-): Record<"occupancy" | "processes" | "releaseQueue" | "overdue" | "lots" | "revenue", KpiDetail> {
+): Record<"occupancy" | "processes" | "releaseQueue" | "overdue" | "lots", KpiDetail> & { readonly revenue: KpiDetail | null } {
   return {
     occupancy: {
       title: "Ocupação",
@@ -661,7 +665,7 @@ export function buildKpiDetails(
       body: { kind: "explain", text: "Processos já organizados em lote de leilão, aguardando o certame." },
       cta: { label: "Ver leilões", to: "/patios/leiloes" },
     },
-    revenue: {
+    revenue: summary.auctionRevenue ? {
       title: "Arrecadação de leilão",
       value: formatMoney(summary.auctionRevenue.currentMonthTotal),
       caption: `Total acumulado: ${formatMoney(summary.auctionRevenue.grandTotal)}`,
@@ -670,6 +674,6 @@ export function buildKpiDetails(
         parts: sortByBeneficiaryTotal(summary.auctionRevenue.byBeneficiary).map((row) => ({ label: getBeneficiaryLabel(row.beneficiaryKind), value: formatMoney(row.totalAmount) })),
       },
       cta: { label: "Ver leilões", to: "/patios/leiloes" },
-    },
+    } : null,
   };
 }

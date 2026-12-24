@@ -6,8 +6,7 @@ import type {
   WorkOrderPriority,
   WorkOrderStatus,
 } from "../work-orders/work-order.types.js";
-import { assignedToActorOperatorIds } from "../work-orders/work-order.types.js";
-import { isWorkOrderUuid } from "../work-orders/work-order.validators.js";
+import { workOrderReadWhere } from "../work-orders/work-order-yard-scope.js";
 import type { DashboardRepository } from "./dashboard.repository.js";
 import {
   startOfDay,
@@ -38,12 +37,10 @@ export class PrismaDashboardRepository implements DashboardRepository {
     const todayStart = startOfDay(now);
     const weekStart = weekAgoFrom(now);
     const nonTerminalStatus = { notIn: [...DASHBOARD_TERMINAL_STATUSES] };
-    // B-WO-LEITURA — o papel de campo: só as OS atribuídas a ele (`assigned_operator_id` = user id ou perfil; ids fora da
-    // forma de UUID não casam com a coluna `@db.Uuid`, como `assignedToActorUuidOperatorIds` na lista de OS). `in: []`
-    // não conta nada. Nos eventos, a relação `work_order` (já existente, sem migração).
-    const scopedIds = input.assignedToActor ? assignedToActorOperatorIds(input.assignedToActor).filter(isWorkOrderUuid) : undefined;
-    const woScope = scopedIds ? { assigned_operator_id: { in: scopedIds } } : {};
-    const eventScope = scopedIds ? { work_order: { assigned_operator_id: { in: scopedIds } } } : {};
+    // B-WO-LEITURA / B-SEG-OS-PATIO — o mesmo recorte da lista de OS; `{}` = organização inteira. Nos eventos, pela
+    // relação `work_order`.
+    const woScope = workOrderReadWhere(input); // OS-PATIO:painel
+    const eventScope = input.assignedToActor || input.yardRead ? { work_order: woScope } : {}; // OS-PATIO:painel-eventos
 
     const [
       total,

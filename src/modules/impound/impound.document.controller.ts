@@ -2,8 +2,10 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto, toIssuedDocumentPrintDto } from "./impound.document.dto.js";
+import type { DocumentMoneyVisibility } from "./impound.document.dto.js";
 import type { ImpoundDocumentService } from "./impound.document.service.js";
 import { ImpoundDocumentError, isImpoundDocumentType } from "./impound.document.types.js";
 import type { DocumentSourceSelectors } from "./impound.document.types.js";
@@ -16,19 +18,19 @@ export class ImpoundDocumentController {
   async listDocuments(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const documents = await service.listDocuments(actor, readRouteParam(request.params.processId));
-    return { body: toImpoundDocumentListDto(documents, this.actorHasChargingRead(actor)) };
+    return { body: toImpoundDocumentListDto(documents, this.moneyVisibility(actor)) };
   }
 
   async getDocument(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const document = await service.getDocument(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
-    return { data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
+    return { data: toImpoundDocumentDto(document, this.moneyVisibility(actor)) };
   }
 
   async listDocumentVersions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const versions = await service.listDocumentVersions(actor, readRouteParam(request.params.processId), readRouteParam(request.params.documentId));
-    return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions, this.actorHasChargingRead(actor)) };
+    return { body: toImpoundDocumentVersionsDto(versions[0] ?? null, versions, this.moneyVisibility(actor)) };
   }
 
   async createDocument(request: Request) {
@@ -43,7 +45,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: document.processId, documentType: document.documentType, version: document.version },
     });
-    return { status: 201, data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
+    return { status: 201, data: toImpoundDocumentDto(document, this.moneyVisibility(actor)) };
   }
 
   async createDocumentVersion(request: Request) {
@@ -58,7 +60,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: document.processId, documentId: document.documentId, version: document.version },
     });
-    return { status: 201, data: toImpoundDocumentDto(document, this.actorHasChargingRead(actor)) };
+    return { status: 201, data: toImpoundDocumentDto(document, this.moneyVisibility(actor)) };
   }
 
   async issueAndPrintDocument(request: Request) {
@@ -83,7 +85,7 @@ export class ImpoundDocumentController {
       severity: "info",
       metadata: { processId: result.document.processId, documentType: result.document.documentType, version: result.document.version },
     });
-    return { status: 201, data: toIssuedDocumentPrintDto(result, this.actorHasChargingRead(actor)) };
+    return { status: 201, data: toIssuedDocumentPrintDto(result, this.moneyVisibility(actor)) };
   }
 
   async issueQrCode(request: Request) {
@@ -98,8 +100,8 @@ export class ImpoundDocumentController {
     return { data: { processId } };
   }
 
-  private actorHasChargingRead(actor: { permissions: readonly string[] }): boolean {
-    return actor.permissions.includes("charging:read");
+  private moneyVisibility({ permissions }: { permissions: readonly string[] }): DocumentMoneyVisibility {
+    return { chargingRead: permissions.includes("charging:read"), nonDebtMoneyRead: canReadNonDebtMoney(permissions) };
   }
 
   private async resolveServiceWithActor(request: Request) {

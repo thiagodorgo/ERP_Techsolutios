@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — A1 / A2 / A3 / A8 / A19 / A20 / A21 do plano v3 contra o PostgreSQL REAL (repositórios Prisma, RLS,
@@ -252,6 +253,7 @@ async function seed(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `SAN312a ${mark}`, slug: `san312a-${mark}` } });
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Fin 12a", email: `${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }));
   const title = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialTitle.create({ data: {
     tenant_id: tenant.id, direction: "receivable", party_type: "customer", party_name: `Parte ${mark}`, amount: 100, currency: "BRL",
@@ -278,6 +280,7 @@ async function teardown(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from cheques where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
       await h.client.$transaction([

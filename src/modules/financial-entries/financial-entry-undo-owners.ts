@@ -62,6 +62,9 @@ export const FINANCIAL_ENTRY_FIELD_CLASS = {
   // A LIQUIDAÇÃO: o lançamento carrega o pagamento de um título, e desfazê-lo tem de devolver o
   // pagamento ao título — coisa que só o `reverse` faz (Ω6R-DIN-010).
   titleId: "owner:title_settlement",
+  yardId: "plain",
+  settlementBatchId: "plain",
+  cashSessionId: "plain",
   direction: "plain",
   amount: "plain",
   currency: "plain",

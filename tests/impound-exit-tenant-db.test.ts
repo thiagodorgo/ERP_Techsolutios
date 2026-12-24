@@ -9,6 +9,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-10 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -123,7 +124,7 @@ test("T-10: rota real isola tres organizacoes, ignora tenant do body/header e re
       "x-tenant-id": tenantOverride ?? context.tenant.id,
       "x-user-id": context.user.id,
       "x-role": "manager",
-      "x-permissions": "impound:read,impound:transition",
+      "x-permissions": "impound:read,impound:transition,release:approve",
     });
     const body = (tenantId: string) => ({
       tenant_id: tenantId,
@@ -135,7 +136,7 @@ test("T-10: rota real isola tres organizacoes, ignora tenant do body/header e re
     const own = await fetch(`${baseUrl}/api/v1/impound-processes/${processA.id}/exits`, {
       method: "POST",
       headers: headersFor(contexts[0]!),
-      body: JSON.stringify(body(contexts[1]!.tenant.id)),
+      body: JSON.stringify({ ...body(contexts[1]!.tenant.id), ...(await authorizedExit({ tenantId: contexts[0]!.tenant.id }, processA.id, admin)) }),
     });
     const ownBody = (await own.json()) as Json;
     assert.equal(own.status, 201, JSON.stringify(ownBody));

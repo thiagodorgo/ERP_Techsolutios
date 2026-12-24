@@ -43,7 +43,8 @@ export type PatiosDashboardSummary = {
   readonly overdueNotifications: number;
   readonly releaseQueueDepth: number;
   readonly openLots: number;
-  readonly auctionRevenue: AuctionRevenueSummary;
+  /** null = o servidor não mandou (perfil sem acesso a dinheiro): o painel não mostra a arrecadação. */
+  readonly auctionRevenue: AuctionRevenueSummary | null;
   readonly deadlineAlerts: readonly DeadlineAlert[];
 };
 

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-os-patio-vistoria-db.test.ts",
+  "destination": "postgres",
+  "reason": "A vistoria da OS segue o pátio da OS na leitura e na escrita: provado com sessão real e o banco igual antes e depois, sob papel efêmero sem bypass de RLS."
+}

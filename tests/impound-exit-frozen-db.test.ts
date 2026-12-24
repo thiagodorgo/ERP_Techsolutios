@@ -9,6 +9,7 @@ import test from "node:test";
 import { buildAccrualParams, summarizeAccrual } from "../src/modules/charging/charge.accrual.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-26 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -79,11 +80,11 @@ test("T-26: rota preserva frozen_at e projecao financeira de processo ja congela
     server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const headers = { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "manager", "x-permissions": "impound:read,impound:transition" };
+    const headers = { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "manager", "x-permissions": "impound:read,impound:transition,release:approve" };
     const response = await fetch(`${baseUrl}/api/v1/impound-processes/${impoundProcess.id}/exits`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ destination_type: "OTHER", exit_at: exitAt.toISOString(), reason: "T-26 preserva congelamento" }),
+      body: JSON.stringify({ destination_type: "OTHER", exit_at: exitAt.toISOString(), reason: "T-26 preserva congelamento", ...(await authorizedExit({ tenantId: tenant.id }, impoundProcess.id, admin)) }),
     });
     const body = (await response.json()) as Json;
     assert.equal(response.status, 201, JSON.stringify(body));
@@ -105,17 +106,19 @@ test("T-26: rota preserva frozen_at e projecao financeira de processo ja congela
         regime_owner_notif_days: profile.owner_notif_days, regime_notice_edict_day: profile.notice_edict_day,
         regime_auction_eligible_day: profile.auction_eligible_day, regime_auction_edict_business_days: profile.auction_edict_business_days,
         regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: profile.release_requirements,
-        status: "ACTIVE_CUSTODY", entered_at: enteredAt, origin_authority: "Autoridade T-26 controle",
+        status: "ACTIVE_CUSTODY", entered_at: new Date(Date.now() - 3_600_000), origin_authority: "Autoridade T-26 controle",
         vehicle_unidentified: true, unidentified_reason: "T-26 controle", custody_seq_head: 0,
       } });
-      const openExitAt = new Date();
+      const openExitAt = new Date(Date.now() - 60_000);
       const openResponse = await fetch(`${baseUrl}/api/v1/impound-processes/${open.id}/exits`, {
         method: "POST", headers,
-        body: JSON.stringify({ destination_type: "OTHER", exit_at: openExitAt.toISOString(), reason: "T-26 congela processo aberto" }),
+        body: JSON.stringify({ destination_type: "OTHER", exit_at: openExitAt.toISOString(), reason: "T-26 congela processo aberto", ...(await authorizedExit({ tenantId: tenant.id }, open.id, admin)) }),
       });
       assert.equal(openResponse.status, 201, await openResponse.text());
       const openAfter = await observer.impoundProcess.findUniqueOrThrow({ where: { id: open.id } });
-      assert.equal(openAfter.frozen_at?.getTime(), openExitAt.getTime(), "processo sem congelamento congela em exitAt pela rota");
+      const openAct = await observer.processExit.findFirstOrThrow({ where: { tenant_id: tenant.id, process_id: open.id } });
+      assert.equal(openAct.exit_at.getTime(), openExitAt.getTime(), "a data digitada fica no ato");
+      assert.equal(openAfter.frozen_at?.getTime(), openAct.recorded_at.getTime(), "processo sem congelamento congela na hora do registro");
     } finally {
       await observer.$disconnect();
     }

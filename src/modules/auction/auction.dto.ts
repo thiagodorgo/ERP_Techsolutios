@@ -223,9 +223,43 @@ export function toSetAppraisalDto(edict: AuctionEdict) {
 }
 
 // B-LEG-M06-04 — resultado em lote (recordResults): 207 Multi-Status, lista de linhas por item
-// §2.8: sem tenant_id, sem PII de arrematante, sem path/base64, sold_amount/winner_ref só no attempt
-export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }) {
-  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows } };
+// §2.8: allowlist por linha. O serviço devolve o registro interno (tenantId, arrematante cru e, no deserto, os editais
+// com a avaliação sigilosa): nada disso sai sem passar pelos DTOs do processo.
+export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }, canAppraise = false) {
+  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows.map((row) => toResultRowDto(row, canAppraise)) } };
+}
+
+type ResultRow = {
+  readonly row: number; readonly code?: string; readonly reason?: string; readonly changed?: readonly string[];
+  readonly processId?: string; readonly created?: boolean; readonly result?: RecordSaleResult | AuctionView;
+};
+
+function toResultRowDto(input: unknown, canAppraise: boolean) {
+  const row = input as ResultRow;
+  if (!row.result) {
+    return { row: row.row, code: row.code, reason: row.reason, ...(row.changed ? { changed: row.changed } : {}) };
+  }
+  return { row: row.row, processId: row.processId, result: toRowResultDto(row.result, canAppraise), created: row.created };
+}
+
+function toRowResultDto(result: RecordSaleResult | AuctionView, canAppraise: boolean) {
+  if ("attempts" in result) {
+    const { data, ...lists } = toAuctionViewDto(result, canAppraise);
+    return { ...data, ...lists };
+  }
+  const { attempt } = result;
+  return {
+    attempt: {
+      ...toAuctionAttemptDto(attempt),
+      debtSnapshotAmount: attempt.debtSnapshotAmount ?? null,
+      debtSnapshotAt: attempt.debtSnapshotAt?.toISOString() ?? null,
+      lotNumber: attempt.lotNumber ?? null,
+      externalRef: attempt.externalRef ?? null,
+      origin: attempt.origin ?? null,
+    },
+    created: result.created,
+    status: result.status,
+  };
 }
 
 // B-LEG-M06-04 — importação de arquivo (importResults): import_id, sha, contagens, linhas

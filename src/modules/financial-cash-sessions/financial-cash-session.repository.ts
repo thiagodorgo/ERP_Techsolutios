@@ -1,0 +1,51 @@
+import type { CashSessionFlows, CounterBoardRow, CounterReceiptRow, FinancialCashSession } from "./financial-cash-session.types.js";
+
+export interface CashSessionTransaction {
+  canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
+  /** A conta, se ela serve a este pátio; undefined = não vinculada ou inexistente. */
+  findLinkedAccount(tenantId: string, accountId: string, yardId: string): Promise<{ readonly isActive: boolean } | undefined>;
+  findCurrent(tenantId: string, yardId: string, accountId: string): Promise<FinancialCashSession | undefined>;
+  findOpenForUpdate(tenantId: string, cashSessionId: string): Promise<FinancialCashSession | undefined>;
+  /** undefined = já existe um aberto neste pátio e conta, inclusive aberto na corrida. */
+  create(input: {
+    readonly tenantId: string;
+    readonly yardId: string;
+    readonly accountId: string;
+    readonly openingAmountCents: bigint;
+    readonly openedBy: string;
+  }): Promise<FinancialCashSession | undefined>;
+  sumCashMovements(tenantId: string, cashSessionId: string): Promise<{ readonly inflowCents: bigint; readonly outflowCents: bigint }>;
+  close(
+    tenantId: string,
+    input: {
+      readonly cashSessionId: string;
+      readonly expectedAmountCents: bigint;
+      readonly countedAmountCents: bigint;
+      readonly differenceAmountCents: bigint;
+      readonly differenceJustification?: string;
+      readonly closedBy: string;
+      readonly closedAt: Date;
+    },
+  ): Promise<FinancialCashSession>;
+  /** B-FECHA-BALCAO-CAIXA C1a — escopo de acesso do ator (pátios liberados + se vale para a organização toda). */
+  resolveScopeYards(tenantId: string, userId: string): Promise<{ readonly organizationWide: boolean; readonly yardIds: readonly string[] }>;
+  /** Balcão: o pátio e a conta vinculada a ele; undefined = pátio inexistente nesta organização ou desativado. */
+  findYardForCounter(tenantId: string, yardId: string): Promise<{ readonly name: string; readonly financialAccountId: string | null } | undefined>;
+  /** Balcão: a conta financeira pelo id; undefined = inexistente nesta organização. */
+  findAccountForCounter(tenantId: string, accountId: string): Promise<{ readonly name: string; readonly isActive: boolean } | undefined>;
+  /** Balcão: o caixa com o financial_account_id ATUAL do pátio dele; undefined = caixa inexistente nesta organização. */
+  findSessionWithYard(tenantId: string, cashSessionId: string): Promise<{ readonly session: FinancialCashSession; readonly yardFinancialAccountId: string | null } | undefined>;
+  /** Balcão: nomes de usuários pelos ids (nomes apenas — sem código, e-mail ou documento). */
+  findUserNames(tenantId: string, userIds: readonly string[]): Promise<Map<string, string>>;
+  /** Balcão: uma linha por pátio; yardFilter null = todos os pátios da organização (escopo organization-wide). */
+  findBoardRows(tenantId: string, yardFilter: readonly string[] | null): Promise<CounterBoardRow[]>;
+  /** Balcão: recibos do caixa (entradas + estornos), paginados; somas do detalhe cobrem o conjunto inteiro. */
+  findReceiptRows(tenantId: string, cashSessionId: string, limit: number, offset: number): Promise<CounterReceiptRow[]>;
+  /** Balcão: as somas de cada caixa, numa leitura só. Caixa sem movimento não volta no mapa. */
+  sumSessionFlows(tenantId: string, cashSessionIds: readonly string[]): Promise<ReadonlyMap<string, CashSessionFlows>>;
+}
+
+export interface FinancialCashSessionUow {
+  run<T>(tenantId: string, work: (ctx: CashSessionTransaction) => Promise<T>): Promise<T>;
+}
+

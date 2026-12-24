@@ -9,6 +9,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-08 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
@@ -178,13 +179,14 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
       "x-tenant-id": tenant.id,
       "x-user-id": user.id,
       "x-role": "manager",
-      "x-permissions": "impound:read,impound:transition",
+      "x-permissions": "impound:read,impound:transition,release:approve",
     };
     const post = (processId: string, body: Record<string, unknown>) => fetch(
       `${baseUrl}/api/v1/impound-processes/${processId}/exits`,
       { method: "POST", headers, body: JSON.stringify(body) },
     );
-    const externalBody = () => ({
+    const externalBody = async (processId: string) => ({
+      ...(await authorizedExit({ tenantId: tenant.id }, processId, admin)),
       destination_type: "OTHER",
       exit_at: new Date().toISOString(),
       reason: "Sonda atomica",
@@ -196,7 +198,7 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     const actTrigger = `t08_fail_event_trg_${suffix}`;
     await admin.$executeRawUnsafe(`CREATE FUNCTION ${actFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.process_id = '${afterAct.process.id}'::uuid THEN RAISE EXCEPTION 't08_after_act'; END IF; RETURN NEW; END $$`);
     await admin.$executeRawUnsafe(`CREATE TRIGGER ${actTrigger} BEFORE INSERT ON custody_events FOR EACH ROW EXECUTE FUNCTION ${actFunction}()`);
-    const actResponse = await post(afterAct.process.id, externalBody());
+    const actResponse = await post(afterAct.process.id, await externalBody(afterAct.process.id));
     const actError = await actResponse.text();
     assert.equal(actResponse.status, 400, actError);
     await admin.$executeRawUnsafe(`DROP TRIGGER ${actTrigger} ON custody_events`);
@@ -204,25 +206,21 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     assert.deepEqual(await snapshot(afterAct.process.id, afterAct.spot.id), actBefore, "erro depois do ato reverte processo/vaga/ato/evento/passagem");
 
     const vacateBefore = await snapshot(afterVacate.process.id, afterVacate.spot.id);
-    const linkedFunction = `t08_fail_link_${suffix}`;
-    const linkedTrigger = `t08_fail_link_trg_${suffix}`;
-    await admin.$executeRawUnsafe(`CREATE FUNCTION ${linkedFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.origin_process_id = '${afterVacate.process.id}'::uuid THEN RAISE EXCEPTION 't08_after_vacate'; END IF; RETURN NEW; END $$`);
-    await admin.$executeRawUnsafe(`CREATE TRIGGER ${linkedTrigger} BEFORE INSERT ON impound_processes FOR EACH ROW EXECUTE FUNCTION ${linkedFunction}()`);
-    const vacateResponse = await post(afterVacate.process.id, {
-      destination_type: "SAME_TENANT_YARD",
-      destination_yard_id: destinationYard.id,
-      destination_spot_id: destinationSpot.id,
-      exit_at: new Date().toISOString(),
-      reason: "Sonda depois da vaga",
-    });
+    // Depois da vaga livre: a falha entra na própria linha da vaga, já desocupada.
+    const spotFunction = `t08_fail_spot_${suffix}`;
+    const spotTrigger = `t08_fail_spot_trg_${suffix}`;
+    await admin.$executeRawUnsafe(`CREATE FUNCTION ${spotFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.current_process_id = '${afterVacate.process.id}'::uuid AND NEW.current_process_id IS NULL THEN RAISE EXCEPTION 't08_after_vacate'; END IF; RETURN NEW; END $$`);
+    await admin.$executeRawUnsafe(`CREATE TRIGGER ${spotTrigger} AFTER UPDATE ON yard_spots FOR EACH ROW EXECUTE FUNCTION ${spotFunction}()`);
+    const vacateResponse = await post(afterVacate.process.id, await externalBody(afterVacate.process.id));
     const vacateError = await vacateResponse.text();
     assert.equal(vacateResponse.status, 400, vacateError);
-    await admin.$executeRawUnsafe(`DROP TRIGGER ${linkedTrigger} ON impound_processes`);
-    await admin.$executeRawUnsafe(`DROP FUNCTION ${linkedFunction}()`);
+    await admin.$executeRawUnsafe(`DROP TRIGGER ${spotTrigger} ON yard_spots`);
+    await admin.$executeRawUnsafe(`DROP FUNCTION ${spotFunction}()`);
     assert.deepEqual(await snapshot(afterVacate.process.id, afterVacate.spot.id), vacateBefore, "erro depois da vaga reverte os cinco conjuntos");
     assert.equal((await admin.yardSpot.findUnique({ where: { id: destinationSpot.id } }))?.status, "FREE");
 
-    const [raceA, raceB] = await Promise.all([post(concurrent.process.id, externalBody()), post(concurrent.process.id, externalBody())]);
+    const raceBody = await externalBody(concurrent.process.id);
+    const [raceA, raceB] = await Promise.all([post(concurrent.process.id, raceBody), post(concurrent.process.id, raceBody)]);
     assert.equal([raceA.status, raceB.status].filter((status) => status === 201).length, 1, `statuses=${raceA.status},${raceB.status}`);
     assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);
     assert.equal(await admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);

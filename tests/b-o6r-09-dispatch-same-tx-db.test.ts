@@ -13,6 +13,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-O6R-09 · Emenda 4 (fatia 7) — a atribuição da OS DENTRO da transação do despacho (P5), sem 2ª conexão (P6), com a
 // trava decidindo igual (P7) e o DDL na fila esperando só o resto da mãe (P8). Testes-dono T26a–d, T27a/b e T29.
@@ -129,6 +130,7 @@ if (!baseConnection) {
     const tecA = await usuario("tec-a");
     const tecB = await usuario("tec-b");
     const tecC = await usuario("tec-c");
+    await garantirPatioDaOs(prisma, tenant.id, { userId: gestorId });
     const gestao = { tenantId: tenant.id, userId: gestorId, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]), explicitPermissions: true } as never;
     const os = (await ordens.create(gestao, { title: `OS stx ${tag}` })).id;
     assert.match(os, UUID);

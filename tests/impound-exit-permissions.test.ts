@@ -7,6 +7,7 @@ import test from "node:test";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-LEG-M01-01a (T-09) - a ROTA de saida para outro destino recusa perfis sem impound:transition e deny
 // individual. A autenticacao local (dev) usa os mesmos headers que as rotas exigem; a FONTE da autoridade
@@ -40,8 +41,9 @@ test("T-09: perfis auditor/support e deny individual nao executam a saida; manag
       repo.seedProcessForTests(buildProcess(tenantId!, processId));
     }
 
+    const document = await authorizedExit({ tenantId: seed.tenantA.id }, processD);
     const route = (processId: string, headers: Record<string, string>) =>
-      requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, { method: "POST", headers, body: exitBody() });
+      requestJson(baseUrl, `/api/v1/impound-processes/${processId}/exits`, { method: "POST", headers, body: { ...exitBody(), ...document } });
 
     const auditor = await route(processA, authHeaders(seed.tenantA, seed.auditorA, "auditor"));
     assert.equal(auditor.status, 403, JSON.stringify(auditor.body));

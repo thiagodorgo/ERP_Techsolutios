@@ -41,7 +41,7 @@ import {
 } from "../../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-context.middleware.js";
-import { readRouteParam } from "../../core-saas/routes/http.js";
+import { readRouteParam, sendRouteError } from "../../core-saas/routes/http.js";
 import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
 import { resolveUserTargetReach } from "../../core-saas/access-scope/user-target-reach.js";
 import { resolveAccessTokenScope } from "../services/access-token-scope.js";
@@ -948,6 +948,21 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     const actor = getAuthenticatedActor(request);
     if (!actor) {
       response.status(401).json({ error: { code: "UNAUTHORIZED", reason: "jwt_required", message: "Bearer token required." } });
+      return;
+    }
+    // B-CONFIGURACOES-USUARIO (F2) — a sessão aberta não basta: quem achasse um computador destravado ligaria o próprio
+    // celular e trancaria o dono da conta. A senha errada conta para o bloqueio, como na troca de senha.
+    const body = isRecord(request.body) ? request.body : {};
+    const currentPassword = readString(body.currentPassword ?? body.current_password);
+    if (!currentPassword) {
+      response.status(400).json({ error: { code: "BAD_REQUEST", reason: "current_password_required", message: "Current password is required." } });
+      return;
+    }
+    try {
+      const identityLinks = await resolveIdentityLinkService();
+      await identityLinks.verifyOwnPassword(actor, currentPassword);
+    } catch (error) {
+      sendRouteError(response, error);
       return;
     }
     try {

@@ -81,6 +81,7 @@ function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []):
     server.calls.push(`${method} ${path}${url.search}`);
     if (method !== "GET") server.bodies.push({ path, body });
     if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: server.release, checks: [], approval: APPROVAL }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
+    if (path.endsWith("/legacy-billed-period")) return json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
     if (path === `/impound-processes/${PID}/parties`) return json(200, { data: PEOPLE });
     if (path === `/impound-processes/${PID}/parties/insights`) return json(200, { data: [] });
     if (path === `${BASE}/carrier-check`) {

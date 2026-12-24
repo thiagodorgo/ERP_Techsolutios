@@ -18,6 +18,7 @@ import { InMemoryImpoundRepository } from "../src/modules/impound/impound.reposi
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "B-LEG-M01-05a exige DATABASE_URL apontando para o PostgreSQL próprio da tarefa.");
@@ -234,13 +235,14 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
       new RlsPrismaImpoundRepository(runtimeRole.client).performOtherDestinationExit({
         tenantId: tenantA.id, processId: custody.id, destinationType: "OTHER",
         exitAt: new Date(), reason: "Prova do portão transacional", actorId: manager.id,
+        authorization: await exitAuthorization({ tenantId: tenantA.id }, custody.id, admin),
         recordedAt: new Date(),
       }),
       (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
         && (error as { reason?: string }).reason === "impound_exit_held",
     );
     const exitBlocked = await post(manager, `/api/v1/impound-processes/${sold.id}/exits`, {
-      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada",
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", ...(await authorizedExit({ tenantId: tenantA.id }, sold.id, admin)),
     });
     assert.equal(exitBlocked.response.status, 409, JSON.stringify(exitBlocked.body));
     assert.equal(exitBlocked.body.error?.reason, "impound_exit_held");
@@ -251,13 +253,13 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
     });
     assert.equal(released.response.status, 200, JSON.stringify(released.body));
     const soldGenericExit = await post(manager, `/api/v1/impound-processes/${sold.id}/exits`, {
-      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento",
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento", ...(await authorizedExit({ tenantId: tenantA.id }, sold.id, admin)),
     });
     assert.equal(soldGenericExit.response.status, 409, JSON.stringify(soldGenericExit.body));
     assert.equal(soldGenericExit.body.error?.reason, "exit_requires_auction_pickup");
     assert.equal(await admin.processExit.count({ where: { tenant_id: tenantA.id, process_id: sold.id } }), 0);
     const custodyBlocked = await post(manager, `/api/v1/impound-processes/${custody.id}/exits`, {
-      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada",
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", ...(await authorizedExit({ tenantId: tenantA.id }, custody.id, admin)),
     });
     assert.equal(custodyBlocked.response.status, 409, JSON.stringify(custodyBlocked.body));
     assert.equal(custodyBlocked.body.error?.reason, "impound_exit_held");
@@ -267,7 +269,7 @@ async function runIsolatedDatabaseSuite(): Promise<void> {
     });
     assert.equal(custodyReleased.response.status, 200, JSON.stringify(custodyReleased.body));
     const exitAllowed = await post(manager, `/api/v1/impound-processes/${custody.id}/exits`, {
-      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento",
+      destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada após levantamento", ...(await authorizedExit({ tenantId: tenantA.id }, custody.id, admin)),
     });
     assert.equal(exitAllowed.response.status, 201, JSON.stringify(exitAllowed.body));
 

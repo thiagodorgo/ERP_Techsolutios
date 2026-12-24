@@ -9666,3 +9666,36 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 }
 @media (max-width: 480px) { .quitacao__meios, .quitacao__campos { grid-template-columns: minmax(0, 1fr); } }
 /* fim B-FECHA-BALCAO-QUITACAO-TELA */
+
+/* B-FECHA-BALCAO-QUITACAO-TELA (C1b) — o caixa do pátio, em Liberações; a janela usa as classes `quitacao__*` */
+.caixa-patio { min-width: 0; }
+.caixa-patio__cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-10); }
+.caixa-patio__cartao { display: flex; align-items: center; gap: var(--space-10); min-width: 0; min-height: 44px; padding: var(--space-10); border: 1px solid var(--border-strong); border-radius: var(--radius-6); background: var(--surface-panel); color: var(--text-primary); font: inherit; font-size: var(--text-sm); text-align: left; }
+button.caixa-patio__cartao { cursor: pointer; }
+button.caixa-patio__cartao:hover { border-color: var(--color-core-accent); }
+button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
+.caixa-patio__cartao--parado { border-style: dashed; background: var(--surface-panel-muted); }
+.caixa-patio__cartao svg { flex: none; }
+.caixa-patio__dados { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.caixa-patio__patio { overflow: hidden; color: var(--text-secondary); font-size: var(--text-xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.caixa-patio__estado { color: var(--text-strong); overflow-wrap: anywhere; }
+.caixa-patio__detalhe { color: var(--text-secondary); font-size: var(--text-xs); }
+.caixa-patio__detalhe b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.caixa-patio__valores { display: flex; flex-wrap: wrap; gap: 2px var(--space-10); }
+.caixa-patio__valores span { white-space: nowrap; }
+.caixa-patio__acao { display: flex; flex: none; align-items: center; gap: 2px; color: var(--color-core-primary); font-size: var(--text-xs); font-weight: 700; }
+.caixa-patio__aviso { margin: 0; color: var(--color-status-danger); font-size: var(--text-xs); font-weight: 700; }
+.caixa-patio__total { color: var(--text-strong); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos div:first-child,
+.caixa-patio__janela .quitacao__coluna:first-child .quitacao__fatos div:last-child { grid-column: 1 / -1; }
+.caixa-patio__motivo { display: block; max-height: 120px; overflow-y: auto; white-space: pre-line; }
+.caixa-patio__janela .ui-input { min-height: 44px; }
+.caixa-patio__recebimentos { max-height: 264px; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-6); list-style: none; }
+.caixa-patio__recebimentos:focus-visible { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
+.caixa-patio__recebimentos li { display: flex; align-items: center; gap: var(--space-10); height: 36px; padding: 0 var(--space-10); border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); }
+.caixa-patio__recebimentos li:first-child { border-top: 0; }
+.caixa-patio__recebimentos span:first-child { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.caixa-patio__recebimentos b { flex: none; font-variant-numeric: tabular-nums; }
+.caixa-patio__quem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* fim B-FECHA-BALCAO-QUITACAO-TELA (C1b) */

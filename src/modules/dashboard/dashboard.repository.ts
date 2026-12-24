@@ -157,6 +157,7 @@ export class InMemoryDashboardRepository implements DashboardRepository {
         limit: FULL_SCAN_LIMIT,
         offset: 0,
         ...(input.assignedToActor ? { assignedToActor: input.assignedToActor } : {}),
+        ...(input.yardRead ? { yardRead: input.yardRead } : {}),
       })
     ).items;
 
