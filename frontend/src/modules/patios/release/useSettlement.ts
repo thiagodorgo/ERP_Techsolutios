@@ -146,7 +146,8 @@ export function useSettlement({
     setPreview(next);
     setForm((current) => ({
       ...current,
-      occurredAt: current.occurredAt >= next.earliestPaidOn && current.occurredAt <= next.today ? current.occurredAt : next.today,
+      // Dinheiro entra no caixa de agora: se o dia virou com a janela aberta, a data acompanha.
+      occurredAt: current.paymentMethod !== "cash" && current.occurredAt >= next.earliestPaidOn && current.occurredAt <= next.today ? current.occurredAt : next.today,
     }));
   }
 
@@ -369,6 +370,7 @@ export function useSettlement({
 
   async function load(): Promise<void> {
     setPhase({ name: "loading" });
+    setNotice(null);
     try {
       const fresh = await getSettlementPreview(context, processId);
       if (!alive.current) return;

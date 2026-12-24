@@ -7,6 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-O6R-09 · T24 (emenda 1 §1.5; EM1-05 da crítica da emenda 1, texto da emenda 1.1) — dentro da transação da aprovação
 // só há escritas pela própria `tx`: as leituras de validação ficam ANTES, em `prepareCreate`. A guarda tem de medir o
@@ -81,6 +82,7 @@ if (!connectionString) {
       for (let i = 0; i < ORCAMENTOS; i += 1) {
         const tenant = await admin.tenant.create({ data: { name: `B-O6R-09 pool q ${i} ${sufixo}`, slug: `b-o6r-09-poolq-${i}-${sufixo}` } });
         const user = await admin.user.create({ data: { tenant_id: tenant.id, name: `Gestor ${i}`, email: `b-o6r-09-poolq-${i}-${sufixo}@example.com` } });
+        await garantirPatioDaOs(admin, tenant.id, { userId: user.id });
         const [{ id: catalogId }] = (await admin.$queryRawUnsafe(
           "INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, false) RETURNING id::text",
           tenant.id,

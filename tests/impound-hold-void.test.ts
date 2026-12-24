@@ -11,8 +11,9 @@ import {
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { canAccessRequiredYard, resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
-import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const M01_KEYS = ["impound:hold", "impound:void", "release:revert"] as const;
 const ADMINS = ["super_admin", "platform_admin", "tenant_admin"] as const satisfies readonly Role[];
@@ -89,7 +90,7 @@ test("T-01 hold retorna a origem persistida em cada etapa permitida", async () =
 });
 
 test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento libera", async () => {
-  const repo = new InMemoryImpoundRepository();
+  const repo = getMemoryImpoundRepositoryForTests(); // o da cobrança em memória: a saída confere a dívida
   const service = new ImpoundService(repo);
   const tenantId = randomUUID();
   const actor = { tenantId, userId: randomUUID(), roles: ["manager"] as const, permissions: ROLE_PERMISSIONS.manager };
@@ -101,7 +102,7 @@ test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento li
   repo.seedProcessForTests(process);
   const hold = await service.holdProcess(actor, process.id, { foundation: "Ordem judicial documentada" });
   assert.equal(hold.process.status, "AUCTION_CLOSED");
-  const body = { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada documentada" };
+  const body = { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada documentada", ...(await authorizedExit(actor, process.id)) };
   await assert.rejects(service.exitToOtherDestination(actor, process.id, body), (error: unknown) =>
     (error as { statusCode?: number; reason?: string }).statusCode === 409
     && (error as { reason?: string }).reason === "impound_exit_held");
@@ -116,12 +117,13 @@ test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento li
   // Em custódia, cuja origem admite a saída, só a ordem ativa a impede: levantada, a saída acontece.
   const custody: ImpoundProcess = { ...process, id: randomUUID(), status: "ACTIVE_CUSTODY" };
   repo.seedProcessForTests(custody);
+  const custodyBody = { ...body, ...(await authorizedExit(actor, custody.id)) };
   await service.holdProcess(actor, custody.id, { foundation: "Ordem judicial documentada" });
-  await assert.rejects(service.exitToOtherDestination(actor, custody.id, body), (error: unknown) =>
+  await assert.rejects(service.exitToOtherDestination(actor, custody.id, custodyBody), (error: unknown) =>
     (error as { statusCode?: number; reason?: string }).statusCode === 409
     && (error as { reason?: string }).reason === "impound_exit_held");
   await service.releaseHold(actor, custody.id, { reason: "Ordem levantada", document_reference: "OFICIO-123" });
-  const exit = await service.exitToOtherDestination(actor, custody.id, body);
+  const exit = await service.exitToOtherDestination(actor, custody.id, custodyBody);
   assert.equal(exit.process.status, "TRANSFERRED_OUT");
 });
 

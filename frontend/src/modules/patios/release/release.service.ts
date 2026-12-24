@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
 import {
   adaptCarrierCheck,
   adaptReleaseCheckResponse,
@@ -7,7 +7,10 @@ import {
   adaptReleaseTerm,
   adaptReleaseView,
   adaptSettlementPreview,
+  adaptSettlementReceipt,
+  adaptSettlementReceiptList,
   adaptSettleResult,
+  ReceiptContractError,
   releaseActionErrorMessage,
   SettlementContractError,
 } from "./release.adapter";
@@ -24,8 +27,11 @@ import type {
   ReleaseView,
   RevertInput,
   SettlementPreview,
+  SettlementReceipt,
+  SettlementReceiptListItem,
   SettleResult,
   TransportInput,
+  UndoApprovalInput,
 } from "./release.types";
 
 // Ω5P PR-11 — cliente da Liberação I5. TODAS as chamadas passam pelo cliente HTTP COMPARTILHADO (`apiRequest`:
@@ -60,6 +66,21 @@ function releaseErrorMessage(reason: string | null, status: number): string {
       return "O documento escolhido não serve ou não está mais guardado. Escolha ou anexe o documento desta passagem do veículo.";
     case "release_second_person_required":
       return "Você conferiu a cobrança do sistema antigo deste veículo: peça a outra pessoa para autorizar ou escreva o motivo.";
+    // B-AUTORIZACAO-INTERNA-DESFAZER — as recusas de desfazer a autorização da saída.
+    case "undo_reason_invalid":
+      return "Escreva o motivo com pelo menos 3 letras e até 500 caracteres.";
+    case "undo_client_action_payload_mismatch":
+      return "Este pedido já foi registrado com outro motivo. Confira a linha do tempo do veículo.";
+    case "vehicle_already_left":
+      return "O veículo já saiu do pátio. A autorização não pode mais ser desfeita.";
+    case "release_approved_in_portal":
+      return "Esta autorização foi dada pela autoridade, no portal dela. Aqui ela não se desfaz.";
+    case "release_approval_changed":
+      return "O veículo foi autorizado de novo enquanto esta tela estava aberta. Confira a autorização que vale agora.";
+    case "release_undo_not_allowed":
+      return "Só quem autorizou, ou quem pode estornar liberações, desfaz esta autorização.";
+    case "approval_already_undone":
+      return "Esta autorização já foi desfeita.";
     default:
       return releaseActionErrorMessage(reason, status);
   }
@@ -183,6 +204,29 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
   }
 }
 
+// Recusas que tentar de novo não resolve: o veículo saiu, a autorização já não está de pé ou não é desta pessoa.
+const FINAL_UNDO_REFUSALS: ReadonlySet<string | null> = new Set([
+  "vehicle_already_left", "release_not_active", "approval_already_undone", "release_approved_in_portal",
+  "release_undo_not_allowed", "process_not_found", "undo_client_action_payload_mismatch",
+]);
+
+export function isFinalUndoRefusal(reason: string | null): boolean {
+  return FINAL_UNDO_REFUSALS.has(reason);
+}
+
+// POST /release/approve/undo — desfaz a autorização dada por dentro, com o motivo. A liberação segue aberta; quem pode, e
+// até quando, é o servidor que decide. O painel relê, não adapta a resposta.
+export async function undoApproval(context: ReleaseApiContext, processId: string, input: UndoApprovalInput): Promise<void> {
+  try {
+    const body = { reason: input.reason.trim(), approved_at: input.approvedAt, client_action_id: input.clientActionId };
+    await apiRequest<unknown>(releasePath(processId, "/approve/undo"), { ...context, method: "POST", body });
+  } catch (error) {
+    // Sem autorização de pé, aqui, quer dizer que outra pessoa já desfez; no resto da tela quer dizer que falta autorizar.
+    if (error instanceof ApiError && error.reason === "release_authority_missing") throw new ReleaseActionError(error.status, "approval_already_undone");
+    rethrow(error);
+  }
+}
+
 // POST /release/revert (release:revert + impound:transition) — B-LEG-M09-05: REVOGA o ato da autoridade (append-only;
 // título, nota e cobrança nunca são revertidos). Quem aprovou não revoga (409 release_authority_self_revert) e documento
 // fiscal vivo barra a revogação (422 fiscal_rito_required): a UI não reimplementa nada disso, só traduz a recusa. Em
@@ -256,6 +300,36 @@ export async function settleCharges(context: ReleaseApiContext, processId: strin
   } catch (error) {
     rethrow(error);
   }
+}
+
+// B-LEG-M03-04c — as três leituras do recibo de quitação (`impound:read` + `screen:financial_receipt_detail`). O recibo é o
+// retrato gravado no ato: reimprimir nunca recalcula. No modo demonstração não há recibo.
+export async function listSettlementReceipts(context: ReleaseApiContext, processId: string): Promise<SettlementReceiptListItem[]> {
+  if (isMockMode()) return [];
+  try {
+    return adaptSettlementReceiptList(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/settlement-receipts`, context));
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+const receiptPath = (processId: string, receiptId: string) => `/impound-processes/${encodeURIComponent(processId)}/settlement-receipt/${encodeURIComponent(receiptId)}`;
+
+export async function getSettlementReceipt(context: ReleaseApiContext, processId: string, receiptId: string): Promise<SettlementReceipt> {
+  try {
+    const receipt = adaptSettlementReceipt(await apiRequest<unknown>(receiptPath(processId, receiptId), context));
+    // Recibo de outro ato é documento errado com cara de certo.
+    if (receipt.id !== receiptId) throw new ReceiptContractError();
+    return receipt;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+/** O logotipo guardado com o recibo, como endereço local da imagem. Quem chama libera o endereço. */
+export async function fetchSettlementReceiptLogoUrl(context: ReleaseApiContext, processId: string, receiptId: string): Promise<string> {
+  const { blob } = await apiBlobRequest(`${receiptPath(processId, receiptId)}/logo`, context);
+  return URL.createObjectURL(blob);
 }
 
 const CONTACT_BODY_KEYS: Record<RecipientContactKey, string> = {

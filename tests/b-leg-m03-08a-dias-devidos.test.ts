@@ -120,7 +120,7 @@ async function open(options: Options = {}) {
       getMemoryFinancialPeriodCloseRepositoryForTests().setPeriodStatus(tenantId, deriveCompetencia(at(local)), status),
     pay: async (amount: string, occurredAt?: string, chargeIds?: readonly string[]): Promise<string> => {
       const result = await service.settle(who, processId, {
-        client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "cash",
+        client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "pix",
         ...(occurredAt ? { occurred_at: occurredAt } : {}), ...(chargeIds ? { charge_ids: chargeIds } : {}),
       });
       assert.equal(result.kind, "settlement");

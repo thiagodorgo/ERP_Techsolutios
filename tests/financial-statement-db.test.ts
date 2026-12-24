@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // B-LEG-M04-04 F1 — o que só o PostgreSQL REAL prova para o extrato (A2/G-2): RLS (statement só
 // vê linhas da organização, M3), ordenação `occurred_at ASC, id ASC` estável sob empate, saldo
@@ -36,8 +37,10 @@ if (!connectionString) {
     readonly permissions: readonly string[];
   };
 
+  // B-J4: o extrato só sai a quem alcança o dinheiro; o ator de cada organização nasce com ela, com a concessão.
+  const atores = new Map<string, string>();
   function atorDe(tenantId: string): Ator {
-    return { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["financial_entries:read"] };
+    return { tenantId, userId: atores.get(tenantId) ?? randomUUID(), roles: ["finance"], permissions: ["financial_entries:read"] };
   }
 
   async function criarOrganizacao(client: any, tag: string) {
@@ -45,6 +48,9 @@ if (!connectionString) {
     const tenant = await client.tenant.create({
       data: { name: `Organização M04 04a ${marca}`, slug: marca, modules: ["dashboard", "finance"] },
     });
+    const userId = randomUUID();
+    atores.set(tenant.id, userId);
+    await concederOrganizacao(client, tenant.id, userId); // D-DONO-2112, item 17
     return { tenantId: tenant.id as string, marca };
   }
 
@@ -107,6 +113,8 @@ if (!connectionString) {
 
   async function limparOrganizacao(client: any, tenantId: string) {
     await client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+    await limparMontagem(client, tenantId);
+    await client.$executeRawUnsafe("delete from users where tenant_id=$1::uuid", tenantId);
     await client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId);
     await client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
     await client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);

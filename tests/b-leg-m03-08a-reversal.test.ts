@@ -220,10 +220,12 @@ test("estorno: quitar de novo cobra também os dias que correram", async () => {
     await addDailies(w, enteredAt, 1, 10);
     assert.equal(await due(w), 70_000);
     const first = await pay(w, "700.00");
-    // Dois dias correm com a quitação errada em pé; as diárias seguem sendo lançadas.
+    // Dois dias correm com a quitação errada em pé: nenhuma diária é lançada (B-PAGOU-PARA-DIARIA). Desfeita, os dois
+    // voltam a ser devidos desde o dia do pagamento.
     mock.timers.setTime(Date.now() + 2 * DAY);
-    await addDailies(w, enteredAt, 11, 12);
+    assert.equal(await reasonOf(() => addDailies(w, enteredAt, 11, 12)), "409 daily_not_due_under_lock");
     await undo(w, first.receipt.settlementId);
+    await addDailies(w, enteredAt, 11, 12);
     assert.equal(await due(w), 80_000, "R$ 200,00 + 12 diárias de R$ 50,00");
     // O pedido antigo, repetido, não pode responder "quitado".
     assert.equal(await reasonOf(() => w.service.settle(w.who, w.processId, first.body)), "409 settlement_reversed");
@@ -295,7 +297,7 @@ test("estorno: mês fechado (o de hoje ou o do recebimento), conciliação e not
   const w = await world(enteredAt);
   await addCharge(w, "150.00");
   const paidAt = new Date(Date.now() - 35 * DAY); // sempre outro mês
-  const { receipt } = await pay(w, "150.00", { occurred_at: paidAt.toISOString() });
+  const { receipt } = await pay(w, "150.00", { occurred_at: paidAt.toISOString(), payment_method: "pix" });
   const closes = getMemoryFinancialPeriodCloseRepositoryForTests();
   const before = await picture(w);
   for (const month of [deriveCompetencia(new Date()), deriveCompetencia(paidAt)]) {

@@ -1,4 +1,4 @@
-import type { AuthorityCredentialItem, AuthorityUnitOption, CreateAuthorityCredentialInput, PhotoToggleOutcome } from "./authority-credentials.types";
+import type { AuthorityCredentialItem, AuthorityUnitOption, AuthorityUnitYard, CreateAuthorityCredentialInput, PhotoToggleOutcome } from "./authority-credentials.types";
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -6,6 +6,16 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 function nullableText(value: unknown): string | null { return typeof value === "string" && value ? value : null; }
+
+function toUnitYard(value: unknown): AuthorityUnitYard | null {
+  const yard = record(value);
+  return yard && text(yard.name) ? { name: text(yard.name), active: yard.active === true } : null;
+}
+
+export function unitYardLabel(item: AuthorityCredentialItem): string {
+  if (!item.authorityUnitYard) return "Sem pátio";
+  return item.authorityUnitYard.active ? item.authorityUnitYard.name : `Desativado: ${item.authorityUnitYard.name}`;
+}
 
 export function toAuthorityCredentialItem(value: unknown): AuthorityCredentialItem {
   const item = record(value);
@@ -17,7 +27,7 @@ export function toAuthorityCredentialItem(value: unknown): AuthorityCredentialIt
     id: text(item.id), authorityName: text(item.authorityName), username: text(item.username),
     agentName: nullableText(item.agentName), registrationNumber: nullableText(item.registrationNumber),
     functionalCard: nullableText(item.functionalCard), authorityUnitId: nullableText(item.authorityUnitId),
-    authorityUnitName: nullableText(item.authorityUnitName), status, canUploadPhotos: item.canUploadPhotos === true,
+    authorityUnitName: nullableText(item.authorityUnitName), authorityUnitYard: toUnitYard(item.authorityUnitYard), status, canUploadPhotos: item.canUploadPhotos === true,
     createdAt: text(item.createdAt), updatedAt: text(item.updatedAt),
   };
 }

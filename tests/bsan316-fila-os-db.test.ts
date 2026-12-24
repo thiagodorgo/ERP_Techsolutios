@@ -411,7 +411,7 @@ if (!connectionString) {
   }
 
   async function pendingApprovals(h: Harness, s: Scenario) {
-    return h.servicesFor(h.roleC).approvals.listPending({ tenantId: s.tenantId } as never, { work_order_id: s.workOrderId });
+    return h.servicesFor(h.roleC).approvals.listPending({ tenantId: s.tenantId, roles: [], permissions: [] } as never, { work_order_id: s.workOrderId });
   }
 
   for (const [rotulo, type, eventType] of [

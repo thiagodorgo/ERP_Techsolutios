@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { PrismaWorkOrderRepository } from "./work-order-prisma.repository.js";
+import type { WorkOrderCreateUnit } from "./work-order-create-unit.js";
 import type { WorkOrderRepository } from "./work-order.repository.js";
 
 // B-O6R-09 · fatia 6 (item fundido pelo dono, `D-PORTAO-3-RECOMENDACOES-1111` Q1 (c); emenda 1 §1.4 e emenda 1.1 EM1-07) —
@@ -9,9 +10,9 @@ import type { WorkOrderRepository } from "./work-order.repository.js";
 // da reserva e do vínculo do orçamento. Na memória, é um repositório que delega ao armazém compartilhado e sabe desfazer
 // o que gravou (`discardStaged`), de forma síncrona.
 //
-// Só três escritas: é o que `WorkOrderService.persistPreparedCreate` precisa (`nextCode`, `create`, `createEvent`).
+// Só o que `WorkOrderService.persistPreparedCreate` precisa: a confirmação do pátio, `nextCode`, `create` e `createEvent`.
 
-export type WorkOrderWriteRepository = Pick<WorkOrderRepository, "nextCode" | "create" | "createEvent">;
+export type WorkOrderWriteRepository = Pick<WorkOrderCreateUnit, "confirmCreationYard" | "nextCode" | "create" | "createEvent">;
 
 export type MemoryWorkOrderScope = {
   readonly kind: "memory";

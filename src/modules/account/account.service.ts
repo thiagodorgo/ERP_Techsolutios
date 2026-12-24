@@ -7,6 +7,8 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { resolveKnownRolePermissions } from "../auth/auth-runtime.js";
+import { requiresSecondFactorForAccess } from "../auth/services/second-factor-policy.js";
 import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
   AccountError,
@@ -35,6 +37,19 @@ export type AccountSnapshot = {
   readonly hasPhoto: boolean;
 };
 
+export type OwnSecuritySnapshot = {
+  readonly enrollment: { readonly status: string } | null;
+  readonly unusedRecoveryCodes: number;
+  /** Permissões dadas direto à pessoa e valendo agora: algumas obrigam o segundo fator. */
+  readonly grantedPermissions: readonly string[];
+};
+
+export type AccountSecurityData = {
+  readonly secondFactorActive: boolean;
+  readonly secondFactorRequired: boolean;
+  readonly recoveryCodesRemaining: number;
+};
+
 /** Passada pelo serviço ao repositório: confere o apelido contra o nome e o apelido das outras pessoas ativas. */
 export type NicknameGuard = (nickname: string, otherNames: readonly string[]) => void;
 
@@ -42,6 +57,10 @@ export interface AccountStore {
   loadAccount(scope: OwnScope): Promise<AccountSnapshot | null>;
   loadPreferences(scope: OwnScope): Promise<AccountPreferences | null>;
   applyPatch(scope: OwnScope, patch: AccountPreferencesPatch, guard: NicknameGuard): Promise<AccountPreferences | null>;
+}
+
+export interface AccountSecurityStore {
+  loadSecurity(scope: OwnScope): Promise<OwnSecuritySnapshot>;
 }
 
 export type AccountData = {
@@ -73,7 +92,10 @@ const assertNickname: NicknameGuard = (nickname, otherNames) => {
 };
 
 export class AccountService {
-  constructor(private readonly store: AccountStore) {}
+  constructor(
+    private readonly store: AccountStore,
+    private readonly securityStore?: AccountSecurityStore,
+  ) {}
 
   async getAccount(actor: AccountActor, body?: unknown): Promise<AccountData> {
     const snapshot = await this.store.loadAccount(ownScope(actor, body));
@@ -102,11 +124,26 @@ export class AccountService {
     if (!saved) throw accountNotFound();
     return saved;
   }
+
+  // F2 — a situação do segundo fator, pela MESMA regra da entrada (`second-factor-policy.ts`). Cadastro começado e não
+  // confirmado não é segundo fator ativo.
+  async getSecurity(actor: AccountActor, body?: unknown): Promise<AccountSecurityData> {
+    if (!this.securityStore) throw accountNotFound();
+    const { enrollment, unusedRecoveryCodes, grantedPermissions } = await this.securityStore.loadSecurity(ownScope(actor, body));
+    return {
+      secondFactorActive: enrollment?.status === "active",
+      secondFactorRequired: requiresSecondFactorForAccess({
+        roles: actor.roles,
+        permissions: [...resolveKnownRolePermissions(actor.roles), ...grantedPermissions],
+      }),
+      recoveryCodesRemaining: enrollment?.status !== "active" ? 0 : unusedRecoveryCodes,
+    };
+  }
 }
 
 type NameRow = { name: string; nickname: string | null };
 
-export class PrismaAccountStore implements AccountStore {
+export class PrismaAccountStore implements AccountStore, AccountSecurityStore {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   async loadAccount(scope: OwnScope): Promise<AccountSnapshot | null> {
@@ -158,6 +195,31 @@ export class PrismaAccountStore implements AccountStore {
         WHERE tenant_id = ${scope.tenantId}::uuid AND id = ${scope.userId}::uuid
       `;
       return rows[0] ? accountPreferencesFrom(rows[0].account) : null;
+    });
+  }
+
+  async loadSecurity(scope: OwnScope): Promise<OwnSecuritySnapshot> {
+    return withTenantRls(this.prismaClient, scope.tenantId, async (tx) => {
+      const enrollment = await tx.mfaEnrollment.findUnique({
+        where: { tenant_id_user_id: { tenant_id: scope.tenantId, user_id: scope.userId } },
+        select: { status: true },
+      });
+      const unusedRecoveryCodes = await tx.mfaRecoveryCode.count({
+        where: { tenant_id: scope.tenantId, user_id: scope.userId, used_at: null },
+      });
+      const now = new Date();
+      const grants = await tx.userPermissionGrant.findMany({
+        where: {
+          tenant_id: scope.tenantId,
+          user_id: scope.userId,
+          effect: "allow",
+          revoked_at: null,
+          starts_at: { lte: now },
+          OR: [{ expires_at: null }, { expires_at: { gt: now } }],
+        },
+        select: { permission: { select: { key: true } } },
+      });
+      return { enrollment, unusedRecoveryCodes, grantedPermissions: grants.map((grant) => grant.permission.key) };
     });
   }
 
@@ -230,7 +292,8 @@ let defaultService: AccountService | undefined;
 export async function getAccountService(): Promise<AccountService> {
   if (!defaultService) {
     const { prisma } = await import("../../database/prisma.js");
-    defaultService = new AccountService(new PrismaAccountStore(prisma));
+    const store = new PrismaAccountStore(prisma);
+    defaultService = new AccountService(store, store);
   }
   return defaultService;
 }

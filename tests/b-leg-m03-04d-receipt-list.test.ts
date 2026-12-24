@@ -138,7 +138,7 @@ test("T-41 a lista traz só os atos do processo, do mais novo para o mais antigo
   const newer = new Date(Date.now() - 10 * 60_000);
   const older = new Date(Date.now() - 40 * 60_000);
   // O mais novo entra primeiro: a ordem da lista vem da data do pagamento, não da ordem de gravação.
-  const newest = await settle(actor, processA, accountId, "150.00", "cash", newer);
+  const newest = await settle(actor, processA, accountId, "150.00", "boleto", newer);
   const oldest = await settle(actor, processA, accountId, "40.50", "pix", older);
   const other = await settle(actor, processB, accountId, "99.00", "card", newer);
 
@@ -147,7 +147,7 @@ test("T-41 a lista traz só os atos do processo, do mais novo para o mais antigo
   assert.deepEqual(Object.keys(reply.body), ["data"]);
   for (const item of reply.body.data!) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS, "exatamente as 6 chaves do contrato");
   assert.deepEqual(reply.body.data, [
-    { id: newest, paidAt: newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "cash", reversedAt: null },
+    { id: newest, paidAt: newer.toISOString(), amount: "150.00", currency: "BRL", paymentMethod: "boleto", reversedAt: null },
     { id: oldest, paidAt: older.toISOString(), amount: "40.50", currency: "BRL", paymentMethod: "pix", reversedAt: null },
   ]);
 
@@ -163,7 +163,7 @@ test("T-41 no empate de data de pagamento a ordem é a do id, do maior para o me
   const accountId = await seedAccount(tenantId);
   const paidAt = new Date(Date.now() - 20 * 60_000);
   const ids: string[] = [];
-  for (const amount of ["10.00", "20.00", "30.00", "40.00"]) ids.push(await settle(actor, processId, accountId, amount, "cash", paidAt));
+  for (const amount of ["10.00", "20.00", "30.00", "40.00"]) ids.push(await settle(actor, processId, accountId, amount, "pix", paidAt));
   const reply = await list(tenantId, processId);
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
   assert.deepEqual(reply.body.data!.map((item) => item.id), [...ids].sort().reverse());
@@ -173,7 +173,7 @@ test("T-41 processo de outra organização e processo desconhecido dão o mesmo 
   const tenantId = randomUUID();
   const processId = await openProcess(tenantId);
   const accountId = await seedAccount(tenantId);
-  await settle(manager(tenantId), processId, accountId, "150.00", "cash", new Date(Date.now() - 10 * 60_000));
+  await settle(manager(tenantId), processId, accountId, "150.00", "pix", new Date(Date.now() - 10 * 60_000));
   const own = await list(tenantId, processId);
   assert.equal(own.status, 200, "o dono lê (prova que o 404 abaixo não é da rota)");
   assert.equal(own.body.data?.length, 1);

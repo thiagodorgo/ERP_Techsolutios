@@ -106,7 +106,7 @@ function installFetch() {
 
 type Mounted = { container: MiniDomNode; done: unknown[]; unmount: () => Promise<void> };
 
-async function mount(props: { canJudicial: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C" }): Promise<Mounted> {
+async function mount(props: { canOther?: boolean; canJudicial: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C" }): Promise<Mounted> {
   installFetch();
   const done: unknown[] = [];
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -116,6 +116,7 @@ async function mount(props: { canJudicial: boolean; debtBalance: string | null; 
       h(ExitProcessModal, {
         process: { ...PROCESS, status: (props.status ?? "ACTIVE_CUSTODY") as typeof PROCESS.status },
         context: CONTEXT,
+        canOther: props.canOther ?? true,
         canJudicial: props.canJudicial,
         debtBalance: props.debtBalance,
         currency: "BRL",
@@ -165,61 +166,108 @@ async function press(el: MiniDomElement | undefined) {
 
 const posts = () => calls.filter((call) => call.method === "POST");
 
-test("T-15a Sem permissão, nenhum gesto de saída; ordem judicial só com quem libera veículos", () => {
-  const can = (granted: readonly string[]) => (permission: string) => granted.includes(permission);
-  assert.deepEqual(exitActions(can([]), "ACTIVE_CUSTODY"), { register: false, judicial: false }, "sem impound:transition, nada");
-  assert.deepEqual(exitActions(can(["release:process"]), "ACTIVE_CUSTODY"), { register: false, judicial: false });
-  assert.deepEqual(exitActions(can(["impound:transition"]), "ACTIVE_CUSTODY"), { register: true, judicial: false });
-  assert.deepEqual(exitActions(can(["impound:transition", "release:process"]), "JUDICIAL_HOLD"), { register: true, judicial: true });
+/** Os quatro papéis, com as chaves que cada um tem de verdade para sair com o veículo. */
+const OPERATOR = ["impound:transition", "release:process"];
+const APPROVER = [...OPERATOR, "release:approve"];
+const can = (granted: readonly string[]) => (permission: string) => granted.includes(permission);
+const NONE = { register: false, other: false, judicial: false };
+
+test("a tela so oferece o que o servidor aceita (gestos por perfil)", async () => {
+  const { ROLE_PERMISSIONS } = await import("../../src/modules/core-saas/permissions/catalog.js");
+  const real = (key: string) => (ROLE_PERMISSIONS as Readonly<Record<string, readonly string[]>>)[key]!;
+  for (const status of ["ACTIVE_CUSTODY", "JUDICIAL_HOLD"] as const) {
+    for (const key of ["legacy_yard_operator", "legacy_release_operator"]) {
+      assert.deepEqual(exitActions(can(real(key)), status), { register: true, other: false, judicial: true }, `${key}: só a ordem judicial`);
+    }
+    for (const key of ["legacy_yard_supervisor", "legacy_unit_manager", "manager", "tenant_admin"]) {
+      assert.deepEqual(exitActions(can(real(key)), status), { register: true, other: true, judicial: true }, key);
+    }
+    assert.deepEqual(exitActions(can(["impound:transition", "release:approve"]), status), { register: true, other: true, judicial: false });
+    for (const granted of [[], ["impound:transition"], ["release:process"], ["release:approve"], ["release:approve", "release:process"]]) {
+      assert.deepEqual(exitActions(can(granted), status), NONE, granted.join("+") || "sem nada");
+    }
+  }
   for (const status of ["RECEPTION", "RELEASED", "REMOVED_OTHER_DESTINATION", "REMOVED_JUDICIAL", "IN_REMOVAL"]) {
-    assert.deepEqual(exitActions(can(["impound:transition", "release:process"]), status as never), { register: false, judicial: false }, `sem saída em ${status}`);
+    assert.deepEqual(exitActions(can(APPROVER), status as never), NONE, `sem saída em ${status}`);
+  }
+  assert.equal(exitDateProblem("2026-09-30T10:00", "2026-10-01T12:00:00.000Z"), "A saída não pode ser antes da entrada no pátio.");
+});
+
+test("a tela so oferece o que o servidor aceita (o plantao abre direto na ordem judicial)", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    const m = await mount({ canOther: false, canJudicial: true, debtBalance: STATEMENT_BALANCE, appearance });
+    try {
+      assert.ok(field(m.container, "courtCaseNumber"), `${appearance}: já nos campos da ordem`);
+      assert.doesNotMatch(text(m.container), /Outro destino/, "a escolha não aparece");
+      assert.equal(propsOf(submitButton(m.container)!).disabled, false);
+    } finally {
+      await m.unmount();
+    }
   }
 });
 
-test("T-15b Outro destino: valida antes de enviar e envia o corpo do contrato", async () => {
+test("a tela so oferece o que o servidor aceita (outro destino explica e nao envia)", async () => {
   response = { status: 201, body: actBody("OTHER_DESTINATION") };
-  const m = await mount({ canJudicial: false, debtBalance: STATEMENT_BALANCE });
-  try {
-    assert.doesNotMatch(text(m.container), /Ordem judicial/, "sem release:process, a ordem judicial não aparece");
-    // Sem motivo: não envia e diz o que falta.
-    await submit(m.container);
-    assert.equal(posts().length, 0, "nada enviado sem motivo");
-    assert.match(text(m.container), /Informe o motivo da saída/);
-    // Data no futuro: não envia.
-    await type(field(m.container, "reason"), "Requisição por ofício");
-    await type(field(m.container, "exitAt"), "2099-01-01T10:00");
-    await submit(m.container);
-    assert.equal(posts().length, 0, "nada enviado com data no futuro");
-    assert.match(text(m.container), /A saída não pode ser no futuro/);
-    // Antes da entrada: não envia.
-    assert.equal(exitDateProblem("2026-09-30T10:00", "2026-10-01T12:00:00.000Z"), "A saída não pode ser antes da entrada no pátio.");
-
-    await type(field(m.container, "exitAt"), "2026-12-01T09:30");
-    await submit(m.container);
-    const sent = posts();
-    assert.equal(sent.length, 1, "um envio");
-    assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/exits`);
-    const body = sent[0]!.body!;
-    assert.equal(body.destination_type, "AUTHORITY");
-    assert.equal(body.reason, "Requisição por ofício");
-    assert.equal(body.exit_at, new Date("2026-12-01T09:30").toISOString());
-    assert.equal(m.done.length, 1, "o ato volta para a ficha");
-  } finally {
-    await m.unmount();
+  for (const appearance of ["A", "B", "C"] as const) {
+    for (const canJudicial of [true, false]) {
+      const m = await mount({ canJudicial, debtBalance: STATEMENT_BALANCE, appearance });
+      try {
+        const shown = text(m.container);
+        assert.match(shown, /exige documento anexado/);
+        assert.match(shown, /liberação do veículo/, "diz onde fica o reparo");
+        assert.match(shown, /Gestor de unidade/, "e a quem pedir a troca de pátio");
+        assert.doesNotMatch(shown, /release|impound|SAME_TENANT|undefined/);
+        assert.equal(field(m.container, "reason"), undefined, "ninguém preenche para ser recusado");
+        assert.equal(propsOf(submitButton(m.container)!).disabled, true);
+        await submit(m.container);
+        assert.equal(calls.length, 0, `${appearance}: nada sai da tela`);
+        assert.equal(/Ordem judicial/.test(shown), canJudicial);
+      } finally {
+        await m.unmount();
+      }
+    }
   }
 });
 
-test("T-15c Outro pátio exige pátio e vaga de destino", async () => {
-  response = { status: 201, body: actBody("OTHER_DESTINATION") };
-  const m = await mount({ canJudicial: false, debtBalance: STATEMENT_BALANCE });
-  try {
-    await type(field(m.container, "destination"), "SAME_TENANT_YARD");
-    await type(field(m.container, "reason"), "Transferência");
-    await submit(m.container);
-    assert.equal(posts().length, 0, "sem pátio e vaga de destino, nada é enviado");
-    assert.match(text(m.container), /Escolha o pátio de destino/);
-  } finally {
-    await m.unmount();
+test("a tela so oferece o que o servidor aceita (cada recusa explicada)", async () => {
+  const { processExitErrorMessage } = await import("../src/modules/patios/processes/processes.service");
+  const generic = new Set([403, 409, 422].map((status) => processExitErrorMessage(null, status)));
+  for (const [reason, status] of [
+    ["exit_authorization_required", 403], ["repair_uses_release_flow", 409], ["yard_transfer_unavailable", 409], ["authority_reference_required", 422],
+    ["release_document_required", 422], ["exit_document_kind_mismatch", 422], ["order_issuer_required", 422], ["police_report_station_required", 422],
+    ["police_report_is_seizure_number", 422], ["release_second_person_required", 409], ["exit_debts_unsettled", 409], ["exit_no_charges_posted", 409],
+    ["charges_missing", 409], ["exit_blocked_by_renajud", 409],
+  ] as const) {
+    const message = processExitErrorMessage(reason, status);
+    assert.equal(generic.has(message), false, `${reason} tem frase própria`);
+    assert.doesNotMatch(message, /_|tenant|release/i, reason);
+  }
+});
+
+test("a tela so oferece o que o servidor aceita (mover vaga so no patio atual)", async () => {
+  const { SpotPickerModal, messageFor } = await import("../src/modules/patios/processes/components/SpotPickerModal");
+  const { ApiError } = await import("../src/services/api/client");
+  const yards = ["yard-1", "yard-2"].map((id) => ({ id, name: `Pátio ${id}`, status: "ACTIVE", address: "Rua 1" }));
+  const offered = async (currentYardId: string | null) => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => json(200, /\/yards(\?|$)/.test(String(input)) ? { items: yards, pagination: { limit: 100, offset: 0, total: 2 } } : { data: { items: [], summary: {} } })) as typeof fetch;
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    try {
+      await act(async () => {
+        root.render(h(SpotPickerModal, { processId: PROCESS.id, mode: "move", fromSpotId: "vaga-1", currentYardId, context: CONTEXT, onClose: () => undefined, onDone: () => undefined }));
+      });
+      await settle();
+      return elements(container, (el) => el.localName === "option").map((el) => String(propsOf(el).value)).filter((value) => value.startsWith("yard-"));
+    } finally {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    }
+  };
+  assert.deepEqual(await offered("yard-1"), ["yard-1"]);
+  assert.deepEqual(await offered(null), ["yard-1", "yard-2"], "em remoção, todos os que a pessoa alcança");
+  for (const reason of ["yard_transfer_unavailable", "process_left_yard"]) {
+    const refused = Object.assign(Object.create(ApiError.prototype) as object, { status: 409, reason });
+    assert.doesNotMatch(messageFor(refused), /não está mais livre/, reason);
   }
 });
 
@@ -229,9 +277,9 @@ test("T-15d 403 e 409 do servidor: aviso de que nada mudou, nenhum ato, nenhum g
     [409, "debt_not_calculated", /Nada foi alterado/],
   ] as const) {
     response = { status, body: { error: { code: "ERR", reason, message: "x" } } };
-    const m = await mount({ canJudicial: false, debtBalance: STATEMENT_BALANCE });
+    const m = await mount({ canOther: false, canJudicial: true, debtBalance: STATEMENT_BALANCE });
     try {
-      await type(field(m.container, "reason"), "Requisição por ofício");
+      await fillOrder(m.container);
       await submit(m.container);
       assert.equal(posts().length, 1);
       assert.equal(m.done.length, 0, `${status}: nenhum ato registrado na ficha`);
@@ -244,6 +292,12 @@ test("T-15d 403 e 409 do servidor: aviso de que nada mudou, nenhum ato, nenhum g
     }
   }
 });
+
+async function fillOrder(container: MiniDomNode) {
+  for (const [name, value] of [
+    ["courtCaseNumber", "0001234-56.2026.8.26.0100"], ["courtName", "1ª Vara Cível"], ["officerName", "Oficial de teste"], ["officerFunctionalId", "MAT-123"], ["orderReference", "Mandado 77"],
+  ] as const) await type(field(container, name), value);
+}
 
 test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito mostrado é o texto do servidor", async () => {
   // Travas: bloqueio judicial e débito sem cálculo.
@@ -272,17 +326,20 @@ test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito
     assert.equal(posts().length, 0, "obrigatórios vazios: nada enviado");
     assert.match(text(m.container), /Informe o número do processo judicial/);
 
-    await type(field(m.container, "courtCaseNumber"), "0001234-56.2026.8.26.0100");
-    await type(field(m.container, "courtName"), "1ª Vara Cível");
-    await type(field(m.container, "officerName"), "Oficial de teste");
-    await type(field(m.container, "officerFunctionalId"), "MAT-123");
-    await type(field(m.container, "orderReference"), "Mandado 77");
+    await fillOrder(m.container);
+    // Data no futuro: não envia.
+    await type(field(m.container, "exitAt"), "2099-01-01T10:00");
+    await submit(m.container);
+    assert.equal(posts().length, 0, "nada enviado com data no futuro");
+    assert.match(text(m.container), /A saída não pode ser no futuro/);
+    await type(field(m.container, "exitAt"), "2026-12-01T09:30");
     await submit(m.container);
     const sent = posts();
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/judicial-exit`);
     assert.deepEqual(Object.keys(sent[0]!.body!).sort(), ["court_case_number", "court_name", "exit_at", "officer_functional_id", "officer_name", "order_reference"]);
     assert.equal(sent[0]!.body!.officer_functional_id, "MAT-123");
+    assert.equal(sent[0]!.body!.exit_at, new Date("2026-12-01T09:30").toISOString());
     assert.equal(/1234[.,]5|987[.,]65/.test(JSON.stringify(sent[0]!.body)), false, "a tela não envia valor de dinheiro");
 
     // Depois: o ato traz o débito que o SERVIDOR gravou, sem conta nenhuma do cliente.
@@ -315,19 +372,19 @@ test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito
 });
 
 test("T-15f As 3 aparências do modal: A e C registram direto, B confere antes", async () => {
-  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  response = { status: 201, body: actBody("JUDICIAL") };
   for (const appearance of ["A", "B", "C"] as const) {
-    const m = await mount({ canJudicial: true, debtBalance: STATEMENT_BALANCE, appearance });
+    const m = await mount({ canJudicial: true, debtBalance: STATEMENT_BALANCE, initialKind: "judicial", appearance });
     try {
       const form = elements(m.container, (el) => el.localName === "form")[0];
       assert.equal(form?.getAttribute("data-aparencia-modal"), appearance);
-      await type(field(m.container, "reason"), "Requisição por ofício");
+      await fillOrder(m.container);
       await submit(m.container);
       if (appearance === "B") {
         assert.equal(posts().length, 0, "a B mostra o passo de conferir antes de enviar");
         assert.ok(elements(m.container, (el) => el.getAttribute("data-passo") === "conferir")[0]);
         await press(elements(m.container, (el) => el.localName === "button" && text(el).includes("Voltar"))[0]);
-        assert.ok(field(m.container, "reason"), "Voltar devolve aos campos");
+        assert.ok(field(m.container, "orderReference"), "Voltar devolve aos campos");
         await submit(m.container);
         await submit(m.container);
       }

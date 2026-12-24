@@ -15,7 +15,11 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   JUDICIAL_RELEASE_TERM: "Termo de liberação judicial",
 };
 
-export function toImpoundDocumentDto(document: ImpoundProcessDocument, chargingRead = false) {
+// Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
+export type DocumentMoneyVisibility = { readonly chargingRead: boolean; readonly nonDebtMoneyRead: boolean };
+const NO_MONEY: DocumentMoneyVisibility = { chargingRead: false, nonDebtMoneyRead: false };
+
+export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: DocumentMoneyVisibility = NO_MONEY) {
   return {
     id: document.id,
     documentId: document.documentId,
@@ -25,23 +29,23 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument, chargingR
     title: document.title,
     version: document.version,
     reason: document.reason ?? null,
-    payload: redactDocumentMoney(document.payload, chargingRead),
+    payload: redactDocumentMoney(document.payload, money),
     issuedBy: document.issuedBy ?? null,
     issuedAt: document.issuedAt.toISOString(),
   };
 }
 
-export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], chargingRead = false) {
-  return { items: documents.map((document) => toImpoundDocumentDto(document, chargingRead)) };
+export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
+  return { items: documents.map((document) => toImpoundDocumentDto(document, money)) };
 }
 
-export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], chargingRead = false) {
+export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
   return {
     documentId: latest?.documentId ?? null,
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     title: latest?.title ?? null,
-    versions: versions.map((document) => toImpoundDocumentDto(document, chargingRead)),
+    versions: versions.map((document) => toImpoundDocumentDto(document, money)),
   };
 }
 
@@ -63,19 +67,16 @@ export function toProcessDocumentPrintDto(print: ProcessDocumentPrintRecord) {
   };
 }
 
-export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint, chargingRead = false) {
+export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint, money: DocumentMoneyVisibility = NO_MONEY) {
   return {
-    document: toImpoundDocumentDto(result.document, chargingRead),
+    document: toImpoundDocumentDto(result.document, money),
     print: toProcessDocumentPrintDto(result.print),
   };
 }
 
-function redactDocumentMoney(payload: ImpoundProcessDocument["payload"], chargingRead: boolean) {
-  if (chargingRead) return payload;
-
+function redactDocumentMoney(payload: ImpoundProcessDocument["payload"], { chargingRead, nonDebtMoneyRead }: DocumentMoneyVisibility) {
   const redacted = { ...payload } as Record<string, unknown>;
-  for (const field of ["settledTotal", "soldAmount", "debtOpenAmount"]) {
-    if (Object.prototype.hasOwnProperty.call(redacted, field)) redacted[field] = null;
-  }
+  if (!chargingRead) for (const field of ["settledTotal", "debtOpenAmount"]) if (field in redacted) redacted[field] = null;
+  if (!nonDebtMoneyRead && "soldAmount" in redacted) redacted.soldAmount = null; // SALE_AMOUNT_HIDDEN
   return redacted;
 }

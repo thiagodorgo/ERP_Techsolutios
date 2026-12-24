@@ -12,6 +12,7 @@ import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { WORK_ORDER_TERMINAL_STATUSES } from "../../work-orders/work-order.validators.js";
 import {
   LEGACY_M09_KEY_COLUMNS,
   LEGACY_M09_TABLES,
@@ -118,10 +119,13 @@ export type M09ProjectionTarget = {
     readonly passwordHash: string;
     readonly status: "SUSPENDED" | "REVOKED";
   }): Promise<{ readonly id: string }>;
+  /** O pátio padrão da unidade, ativo ou não; `null` quando ela não tem. */
+  resolveUnitYard(unitId: string): Promise<{ readonly id: string; readonly active: boolean } | null>;
   ensureRemovalCall(input: {
     readonly call: PlannedRemovalCall;
     readonly authorityCredentialId: string | null;
     readonly authorityUnitId: string | null;
+    readonly yardId: string | null;
     readonly driverUserId: string | null;
     readonly cityName: string | null;
   }): Promise<{ readonly workOrderId: string; readonly dispatchEventId: string | null }>;
@@ -421,6 +425,20 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     result.credentials += 1;
   }
 
+  // O pátio do chamado: o padrão da unidade resolvida; se ela não tem, o da primeira unidade da MESMA credencial que tiver (só
+  // a UOP traz pátio do sistema antigo, e a credencial fica ligada ao órgão ou à delegacia quando há). Chamado aberto exige
+  // pátio ativo; o encerrado aceita um hoje desativado, porque é história.
+  const unitRefsByAuthority = new Map(credentialPlan.credentials.map((credential) => [credential.sourceKey, credential.unitRefs]));
+  const yardIdForCall = async (call: PlannedRemovalCall, authorityUnitId: string | null): Promise<string | null> => {
+    let yard = authorityUnitId ? await input.target.resolveUnitYard(authorityUnitId) : null;
+    for (const ref of (call.authoritySourceKey && unitRefsByAuthority.get(call.authoritySourceKey)) || []) {
+      if (yard) break;
+      const unit = await input.target.resolveAuthorityUnit(ref.sourceTable, ref.sourceKey);
+      yard = unit ? await input.target.resolveUnitYard(unit.id) : null;
+    }
+    return yard && (yard.active || WORK_ORDER_TERMINAL_STATUSES.includes(call.status)) ? yard.id : null;
+  };
+
   // 7) Chamados → WorkOrder (+ FieldDispatchEvent quando houver conta de motorista resolvida por id).
   const callPlan = planLegacyRemovalCalls(input.atendimentoRows ?? []);
   for (const item of callPlan.held) {
@@ -449,7 +467,13 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     const cityName = call.citySourceKey ? await input.target.resolveCityName(call.citySourceKey) : null;
     const branchId = await branchIdFor("atendimento", call.sourceKey, call.branchCode);
     if (call.branchCode && !branchId) continue;
-    const created = await input.target.ensureRemovalCall({ call, authorityCredentialId, authorityUnitId, driverUserId, cityName });
+    const yardId = await yardIdForCall(call, authorityUnitId);
+    // A OS que uma carga anterior já criou segue como está; a nova só nasce com pátio.
+    if (!yardId && !(await input.target.resolveMap("atendimento", call.sourceKey, "WorkOrder"))) {
+      await hold("atendimento", call.sourceKey, "Chamado sem pátio resolvido.", "ORPHAN_PARENT");
+      continue; // OS-PATIO-CRIA:importacao
+    }
+    const created = await input.target.ensureRemovalCall({ call, authorityCredentialId, authorityUnitId, yardId, driverUserId, cityName });
     await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "WorkOrder", targetId: created.workOrderId, relationType: "1:1" });
     if (created.dispatchEventId) {
       await input.target.putMap({ sourceTable: "atendimento", sourceKey: call.sourceKey, targetModel: "FieldDispatchEvent", targetId: created.dispatchEventId, relationType: "1:N" });

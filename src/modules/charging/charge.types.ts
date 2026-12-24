@@ -234,6 +234,8 @@ export type AccrualContext = {
   // quitado. legacyBilledThrough: undefined = não veio do antigo; null = o antigo não cobrou nada (ou ainda parado).
   readonly legacyHold?: boolean;
   readonly legacyBilledThrough?: string | null;
+  // B-PAGOU-PARA-DIARIA — instante em que a quitação parou a diária; ausente = a conta corre.
+  readonly dailyPaidStopAt?: Date;
 };
 
 export type AccrueProcessResult = {
@@ -326,6 +328,21 @@ export type ReopenSettledChargesInput = {
   readonly settledAt: Date; // `paid_at` do ato: carimbo diferente = o ledger mudou, e nada é reaberto
   readonly actorId: string;
   readonly occurredAt: Date;
+};
+
+/** B-PAGOU-PARA-DIARIA — a quitação de tudo para a diária em `stoppedAt`; `recordedAt` é a hora de gravação do ato. */
+export type StopDailiesPaidInFullInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly stoppedAt: Date;
+  readonly recordedAt: Date;
+};
+
+/** B-PAGOU-PARA-DIARIA — o estorno religa a diária só quando o ato desfeito sustentava a parada. */
+export type ResumeDailiesAfterReversalInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly reversedActRecordedAt: Date; // `createdAt` do recibo estornado
 };
 
 export type SettleResult = {
@@ -450,6 +467,10 @@ export interface SettlementChargePort {
    * SETTLEMENT_REVERSAL, sob a trava do processo. A contagem tem de bater com a do recibo; senão 409 e nada muda.
    */
   reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number>;
+  /** B-PAGOU-PARA-DIARIA — grava a parada, se ainda não há uma. Só dentro da unidade do ato, com o processo travado. */
+  stopDailiesPaidInFull(input: StopDailiesPaidInFullInput): Promise<void>;
+  /** B-PAGOU-PARA-DIARIA — tira a parada que o ato estornado sustentava; a gravada antes dele fica. */
+  resumeDailiesAfterReversal(input: ResumeDailiesAfterReversalInput): Promise<void>;
 }
 
 /** Recorte do processo travado (FOR UPDATE) que o ato precisa: status do corte de leilão + identificação do pagador. */
@@ -768,6 +789,8 @@ export type SettlementUnitContext = {
    * teto, mesma cobertura). Se o ato recusar depois, os dias lançados somem com ele.
    */
   postDueDailies(tenantId: string, processId: string, now: Date, actorId: string): Promise<AccrueProcessResult>;
+  /** B-FECHA-BALCAO-QUITACAO-TELA (C1c) — há caixa aberto deste pátio nesta conta? `null` = não dá para dizer (memória). */
+  hasOpenCashSession(tenantId: string, yardId: string, accountId: string): Promise<boolean | null>;
   /** B-LEG-M03-08a — o requisito de quitação da liberação em andamento volta a pendente; a autorização não muda. */
   resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void>;
 };

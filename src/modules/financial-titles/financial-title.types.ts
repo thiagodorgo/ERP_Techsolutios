@@ -81,6 +81,7 @@ export type FinancialTitle = {
   readonly status: string;
   readonly competencia: string;
   readonly accountId?: string;
+  readonly yardId?: string; // B-J4 — pátio do título; ausente no legado
   readonly workOrderId?: string;
   readonly serviceQuoteId?: string;
   // Ω4C PR-02 — proveniência GENÉRICA (frota). Coexiste com workOrderId/serviceQuoteId.
@@ -125,6 +126,7 @@ export type CreateFinancialTitleInput = {
   readonly status: string;
   readonly competencia: string;
   readonly accountId?: string;
+  readonly yardId?: string;
   readonly workOrderId?: string;
   // Ω4C PR-02 — par genérico de proveniência (frota); só o caminho createForSource os popula.
   readonly sourceType?: string;

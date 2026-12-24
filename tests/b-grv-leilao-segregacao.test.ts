@@ -27,6 +27,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { authorizedExit } from "./helpers/exit-authorization.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -163,7 +164,7 @@ test("segregacao: a venda falsa de uma pessoa so para no encerramento", async ()
     assert.equal((await post(`${auctionPath}/lot`, { round_number: 1 })).status, 200);
     assert.equal((await post(`${auctionPath}/sale`, sale())).status, 201);
     const before = await snapshot(ctx);
-    const exit = { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Entrega ao arrematante" };
+    const exit = { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Entrega ao arrematante", ...(await authorizedExit({ tenantId: who.tenantId }, ctx.processId)) };
 
     const closed = await post(`${auctionPath}/close`, confirm());
     const left = await post(`/impound-processes/${ctx.processId}/exits`, exit);

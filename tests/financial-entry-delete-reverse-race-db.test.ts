@@ -12,6 +12,7 @@ import {
   waitForOwnBlockedStatement,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const applicationName = buildApplicationName("delete-reverse-race");
@@ -581,6 +582,7 @@ async function seedTenant(h: Harness, tag: string) {
   const user = await h.withTenantRls(client, tenant.id, (tx) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro race", email: `race-${marca}@example.com` } }),
   );
+  await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(client, tenant.id, (tx) =>
     tx.financialAccount.create({
       data: { tenant_id: tenant.id, name: `Conta ${marca}`, kind: "cash", currency: "BRL", is_active: true },
@@ -599,6 +601,7 @@ async function seedTenant(h: Harness, tag: string) {
 async function teardownTenant(h: Harness, tenantId: string): Promise<void> {
   const { client } = h;
   await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+  await limparMontagem(client, tenantId);
   await client.$executeRawUnsafe("delete from financial_accounts where tenant_id = $1::uuid", tenantId);
   await client.$executeRawUnsafe("delete from audit_logs where tenant_id = $1::uuid", tenantId);
   await client.$executeRawUnsafe("delete from cloud_usage_events where tenant_id = $1::uuid", tenantId);

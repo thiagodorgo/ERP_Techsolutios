@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { deriveBusinessDate } from "../../config/business-time.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { roundMoney } from "../tariffs/financial-item.shape.js";
 import type {
   AggregateFinancialEntryInput,
@@ -91,6 +92,22 @@ export type FinancialAccountRef = {
   readonly openingBalance: number;
 };
 
+/** B-J4 — marca, entre os pátios envolvidos de uma conta, a existência de lançamento antigo sem pátio. */
+export const LEGACY_WITHOUT_YARD = "" as const;
+
+/**
+ * B-J4 (F1) — o que o serviço precisa saber de pátio. Só as fábricas de memória ficam sem esta porta (a memória não
+ * tem pátio nem concessão persistida); a de produção sempre a injeta.
+ */
+export interface FinancialYardAccess {
+  resolveScope(actor: { readonly tenantId: string; readonly userId: string }): Promise<EffectiveUserAccessScope>;
+  /** Pátio inexistente, de outra organização ou fora do alcance do ator: 404 yard_not_found, sempre igual. */
+  assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void>;
+  linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
+  /** Vinculados à conta ∪ carimbados nos lançamentos ativos dela (LEGACY_WITHOUT_YARD quando há lançamento sem pátio). */
+  involvedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
+}
+
 export interface AccountReader {
   findAccount(tenantId: string, accountId: string): Promise<FinancialAccountRef | undefined>;
 }
@@ -101,6 +118,42 @@ export function entryNotFoundError(): FinancialEntryError {
 
 export function accountNotFoundError(): FinancialEntryError {
   return new FinancialEntryError(404, "FINANCIAL_ACCOUNT_NOT_FOUND", "account_not_found", "Financial account was not found.");
+}
+
+/** B-J4 — pátio fora do alcance do ator, de outra organização ou inexistente: a mesma resposta. */
+export function yardNotFoundError(): FinancialEntryError {
+  return new FinancialEntryError(404, "FINANCIAL_ENTRY_NOT_FOUND", "yard_not_found", "Yard was not found.");
+}
+
+export function yardRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "yard_id_required", "yard_id is required for a new financial entry.");
+}
+
+export function accountNotLinkedToYardError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_not_linked_to_yard", "The financial account is not linked to the yard.");
+}
+
+/** D-DONO-2212-CINCO, item 3: receber em dinheiro exige caixa; a saída e o estorno entram no caixa se houver um aberto. */
+export function requiresOpenCashSession(direction: string, reversalOf?: string): boolean {
+  return direction === "in" && reversalOf === undefined; // receber no balcao
+}
+
+export function cashSessionRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(
+    422,
+    "FINANCIAL_ENTRY_UNPROCESSABLE",
+    "cash_session_required",
+    "Cash movements require an open cash session for this yard and account.",
+  );
+}
+
+export function cashSessionClosedError(): FinancialEntryError {
+  return new FinancialEntryError(
+    409,
+    "FINANCIAL_ENTRY_CONFLICT",
+    "cash_session_closed",
+    "This money was already counted in a closed cash session. Correct it with a reversal.",
+  );
 }
 
 export function invalidAccountReferenceError(): FinancialEntryError {
@@ -269,9 +322,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     }
 
     const now = new Date();
-    const { undo: _undo, ...fields } = input;
+    const { reserved, undo: _undo, ...fields } = input;
     const entry: FinancialEntry = {
       ...fields,
+      cashSessionId: reserved?.cashSessionId,
       id: randomUUID(),
       titleId: input.titleId,
       category: input.category,
@@ -296,6 +350,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       .filter((entry) => entry.tenantId === input.tenantId)
       .filter((entry) => (input.includeDeleted ? true : entry.deletedAt == null))
       .filter((entry) => input.accountId === undefined || entry.accountId === input.accountId)
+      .filter((entry) => isInYards(entry, input.yardIds))
       .filter((entry) => input.direction === undefined || entry.direction === input.direction)
       .filter((entry) => input.category === undefined || entry.category === input.category)
       .filter((entry) => input.reconciled === undefined || entry.reconciled === input.reconciled)
@@ -418,6 +473,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     for (const entry of this.entries.values()) {
       if (entry.tenantId !== input.tenantId || entry.deletedAt != null) continue;
       if (input.accountId !== undefined && entry.accountId !== input.accountId) continue;
+      if (!isInYards(entry, input.yardIds)) continue;
       if (input.direction !== undefined && entry.direction !== input.direction) continue;
       if (input.reconciled !== undefined && entry.reconciled !== input.reconciled) continue;
       if (input.divergenceType !== undefined && entry.divergenceType !== input.divergenceType) continue;
@@ -472,6 +528,7 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
     const filtered = withSaldo.filter((item) => {
       const entry = item.entry;
+      if (!isInYards(entry, input.yardIds)) return false;
       if (input.direction !== undefined && entry.direction !== input.direction) return false;
       if (input.reconciled !== undefined && entry.reconciled !== input.reconciled) return false;
       if (input.divergenceType !== undefined && entry.divergenceType !== input.divergenceType) return false;
@@ -573,6 +630,11 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
         right.occurredAt.getTime() - left.occurredAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0),
     );
   }
+}
+
+// B-J4 — sem recorte passa tudo; com recorte, lançamento sem pátio nunca passa.
+function isInYards(entry: FinancialEntry, yardIds: readonly string[] | undefined): boolean {
+  return yardIds === undefined || (entry.yardId !== undefined && yardIds.includes(entry.yardId));
 }
 
 // Arredonda os componentes ANTES e deriva o líquido deles (paridade com balance(): in − out == net, sem drift).

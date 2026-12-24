@@ -9,7 +9,7 @@ import {
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
 import type { Attachment } from "../attachments/attachment.types.js";
 import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
-import { documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
+import { approvalProcessNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
@@ -20,6 +20,18 @@ import {
 } from "./release-legacy-billed-period.js";
 import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
+import {
+  approvalChanged,
+  approvedInPortal,
+  authorityMissing,
+  isReleaseHalted,
+  isVehicleInYard,
+  mayUndoApproval,
+  releaseNotActive,
+  undoClientActionPayloadMismatch,
+  undoNotAllowed,
+  vehicleAlreadyLeft,
+} from "./release-approval-undo.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
@@ -35,6 +47,7 @@ import {
   type RequirementSnapshot,
   type RecipientContactFields,
   type ReleaseAuthorityReversal,
+  type ReleaseInternalApprovalUndo,
   type ReturnFromRepairInput,
   type RevertReleaseInput,
   type SetRecipientInput,
@@ -42,10 +55,12 @@ import {
   type SetTransportInput,
   type StartForRepairInput,
   type StartReleaseInput,
+  type UndoApprovalInput,
+  type UndoApprovalResult,
 } from "./release.types.js";
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
-export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">
+export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent">
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
@@ -86,6 +101,8 @@ export interface ReleaseRepository {
   // B-LEG-M09-05 — revogação PRÉ-SAÍDA atômica: lock do processo/release + decisão vigente + INSERT da linha
   // REVOKED + projeção→REVOKED + STATUS_CHANGE de volta à custódia, tudo numa tx.
   revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView>;
+  // B-AUTORIZACAO-INTERNA-DESFAZER — copia a autorização dada por dentro para a história e reabre a liberação.
+  undoInternalApproval(input: UndoApprovalInput): Promise<UndoApprovalResult>;
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). Cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar (montar).
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — SAÍDA atômica: lock + re-verifica (aprovação+recipient+deadline) + status=RELEASED_FOR_REPAIR
@@ -165,6 +182,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   private readonly regimeByProcess = new Map<string, readonly RequirementSnapshot[]>();
   private readonly authorityDecisionsByRelease = new Map<string, string>();
   private readonly reversals: ReleaseAuthorityReversal[] = [];
+  // B-AUTORIZACAO-INTERNA-DESFAZER — história de cada autorização desfeita; só inclui.
+  private readonly undos: ReleaseInternalApprovalUndo[] = [];
   private readonly legacyBilledPeriodByProcess = new Map<string, {
     legacyMapped: boolean;
     promotedFromArchive: boolean;
@@ -421,7 +440,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const document = selectStoredCustodyDocuments(
       attachments,
       { tenantId: input.tenantId, processId: input.processId, types: [releaseDocumentTypeFor(this.checksFor(input.tenantId, input.releaseId))] },
-      this.documentsInUse(input.tenantId),
+      this.documentsOfStandingApprovals(input.tenantId),
     ).find((candidate) => candidate.id === input.documentId);
     if (!document) throw documentRequired();
     const checkedLegacy = this.hasLegacyCheckBy(input.tenantId, input.processId, input.actorId);
@@ -448,14 +467,23 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       documents: selectStoredCustodyDocuments(
         attachments,
         { tenantId: input.tenantId, processId: input.processId, types: [input.documentType] },
-        this.documentsInUse(input.tenantId),
+        this.documentsOfStandingApprovals(input.tenantId),
       ).map(({ id, documentType, uploadedAt }) => ({ id, documentType, uploadedAt })),
       checkedLegacy: this.hasLegacyCheckBy(input.tenantId, input.processId, input.userId),
     };
   }
 
-  /** Documentos que sustentam uma autorização de pé: não se apagam nem servem a outra saída. */
+  /** O que não se apaga: documento de autorização de pé ou citado pela história de uma desfeita. */
   documentsInUse(tenantId: string): ReadonlySet<string> {
+    const inUse = new Set(this.documentsOfStandingApprovals(tenantId));
+    for (const undo of this.undos) {
+      if (undo.tenantId === tenantId && undo.documentId) inUse.add(undo.documentId); // HISTORY_KEEPS_ITS_DOCUMENT
+    }
+    return inUse;
+  }
+
+  /** O que não serve a outra saída: só o documento de uma autorização de pé. */
+  private documentsOfStandingApprovals(tenantId: string): ReadonlySet<string> {
     return new Set(
       this.releases.flatMap((release) =>
         release.tenantId === tenantId && release.status !== "REVOKED" && release.authorityDocumentId ? [release.authorityDocumentId] : []),
@@ -748,6 +776,82 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return this.reversals.find((item) => item.tenantId === tenantId && item.actorUserId === actorUserId && item.clientActionId === clientActionId);
   }
 
+  // As mesmas recusas do Prisma, na mesma ordem. Memória não tem trava: o alcance por pátio é o que o serviço já conferiu.
+  async undoInternalApproval(input: UndoApprovalInput): Promise<UndoApprovalResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) throw approvalProcessNotFound();
+    const replay = this.undos.find((item) =>
+      item.tenantId === input.tenantId && item.undoneBy === input.actorId && item.clientActionId === input.clientActionId);
+    if (replay) {
+      const release = this.releases.find((item) => item.tenantId === input.tenantId && item.id === replay.releaseId)!;
+      if (replay.requestHash !== input.requestHash || release.processId !== input.processId) throw undoClientActionPayloadMismatch();
+      return { view: { release, checks: this.checksFor(input.tenantId, release.id) }, undoId: replay.id, ownAct: replay.approvedBy === input.actorId, replayed: true };
+    }
+    const index = this.releases.findIndex((item) =>
+      item.tenantId === input.tenantId && item.processId === input.processId && (item.status === "IN_PROGRESS" || item.status === "AUTHORIZED"));
+    const current = this.releases[index];
+    if (!current || isReleaseHalted(current.kind, process.status)) throw releaseNotActive();
+    if (!isVehicleInYard(current.kind, process.status)) throw vehicleAlreadyLeft();
+    if (!current.authorityApprovedAt) throw authorityMissing();
+    if (current.authorityCredentialId) throw approvedInPortal();
+    if (current.authorityApprovedAt.getTime() !== input.approvedAt.getTime()) throw approvalChanged();
+    if (!mayUndoApproval({ approvedBy: current.authorityApprovedBy, actorId: input.actorId, permissions: input.permissions })) throw undoNotAllowed();
+    const now = new Date();
+    const undo: ReleaseInternalApprovalUndo = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      releaseId: current.id,
+      approvedBy: current.authorityApprovedBy,
+      approvedAt: current.authorityApprovedAt,
+      authorityReference: current.authorityReference,
+      authorityNote: current.authorityNote,
+      documentId: current.authorityDocumentId,
+      samePersonReason: current.authoritySamePersonReason,
+      undoneBy: input.actorId,
+      undoneAt: input.occurredAt,
+      reason: input.reason,
+      clientActionId: input.clientActionId,
+      requestHash: input.requestHash,
+      createdAt: now,
+    };
+    this.undos.push(undo);
+    const updated: ImpoundRelease = {
+      ...current,
+      status: "IN_PROGRESS",
+      authorityApprovedBy: undefined,
+      authorityApprovedAt: undefined,
+      authorityReference: undefined,
+      authorityNote: undefined,
+      authorityDocumentId: undefined,
+      authoritySamePersonReason: undefined,
+      updatedBy: input.actorId,
+      updatedAt: now,
+    };
+    this.releases[index] = updated;
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: "RELEASE_APPROVAL_UNDONE",
+        payload: { releaseId: current.id, undoId: undo.id },
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
+    });
+    return {
+      view: { release: updated, checks: this.checksFor(input.tenantId, current.id) },
+      undoId: undo.id,
+      ownAct: undo.approvedBy === input.actorId,
+      replayed: false,
+    };
+  }
+
+  /** História das autorizações desfeitas nas liberações de um processo (a linha do tempo da custódia lê daqui). */
+  listUndosByProcess(tenantId: string, processId: string): readonly ReleaseInternalApprovalUndo[] {
+    const releaseIds = new Set(this.releases.filter((item) => item.tenantId === tenantId && item.processId === processId).map((item) => item.id));
+    return this.undos.filter((undo) => undo.tenantId === tenantId && releaseIds.has(undo.releaseId));
+  }
+
   private sameAuthorityActor(release: ImpoundRelease, input: RevertReleaseInput): boolean {
     if (input.actorUserId && release.authorityApprovedBy === input.actorUserId) return true;
     if (input.actorCredentialId && release.authorityCredentialId === input.actorCredentialId) return true;
@@ -844,6 +948,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.regimeByProcess.clear();
     this.authorityDecisionsByRelease.clear();
     this.reversals.length = 0;
+    this.undos.length = 0;
     this.legacyBilledPeriodByProcess.clear();
     this.legacyCheckedBy.clear();
   }

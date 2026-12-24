@@ -8,6 +8,7 @@ import test from "node:test";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // B-SAN3-12b — F18 do plano (CE-4 do `PLANO_SAN3.md:327`) contra o PostgreSQL REAL, pela HTTP REAL, com JWT real e as
 // permissões DO BANCO (`CORE_SAAS_PERSISTENCE=prisma`): a cadeia que a tela do Financeiro percorre, na ordem —
@@ -130,8 +131,9 @@ if (!connectionString) {
       for (const papel of PAPEIS) {
         const user = await client.user.create({ data: { tenant_id: tenant.id, name: `CE-4 ${papel}`, email: `san3-12-ce4-${papel}-${suffix}@example.com` } });
         await client.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIdPorPapel.get(papel)! } });
-        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
-        await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
+        // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) e o dinheiro sem pátio (B-J4; D-DONO-2112, item 17) pedem a empresa
+        // inteira. O administrador segue SEM alcance gravado: as duas contas têm de tratá-lo como empresa inteira.
+        if (papel !== "tenant_admin") await concederOrganizacao(client, tenant.id, user.id);
         tokenPor.set(papel, await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [papel] }));
       }
 
@@ -241,6 +243,7 @@ if (!connectionString) {
           await client.rolePermission.deleteMany({ where: { role_id: { in: createdRoleIds } } });
           await client.role.deleteMany({ where: { id: { in: createdRoleIds } } });
         }
+        await limparMontagem(client, tenantId);
         await client.user.deleteMany({ where: { tenant_id: tenantId } });
         await client.tenant.deleteMany({ where: { id: tenantId } });
       }

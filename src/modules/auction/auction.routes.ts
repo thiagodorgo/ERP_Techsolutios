@@ -3,6 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
 import type { AuctionEventService } from "./auction.service.js";
@@ -10,6 +11,7 @@ import { createDefaultAuctionEventService } from "./auction.service.js";
 import { AuctionSettlementController, type AuctionSettlementServiceResolver } from "./auction.settlement.controller.js";
 import { createDefaultAuctionService } from "./auction.service.js";
 import { createDefaultAuctionSettlementService } from "./auction.settlement.service.js";
+import { withoutAuctionMoney } from "./auction.money.js";
 import { AuctionLotDispatchController, type AuctionLotDispatchServiceResolver } from "./auction-lot-dispatch.controller.js";
 import { createDefaultAuctionLotDispatchService } from "./auction.runtime.js";
 
@@ -322,6 +324,9 @@ export function createAuctionRouter(
   return router;
 }
 
+// ÚNICA saída do roteador: aqui o dinheiro some para quem não vê valores. Rota nova responde por aqui e já nasce coberta.
 function sendResult(response: Response, result: ControllerResult): void {
-  response.status(result.status ?? 200).json(result.body ?? { data: result.data });
+  const body = result.body ?? { data: result.data };
+  const readsMoney = canReadNonDebtMoney(response.req.tenantContext?.permissions ?? []);
+  response.status(result.status ?? 200).json(readsMoney ? body : withoutAuctionMoney(body));
 }

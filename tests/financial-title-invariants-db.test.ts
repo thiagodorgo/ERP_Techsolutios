@@ -16,6 +16,7 @@ import {
   withApplicationName,
 } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 // Nome unico desta suite (um processo por arquivo no `node --test`) - escopo da barreira (B-5).
@@ -363,6 +364,7 @@ async function seedTenant(h: Harness, tag: string) {
   const tenant = await h.client.tenant.create({ data: { name: `F6 ${mark}`, slug: `f6-${mark}`, modules: [...TODOS_OS_MODULOS] } }); // B-SAN3-18: o gate de módulo exige as áreas que o teste usa
   h.tenantIds.push(tenant.id);
   const user = await h.withTenantRls(h.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro F6", email: `f6-${mark}@example.com` } }));
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx) => tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }));
   const now = new Date();
   const period = h.deriveCompetencia(now);
@@ -414,8 +416,6 @@ async function startApi(h: Harness, seed: Seed) {
   const deletePermission = await ensurePermission(h.client, FINANCIAL_TITLE_PERMISSIONS.delete);
   await h.client.rolePermission.create({ data: { role_id: role.id, permission_id: deletePermission.id } });
   await h.client.userRoleAssignment.create({ data: { tenant_id: seed.tenantId, user_id: seed.userId, role_id: role.id } });
-  // A trava por área (B-DEPLOY-ACESSOS-INICIAIS F6) só abre esta rota para quem vê a empresa inteira.
-  await h.client.userAccessScope.create({ data: { tenant_id: seed.tenantId, user_id: seed.userId, scope_type: "ORGANIZATION", created_by: seed.userId, updated_by: seed.userId } });
   const service = new PrismaCoreSaasService(new PrismaCoreSaasStore(h.client, new repositories.TenantRepository(h.client), new repositories.UserRepository(h.client), new repositories.RoleRepository(h.client), new repositories.UserRoleRepository(h.client), new repositories.AuditLogRepository(h.client)));
   const server = createApp(service).listen(0);
   h.servers.push(server);
@@ -453,6 +453,7 @@ async function teardown(h: Harness) {
     for (const server of h.servers) await new Promise<void>((resolve) => server.close(() => resolve()));
     for (const tenantId of h.tenantIds) {
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
       await h.client.$transaction([
