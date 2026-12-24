@@ -2,13 +2,14 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 const connectionString = process.env.DATABASE_URL;
 
 // Ω5P PR-18b — solicitar remoção contra o Postgres VIVO. DB-gated (skip sem DATABASE_URL): o que só o banco real
 // prova — (a) origem ATÔMICA (INSERT solicitação + OS(open) na MESMA tx); (b) SoD end-to-end: completar a OS → o
 // sweep abre 1 ImpoundProcess em RECEPÇÃO (a custódia só na CONCLUSÃO); (c) anti-spam partial-unique 23505; (d)
-// fail-closed do catálogo por SQL real (0 e ≥2 → QUEUED); (e) isolamento cross-tenant sob RLS FORCE. O CI é a
+// fail-closed do catálogo por SQL real (0 e ≥2 → recusado); (e) isolamento cross-tenant sob RLS FORCE. O CI é a
 // autoridade destes testes.
 if (!connectionString) {
   test("authority-removal RLS/integration requires DATABASE_URL and a migrated database", {
@@ -78,7 +79,7 @@ if (!connectionString) {
     }
   });
 
-  test("fail-closed SQL real: 0 catálogo → QUEUED (work_order_id NULL); ≥2 catálogos → QUEUED (NUNCA chuta)", async () => {
+  test("fail-closed SQL real: 0 catálogo → RECUSADO; ≥2 catálogos → RECUSADO (NUNCA chuta); nada é gravado", async () => {
     const { client, buildService } = await bootstrap(connectionString);
     // (a) 0 catálogo de custódia
     const sa = uniq();
@@ -92,18 +93,16 @@ if (!connectionString) {
     try {
       const none = buildService(ctxNone.tenantId);
       const rNone = await none.service.requestRemoval({ authorization: `Bearer ${await none.sessionFor(credNone)}`, body: { plate: "AAA1A11" }, ip: "203.0.113.7" });
-      assert.equal(rNone.kind, "ok");
+      assert.equal(rNone.kind, "service_unavailable");
       const reqNone = await selectRequests(client, ctxNone.tenantId);
-      assert.equal(reqNone.length, 1);
-      assert.equal(reqNone[0].work_order_id, null, "0 catálogo → ENFILEIRADA (sem OS)");
+      assert.equal(reqNone.length, 0, "0 catálogo → nada gravado");
       assert.equal(await countWorkOrders(client, ctxNone.tenantId), 0);
 
       const two = buildService(ctxTwo.tenantId);
       const rTwo = await two.service.requestRemoval({ authorization: `Bearer ${await two.sessionFor(credTwo)}`, body: { plate: "BBB2B22" }, ip: "203.0.113.8" });
-      assert.equal(rTwo.kind, "ok");
+      assert.equal(rTwo.kind, "service_unavailable");
       const reqTwo = await selectRequests(client, ctxTwo.tenantId);
-      assert.equal(reqTwo.length, 1);
-      assert.equal(reqTwo[0].work_order_id, null, "≥2 catálogos → ENFILEIRADA (NUNCA chuta um catálogo)");
+      assert.equal(reqTwo.length, 0, "≥2 catálogos → nada gravado (NUNCA chuta um catálogo)");
       assert.equal(await countWorkOrders(client, ctxTwo.tenantId), 0);
     } finally {
       await teardown(client, ctxNone.tenantId);
@@ -215,10 +214,12 @@ async function insertCustodyCatalog(client: BootstrapClient, tenantId: string, n
 
 async function insertCredential(client: BootstrapClient, tenantId: string, username: string): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
+  const { yardId } = await garantirPatioDaOs(client, tenantId);
+  const unit = await client.authorityUnit.create({ data: { tenant_id: tenantId, kind: "ORGAO", name: `Unidade ${username}`, default_yard_id: yardId } });
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"})
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"}, ${unit.id}::uuid)
       RETURNING id
     `;
     return rows[0].id;
@@ -291,6 +292,9 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
   });

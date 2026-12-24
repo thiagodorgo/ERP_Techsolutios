@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 
 // B-SEG-PERM-NOVA-BLOQUEADA (F1, plano R7 + EMENDA R5) — provas em PostgreSQL:
 //   T-403-REV     rota real com RBAC persistente: super/platform 403 mesmo com allow individual (a linha do
@@ -121,6 +122,7 @@ if (!connectionString) {
       for (const key of ["super_admin", "platform_admin", "tenant_admin", "finance", "org_super_admin", "org_platform_admin", "org_finance", "org_tenant_admin"]) {
         users[key] = randomUUID();
         await db.user.create({ data: { id: users[key], tenant_id: tenantA, name: `SEG-PERM ${key}`, email: `segperm-${key}-${tenantA}@example.invalid` } });
+        await concederOrganizacao(db, tenantA, users[key]!); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
       }
       for (const key of ["super_admin", "tenant_admin", "finance"]) {
         await db.$executeRawUnsafe(

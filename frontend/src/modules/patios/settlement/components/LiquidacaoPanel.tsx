@@ -7,7 +7,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { normalizeMoneyInput } from "../../charges/charges.adapter";
 import { useAuction } from "../../auction/useAuction";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { formatMoney, resolveSettlementStage } from "../settlement.adapter";
+import { formatMoney, hasSettlementAmounts, resolveSettlementStage } from "../settlement.adapter";
 import { SettlementActionError, claimBalance, distributeSettlement, revertToFunset } from "../settlement.service";
 import type { CertameResult, DistributeInput, SettlementApiContext } from "../settlement.types";
 import { useSettlement } from "../useSettlement";
@@ -47,7 +47,7 @@ export function LiquidacaoPanel({
 
   const certame: CertameResult | null = useMemo(() => {
     if (!auction) return null;
-    const sold = [...auction.attempts].reverse().find((attempt) => attempt.outcome === "SOLD" && attempt.soldAmount != null);
+    const sold = [...auction.attempts].reverse().find((attempt) => attempt.outcome === "SOLD");
     return sold ? { roundNumber: sold.roundNumber, winnerRef: sold.winnerRef, soldAmount: sold.soldAmount, saleNoteReference: sold.saleNoteReference } : null;
   }, [auction]);
 
@@ -127,9 +127,11 @@ export function LiquidacaoPanel({
       <Card
         title="Liquidação"
         action={
-          <Button type="button" variant="secondary" size="sm" onClick={() => setComprovanteOpen(true)} aria-label="Abrir comprovante de liquidação">
-            <FileText size={14} aria-hidden /> Comprovante
-          </Button>
+          hasSettlementAmounts(settlement) ? (
+            <Button type="button" variant="secondary" size="sm" onClick={() => setComprovanteOpen(true)} aria-label="Abrir comprovante de liquidação">
+              <FileText size={14} aria-hidden /> Comprovante
+            </Button>
+          ) : undefined
         }
       >
         {actionError ? (

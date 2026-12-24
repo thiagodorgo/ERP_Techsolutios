@@ -48,13 +48,31 @@ export const YARD_AREAS: readonly YardArea[] = [
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
     owner: "B-DEPLOY-ACESSOS-INICIAIS F3", reach: ["work_orders:assign"], evidence: null },
+
+  // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
+  { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
+    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
+  { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
+    owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   // O caixa do pátio (B-J4, PR do caixa): trancado, quem atende o balcão não abriria o caixa nem receberia em dinheiro.
   { method: "GET", pattern: "/financial-cash-sessions/current", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:read"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/open", area: "caixa-do-patio", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   { method: "POST", pattern: "/financial-cash-sessions/:cashSessionId/close", area: "caixa-do-patio", class: "SEPARA",
-    owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+    owner: null, reach: ["financial_entries:update"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
+  // O caixa do balcão (B-FECHA-BALCAO-CAIXA C1a): quem quita abre, vê e fecha só o do pátio dele.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/b-fecha-balcao-caixa-db.test.ts",
+  }, [
+    "GET /yard-cash-sessions",
+    "GET /yard-cash-sessions/:cashSessionId",
+    "POST /yard-cash-sessions/open",
+    "POST /yard-cash-sessions/:cashSessionId/close",
+  ]),
 
   // ---- FORA DA TRAVA: público, sessão própria e console da plataforma ----
   ...area({
@@ -93,6 +111,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /me/account",
     "GET /me/preferences",
     "PATCH /me/preferences",
+    "GET /me/photo",
+    "POST /me/photo",
+    "DELETE /me/photo",
+    "GET /me/security",
+    "GET /me/sessions",
+    "POST /me/sessions/revoke-others",
+    "POST /me/sessions/:id/revoke",
     "GET /navigation/menu",
     "GET /mobile/bootstrap",
     "POST /mobile/location-consent",
@@ -325,6 +350,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/release/transport",
     "POST /impound-processes/:processId/release/checks",
     "POST /impound-processes/:processId/release/approve",
+    "POST /impound-processes/:processId/release/approve/undo",
     "POST /impound-processes/:processId/release/revert",
     "POST /impound-processes/:processId/release/consume",
     "POST /impound-processes/:processId/release/for-repair/start",
@@ -1086,6 +1112,98 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /mobile/field-locations",
   ]),
 
+  // ---- SEPARA (B-SEG-OS-PATIO): ler e mexer na OS e no despacho, e os números delas ----
+  ...area({
+    area: "ordens-de-servico", class: "SEPARA", owner: null,
+    reach: ["work_orders:read"],
+    evidence: "tests/b-seg-os-patio-db.test.ts",
+  }, [
+    "GET /work-orders",
+    "GET /work-orders/:workOrderId",
+    "GET /work-orders/:workOrderId/timeline",
+    "GET /work-orders/:workOrderId/audit-logs",
+    "GET /work-orders/:workOrderId/route",
+    "GET /work-orders/:workOrderId/map-start-points",
+    "GET /work-orders/:workOrderId/attachments",
+    "GET /work-orders/:workOrderId/attachments/:attachmentId/download",
+    "GET /work-orders/:workOrderId/evidences",
+    "GET /work-orders/:workOrderId/evidences/:evidenceId/download",
+    "GET /work-orders/:workOrderId/comments",
+  ]),
+  ...area({
+    area: "despacho-e-mapa", class: "SEPARA", owner: null,
+    reach: ["field_dispatch:read", "field_location:read"],
+    evidence: "tests/b-seg-os-patio-db.test.ts",
+  }, [
+    "GET /operations/dispatches",
+    "GET /operations/dispatches/:dispatchId",
+    "GET /operations/dispatches/:dispatchId/timeline",
+    "GET /operations/field-events/stream",
+  ]),
+  ...area({
+    area: "despacho-e-mapa", class: "SEPARA", owner: null,
+    reach: ["field_dispatch:create", "work_orders:read"],
+    evidence: "tests/b-seg-os-patio-numeros-db.test.ts",
+  }, [
+    "GET /operations/technician-performance",
+    "GET /operations/work-orders-timeseries",
+  ]),
+  ...area({
+    area: "ordens-de-servico", class: "SEPARA", owner: null,
+    reach: [
+      "field_dispatch:create", "work_orders:assign", "work_orders:cancel", "work_orders:comment", "work_orders:create",
+      "work_orders:mileage_correct", "work_orders:status", "work_orders:update",
+    ],
+    evidence: "tests/b-seg-os-patio-escrita-db.test.ts",
+  }, [
+    "PATCH /work-orders/:workOrderId",
+    "POST /work-orders/:workOrderId/assign",
+    "POST /work-orders/:workOrderId/cancel",
+    "POST /work-orders/:workOrderId/duplicate",
+    "PATCH /work-orders/:workOrderId/status",
+    "PATCH /work-orders/:workOrderId/mileage",
+    "PATCH /work-orders/:workOrderId/checklists",
+    "POST /work-orders/:workOrderId/geocode",
+    "POST /work-orders/:workOrderId/geocode-destination",
+    "POST /work-orders/:workOrderId/attachments",
+    "DELETE /work-orders/:workOrderId/attachments/:attachmentId",
+    "POST /work-orders/:workOrderId/comments",
+    "PATCH /work-orders/:workOrderId/comments/:commentId",
+    "DELETE /work-orders/:workOrderId/comments/:commentId",
+    "POST /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+    "DELETE /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
+  ]),
+  ...area({
+    area: "despacho-e-mapa", class: "SEPARA", owner: null,
+    reach: [
+      "field_dispatch:cancel", "field_dispatch:create", "field_dispatch:reassign", "field_dispatch:update",
+    ],
+    evidence: "tests/b-seg-os-patio-escrita-db.test.ts",
+  }, [
+    "POST /operations/dispatches",
+    "PATCH /operations/dispatches/:dispatchId/reassign",
+    "PATCH /operations/dispatches/:dispatchId/status",
+  ]),
+  ...area({
+    area: "vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:read"],
+    evidence: "tests/b-seg-os-patio-vistoria-db.test.ts",
+  }, [
+    "GET /mobile/checklist-runs",
+  ]),
+  // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
+  ...area({
+    area: "painel-e-aprovacoes", class: "SEPARA", owner: null,
+    reach: ["dashboard:read", "work_orders:approve", "work_orders:read"],
+    evidence: "tests/b-seg-os-patio-numeros-db.test.ts",
+  }, [
+    "GET /dashboard/summary",
+    "GET /approvals/pending",
+    "GET /approvals/:approvalId",
+    "POST /approvals/:approvalId/approve",
+    "POST /approvals/:approvalId/reject",
+  ]),
+
   // ---- ABERTA: entra e PODE ver a mais; trancar pararia o pátio. A conferência dos acessos cobra cada uma até separar ----
   ...area({
     area: "ordens-de-servico", class: "ABERTA", owner: "B-SEG-OS-PATIO",
@@ -1096,34 +1214,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /work-orders",
     "POST /work-orders",
-    "GET /work-orders/:workOrderId",
-    "PATCH /work-orders/:workOrderId",
-    "POST /work-orders/:workOrderId/assign",
-    "POST /work-orders/:workOrderId/cancel",
-    "POST /work-orders/:workOrderId/duplicate",
-    "PATCH /work-orders/:workOrderId/status",
-    "PATCH /work-orders/:workOrderId/mileage",
-    "PATCH /work-orders/:workOrderId/checklists",
-    "GET /work-orders/:workOrderId/timeline",
-    "GET /work-orders/:workOrderId/audit-logs",
-    "GET /work-orders/:workOrderId/route",
-    "GET /work-orders/:workOrderId/map-start-points",
-    "POST /work-orders/:workOrderId/geocode",
-    "POST /work-orders/:workOrderId/geocode-destination",
-    "GET /work-orders/:workOrderId/attachments",
-    "POST /work-orders/:workOrderId/attachments",
-    "DELETE /work-orders/:workOrderId/attachments/:attachmentId",
-    "GET /work-orders/:workOrderId/attachments/:attachmentId/download",
-    "GET /work-orders/:workOrderId/evidences",
-    "GET /work-orders/:workOrderId/evidences/:evidenceId/download",
-    "GET /work-orders/:workOrderId/comments",
-    "POST /work-orders/:workOrderId/comments",
-    "PATCH /work-orders/:workOrderId/comments/:commentId",
-    "DELETE /work-orders/:workOrderId/comments/:commentId",
-    "POST /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
-    "DELETE /work-orders/:workOrderId/comments/:commentId/tags/:tagId",
     "POST /mobile/sync/work-order-actions",
     "POST /mobile/sync/evidence-actions",
     "POST /mobile/evidence-uploads",
@@ -1136,31 +1227,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /operations/dispatches",
-    "POST /operations/dispatches",
-    "GET /operations/dispatches/:dispatchId",
-    "PATCH /operations/dispatches/:dispatchId/reassign",
-    "PATCH /operations/dispatches/:dispatchId/status",
-    "GET /operations/dispatches/:dispatchId/timeline",
     "GET /operations/field-events/health",
-    "GET /operations/field-events/stream",
     "POST /operations/map/routes",
-    "GET /operations/technician-performance",
-    "GET /operations/work-orders-timeseries",
     "GET /field-locations/history",
     "GET /field-locations/latest",
     "POST /mobile/sync/dispatch-actions",
-  ]),
-  ...area({
-    area: "painel-e-aprovacoes", class: "ABERTA", owner: "B-SEG-OS-PATIO",
-    reach: ["dashboard:read", "work_orders:approve", "work_orders:read"],
-    evidence: null,
-  }, [
-    "GET /dashboard/summary",
-    "GET /approvals/pending",
-    "GET /approvals/:approvalId",
-    "POST /approvals/:approvalId/approve",
-    "POST /approvals/:approvalId/reject",
   ]),
   ...area({
     area: "vistorias", class: "ABERTA", owner: "B-SEG-RECORTE-PATIO F12",
@@ -1170,7 +1241,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /mobile/checklist-runs",
     "POST /mobile/checklist-runs",
     "PATCH /mobile/checklist-runs/:runId",
     "POST /mobile/checklist-runs/:runId/acknowledgement",

@@ -15,7 +15,7 @@ export type AuthorityRemovalStatus = (typeof AUTHORITY_REMOVAL_STATUSES)[number]
 // Contexto de CONSUMO resolvido sob RLS (D-Ω5P-AUTH-07): a credencial da sessão + o catálogo de remoção do tenant.
 // status re-checado ANTES de qualquer escrita (uma credencial revogada com JWE ainda válida NÃO origina remoção).
 // removalServiceCatalogId (D-Ω5P-AUTH-06, fail-closed): o id do ÚNICO service_catalog ATIVO com custody_profile_id
-// IS NOT NULL — `null` quando há 0 ou ≥2 (a solicitação fica ENFILEIRADA, sem OS; NUNCA se chuta um catálogo).
+// IS NOT NULL — `null` quando há 0 ou ≥2 (o pedido é RECUSADO à vista; NUNCA se chuta um catálogo).
 export type AuthorityConsumptionContext = {
   readonly status: string; // ACTIVE | SUSPENDED | REVOKED (o serviço exige ACTIVE)
   readonly authorityName: string; // nome do ÓRGÃO — NUNCA entra na OS (só existe para trilha/labels internas)
@@ -52,10 +52,11 @@ export type CreateAuthorityRemovalInput = {
   readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string } | null;
   readonly authorityUnitId?: string | null; // coluna authority_unit_id (server-side, da credencial)
   // B-LEG-M09-04b E4-1 — pátio informado na ABERTURA (coluna yard_id). Se vier, é validado server-side
-  // (mesmo tenant + active); inválido ⇒ rejected:"invalid_yard" (sem INSERT nem OS). Ausente ⇒ coluna NULL.
+  // (mesmo tenant + active); inválido ⇒ rejected:"invalid_yard" (sem INSERT nem OS). Ausente ⇒
+  // o padrão ativo da unidade; sem ele ⇒ rejected:"yard_unavailable".
   readonly yardId?: string | null;
   readonly sessionRef?: string; // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
-  readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ enfileirada (sem OS)
+  readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ rejected:"service_unavailable" (nada gravado)
   readonly requestedAt: Date;
 };
 
@@ -66,9 +67,13 @@ export type CreateAuthorityRemovalResult = {
   readonly created: boolean;
   readonly originated: boolean;
   readonly workOrderId?: string;
-  // B-LEG-M09-04b E4-1 — pátio da abertura inválido (outro tenant OU inativo): nada foi escrito.
-  readonly rejected?: "invalid_yard";
+  // Recusado: nada foi escrito, e o órgão é avisado na hora.
+  readonly rejected?: AuthorityRemovalRejection;
 };
+
+// invalid_yard (B-LEG-M09-04b E4-1) = pátio do pedido de outra organização ou desativado; yard_unavailable (J1154-G1) = a
+// unidade da credencial não tem pátio ativo; service_unavailable = a organização não tem um único serviço ativo ligado à custódia.
+export type AuthorityRemovalRejection = "invalid_yard" | "yard_unavailable" | "service_unavailable";
 
 // Porta de ESCRITA (memory×prisma). NÃO lança por corrida: a partial-unique é a barreira final (23505 →
 // created:false). A origem da OS (quando há catálogo) é atômica com o INSERT — 1 só tx.

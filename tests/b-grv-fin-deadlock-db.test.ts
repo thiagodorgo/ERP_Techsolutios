@@ -9,6 +9,7 @@ import test from "node:test";
 import { deriveCompetencia } from "../src/config/business-time.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { abrirCaixa, concederOrganizacao } from "./helpers/financeiro-montagem.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -95,7 +96,7 @@ if (!adminUrl) {
       // Recibo e cadeia de custódia são append-only por gatilho: só a limpeza do arnês passa por cima.
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const table of [
-        "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_period_closes", "financial_entries", "financial_titles", "process_charges",
+        "impound_manual_settlement_lines", "impound_manual_settlements", "cheques", "financial_period_closes", "financial_entries", "financial_cash_sessions", "financial_titles", "process_charges",
         "impound_outbox_events", "custody_events", "impound_processes", "yards", "branches", "jurisdiction_profiles", "financial_accounts",
         "user_access_scopes", "audit_logs", "cloud_usage_events", "users",
       ]) {
@@ -117,6 +118,7 @@ if (!adminUrl) {
     const tenantId = tenant.id as string;
     tenantIds.push(tenantId);
     const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Financeiro", email: `fin-deadlock-${marca}@example.com` } });
+    await concederOrganizacao(admin, tenantId, user.id as string); // B-J4: dinheiro sem pátio só para quem vê a organização inteira
 
     async function chamar(method: string, path: string, body?: unknown): Promise<Resposta> {
       const response = await fetch(runtime.base + path, {
@@ -166,7 +168,7 @@ if (!adminUrl) {
     }
     /** Processo em custódia com um débito de R$ 150,00 e o pátio com a conta cadastrada (modelo: b-leg-m03-04a-settlement-db). */
     async function processoComDebito(accountId: string): Promise<string> {
-      return admin.$transaction(async (tx: any) => {
+      const processo = await admin.$transaction(async (tx: any) => {
         const nova = async (sql: string, ...values: unknown[]): Promise<string> => (await tx.$queryRawUnsafe(`${sql} RETURNING id`, ...values))[0].id;
         const profileId = await nova("INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS')", tenantId, `Perfil ${randomUUID()}`);
         const branchId = await nova("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial', $2)", tenantId, randomUUID().slice(0, 6));
@@ -188,6 +190,8 @@ if (!adminUrl) {
         );
         return processId;
       });
+      await abrirCaixa(admin, tenantId, accountId); // B-J4: receber em dinheiro no balcão exige caixa
+      return processo;
     }
     return { tenantId, chamar, preparar, conta, titulo, baixa, baixaFeita, avulsoFeito, chequeDepositado, chequeCompensado, processoComDebito };
   }

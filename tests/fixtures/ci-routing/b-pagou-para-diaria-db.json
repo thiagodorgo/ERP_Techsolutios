@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-pagou-para-diaria-db.test.ts",
+  "destination": "postgres",
+  "reason": "Parada da diária ao quitar exige PostgreSQL: transação, travas, corrida com a varredura, recorte de pátio e RLS sob papel sem privilégio."
+}

@@ -78,6 +78,11 @@ if (!connectionString) {
         },
       }),
     );
+    // B-J4: receber em dinheiro com pátio exige caixa aberto nesta conta.
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.$executeRaw`
+      INSERT INTO financial_cash_sessions (tenant_id, yard_id, account_id, opening_amount, opened_by)
+      SELECT tenant_id, yard_id, ${account.id}::uuid, 0, ${account.id}::uuid FROM impound_processes
+       WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid AND yard_id IS NOT NULL`);
     return charge.settle(who, ctx.processId, {
       account_id: account.id,
       payment_method: "cash",

@@ -5,6 +5,21 @@ import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../
 import type { ProcessCharge } from "../charging/charge.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
+import {
+  acceptedExitDocumentTypes,
+  exitChargesMissing,
+  exitDebtSnapshot,
+  exitDebtsUnsettled,
+  exitNoChargesPosted,
+  leavesOwing,
+  policeReportIsSeizure,
+  releaseDocumentRequired,
+  sameNumber,
+  secondPersonRequired,
+  summarizeExitDebt,
+  yardTransferUnavailable,
+  type ExitDebt,
+} from "./impound-exit-authorization.js";
 import { isActiveRenajud, isPhysicalExit, physicalExitBlockedError, type MudancaDoProcesso } from "./impound-renajud.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
@@ -29,6 +44,7 @@ import type {
 import { entryDraftContentMatches, entryDraftRevision } from "./impound.intake.js";
 import type {
   AppendEventInput,
+  ApprovalUndoDetail,
   AppendEventResult,
   ApplyTransitionInput,
   CreateLegalRestrictionInput,
@@ -71,12 +87,14 @@ import type {
   MoveSpotAtomicInput,
   OpenFromRemovalInput,
   OtherDestinationExitInput,
+  ExitAuthorization,
+  RefusedExitDebtInput,
   UpdateImpoundProcessInput,
   UpdateLegalRestrictionInput,
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, DUPLICATE_OPEN_WINDOW_MS, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, OPEN_PROCESS_STATUSES, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, DUPLICATE_OPEN_WINDOW_MS, IMPOUND_EXIT_DESTINATION_LABELS, IMPOUND_STATUSES, ImpoundError, OPEN_PROCESS_STATUSES, OTHER_DESTINATION_EXIT_ORIGINS, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
 import { assertHoldableOrigin, IMPOUND_TRANSITIONS } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
@@ -388,6 +406,8 @@ export interface ImpoundRepository {
   createLateEntryGrant(input: CreateLateEntryGrantInput): Promise<LateEntryGrant>;
   findLateEntryGrant(tenantId: string, requesterUserId: string, scope: "impound_entry", validOn: string): Promise<LateEntryGrant | undefined>;
   listEvents(tenantId: string, processId: string): Promise<readonly CustodyEvent[]>;
+  // B-AUTORIZACAO-INTERNA-DESFAZER — a história das autorizações de saída desfeitas nas liberações deste processo.
+  listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]>;
   // Trilha do cross-anchor (audit_logs / lista InMemory) para a reconciliação do verifyChain (I2). Só seq/hash.
   listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]>;
 
@@ -398,6 +418,8 @@ export interface ImpoundRepository {
   appendEvent(input: AppendEventInput): Promise<AppendEventResult>;
   // B-LEG-M01-01a — saída para outro destino: ProcessExit + status + evento + vaga + freeze numa única tx.
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
+  // Depois da recusa por dívida, e fora dela: diárias vencidas e diferença do guincho viram cobrança a pagar.
+  postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void>;
   holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult>;
   releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult>;
   assertNoActiveExitHold(tenantId: string, processId: string): Promise<void>;
@@ -1091,6 +1113,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .sort((left, right) => left.seq - right.seq);
   }
 
+  async listApprovalUndos(tenantId: string, processId: string): Promise<readonly ApprovalUndoDetail[]> {
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    return getMemoryReleaseRepositoryForTests().listUndosByProcess(tenantId, processId).map((undo) => ({
+      undoId: undo.id,
+      approvedAt: undo.approvedAt,
+      authorityReference: undo.authorityReference,
+      samePersonReason: undo.samePersonReason,
+      undoneAt: undo.undoneAt,
+      reason: undo.reason,
+    }));
+  }
+
   async listAuditAnchors(tenantId: string, processId: string): Promise<readonly CrossAnchor[]> {
     return this.anchors
       .filter((anchor) => anchor.tenantId === tenantId && anchor.processId === processId)
@@ -1355,6 +1389,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     assertOtherDestinationExitOrigin(process.status);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await this.assertPhysicalExitAllowed(process, { status: "TRANSFERRED_OUT" }); // renajud exits memory
+    const authorization = await this.confirmExitAuthorization(input, process);
     if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
     }
@@ -1380,8 +1415,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         );
       }
     }
+    const exitId = randomUUID();
+    const { debt, towIncreaseCents } = await this.settleExitDebt(input, exitId);
     const exit: ProcessExit = {
-      id: randomUUID(),
+      id: exitId,
       tenantId: input.tenantId,
       processId: input.processId,
       kind: "OTHER_DESTINATION",
@@ -1392,6 +1429,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       exitAt: input.exitAt,
       recordedAt: input.recordedAt,
       reason: input.reason,
+      debtOpenAmount: debt.openAmount,
+      debtSnapshot: exitDebtSnapshot(debt, towIncreaseCents, input.recordedAt),
+      authorization,
       createdBy: input.actorId,
       createdAt: input.recordedAt,
     };
@@ -1406,7 +1446,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
     }
 
-    const patched: ImpoundProcess = { ...process, status: "TRANSFERRED_OUT", frozenAt: process.frozenAt ?? input.exitAt };
+    // Relido: diária e reajuste moveram a ponta da trilha.
+    const current = (await this.findProcessById(input.tenantId, input.processId)) ?? process;
+    const patched: ImpoundProcess = { ...current, status: "TRANSFERRED_OUT", frozenAt: current.frozenAt ?? input.recordedAt };
     const appended = this.appendInternal(patched, {
       type: "STATUS_CHANGE",
       payload: { from: process.status, to: "TRANSFERRED_OUT", reason: input.reason },
@@ -1419,6 +1461,51 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       linkedProcess = this.createLinkedProcessInMemory(input, process);
     }
     return { process: appended.process, exit, ...(linkedProcess ? { linkedProcess } : {}) };
+  }
+
+  /** Documentos que sustentam um ato de saída: não se apagam. */
+  exitDocumentsInUse(tenantId: string): ReadonlySet<string> {
+    return new Set([...this.processExits.values()].flatMap((exit) => (exit.tenantId === tenantId && exit.authorization ? [exit.authorization.documentId] : [])));
+  }
+
+  private async confirmExitAuthorization(input: OtherDestinationExitInput, process: ImpoundProcess): Promise<ExitAuthorization> {
+    const { authorization } = input;
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    const query = { tenantId: input.tenantId, processId: input.processId, userId: input.actorId };
+    const approvals = await Promise.all(
+      acceptedExitDocumentTypes(authorization.kind).map((documentType) => getMemoryReleaseRepositoryForTests().readApproval({ ...query, documentType })),
+    );
+    if (!approvals.some(({ documents }) => documents.some((document) => document.id === authorization.documentId))) throw releaseDocumentRequired();
+    const seizureNumbers = [process.incidentReportNumber, process.authorityCaseNumber];
+    if (authorization.kind === "POLICE_REPORT" && sameNumber(authorization.reference, seizureNumbers)) throw policeReportIsSeizure();
+    const checkedLegacy = approvals.some((approval) => approval.checkedLegacy);
+    if (checkedLegacy && !authorization.samePersonReason) throw secondPersonRequired();
+    return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
+  }
+
+  private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
+    const { createDefaultChargeService, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const charges = await createDefaultChargeService();
+    const act = { tenantId: input.tenantId, processId: input.processId, actorId: input.actorId };
+    const closing = await charges.accrueProcess(input.tenantId, input.processId, input.recordedAt, input.actorId);
+    if (closing.errors > 0) throw exitChargesMissing();
+    const mayOwe = leavesOwing(input);
+    const tow = await charges.reconcileRemovalToExit({ ...act, releaseId: exitId, occurredAt: input.recordedAt, readOnly: !mayOwe });
+    const lines = await getMemoryChargeRepositoryForTests().listCharges(act);
+    const debt = summarizeExitDebt(lines, publicDueCents(lines), false);
+    if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
+    const towDue = !mayOwe && tow.deltaCents > 0;
+    if ((!debt.isSettled || towDue) && !mayOwe) throw exitDebtsUnsettled();
+    return { debt, towIncreaseCents: mayOwe ? tow.deltaCents : 0 };
+  }
+
+  async postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process || !(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(process.status)) return;
+    const { createDefaultChargeService } = await import("../charging/charge.service.js");
+    const charges = await createDefaultChargeService();
+    await charges.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId);
+    await charges.reconcileRemovalToExit({ ...input, releaseId: randomUUID() });
   }
 
   private createLinkedProcessInMemory(input: OtherDestinationExitInput, source: ImpoundProcess): ImpoundProcess {
@@ -2016,6 +2103,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     }
     const yardId = (await this.findSpotAccessScope(input.tenantId, input.spotId))?.yardId;
     await this.assertPhysicalExitAllowed(process, { yardId }); // renajud assign memory
+    if (process.status === "TRANSFERRED_OUT") throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_left_yard", "O veículo já saiu do pátio e não ocupa vaga.");
+    if (isPhysicalExit({ from: process, to: { yardId } })) throw yardTransferUnavailable();
     // Alocação PRIMEIRO (I1a/I1b): erro aqui NÃO deixa evento órfão (nem entra no append).
     await yard.allocate({ tenantId: input.tenantId, spotId: input.spotId, processId: input.processId, actorId: input.actorId });
     try {
@@ -2060,6 +2149,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const fromYardId = (await this.findSpotAccessScope(input.tenantId, input.fromSpotId))?.yardId;
     const toYardId = (await this.findSpotAccessScope(input.tenantId, input.toSpotId))?.yardId;
     await this.assertPhysicalExitAllowed(process, { yardId: toYardId }); // renajud move memory
+    if (isPhysicalExit({ from: process, to: { yardId: toYardId } })) {
+      const source = await yard.findSpotById(input.tenantId, input.fromSpotId);
+      if (source?.currentProcessId === input.processId) throw yardTransferUnavailable();
+    }
     await yard.move({ tenantId: input.tenantId, fromSpotId: input.fromSpotId, toSpotId: input.toSpotId, actorId: input.actorId, expectedProcessId: input.processId });
     const crossYard = fromYardId !== undefined && toYardId !== undefined && fromYardId !== toYardId;
     const moved: ImpoundProcess = crossYard ? { ...process, yardId: toYardId, updatedAt: new Date() } : process;

@@ -9,8 +9,10 @@ import {
   formatDateTime,
   formatMoney,
   hasOwnerBalance,
+  hasSettlementAmounts,
   isClaimWindowExpired,
 } from "../settlement.adapter";
+import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../../release/release.adapter";
 import type { SettlementDto } from "../settlement.types";
 
 // §11 — CICLO do saldo ao ex-proprietário (§12). Sobre uma liquidação DISTRIBUÍDA com saldo>0: mostra os prazos
@@ -46,6 +48,7 @@ export function SaldoCiclo({
 
   const currency = settlement.currency || "BRL";
   const balance = hasOwnerBalance(settlement);
+  const showAmounts = hasSettlementAmounts(settlement);
   const expired = isClaimWindowExpired(settlement);
   const claimEnabled = canClaimBalance(settlement);
   const revertEnabled = canRevertToFunset(settlement);
@@ -93,8 +96,10 @@ export function SaldoCiclo({
       ) : null}
 
       <p style={introStyle}>
-        Há saldo de {formatMoney(settlement.ownerBalanceAmount, currency)} a restituir ao proprietário (§12). O
-        pagamento é presencial: o sistema apenas REGISTRA a retirada. Após o prazo de reclamação, o saldo reverte ao
+        {showAmounts
+          ? `Há saldo de ${formatMoney(settlement.ownerBalanceAmount, currency)} a restituir ao proprietário (§12).`
+          : `${AMOUNT_NOT_AVAILABLE_MESSAGE}. Havendo saldo a restituir ao proprietário (§12), registre aqui o que aconteceu com ele.`}{" "}
+        O pagamento é presencial: o sistema apenas REGISTRA a retirada. Após o prazo de reclamação, o saldo reverte ao
         Funset.
       </p>
 
@@ -144,7 +149,7 @@ export function SaldoCiclo({
               </button>
             </header>
             <p style={{ fontSize: 14, color: "#334155" }}>
-              Confirma o registro da retirada de {formatMoney(settlement.ownerBalanceAmount, currency)} pelo
+              Confirma o registro da retirada {showAmounts ? `de ${formatMoney(settlement.ownerBalanceAmount, currency)}` : "do saldo"} pelo
               proprietário? O pagamento é presencial — o sistema REGISTRA o ato, sem movimentar dinheiro.
             </p>
             <Input
@@ -183,7 +188,7 @@ export function SaldoCiclo({
               </button>
             </header>
             <p style={{ fontSize: 14, color: "#334155" }}>
-              Confirma a reversão de {formatMoney(settlement.ownerBalanceAmount, currency)} ao Funset (§12)? O prazo de
+              Confirma a reversão {showAmounts ? `de ${formatMoney(settlement.ownerBalanceAmount, currency)}` : "do saldo"} ao Funset (§12)? O prazo de
               reclamação pelo proprietário está encerrado. Este ato é definitivo.
             </p>
             <footer style={footerStyle}>

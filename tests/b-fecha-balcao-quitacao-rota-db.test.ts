@@ -81,11 +81,11 @@ if (!connectionString) {
   // O livro tem a remoção e `dailies` diárias; a partir da terceira, são diárias além do devido.
   async function seedProcess(
     org: Organization,
-    { yardId = org.yardX, dailies = 2, removal = true, status = "RELEASE_IN_PROGRESS" }: { yardId?: string; dailies?: number; removal?: boolean; status?: string } = {},
+    { yardId = org.yardX, dailies = 2, removal = true, status = "RELEASE_IN_PROGRESS", frozenHoursAgo = 1 / 12 }: { yardId?: string; dailies?: number; removal?: boolean; status?: string; frozenHoursAgo?: number } = {},
   ) {
     const { h } = await world();
     const { deriveBusinessDate } = await import("../src/config/business-time.js");
-    const frozenAt = new Date(Date.now() - 5 * 60_000);
+    const frozenAt = new Date(Date.now() - frozenHoursAgo * HOUR);
     const enteredAt = new Date(frozenAt.getTime() - 49 * HOUR);
     const process = await h.admin.impoundProcess.create({
       data: {
@@ -174,7 +174,7 @@ if (!connectionString) {
     const process = await seedProcess(a, { dailies: 3 });
     const expected = {
       kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 1,
-      account: { id: a.accountId, name: "Conta do pátio" }, accountProblem: null, earliestPaidOn: process.frozenDay, cashSessionOpen: null,
+      account: { id: a.accountId, name: "Conta do pátio" }, accountProblem: null, earliestPaidOn: process.frozenDay, cashSessionOpen: false,
     };
     for (const role of ALLOWED) {
       const day = await today();
@@ -319,10 +319,111 @@ if (!connectionString) {
 
     const orphan = await seedProcess(a, { yardId: a.yardWithoutAccount });
     const { data } = (await preview(who, orphan.id)).body;
-    assert.deepEqual([data.amount, data.account, data.accountProblem], ["300.00", null, "yard_account_missing"]);
+    assert.deepEqual([data.amount, data.account, data.accountProblem, data.cashSessionOpen], ["300.00", null, "yard_account_missing", null]);
     assert.deepEqual(
       refusal(await settle(who, orphan.id, { amount: "300.00", account_id: a.accountId, payment_method: "pix" })),
       [400, "invalid_account_reference"],
     );
+  });
+
+  // ── C1c: o dinheiro e o caixa do pátio ──────────────────────────────────────────────────────────────────────────────
+
+  const cash = async (who: Person, method: string, path: string, body?: Record<string, unknown>): Promise<Reply> => {
+    const { h } = await world();
+    const reply = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions${path}`, { method, headers: who.headers, ...(body === undefined ? {} : { body }) });
+    return { status: reply.status, body: reply.body };
+  };
+  async function openCash(who: Person, yardId: string, amount = "50.00"): Promise<string> {
+    const reply = await cash(who, "POST", "/open", { yard_id: yardId, opening_amount: amount });
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    return reply.body.data.id;
+  }
+  async function closeCash(who: Person, id: string, counted: string): Promise<void> {
+    const reply = await cash(who, "POST", `/${id}/close`, { counted_amount: counted });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  }
+
+  test("dinheiro rota: a previa diz se ha caixa aberto deste patio nesta conta", async () => {
+    const { h, a, b } = await world();
+    const who = await person(a, "legacy_release_operator", a.yardX);
+    const everywhere = await person(a, "manager");
+    const process = await seedProcess(a);
+    const isOpen = async () => (await preview(who, process.id)).body.data.cashSessionOpen;
+    assert.equal(await isOpen(), false, "nenhum caixa");
+
+    // Caixa do pátio vizinho, caixa deste pátio em outra conta e caixa de outra organização não contam.
+    const neighbour = await openCash(everywhere, a.yardY);
+    const otherAccount = await h.admin.financialAccount.create({
+      data: { tenant_id: a.tenantId, name: "Outra conta", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true },
+    });
+    const elsewhere = await h.admin.financialCashSession.create({
+      data: { tenant_id: a.tenantId, yard_id: a.yardX, account_id: otherAccount.id, opening_amount: 0, opened_by: everywhere.userId, status: "open" },
+    });
+    await openCash(await person(b, "manager"), b.yardX);
+    assert.equal(await isOpen(), false, "só vale o caixa deste pátio, nesta conta");
+    await h.admin.financialCashSession.delete({ where: { id: elsewhere.id } });
+
+    const mine = await openCash(who, a.yardX);
+    assert.equal(await isOpen(), true);
+    await closeCash(who, mine, "50.00");
+    assert.equal(await isOpen(), false, "fechado, deixa de valer");
+    await closeCash(everywhere, neighbour, "50.00");
+  });
+
+  test("dinheiro rota: caixa fechado no meio recusa sem gravar, e o reenvio nao paga duas vezes", async () => {
+    const { h, a } = await world();
+    const who = await person(a, "legacy_release_operator", a.yardX);
+    const colleague = await person(a, "legacy_yard_supervisor", a.yardX);
+    const process = await seedProcess(a);
+    const rows = async () => {
+      const all = await picture(a.tenantId);
+      return Object.fromEntries(["process_charges", "impound_manual_settlements", "financial_titles", "financial_entries", "financial_cash_sessions", "custody_events"].map((name) => [name, all[name]]));
+    };
+
+    const first = await openCash(who, a.yardX);
+    const { data } = (await preview(who, process.id)).body;
+    assert.equal(data.cashSessionOpen, true);
+    await closeCash(colleague, first, "50.00");
+
+    const body = { client_action_id: randomUUID(), amount: data.amount, account_id: data.account.id, payment_method: "cash", occurred_at: data.today };
+    const before = await rows();
+    assert.ok(Object.values(before).every((mark) => mark !== undefined), JSON.stringify(before));
+    assert.deepEqual(refusal(await settle(who, process.id, body)), [422, "cash_session_required"]);
+    assert.deepEqual(await rows(), before, "recusado: nada muda no banco");
+    assert.equal((await preview(who, process.id)).body.data.cashSessionOpen, false);
+
+    // Outro caixa aberto: o mesmo pedido entra uma vez, e a repetição devolve o mesmo recibo.
+    const second = await openCash(who, a.yardX, "20.00");
+    const paid = await settle(who, process.id, body);
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    const after = await rows();
+    const again = await settle(who, process.id, body);
+    assert.deepEqual([again.status, again.body.data?.replayed, again.body.data?.settlement?.id], [200, true, paid.body.data.settlement.id]);
+    assert.deepEqual(await rows(), after, "a repetição não grava");
+    const entries = await h.admin.financialEntry.findMany({ where: { tenant_id: a.tenantId, yard_id: a.yardX, payment_method: "cash" } });
+    assert.deepEqual(entries.map((entry) => [entry.cash_session_id, entry.amount.toFixed(2), entry.created_by]), [[second, "300.00", who.userId]]);
+    // Gaveta: 20 de abertura mais 300 recebidos.
+    await closeCash(who, second, "320.00");
+    const closed = await h.admin.financialCashSession.findUniqueOrThrow({ where: { id: second } });
+    assert.deepEqual([closed.expected_amount?.toFixed(2), closed.difference_amount?.toFixed(2)], ["320.00", "0.00"]);
+    // Mesmo com o caixa já fechado, repetir devolve o recibo e não pede caixa.
+    assert.equal((await settle(who, process.id, body)).body.data?.replayed, true);
+  });
+
+  test("dinheiro rota: data de outro dia e recusada mesmo com caixa aberto", async () => {
+    const { a } = await world();
+    const who = await person(a, "legacy_release_operator", a.yardX);
+    const process = await seedProcess(a, { frozenHoursAgo: 50 });
+    const session = await openCash(who, a.yardX);
+    const { data } = (await preview(who, process.id)).body;
+    const yesterday = new Date(new Date(`${data.today}T12:00:00.000Z`).getTime() - 24 * HOUR).toISOString().slice(0, 10);
+    assert.ok(yesterday >= data.earliestPaidOn, "ontem está dentro do intervalo da prévia");
+    const body = { amount: data.amount, account_id: data.account.id, payment_method: "cash" };
+    const before = await picture(a.tenantId);
+    assert.deepEqual(refusal(await settle(who, process.id, { ...body, occurred_at: yesterday })), [422, "settlement_cash_date_not_today"]);
+    const now = await picture(a.tenantId);
+    assert.deepEqual([now.financial_entries, now.process_charges, now.impound_manual_settlements], [before.financial_entries, before.process_charges, before.impound_manual_settlements]);
+    assert.equal((await settle(who, process.id, { ...body, payment_method: "pix", occurred_at: yesterday })).status, 200, "Pix de ontem segue aceito");
+    await closeCash(who, session, "50.00");
   });
 }

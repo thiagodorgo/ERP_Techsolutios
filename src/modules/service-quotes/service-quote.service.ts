@@ -258,6 +258,7 @@ export class ServiceQuoteService {
       title,
       customer_id: quote.customerId,
       service_catalog_id: quote.serviceCatalogId,
+      yard_id: body.yard_id ?? body.yardId, // OS-PATIO-CRIA:orcamento
       // Origem (ponto de coleta) — encaminhada junto do destino (condição fid-avaliador J-Ω3F-4B).
       serviceAddress: body.serviceAddress,
       serviceCity: body.serviceCity,

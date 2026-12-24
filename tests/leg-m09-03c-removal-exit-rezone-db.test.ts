@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -408,7 +409,7 @@ async function cleanup(h: Harness): Promise<void> {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
+        for (const table of ["impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts", "release_requirement_checks", "impound_releases", "attachments", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "tariffs", "price_tables", "service_catalog", "jurisdiction_profiles", "user_access_scopes", "users", "audit_logs", "yards"]) {
           await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
         }
       });
@@ -442,6 +443,7 @@ async function seedAccount(h: Harness, tenantId: string): Promise<string> {
   // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio do processo; a conta do teste é a
   // conta cadastrada dos pátios da organização.
   await h.client.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account.id, tenantId);
+  await abrirCaixa(h.client, tenantId, account.id); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
   return account.id;
 }
 

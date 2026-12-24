@@ -138,13 +138,13 @@ test("documento guardado: a regua em memoria recusa cada caso sozinho", async ()
 });
 
 test("aviso: sai para a lista, sem o motivo, e a falha nao sobe", async () => {
-  const approval = { tenantId: randomUUID(), processId: randomUUID(), releaseId: randomUUID(), approverId: randomUUID() };
+  const approval = { tenantId: randomUUID(), processId: randomUUID(), releaseId: randomUUID(), approverId: randomUUID(), approvedAt: new Date("2026-12-23T12:00:00.123Z") };
   const sent: any[] = [];
   const audience = { plate: "ABC1D23", approverName: "Fulana", recipientUserIds: ["u1", "u2"] };
   const notifications = async () => ({ createManyNotifications: async (inputs: readonly any[]) => (sent.push(...inputs), []) });
   await createSamePersonNotice({ readAudience: async () => audience, notifications })(approval);
   assert.deepEqual(sent.map((item) => [item.recipientUserId, item.message, item.idempotencyKey]), ["u1", "u2"].map((user) => [
-    user, "Fulana conferiu o sistema antigo e autorizou a saída do veículo ABC1D23.", `release_same_person:${approval.releaseId}`,
+    user, "Fulana conferiu o sistema antigo e autorizou a saída do veículo ABC1D23.", `release_same_person:${approval.releaseId}:2026-12-23T12:00:00.123Z`,
   ]));
   await createSamePersonNotice({ readAudience: async () => ({ ...audience, recipientUserIds: [] }), notifications: async () => assert.fail("sem destinatário não abre o serviço") })(approval);
   await createSamePersonNotice({ readAudience: async () => { throw new Error("fora do ar"); }, notifications })(approval);

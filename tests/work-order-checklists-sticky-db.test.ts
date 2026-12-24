@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { WorkOrderService } from "../src/modules/work-orders/work-order.service.js";
 import { WorkOrderError, type WorkOrderActorContext } from "../src/modules/work-orders/work-order.types.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // CHECKLIST P1 PR-04c-A — o conjunto de vistorias contra o PostgreSQL REAL.
 //
@@ -301,6 +302,7 @@ async function comCenario(
     const user = await client.user.create({
       data: { tenant_id: tenant.id, name: `Despachante ${sufixo}`, email: `wo-chk-${sufixo}@example.com` },
     });
+    const { yardId } = await garantirPatioDaOs(client, tenant.id, { userId: user.id });
     // A regra existe só para a linha `resolved` ter uma proveniência REAL (a FK é RESTRICT): nesta fatia
     // nenhuma rota a cria, e é por isso que o porto de resolução é injetado no teste, não montado no serviço.
     const regra = await client.checklistApplicabilityRule.create({
@@ -320,6 +322,10 @@ async function comCenario(
       resolveApplicableChecklists: async () => [
         { role: "collection", templateId: cenario.templateColeta, ruleId: cenario.ruleId },
       ],
+      resolveCreationReach: async () => ({
+        organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set(),
+      }),
+      listActiveYards: async () => [{ id: yardId, name: "Pátio sintético" }],
     });
 
     await callback({
@@ -426,6 +432,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_applicability_rules WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM checklist_templates WHERE tenant_id = '${tenantId}'::uuid`);
+    for (const tabela of ["user_access_scopes", "yards", "branches"]) await tx.$executeRawUnsafe(`DELETE FROM ${tabela} WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });

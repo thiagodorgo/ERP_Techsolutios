@@ -16,6 +16,7 @@ import {
   runHarnessDdl,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-O6R-09 · fatia 6 (item fundido pelo dono, `D-PORTAO-3-RECOMENDACOES-1111` Q1 (c); emenda 1 §3 e emenda 1.1) —
 // aprovar o orçamento reserva o orçamento, cria a OS com o evento `work_order_created` (e as vistorias) e grava o
@@ -302,6 +303,7 @@ async function montarCenario(connection: string) {
   const tenantId = tenant.id;
   assert.match(tenantId, UUID);
   const gestor = await admin.user.create({ data: { tenant_id: tenantId, name: `Gestor ${sufixo}`, email: `b-o6r-09-quote-${sufixo}@example.com` } });
+  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
   const catalogo = async (nome: string, requiresDestination: boolean): Promise<string> =>
     (await sql("INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, $3) RETURNING id::text", [tenantId, nome, requiresDestination]))[0].id;

@@ -19,7 +19,7 @@ export interface WorkOrderTimeseriesRepository {
 export class InMemoryWorkOrderTimeseriesRepository implements WorkOrderTimeseriesRepository {
   async getTimeseries(input: WorkOrderTimeseriesInput): Promise<WorkOrderTimeseriesResult> {
     const repository = getMemoryWorkOrderRepositoryForTests();
-    const result = await repository.list({ tenantId: input.tenantId, limit: FULL_SCAN_LIMIT, offset: 0 });
+    const result = await repository.list({ ...input.readScope, tenantId: input.tenantId, limit: FULL_SCAN_LIMIT, offset: 0 });
 
     const rows: WorkOrderTimeseriesRow[] = result.items.map((workOrder) => ({
       status: workOrder.status,

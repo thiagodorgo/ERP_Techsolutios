@@ -40,6 +40,8 @@ if (!connection) {
       const usuario = (nome: string) =>
         admin.user.create({ data: { tenant_id: tenant.id, name: `${nome} ${sufixo}`, email: `b-aprov-restart-${nome}-${sufixo}@example.com` } });
       const [gestor, decisor] = [await usuario("gestor"), await usuario("decisor")];
+      // B-SEG-OS-PATIO — a OS daqui não tem pátio: quem a lê e decide é quem tem a empresa inteira gravada.
+      for (const { id } of [gestor, decisor]) await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: id, scope_type: "ORGANIZATION", created_by: id, updated_by: id } });
       const os = await admin.workOrder.create({
         data: { tenant_id: tenant.id, code: `WO-BAPROV-${sufixo}`, title: "OS B-APROV reinício", customer_name: "Cliente B-APROV", status: "in_progress" },
       });
