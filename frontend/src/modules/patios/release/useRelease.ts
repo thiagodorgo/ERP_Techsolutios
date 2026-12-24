@@ -6,6 +6,8 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
+import { getLegacyGate } from "../legacy-billing/legacy-billing.service";
+import type { LegacyGate } from "../legacy-billing/legacy-billing.types";
 import { mergeReleaseCheck, SCREEN_OPERATION_DENIED_MESSAGE } from "./release.adapter";
 import { getRelease } from "./release.service";
 import type { ReleaseCheckDto, ReleaseDto } from "./release.types";
@@ -130,4 +132,32 @@ export function useRelease(processId: string | undefined) {
     reload,
     applyCheck,
   };
+}
+
+/**
+ * B-LEG-M03-04c — a conferência do que o sistema antigo já cobrou, para abrir ou fechar os gestos da saída definitiva.
+ * `view` nulo depois de lido = não deu para confirmar: a saída fica fechada, com nova tentativa.
+ */
+export function useLegacyBilledPeriod(processId: string) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const token = session?.accessToken;
+  const identity = `${activeContext?.tenantId ?? ""}/${processId}`;
+  const [entry, setEntry] = useState<{ readonly identity: string; readonly view: LegacyGate | null } | null>(null);
+  const gate = useRef(createLatestRequestGate()).current;
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (!activeContext?.tenantId) return;
+    const ticket = gate.begin();
+    const { tenantId, branchId, role, permissions } = activeContext;
+    const view = await getLegacyGate({ token, tenantId, branchId, role, permissions }, processId).catch(() => null);
+    if (gate.isLatest(ticket)) setEntry({ identity, view });
+  }, [activeContext, gate, identity, processId, token]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const current = entry?.identity === identity ? entry : null;
+  return { view: current?.view ?? null, loaded: current !== null, reload };
 }

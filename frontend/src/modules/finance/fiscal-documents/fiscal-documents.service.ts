@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
-import { adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, type FiscalProcessSummary } from "./fiscal-documents.adapter";
+import { apiBlobRequest, apiRequest } from "../../../services/api/client";
+import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, type FiscalProcessSummary } from "./fiscal-documents.adapter";
 import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
 
 // B-NFSE-TELA (F2) — cada função é a rota REAL de `src/modules/fiscal/fiscal.routes.ts`. Todo filtro vai ao servidor; o
@@ -70,6 +70,16 @@ export async function issueNfse(
 ): Promise<{ readonly id: string; readonly status: FiscalDocumentStatus }> {
   const path = `/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse`;
   return adaptIssuedDocument(await apiRequest<unknown>(path, { ...context, method: "POST", body: { recipientRole: body.recipientRole, client_action_id: body.clientActionId, ...(body.reissue === true ? { reissue: true } : {}) } }));
+}
+
+/**
+ * O arquivo oficial da nota de UM serviço, repassado pelo servidor. Só passa se for mesmo um PDF: página de erro ou
+ * arquivo vazio nunca vira "nota". O tipo é fixado aqui, para a aba nunca interpretar os bytes como outra coisa.
+ */
+export async function fetchNfsePdf(context: FiscalApiContext, target: { readonly processId: string; readonly chargeId: string }): Promise<Blob> {
+  const file = await apiBlobRequest(`/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/pdf`, context);
+  if (file.contentType?.split(";")[0]!.trim().toLowerCase() !== "application/pdf" || file.blob.size === 0) throw new FiscalContractError("arquivo da nota inválido");
+  return new Blob([file.blob], { type: "application/pdf" });
 }
 
 /** Teto de processos por pedido de resumo (o servidor aceita 1..100). */

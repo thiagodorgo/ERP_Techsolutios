@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-balcao-caixa-db.test.ts",
+  "destination": "postgres",
+  "reason": "Fatia C1a (B-FECHA-BALCAO-CAIXA): prova permissão com token de sessão real, escopo de pátio e conta de quem atende, nomes no recebimento e corridas de abertura, fechamento e recebimento contra Postgres real, com papel efêmero NOSUPERUSER NOBYPASSRLS."
+}

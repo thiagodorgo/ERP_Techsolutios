@@ -112,6 +112,7 @@ export type YardsFilters = {
   readonly isActive: YardActiveFilter;
   readonly missingFiscal?: boolean;
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type YardsApiContext = {

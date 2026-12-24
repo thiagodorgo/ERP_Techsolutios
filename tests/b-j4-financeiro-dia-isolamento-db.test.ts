@@ -30,6 +30,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const TITULO = "[J4-ISO] isolamento A×B e guarda do estorno sob papel NOSUPERUSER NOBYPASSRLS";
@@ -138,6 +139,7 @@ if (!connectionString) {
             roleId,
           );
         }
+        await concederOrganizacao(admin, tid, userId); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
         return userId;
       };
       const users = {
@@ -395,6 +397,7 @@ if (!connectionString) {
       await quiet("DELETE FROM user_permission_grants WHERE tenant_id IN ($1::uuid, $2::uuid)", ...tenants);
       await quiet("DELETE FROM financial_entries WHERE tenant_id IN ($1::uuid, $2::uuid) AND reversal_of IS NOT NULL", ...tenants);
       await quiet("DELETE FROM financial_entries WHERE tenant_id IN ($1::uuid, $2::uuid)", ...tenants);
+      for (const tenantId of tenants) await limparMontagem(admin, tenantId).catch(() => undefined);
       await quiet("DELETE FROM financial_titles WHERE tenant_id IN ($1::uuid, $2::uuid)", ...tenants);
       await quiet("DELETE FROM financial_accounts WHERE tenant_id IN ($1::uuid, $2::uuid)", ...tenants);
       await quiet("DELETE FROM user_role_assignments WHERE tenant_id IN ($1::uuid, $2::uuid)", ...tenants);

@@ -18,6 +18,7 @@ import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const migrationPath = new URL(
@@ -129,6 +130,7 @@ if (!connectionString) {
           userId,
           roleId,
         );
+        await concederOrganizacao(admin, tenantId, userId); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
         return userId;
       };
       const superAId = await makeUser(tenantIdA, "super-a", superLikeRoleId);
@@ -252,6 +254,7 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
       await admin.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id=$1::uuid", tenantIdA).catch(() => undefined);
+      for (const tenantId of [tenantIdA, tenantIdB]) await limparMontagem(admin, tenantId).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id=$1::uuid", tenantIdA).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM user_role_assignments WHERE tenant_id IN ($1::uuid, $2::uuid)", tenantIdA, tenantIdB).catch(() => undefined);
       await admin.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN ($1::uuid, $2::uuid, $3::uuid, $4::uuid)", superLikeRoleId, adminLikeRoleId, financeLikeRoleId, adminBRoleId).catch(() => undefined);

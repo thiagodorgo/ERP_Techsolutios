@@ -136,6 +136,11 @@ if (!databaseUrl) {
       tenantId,
     );
     await exec(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    // B-J4: receber em dinheiro no balcão exige caixa aberto no pátio.
+    await exec(
+      `INSERT INTO financial_cash_sessions (tenant_id, yard_id, account_id, opening_amount, opened_by) SELECT tenant_id, id, $1::uuid, 0, $2::uuid FROM yards WHERE tenant_id = $3::uuid`,
+      account, ao, tenantId,
+    );
     return { tenantId, yardX, yardY, profile, km, kmExtra, porValor, removal, table, account, op: { tenantId, userId: op }, ao: { tenantId, userId: ao } };
   }
 

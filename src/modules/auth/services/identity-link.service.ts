@@ -532,21 +532,9 @@ export class IdentityLinkService {
     });
   }
 
-  // POST /auth/password (B-USERS-ACESSO-SEG, S7 — ajuste 5 da crítica) — o PRÓPRIO usuário troca a
-  // senha, e o gancho abaixo deixa de ser inerte para esse caso (a troca pelo dono da conta; o RESET
-  // por administrador continua fora, ver a PAUSA do bloco). O ator é o do JWT (rota com
-  // attachAuthenticatedActor). Declarado e provado em tests/users-acesso-seg-troca-senha-db.test.ts:
-  //   1. prova da senha ATUAL do par do token, por user_id (nunca pelo e-mail), como tentativa
-  //      direcionada: errada incrementa e pode trancar (401); trancada → 423; fora da transação de
-  //      escrita, para o incremento sobreviver; usuário inativo → 403;
-  //   2. senha nova pela regra do cadastro (validateLocalPassword) e diferente da atual → senão 400;
-  //   3. o gancho, numa transação: hash novo (e a marca da P1 apagada — updatePassword), desvínculo do
-  //      par religado quando a identidade tem 2+ vínculos, e TODAS as sessões do par revogadas,
-  //      INCLUSIVE a atual. O token de acesso já emitido vale até expirar (até 15 min, D-USERS-2).
-  async changeOwnPassword(
-    actor: AuthenticatedActor,
-    input: { readonly currentPassword: string; readonly newPassword: string },
-  ): Promise<PasswordChangeHookResult> {
+  // A senha atual da PRÓPRIA pessoa, com o bloqueio por tentativas (a senha errada conta para toda a família). Serve à
+  // troca de senha e, desde B-CONFIGURACOES-USUARIO (F2), à ativação do segundo fator.
+  async verifyOwnPassword(actor: AuthenticatedActor, password: string): Promise<{ readonly email: string }> {
     const proof = await this.prisma.$transaction(async (tx) => {
       await setTenantRlsContext(tx, actor.tenantId);
 
@@ -570,7 +558,7 @@ export class IdentityLinkService {
         return { kind: "locked" as const };
       }
 
-      const matches = await this.verifyPasswordFn(input.currentPassword, credential.password_hash);
+      const matches = await this.verifyPasswordFn(password, credential.password_hash);
 
       if (!matches) {
         await this.chargeSharedPasswordFailure(tx, actor, credential.id);
@@ -608,6 +596,26 @@ export class IdentityLinkService {
         "Sua senha provisória venceu. Peça uma nova ao seu pátio.",
       );
     }
+
+    return { email: proof.email };
+  }
+
+  // POST /auth/password (B-USERS-ACESSO-SEG, S7 — ajuste 5 da crítica) — o PRÓPRIO usuário troca a
+  // senha, e o gancho abaixo deixa de ser inerte para esse caso (a troca pelo dono da conta; o RESET
+  // por administrador continua fora, ver a PAUSA do bloco). O ator é o do JWT (rota com
+  // attachAuthenticatedActor). Declarado e provado em tests/users-acesso-seg-troca-senha-db.test.ts:
+  //   1. prova da senha ATUAL do par do token, por user_id (nunca pelo e-mail), como tentativa
+  //      direcionada: errada incrementa e pode trancar (401); trancada → 423; fora da transação de
+  //      escrita, para o incremento sobreviver; usuário inativo → 403;
+  //   2. senha nova pela regra do cadastro (validateLocalPassword) e diferente da atual → senão 400;
+  //   3. o gancho, numa transação: hash novo (e a marca da P1 apagada — updatePassword), desvínculo do
+  //      par religado quando a identidade tem 2+ vínculos, e TODAS as sessões do par revogadas,
+  //      INCLUSIVE a atual. O token de acesso já emitido vale até expirar (até 15 min, D-USERS-2).
+  async changeOwnPassword(
+    actor: AuthenticatedActor,
+    input: { readonly currentPassword: string; readonly newPassword: string },
+  ): Promise<PasswordChangeHookResult> {
+    const proof = await this.verifyOwnPassword(actor, input.currentPassword);
 
     try {
       validateLocalPassword(input.newPassword, proof.email.trim().toLowerCase());

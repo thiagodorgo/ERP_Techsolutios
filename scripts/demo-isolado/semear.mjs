@@ -881,6 +881,8 @@ async function et6(ctx) {
     if (o.viatura) corpo.vehicle_id = ctx.ids.viaturas[normalizarPlaca(o.viatura)];
     if (o.equipe) corpo.team_id = ctx.ids.equipes[o.equipe];
     if (o.servico) corpo.service_catalog_id = ctx.ids.servicos[o.servico];
+    // Toda OS nasce com um patio responsavel: o primeiro da fixture.
+    if (f.patios?.length) corpo.yard_id = ctx.ids.patios[f.patios[0].nome];
     if (o.placa_atendida) corpo.service_details = { plate: normalizarPlaca(o.placa_atendida) };
     for (const [lado, prefixo] of [["origem", "service"], ["destino", "destination"]]) {
       const e = o[lado];

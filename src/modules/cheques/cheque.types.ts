@@ -40,6 +40,8 @@ export type Cheque = {
   readonly tenantId: string;
   readonly accountId: string;
   readonly titleId?: string;
+  readonly yardId?: string; // B-J4 — o lançamento da compensação e o da devolução herdam este pátio
+  readonly settlementBatchId?: string;
   readonly direction: string;
   readonly chequeNumber: string;
   readonly bank: string;
@@ -84,6 +86,8 @@ export const CHEQUE_FIELD_CLASS = {
   tenantId: "plain",
   accountId: "plain",
   titleId: "plain",
+  yardId: "plain",
+  settlementBatchId: "plain",
   direction: "plain",
   chequeNumber: "plain",
   bank: "plain",
@@ -134,6 +138,8 @@ export type CreateChequeInput = {
   readonly tenantId: string;
   readonly accountId: string;
   readonly titleId?: string;
+  readonly yardId?: string;
+  readonly settlementBatchId?: string; // só a baixa agrupada preenche
   readonly direction: string;
   readonly chequeNumber: string;
   readonly bank: string;
@@ -153,6 +159,7 @@ export type UpdateChequeInput = {
   readonly chequeNumber?: string;
   readonly bank?: string;
   readonly titleId?: string | null;
+  readonly yardId?: string; // só no 1º vínculo: o cheque sem pátio herda o do título
   readonly dueDate?: Date | null;
   readonly notes?: string | null;
   readonly updatedBy?: string;

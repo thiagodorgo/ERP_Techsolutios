@@ -7,6 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-O6R-09 · T15, REESCRITA pela Emenda 4 (P6) — enquanto a transação-mãe do despacho está aberta, nenhuma ida ao banco
 // do caminho usa outra conexão: o despacho conclui com o cliente GLOBAL de 1 conexão. A versão anterior media o semáforo
@@ -107,6 +108,7 @@ if (!connectionString) {
     const gestorId = await usuario("gestor");
     const tecA = await usuario("tec-a");
     const tecB = await usuario("tec-b");
+    await garantirPatioDaOs(admin, tenant.id, { userId: gestorId });
     const gestao = { tenantId: tenant.id, userId: gestorId, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]), explicitPermissions: true } as never;
     const os = (await ordensPrep.create(gestao, { title: `OS pool ${tag}` })).id;
     return { tenantId: tenant.id, gestao, despachos, despachosPrep, os, tecA, tecB };

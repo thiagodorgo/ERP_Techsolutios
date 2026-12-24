@@ -76,7 +76,7 @@ async function render(node: React.ReactElement, respond: (path: string) => Respo
 
 const releasePanel = (status: string, restrictions: readonly unknown[], kind?: string) =>
   render(h(LiberacaoPanel, { process: processWith(status, restrictions), statement: null, context: {}, onDone: () => undefined }), (path) =>
-    path.endsWith("/release") && kind ? json(200, { data: release(kind), checks: [] }) : json(404, { error: { code: "ERR", reason: "release_not_found" } }));
+    path.endsWith("/legacy-billed-period") ? json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } }) : path.endsWith("/release") && kind ? json(200, { data: release(kind), checks: [] }) : json(404, { error: { code: "ERR", reason: "release_not_found" } }));
 const auctionPanel = (status: string, restrictions: readonly unknown[]) =>
   render(h(AuctionPanel, { process: processWith(status, restrictions), context: { tenantId: "org-1", branchId: "fil-1", permissions: PERMISSIONS } as never, onDone: () => undefined }), () => json(200, auction(status)));
 const startButton = (container: MiniDomNode) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Iniciar liberação")[0]!;

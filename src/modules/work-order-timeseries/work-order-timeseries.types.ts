@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { WorkOrderListReadScope } from "../work-orders/work-order.types.js";
 
 // Série temporal de OS — AGREGADO READ-ONLY sobre work_orders que alimenta os GRÁFICOS TEMPORAIS reais do
 // Dashboard operacional ("telas que abrem números mostram gráficos temporais"). Por DIA (bucket) e janela,
@@ -30,6 +31,8 @@ export type WorkOrderTimeseriesWindow = {
 
 export type WorkOrderTimeseriesInput = {
   readonly tenantId: string;
+  // B-SEG-OS-PATIO (F2) — o recorte da lista de OS para quem pede; `{}` = organização inteira.
+  readonly readScope: WorkOrderListReadScope;
   readonly window: WorkOrderTimeseriesWindow;
 };
 

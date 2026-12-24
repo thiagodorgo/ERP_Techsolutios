@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -260,6 +261,7 @@ async function seedTenant(h: Harness, tag: string) {
   const user = await h.withTenantRls(client, tenant.id, (tx: any) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro replay", email: `replay-${marca}@example.com` } }),
   );
+  await concederOrganizacao(client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(client, tenant.id, (tx: any) =>
     tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${marca}`, kind: "cash", currency: "BRL", is_active: true } }),
   );
@@ -314,6 +316,7 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await client.$executeRawUnsafe("delete from financial_entries where tenant_id = $1::uuid", tenantId);
+      await limparMontagem(client, tenantId);
       await client.$transaction([
         client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
         client.$executeRawUnsafe("delete from financial_title_changes where tenant_id = $1::uuid", tenantId),

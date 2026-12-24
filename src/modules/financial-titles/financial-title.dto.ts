@@ -41,6 +41,7 @@ export function toFinancialTitleDto(title: FinancialTitle) {
     status: title.status,
     competencia: title.competencia,
     accountId: title.accountId ?? null,
+    yardId: title.yardId ?? null, // patio no detalhe
     workOrderId: title.workOrderId ?? null,
     serviceQuoteId: title.serviceQuoteId ?? null,
     // Ω4C PR-02 — proveniência de frota. sourceType é valor de NEGÓCIO; sourceId é o id da fonte no PRÓPRIO
@@ -82,6 +83,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       status: title.status,
       competencia: title.competencia,
       accountId: title.accountId ?? null,
+      yardId: title.yardId ?? null, // patio na lista
       // B-SAN3-12a (§4.7) — o nº da OS na linha da lista (a maquete marcava "falta"). Id do PRÓPRIO tenant.
       workOrderId: title.workOrderId ?? null,
       // B-LEG-M04-10 — a ORIGEM do título também na lista (a quitação do pátio grava `impound_process` + o id do ATO

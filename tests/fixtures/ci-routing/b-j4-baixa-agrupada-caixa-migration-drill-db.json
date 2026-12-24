@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-j4-baixa-agrupada-caixa-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migração em base própria: subida, carga por organização, prefixos e volta atrás exigem CREATE DATABASE no PostgreSQL."
+}

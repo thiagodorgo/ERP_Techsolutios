@@ -1,6 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
-import { adaptWorkOrderResponse, adaptWorkOrdersResponse, adaptWorkOrderTimelineResponse, hasWorkOrdersList } from "./work-orders.adapter";
+import { adaptWorkOrderResponse, adaptWorkOrdersResponse, adaptWorkOrderTimelineResponse, adaptWorkOrderYardOptions, hasWorkOrdersList } from "./work-orders.adapter";
 import type { WorkOrderAuditLog, WorkOrderAuditLogList } from "./audit-logs.types";
 import { adjustMockWorkOrderChecklists, getMockWorkOrderDetail, getMockWorkOrdersData, getMockWorkOrderTimeline } from "./work-orders.mock";
 import type {
@@ -20,6 +20,7 @@ import type {
   WorkOrderStatus,
   WorkOrderStatusPayload,
   WorkOrderUpdatePayload,
+  WorkOrderYardOption,
 } from "./work-orders.types";
 
 // B-SAN3-01 (P-008, item 4 do gate SAN3) — este service NÃO fabrica mais OS quando o backend recusa ou responde
@@ -80,6 +81,17 @@ export async function createWorkOrder(context: WorkOrdersApiContext, payload: Wo
     body: payload,
   });
   return requireWorkOrder(response);
+}
+
+/**
+ * Pátios que ESTA pessoa pode pôr numa OS nova (criar, duplicar, aprovar orçamento): a mesma conta que o servidor usa
+ * para aceitar a gravação. Lança em qualquer falha, inclusive 2xx fora do combinado: lista vazia é só a do servidor.
+ */
+export async function listWorkOrderYardOptions(context: WorkOrdersApiContext): Promise<WorkOrderYardOption[]> {
+  if (isMockMode()) return [{ id: "mock-yard-1", name: "Pátio Central" }];
+  const yards = adaptWorkOrderYardOptions(await apiRequest<unknown>("/work-orders/options/yards", context));
+  if (!yards) throw new Error("invalid_yard_options_response");
+  return yards;
 }
 
 export async function getWorkOrderFromApi(context: WorkOrdersApiContext, workOrderId: string): Promise<WorkOrderDetailResult> {
@@ -201,6 +213,7 @@ export async function duplicateWorkOrder(
       copy_comments: payload.copyComments ?? false,
       copy_checklist: payload.copyChecklist ?? false,
       client_action_id: payload.clientActionId,
+      yard_id: payload.yardId || undefined,
     },
   });
   const duplicated = adaptWorkOrderResponse(response);

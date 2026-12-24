@@ -7,6 +7,11 @@ export * from "./financial-entry.types.js";
 export * from "./financial-entry.validators.js";
 export * from "./financial-abatement.types.js";
 export * from "./financial-abatement.repository.js";
+export * from "./financial-settlement-batch.types.js";
+export * from "./financial-settlement-batch.repository.js";
+export * from "./financial-settlement-batch.service.js";
+export * from "./financial-settlement-batch.controller.js";
+export * from "./financial-settlement-batch.routes.js";
 // B-LEG-M04-03a (§5.1) — listas de liquidações (Recebidos/Pagos), só leitura.
 export * from "./financial-settlement.controller.js";
 export * from "./financial-settlement.dto.js";

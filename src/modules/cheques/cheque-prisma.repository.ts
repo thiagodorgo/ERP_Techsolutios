@@ -31,6 +31,8 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
           tenant_id: input.tenantId,
           account_id: input.accountId,
           title_id: input.titleId ?? null,
+          yard_id: input.yardId ?? null,
+          settlement_batch_id: input.settlementBatchId ?? null,
           direction: input.direction,
           cheque_number: input.chequeNumber,
           bank: input.bank,
@@ -79,6 +81,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
           cheque_number: input.chequeNumber,
           bank: input.bank,
           title_id: input.titleId,
+          yard_id: input.yardId,
           due_date: input.dueDate,
           notes: input.notes,
           updated_by: input.updatedBy,
@@ -250,6 +253,8 @@ function mapRecord(record: {
   readonly tenant_id: string;
   readonly account_id: string;
   readonly title_id: string | null;
+  readonly yard_id: string | null;
+  readonly settlement_batch_id: string | null;
   readonly direction: string;
   readonly cheque_number: string;
   readonly bank: string;
@@ -272,6 +277,8 @@ function mapRecord(record: {
     tenantId: record.tenant_id,
     accountId: record.account_id,
     titleId: record.title_id ?? undefined,
+    yardId: record.yard_id ?? undefined,
+    settlementBatchId: record.settlement_batch_id ?? undefined,
     direction: record.direction,
     chequeNumber: record.cheque_number,
     bank: record.bank,

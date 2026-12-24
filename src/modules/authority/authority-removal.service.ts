@@ -5,6 +5,7 @@ import {
   type PortalAccessLogRepository,
 } from "../portal-shared/index.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
+import type { RemovalRefusalNotice, RemovalRefusalReason } from "./authority-removal-refusal.notice.js";
 import type {
   AuthorityRemovalConsumptionPort,
   AuthorityRemovalRepository,
@@ -28,6 +29,8 @@ export type AuthorityRemovalDeps = {
   readonly sessionSecret: string; // PORTAL_AUTHORITY_SESSION_SECRET (≠ owner ≠ ERP)
   readonly minLatencyMs: number; // piso constante — normaliza timing
   readonly now?: () => number;
+  // Avisa a empresa do pedido recusado. Nunca lança: falha do aviso não muda a resposta ao órgão.
+  readonly refusalNotice?: RemovalRefusalNotice;
 };
 
 // `ok` = solicitação processada (originada | enfileirada | duplicada — todas genéricas). session_invalid (401) é
@@ -35,7 +38,9 @@ export type AuthorityRemovalDeps = {
 export type AuthorityRemovalResult =
   | { readonly kind: "ok" }
   | { readonly kind: "session_invalid" }
-  | { readonly kind: "rate_limited" };
+  | { readonly kind: "rate_limited" }
+  // O pedido NÃO foi registrado. Depende só da unidade de quem pede: não diz nada sobre a placa.
+  | { readonly kind: RemovalRefusalReason };
 
 function truncateUa(userAgent: string | undefined): string | undefined {
   if (!userAgent) return undefined;
@@ -93,8 +98,9 @@ export class AuthorityRemovalService {
     }
 
     // (4) Escrita ATÔMICA: INSERT solicitação OPEN [partial-unique = anti-spam] + (catálogo resolvido → origina a
-    // OS(open) SISTEMA na MESMA tx; senão → enfileirada, work_order_id NULL). created/originated são INTERNOS.
-    await this.deps.removals.createRemoval({
+    // OS(open) SISTEMA na MESMA tx). Sem pátio ou sem catálogo → recusado, nada gravado. created/originated são INTERNOS.
+    const requestedAt = new Date(); // relógio do SERVIDOR (A-05) — corpo com requestedAt é ignorado
+    const written = await this.deps.removals.createRemoval({
       tenantId: this.deps.tenantId,
       credentialId: session.credentialId, // da SESSÃO, nunca do corpo
       plate: ctx.body.plate,
@@ -112,17 +118,39 @@ export class AuthorityRemovalService {
       authorityUnitId: consumption.authorityUnitId, // da credencial (server-side); nunca do corpo
       sessionRef: credKey.slice(0, 24), // ref OPACA (HMAC truncado); nunca a JWE
       removalServiceCatalogId: consumption.removalServiceCatalogId, // resolvido server-side (D-06)
-      requestedAt: new Date(), // relógio do SERVIDOR (A-05) — corpo com requestedAt é ignorado
+      requestedAt,
     });
-    // Resposta genérica em TODOS os desfechos (originada/enfileirada/duplicada) → sem oráculo.
+    if (written.rejected) return this.refuse(startMs, { ip, ua, credKey }, session.credentialId, ctx.body, requestedAt, written.rejected === "service_unavailable" ? "service_unavailable" : "yard_unavailable"); // CHAMADO-PATIO:resposta
+    // Resposta genérica nos demais desfechos (originada/enfileirada/duplicada) → sem oráculo.
     await this.log("AUTHORIZED", { ip, ua, credKey });
     return this.settle(startMs, { kind: "ok" });
+  }
+
+  // Recusado sem gravar: a empresa é avisada com a placa e o endereço, e o órgão lê que o pedido não foi registrado.
+  private async refuse(
+    startMs: number,
+    trail: { ip: string; ua?: string; credKey?: string },
+    credentialId: string,
+    body: RemovalRequestBody,
+    refusedAt: Date,
+    reason: RemovalRefusalReason,
+  ): Promise<AuthorityRemovalResult> {
+    await this.deps.refusalNotice?.({
+      tenantId: this.deps.tenantId,
+      credentialId,
+      plate: body.plate,
+      address: body.address ?? body.locationNote,
+      refusedAt,
+      reason,
+    });
+    await this.log(reason === "service_unavailable" ? "REMOVAL_UNAVAILABLE" : "YARD_UNAVAILABLE", trail);
+    return this.settle(startMs, { kind: reason });
   }
 
   // 1 linha no PortalAccessLog (I10). §2.8: só ip_hash + ua truncada + credKey (HMAC do credentialId) — NUNCA a
   // placa/legalBasis/credentialId/tenant_id/OS id. process_id sempre ausente (a solicitação não amarra um processo).
   private async log(
-    outcome: "AUTHORIZED" | "SESSION_INVALID" | "RATE_LIMITED",
+    outcome: "AUTHORIZED" | "SESSION_INVALID" | "RATE_LIMITED" | "YARD_UNAVAILABLE" | "REMOVAL_UNAVAILABLE",
     ctx: { ip: string; ua?: string; credKey?: string },
   ): Promise<void> {
     await this.deps.accessLog.append({

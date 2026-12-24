@@ -15,6 +15,7 @@ import {
   createPrismaRemovalCatalogResolver,
   getMemoryAuthorityRemovalRepository,
 } from "./authority-removal.repository.js";
+import { createRemovalRefusalNotice, readRemovalRefusalAudience, type RemovalRefusalNotice } from "./authority-removal-refusal.notice.js";
 import { AuthorityRemovalService } from "./authority-removal.service.js";
 import type {
   AuthorityRemovalConsumptionPort,
@@ -40,6 +41,7 @@ async function buildAccessLog(): Promise<PortalAccessLogRepository> {
 async function buildParts(): Promise<{
   consumption: AuthorityRemovalConsumptionPort;
   removals: AuthorityRemovalRepository;
+  refusalNotice?: RemovalRefusalNotice;
 }> {
   if (env.CORE_SAAS_PERSISTENCE === "prisma") {
     const { prisma } = await import("../../database/prisma.js");
@@ -50,7 +52,11 @@ async function buildParts(): Promise<{
       createPrismaRemovalCatalogResolver(prisma),
     );
     const removals = new PrismaAuthorityRemovalRepository(prisma);
-    return { consumption, removals };
+    const refusalNotice = createRemovalRefusalNotice({
+      readAudience: readRemovalRefusalAudience(prisma),
+      notifications: async () => (await import("../notifications/notification.service.js")).createDefaultNotificationService(),
+    });
+    return { consumption, removals, refusalNotice };
   }
   // memory/dev: credencial do singleton compartilhado; catálogo fail-closed (null ⇒ enfileira). removals =
   // singleton compartilhado (getMemoryAuthorityRemovalRepository) — o runtime de authority-release-approval
@@ -69,7 +75,7 @@ export function getMemoryAuthorityRemovalRepositoryForTests(): InMemoryAuthority
 
 export async function createDefaultAuthorityRemovalService(): Promise<AuthorityRemovalService> {
   singleton ??= (async () => {
-    const [{ consumption, removals }, accessLog] = await Promise.all([buildParts(), buildAccessLog()]);
+    const [{ consumption, removals, refusalNotice }, accessLog] = await Promise.all([buildParts(), buildAccessLog()]);
     return new AuthorityRemovalService({
       tenantId: env.PORTAL_TENANT_ID,
       consumption,
@@ -79,6 +85,7 @@ export async function createDefaultAuthorityRemovalService(): Promise<AuthorityR
       logSecret: env.PORTAL_LOG_SECRET,
       sessionSecret: env.PORTAL_AUTHORITY_SESSION_SECRET,
       minLatencyMs: AUTHORITY_REMOVAL_MIN_LATENCY_MS,
+      refusalNotice,
     });
   })();
   return singleton;

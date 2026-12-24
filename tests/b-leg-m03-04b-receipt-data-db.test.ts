@@ -21,6 +21,7 @@ import express from "express";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { JPEG_BYTES, PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
@@ -164,6 +165,7 @@ if (!connectionString) {
     // B-GRV-PATIO-INTEGRACOES (CA-05, da main): a baixa manual só entra na conta cadastrada do pátio do processo. Só
     // arranjo: a conta do teste é a cadastrada em todos os pátios da organização.
     await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     // Entrada efetiva 10/03/2026 03:30 UTC = 09/03/2026 23:30 em Manaus; a declarada (01/03) nunca entra no recibo.
     const process = (yardId: string | null) =>
       one(

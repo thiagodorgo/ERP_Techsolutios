@@ -200,6 +200,9 @@
   "GET /api/v1/financial-accounts/:financialAccountId/statement": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-cash-sessions/current": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-categories": {
     "classe": "NAO-ALCANCADA"
   },
@@ -585,7 +588,16 @@
   "GET /api/v1/me/account": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/me/photo": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/me/preferences": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/security": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/sessions": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me/tenants": {
@@ -1117,11 +1129,20 @@
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:MOTCANX"
   },
+  "GET /api/v1/work-orders/options/yards": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/yard-areas/:areaId": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/yard-areas/:areaId/spots": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/yard-cash-sessions": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/yard-cash-sessions/:cashSessionId": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/yard-spots/:spotId": {
     "classe": "SEM-DADO-DE-OS"

@@ -345,6 +345,8 @@ export type AccrualParamsSource = {
   readonly dailyFreeAllowance?: number | null;
   readonly dailyItemCap?: number | null;
   readonly legacyBilledThrough?: string | null;
+  // B-PAGOU-PARA-DIARIA — quitou tudo: nenhuma diária nasce depois deste instante.
+  readonly dailyPaidStopAt?: Date;
 };
 
 // B-LEG-M03-03a (R-6/A-06) — CONSTRUTOR ÚNICO dos parâmetros do motor: todo ponto que chama o motor monta
@@ -353,9 +355,11 @@ export function buildAccrualParams(ctx: AccrualParamsSource, asOf: Date): Accrua
   if (!ctx.enteredAt) {
     throw new Error("buildAccrualParams: context without enteredAt (t0)");
   }
+  const paidStop = ctx.dailyPaidStopAt;
+  const effectiveAsOf = paidStop && paidStop.getTime() < asOf.getTime() ? paidStop : asOf; // PAID_STOP_CAPS_AS_OF
   return {
     t0: ctx.enteredAt,
-    asOf,
+    asOf: effectiveAsOf,
     timezone: ctx.timezone,
     model: ctx.model,
     cap: ctx.cap,

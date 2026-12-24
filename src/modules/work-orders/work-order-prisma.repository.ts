@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
 import type {
   AssignWorkOrderFromDispatchInput,
@@ -33,6 +35,23 @@ import type { TowIntakePayload } from "./work-order.tow-intake.js";
 import { assignedToActorOperatorIds, hasInvoicedItemsError, towIntakePayloadMismatch } from "./work-order.types.js";
 import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import { workOrderYardReadWhere } from "./work-order-yard-scope.js";
+import {
+  CREATE_CODE_ATTEMPTS,
+  isCreateReceiptCollision,
+  isCreateWaitExpired,
+  isWorkOrderCodeCollision,
+  violatedUniqueKey,
+  WORK_ORDER_CREATE_ACTION_TYPE,
+  WorkOrderCreateAlreadyClaimedError,
+  workOrderCreateBusyError,
+  yardNotAvailableError,
+  yardRequiredError,
+  type ClaimCreateReceiptInput,
+  type CompleteCreateReceiptInput,
+  type ConfirmCreationYardInput,
+  type WorkOrderCreateReceipt,
+  type WorkOrderCreateUnit,
+} from "./work-order-create-unit.js";
 import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
 import {
@@ -62,6 +81,10 @@ import {
 } from "./work-order-checklists.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+// O pátio da OS com o nome: o gravado nela e, nas de antes, o padrão da unidade do órgão.
+const yardRef = { select: { id: true, name: true } } as const;
+const withYard = { yard: yardRef, authority_unit: { select: { default_yard: yardRef } } } as const;
 
 export class PrismaWorkOrderRepository implements WorkOrderRepository {
   constructor(
@@ -111,11 +134,76 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       if (isIdempotencyConflict(error)) {
         throw duplicateWorkOrderError();
       }
+      if (isCreateWaitExpired(error)) throw workOrderCreateBusyError();
       throw error;
     }
   }
 
+  // B-REQUISITOS-DE-CRIACAO (F1) — a unidade da criação. A TRANSAÇÃO é a do invólucro (`RlsPrismaWorkOrderRepository`), como
+  // no pedido de campo: sem `$transaction` interno. A espera por trava tem prazo curto; passado ele, nada foi gravado.
+  async runCreateUnit<T>(_tenantId: string, work: (unit: WorkOrderCreateUnit) => Promise<T>): Promise<T> {
+    await this.limitLockWait();
+    return work(this);
+  }
+
+  private async limitLockWait(): Promise<void> {
+    await this.client.$executeRaw`SET LOCAL lock_timeout = '2000ms'`;
+  }
+
+  // O pátio foi escolhido antes da transação; aqui ele é conferido de novo, sob trava, até a OS estar gravada. Quem tira o
+  // alcance ou o perfil prende a linha da pessoa, e quem desativa o pátio prende a do pátio: ou a retirada confirma antes e a
+  // OS não nasce, ou ela espera a OS nascer. Ordem da casa: pátio, depois pessoa. As travas são de leitura: duas criações não
+  // se esperam.
+  async confirmCreationYard({ tenantId, actorUserId, yardId }: ConfirmCreationYardInput): Promise<void> {
+    if (!yardId) throw yardRequiredError();
+    if (!isWorkOrderUuid(actorUserId)) throw yardNotAvailableError();
+    try {
+      await this.limitLockWait();
+      const yards = await this.client.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid AND active = true FOR SHARE`; // OS-PATIO-CRIA:trava-patio
+      if (yards.length === 0) throw yardNotAvailableError();
+      const people = await this.client.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${actorUserId}::uuid FOR SHARE`; // OS-PATIO-CRIA:trava-pessoa
+      if (people.length === 0) throw yardNotAvailableError();
+      const reach = await readEffectiveReachInTx(this.client, { tenantId, userId: actorUserId });
+      if (!canAccessRequiredYard(reach, yardId)) throw yardNotAvailableError(); // OS-PATIO-CRIA:confirma-alcance
+    } catch (error) {
+      throw isCreateWaitExpired(error) ? workOrderCreateBusyError() : error;
+    }
+  }
+
+  async findCreateReceipt(tenantId: string, receiptKey: string): Promise<WorkOrderCreateReceipt | undefined> {
+    const receipt = await this.client.mobileActionReceipt.findUnique({
+      where: { tenant_id_client_action_id: { tenant_id: tenantId, client_action_id: receiptKey } },
+      select: { actor_user_id: true, result_ref: true },
+    });
+    return receipt ? { actorUserId: receipt.actor_user_id, resultRef: receipt.result_ref } : undefined;
+  }
+
+  // O recibo entra antes da OS: a chave única põe dois envios iguais em fila, e o segundo encontra o do primeiro.
+  async claimCreateReceipt(input: ClaimCreateReceiptInput): Promise<void> {
+    const data = {
+      tenant_id: input.tenantId,
+      client_action_id: input.receiptKey,
+      actor_user_id: input.actorUserId,
+      action_type: WORK_ORDER_CREATE_ACTION_TYPE,
+    };
+    try {
+      await this.client.mobileActionReceipt.create({ data }); // OS-PATIO-CRIA:recibo
+    } catch (error) {
+      if (isCreateReceiptCollision(error)) throw new WorkOrderCreateAlreadyClaimedError();
+      throw error;
+    }
+  }
+
+  async completeCreateReceipt(input: CompleteCreateReceiptInput): Promise<void> {
+    const { count } = await this.client.mobileActionReceipt.updateMany({
+      where: { tenant_id: input.tenantId, client_action_id: input.receiptKey, actor_user_id: input.actorUserId, result_ref: null },
+      data: { result_ref: input.resultRef, processed_at: new Date() },
+    });
+    if (count !== 1) throw new Error("The work order creation receipt is not pending in this transaction.");
+  }
+
   private async insert(input: CreateWorkOrderInput): Promise<WorkOrder> {
+    if (!input.yardId) throw yardRequiredError(); // OS-PATIO-CRIA:repositorio
     // CHECKLIST P1 PR-04c-A — ESPELHO na origem: com junção no create, `checklist_id`/`checklist_snapshot` são
     // DERIVADOS da linha primária, nunca do corpo. Ordem + N linhas ficam na MESMA transação porque todo
     // caminho público entra por `RlsPrismaWorkOrderRepository`, que envolve a chamada inteira em
@@ -148,6 +236,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         removal_tow_type: input.removalTowType ?? null,
         removal_requested_at: input.removalRequestedAt ?? null,
         authority_unit_id: input.authorityUnitId ?? null,
+        yard_id: input.yardId,
         priority: input.priority,
         status: input.status ?? "open",
         assigned_operator_id: input.assignedOperatorId ?? null,
@@ -396,11 +485,13 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
       cursorMode
         ? this.client.workOrder.findMany({
             where: input.cursorId ? { ...where, id: { lt: input.cursorId } } : where,
+            include: withYard,
             orderBy: [{ id: "desc" }],
             take: input.limit,
           })
         : this.client.workOrder.findMany({
             where,
+            include: withYard,
             orderBy: [
               { created_at: "desc" },
               { code: "desc" },
@@ -427,6 +518,7 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         tenant_id: tenantId,
         id: workOrderId,
       },
+      include: withYard,
     });
 
     return workOrder ? mapWorkOrderRecord(workOrder) : undefined;
@@ -988,6 +1080,24 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaWorkOrderRepository(tx).create(input));
   }
 
+  // B-REQUISITOS-DE-CRIACAO (F1) — a criação sob RLS, numa transação só. Com ela mais longa, duas criações ao mesmo tempo
+  // podem calcular o mesmo número de OS: a que perde recomeça a unidade inteira, porque nada dela foi gravado.
+  async runCreateUnit<T>(tenantId: string, work: (unit: WorkOrderCreateUnit) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaWorkOrderRepository(tx).runCreateUnit(tenantId, work));
+      } catch (error) {
+        const collided = isWorkOrderCodeCollision(error);
+        if (collided && attempt < CREATE_CODE_ATTEMPTS) continue;
+        throw collided || isCreateWaitExpired(error) ? workOrderCreateBusyError() : error;
+      }
+    }
+  }
+
+  findCreateReceipt(tenantId: string, receiptKey: string): Promise<WorkOrderCreateReceipt | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaWorkOrderRepository(tx).findCreateReceipt(tenantId, receiptKey));
+  }
+
   list(input: ListWorkOrdersInput): Promise<ListWorkOrdersResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaWorkOrderRepository(tx).list(input));
   }
@@ -1187,6 +1297,19 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
   };
 }
 
+type YardRef = { readonly id: string; readonly name: string };
+
+// As escritas devolvem a OS sem as relações: sem pátio próprio, não dá para dizer que ela não tem pátio, e o campo fica fora.
+function mapYard(record: {
+  readonly yard_id: string | null;
+  readonly yard?: YardRef | null;
+  readonly authority_unit?: { readonly default_yard: YardRef | null } | null;
+}): Pick<WorkOrder, "yardId" | "yardName"> {
+  if (record.yard === undefined) return record.yard_id ? { yardId: record.yard_id } : {};
+  const yard = record.yard ?? record.authority_unit?.default_yard ?? null;
+  return { yardId: yard?.id ?? null, yardName: yard?.name ?? null };
+}
+
 function mapWorkOrderRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
@@ -1217,6 +1340,9 @@ function mapWorkOrderRecord(record: {
   readonly removal_tow_type: string | null;
   readonly removal_requested_at: Date | null;
   readonly authority_unit_id: string | null;
+  readonly yard_id: string | null;
+  readonly yard?: YardRef | null;
+  readonly authority_unit?: { readonly default_yard: YardRef | null } | null;
   readonly priority: string;
   readonly status: string;
   readonly assigned_operator_id: string | null;
@@ -1275,6 +1401,7 @@ function mapWorkOrderRecord(record: {
     removalTowType: record.removal_tow_type ?? undefined,
     removalRequestedAt: record.removal_requested_at ?? undefined,
     authorityUnitId: record.authority_unit_id ?? undefined,
+    ...mapYard(record),
     priority: record.priority as WorkOrderPriority,
     status: record.status as WorkOrderStatus,
     assignedOperatorId: record.assigned_operator_id ?? undefined,
@@ -1463,23 +1590,13 @@ function mapWorkOrderAssignmentRecord(record: {
 // (work_orders_idem_key / client_action_id). Qualquer outro unique (ex.: tenant_id+code) sobe cru.
 function isIdempotencyConflict(error: unknown): boolean {
   if (!isPrismaError(error, "P2002")) return false;
-  const target = uniqueConstraintTarget(error);
+  const target = violatedUniqueKey(error);
 
   return target.includes("client_action_id") || target.includes("work_orders_idem_key");
 }
 
 function isPrismaError(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === code;
-}
-
-// O meta.target do P2002 vem como lista de campos OU como nome do índice, conforme o caso.
-function uniqueConstraintTarget(error: unknown): string {
-  const meta = (error as { readonly meta?: { readonly target?: unknown } }).meta;
-  const target = meta?.target;
-
-  if (Array.isArray(target)) return target.join(",");
-
-  return typeof target === "string" ? target : "";
 }
 
 function decimalToNumber(value: unknown): number | undefined {

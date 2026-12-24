@@ -73,10 +73,11 @@ class MemoryTarget implements M09ProjectionTarget {
     const id = await this.resolveMap(sourceTable, sourceKey, "AuthorityUnit");
     return id ? this.units.get(id) ?? null : null;
   }
-  async ensureAuthorityUnit(input: { sourceTable: string; sourceKey: string; name: string }): Promise<{ id: string }> {
+  async ensureAuthorityUnit(input: { sourceTable: string; sourceKey: string; name: string; defaultYardId: string | null }): Promise<{ id: string }> {
     const existing = await this.resolveMap(input.sourceTable, input.sourceKey, "AuthorityUnit");
     if (existing) return { id: existing };
     const id = `unit-${input.sourceTable}-${input.sourceKey}`;
+    if (input.defaultYardId) this.unitYards.set(id, { id: input.defaultYardId, active: true });
     this.units.set(id, { id, name: input.name });
     return { id };
   }
@@ -125,6 +126,10 @@ class MemoryTarget implements M09ProjectionTarget {
     const id = `credential-${input.sourceKey}`;
     this.credentials.set(id, { id, status: input.status, passwordHash: input.passwordHash });
     return { id };
+  }
+  unitYards = new Map<string, { id: string; active: boolean }>();
+  resolveUnitYard(unitId: string): Promise<{ id: string; active: boolean } | null> {
+    return Promise.resolve(this.unitYards.get(unitId) ?? null);
   }
   async ensureRemovalCall(input: { call: { sourceKey: string; code: string; driverPosition: Record<string, string | null> }; driverUserId: string | null }): Promise<{ workOrderId: string; dispatchEventId: string | null }> {
     const existing = await this.resolveMap("atendimento", input.call.sourceKey, "WorkOrder");
