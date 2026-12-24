@@ -32,6 +32,11 @@ type LocalAuthCredentialRepositoryLike = {
     email: string,
     tenantId: string,
   ): Promise<LocalAuthCredentialRecord | null>;
+  // B-SEG-2FA-PASSE (F3) — leitura com FOR UPDATE (serializa a corrida do contador no login).
+  findByEmailForTenantForUpdate?(
+    email: string,
+    tenantId: string,
+  ): Promise<LocalAuthCredentialRecord | null>;
   incrementFailedAttempts(id: string, tenantId: string): Promise<unknown>;
   markSuccessfulLogin(id: string, tenantId: string): Promise<unknown>;
 };
@@ -160,7 +165,9 @@ export class LocalAuthLoginService {
       };
     }
 
-    const credential = await this.credentials.findByEmailForTenant(email, tenantId);
+    const credential = this.credentials.findByEmailForTenantForUpdate
+      ? await this.credentials.findByEmailForTenantForUpdate(email, tenantId)
+      : await this.credentials.findByEmailForTenant(email, tenantId);
 
     if (!credential) {
       await this.recordLoginFailure(tenantId, email, "invalid_credentials", auditContext);
@@ -277,7 +284,9 @@ export class LocalAuthLoginService {
       return { ok: false, reason: "invalid_credentials" };
     }
 
-    const credential = await this.credentials.findByEmailForTenant(email, tenantId);
+    const credential = this.credentials.findByEmailForTenantForUpdate
+      ? await this.credentials.findByEmailForTenantForUpdate(email, tenantId)
+      : await this.credentials.findByEmailForTenant(email, tenantId);
 
     if (!credential) {
       return { ok: false, reason: "invalid_credentials" };

@@ -493,31 +493,36 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     assert.equal(row.locked_until, null);
   });
 
-  it("T-D4d dez erros concorrentes somam todos sem perder nenhum", async () => {
+  it("T-D4d dez erros concorrentes: só cinco conferem, o sexto em diante é recusado sem conferir", async () => {
     const pair = await freshPair("d");
     const issued = await issue(pair);
     const wrong = wrongCode(pair.secret, FIXED_NOW);
-    // 2 chamadas a findEnrollment por requisição (topo + verifyLoginSecondFactor) × 10 = 20.
-    armMfaCounterGate(20);
-    try {
-      const results = await Promise.all(
-        Array.from({ length: 10 }, () =>
-          security.verifyLoginChallenge(issued.challengeToken, wrong).then(
-            () => "ok" as const,
-            (error: unknown) => error,
-          ),
+    // B-SEG-2FA-PASSE (F3) — o novo contrato: a conferência roda sob a trava por par. Das 10 tentativas
+    // paralelas, as 4 primeiras conferem e erram (401), a 5ª arma a trava (423) e as 5 restantes são
+    // recusadas em 423 SEM conferir o código — o contador fica em 5, nunca em 10.
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        security.verifyLoginChallenge(issued.challengeToken, wrong).then(
+          () => "ok" as const,
+          (error: unknown) => error,
         ),
-      );
-      for (const result of results) {
-        assert.ok(result instanceof AccountSecurityError, "nenhum erro errado pode passar");
-      }
-      const row = await enrollmentOf(pair);
-      assert.equal(row.failed_attempts, 10, "10 falhas concorrentes => 10 incrementos, nenhum perdido");
-      assert.ok(row.locked_until instanceof Date);
-      assert.ok(Math.abs(row.locked_until.getTime() - (FIXED_NOW.getTime() + LOCKOUT_MS)) < 2000);
-    } finally {
-      disarmMfaCounterGate();
+      ),
+    );
+    for (const result of results) {
+      assert.ok(result instanceof AccountSecurityError, "nenhum erro errado pode passar");
     }
+    const lockedCount = results.filter(
+      (result) => result instanceof AccountSecurityError && result.reason === "second_factor_locked",
+    ).length;
+    const invalidCount = results.filter(
+      (result) => result instanceof AccountSecurityError && result.reason === "invalid_mfa_code",
+    ).length;
+    assert.equal(invalidCount, 4, "apenas as 4 primeiras conferem e erram");
+    assert.equal(lockedCount, 6, "a 5ª arma a trava e as demais são recusadas sem conferir");
+    const row = await enrollmentOf(pair);
+    assert.equal(row.failed_attempts, 5, "a trava limita em 5: nenhum incremento além do quinto");
+    assert.ok(row.locked_until instanceof Date);
+    assert.ok(Math.abs(row.locked_until.getTime() - (FIXED_NOW.getTime() + LOCKOUT_MS)) < 2000);
   });
 
   it("T-D4e dois acertos concorrentes com o mesmo passe criam exatamente uma sessão", async () => {

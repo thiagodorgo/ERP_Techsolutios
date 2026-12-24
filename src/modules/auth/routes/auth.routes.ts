@@ -510,7 +510,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
               ipAddress: request.ip,
               userAgent: readHeader(request.headers["user-agent"]),
             });
-            sendSecondFactorRequirement(response, requirement, challenge);
+            sendSecondFactorRequirement(response, requirement, challenge, "login");
             return;
           }
         } catch (error) {
@@ -701,7 +701,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
               ipAddress: request.ip,
               userAgent: readHeader(request.headers["user-agent"]),
             });
-            sendSecondFactorRequirement(response, requirement, challenge);
+            sendSecondFactorRequirement(response, requirement, challenge, "tenant_switch");
             return;
           }
         } catch (error) {
@@ -905,12 +905,30 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     if (!consumeSecondFactorIpBucket(request, response)) return;
     const body = isRecord(request.body) ? request.body : {};
     const challengeToken = readString(body.challengeToken ?? body.challenge_token);
+    const password = readString(body.password);
     if (!challengeToken) {
       response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Challenge is required." } });
       return;
     }
     try {
-      const result = await (await resolveAccountSecurityService()).startChallengeEnrollment(challengeToken);
+      const security = await resolveAccountSecurityService();
+      // B-SEG-2FA-PASSE (F1) — o cadastro forçado vindo da TROCA DE PÁTIO (sessão já aberta, sem a senha digitada
+      // agora) exige a senha ATUAL do par, com o mesmo bloqueio de 5 erros que conta na família. A origem gravada
+      // no desafio (`tenant_switch`) governa; no `login` a senha acabou de ser provada e não se pede de novo.
+      const challenge = await security.inspectLoginChallenge(challengeToken, "enroll");
+      if (challenge.origin === "tenant_switch") {
+        if (!password) {
+          response.status(400).json({ error: { code: "BAD_REQUEST", reason: "current_password_required", message: "Current password is required." } });
+          return;
+        }
+        try {
+          await (await resolveIdentityLinkService()).verifyPasswordForPair(challenge.tenantId, challenge.userId, password);
+        } catch (error) {
+          sendRouteError(response, error);
+          return;
+        }
+      }
+      const result = await security.startChallengeEnrollment(challengeToken);
       response.status(201).json({ data: { secret: result.secret, otpauth_uri: result.otpauthUri } });
     } catch (error) {
       sendAccountSecurityError(response, error);
@@ -1323,6 +1341,7 @@ function sendSecondFactorRequirement(
   response: Response,
   requirement: "verify" | "enroll",
   challenge: { readonly challengeToken: string; readonly expiresIn: number },
+  origin: "login" | "tenant_switch",
 ): void {
   response.setHeader("Cache-Control", "no-store");
   response.status(401).json({
@@ -1332,6 +1351,9 @@ function sendSecondFactorRequirement(
       message: requirement === "verify" ? "Second factor required." : "Second factor enrollment required.",
       challenge_token: challenge.challengeToken,
       challenge_expires_in: challenge.expiresIn,
+      // B-SEG-2FA-PASSE (F1) — a origem vai ao cliente para a tela saber se o cadastro forçado exige a senha
+      // (o `tenant_switch` vem de uma sessão já aberta; o `login` acabou de provar a senha).
+      challenge_origin: origin,
       ...(requirement === "verify" ? { methods: ["totp", "recovery_code"] } : {}),
     },
   });

@@ -105,6 +105,7 @@ type SecondFactorErrorBody = {
   readonly challenge_token?: string;
   readonly challenge_expires_in?: number;
   readonly methods?: readonly ("totp" | "recovery_code")[];
+  readonly challenge_origin?: string;
 };
 
 export class SecondFactorChallengeError extends Error {
@@ -129,6 +130,7 @@ export function readSecondFactorChallenge(error?: SecondFactorErrorBody): Second
     purpose: error.code === "MFA_REQUIRED" ? "verify" : "enroll",
     expiresIn: error.challenge_expires_in,
     methods: error.methods ?? [],
+    origin: error.challenge_origin === "tenant_switch" ? "tenant_switch" : "login",
   };
 }
 
@@ -165,11 +167,15 @@ export async function verifySecondFactorWithJwt(challengeToken: string, code: st
   return mapLoginResponse((await response.json()) as LoginApiResponse);
 }
 
-export async function startForcedEnrollment(challengeToken: string): Promise<SecondFactorEnrollment> {
-  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", { challengeToken });
+export async function startForcedEnrollment(challengeToken: string, password?: string): Promise<SecondFactorEnrollment> {
+  // B-SEG-2FA-PASSE (F1) — o cadastro vindo da TROCA DE PÁTIO envia a senha atual junto; o caminho do login
+  // (senha acabada de provar) segue sem ela.
+  const body: Record<string, string> = { challengeToken };
+  if (password) body.password = password;
+  const response = await secondFactorRequest("/auth/mfa/challenge/enroll", body);
   if (!response.ok) return readSecondFactorFailure(response);
-  const body = await response.json() as { data: { secret: string; otpauth_uri: string } };
-  return { secret: body.data.secret, otpauthUri: body.data.otpauth_uri };
+  const payload = await response.json() as { data: { secret: string; otpauth_uri: string } };
+  return { secret: payload.data.secret, otpauthUri: payload.data.otpauth_uri };
 }
 
 export async function confirmForcedEnrollment(challengeToken: string, code: string): Promise<{ session: AuthSession; recoveryCodes: string[] }> {
