@@ -108,3 +108,28 @@ test("T-11f: from-user com os três + pátio fora → 404; pátio ok → víncul
   assert.equal(linked.supplierId, supplierId);
   assert.equal(linked.yardId, yardId);
 });
+
+// B-CADASTROS-COMPLETOS (F7) — a edição (PATCH) também grava o pátio e respeita o alcance de quem edita.
+test("T-11g: PATCH troca o pátio e grava; pátio fora do alcance do editor → 404 sem alterar", async () => {
+  const ctx = actor();
+  const yardA = randomUUID();
+  const yardB = randomUUID(); // fora do alcance
+  const yardC = randomUUID(); // dentro do alcance
+  // Filtro de pai permissivo: o teste foca no serviço (yardId + alcance), não na visibilidade do fornecedor.
+  const svc = new TowDriverService(
+    new InMemoryTowDriverRepository(async () => () => true),
+    undefined,
+    undefined,
+    async (_tenantId, yardId) => yardId === yardA || yardId === yardC,
+  );
+  const created = await svc.create(ctx, { full_name: "Ana", supplier_id: randomUUID(), yard_id: yardA });
+
+  await assert.rejects(
+    () => svc.update(ctx, created.id, { yard_id: yardB }),
+    isTdErr(404, "TOW_DRIVER_YARD_NOT_FOUND"),
+  );
+  assert.equal((await svc.get(ctx, created.id)).yardId, yardA, "pátio de fora não altera o gravado");
+
+  const updated = await svc.update(ctx, created.id, { yard_id: yardC });
+  assert.equal(updated.yardId, yardC, "pátio dentro do alcance é gravado na edição");
+});

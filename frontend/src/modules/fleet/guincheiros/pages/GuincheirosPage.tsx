@@ -65,7 +65,8 @@ export function GuincheirosPage() {
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
-  const isComplete = (item: GuincheiroItem) => Boolean(item.supplierId) && Boolean(item.yardId);
+  // B-CADASTROS-COMPLETOS (F7): o nome também é critério — guincheiro sem nome conta como "Falta completar".
+  const isComplete = (item: GuincheiroItem) => Boolean(item.fullName?.trim()) && Boolean(item.supplierId) && Boolean(item.yardId);
   const counts = useMemo(
     () => ({
       all: items.length,
@@ -206,7 +207,7 @@ export function GuincheirosPage() {
         <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="guincheiros cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.active} label="Ativos" hint="aptos para operação" pressed={summaryFilter === "active"} onClick={() => selectSummary("active")} />
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={summaryFilter === "inactive"} onClick={() => selectSummary("inactive")} />
-        <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem fornecedor ou pátio" pressed={summaryFilter === "incomplete"} onClick={() => selectSummary("incomplete")} />
+        <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem nome, fornecedor ou pátio" pressed={summaryFilter === "incomplete"} onClick={() => selectSummary("incomplete")} />
       </div>
       <Card title="Guincheiros cadastrados" action={<span>{dense.total} registro(s)</span>}>
         <FilterChip label={activeFilterLabel} onClear={() => selectSummary("all")} />
@@ -258,7 +259,9 @@ export function GuincheirosPage() {
 }
 
 function GuincheiroDetail({ item, supplierName, yardName, canUpdate, onEdit }: { readonly item: GuincheiroItem; readonly supplierName: string; readonly yardName: string; readonly canUpdate: boolean; readonly onEdit: () => void }) {
-  const missing = !item.supplierId || !item.yardId;
+  // B-CADASTROS-COMPLETOS (F7): os três critérios — nome, fornecedor e pátio — contam para "completo".
+  const missingFields = [!item.fullName?.trim() ? "nome" : null, !item.supplierId ? "fornecedor" : null, !item.yardId ? "pátio" : null].filter(Boolean) as string[];
+  const missing = missingFields.length > 0;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -273,7 +276,7 @@ function GuincheiroDetail({ item, supplierName, yardName, canUpdate, onEdit }: {
       </div>
       {missing ? (
         <p role="note">
-          <Building2 size={14} aria-hidden /> Cadastro incompleto: {!item.supplierId && !item.yardId ? "faltam fornecedor e pátio" : !item.supplierId ? "falta o fornecedor" : "falta o pátio"}. Edite para completar.
+          <Building2 size={14} aria-hidden /> Cadastro incompleto: {missingFields.length > 1 ? `faltam ${missingFields.slice(0, -1).join(", ")} e ${missingFields.at(-1)}` : `falta ${missingFields[0]}`}. Edite para completar.
         </p>
       ) : null}
       <div className="pat-ab-detail-actions">

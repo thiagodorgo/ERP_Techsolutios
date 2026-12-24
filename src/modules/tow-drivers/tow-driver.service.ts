@@ -108,9 +108,18 @@ export class TowDriverService {
       usualVehicleId: body.usual_vehicle_id !== undefined || body.usualVehicleId !== undefined
         ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId")
         : undefined,
+      yardId: body.yard_id !== undefined || body.yardId !== undefined
+        ? parseOptionalUuid(body.yard_id ?? body.yardId, "yardId")
+        : undefined,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
+
+    // B-CADASTROS-COMPLETOS (F7): trocar o pátio na edição grava e respeita o alcance de quem edita —
+    // o novo pátio precisa existir na mesma organização e caber no alcance do autor (mesma régua do create).
+    if (input.yardId && this.resolveYard && !(await this.resolveYard(actor.tenantId, input.yardId, actor.userId))) {
+      throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
+    }
 
     const updated = await this.repository.update(input);
     if (!updated) {

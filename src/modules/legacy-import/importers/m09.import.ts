@@ -161,6 +161,9 @@ export type ApplyLegacyM09FoundationInput = {
   readonly userRows?: readonly LegacyM09Row[];
   /** De-para aprovado empresa antiga → filial (D-M02-7); nunca fornece tenant_id. */
   readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  /** B-CADASTROS-COMPLETOS (F7, desvio 2) — de-para aprovado motorista (mt_id) → id do pátio de lotação,
+   *  para guincheiros da virada sem conta de usuário (ou com alcance ambíguo). O valor é o id ERP do pátio. */
+  readonly towDriverYardMap?: Readonly<Record<string, string>>;
   readonly target: M09ProjectionTarget;
 };
 
@@ -180,6 +183,7 @@ export type ApplyLegacyM09FoundationResult = {
 export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationInput): Promise<ApplyLegacyM09FoundationResult> {
   const columns = compileLegacyM09ColumnPlan(input.inventory);
   const organizationMap = input.sourceOrganizationMap ?? {};
+  const towDriverYardMap = input.towDriverYardMap ?? {};
   const result = {
     archived: 0,
     held: 0,
@@ -389,9 +393,11 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     }
     const userId = await input.target.resolveMotoristaUserId(driver.sourceKey);
     const fullName = motoristaNameByKey.get(driver.sourceKey) ?? null;
-    const yardId = await input.target.resolveTowDriverYard(userId);
+    // B-CADASTROS-COMPLETOS (F7): pátio de lotação por de-para aprovado ou pelo pátio único no alcance do
+    // usuário vinculado; sem os dois, fica na espera (nunca nasce guincheiro sem pátio).
+    const yardId = (await input.target.resolveTowDriverYard(userId)) ?? (towDriverYardMap[driver.sourceKey] ?? null);
     if (!yardId) {
-      await hold("motoristas", driver.sourceKey, "Pátio do motorista não resolvido: sem pátio único no alcance do usuário vinculado.", "ORPHAN_PARENT");
+      await hold("motoristas", driver.sourceKey, "Pátio do motorista não resolvido: sem pátio único no alcance do usuário vinculado e sem de-para de pátio aprovado.", "ORPHAN_PARENT");
       continue;
     }
     const branchId = await branchIdFor("motoristas", driver.sourceKey, driver.branchCode);

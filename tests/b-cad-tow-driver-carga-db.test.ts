@@ -164,3 +164,26 @@ test("T-12c: repetir a carga não apaga nem duplica — mesmo guincheiro, pátio
   const driver = [...target.drivers.values()][0]!;
   assert.equal(driver.yardId, "yard-single");
 });
+
+// B-CADASTROS-COMPLETOS (F7, desvio 2) — motorista da virada SEM conta de usuário resolve o pátio pelo
+// de-para `towDriverYardMap`; sem usuário e sem de-para fica na espera com motivo legível.
+test("T-12d: sem usuário, o pátio vem do de-para towDriverYardMap (mt_id → pátio)", async () => {
+  const target = new MemoryTarget(null);
+  const input = { ...inputFor(target), towDriverYardMap: { "1": "yard-de-para" } };
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.towDrivers, 1);
+  assert.equal(result.held, 0);
+  const driver = [...target.drivers.values()][0]!;
+  assert.equal(driver.yardId, "yard-de-para");
+});
+
+test("T-12e: sem usuário e sem de-para → espera ORPHAN_PARENT com motivo citando o de-para", async () => {
+  const target = new MemoryTarget(null);
+  const result = await applyLegacyM09Foundation(inputFor(target));
+  assert.equal(result.towDrivers, 0);
+  assert.equal(target.drivers.size, 0);
+  const issue = [...target.issues.values()].find((i) => i.sourceTable === "motoristas")!;
+  assert.equal(issue.issueCode, "ORPHAN_PARENT");
+  assert.match(issue.reason, /Pátio do motorista não resolvido/);
+  assert.match(issue.reason, /de-para de pátio/);
+});
