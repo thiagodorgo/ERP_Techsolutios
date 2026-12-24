@@ -569,6 +569,7 @@ String _legacyNonDiscardableMessage(String type) =>
     type == WorkOrderSyncActionTypes.create
     ? ' Esta OS não pode ser descartada: toque Assumir para vinculá-la ao seu usuário.'
     : ' Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.';
+
 /// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
 String _creationConflictBody(SyncAction action, String reason) {
   final os = [
