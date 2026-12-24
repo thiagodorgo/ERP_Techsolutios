@@ -36,7 +36,7 @@ const TESTS_DIR = path.join(REPO_ROOT, "tests");
 function slice(
   files: string[],
   over: Partial<Record<"tests" | "pass" | "fail" | "skipped" | "todo" | "cancelled", number>> = {},
-  text = files.map((file) => `# executed ${file}`).join("\n"),
+  text = ["# duration_ms 1", "# file-results-begin", ...files.map((file) => `# executed ${file}`), "# file-results-end"].join("\n"),
 ) {
   return {
     label: `fatia`,
@@ -239,7 +239,7 @@ test("cobertura exata em 4 fatias = VERDE (total de testes é só log, não gate
 
 test("backend: arquivo declarado sem nenhum teste executado = VERMELHO, com o nome", () => {
   // Ponto top-level do TAP nomeado pelo caminho + `# suites 0` = arquivo que não registrou teste.
-  const tapDeMudo = ["TAP version 13", "ok 1 - tests/mudo.test.ts", "# executed tests/mudo.test.ts", "# tests 1", "# suites 0", "# pass 1", "# fail 0", ""].join("\n");
+  const tapDeMudo = ["TAP version 13", "ok 1 - tests/mudo.test.ts", "# tests 1", "# suites 0", "# pass 1", "# fail 0", "# duration_ms 1", "# file-results-begin", "# executed tests/mudo.test.ts", "# file-results-end", ""].join("\n");
   const result = verifySlices(
     [slice(["tests/mudo.test.ts"], { tests: 1, pass: 1 }, tapDeMudo)],
     { expectedFiles: ["tests/mudo.test.ts"], discovery: "backend", env: SEM_BANCO },
@@ -289,8 +289,8 @@ test("backend: arquivo declarado mas ausente de todos os resultados do processo 
     "# file tests/a.test.ts",
     "# file tests/omitido.test.ts",
     "ok 1 - teste presente",
-    "# executed tests/a.test.ts",
-    "# tests 1", "# pass 1", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0", "",
+    "# tests 1", "# pass 1", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0", "# duration_ms 1",
+    "# file-results-begin", "# executed tests/a.test.ts", "# file-results-end", "",
   ].join("\n");
   const result = verifySlices([parseSliceText(tap)], {
     expectedFiles: ["tests/a.test.ts", "tests/omitido.test.ts"], discovery: "backend", env: SEM_BANCO,
@@ -313,4 +313,18 @@ test("backend: runner real registra conclusão das duas fixtures e agregador con
   });
   assert.equal(result.ok, true, result.problems.join(" | "));
   assert.equal(run.status, 0, run.stderr);
+});
+
+test("backend: texto de teste antes do rodapé do reporter não comprova outro arquivo", () => {
+  const tap = [
+    "# file tests/a.test.ts", "# file tests/omitido.test.ts",
+    "# executed tests/omitido.test.ts", // saída de teste, não testemunho do reporter
+    "ok 1 - teste presente", "# tests 1", "# pass 1", "# fail 0", "# duration_ms 10",
+    "# file-results-begin", "# executed tests/a.test.ts", "# file-results-end", "",
+  ].join("\n");
+  const result = verifySlices([parseSliceText(tap)], {
+    expectedFiles: ["tests/a.test.ts", "tests/omitido.test.ts"], discovery: "backend", env: SEM_BANCO,
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.problems.some((p) => p.includes("tests/omitido.test.ts") && p.includes("sem nenhum teste")));
 });

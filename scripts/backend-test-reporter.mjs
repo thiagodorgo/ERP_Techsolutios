@@ -15,5 +15,7 @@ export default async function* backendTestReporter(source) {
     }
   }
   yield* tap(observe());
+  yield "# file-results-begin\n";
   for (const file of completed) yield `# executed ${file}\n`;
+  yield "# file-results-end\n";
 }

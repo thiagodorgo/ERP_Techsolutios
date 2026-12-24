@@ -185,9 +185,20 @@ export function findSilentTestFiles(tapOutput, files, repoRoot = ".") {
 
 /** Arquivos passados que não produziram evento de conclusão do processo de arquivo. */
 export function findUnreportedTestFiles(tapOutput, files, repoRoot = ".") {
-  const key = (value) => normalizeTapPath(path.resolve(repoRoot, value));
+  const key = (value) => {
+    const norm = normalizeTapPath(value);
+    const testRoot = norm.lastIndexOf("/tests/");
+    if (testRoot >= 0) return norm.slice(testRoot + 1);
+    if (norm.startsWith("tests/")) return norm;
+    return normalizeTapPath(path.resolve(repoRoot, value));
+  };
+  const text = String(tapOutput ?? "");
+  const durations = [...text.matchAll(/^# duration_ms \d+(?:\.\d+)?\r?$/gm)];
+  const lastDuration = durations.at(-1);
+  const afterSummary = lastDuration ? text.slice(lastDuration.index + lastDuration[0].length) : "";
+  const footer = afterSummary.match(/^# file-results-begin\r?\n([\s\S]*?)^# file-results-end\r?$/m);
   const completed = new Set();
-  for (const match of String(tapOutput ?? "").matchAll(/^# executed (.+)$/gm)) {
+  for (const match of (footer?.[1] ?? "").matchAll(/^# executed (.+)\r?$/gm)) {
     completed.add(key(match[1].trim()));
   }
   return files.filter((file) => !completed.has(key(file)));
