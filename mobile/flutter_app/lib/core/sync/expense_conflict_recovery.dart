@@ -66,8 +66,9 @@ class ExpenseConflictRecovery {
       for (final item in items) {
         if (item is! Map ||
             _id(item['id']) == null ||
-            _id(item['reportId']) != report)
+            _id(item['reportId']) != report) {
           return false;
+        }
         if (_id(item['id']) == ref) return false;
       }
       if (!allowed(action)) return false;

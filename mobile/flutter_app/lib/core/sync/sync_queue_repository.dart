@@ -27,15 +27,17 @@ abstract interface class AtomicConflictRekey {
 bool _validExpenseRekey(SyncAction expected, SyncAction replacement) {
   if (expected.type != ExpenseSyncActionTypes.itemCreate ||
       expected.lastErrorCode != 'payload_mismatch' ||
-      replacement.clientActionId.trim().isEmpty)
+      replacement.clientActionId.trim().isEmpty) {
     return false;
+  }
   if (replacement.clientActionId != expected.clientActionId &&
       (expected.payload[expenseConflictRefActionKey] !=
               expected.clientActionId ||
           expected.payload[expenseConflictRefValueKey] !=
               expected.payload['result_ref'] ||
-          expected.payload['result_ref'] == null))
+          expected.payload['result_ref'] == null)) {
     return false;
+  }
   final payload = Map<String, Object?>.of(expected.payload)
     ..remove('result_ref')
     ..remove(expenseConflictRefActionKey)
@@ -176,8 +178,11 @@ class PersistentSyncQueueRepository
         expected.status != SyncStatus.conflict ||
         !_validExpenseRekey(expected, replacement) ||
         (replacement.clientActionId != expected.clientActionId &&
-            actions.any((a) => a.clientActionId == replacement.clientActionId)))
+            actions.any(
+              (a) => a.clientActionId == replacement.clientActionId,
+            ))) {
       return false;
+    }
     final next = List<SyncAction>.of(actions);
     next[i] = replacement;
     await _store.save(next);
@@ -286,8 +291,9 @@ class InMemorySyncQueueRepository
         expected.status != SyncStatus.conflict ||
         !_validExpenseRekey(expected, replacement) ||
         (replacement.clientActionId != expected.clientActionId &&
-            _actionsById.containsKey(replacement.clientActionId)))
+            _actionsById.containsKey(replacement.clientActionId))) {
       return false;
+    }
     _actionsById.remove(expected.clientActionId);
     _actionsById[replacement.clientActionId] = replacement;
     _changes.add(null);

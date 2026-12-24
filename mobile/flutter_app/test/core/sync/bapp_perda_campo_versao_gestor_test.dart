@@ -50,20 +50,24 @@ Set<String> _tiposNoContrato() {
   var families = 0;
   for (final declaration
       in parsed.unit.declarations.whereType<ClassDeclaration>()) {
-    if (!declaration.name.lexeme.endsWith('SyncActionTypes')) continue;
+    if (!declaration.namePart.typeName.lexeme.endsWith('SyncActionTypes')) {
+      continue;
+    }
     families++;
-    for (final field in declaration.members.whereType<FieldDeclaration>()) {
+    final body = declaration.body;
+    if (body is! BlockClassBody) fail('Família sem corpo de constantes');
+    for (final field in body.members.whereType<FieldDeclaration>()) {
       if (!field.isStatic || !field.fields.isConst) continue;
       for (final variable in field.fields.variables) {
         final value = variable.initializer;
         if (value is SetOrMapLiteral) continue;
-        if (value is! SimpleStringLiteral || value.value == null) {
+        if (value is! SimpleStringLiteral) {
           fail(
-            'Tipo não literal em ${declaration.name.lexeme}.${variable.name.lexeme}; classifique-o explicitamente.',
+            'Tipo não literal em ${declaration.namePart.typeName.lexeme}.${variable.name.lexeme}; classifique-o explicitamente.',
           );
         }
         expect(
-          result.add(value.value!),
+          result.add(value.value),
           isTrue,
           reason: 'Tipo duplicado: ${value.value}',
         );

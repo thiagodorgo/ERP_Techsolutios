@@ -305,15 +305,17 @@ WorkOrderSyncEntityUpdater buildWorkOrderSyncEntityUpdater(
     final localId = rawLocalId.trim();
     final orders = await store.loadWorkOrders();
     for (final current in orders) {
-      if (current.localId != localId || current.tenantId != action.tenantId)
+      if (current.localId != localId || current.tenantId != action.tenantId) {
         continue;
+      }
 
       // A recuperação recebe a criação já sincronizada. Nunca sobrescreve um
       // id que já existe nem apaga o selo de alterações posteriores pendentes.
       if (action.status == SyncStatus.synced &&
           action.type == WorkOrderSyncActionTypes.create) {
-        if (current.serverId != null && current.serverId!.trim().isNotEmpty)
+        if (current.serverId != null && current.serverId!.trim().isNotEmpty) {
           return;
+        }
         final pending = queue == null
             ? <SyncAction>[]
             : await queue.actionsForTenant(action.tenantId);
