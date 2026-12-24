@@ -311,6 +311,15 @@ test("backend: texto de teste antes do rodapé do reporter não comprova outro a
   assert.ok(result.problems.some((p) => p.includes("tests/omitido.test.ts") && p.includes("sem nenhum teste")));
 });
 
+test("backend: testemunho de outro workspace mantém a identidade tests/", () => {
+  const tap = [
+    "# file tests/a.test.ts", "ok 1 - teste", "# tests 1", "# pass 1", "# fail 0", "# duration_ms 1",
+    "# file-results-begin", "# executed /home/runner/work/outro/workspace/tests/a.test.ts", "# file-results-end", "",
+  ].join("\n");
+  const result = verifySlices([parseSliceText(tap)], { expectedFiles: ["tests/a.test.ts"], discovery: "backend", env: SEM_BANCO });
+  assert.equal(result.ok, true, result.problems.join(" | "));
+});
+
 test("postgres: fatia com todos os arquivos `ok` = VERDE (piso por arquivo satisfeito)", () => {
   const tapOk = [
     "# file tests/a-db.test.ts",

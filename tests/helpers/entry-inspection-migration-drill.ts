@@ -13,7 +13,7 @@ export async function assertEntryInspectionMigration(connectionString: string, s
       await client.query(`CREATE TEMP TABLE ${table} (LIKE public.${table} INCLUDING ALL)`);
     }
     // Pares reais de papéis globais e de organização; não se aceita prova vacuamente sem papéis.
-    for (const key of ["tenant_admin", "operator", "field_technician"]) {
+    for (const key of ["super_admin", "platform_admin", "tenant_admin", "operator", "manager", "finance", "auditor", "field_technician"]) {
       await client.query(
         `INSERT INTO roles (key, name, scope, tenant_id)
          VALUES ($1, $1, 'TENANT', NULL), ($1, $1, 'TENANT', $2::uuid)`,
@@ -24,7 +24,7 @@ export async function assertEntryInspectionMigration(connectionString: string, s
       `SELECT count(*) FILTER (WHERE tenant_id IS NULL)::int AS global,
               count(*) FILTER (WHERE tenant_id IS NOT NULL)::int AS org FROM roles`,
     );
-    assert.deepEqual(roles.rows[0], { global: 3, org: 3 });
+    assert.deepEqual(roles.rows[0], { global: 8, org: 8 });
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       await client.query(sql);
