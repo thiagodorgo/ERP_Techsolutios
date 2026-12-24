@@ -261,17 +261,40 @@ const CHARGE = inDialog("Lançar encargo manual", async (window) => {
   await type(field(window, /^Descrição/), MARK);
   await type(field(window, /^Valor unitário/), "150,00");
 });
+// B-SAIDA-JUDICIAL-MANDADO — a saída por ordem judicial passou a exigir um mandado guardado do veículo. Um por processo,
+// para que a troca A→B possa provar que o mandado escolhido no A não atravessa nem vai na gravação do B.
+const mandadoOf = (id: string): Json => ({
+  id: `mandado-${id}`,
+  entityType: "custody_document",
+  entityId: id,
+  fileName: `mandado-${id}.pdf`,
+  contentType: "application/pdf",
+  sizeBytes: 100,
+  status: "stored",
+  documentType: "mandado",
+  uploadedAt: "2026-12-18T11:00:00.000Z",
+});
+const mandados = (call: Call) => {
+  if (call.method !== "GET" || !call.path.startsWith("/attachments?")) return undefined;
+  const entityId = /[?&]entityId=([^&]+)/.exec(call.path)?.[1];
+  return json(200, { items: entityId ? [mandadoOf(entityId)] : [] });
+};
+
 // "Outro destino" não se registra por esta janela (B-SAIDA-SEM-AUTORIZACAO): o que se digita e grava aqui é a ordem judicial.
 const EXIT = inDialog("Registrar saída do pátio", async (window) => {
   if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
   await type(field(window, /^Vara/), MARK);
   for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
+  // Sem escolher o mandado (agora obrigatório) a validação trava e nada é gravado; o rádio de cada mandado
+  // fica dentro do rótulo "Mandado anexado em …".
+  await until(window, /Mandado anexado em/);
+  await type(field(window, /Mandado anexado em/), "");
 });
-/** A ficha com o débito calculado: sem ele, a ordem judicial fica travada. */
+/** A ficha com o débito calculado e o mandado guardado: sem eles, a ordem judicial fica travada. */
 const custodyWithDebt = (call: Call) =>
   call.method === "GET" && /^\/impound-processes\/[^/]+\/charges\/statement/.test(call.path)
     ? json(200, { data: { processId: call.path.split("/")[2], lines: [], total: "150.00", paid: "0.00", paidTotal: "0.00", balance: "150.00", currency: "BRL" } })
-    : custody(call);
+    : mandados(call) ?? custody(call);
 const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
   await act(async () => (propsOf(byTag(window, "input")[0]!).onChange as () => void)());
   await type(field(window, /^Motivo/), MARK);
@@ -329,6 +352,51 @@ test("T-05b outro destino aberto no A fecha ao trocar para o B e não envia nada
     await settle();
     assert.equal(dialog(page, "Registrar saída do pátio"), undefined, "a janela do A continuou aberta");
     assert.deepEqual(writes, []);
+  });
+});
+
+// B-SAIDA-JUDICIAL-MANDADO: o mandado é mais um "o que a pessoa escolheu no A" — a troca de veículo tem de limpá-lo
+// como limpa o texto. A prova é o PEDIDO: no A o mesmo gesto grava o mandado do A; no B o mandado do A não vem
+// escolhido nem vai na gravação.
+test("T-05c o mandado escolhido no A não fica escolhido no B", async () => {
+  answer = custodyWithDebt;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await press(page, /^Registrar saída/);
+    const window = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
+    await until(window, /Mandado anexado em/);
+    await type(field(window, /Mandado anexado em/), "");
+    await type(field(window, /^Vara/), MARK);
+    for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
+    await submit(window);
+    const sent = sentTo(A).filter((call) => JSON.stringify(call.body).includes(MARK));
+    assert.equal(sent.length, 1, `o gesto não gravou no A: ${JSON.stringify(writes)}`);
+    assert.equal((sent[0]!.body as Json).document_id, mandadoOf(A).id, "o mandado do A não foi na gravação do A");
+  });
+  answer = custodyWithDebt;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await press(page, /^Registrar saída/);
+    const window = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
+    await until(window, /Mandado anexado em/);
+    await type(field(window, /Mandado anexado em/), ""); // escolhe o mandado do A
+    await move(dossier.address(B));
+    await until(page, dossier.shown(B));
+    await settle();
+    assert.equal(dialog(page, "Registrar saída do pátio"), undefined, "a janela do A ficou aberta no B");
+    assert.deepEqual(writes.filter((call) => JSON.stringify(call.body).includes(mandadoOf(A).id)), [], "o mandado do A foi gravado no B");
+    // Reabre a janela no B: a lista é a do B (só o mandado do B), e nada vem selecionado.
+    await press(page, /^Registrar saída/);
+    const reopened = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(reopened, /Ordem judicial/).length > 0) await press(reopened, /Ordem judicial/);
+    await until(reopened, /Mandado anexado em/);
+    const radios = elements(reopened, (el) => el.localName === "input" && propsOf(el).type === "radio" && propsOf(el).name === "mandado");
+    assert.equal(radios.length, 1, "a lista do B só tem o mandado do B");
+    assert.equal(radios.some((el) => Boolean(propsOf(el).checked)), false, "o mandado do A veio escolhido no B");
   });
 });
 
