@@ -583,6 +583,18 @@
   flex: 1;
 }
 
+/* B-SAIDA-JUDICIAL-MANDADO (cap1177) — a janela "Registrar saída" tem muitos campos: em 1366x768 e 924x540 o corpo rola,
+   mas o rodapé (Cancelar/Registrar) não pode sumir — o botão fica à vista sem rolar (regra do dono). Fica pregado no pé
+   da área visível do modal, com fundo sólido para o conteúdo não transparecer. */
+.ui-modal--lg .exit-process-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-panel);
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-8);
+  z-index: 1;
+}
+
 /* Ω-VID PR-09 (junta cognição-visual) — o dossiê tem até 8 abas; em viewport estreito (~96vw) a faixa de abas
    (.ui-tabs = inline-flex sem overflow) estouraria e daria scroll-x ao CORPO inteiro (empurrando o sticky-head).
    Escopado ao modal grande: a FAIXA rola sozinha (como o padrão do cloud-billing), o corpo não. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-LEG-M01-01 (fatia 01c) — T-15: o modal "Registrar saída" da ficha do processo, com a rede dublada que fala o contrato
 // do servidor (`POST /impound-processes/:id/exits` e `POST /impound-processes/:id/judicial-exit`, 201 `{data}` e os 4xx
@@ -404,6 +404,24 @@ test("T-15f As 3 aparências do modal: A e C registram direto, B confere antes",
       }
       assert.equal(posts().length, 1, `${appearance}: um envio`);
       assert.equal(m.done.length, 1);
+    } finally {
+      await m.unmount();
+    }
+  }
+});
+
+// B-SAIDA-JUDICIAL-MANDADO (cap1177) — a janela tem muitos campos e o corpo rola dentro do modal grande; o rodapé com o
+// botão de registrar fica PREGADO (sticky, `.exit-process-footer`) para o botão nunca sumir da vista (regra do dono:
+// botão sem precisar rolar). O teste prende a marcação que o CSS usa.
+test("T-15g o rodapé da janela fica pregado para o botão de registrar não sumir ao rolar", async () => {
+  response = { status: 201, body: actBody("JUDICIAL") };
+  for (const appearance of ["A", "B", "C"] as const) {
+    const m = await mount({ canOther: false, canJudicial: true, debtBalance: STATEMENT_BALANCE, initialKind: "judicial", appearance });
+    try {
+      const footer = elements(m.container, (el) => el.getAttribute("data-rodape-modal") !== null);
+      assert.equal(footer.length, 1, `${appearance}: um rodapé só`);
+      assert.equal(hasClass(footer[0]!, "exit-process-footer"), true, `${appearance}: o rodapé é o sticky`);
+      assert.equal(elements(footer[0]!, (el) => el.localName === "button" && el.getAttribute("data-acao") === "registrar-saida").length, 1, `${appearance}: o botão de registrar está no rodapé`);
     } finally {
       await m.unmount();
     }

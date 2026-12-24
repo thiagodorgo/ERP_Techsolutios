@@ -364,7 +364,7 @@ export function ExitProcessModal({
         ) : null}
         {appearance === "B" && step === 2 ? null : kindSelector}
         <div style={{ display: "grid", gap: 12 }}>{body}</div>
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
+        <div className="exit-process-footer" data-rodape-modal="" style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
           <span className="pat-ab-detail-note" style={{ marginRight: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
             <ShieldCheck size={14} aria-hidden /> {closed ? "Só quem autoriza saídas vê esta opção." : "Só quem pode liberar veículos vê esta opção."}
           </span>
