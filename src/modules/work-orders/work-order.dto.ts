@@ -73,6 +73,9 @@ export function toWorkOrderDto(
     destinationGeocodedAt: workOrder.destinationGeocodedAt?.toISOString() ?? null,
     destinationGeocodeSource: workOrder.destinationGeocodeSource ?? null,
     serviceDetails: workOrder.serviceDetails ?? null,
+    // B-REQUISITOS-DE-CRIACAO — o nome só sai no detalhe: ausente nas respostas de escrita não quer dizer "sem pátio".
+    ...(workOrder.yardId === undefined && links === undefined ? {} : { yardId: workOrder.yardId ?? null }),
+    ...(links === undefined ? {} : { yardName: workOrder.yardName ?? null }),
     priority: workOrder.priority,
     status: workOrder.status,
     assignedOperatorId: workOrder.assignedOperatorId,
@@ -144,6 +147,8 @@ export function toWorkOrderListDto(
         status: workOrder.status,
         priority: workOrder.priority,
         customerName: workOrder.customerName,
+        yardId: workOrder.yardId ?? null,
+        yardName: workOrder.yardName ?? null,
         serviceAddress: workOrder.serviceAddress,
         // Ω1b (Mapa · pins de chamado): coordenadas da OS para o Mapa Operacional posicionar o pin.
         // `null` quando ainda não geocodificada — o mapa lista a OS no painel "Sem localização".

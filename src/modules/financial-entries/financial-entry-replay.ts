@@ -43,13 +43,14 @@ export function isSameActorSameAction(existing: ReplayStored | undefined, attemp
 // ---------------------------------------------------------------------------
 // B-GRV-AVULSO-REENVIO — reenvio do lançamento AVULSO (title_id NULL).
 // "Mesmos dados" = conta, direção, valor, meio de pagamento, categoria, categoria financeira,
-// descrição e — SÓ quando o reenvio traz — a data de ocorrência (ausente no envio original o
+// descrição e — SÓ quando o reenvio traz — o pátio (C-06) e a data de ocorrência (ausente no envio original o
 // servidor usou "agora"; ausência não se compara). UUIDs chegam normalizados (minúsculos) pelo
 // serviço; valor em centavos inteiros. created_by é anulável em linhas
 // legadas: sem ator gravado NÃO há replay (recusa opaca, fail-closed).
 export interface LooseEntryFacts {
   readonly createdBy: string | undefined;
   readonly accountId: string;
+  readonly yardId: string | undefined;
   readonly direction: string;
   readonly looseAmountCents: number;
   readonly paymentMethod: string;
@@ -62,6 +63,7 @@ export interface LooseEntryFacts {
 export interface LooseEntryAttempt {
   readonly actorUserId: string;
   readonly accountId: string;
+  readonly yardId: string | undefined;
   readonly direction: string;
   readonly looseAmountCents: number;
   readonly paymentMethod: string;
@@ -76,6 +78,7 @@ export function isSameLooseEntry(stored: LooseEntryFacts, attempt: LooseEntryAtt
     stored.createdBy !== undefined &&
     stored.createdBy === attempt.actorUserId &&
     stored.accountId === attempt.accountId &&
+    (attempt.yardId === undefined || stored.yardId === attempt.yardId) &&
     stored.direction === attempt.direction &&
     stored.looseAmountCents === attempt.looseAmountCents &&
     stored.paymentMethod === attempt.paymentMethod &&

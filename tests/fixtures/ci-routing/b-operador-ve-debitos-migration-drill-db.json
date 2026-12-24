@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-operador-ve-debitos-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-OPERADOR-VE-DEBITOS-LIBERACAO: concessão medida em base descartável migrada e provisionada: dois pares, repetição, corte no meio, volta e papel próprio intacto."
+}

@@ -37,6 +37,7 @@ export type CustodyEventType =
   | "NOTIFICATION"
   | "STATUS_CHANGE"
   | "RELEASE"
+  | "RELEASE_APPROVAL_UNDONE"
   | "SETTLEMENT_REVERSAL"
   | "AUCTION_PREP"
   | "AUCTION_LOTTED"
@@ -279,6 +280,19 @@ export type CustodyEventItem = {
   readonly prevHash: string | null;
   readonly hash: string | null;
   readonly createdAt: string;
+  readonly approvalUndo?: ApprovalUndoEntry;
+};
+
+// B-AUTORIZACAO-INTERNA-DESFAZER — a autorização da saída que foi desfeita. Os motivos vêm vazios para quem só consulta.
+export type ApprovalUndoEntry = {
+  readonly approvedByName: string | null;
+  readonly approvedAt: string | null;
+  readonly authorityReference: string | null;
+  readonly documentType: string | null;
+  readonly documentUploadedAt: string | null;
+  readonly undoneByName: string | null;
+  readonly reason: string | null;
+  readonly samePersonReason: string | null;
 };
 
 // Verificação da cadeia (I2): valid=cadeia íntegra; brokenAt=seq do evento onde a adulteração foi detectada.

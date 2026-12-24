@@ -22,6 +22,7 @@ import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
@@ -188,6 +189,7 @@ if (!connectionString) {
     // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio; os dois pátios usam a conta do
     // mundo, para os atos de quitação desta suíte seguirem decidindo só pelo recorte.
     await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
+    await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     return { tenantId, yardX, yardY, areaX, areaY, profile, km, removal, account, a1: { tenantId, userId: a1 }, ao: { tenantId, userId: ao } };
   }
 
@@ -209,8 +211,15 @@ if (!connectionString) {
     return { id, spotX, spotY };
   }
 
+  // A troca de pátio pela vaga está fechada. O que se mede aqui é a cobrança: o administrador do teste troca o pátio por
+  // comando direto, com as mesmas travas e na mesma ordem (vagas, processo).
   const moveToY = (w: World, p: { id: string; spotX: string; spotY: string }) =>
-    impoundRepo.moveSpotAtomic({ tenantId: w.tenantId, processId: p.id, fromSpotId: p.spotX, toSpotId: p.spotY, actorId: w.ao.userId, occurredAt: new Date() });
+    admin.$transaction(async (tx: any) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM yard_spots WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [p.spotX, p.spotY]);
+      await tx.$executeRawUnsafe(`UPDATE yard_spots SET status = 'FREE', current_process_id = NULL WHERE id = $1::uuid`, p.spotX);
+      await tx.$executeRawUnsafe(`UPDATE yard_spots SET status = 'OCCUPIED', current_process_id = $2::uuid WHERE id = $1::uuid`, p.spotY, p.id);
+      await tx.$executeRawUnsafe(`UPDATE impound_processes SET yard_id = $2::uuid WHERE id = $1::uuid AND tenant_id = $3::uuid`, p.id, w.yardY, w.tenantId);
+    });
   const setA1Yard = (w: World, yardId: string) =>
     scopeStore.replace({ tenantId: w.tenantId, userId: w.a1.userId, actorUserId: w.ao.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
 
@@ -762,6 +771,7 @@ if (!connectionString) {
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     assert.equal(reply.body.data.settlement.accountId, w.account, "a baixa usou a conta lida sob a trava");
     assert.equal(updated, true);
+    await abrirCaixa(admin, w.tenantId, newAccount); // B-J4: o caixa da conta nova
 
     // Depois da troca, a conta antiga recusa e nada é gravado; a nova passa.
     await seedCharge(w, p.id);

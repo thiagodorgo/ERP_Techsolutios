@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-operador-ve-debitos-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-OPERADOR-VE-DEBITOS-LIBERACAO: débitos do Operador de pátio com senha e login reais, permissão lida do banco, papel sem bypass de RLS, dois pátios e duas organizações."
+}

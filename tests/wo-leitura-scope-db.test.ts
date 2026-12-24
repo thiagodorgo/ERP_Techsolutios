@@ -27,6 +27,7 @@ import {
   type Resp,
   type Semente,
 } from "./helpers/wo-leitura-census.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-WO-LEITURA-TECNICO (item 71) — a `-db`: o que só existe no PostgreSQL REAL (plano §5.2; Emenda 1 §5.3; Emenda 2 §5.4;
 // Emenda 3.1 §3.3; Emenda 3.2 §3.2).
@@ -100,6 +101,7 @@ if (!connectionString) {
       };
       const T = await novaOrg("a");
       const TX = await novaOrg("x");
+      await garantirPatioDaOs(admin, T);
       const papeis = new Map<string, string>();
       const papelDaOrg = async (_tenantId: string, key: string): Promise<string> => {
         const existente = papeis.get(key);

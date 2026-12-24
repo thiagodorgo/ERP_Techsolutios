@@ -16,6 +16,7 @@ import type { ChargeActorContext } from "../src/modules/charging/charge.types.js
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 const REASON = "yard_settlement_entry_immutable";
@@ -188,6 +189,7 @@ async function bootstrap(url: string) {
     const [yard] = await admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
       VALUES (${t}::uuid, ${branch!.id}::uuid, 'Pátio', 'Rua 1', ${account.id}::uuid) RETURNING id`;
+    await abrirCaixa(admin, t, account.id); // B-J4: receber em dinheiro no balcão exige caixa
     const [process] = await admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
       VALUES (${t}::uuid, ${profile!.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${hash})
@@ -244,7 +246,7 @@ async function bootstrap(url: string) {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
           for (const table of [
-            "impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_title_changes", "financial_titles",
+            "impound_manual_settlement_lines", "impound_manual_settlements", "financial_entries", "financial_cash_sessions", "financial_title_changes", "financial_titles",
             "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "yards", "branches", "financial_accounts",
             "jurisdiction_profiles", "user_access_scopes", "user_role_assignments", "roles", "audit_logs", "users",
           ]) {

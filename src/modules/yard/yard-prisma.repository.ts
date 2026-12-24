@@ -115,6 +115,15 @@ export class PrismaYardRepository implements YardRepository {
 
   async updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
     try {
+      // J1154-G1 — o pátio que atende órgão com acesso ativo não é desativado. Primeiro prende o pátio (espera o pedido do
+      // órgão que já o escolheu), e só no comando seguinte conta: num comando só, a conta seria a de antes da espera.
+      if (input.active === false) {
+        const [current] = await this.client.$queryRaw<Array<{ active: boolean }>>`SELECT active FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR NO KEY UPDATE`;
+        const serving = current?.active
+          ? await this.client.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM authority_credentials c JOIN authority_units u ON u.tenant_id = c.tenant_id AND u.id = c.authority_unit_id WHERE c.tenant_id = ${input.tenantId}::uuid AND c.status = 'ACTIVE' AND u.default_yard_id = ${input.yardId}::uuid LIMIT 1`
+          : [];
+        if (serving.length > 0) throw new YardError(409, "YARD_CONFLICT", "yard_serves_authority_units", "Este pátio atende unidades de órgãos com acesso ativo. Troque o pátio delas ou suspenda as credenciais em Credenciais da autoridade antes de desativar."); // CHAMADO-PATIO:desativar
+      }
       const updated = await this.client.yard.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.yardId },
         data: compact({

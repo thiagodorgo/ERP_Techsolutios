@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-requisitos-os-patio-opcoes-db.test.ts",
+  "destination": "postgres",
+  "reason": "A lista de pátios da criação de OS é comparada com o que a criação aceita, com sessão real e alcance gravado, sob papel efêmero sem bypass de RLS."
+}

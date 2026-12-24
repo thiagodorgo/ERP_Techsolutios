@@ -80,6 +80,13 @@ export function resultDiffersError(saved: ComparableAuctionResult, incoming: Com
   return new AuctionError(409, "AUCTION_CONFLICT", RESULT_DIFFERS_REASON, parts.join(" "), changed);
 }
 
+// A frase dos valores, fora do aviso de quem não vê dinheiro: ele continua sabendo QUE o valor mudou, não qual é.
+const AMOUNTS_SENTENCE = / Valor gravado: (?:em branco|[\d.]*\d); recebido: (?:em branco|[\d.]*\d)\./g;
+
+export function withoutResultAmounts(text: string): string {
+  return text.replace(AMOUNTS_SENTENCE, "");
+}
+
 // Repetição ou recusa: devolve em silêncio só quando a venda gravada é a mesma e continua de pé.
 export function assertSameSale(attempt: AuctionAttempt, attempts: readonly AuctionAttempt[], incoming: Omit<ComparableAuctionResult, "outcome">): void {
   const saved = standingResult(attempt, attempts);

@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import {
   AUTHORITY_UNIT_MAX_DEPTH,
+  AuthorityUnitError,
   type AuthorityUnit,
   type AuthorityUnitKind,
 } from "./authority-unit.types.js";
@@ -54,7 +55,11 @@ export interface AuthorityUnitRepository {
   // self + descendentes (pai→filhos) com TETO de profundidade e guarda de ciclo (dedup). Raiz inexistente
   // (ou de outro tenant — RLS/FK a tornam invisível) → VAZIO: falha fechada, nunca "todas as unidades".
   descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]>;
+  // O pátio padrão das unidades pedidas: nome e situação. Unidade sem pátio (ou fora da organização) não aparece.
+  yardStates(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, AuthorityUnitYard>>;
 }
+
+export type AuthorityUnitYard = { readonly name: string; readonly active: boolean };
 
 // ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────
 type Row = {
@@ -156,6 +161,12 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
     return [...visited];
   }
 
+  // Em memória não há como conferir o pátio: a unidade que tem um vale como ativa.
+  async yardStates(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, AuthorityUnitYard>> {
+    const withYard = this.rows.filter((row) => row.tenantId === tenantId && unitIds.includes(row.id) && row.defaultYardId !== null);
+    return new Map(withYard.map((row) => [row.id, { name: "Pátio", active: true }]));
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
@@ -205,6 +216,10 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
 
   async create(input: CreateAuthorityUnitInput): Promise<AuthorityUnit> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      if (input.defaultYardId !== null) {
+        const yard = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.defaultYardId}::uuid AND active = true FOR SHARE`;
+        if (yard.length === 0) throw yardNotAvailable();
+      }
       const rows = await tx.$queryRaw<PrismaRow[]>`
         INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id, is_active, created_by, updated_by)
         VALUES (
@@ -246,6 +261,11 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
 
   async update(tenantId: string, id: string, patch: UpdateAuthorityUnitPatch): Promise<AuthorityUnit | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // O pátio escolhido tem de estar ativo, e fica preso até o fim: quem o desativa ao mesmo tempo espera e já vê esta unidade.
+      if (patch.defaultYardId) {
+        const yard = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ${patch.defaultYardId}::uuid AND active = true FOR SHARE`; // CHAMADO-PATIO:ativo
+        if (yard.length === 0) throw yardNotAvailable();
+      }
       // COALESCE por coluna: campo ausente no patch preserva o valor atual (semântica PATCH).
       const rows = await tx.$queryRaw<PrismaRow[]>`
         UPDATE authority_units SET
@@ -289,6 +309,22 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
       return rows.map((row) => row.id);
     });
   }
+
+  async yardStates(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, AuthorityUnitYard>> {
+    if (unitIds.length === 0) return new Map();
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ unit_id: string; name: string; active: boolean }>>`
+        SELECT u.id::text AS unit_id, y.name, y.active
+        FROM authority_units u JOIN yards y ON y.tenant_id = u.tenant_id AND y.id = u.default_yard_id
+        WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ANY(${[...unitIds]}::uuid[])
+      `;
+      return new Map(rows.map((row) => [row.unit_id, { name: row.name, active: row.active }]));
+    });
+  }
+}
+
+function yardNotAvailable(): AuthorityUnitError {
+  return new AuthorityUnitError(422, "AUTHORITY_UNIT_INVALID", "yard_not_available", "Este pátio não está mais disponível. Escolha outro.");
 }
 
 export async function createPrismaAuthorityUnitRepository(): Promise<PrismaAuthorityUnitRepository> {

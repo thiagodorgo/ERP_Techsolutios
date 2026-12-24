@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 // B-LEG-M04-02c (§6.3, suíte -db) — o histórico no PostgreSQL real: a linha gravada NO BANCO junto
 // com a alteração (T-C1), a FALHA INJETADA no histórico que desfaz a alteração inteira — PATCH,
@@ -305,6 +306,7 @@ async function seedTenant(h: Harness, tag: string) {
   const user = await h.withTenantRls(h.client, tenant.id, (tx: any) =>
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 02c", email: `m0402c-${mark}@example.com` } }),
   );
+  await concederOrganizacao(h.client, tenant.id, user.id); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
   const account = await h.withTenantRls(h.client, tenant.id, (tx: any) =>
     tx.financialAccount.create({ data: { tenant_id: tenant.id, name: `Conta ${mark}`, kind: "cash", currency: "BRL", is_active: true } }),
   );
@@ -341,6 +343,7 @@ async function teardown(h: Harness) {
         h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
       ]);
       await h.client.$executeRawUnsafe("delete from financial_entries where tenant_id=$1::uuid", tenantId);
+      await limparMontagem(h.client, tenantId);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$transaction([
         h.client.$executeRawUnsafe("alter table financial_title_launches disable trigger financial_title_launches_block_mutation"),

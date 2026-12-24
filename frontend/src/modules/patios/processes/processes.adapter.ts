@@ -9,6 +9,7 @@ import type {
   ProcessExitSummary,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
+  ApprovalUndoEntry,
   CustodyEventItem,
   CustodyHistoryItem,
   CustodyEventType,
@@ -73,7 +74,7 @@ const STATUSES: readonly ImpoundStatus[] = [
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
   "RECEPTION", "INSPECTION", "SPOT_ASSIGNED", "SPOT_MOVED", "YARD_TRANSFER", "PHOTO_SET", "CHARGE_ACCRUAL",
-  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "SETTLEMENT_REVERSAL", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
+  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "RELEASE_APPROVAL_UNDONE", "SETTLEMENT_REVERSAL", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
   "AUCTION_CLOSED", "ADJUSTMENT",
 ];
 
@@ -113,6 +114,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   NOTIFICATION: "Notificação",
   STATUS_CHANGE: "Mudança de estado",
   RELEASE: "Liberação",
+  RELEASE_APPROVAL_UNDONE: "Autorização da saída desfeita",
   SETTLEMENT_REVERSAL: "Estorno de quitação",
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
@@ -977,7 +979,42 @@ function adaptEvent(input: unknown): CustodyEventItem | null {
     prevHash: readString(item, ["prevHash", "prev_hash"]) ?? null,
     hash: readString(item, ["hash"]) ?? null,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    approvalUndo: adaptApprovalUndo(readRecord(item.approvalUndo)),
   };
+}
+
+function adaptApprovalUndo(record: Record<string, unknown> | undefined): ApprovalUndoEntry | undefined {
+  if (!record) return undefined;
+  const read = (key: keyof ApprovalUndoEntry) => readString(record, [key]) ?? null;
+  return {
+    approvedByName: read("approvedByName"),
+    approvedAt: read("approvedAt"),
+    authorityReference: read("authorityReference"),
+    documentType: read("documentType"),
+    documentUploadedAt: read("documentUploadedAt"),
+    undoneByName: read("undoneByName"),
+    reason: read("reason"),
+    samePersonReason: read("samePersonReason"),
+  };
+}
+
+const UNDO_DOCUMENT_LABELS: Record<string, string> = { oficio: "Ofício de liberação", mandado: "Mandado judicial" };
+
+/** O que a linha do tempo conta de uma autorização desfeita, em pares rótulo e valor. Motivo que não veio não vira linha. */
+export function describeApprovalUndo(undo: ApprovalUndoEntry): EventPayloadEntry[] {
+  const document = undo.documentType
+    ? `${UNDO_DOCUMENT_LABELS[undo.documentType] ?? "Documento"}${undo.documentUploadedAt ? `, anexado em ${formatDateTime(undo.documentUploadedAt)}` : ""}`
+    : "Sem documento guardado";
+  const entries: readonly (readonly [string, string | null])[] = [
+    ["Desfeita por", undo.undoneByName ?? "Não informado"],
+    ["Motivo", undo.reason],
+    ["Tinha sido autorizada por", undo.approvedByName ?? "Não informado"],
+    ["Em", undo.approvedAt ? formatDateTime(undo.approvedAt) : null],
+    ["Número do documento", undo.authorityReference],
+    ["Documento", document],
+    ["Motivo de ter autorizado sem outra pessoa", undo.samePersonReason],
+  ];
+  return entries.flatMap(([label, value]) => (value ? [{ label, value }] : []));
 }
 
 function adaptInspection(item: Record<string, unknown>): InspectionData | null {

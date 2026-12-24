@@ -10,6 +10,7 @@ import test from "node:test";
 import express from "express";
 
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import { abrirCaixa, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -176,6 +177,7 @@ async function seedAccount(h: Harness, tenantId: string): Promise<string> {
   );
   // B-GRV-PATIO-INTEGRACOES (fixture): a conta do teste é a conta cadastrada do pátio da organização.
   await h.client.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account.id, tenantId);
+  await abrirCaixa(h.client, tenantId, account.id); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
   return account.id;
 }
 
@@ -232,6 +234,7 @@ async function teardown(h: Harness): Promise<void> {
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlement_lines WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlements WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenantId);
+        await limparMontagem(tx, tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM process_charges WHERE tenant_id = $1::uuid", tenantId);

@@ -63,27 +63,28 @@ export function buildPrismaFieldDispatchWorkOrderScopeResolver(
     withTenantRls(client, tenantId, async (tx) => {
       const workOrder = await tx.workOrder.findFirst({
         where: { id: workOrderId, tenant_id: tenantId },
-        select: { id: true, team_id: true, authority_unit_id: true },
+        select: { id: true, team_id: true, authority_unit_id: true, yard_id: true },
       });
       if (!workOrder) {
         return { yardId: null, branchId: null, teamId: null };
       }
 
-      let yardId: string | null = null;
+      // O pátio gravado na OS; só as de antes, sem um, seguem o padrão da unidade.
+      let yardId: string | null = workOrder.yard_id ?? null; // OS-PATIO-CRIA:alocacao
       let branchId: string | null = null;
-      if (workOrder.authority_unit_id) {
+      if (!yardId && workOrder.authority_unit_id) {
         const authorityUnit = await tx.authorityUnit.findFirst({
           where: { id: workOrder.authority_unit_id, tenant_id: tenantId },
           select: { default_yard_id: true },
         });
-        if (authorityUnit?.default_yard_id) {
-          yardId = authorityUnit.default_yard_id;
-          const yard = await tx.yard.findFirst({
-            where: { id: authorityUnit.default_yard_id, tenant_id: tenantId },
-            select: { branch_id: true },
-          });
-          branchId = yard?.branch_id ?? null;
-        }
+        yardId = authorityUnit?.default_yard_id ?? null;
+      }
+      if (yardId) {
+        const yard = await tx.yard.findFirst({
+          where: { id: yardId, tenant_id: tenantId },
+          select: { branch_id: true },
+        });
+        branchId = yard?.branch_id ?? null;
       }
 
       return { yardId, branchId, teamId: workOrder.team_id ?? null };

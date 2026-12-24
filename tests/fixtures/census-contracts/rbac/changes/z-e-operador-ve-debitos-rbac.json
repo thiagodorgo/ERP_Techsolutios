@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-operador-ve-debitos-rbac",
+  "reason": "O Operador de pátio passa a ver o que o veículo deve, só no pátio dele, na mesma lista da migração 20261224094000. Não recebe, não lança, não simula, não vê recibo e não autoriza a saída.",
+  "decisionRef": "D-DONO-2212-RODADA-1",
+  "operations": [
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "charging:read", "after": "release:process" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:impound_charges", "after": "charging:read" }
+  ]
+}

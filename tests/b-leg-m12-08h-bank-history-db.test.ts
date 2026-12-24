@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { concederOrganizacao, limparMontagem } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -57,12 +58,15 @@ if (!connectionString) {
       tx.financialCategory.create({ data: { tenant_id: tenant.id, kind: "HISTORICO", name: `Histórico ${marca}`, is_active: true } }),
     );
 
+    const actorId = randomUUID();
+    await concederOrganizacao(h.admin, tenant.id, actorId); // B-J4: dinheiro sem pátio (D-DONO-2112, item 17)
+
     return {
       tenantId: tenant.id,
       accountId: account.id,
       titleId: title.id,
       categoryId: category.id,
-      actor: { tenantId: tenant.id, userId: randomUUID(), roles: ["finance"], permissions: ["financial_entries:create", "financial_entries:read", "financial_titles:read"] },
+      actor: { tenantId: tenant.id, userId: actorId, roles: ["finance"], permissions: ["financial_entries:create", "financial_entries:read", "financial_titles:read"] },
     };
   }
 
@@ -108,6 +112,8 @@ if (!connectionString) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenantId);
+          await limparMontagem(tx, tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM financial_period_closes WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);

@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-O6R-07c-b1 (Ω6R-SEC-002) — o que só existe no PostgreSQL REAL:
 //   [atribuição]  `assignFromDispatch` pela composição de produção: transação Prisma (OS + linha de
@@ -417,6 +418,7 @@ async function montarCenario(connection: string) {
     permissions: resolvePermissionsForRoles([role]),
     explicitPermissions: true,
   });
+  await garantirPatioDaOs(client, tenantId, { userId: gestor.id });
   const gestao = atorDe(gestor.id, "manager");
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => client.$queryRawUnsafe(texto, ...params);
   const criarOs = async (): Promise<string> => (await ordens.create(gestao as never, { title: "OS 07c-b1 no banco" })).id;

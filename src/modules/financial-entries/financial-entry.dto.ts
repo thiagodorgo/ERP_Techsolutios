@@ -10,6 +10,9 @@ export function toFinancialEntryDto(entry: FinancialEntry) {
     id: entry.id,
     accountId: entry.accountId,
     titleId: entry.titleId ?? null,
+    yardId: entry.yardId ?? null,
+    settlement_batch_id: entry.settlementBatchId ?? null,
+    cashSessionId: entry.cashSessionId ?? null,
     direction: entry.direction,
     amount: entry.amount,
     currency: entry.currency,
@@ -39,6 +42,9 @@ export function toFinancialEntryListDto(result: ListFinancialEntryResult) {
       id: entry.id,
       accountId: entry.accountId,
       titleId: entry.titleId ?? null,
+      yardId: entry.yardId ?? null,
+      settlement_batch_id: entry.settlementBatchId ?? null,
+      cashSessionId: entry.cashSessionId ?? null,
       direction: entry.direction,
       amount: entry.amount,
       currency: entry.currency,
@@ -77,6 +83,7 @@ export function toFinancialAccountBalanceDto(balance: FinancialAccountBalance) {
     in: balance.in,
     out: balance.out,
     balance: balance.balance,
+    consolidated: balance.consolidated,
   };
 }
 
@@ -85,6 +92,7 @@ export function toFinancialAccountBalanceDto(balance: FinancialAccountBalance) {
 // lançamento de cada linha sai pelo MESMO DTO `toFinancialEntryDto` (omite tenant_id/client_action_id).
 export function toFinancialStatementDto(result: FinancialStatementResult) {
   return {
+    consolidated: result.consolidated,
     account: {
       id: result.account.id,
       name: result.account.name,

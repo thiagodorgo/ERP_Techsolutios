@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "b-j4-baixa-agrupada-caixa",
+  "reason": "B-J4 cria o vínculo conta e pátio, o ato de baixa agrupada e o caixa do dia, as três com RLS forçado por organização.",
+  "decisionRef": "D-DONO-2112-PERGUNTAS-FINANCEIRO",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "financial_account_yards"
+    },
+    {
+      "kind": "include",
+      "table": "financial_cash_sessions"
+    },
+    {
+      "kind": "include",
+      "table": "financial_settlement_batches"
+    }
+  ]
+}

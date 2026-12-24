@@ -79,6 +79,13 @@
   --layout-sidebar: 248px;
   --layout-topbar: 64px;
   --breakpoint-main: 768px;
+  /* B-LEG-M03-04c — folha do recibo impresso: as cores do molde do sistema antigo. Papel é sempre branco, em qualquer tema. */
+  --impresso-fundo: #ffffff;
+  --impresso-texto: #282828;
+  --impresso-fio: #2c3e50;
+  --impresso-cabecalho: #2980b9;
+  --impresso-cabecalho-texto: #ffffff;
+  --impresso-zebra: #f0f0f0;
 }
 
 /* B-MARCA-LOGIN-SIDEBAR (fatia L) — tokens da marca Pátio Sul ERP (DESIGN_SYSTEM.md, seção "Marca Pátio Sul ERP").

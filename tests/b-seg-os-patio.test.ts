@@ -114,11 +114,11 @@ test("T-08 filtro único preserva busca e ramos críticos", () => {
   const somado = { OR: [{ title: "busca" }], ...filtro };
   assert.deepEqual(somado.OR, [{ title: "busca" }], "o OR de quem chama fica");
   assert.deepEqual(somado.AND, [
-    { OR: [{ authority_unit: { default_yard_id: { in: [patio] } } }, { assigned_operator_id: { in: [user, perfil] } }] },
+    { OR: [{ yard_id: { in: [patio] } }, { yard_id: null, authority_unit: { default_yard_id: { in: [patio] } } }, { assigned_operator_id: { in: [user, perfil] } }] },
   ]);
   // Id fora da forma de UUID não chega à coluna uuid.
   const bancada = workOrderYardReadWhere({ yardIds: [], assignedToActor: { userId: "tecnico.demo" } });
-  assert.deepEqual(bancada.AND, [{ OR: [{ authority_unit: { default_yard_id: { in: [] } } }, { assigned_operator_id: { in: [] } }] }]);
+  assert.deepEqual(bancada.AND, [{ OR: [{ yard_id: { in: [] } }, { yard_id: null, authority_unit: { default_yard_id: { in: [] } } }, { assigned_operator_id: { in: [] } }] }]);
 });
 
 test("T-09 aviso de OS que a pessoa não lê sai sem dado da OS; os demais ficam iguais", async () => {

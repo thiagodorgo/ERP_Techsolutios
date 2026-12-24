@@ -3,7 +3,8 @@ import type { CSSProperties } from "react";
 
 import { Alert, Badge, Card } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
-import type { ApproveInput, ReleaseApiContext, ReleaseDto } from "../release.types";
+import type { ApproveInput, ReleaseApiContext, ReleaseDto, UndoApprovalInput } from "../release.types";
+import { DesfazerAutorizacao } from "./DesfazerAutorizacao";
 import { DocumentoDaLiberacao } from "./DocumentoDaLiberacao";
 
 // Ato da autoridade solicitante (release:approve) — idempotente. §2.8: o selo mostra SÓ o instante do ato ("Autorizada
@@ -20,9 +21,13 @@ export function AprovacaoAutoridade({
   canAttach,
   busy,
   error,
+  undoError,
+  undoRefused,
   carrierWarning = null,
   onAttached,
   onApprove,
+  onUndoOpen,
+  onUndo,
 }: {
   readonly release: ReleaseDto;
   readonly processId: string;
@@ -31,20 +36,35 @@ export function AprovacaoAutoridade({
   readonly canAttach: boolean;
   readonly busy: boolean;
   readonly error: string | null;
+  readonly undoError: string | null;
+  readonly undoRefused: boolean;
   /** B-LEG-M01-06b — reboque recusado: avisa, não impede (o servidor também não impede; quem trava é a conclusão). */
   readonly carrierWarning?: string | null;
   readonly onAttached: () => Promise<unknown>;
   readonly onApprove: (input: ApproveInput) => void;
+  readonly onUndoOpen: () => void;
+  readonly onUndo: (input: UndoApprovalInput) => void;
 }) {
   const approved = Boolean(release.authorityApprovedAt);
   const approval = release.approval ?? null;
+  // Só é "da autoridade" o ato que foi dela. Sem autorização, ou dada por dentro, o cartão fala da saída.
+  const byAuthority = approved && !release.approvalUndo;
+  const canUndo = Boolean(release.authorityApprovedAt && release.approvalUndo?.allowed);
 
   return (
-    <Card title="Autorização da autoridade">
+    <Card title={byAuthority ? "Autorização da autoridade" : "Autorização da saída"}>
       {error ? (
         <div role="alert">
           <Alert title="Não foi possível registrar a autorização" tone="danger">
             {error}
+          </Alert>
+        </div>
+      ) : null}
+
+      {undoError && !canUndo ? (
+        <div role="alert">
+          <Alert title="A autorização não foi desfeita" tone="danger">
+            {undoError}
           </Alert>
         </div>
       ) : null}
@@ -63,7 +83,7 @@ export function AprovacaoAutoridade({
             <ShieldCheck size={18} aria-hidden color="#16A34A" />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <strong style={{ fontSize: 14, color: "#166534" }}>Autorização registrada</strong>
-              <span style={{ fontSize: 12, color: "#475569" }}>Autorizada pela autoridade solicitante em {formatDateTime(release.authorityApprovedAt)}.</span>
+              <span style={{ fontSize: 12, color: "#475569" }}>{byAuthority ? "Autorizada pela autoridade solicitante em " : "Autorizada em "}{formatDateTime(release.authorityApprovedAt)}.</span>
             </div>
             <Badge tone="success">Autorizada</Badge>
             {release.approvedWithoutDocument ? <Badge tone="warning">Autorizada sem documento, antes da regra</Badge> : null}
@@ -73,6 +93,9 @@ export function AprovacaoAutoridade({
             <p style={hint}>
               <strong>Motivo:</strong> {approval.samePersonReason}
             </p>
+          ) : null}
+          {canUndo ? (
+            <DesfazerAutorizacao key={release.authorityApprovedAt} approvedAt={release.authorityApprovedAt!} busy={busy} error={undoError} refused={undoRefused} onOpen={onUndoOpen} onUndo={onUndo} />
           ) : null}
         </>
       ) : canApprove && approval ? (

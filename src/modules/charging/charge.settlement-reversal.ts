@@ -129,7 +129,7 @@ export async function runSettlementReversalInUnit(
   // cobranças do ato não traria de volta o dia que o sistema zerou.
   await unit.assertFiscalRitoBeforeReversal(tenantId, input.processId); // D7_SETTLEMENT_UNDO
   const chargeIds = settlement.receipt.chargeIds; // REVERSAL_ALL_STAMPED
-  await postDueDailiesOrRefuse(unit, input);
+  await postDueDailiesOrRefuse(unit, input, settlement.createdAt);
   // (7) O dinheiro: contra-lançamento e devolução do pagamento ao título, pelo miolo do Financeiro. O TÍTULO é travado
   // antes do lançamento, como nas portas do Financeiro (B-GRV-FIN-DEADLOCK): na ordem inversa, um travaria o outro.
   await unit.fin.titles.findByIdForUpdate(tenantId, settlement.titleId); // REVERSAL_TITLE_FIRST
@@ -206,8 +206,11 @@ async function withSettlementNotFound(check: () => Promise<void>): Promise<void>
 //   · a liberação está aberta (ninguém mais varre o processo) e algum dia devido não pôde ser lançado.
 // Diária dispensada por pessoa cobre o dia dela. Veículo do sistema antigo em conferência não lança nem recusa: quem lança
 // é a conferência. Fora da liberação, o dia comum que falta (sem estorno) fica com a varredura, como já ficava.
-async function postDueDailiesOrRefuse(unit: SettlementUnitContext, input: SettlementReversalUnitInput): Promise<void> {
+// B-PAGOU-PARA-DIARIA — a parada que este recibo sustentava sai ANTES da conta: os dias desde o pagamento desfeito voltam a
+// ser devidos (decisão do dono) e entram neste mesmo ato. Recusou depois, a transação devolve a parada.
+async function postDueDailiesOrRefuse(unit: SettlementUnitContext, input: SettlementReversalUnitInput, reversedActRecordedAt: Date): Promise<void> {
   const { tenantId, userId } = input.actor;
+  await unit.charges.resumeDailiesAfterReversal({ tenantId, processId: input.processId, reversedActRecordedAt }); // REVERSAL_RESUMES_DAILIES
   const accrual = await unit.charges.loadAccrualContext(tenantId, input.processId);
   if (!accrual) throw settlementNotFoundError();
   const posted = await unit.postDueDailies(tenantId, input.processId, input.now, userId); // REVERSAL_POSTS_DUE_DAYS

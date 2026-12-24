@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -208,8 +209,15 @@ if (!connectionString) {
     assert.deepEqual(await snapshot(h.admin, b), before, "nenhuma linha de B mudou");
   });
 
-  test("[CA-08][T-08] pátio: Frota e OS não têm dimensão de pátio (N/A-PATIO medido no catálogo)", async () => {
+  // Coluna de pátio que já tem o recorte provado, com a prova. A OS ganhou o pátio responsável (B-REQUISITOS-OS-PATIO): quem é
+  // de outro pátio recebe o 404 da OS inexistente e não a vê na lista. Coluna nova entra aqui só com a prova dela.
+  const PATIO_PROVADO: Readonly<Record<string, readonly string[]>> = {
+    "work_orders.yard_id": ["tests/b-seg-os-patio-db.test.ts", "tests/b-requisitos-os-patio-db.test.ts"],
+  };
+
+  test("[CA-08][T-08] pátio: na Frota e na OS, só tem dimensão de pátio a coluna com o recorte provado", async () => {
     const h = await harness();
+    for (const provas of Object.values(PATIO_PROVADO)) for (const prova of provas) assert.ok(existsSync(prova), `prova ausente: ${prova}`);
     const yardColumns = await h.admin.$queryRawUnsafe<Array<{ table_name: string; column_name: string }>>(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = ANY($1::text[]) AND column_name ~ 'yard'
@@ -217,8 +225,8 @@ if (!connectionString) {
       [...FLEET_TABLES, "work_orders"],
     );
     assert.deepEqual(
-      yardColumns,
-      [],
+      yardColumns.map((coluna) => `${coluna.table_name}.${coluna.column_name}`),
+      Object.keys(PATIO_PROVADO),
       "tabela de Frota (ou OS) ganhou dimensão de pátio: prove o recorte de pátio dela antes de seguir (plano B-FROTA-SEG, Pátio e organização)",
     );
   });
