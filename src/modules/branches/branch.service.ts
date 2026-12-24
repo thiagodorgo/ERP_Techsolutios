@@ -255,6 +255,13 @@ export class BranchService {
     if (!branchId) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
+    // FILIAL:leitura-logo — o pátio de uma filial fora do alcance responde como o pátio que não existe:
+    // código, razão e mensagem iguais, para não oracularizar a existência de pátio/filial fora do alcance.
+    // Pátio irmão da MESMA filial alcançada segue a regra de quem só tem o pátio lê a filial que o contém.
+    const branch = await this.repository.findById(actor.tenantId, parseRequiredUuid(branchId, "branchId"));
+    if (!branch || !(await this.isReachedByRead(actor, branch))) {
+      throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
+    }
     return this.getLogoDownload(actor, branchId);
   }
 

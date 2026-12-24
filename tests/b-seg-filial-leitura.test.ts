@@ -42,8 +42,10 @@ async function cenario() {
   const S = (await semear.create(orgWide, { name: "Setor S", code: "S", kind: "SETOR", parent_branch_id: X })).id;
   const T = (await semear.create(orgWide, { name: "Setor T", code: "T", kind: "SETOR", parent_branch_id: Y })).id;
   const patioX = randomUUID();
+  const patioX2 = randomUUID();
   const patioY = randomUUID();
   repo.registerYardForTests(ORG, patioX, X);
+  repo.registerYardForTests(ORG, patioX2, X);
   repo.registerYardForTests(ORG, patioY, Y);
   const U = (await semear.create(orgWide, { name: "Unidade U", code: "U", kind: "UOP", parent_branch_id: S, yard_id: patioX })).id;
   await service.uploadLogo(orgWide, X, LOGO);
@@ -51,7 +53,7 @@ async function cenario() {
   const filial = (id: string): EscopoGravado => ({ scope_type: "BRANCH", branch_id: id });
   const patio = (id: string): EscopoGravado => ({ scope_type: "YARD", yard_id: id });
   const ids = async () => (await service.list(orgWide, {})).items.map((b) => b.id);
-  return { service, pessoa, orgWide, filial, patio, X, Y, S, T, U, patioX, patioY, ids };
+  return { service, pessoa, orgWide, filial, patio, X, Y, S, T, U, patioX, patioX2, patioY, ids };
 }
 
 test("T-FIL-L1 quem só tem o pátio lê a própria filial e o que pende dela, não as outras, na lista", async () => {
@@ -95,4 +97,34 @@ test("T-FIL-L2 get e logotipo recusam com o 404 do inexistente para filial fora 
   }
   // O logo da outra filial tem o mesmo 404 do logo que não existe.
   assert.deepEqual(await logo(soPatioX, c.Y), await logo(soPatioX, randomUUID()), "logo de Y = logo desconhecido");
+});
+
+test("T-FIL-L3 logo por pátio: fora do alcance tem o MESMO corpo do pátio inexistente; o pátio irmão lê a filial", async () => {
+  const c = await cenario();
+  const soPatioX = c.pessoa([c.patio(c.patioX)]);
+  const corpo = (e: unknown) => {
+    const err = e as { statusCode?: number; code?: string; reason?: string; message?: string };
+    return { status: err.statusCode ?? 0, code: err.code ?? "", reason: err.reason ?? "", message: err.message ?? "" };
+  };
+  const logoPorPatio = async (actor: never, yardId: string) => {
+    try { await c.service.getLogoDownloadByYard(actor, yardId); return { status: 200, code: "", reason: "", message: "" }; }
+    catch (e) { return corpo(e); }
+  };
+
+  const inexistente = await logoPorPatio(soPatioX, randomUUID());
+  const foraDeAlcance = await logoPorPatio(soPatioX, c.patioY);
+  assert.equal(foraDeAlcance.status, 404, "pátio da filial Y fora do alcance é recusado");
+  assert.deepEqual(foraDeAlcance, inexistente, "corpo idêntico ao pátio inexistente (código, razão e mensagem)");
+  assert.equal(foraDeAlcance.code, "BRANCH_LOGO_NOT_FOUND");
+  assert.equal(foraDeAlcance.reason, "logo_not_found");
+  assert.equal(foraDeAlcance.message, "Branch has no logo.");
+
+  // Quem só tem o pátio lê a filial que o contém: o pátio irmão da MESMA filial alcançada baixa o mesmo logo.
+  assert.equal((await logoPorPatio(soPatioX, c.patioX)).status, 200, "pátio de X baixa o logo da filial X");
+  assert.equal((await logoPorPatio(soPatioX, c.patioX2)).status, 200, "pátio irmão da mesma filial lê o logo da filial");
+
+  // Controle: a empresa inteira e quem tem a filial Y alcançam o pátio de Y (logo de Y existe para o controle).
+  await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
+  assert.equal((await logoPorPatio(c.orgWide, c.patioY)).status, 200, "empresa inteira lê o logo pelo pátio de Y");
+  assert.equal((await logoPorPatio(c.pessoa([c.filial(c.Y)]), c.patioY)).status, 200, "quem tem a filial Y lê o logo pelo pátio de Y");
 });

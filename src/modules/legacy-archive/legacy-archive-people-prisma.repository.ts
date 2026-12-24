@@ -55,6 +55,14 @@ const peopleScopeWhere = (alias: string, scope?: LegacyPeopleSummaryScope): Pris
   return Prisma.sql`AND (${Prisma.raw(alias)}.branch_id = ANY(${[...scope.branchIds]}::uuid[]) OR ${Prisma.raw(alias)}.branch_id IS NULL)`;
 };
 
+// PP-SEG-FILIAL-RECURSO — a linha de ACESSO (log) sem filial nem pátio é "geral" e só aparece a quem alcança a
+// organização inteira; para alcance restrito, só as filiais alcançadas contam — nunca as outras, nem a linha nula.
+// (`branch_id = ANY('{}'::uuid[])` é falso para toda linha: alcance vazio não vê nenhum acesso.)
+const loginScopeWhere = (alias: string, scope?: LegacyPeopleSummaryScope): Prisma.Sql => {
+  if (!scope || scope.organizationWide) return Prisma.empty;
+  return Prisma.sql`AND ${Prisma.raw(alias)}.branch_id = ANY(${[...scope.branchIds]}::uuid[])`;
+};
+
 // Nome normalizado (Q-08B-2 = A): minúsculas, sem espaço nas pontas, espaços internos colapsados.
 const normalizedName = (expression: Prisma.Sql) => Prisma.sql`lower(btrim(regexp_replace(coalesce(${expression}, ''), '\\s+', ' ', 'g')))`;
 
@@ -75,7 +83,7 @@ function loginMatchesCte(tenantId: string, scope?: LegacyPeopleSummaryScope): Pr
       SELECT hr.payload->>'us_empresa' AS company, hr.payload->>'us_cod' AS code,
              ${normalizedName(Prisma.sql`hr.payload->>'us_nome'`)} AS name, hr.id
         FROM historical_records hr
-       WHERE ${usersBase(tenantId)} ${peopleScopeWhere("hr", scope)}
+       WHERE ${usersBase(tenantId)}
     ), unique_keys AS (
       SELECT company, code, name, (array_agg(id))[1] AS user_id
         FROM user_keys
@@ -90,6 +98,7 @@ function loginMatchesCte(tenantId: string, scope?: LegacyPeopleSummaryScope): Pr
        WHERE l.tenant_id = ${tenantId}::uuid AND l.source_table = 'log'
          AND lower(btrim(coalesce(l.payload->>'lg_hist', ''))) = ${LEGACY_LOGIN_HISTORY}
          AND substr(l.payload->>'lg_data', 1, 7) ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+         ${loginScopeWhere("l", scope)}
     ), login_matches AS (
       SELECT lg.month, lg.day, k.user_id
         FROM logins lg
@@ -168,7 +177,7 @@ export class PrismaLegacyArchivePeopleRepository implements LegacyArchivePeopleR
           SELECT p.payload->>'pe_empresa' AS company, p.payload->>'pe_id' AS level,
                  CASE WHEN count(*) = 1 THEN min(p.payload->>'pe_descricao') END AS name
             FROM historical_records p
-           WHERE p.tenant_id = ${tenantId}::uuid AND p.source_table = 'perfil' ${peopleScopeWhere("p", scope)}
+           WHERE p.tenant_id = ${tenantId}::uuid AND p.source_table = 'perfil'
            GROUP BY 1, 2
         )
         SELECT g.company, g.level, n.name, g.users
