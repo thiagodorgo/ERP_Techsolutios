@@ -88,6 +88,7 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { duplicateNotSameFactError, InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
+import { CLOSED_DESTINATIONS, exitAuthorizationRequired, isExitDebtsUnsettled, parseExitAuthorization } from "./impound-exit-authorization.js";
 import {
   closeLegacyDailiesByDefault,
   legacyConferencePendingError,
@@ -96,6 +97,7 @@ import {
 } from "./legacy-exit-guard.js";
 import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
+  RefusedExitDebtInput,
   CustodyEvent,
   CustodyEventDraft,
   EntryChargeDraft,
@@ -1704,8 +1706,14 @@ export class ImpoundService {
   }
 
   async listEvents(actor: ImpoundActorContext, processId: string): Promise<readonly CustodyEvent[]> {
-    await this.get(actor, processId);
-    return this.repository.listEvents(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    const { id } = await this.get(actor, processId);
+    const events = await this.repository.listEvents(actor.tenantId, id);
+    if (!events.some((event) => event.type === "RELEASE_APPROVAL_UNDONE")) return events;
+    const undos = new Map((await this.repository.listApprovalUndos(actor.tenantId, id)).map((undo) => [undo.undoId, undo]));
+    return events.map((event) => {
+      if (event.type !== "RELEASE_APPROVAL_UNDONE") return event;
+      return { ...event, approvalUndo: undos.get(String((event.payload as { undoId?: unknown } | null)?.undoId)) };
+    });
   }
 
   // Serviço ÚNICO da FSM (RN-CUS-03). resolveTransition = portão 1 (legalidade) + portão 2 (guarda); o repo
@@ -1872,8 +1880,12 @@ export class ImpoundService {
     if (!canAccessRequiredYard(scope, process.yardId)) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    if (!actor.permissions.includes("release:approve")) throw exitAuthorizationRequired(); // EXIT_NEEDS_APPROVER
     await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
     const draft = parseOtherDestinationExitBody(body);
+    const closedDestination = CLOSED_DESTINATIONS[draft.destinationType]; // REPAIR_AND_YARD_CLOSED
+    if (closedDestination) throw closedDestination();
+    const authorization = parseExitAuthorization(body, draft.destinationType);
     assertOtherDestinationExitOrigin(process.status);
     const now = new Date();
     const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
@@ -1890,21 +1902,42 @@ export class ImpoundService {
       destinationSpotId = parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId");
     }
     // Veículo do sistema antigo: a varredura pode estar atrasada, e depois da saída ninguém lança mais. Processo comum: nada.
-    const closing = await this.closeLegacyDailies(actor.tenantId, process.id, draft.exitAt, actor.userId);
+    // A conta vai até a hora do registro: data digitada no passado não apaga diária.
+    const closing = await this.closeLegacyDailies(actor.tenantId, process.id, now, actor.userId);
     if (closing.hold) throw legacyConferencePendingError();
     if (closing.errors > 0) throw legacyDailiesUnpostableError(); // LEGACY_EXIT_CLOSE_DAILIES
-    return this.repository.performOtherDestinationExit({
-      tenantId: actor.tenantId,
-      processId: process.id,
-      destinationType: draft.destinationType,
-      destinationRef: draft.destinationRef,
-      destinationYardId,
-      destinationSpotId,
-      exitAt: draft.exitAt,
-      reason: draft.reason,
-      actorId: actor.userId,
-      recordedAt: now,
-    });
+    const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now };
+    try {
+      return await this.repository.performOtherDestinationExit({
+        tenantId: actor.tenantId,
+        processId: process.id,
+        destinationType: draft.destinationType,
+        destinationRef: draft.destinationRef,
+        destinationYardId,
+        destinationSpotId,
+        exitAt: draft.exitAt,
+        reason: draft.reason,
+        authorization,
+        actorId: actor.userId,
+        recordedAt: now,
+      });
+    } catch (error) {
+      if (isExitDebtsUnsettled(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
+      throw error;
+    }
+  }
+
+  // A recusa desfez o que a saída lançaria: aqui o que falta vira cobrança a pagar. Se falhar, a resposta segue sendo a recusa.
+  private async postRefusedExitDebt(input: RefusedExitDebtInput): Promise<void> {
+    try {
+      await this.repository.postRefusedExitDebt(input);
+    } catch (error) {
+      const { createLogger } = await import("../../infra/logging/logger.js");
+      createLogger().error(
+        { tenantId: input.tenantId, processId: input.processId, err: error instanceof Error ? error.name : "error" },
+        "impound.exit: a dívida da saída recusada não foi lançada",
+      );
+    }
   }
 
   // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI

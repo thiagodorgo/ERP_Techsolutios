@@ -48,13 +48,15 @@ if (!connectionString) {
     const profile = await insert("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil F10c','PUBLIC_AGREEMENT')", tenant);
 
     const rbacRole = await insert("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F10c','TENANT')", tenant);
+    // Mesmas chaves, sem ser o administrador: o administrador SEM acesso gravado vale como empresa inteira (T-24 do bloco).
+    const plainRole = await insert("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'unidades_f10c','Unidades F10c','TENANT')", tenant);
     for (const permission of ["authority_units:read", "authority_units:create", "authority_units:update"]) {
       await q("INSERT INTO permissions (key,description) VALUES ($1,$1) ON CONFLICT (key) DO NOTHING", permission);
-      await q("INSERT INTO role_permissions (role_id,permission_id) SELECT $1::uuid,id FROM permissions WHERE key=$2", rbacRole, permission);
+      for (const roleId of [rbacRole, plainRole]) await q("INSERT INTO role_permissions (role_id,permission_id) SELECT $1::uuid,id FROM permissions WHERE key=$2", roleId, permission);
     }
-    async function user(name: string, scope?: { type: string; column?: string; id?: string }) {
+    async function user(name: string, scope?: { type: string; column?: string; id?: string }, roleId = rbacRole) {
       const id = await insert("INSERT INTO users (tenant_id,name,email,status) VALUES ($1::uuid,$2,$3,'ACTIVE')", tenant, name, `f10c-${name}-${tag}`);
-      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, rbacRole);
+      await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, roleId);
       if (scope?.column) {
         await q(`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,${scope.column},created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$2::uuid,$2::uuid)`, tenant, id, scope.type, scope.id);
       } else if (scope) {
@@ -73,7 +75,7 @@ if (!connectionString) {
       branch: await user("branch", { type: "BRANCH", column: "branch_id", id: branch }),
       authority: await user("authority", { type: "AUTHORITY", column: "jurisdiction_profile_id", id: profile }),
       org: await user("org", { type: "ORGANIZATION" }),
-      none: await user("none"),
+      none: await user("none", undefined, plainRole),
       unitA: await unit(tenant, "Unidade do pátio A", yardA),
       unitB: await unit(tenant, "Unidade do pátio B", yardB),
       unitPlain: await unit(tenant, "Unidade sem pátio", null),

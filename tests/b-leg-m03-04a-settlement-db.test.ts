@@ -609,6 +609,12 @@ async function seedAccount(h: Harness, tenantId: string): Promise<string> {
   );
   // B-GRV-PATIO-INTEGRACOES (fixture): a conta do teste é a conta cadastrada do pátio da organização.
   await h.client.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account.id, tenantId);
+  // B-J4 (fixture): quitar em dinheiro exige o caixa do pátio aberto.
+  await h.client.$executeRawUnsafe(
+    `INSERT INTO financial_cash_sessions (tenant_id, yard_id, account_id, opening_amount, opened_by) SELECT tenant_id, id, $1::uuid, 0, $1::uuid FROM yards WHERE tenant_id = $2::uuid`,
+    account.id,
+    tenantId,
+  );
   return account.id;
 }
 
@@ -775,6 +781,7 @@ async function teardown(h: Harness): Promise<void> {
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlement_lines WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlements WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_cash_sessions WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_period_closes WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);

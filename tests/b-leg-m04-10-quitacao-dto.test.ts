@@ -57,6 +57,7 @@ const LIST_KEYS_BEFORE = [
   "status",
   "competencia",
   "accountId",
+  "yardId", // B-J4: a tela precisa saber de que pátio é o título para montar a baixa agrupada
   "workOrderId",
   "parentTitleId",
   "originCategoryId",

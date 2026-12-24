@@ -630,6 +630,18 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
   exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.",
   debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
+  exit_authorization_required: "Só quem autoriza saídas pode registrar esta saída. Peça ao Supervisor ou ao Gestor de unidade.",
+  repair_uses_release_flow: "Para reparo, use a saída para reparo da liberação, com autorização e data de volta.",
+  yard_transfer_unavailable: "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.",
+  release_document_required: "Anexe ao veículo o ofício ou o mandado que autoriza a saída.",
+  authority_reference_required: "Informe o número do documento que autoriza a saída.",
+  exit_document_kind_mismatch: "O documento não combina com o destino: furto exige boletim, e boletim só vale para furto.",
+  order_issuer_required: "Informe quem mandou liberar e o órgão.",
+  police_report_station_required: "Informe a delegacia do boletim.",
+  police_report_is_seizure_number: "Este número é o da apreensão do veículo. Informe o número do boletim do furto.",
+  release_second_person_required: "Quem conferiu o sistema antigo precisa de outra pessoa para autorizar, ou de um motivo escrito.",
+  exit_debts_unsettled: "Há valor a pagar. Ele já está no extrato do veículo; receba no caixa e repita a saída.",
+  exit_no_charges_posted: "O veículo ainda não tem nenhuma cobrança lançada. Lance a cobrança e repita a saída.",
 };
 
 export function processExitErrorMessage(reason: string | null, status: number): string {

@@ -1,5 +1,5 @@
 import { env } from "../../config/env.js";
-import { actorReadsAssignedOnly, type WorkOrderAssignedToActorScope } from "../work-orders/work-order.types.js";
+import { actorReadsAssignedOnly, type WorkOrderListReadScope } from "../work-orders/work-order.types.js";
 import {
   InMemoryDashboardRepository,
   type DashboardRepository,
@@ -8,7 +8,7 @@ import type { DashboardActorContext, DashboardSummary } from "./dashboard.types.
 import { DashboardError } from "./dashboard.types.js";
 
 /** B-WO-LEITURA — o escopo de leitura do ator (o mesmo da lista de OS), injetado por import preguiçoso. */
-export type DashboardReadScopeResolver = (actor: DashboardActorContext) => Promise<WorkOrderAssignedToActorScope | undefined>;
+export type DashboardReadScopeResolver = (actor: DashboardActorContext) => Promise<WorkOrderListReadScope>;
 
 export class DashboardService {
   constructor(
@@ -22,13 +22,13 @@ export class DashboardService {
    * against a single reference time.
    */
   async getSummary(actor: DashboardActorContext): Promise<DashboardSummary> {
-    const assignedToActor = await this.resolveReadScope(actor); // B-WO-LEITURA:painel
-    return this.repository.getSummary({ tenantId: actor.tenantId, now: new Date(), ...(assignedToActor ? { assignedToActor } : {}) });
+    const readScope = await this.resolveReadScope(actor); // B-WO-LEITURA:painel
+    return this.repository.getSummary({ tenantId: actor.tenantId, now: new Date(), ...readScope });
   }
 
-  /** B-WO-LEITURA — só o papel de campo é escopado (RBAC_MATRIX l.34, "scoped"); sem a dependência, 503 fail-closed. */
-  private async resolveReadScope(actor: DashboardActorContext): Promise<WorkOrderAssignedToActorScope | undefined> {
-    if (!actorReadsAssignedOnly(actor)) return undefined;
+  /** O recorte da lista de OS. Sem a dependência: 503 com banco ou para o papel de campo; em memória não há alcance gravado. */
+  private async resolveReadScope(actor: DashboardActorContext): Promise<WorkOrderListReadScope> {
+    if (!this.readScopeFor && env.CORE_SAAS_PERSISTENCE !== "prisma" && !actorReadsAssignedOnly(actor)) return {};
     if (!this.readScopeFor) throw new DashboardError(503, "DASHBOARD_SCOPE_UNAVAILABLE", "scope_resolver_unavailable", "Não foi possível montar o seu painel agora. Tente de novo.");
     return this.readScopeFor(actor);
   }
@@ -37,7 +37,7 @@ export class DashboardService {
 // B-WO-LEITURA — o escopo de leitura pelo serviço de OS da composição (import preguiçoso: o painel não importa o
 // serviço de OS estaticamente).
 const defaultReadScopeFor: DashboardReadScopeResolver = async (actor) =>
-  (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).readScopeFor(actor);
+  (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).listReadScopeFor(actor);
 
 const memoryRepository = new InMemoryDashboardRepository();
 let defaultServicePromise: Promise<DashboardService> | undefined;

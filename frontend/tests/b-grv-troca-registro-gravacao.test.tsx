@@ -261,7 +261,17 @@ const CHARGE = inDialog("Lançar encargo manual", async (window) => {
   await type(field(window, /^Descrição/), MARK);
   await type(field(window, /^Valor unitário/), "150,00");
 });
-const EXIT = inDialog("Registrar saída do pátio", (window) => type(field(window, /^Motivo/), MARK));
+// "Outro destino" não se registra por esta janela (B-SAIDA-SEM-AUTORIZACAO): o que se digita e grava aqui é a ordem judicial.
+const EXIT = inDialog("Registrar saída do pátio", async (window) => {
+  if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
+  await type(field(window, /^Vara/), MARK);
+  for (const label of [/^Nº do processo judicial/, /^Nome do oficial/, /^Identificação do oficial/, /^Documento da ordem/]) await type(field(window, label), "123");
+});
+/** A ficha com o débito calculado: sem ele, a ordem judicial fica travada. */
+const custodyWithDebt = (call: Call) =>
+  call.method === "GET" && /^\/impound-processes\/[^/]+\/charges\/statement/.test(call.path)
+    ? json(200, { data: { processId: call.path.split("/")[2], lines: [], total: "150.00", paid: "0.00", paidTotal: "0.00", balance: "150.00", currency: "BRL" } })
+    : custody(call);
 const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
   await act(async () => (propsOf(byTag(window, "input")[0]!).onChange as () => void)());
   await type(field(window, /^Motivo/), MARK);
@@ -277,7 +287,7 @@ const ACTIONS: readonly Action[] = [
   { name: "corrigir dados", ...dossier, ...opened(/^Corrigir dados/, EDIT) },
   { name: "registrar pessoa", ...dossier, ...opened(/^Registrar proprietário/, PERSON) },
   { name: "lançar valor", ...dossier, ...opened(/Lançar encargo manual/, CHARGE) },
-  { name: "registrar saída", ...dossier, ...opened(/^Registrar saída/, EXIT) },
+  { name: "registrar saída", ...dossier, answer: custodyWithDebt, ...opened(/^Registrar saída/, EXIT) },
   {
     name: "anular",
     ...dossier,
@@ -300,6 +310,27 @@ const ACTIONS: readonly Action[] = [
     save: CANCEL.save,
   },
 ];
+
+// B-SAIDA-SEM-AUTORIZACAO: "Outro destino" ainda não tem campo nesta janela. Quando os campos de documento voltarem (3ª
+// entrega), a autorização e o documento escolhidos no A entram em ACTIONS, como os outros.
+test("T-05b outro destino aberto no A fecha ao trocar para o B e não envia nada", async () => {
+  answer = custodyWithDebt;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await press(page, /^Registrar saída/);
+    const window = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
+    assert.match(seen(window), /exige documento anexado/);
+    assert.deepEqual([byTag(window, "input").length, byTag(window, "textarea").length, byTag(window, "select").length], [0, 0, 0]);
+    await submit(window);
+    await move(dossier.address(B));
+    await until(page, dossier.shown(B));
+    await settle();
+    assert.equal(dialog(page, "Registrar saída do pátio"), undefined, "a janela do A continuou aberta");
+    assert.deepEqual(writes, []);
+  });
+});
 
 test("T-05 texto digitado no A não é gravado no B: corrigir dados, registrar pessoa, lançar valor, registrar saída, anular, cancelar ordem de serviço, módulos", async (t) => {
   for (const action of ACTIONS) {

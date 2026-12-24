@@ -2,6 +2,7 @@ import type { VerifyChainResult } from "./impound.hashchain.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import type {
+  ApprovalUndoDetail,
   CanonicalValue,
   CustodyEvent,
   CustodyEventType,
@@ -65,6 +66,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   STATUS_CHANGE: "Mudança de estado",
   SEAL: "Lacre confirmado",
   RELEASE: "Liberação",
+  RELEASE_APPROVAL_UNDONE: "Autorização da saída desfeita",
   REENTRY_LINKED: "Reentrada vinculada",
   SETTLEMENT: "Quitação",
   SETTLEMENT_REVERSAL: "Estorno de quitação",
@@ -248,27 +250,45 @@ export function toImpoundExitAggregatesDto(result: ImpoundExitAggregates) {
 
 // Evento de custódia — hashes/seq/prev_hash são PROVA (expostos). payload é o dado do evento (canonicalizável,
 // sem PII sensível nesta fatia: STATUS_CHANGE {from,to,reason}, SPOT_ASSIGNED {spotId}). tenant_id NUNCA.
-export function toCustodyEventDto(event: CustodyEvent, chargingRead = false) {
+export function toCustodyEventDto(event: CustodyEvent, chargingRead = false, nonDebtMoneyRead = false, showReasons = false) {
   return {
     id: event.id,
     seq: event.seq,
     type: event.type,
     typeLabel: EVENT_TYPE_LABELS[event.type],
-    payload: redactCustodyEventPayload(event, chargingRead),
+    payload: redactCustodyEventPayload(event, chargingRead, nonDebtMoneyRead),
     occurredAt: event.occurredAt.toISOString(),
     actorId: event.actorId ?? null,
     prevHash: event.prevHash,
     hash: event.hash,
     createdAt: event.createdAt.toISOString(),
+    ...(event.approvalUndo ? { approvalUndo: toApprovalUndoDto(event.approvalUndo, showReasons) } : {}),
   };
 }
 
-export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false) {
-  return { items: events.map((event) => toCustodyEventDto(event, chargingRead)) };
+// Autorização da saída desfeita: quem só consulta vê o ato inteiro, menos os dois motivos, que são texto livre.
+function toApprovalUndoDto(undo: ApprovalUndoDetail, showReasons: boolean) {
+  return {
+    approvedByName: undo.approvedByName ?? null,
+    approvedAt: undo.approvedAt.toISOString(),
+    authorityReference: undo.authorityReference ?? null,
+    documentType: undo.documentType ?? null,
+    documentUploadedAt: undo.documentUploadedAt?.toISOString() ?? null,
+    undoneByName: undo.undoneByName ?? null,
+    undoneAt: undo.undoneAt.toISOString(),
+    reason: showReasons ? undo.reason : null, // REASON_ONLY_TO_WHO_ACTS
+    samePersonReason: showReasons ? (undo.samePersonReason ?? null) : null,
+  };
 }
 
-function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean) {
-  if (chargingRead || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingRead = false, nonDebtMoneyRead = false, showReasons = false) {
+  return { items: events.map((event) => toCustodyEventDto(event, chargingRead, nonDebtMoneyRead, showReasons)) };
+}
+
+// Débito (cobrança, ajuste, quitação, liberação) segue `charging:read`; o dinheiro da venda segue canReadNonDebtMoney.
+function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean, nonDebtMoneyRead: boolean) {
+  const isSale = event.type === "AUCTION_SOLD" || event.type === "AUCTION_SETTLEMENT";
+  if ((isSale ? nonDebtMoneyRead : chargingRead) || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
     return event.payload;
   }
 
@@ -484,6 +504,8 @@ export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
           debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }
       : {}),
+    // Só O QUE o documento é. Dívida, número e quem mandou ficam no ato, fora da resposta.
+    ...(exit.kind === "OTHER_DESTINATION" ? { authorizationDocumentKind: exit.authorization?.kind ?? null } : {}),
     createdBy: exit.createdBy ?? null,
     createdAt: exit.createdAt.toISOString(),
   };

@@ -92,11 +92,13 @@ export function adaptPatiosDashboardSummary(response: unknown): PatiosDashboardS
     overdueNotifications: readNumber(record, ["overdueNotifications", "overdue_notifications"]) ?? 0,
     releaseQueueDepth: readNumber(record, ["releaseQueueDepth", "release_queue_depth"]) ?? 0,
     openLots: readNumber(record, ["openLots", "open_lots"]) ?? 0,
-    auctionRevenue: {
-      currentMonthTotal: readString(auctionRevenueRecord, ["currentMonthTotal", "current_month_total"]) ?? "0.00",
-      grandTotal: readString(auctionRevenueRecord, ["grandTotal", "grand_total"]) ?? "0.00",
-      byBeneficiary,
-    },
+    auctionRevenue: auctionRevenueRecord
+      ? {
+          currentMonthTotal: readString(auctionRevenueRecord, ["currentMonthTotal", "current_month_total"]) ?? "0.00",
+          grandTotal: readString(auctionRevenueRecord, ["grandTotal", "grand_total"]) ?? "0.00",
+          byBeneficiary,
+        }
+      : null,
     deadlineAlerts,
   };
 }

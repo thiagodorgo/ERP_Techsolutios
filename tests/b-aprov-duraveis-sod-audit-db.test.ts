@@ -135,6 +135,8 @@ async function montarCenario(conexao: string) {
   const usuario = (nome: string) =>
     admin.user.create({ data: { tenant_id: tenantId, name: `${nome} ${sufixo}`, email: `b-aprov-sod-${nome}-${sufixo}@example.com` } });
   const [gestor, decisor] = [await usuario("gestor"), await usuario("decisor")];
+  // B-SEG-OS-PATIO — a OS daqui não tem pátio: quem a lê e decide é quem tem a empresa inteira gravada.
+  for (const { id } of [gestor, decisor]) await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: id, scope_type: "ORGANIZATION", created_by: id, updated_by: id } });
 
   wo.resetWorkOrderRuntimeForTests();
   approvals.resetApprovalRuntimeForTests();

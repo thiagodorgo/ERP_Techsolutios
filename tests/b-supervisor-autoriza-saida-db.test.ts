@@ -526,8 +526,8 @@ if (!connectionString) {
     const before = await snapshot();
     for (const who of Object.values(approvers())) assert.deepEqual(reason(await erase(who, second)), [409, "attachment_supports_release"], who.name);
     assert.deepEqual(await snapshot(), before);
-    // Como é HOJE, até a fatia própria: a autorização dada por dentro não se desfaz pela rota, nem por outra pessoa nem por
-    // quem autorizou. Por isso a revogação abaixo é semeada no banco.
+    // A rota de revogar é só do ato da autoridade; a autorização dada por dentro se desfaz em `approve/undo`
+    // (b-autorizacao-interna-desfazer-db). A revogação abaixo é semeada no banco.
     const undo = (who: Person) => call(who, "POST", `/impound-processes/${processId}/release/revert`, { reason: "Documento errado", reference: "OF-1", client_action_id: randomUUID() });
     assert.deepEqual(reason(await undo(people.gestorUnidade)), [409, "release_authority_decision_missing"]);
     assert.deepEqual(reason(await undo(people.supervisor)), [409, "release_authority_self_revert"]);

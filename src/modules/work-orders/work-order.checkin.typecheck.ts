@@ -10,7 +10,7 @@ import type { CreateWorkOrderInput } from "./work-order.types.js";
 // Junção com o B-SAN3-23 (Emenda 3): o `expectedStatus` do CAS entra na base, para a diretiva continuar falhando SÓ pelo
 // veredito, e não pela falta do campo do CAS.
 const statusBase = { tenantId: "t", workOrderId: "w", message: "m", expectedStatus: "on_route" } as const;
-const createBase: CreateWorkOrderInput = { tenantId: "t", code: "OS-0001", title: "OS", priority: "medium" };
+const createBase: CreateWorkOrderInput = { tenantId: "t", code: "OS-0001", title: "OS", priority: "medium", yardId: null };
 
 export function checkinTypeGuardOnSiteWithoutVerdict(repository: WorkOrderRepository): void {
   // @ts-expect-error — `on_site` sem veredito não compila.

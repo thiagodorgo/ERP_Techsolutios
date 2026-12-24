@@ -62,7 +62,8 @@ test("T-13 catálogo: só Liberação e Supervisor ganham o recibo; Operador de 
       assert.ok(matrix[role]!.includes(already), `${role} já tinha ${already}`);
     }
   }
-  for (const closed of [KEY, "charging:read", "screen:impound_charges", "charging:settle", "screen:impound_settlement"]) {
+  // B-OPERADOR-VE-DEBITOS-LIBERACAO: ele passou a ver os encargos; o recibo e a quitação seguem fechados.
+  for (const closed of [KEY, "charging:settle", "screen:impound_settlement"]) {
     assert.equal(matrix.legacy_yard_operator!.includes(closed), false, `Operador de pátio sem ${closed}`);
   }
 });
@@ -185,18 +186,21 @@ if (!connectionString) {
 
       assert.deepEqual(await readAll(), expected([...readersBefore, ...GAINED]), "depois: só os dois perfis mudam");
 
-      // 6) O Operador de pátio continua sem recibo, sem encargos e sem quitar.
+      // 6) O Operador de pátio vê os encargos e continua sem recibo e sem quitar.
       const operator = world.byRole.legacy_yard_operator!;
       for (const [method, route] of [
         ["GET", `/impound-processes/${world.px}/settlement-receipts`],
         ["GET", `/impound-processes/${world.px}/settlement-receipt/${world.receiptX}`],
-        ["GET", `/impound-processes/${world.px}/charges`],
-        ["GET", `/impound-processes/${world.px}/charges/statement`],
         ["POST", `/impound-processes/${world.px}/charges/settle`],
       ] as const) {
         const reply = await world.call(operator, method, route, method === "POST" ? {} : undefined);
         assert.equal(reply.status, 403, `Operador ${method} ${route}: ${JSON.stringify(reply.body)}`);
         assert.equal(reply.body.error?.reason, "permission_required");
+      }
+      for (const route of ["charges", "charges/statement"]) {
+        const reply = await world.call(operator, "GET", `/impound-processes/${world.px}/${route}`);
+        assert.equal(reply.status, 200, `Operador ${route}: ${JSON.stringify(reply.body)}`);
+        assert.ok(JSON.stringify(reply.body).includes("150.00"), `Operador ${route}: vê o encargo`);
       }
 
       // 7) Recorte: a chave nova não alarga o alcance. O próprio pátio passa primeiro; depois, o mesmo 404.

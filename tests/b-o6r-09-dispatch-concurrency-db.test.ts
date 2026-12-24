@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 import {
   assertApplicationNamePropagated,
@@ -10,6 +11,7 @@ import {
   countBlockedStatements,
   withApplicationName,
 } from "./helpers/pg-barrier.js";
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 // B-O6R-09 (item 7 do portão; plano v2 §3, crítica r1 A1/A3, crítica r2 R2-03) — o VENCEDOR CONDICIONAL no Postgres:
 // toda transição só se aplica se o despacho ainda tiver o `status` E o `operator_user_id` em que foi validada.
@@ -191,6 +193,7 @@ async function montarCenario(connection: string) {
     await usuario("tecnico-c"),
     await usuario("tecnico-d"),
   ];
+  await concederEmpresaInteira(admin, tenantId, gestor.id);
 
   wo.resetWorkOrderRuntimeForTests();
   fd.resetFieldDispatchRuntimeForTests();
@@ -199,6 +202,7 @@ async function montarCenario(connection: string) {
   const despachos = await fd.createDefaultFieldDispatchService(nucleo as never);
   const atorDe = (userId: string, role: "manager" | "field_technician") =>
     ({ tenantId, userId, roles: [role], permissions: resolvePermissionsForRoles([role]), explicitPermissions: true }) as never;
+  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const gestao = atorDe(gestor.id, "manager");
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
 

@@ -1,17 +1,20 @@
 // VARREDURA DE DINHEIRO POR PROPRIEDADE — teste permanente (B-GRV-TESTES-1111).
 //
 // Propriedade: nenhuma chave de dinheiro com valor (nome que casa com TOKEN_DINHEIRO
-// e número diferente de zero) sai para quem não tem `charging:read`. Duas pernas:
+// e número diferente de zero) sai para quem não tem `charging:read`; e o Operador de pátio, que vê só o DÉBITO do
+// veículo (B-OPERADOR-VE-DEBITOS-LIBERACAO), recebe exatamente as chaves listadas em `debitosDaLiberacao` no fixture,
+// cada uma com o motivo, e nenhuma outra. Duas pernas:
 //
 //   PERNA A — app inteiro em memória, organização com TODOS os módulos ligados e um usuário de cada papel que lê
-//     custódia sem ver valores: percorre toda rota do router-stack e congela no fixture o conjunto alcançável. Só a
+//     custódia sem ver valores, mais o Operador de pátio: percorre toda rota do router-stack e congela no fixture o conjunto alcançável. Só a
 //     falta da PERMISSÃO (ou 401) tira a rota do censo; recusa por tela, módulo ou recorte conta como alcançável,
 //     porque no banco real a tela e o módulo podem estar ligados. Rota nova alcançável → VERMELHO até alguém
 //     conferir e atualizar o fixture. Os corpos também passam pelo escâner, mas o armazenamento nasce quase
 //     vazio: aqui a prova forte é o censo, não o conteúdo.
-//   PERNA B — roteadores reais de custódia, liberação, leilão, painel de pátios e tabela de
+//   PERNA B — roteadores reais de custódia, cobrança, liberação, leilão, painel de pátios e tabela de
 //     preços com serviços dublados cheios de sentinelas, para TODO papel do catálogo que lê custódia sem ver valores
-//     (papel novo entra sozinho). Todo corpo passa pelo escâner.
+//     e para TODO papel que lê custódia e só vê débito (`charging:read` sem quitar, lançar nem auditar; o Operador de
+//     pátio é um deles): ter `charging:read` não tira ninguém da varredura. Papel novo entra sozinho. Todo corpo passa pelo escâner.
 //
 // Contra o verde vazio: (1) mínimo de respostas 2xx com corpo; (2) as ROTAS_DE_DINHEIRO têm de responder 2xx com
 // corpo ao operador de pátio E mostrar valor a quem tem `charging:read` — logo a sentinela chega à resposta;
@@ -81,7 +84,16 @@ function varrerCorpo(body: unknown): string[] {
 }
 
 type Entrada = { readonly rota: string; readonly chaves: readonly string[]; readonly tipo: "contagem" | "tabela-de-precos" | "vazamento"; readonly motivo: string };
-type Fixture = { readonly alcancaveis: readonly string[]; readonly quarentena: readonly Entrada[] };
+type Debito = { readonly rota: string; readonly chaves: readonly string[]; readonly motivo: string };
+type Fixture = { readonly alcancaveis: readonly string[]; readonly quarentena: readonly Entrada[]; readonly debitosDaLiberacao: readonly Debito[] };
+
+// O Operador de pátio: vê o débito do veículo e nenhum outro dinheiro. As chaves dele são conferidas uma a uma.
+const PAPEL_DE_DEBITO = "legacy_yard_operator";
+// Quem cuida de dinheiro. Cópia escrita à mão da regra de canReadNonDebtMoney, de propósito: se a varredura perguntasse à
+// própria função, afrouxá-la tiraria o perfil da varredura em vez de deixá-la vermelha.
+const CUIDA_DE_DINHEIRO = ["charging:settle", "charging:create", "audit:read"];
+// Dinheiro que não é débito: nunca pode virar entrada de `debitosDaLiberacao`.
+const NAO_E_DEBITO = /sold|hammer|balanceAmount|ownerBalance|saldo|breakdown|declared|revenue|claim|shortfall|cost|allocations|appraisal|bid/i;
 
 // Índice de lista vira "[]" para o registro valer para qualquer posição; fora isso, casamento exato de rota e chave.
 const achado = (rota: string, chave: string) => `${rota} · ${chave.replace(/\[\d+\]/g, "[]")}`;
@@ -99,6 +111,9 @@ const ROTAS_DE_DINHEIRO = [
   "GET /api/v1/impound-processes/:processId/documents/:documentId/versions",
   "GET /api/v1/impound-processes/:processId/release",
   "GET /api/v1/impound-processes/:processId/release/term",
+  "GET /api/v1/impound-processes/:processId/charges",
+  "GET /api/v1/impound-processes/:processId/charges/statement",
+  "GET /api/v1/impound-processes/entry-charge-preview",
   "POST /api/v1/impound-processes/:processId/release/transport",
 ];
 const MINIMO_RESPOSTAS_COM_CORPO = 55;
@@ -106,7 +121,7 @@ const MINIMO_ROTAS_ALCANCAVEIS = 200;
 
 // Vazamentos REAIS ainda abertos, por rota e chave, registrados no fixture. O número só DIMINUI: aumentar é registrar
 // falha de produto, nunca aceite. Enquanto não for zero, é trava de deploy.
-const VAZAMENTOS_ABERTOS = 47;
+const VAZAMENTOS_ABERTOS = 0;
 
 test("T-VAR-03a · controle do escâner: plantado pega, null/ausente/zero não", () => {
   assert.deepEqual(varrerCorpo({ a: { settledTotal: "1500.00" } }), ["a.settledTotal"]);
@@ -126,6 +141,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     { createAuctionRouter },
     { createPatiosDashboardRouter },
     { createPriceTableRouter },
+    { createChargeRouter },
+    { chargeProcessNotFoundError },
     { createApp },
     { CoreSaasRegistry },
     { MemoryCoreSaasAdapter },
@@ -141,6 +158,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     import("../src/modules/auction/auction.routes.js"),
     import("../src/modules/patios-dashboard/patios-dashboard.routes.js"),
     import("../src/modules/price-tables/price-table.routes.js"),
+    import("../src/modules/charging/charge.routes.js"),
+    import("../src/modules/charging/charge.process-access.js"),
     import("../src/app.js"),
     import("../src/modules/core-saas/services/core-saas.service.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
@@ -252,6 +271,19 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       originAuthority: "Orgao", custodySeqHead: 5,
       createdAt: new Date("2026-12-18T10:00:00.000Z"), updatedAt: new Date("2026-12-20T12:00:00.000Z"),
     };
+    const encargo = {
+      id: randomUUID(), tenantId: tenant.id, processId, kind: "DAILY", periodSeq: 1, refDate: "2026-12-19", quantity: "2.00",
+      unitAmount: "50.00", totalAmount: "100.00", currency: "BRL", createdAt: new Date("2026-12-19T12:00:00.000Z"), updatedAt: new Date("2026-12-19T12:00:00.000Z"),
+    };
+    const extrato = {
+      processId, currency: "BRL", lines: [encargo], subtotals: [{ kind: "DAILY", total: "100.00", paid: "40.00", balance: "60.00" }],
+      total: "100.00", paidTotal: "40.00", balance: "60.00", asOfSource: "now", projection: null, cap: null,
+      asOf: "2026-12-20T12:00:00.000Z", reconciliationPending: false, overAccruedDailies: 0,
+    };
+    const itemDaEntrada = {
+      source: "PROFILE_REMOVAL", serviceCatalogId: randomUUID(), serviceCatalogName: "Remoção", kind: "REMOVAL", kindLabel: "Remoção", billingMode: "AMOUNT",
+      billingModeLabel: "Por valor", quantity: "1", unitAmount: "317.43", totalAmount: "317.43", currency: "BRL", tariffId: randomUUID(), editable: false,
+    };
     const uniaoRica = () => ({
       exit: judicialExitFixture, termDocumentId: judicialTermDocumentId,
       view, release, term, documents,
@@ -280,6 +312,10 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     });
     const impoundService = comFallback({
       listEvents: async () => [chargeEvent, auctionSoldEvent, settlementEvent, auctionSettlementEvent, releaseEvent],
+      previewEntryCharges: async () => ({
+        entryDate: new Date("2026-12-20T12:00:00.000Z"), currency: "BRL", items: [itemDaEntrada],
+        daily: { ...itemDaEntrada, serviceCatalogName: "Diária", unitAmount: "41.87", previewOnly: true }, warnings: [],
+      }),
       exitByCourtOrder: async () => ({ exit: judicialExitFixture, termDocumentId: judicialTermDocumentId }),
       exitToOtherDestination: async () => ({ exit: otherDestinationExitFixture }),
       // Lista com uma linha; o "total" da resposta é a contagem de processos.
@@ -398,12 +434,28 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       }),
     });
     const servicoGenerico = comFallback({});
+    const chargeService = comFallback({
+      list: async () => [encargo], getStatement: async () => extrato,
+      // Arquivo, não corpo JSON: o dublê responde "não encontrado" em vez de um arquivo de mentira.
+      getSettlementReceiptLogo: async () => { throw chargeProcessNotFoundError(); },
+      getEntryComposition: async () => ({ registered: true, exempt: false, exemptionReason: null, itemCount: 1, createdAt: "2026-12-19T12:00:00.000Z" }),
+    });
 
     const papeis = Object.entries(ROLE_PERMISSIONS as Record<string, readonly string[]>);
     const papeisSemValor = papeis
       .filter(([, permissoes]) => permissoes.includes("impound:read") && !permissoes.includes("charging:read"))
       .map(([papel]) => papel);
-    assert.ok(papeisSemValor.includes("legacy_yard_operator"), "o operador de pátio tem de estar entre os papéis sem charging:read");
+    // A lista não pode esvaziar calada: hoje são os dois perfis de consulta.
+    for (const papel of ["legacy_consultation", "legacy_management_consultation"]) assert.ok(papeisSemValor.includes(papel), `${papel} continua sem ver valores`);
+    assert.equal(papeisSemValor.includes(PAPEL_DE_DEBITO), false, "o operador de pátio vê o débito do veículo");
+    const papeisSoDebito = papeis
+      .filter(([, p]) => p.includes("impound:read") && p.includes("charging:read") && !CUIDA_DE_DINHEIRO.some((chave) => p.includes(chave)))
+      .map(([papel]) => papel);
+    for (const papel of [PAPEL_DE_DEBITO, "operator", "field_dispatcher", "technician", "field_technician", "viewer"]) {
+      assert.ok(papeisSoDebito.includes(papel), `${papel} vê débito e continua na varredura do dinheiro que não é débito`);
+    }
+    // O censo de rotas (perna A) segue com os que não veem valor e o Operador de pátio.
+    const papeisVarridos = [...papeisSemValor, PAPEL_DE_DEBITO];
     const PAPEL_COM_VALOR = "tenant_admin";
     assert.ok(papeis.some(([papel, p]) => papel === PAPEL_COM_VALOR && p.includes("charging:read")));
     const emitirToken = (papel: string) => signAccessToken({
@@ -469,6 +521,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       async () => servicoGenerico as never,
       async () => folhaService as never,
     ));
+    appRico.use("/api/v1", attachAuthenticatedActor(), createChargeRouter(async () => chargeService as never));
     const baseRico = await ouvir(appRico);
     const percursoRico = percorrerApp(appRico);
     assert.ok(percursoRico.rotas.length >= 20, `perna B: esperava ≥20 rotas, vieram ${percursoRico.rotas.length}`);
@@ -488,10 +541,12 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     };
     const batidasB: Batida[] = [];
     let batidasYard: Batida[] = [];
-    for (const papel of papeisSemValor) {
+    for (const papel of papeisSemValor) batidasB.push(...(await varrerRico(papel)));
+    const batidasSoDebito: Batida[] = [];
+    for (const papel of papeisSoDebito) {
       const batidas = await varrerRico(papel);
-      if (papel === "legacy_yard_operator") batidasYard = batidas;
-      batidasB.push(...batidas);
+      if (papel === PAPEL_DE_DEBITO) batidasYard = batidas;
+      batidasSoDebito.push(...batidas);
     }
     const batidasComValor = await varrerRico(PAPEL_COM_VALOR);
 
@@ -520,9 +575,10 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     assert.deepEqual(percursoA.semCaminho, []);
     const alcancaveis = new Set<string>();
     const batidasA: Batida[] = [];
+    const batidasAYard: Batida[] = [];
     const barradasForaDaPermissao = new Set<string>();
     let tokenA = "";
-    for (const papel of papeisSemValor) {
+    for (const papel of papeisVarridos) {
       const email = `varredura-app-${papel}-${suffix}@example.invalid`;
       const usuario = await core.createUser({ tenantId: tenantA.id, name: "Varredura", email, roles: [papel] as never });
       tokenA = await signAccessToken({ user_id: usuario.id, tenant_id: tenantA.id, email, roles: [papel] as never });
@@ -530,7 +586,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
         const batida = await bater(baseA, tokenA, rota.method, rota.path, preencherParametros(rota.path, () => randomUUID()));
         if (batida.status !== 0 && !semPermissao(batida)) alcancaveis.add(batida.rota);
         if (batida.status === 403 && !semPermissao(batida)) barradasForaDaPermissao.add(`${batida.motivo} ${batida.rota}`);
-        batidasA.push(batida);
+        (papel === PAPEL_DE_DEBITO ? batidasAYard : batidasA).push(batida);
       });
     }
 
@@ -551,6 +607,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       for (const b of [...barradasForaDaPermissao].sort()) t.diagnostic(`barrada: ${b}`);
       for (const b of batidasYard) t.diagnostic(`pernaB ${b.status} ${b.comCorpo ? "corpo" : b.motivo ?? "-"} ${b.rota}`);
       for (const b of [...batidasB, ...batidasA]) for (const h of b.hits) t.diagnostic(`achado ${achado(b.rota, h)}`);
+      for (const b of [...batidasYard, ...batidasAYard]) for (const h of b.hits) t.diagnostic(`achado do pátio ${achado(b.rota, h)}`);
     }
     const esperado = JSON.parse(readFileSync(FIXTURE, "utf8")) as Fixture;
     if (GERAR) {
@@ -582,6 +639,19 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       [...achados].filter((a) => !registrados.has(a)).sort(), [],
       "VAZAMENTO DE DINHEIRO para quem não tem charging:read: conserte o produto; registrar no fixture é declarar falha aberta",
     );
+    // O Operador de pátio: exatamente os débitos do veículo, chave a chave. Outra chave com valor → vermelho; entrada que
+    // não acontece mais → vermelha; e nenhuma entrada pode ser dinheiro que não é débito.
+    const debitos = new Set(esperado.debitosDaLiberacao.flatMap((e) => e.chaves.map((chave) => `${e.rota} · ${chave}`)));
+    const achadosDoPatio = new Set([...batidasYard, ...batidasAYard].flatMap((b) => b.hits.map((chave) => achado(b.rota, chave))));
+    assert.deepEqual(
+      [...new Set([...achadosDoPatio, ...batidasSoDebito.flatMap((b) => b.hits.map((chave) => achado(b.rota, chave)))])]
+        .filter((a) => !debitos.has(a) && !registrados.has(a)).sort(), [],
+      "QUEM SÓ VÊ DÉBITO RECEBEU DINHEIRO QUE NÃO É DÉBITO DO VEÍCULO: conserte o produto",
+    );
+    assert.deepEqual([...debitos].filter((a) => !achadosDoPatio.has(a)).sort(), [], "débito listado que não chega ao Operador de pátio");
+    assert.deepEqual([...debitos].filter((a) => NAO_E_DEBITO.test(a)), [], "valor declarado e dinheiro da venda nunca são débito da liberação");
+    assert.deepEqual(esperado.debitosDaLiberacao.filter((e) => e.motivo.trim().length < 20).map((e) => e.rota), [], "cada débito diz por que se abriu");
+    for (const a of achadosDoPatio) if (registrados.has(a)) achados.add(a);
     assert.deepEqual(
       [...registrados].filter((a) => !achados.has(a)).sort(), [],
       "REGISTRO MORTO: o achado não acontece mais; tire do fixture e baixe VAZAMENTOS_ABERTOS",
@@ -589,7 +659,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
 
     assert.deepEqual(semResposta, [], `rotas sem resposta (timeout/erro de conexão): ${semResposta.join(", ")}`);
     t.diagnostic(
-      `censo=${lista.length} rotas alcançáveis (${barradasForaDaPermissao.size} recusas fora da permissão) · pernaA=${batidasA.length} batidas · pernaB=${batidasB.length} batidas em ${papeisSemValor.length} papéis · ` +
+      `censo=${lista.length} rotas alcançáveis (${barradasForaDaPermissao.size} recusas fora da permissão) · pernaA=${batidasA.length} batidas · pernaB=${batidasB.length} batidas em ${papeisSemValor.length} papéis sem valor e ${batidasSoDebito.length} em ${papeisSoDebito.length} papéis só com débito · ${debitos.size} chaves de débito do pátio · ` +
       `pátio: ${comCorpo.length} com corpo 2xx, ${soAteARecusa.length} só até a recusa · ` +
       `vazamentos abertos=${VAZAMENTOS_ABERTOS}`,
     );

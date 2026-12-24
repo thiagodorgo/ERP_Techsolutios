@@ -119,8 +119,15 @@ export function parseCalculationIds(value: unknown): string[] {
 }
 
 // Data da liquidação (vencimento da 1ª parcela do crédito); default = hoje quando ausente.
+// Ancorada ao fuso de negócio (P-REMUN-VENCIMENTO-DATA-UTC): date-only "YYYY-MM-DD" é o DIA DE SÃO PAULO
+// (meia-noite BR), para a competência do crédito cair no mês BR — nunca no mês anterior (lida em UTC).
 export function parseSettlementDate(value: unknown): Date {
-  return parseOptionalDate(value, "settlementDate") ?? new Date();
+  if (value === undefined || value === null || value === "") return new Date();
+  const date = value instanceof Date ? value : parseBusinessDate(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new CommissionError(400, "COMMISSION_INVALID", "invalid_date", "settlementDate must be a valid ISO date.");
+  }
+  return date;
 }
 
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-desconto-parcial-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte de dinheiro: o ajuste mantido nasce sob a trava do processo, com evento na cadeia, e a recusa desfaz a transação inteira. Exige PostgreSQL real e papel sem bypass, com zero testes pulados."
+}
