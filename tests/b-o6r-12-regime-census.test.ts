@@ -156,6 +156,20 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "B-LEG-M14-14: o projetor M01 lê o perfil da própria organização (tenant_id + id) para copiar o retrato regime_* no create do processo, como createProcess",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/service-catalog/service-catalog-prisma.repository.ts",
+    regra: "R2",
+    texto: "const profile = await this.client.jurisdictionProfile.findFirst({",
+    motivo: "B-SERVICO-ABRE-CUSTODIA: valida que o perfil de custódia existe na organização e está ativo (CUSTODY_PROFILE_SELECT), para gravar custody_profile_id no cadastro de Serviços",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/service-catalog/service-catalog.repository.ts",
+    regra: "R4",
+    texto: "const profile = await getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, custodyProfileId);",
+    motivo: "B-SERVICO-ABRE-CUSTODIA: porta em memória (findProfileById) da mesma validação de existência/ativo do perfil de custódia",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.

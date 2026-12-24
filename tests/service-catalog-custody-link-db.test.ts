@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { Prisma } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext } from "../src/database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../src/modules/authority/authority-removal.repository.js";
 import { RlsPrismaServiceCatalogRepository } from "../src/modules/service-catalog/service-catalog-prisma.repository.js";
@@ -72,8 +73,7 @@ if (!connectionString) {
   });
 
   test("T-06-db/setup: base própria + migrate deploy + papel efêmero sem bypass", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection! }) }) as never;
+    admin = createPrismaClient(connection!) as never;
     const base = decodeURIComponent(new URL(connection!).pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_sccl_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
     await (admin as never).$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
@@ -82,7 +82,7 @@ if (!connectionString) {
     targetUrl = url.toString();
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: targetUrl }, stdio: "pipe" });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: targetUrl }) }) as never;
+    db = createPrismaClient(targetUrl) as never;
     role = await createEphemeralRole(db as never, targetUrl);
     const attrs = (await (db as never).$queryRawUnsafe(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName)) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
     assert.deepEqual(attrs[0], { rolsuper: false, rolbypassrls: false }, "o código roda em papel sem superusuário e sem bypass de RLS");
