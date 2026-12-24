@@ -59,6 +59,7 @@ export function LoginPage() {
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState("");
   const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [recoveryDeliveryOff, setRecoveryDeliveryOff] = useState(false);
 
   async function authenticate() {
     setLoading(true);
@@ -99,6 +100,7 @@ export function LoginPage() {
     setError("");
     setRecoveryError("");
     setRecoveryNotice("");
+    setRecoveryDeliveryOff(false);
     setRecovering(true);
   }
 
@@ -107,9 +109,11 @@ export function LoginPage() {
     setRecoveryBusy(true);
     setRecoveryError("");
     setRecoveryNotice("");
+    setRecoveryDeliveryOff(false);
     try {
       const result = await requestPasswordRecovery({ email: email.trim(), ...(tenantId ? { tenantId } : {}) });
       setRecoveryNotice(result.deliveryEnabled ? PASSWORD_RECOVERY_SENT_NOTICE : PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE);
+      setRecoveryDeliveryOff(!result.deliveryEnabled);
     } catch {
       setRecoveryError(PASSWORD_RECOVERY_REQUEST_ERROR_MESSAGE);
     } finally {
@@ -197,7 +201,7 @@ export function LoginPage() {
           ) : (
           <>
           <h1 className="ps-login__titulo">{recovering ? "Recuperar acesso" : "Entrar"}</h1>
-          <p className="ps-login__sub">{recovering ? "Digite o seu e-mail para receber o link" : "Acesse sua organização"}</p>
+          <p className="ps-login__sub">{recovering ? (recoveryDeliveryOff ? "Peça ao administrador a redefinição do seu acesso" : "Digite o seu e-mail para receber o link") : "Acesse sua organização"}</p>
 
           {!recovering && useMocks ? (
             <div className="ps-login__faixa ps-login__faixa--aviso" data-faixa="demonstracao">
@@ -236,10 +240,17 @@ export function LoginPage() {
                 </div>
               ) : null}
               {recoveryNotice ? (
-                <div role="status" data-aviso="recuperacao" className="ps-login__faixa ps-login__faixa--ok">
-                  <CircleCheck size={16} aria-hidden="true" />
-                  <p>{recoveryNotice}</p>
-                </div>
+                recoveryDeliveryOff ? (
+                  <div role="status" data-aviso="recuperacao" className="ps-login__faixa ps-login__faixa--aviso">
+                    <TriangleAlert size={16} aria-hidden="true" />
+                    <p>{recoveryNotice}</p>
+                  </div>
+                ) : (
+                  <div role="status" data-aviso="recuperacao" className="ps-login__faixa ps-login__faixa--ok">
+                    <CircleCheck size={16} aria-hidden="true" />
+                    <p>{recoveryNotice}</p>
+                  </div>
+                )
               ) : (
                 <form className="ps-login__form" onSubmit={handleRecoverySubmit}>
                   <div className="ps-login__campo">
@@ -310,6 +321,7 @@ export function LoginPage() {
                   setRecovering(false);
                   setRecoveryError("");
                   setRecoveryNotice("");
+                  setRecoveryDeliveryOff(false);
                 } else {
                   openRecovery();
                 }

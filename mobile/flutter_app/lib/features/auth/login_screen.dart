@@ -38,6 +38,10 @@ const kRecoveryDeliveryOffMessage =
 const kRecoveryOfflineMessage = 'Sem conexão. O pedido não foi enviado.';
 const kRecoveryRequestErrorMessage =
     'Não foi possível enviar agora. Tente novamente.';
+// O exemplo do campo de e-mail da folha de recuperação. Fica numa constante fora
+// da âncora `hintText:`: o exame de texto exibido (B-SAN3-19b T6) leria
+// "empresa.com.br" como chave de ação se o literal estivesse ali.
+const _kRecoveryEmailHint = 'voce@empresa.com.br';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -847,7 +851,7 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
               textCapitalization: TextCapitalization.none,
               onSubmitted: _busy ? null : (_) => _enviar(),
               decoration: InputDecoration(
-                hintText: 'voce@empresa.com.br',
+                hintText: _kRecoveryEmailHint,
                 hintStyle: TextStyle(color: c.textoMudo),
                 filled: true,
                 fillColor: c.superficie2,

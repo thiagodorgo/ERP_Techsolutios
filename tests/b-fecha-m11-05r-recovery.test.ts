@@ -266,6 +266,17 @@ test("T-02c: `tenantId` inválido ou e-mail inválido dão 400; com `tenantId` v
   assert.deepEqual(h.repository.recoveryWrites, [pairOf(1)]);
 });
 
+test("T-02d: montagem sem `isDeliveryAvailable` responde entrega indisponível, nunca disponível", async () => {
+  // O resolvedor de produção que devolve um serviço SEM o método `isDeliveryAvailable` não pode levar o servidor a
+  // declarar a entrega disponível: sem como conferir, a resposta é fail-closed (indisponível). Vermelho-controle do
+  // ajuste devusu1b: com `: true` este caso responde `delivery_enabled: true` e o corpo UNIFORM_BODY.
+  const semMetodo = {} as unknown as Service;
+  const response = await once(semMetodo, null, { email: EMAIL });
+
+  assert.equal(response.status, 202);
+  assert.equal(response.text, UNIFORM_BODY_DELIVERY_OFF, "T-02d: entrega indisponível quando o método não existe");
+});
+
 test("T-03m · CA-03: família de 2 pares recebe 1 link; 2 identidades com o mesmo e-mail recebem 2", async () => {
   const familia = harness();
   familia.repository.addUser(pairOf(1));

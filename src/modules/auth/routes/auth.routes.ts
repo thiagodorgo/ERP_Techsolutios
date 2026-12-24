@@ -844,9 +844,12 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       // A resposta continua uniforme para conta existente e inexistente (anti-enumeração): o estado da entrega é
       // global, não por conta. A tela usa `delivery_enabled` para dizer a verdade quando o envio está desligado
       // (SES fora do ar), em vez de mandar esperar um e-mail que não vem.
+      // B-FECHA-M11-05R (ajuste devusu1b) — sem o método `isDeliveryAvailable` (montagem de produção que não expõe a
+      // pergunta), o servidor declara a entrega INDISPONÍVEL, nunca disponível: sem como conferir, ninguém deve
+      // receber a promessa de um e-mail que pode não chegar (fail-closed).
       const deliveryEnabled = typeof accountSecurity.isDeliveryAvailable === "function"
         ? accountSecurity.isDeliveryAvailable()
-        : true;
+        : false;
       response.status(202).json({
         data: {
           accepted: true,

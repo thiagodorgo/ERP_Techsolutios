@@ -136,6 +136,7 @@ test("T-06 · CA-06: Enviar link faz UMA chamada só com o e-mail e mostra o rec
     const recados = elements(app.container, (el) => el.getAttribute("role") === "status");
     assert.equal(recados.length, 1, "T-06: o recado aparece com role=status");
     assert.equal(text(recados[0]), PASSWORD_RECOVERY_SENT_NOTICE, "T-06: recado uniforme (entrega ligada)");
+    assert.ok(recados[0].getAttribute("class")!.includes("ps-login__faixa--ok"), "T-06: com a entrega ligada o recado é verde de sucesso");
 
     assert.ok(buttonNamed(app.container, "Voltar ao login"), "o botão 'Voltar ao login' aparece");
     await click(buttonNamed(app.container, "Voltar ao login"));
@@ -159,10 +160,38 @@ test("T-06b · item 4: com a entrega desligada o recado diz a verdade, sem manda
     const recados = elements(app.container, (el) => el.getAttribute("role") === "status");
     assert.equal(recados.length, 1, "o recado aparece");
     assert.equal(text(recados[0]), PASSWORD_RECOVERY_DELIVERY_OFF_NOTICE, "recado diz a verdade: e-mail não disponível");
+    assert.ok(recados[0].getAttribute("class")!.includes("ps-login__faixa--aviso"), "o recado usa o tom de atenção do sistema, não o verde");
+    assert.ok(!recados[0].getAttribute("class")!.includes("ps-login__faixa--ok"), "o recado NÃO é verde de sucesso");
+    const subtitulo = elements(app.container, (el) => el.getAttribute("class") === "ps-login__sub")[0];
+    assert.ok(subtitulo, "o subtítulo existe");
+    assert.equal(text(subtitulo), "Peça ao administrador a redefinição do seu acesso", "o subtítulo não promete um link que não vem");
   });
 });
 
-test("T-06c · erro de rede mostra o texto fixo", async () => {
+test("T-06c · erro de rede (a chamada falha de verdade) mostra o texto fixo", async () => {
+  // A chamada REJEITA (falha de rede), não é uma resposta 500: o tratamento do usuário é o mesmo texto fixo.
+  stubFetch({
+    "POST /auth/password-recovery/request": () => {
+      throw new TypeError("Failed to fetch");
+    },
+  });
+  await withLogin(async (app) => {
+    await click(buttonNamed(app.container, "Esqueci minha senha"));
+    await typeInto(byId(app.container, "recuperar-email"), EMAIL);
+    assert.ok(buttonNamed(app.container, "Enviar link"));
+    await submitForm(app.container);
+    await settle();
+
+    assert.equal(recoveryCall().length, 1);
+    const alerts = elements(app.container, (el) => el.getAttribute("role") === "alert");
+    assert.equal(alerts.length, 1, "uma faixa de erro");
+    assert.equal(text(alerts[0]), "Não foi possível enviar agora. Tente novamente.");
+    assert.equal(elements(app.container, (el) => el.getAttribute("role") === "status").length, 0, "nenhum recado de sucesso");
+    assert.ok(byId(app.container, "recuperar-email"), "o formulário continua na tela");
+  });
+});
+
+test("T-06d · resposta 500 também mostra o texto fixo", async () => {
   stubFetch({
     "POST /auth/password-recovery/request": () => json(500, { error: { code: "X", reason: "x" } }),
   });
