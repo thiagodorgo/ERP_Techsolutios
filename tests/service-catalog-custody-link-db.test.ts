@@ -8,14 +8,15 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { setTenantRlsContext } from "../src/database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../src/modules/authority/authority-removal.repository.js";
-import { RlsPrismaServiceCatalogRepository } from "../src/modules/service-catalog/service-catalog-prisma.repository.js";
+import { PrismaServiceCatalogRepository, RlsPrismaServiceCatalogRepository } from "../src/modules/service-catalog/service-catalog-prisma.repository.js";
 import { ServiceCatalogService } from "../src/modules/service-catalog/service-catalog.service.js";
+import type { UpdateServiceCatalogInput } from "../src/modules/service-catalog/service-catalog.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
   assertApplicationNamePropagated,
@@ -23,6 +24,7 @@ import {
   captureSettled,
   expectRejected,
   waitForOwnBlockedStatement,
+  waitForOwnBlockedOrSettled,
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
@@ -57,10 +59,8 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let admin: any; // conexão na BASE: CREATE/DROP DATABASE
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let db: any; // conexão no banco ALVO (superusuário do cluster descartável): semeadura
+  let admin: PrismaClient; // conexão na BASE: CREATE/DROP DATABASE
+  let db: PrismaClient; // conexão no banco ALVO (superusuário do cluster descartável): semeadura
   let role: EphemeralRole;
   let databaseName: string;
   let targetUrl: string;
@@ -68,35 +68,35 @@ if (!connectionString) {
   after(async () => {
     await role?.drop();
     await db?.$disconnect();
-    if (admin && databaseName) await (admin as never).$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
-    await (admin as never)?.$disconnect();
+    if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin?.$disconnect();
   });
 
   test("T-06-db/setup: base própria + migrate deploy + papel efêmero sem bypass", async () => {
-    admin = createPrismaClient(connection!) as never;
+    admin = createPrismaClient(connection!);
     const base = decodeURIComponent(new URL(connection!).pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_sccl_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
-    await (admin as never).$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+    await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
     const url = new URL(connection!);
     url.pathname = `/${databaseName}`;
     targetUrl = url.toString();
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: targetUrl }, stdio: "pipe" });
-    db = createPrismaClient(targetUrl) as never;
-    role = await createEphemeralRole(db as never, targetUrl);
-    const attrs = (await (db as never).$queryRawUnsafe(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName)) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+    db = createPrismaClient(targetUrl);
+    role = await createEphemeralRole(db, targetUrl);
+    const attrs = (await db.$queryRawUnsafe(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName)) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
     assert.deepEqual(attrs[0], { rolsuper: false, rolbypassrls: false }, "o código roda em papel sem superusuário e sem bypass de RLS");
     await assertApplicationNamePropagated(role.client as never, applicationName);
   });
 
   async function seedTenant(tag: string): Promise<string> {
     const slug = `sccl-${tag}-${randomUUID().slice(0, 8)}`;
-    const rows = (await (db as never).$queryRawUnsafe(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug)) as Array<{ id: string }>;
+    const rows = (await db.$queryRawUnsafe(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug)) as Array<{ id: string }>;
     return rows[0]!.id;
   }
 
   async function seedProfile(tenantId: string, name: string, active = true): Promise<string> {
-    const rows = (await (db as never).$queryRawUnsafe(
+    const rows = (await db.$queryRawUnsafe(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, active) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT', $3) RETURNING id`,
       tenantId,
       name,
@@ -106,7 +106,7 @@ if (!connectionString) {
   }
 
   async function custodyProfileIdInDb(serviceId: string): Promise<string | null> {
-    const rows = (await (db as never).$queryRawUnsafe(
+    const rows = (await db.$queryRawUnsafe(
       `SELECT custody_profile_id FROM service_catalog WHERE id = $1::uuid`,
       serviceId,
     )) as Array<{ custody_profile_id: string | null }>;
@@ -114,7 +114,7 @@ if (!connectionString) {
   }
 
   async function countActiveCustodyLinks(tenantId: string): Promise<number> {
-    const rows = (await (db as never).$queryRawUnsafe(
+    const rows = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM service_catalog WHERE tenant_id = $1::uuid AND is_active = true AND custody_profile_id IS NOT NULL`,
       tenantId,
     )) as Array<{ n: number }>;
@@ -146,7 +146,7 @@ if (!connectionString) {
       releaseWinner = resolve;
     });
     const outcome = captureSettled(
-      (role.client as never).$transaction(
+      role.client.$transaction(
         async (tx: Prisma.TransactionClient) => {
           await setTenantRlsContext(tx, tenantId);
           await acquireNamedLockExclusive(tx, custodyLinkKey(tenantId));
@@ -293,4 +293,104 @@ if (!connectionString) {
       "sem ligação, o resolver devolve null — o portal recusa à vista",
     );
   });
+
+  // Suspende somente a entrega do SELECT; as duas operações usam transações reais.
+  function delayedReadUpdate(input: UpdateServiceCatalogInput) {
+    let announce!: () => void;
+    let proceed!: () => void;
+    const read = new Promise<void>((resolve) => { announce = resolve; });
+    const resume = new Promise<void>((resolve) => { proceed = resolve; });
+    const outcome = captureSettled(withTenantRls(role.client as never, input.tenantId, async (tx) => {
+      const model = new Proxy(tx.serviceCatalog, { get(target, prop) {
+        if (prop === "findFirst") return async (args: Prisma.ServiceCatalogFindFirstArgs) => {
+          const value = await target.findFirst(args);
+          announce();
+          await resume;
+          return value;
+        };
+        return Reflect.get(target, prop, target);
+      }});
+      const proxy = new Proxy(tx, { get(target, prop) {
+        return prop === "serviceCatalog" ? model : Reflect.get(target, prop, target);
+      }});
+      return new PrismaServiceCatalogRepository(proxy).update(input);
+    }));
+    return { read, proceed, outcome };
+  }
+
+  test("SONDA-1-db: edição atrasada não ressuscita vínculo limpo", async () => {
+    const tenantId = await seedTenant("stale");
+    const profileId = await seedProfile(tenantId, "Perfil");
+    const repo = custRepository();
+    const row = await repo.create({ tenantId, name: "Antigo", requiresDestination: false, status: "active", custodyProfileId: profileId });
+    const delayed = delayedReadUpdate({ tenantId, serviceId: row.id, name: "Renomeado" });
+    await delayed.read;
+    const clear = captureSettled(repo.update({ tenantId, serviceId: row.id, custodyProfileId: null }));
+    try {
+      // Com a trava corrigida o segundo espera; no código antigo ele conclui antes.
+      await waitForOwnBlockedOrSettled(role.client as never, { applicationName, loser: clear, label: "limpeza concorrente" });
+    } finally { delayed.proceed(); }
+    await fulfilled(delayed.outcome, "edição omitindo vínculo");
+    await fulfilled(clear, "limpeza do vínculo");
+    assert.equal(await custodyProfileIdInDb(row.id), null, "edição omitindo vínculo não desfaz limpeza");
+  });
+
+  test("SONDA-2-db: edição atrasada não cria dois vínculos ativos", async () => {
+    const tenantId = await seedTenant("dual");
+    const profileId = await seedProfile(tenantId, "Perfil");
+    const repo = custRepository();
+    const a = await repo.create({ tenantId, name: "Serviço A", requiresDestination: false, status: "active", isActive: false });
+    const delayed = delayedReadUpdate({ tenantId, serviceId: a.id, custodyProfileId: profileId });
+    await delayed.read;
+    const concurrent = captureSettled((async () => {
+      await repo.update({ tenantId, serviceId: a.id, isActive: true });
+      return repo.create({ tenantId, name: "Serviço B", requiresDestination: false, status: "active", custodyProfileId: profileId });
+    })());
+    try {
+      await waitForOwnBlockedOrSettled(role.client as never, { applicationName, loser: concurrent, label: "ativação concorrente" });
+    } finally { delayed.proceed(); }
+    const first = await delayed.outcome;
+    const second = await concurrent;
+    const count = await countActiveCustodyLinks(tenantId);
+    assert.equal(count, 1, `deve haver exatamente um serviço ativo ligado; resultados: ${JSON.stringify([first, second])}`);
+    const rejected = [first, second].find((outcome) => outcome.status === "rejected");
+    assert.ok(rejected && rejected.status === "rejected", "a segunda ligação deve ser recusada");
+    assert.equal((rejected.reason as { reason?: string }).reason, "custody_profile_already_linked");
+  });
+
+  test("SONDA-3-db: perfil desativado não prende edição, desativação ou limpeza", async () => {
+    const tenantId = await seedTenant("inactive");
+    const profileId = await seedProfile(tenantId, "Perfil");
+    const repo = custRepository();
+    const row = await repo.create({ tenantId, name: "Ativo", requiresDestination: false, status: "active", custodyProfileId: profileId });
+    await db.$executeRawUnsafe("UPDATE jurisdiction_profiles SET active=false, name='Perfil atualizado' WHERE id=$1::uuid", profileId);
+    assert.equal((await repo.findById(tenantId, row.id))?.custodyProfileName, "Perfil atualizado");
+    assert.equal((await repo.list({ tenantId, limit: 20, offset: 0 })).items[0]?.custodyProfileName, "Perfil atualizado");
+    const change = await captureSettled(repo.update({ tenantId, serviceId: row.id, description: "Alterada" }));
+    const sameLink = await captureSettled(repo.update({ tenantId, serviceId: row.id, custodyProfileId: profileId }));
+    const deactivate = await captureSettled(repo.update({ tenantId, serviceId: row.id, isActive: false }));
+    await fulfilled(Promise.resolve(sameLink), "manter vínculo existente explícito");
+    await fulfilled(Promise.resolve(change), "editar descrição");
+    await fulfilled(Promise.resolve(deactivate), "desativar serviço");
+    assert.equal(await custodyProfileIdInDb(row.id), profileId);
+    assert.equal((await repo.update({ tenantId, serviceId: row.id, isActive: true }))?.isActive, true);
+    await repo.update({ tenantId, serviceId: row.id, custodyProfileId: null });
+    assert.equal(await custodyProfileIdInDb(row.id), null);
+    const error = expectRejected(await captureSettled(repo.update({ tenantId, serviceId: row.id, custodyProfileId: profileId })), "ligação nova com perfil inativo") as { reason?: string };
+    assert.equal(error.reason, "custody_profile_inactive");
+  });
+
+  test("SONDA-4-db: campo omitido não é regravado no UPDATE", async () => {
+    const tenantId = await seedTenant("no-rewrite");
+    const profileId = await seedProfile(tenantId, "Perfil");
+    const repo = custRepository();
+    const row = await repo.create({ tenantId, name: "Antigo", requiresDestination: false, status: "active", custodyProfileId: profileId });
+    // UPDATE OF dispara pela coluna presente no comando, mesmo quando o valor é igual.
+    await db.$executeRawUnsafe(`CREATE FUNCTION custody_rewrite_probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'custody_field_rewritten'; END; $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER custody_rewrite_probe BEFORE UPDATE OF custody_profile_id ON service_catalog FOR EACH ROW EXECUTE FUNCTION custody_rewrite_probe()`);
+    const edited = await repo.update({ tenantId, serviceId: row.id, name: "Novo" });
+    assert.equal(edited?.name, "Novo");
+    assert.equal(await custodyProfileIdInDb(row.id), profileId);
+  });
+
 }

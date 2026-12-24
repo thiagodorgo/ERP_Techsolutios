@@ -68,6 +68,82 @@ function actor(tenantId: string, userId: string, permissions: readonly string[])
   return { tenantId, userId, roles: ["manager"], permissions } as never;
 }
 
+test("T-08: renomeação e desativação do perfil refletem nas leituras e não prendem serviço", async () => {
+  const { createMemoryServiceCatalogService, resetServiceCatalogRuntimeForTests, resetJurisdictionRuntimeForTests } = await loadModules();
+  const jurisdiction = await jurisdictionRepo();
+  const service = createMemoryServiceCatalogService();
+  const tenant = randomUUID();
+  const manager = actor(tenant, randomUUID(), ["service_catalog:read", "service_catalog:create", "service_catalog:update"]);
+  try {
+    const profile = await seedProfile(jurisdiction, tenant, "Nome anterior");
+    const created = await service.create(manager, { name: "Guincho", custodyProfileId: profile.id });
+    await jurisdiction.updateProfile({ tenantId: tenant, profileId: profile.id, name: "Nome atualizado", active: false });
+    assert.equal((await service.get(manager, created.id)).custodyProfileName, "Nome atualizado");
+    assert.equal((await service.list(manager, {})).items[0]?.custodyProfileName, "Nome atualizado");
+    assert.equal((await service.update(manager, created.id, { description: "Alterada" })).description, "Alterada");
+    assert.equal((await service.update(manager, created.id, { custodyProfileId: profile.id })).custodyProfileId, profile.id);
+    assert.equal((await service.update(manager, created.id, { isActive: false })).isActive, false);
+    assert.equal((await service.update(manager, created.id, { isActive: true })).isActive, true);
+    assert.equal((await service.update(manager, created.id, { custodyProfileId: null })).custodyProfileId, undefined);
+    const error = await catchCustodyLinkError(() => service.update(manager, created.id, { custodyProfileId: profile.id }));
+    assert.equal(error.reason, "custody_profile_inactive");
+  } finally {
+    resetServiceCatalogRuntimeForTests();
+    resetJurisdictionRuntimeForTests();
+  }
+});
+
+test("T-09: atualização concorrente em memória preserva ativação e recusa segundo vínculo", async () => {
+  const { InMemoryServiceCatalogRepository } = await import("../src/modules/service-catalog/service-catalog.repository.js");
+  const { resetJurisdictionRuntimeForTests } = await loadModules();
+  const jurisdiction = await jurisdictionRepo();
+  const repo = new InMemoryServiceCatalogRepository();
+  const tenantId = randomUUID();
+  const originalFind = jurisdiction.findProfileById;
+  let resume!: () => void;
+  let announce!: () => void;
+  const held = new Promise<void>((resolve) => { announce = resolve; });
+  const continueRead = new Promise<void>((resolve) => { resume = resolve; });
+  try {
+    const profile = await seedProfile(jurisdiction, tenantId, "Perfil");
+    const a = await repo.create({ tenantId, name: "Serviço A", requiresDestination: false, status: "active", isActive: false });
+    let holdFirst = true;
+    jurisdiction.findProfileById = async (tenant, id) => {
+      const result = await originalFind.call(jurisdiction, tenant, id);
+      if (holdFirst) { holdFirst = false; announce(); await continueRead; }
+      return result;
+    };
+    const link = repo.update({ tenantId, serviceId: a.id, custodyProfileId: profile.id });
+    await held;
+    const activate = repo.update({ tenantId, serviceId: a.id, isActive: true });
+    // Um turno de eventos drena as microtarefas sem espera por tempo: ou a ativação já
+    // terminou, ou está enfileirada atrás da operação que segura a leitura do perfil.
+    const finished = await Promise.race([
+      activate.then(() => true),
+      new Promise<false>((resolve) => setImmediate(() => resolve(false))),
+    ]);
+    let second: PromiseSettledResult<unknown> | undefined;
+    if (finished) {
+      [second] = await Promise.allSettled([repo.create({ tenantId, name: "Serviço B", requiresDestination: false, status: "active", custodyProfileId: profile.id })]);
+    }
+    resume();
+    await link;
+    await activate;
+    if (!finished) {
+      [second] = await Promise.allSettled([repo.create({ tenantId, name: "Serviço B", requiresDestination: false, status: "active", custodyProfileId: profile.id })]);
+    }
+    assert.equal((await repo.findById(tenantId, a.id))?.isActive, true, "ativação confirmada não pode ser perdida");
+    assert.equal(second?.status, "rejected");
+    if (second?.status === "rejected") assert.equal((second.reason as CustodyLinkError).reason, "custody_profile_already_linked");
+    const list = await repo.list({ tenantId, limit: 20, offset: 0 });
+    assert.equal(list.items.filter((service) => service.isActive && service.custodyProfileId).length, 1);
+  } finally {
+    resume();
+    jurisdiction.findProfileById = originalFind;
+    resetJurisdictionRuntimeForTests();
+  }
+});
+
 test("T-01: criação com custodyProfileId expõe a ligação no DTO e na lista", async () => {
   const { createMemoryServiceCatalogService, resetServiceCatalogRuntimeForTests, toServiceCatalogDto, resetJurisdictionRuntimeForTests } =
     await loadModules();

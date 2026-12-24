@@ -42,40 +42,41 @@ export async function getServiceItem(context: ServiceCatalogApiContext, id: stri
 
 export type CustodyProfileOption = { readonly id: string; readonly name: string };
 
-// D-DONO-2312-CHAMADO-SERVICO-RECIBO — perfis de custódia ATIVOS da própria organização para o seletor
-// "Abre custódia com o perfil". Consome o endpoint já existente /jurisdiction-profiles (jurisdiction:read,
-// que todo editor de Serviços tem). Vazio/erro → seletor só oferece "Não abre custódia" (fail-closed).
+// Todos os perfis ativos são necessários no seletor; uma falha não é uma lista vazia.
 export async function listCustodyProfilesForSelect(context: ServiceCatalogApiContext): Promise<CustodyProfileOption[]> {
   if (isMockMode()) return [];
 
-  try {
-    const response = await apiRequest<unknown>(`/jurisdiction-profiles?active=true&limit=100`, context);
-    return readCustodyProfileOptions(response);
-  } catch {
-    return [];
+  const options: CustodyProfileOption[] = [];
+  let offset = 0;
+  for (;;) {
+    const response = await apiRequest<unknown>(`/jurisdiction-profiles?active=true&limit=100&offset=${offset}`, context);
+    const page = readCustodyProfilePage(response);
+    options.push(...page.options);
+    offset += page.count;
+    if (offset >= page.total) return options;
+    if (page.count === 0) throw new Error("Não foi possível carregar todos os perfis de custódia.");
   }
 }
 
-function readCustodyProfileOptions(response: unknown): CustodyProfileOption[] {
-  const payload = typeof response === "object" && response !== null ? (response as Record<string, unknown>) : {};
-  const items = Array.isArray(payload?.items)
-    ? payload.items
-    : Array.isArray((payload?.data as Record<string, unknown> | undefined)?.items)
-      ? ((payload.data as Record<string, unknown>).items as unknown[])
-      : [];
-
+function readCustodyProfilePage(response: unknown): { options: CustodyProfileOption[]; count: number; total: number } {
+  const outer = typeof response === "object" && response !== null ? (response as Record<string, unknown>) : {};
+  const payload = typeof outer.data === "object" && outer.data !== null ? outer.data as Record<string, unknown> : outer;
+  const pagination = typeof payload.pagination === "object" && payload.pagination !== null
+    ? payload.pagination as Record<string, unknown> : {};
+  if (!Array.isArray(payload.items) || !Number.isInteger(pagination.total) || (pagination.total as number) < 0) {
+    throw new Error("Não foi possível carregar os perfis de custódia.");
+  }
   const options: CustodyProfileOption[] = [];
-  for (const item of items) {
+  for (const item of payload.items) {
     if (typeof item !== "object" || item === null) continue;
     const record = item as Record<string, unknown>;
     const id = record.id;
     const name = record.name;
-    const active = record.active;
     if (typeof id !== "string" || typeof name !== "string" || !id.trim() || !name.trim()) continue;
-    if (active === false) continue;
+    if (record.active === false) continue;
     options.push({ id, name: name.trim() });
   }
-  return options;
+  return { options, count: payload.items.length, total: pagination.total as number };
 }
 
 export async function createServiceItem(context: ServiceCatalogApiContext, payload: ServiceItemCreatePayload): Promise<ServiceItem | null> {

@@ -19,8 +19,13 @@ export interface ServiceCatalogRepository {
 
 export class InMemoryServiceCatalogRepository implements ServiceCatalogRepository {
   private readonly services = new Map<string, ServiceCatalog>();
+  private readonly tenantLocks = new Map<string, Promise<void>>();
 
   async create(input: CreateServiceCatalogInput): Promise<ServiceCatalog> {
+    return this.withTenantLock(input.tenantId, () => this.createLocked(input));
+  }
+
+  private async createLocked(input: CreateServiceCatalogInput): Promise<ServiceCatalog> {
     if (this.hasName(input.tenantId, input.name)) {
       throw new ServiceCatalogError(409, "SERVICE_CATALOG_CONFLICT", "duplicate_name", "A service with this name already exists.");
     }
@@ -58,7 +63,7 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
       .filter((service) => matchesSearch(service, input.search));
 
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit),
+      items: await Promise.all(filtered.slice(input.offset, input.offset + input.limit).map((service) => this.withProfileName(service))),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
@@ -68,10 +73,14 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
 
   async findById(tenantId: string, serviceId: string): Promise<ServiceCatalog | undefined> {
     const service = this.services.get(serviceId);
-    return service?.tenantId === tenantId ? service : undefined;
+    return service?.tenantId === tenantId ? this.withProfileName(service) : undefined;
   }
 
   async update(input: UpdateServiceCatalogInput): Promise<ServiceCatalog | undefined> {
+    return this.withTenantLock(input.tenantId, () => this.updateLocked(input));
+  }
+
+  private async updateLocked(input: UpdateServiceCatalogInput): Promise<ServiceCatalog | undefined> {
     const current = await this.findById(input.tenantId, input.serviceId);
     if (!current) return undefined;
 
@@ -113,6 +122,27 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     this.services.set(updated.id, updated);
 
     return updated;
+  }
+
+  private async withProfileName(service: ServiceCatalog): Promise<ServiceCatalog> {
+    if (!service.custodyProfileId) return service;
+    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+    const profile = await getMemoryJurisdictionRepositoryForTests().findProfileById(service.tenantId, service.custodyProfileId);
+    return { ...service, custodyProfileName: profile?.name };
+  }
+
+  private async withTenantLock<T>(tenantId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.tenantLocks.get(tenantId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => { release = resolve; });
+    this.tenantLocks.set(tenantId, next);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.tenantLocks.get(tenantId) === next) this.tenantLocks.delete(tenantId);
+    }
   }
 
   reset(): void {

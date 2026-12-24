@@ -114,6 +114,9 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
 
   async update(input: UpdateServiceCatalogInput): Promise<ServiceCatalog | undefined> {
     try {
+      // Todas as edições tomam a mesma trava por organização antes da leitura. Inclusive quem
+      // omite ou limpa o vínculo pode disputar com a ativação/ligação de outro serviço.
+      await acquireNamedLockExclusive(this.client as Prisma.TransactionClient, custodyLinkKey(input.tenantId));
       const current = await this.client.serviceCatalog.findFirst({
         where: { tenant_id: input.tenantId, id: input.serviceId },
         include: { custody_profile: { select: CUSTODY_PROFILE_SELECT } },
@@ -125,8 +128,11 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
       const nextIsActive = input.isActive ?? current.is_active;
 
       if (nextCustodyProfileId) {
-        await acquireNamedLockExclusive(this.client as Prisma.TransactionClient, custodyLinkKey(input.tenantId));
-        await this.assertCustodyProfileAllowed(input.tenantId, nextCustodyProfileId);
+        // Só uma ligação nova precisa de perfil ativo; uma ligação existente pode ser
+        // mantida ou removida mesmo depois de o perfil ter sido desativado.
+        if (nextCustodyProfileId !== current.custody_profile_id) {
+          await this.assertCustodyProfileAllowed(input.tenantId, nextCustodyProfileId);
+        }
         if (nextIsActive) {
           await this.assertNoOtherActiveCustodyLink(input.tenantId, input.serviceId);
         }
@@ -147,7 +153,7 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
           base_price: nullable(input.basePrice),
           free_allowance: nullable(input.freeAllowance),
           quantity_cap: nullable(input.quantityCap),
-          custody_profile_id: nullable(nextCustodyProfileId),
+          custody_profile_id: nullable(input.custodyProfileId),
           status: input.status,
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
