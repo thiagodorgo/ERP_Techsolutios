@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { assertEntryInspectionMigration } from "./helpers/entry-inspection-migration-drill.js";
+
 const MIGRATION_NAME = "20261212151500_m10_04b_entry_inspection_permission";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "impound:record_entry_inspection";
@@ -30,17 +32,8 @@ test("B-LEG-M10-04b drill DB: uma identidade, zero role_permissions e zero grant
     );
     assert.equal(before.length, 1, "exatamente UMA identidade de permissão");
 
-    const binds = await db.$queryRawUnsafe<Array<{ count: number }>>(
-      `SELECT count(*)::int AS count FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id JOIN roles r ON r.id = rp.role_id WHERE p.key = $1 AND r.tenant_id IS NULL`,
-      PERMISSION,
-    );
-    assert.equal(binds[0].count, 0, "zero vínculos role_permissions");
-
-    const grants = await db.$queryRawUnsafe<Array<{ count: number }>>(
-      `SELECT count(*)::int AS count FROM user_permission_grants g JOIN permissions p ON p.id = g.permission_id WHERE p.key = $1`,
-      PERMISSION,
-    );
-    assert.equal(grants[0].count, 0, "zero grants individuais");
+    const sql = await readFile(MIGRATION_URL, "utf8");
+    await assertEntryInspectionMigration(databaseUrl, sql);
 
     await db.$executeRawUnsafe(
       `INSERT INTO permissions (key, description) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING`,
