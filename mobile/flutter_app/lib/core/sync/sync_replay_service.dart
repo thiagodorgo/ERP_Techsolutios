@@ -1301,6 +1301,12 @@ class WorkOrderSyncReplayService {
       _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
 
   Future<SyncReplayResult> replayTenant(String tenantId) async {
+    // B-FOTO-PRESA (#1165) — religa fotos (e demais dependentes) que ficaram
+    // sem id remoto porque o app morreu (ou o passo errou) entre o aceite da
+    // criação (persistido) e o mapeamento. Toda criação já aceita com resultado
+    // conhecido volta a injetar o id nos dependentes que ainda não o têm.
+    await _relinkStalledDependents(tenantId);
+
     final createResult = await _replayEligible(
       tenantId,
       actionTypes: const {WorkOrderSyncActionTypes.create},
@@ -1486,6 +1492,38 @@ class WorkOrderSyncReplayService {
       failed: failed,
       conflicts: conflicts,
     );
+  }
+
+  /// B-FOTO-PRESA (#1165) — a janela "aceite persistido → mapeamento" do
+  /// [_replayEligible] (1445→1449) deixa a foto presa para sempre se o app
+  /// morre (ou o passo erra) no meio: a criação já está `synced` e nunca volta
+  /// a `pending`, então o mapeamento não roda mais. Aqui, toda criação já
+  /// aceita com resultado conhecido repete o mapeamento para os dependentes que
+  /// ainda estão sem id (`work_order_id` na foto de OS, `server_id` nos demais).
+  /// Idempotente: [_mapDependentActions] só age no campo ainda vazio, não troca
+  /// dono (`userId` intacto) e não mistura OS (casa por `local_id`/resolver).
+  /// Falha de uma religação não bloqueia a sincronização: a foto segue pendente
+  /// (e a tela mostra o motivo), e a passada seguinte tenta de novo.
+  Future<void> _relinkStalledDependents(String tenantId) async {
+    final actions = await _queue.actionsForTenant(tenantId);
+    for (final create in actions) {
+      if (create.type != WorkOrderSyncActionTypes.create) continue;
+      if (create.status != SyncStatus.synced) continue;
+      final serverId = _readBackendWorkOrderId(create.payload['result_ref']);
+      final localId = _readBackendWorkOrderId(create.payload['local_id']);
+      if (serverId == null || localId == null) continue;
+      try {
+        await _mapDependentActions(
+          tenantId: tenantId,
+          localId: localId,
+          serverId: serverId,
+        );
+      } catch (_) {
+        // Religação falhou (ex.: resolver do store indisponível): a foto fica
+        // pendente e a tela de sincronização explica o motivo. Não aborta o
+        // replay das demais ações nem dos demais domínios.
+      }
+    }
   }
 
   Future<void> _mapDependentActions({

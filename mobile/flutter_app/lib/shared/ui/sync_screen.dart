@@ -578,6 +578,16 @@ String _legacyNonDiscardableMessage(String type) =>
     ? ' Esta OS não pode ser descartada: toque Assumir para vinculá-la ao seu usuário.'
     : ' Despesas não podem ser descartadas: toque Assumir para vincular ao seu usuário.';
 
+/// B-FOTO-PRESA (#1165) — foto de OS sem id remoto ainda não pode subir; ela
+/// continua guardada como pendente e a tela explica o motivo sem termo técnico.
+String? _pendingPhotoReason(SyncAction action) {
+  if (action.type != EvidenceSyncActionTypes.workOrderPhoto) return null;
+  if (action.status != SyncStatus.pending) return null;
+  final workOrderId = action.payload['work_order_id'];
+  if (workOrderId is String && workOrderId.trim().isNotEmpty) return null;
+  return 'Aguardando a confirmação da OS para enviar a foto.';
+}
+
 /// Diz QUAL OS está no cartão (título e cliente digitados pela pessoa) e o motivo.
 String _creationConflictBody(SyncAction action, String reason) {
   final os = [
@@ -1024,6 +1034,14 @@ class _ActionRow extends StatelessWidget {
               _formatDate(action.createdAt),
               style: const TextStyle(fontSize: 11),
             ),
+            if (_pendingPhotoReason(action) case final String motivo)
+              Text(
+                motivo,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: context.psCores.textoMudo,
+                ),
+              ),
             if (action.lastSafeError != null && !awaiting)
               Text(
                 // O texto guardado pode citar a "Versão do gestor", que esta criação não tem.
