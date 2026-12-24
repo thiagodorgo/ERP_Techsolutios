@@ -15,6 +15,8 @@ export type CreationRequirementEntry = {
   readonly teste: string | null;
   readonly rotas: readonly string[];
   readonly falta: { readonly bloco: string; readonly nota: string } | null;
+  /** Só nos `internos` (#1180): por que a porta não é cadastro — vazio ou genérico reprova na guarda. */
+  readonly motivo?: string | null;
 };
 
 export type CreationRequirementsRegistry = {

@@ -23,16 +23,74 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REGISTRO_PATH = path.join(ROOT, "config", "requisitos-de-criacao.json");
+const CONGELADO_PATH = path.join(ROOT, "tests", "fixtures", "semcriterio-congelado.json");
 
 /** Âncora literal da mutação M-02 (1 ocorrência em todo o repositório). NÃO renomear sem emenda. */
 export const semCriterioSomenteEncolhe = true;
+
+/** Âncora da mutação do CONGELAMENTO (#1180): desligar remove a trava "semCriterio ⊆ lista congelada".
+ *  NÃO renomear sem emenda. */
+export const semCriterioCongelado = true;
+
+/** Âncora da mutação do MOTIVO (#1180): desligar remove a conferência de motivo escrito nos `internos`.
+ *  NÃO renomear sem emenda. */
+export const motivoInternoObrigatorio = true;
+
+/**
+ * Motivos que NÃO justificam "não é cadastro" — são texto genérico de preenchimento. A forma normalizada
+ * (minúscula, sem acento) é comparada; um motivo também reprova se for curto demais (< 12 caracteres),
+ * porque "motivo escrito" exige uma frase substantiva, não um rótulo.
+ */
+const MOTIVOS_GENERICOS = new Set([
+  "",
+  "-",
+  "--",
+  "a definir",
+  "acao",
+  "acao generica",
+  "classe interno",
+  "classe interno (linha 52-53 ou infra)",
+  "classe interno (linhas 52-53 ou infra)",
+  "generico",
+  "interno",
+  "justificativa",
+  "motivo",
+  "n/a",
+  "nao e cadastro",
+  "nao-e-cadastro",
+  "nao se aplica",
+  "operacao",
+  "pendente",
+  "sem criterio",
+  "sem criterio definido",
+  "vazio",
+]);
 
 export function caminhoRegistro() {
   return REGISTRO_PATH;
 }
 
+export function caminhoCongelado() {
+  return CONGELADO_PATH;
+}
+
 export function lerRegistro() {
   return JSON.parse(readFileSync(REGISTRO_PATH, "utf8"));
+}
+
+/** A lista INICIAL de `semCriterio`, congelada num arquivo próprio de teste (só pode encolher, nunca crescer). */
+export function lerSemCriterioCongelado() {
+  return JSON.parse(readFileSync(CONGELADO_PATH, "utf8"));
+}
+
+/** Motivo escrito de um `interno` é válido quando é uma frase substantiva (não vazia nem genérica). */
+export function motivoInternoEhValido(motivo) {
+  if (typeof motivo !== "string") return false;
+  const aparado = motivo.trim();
+  if (aparado.length === 0) return false;
+  const normalizado = aparado.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (MOTIVOS_GENERICOS.has(normalizado)) return false;
+  return normalizado.length >= 12;
 }
 
 function listaArquivosTs(base) {
@@ -120,11 +178,12 @@ function camposDeCobertura(entrada) {
  * Cruza o censo com o registro e devolve as violações (lista de strings; vazia = verde).
  * `rotas` deve vir das montagens REAIS (full path, ex.: `POST /api/v1/customers`).
  */
-export function verificarCobertura({ rotas, modelos, tabelas, registro }) {
+export function verificarCobertura({ rotas, modelos, tabelas, registro, congelado = null }) {
   const violacoes = [];
   const cadastros = (registro.cadastros ?? {});
   const internos = (registro.internos ?? {});
   const semCriterio = new Set(registro.semCriterio ?? []);
+  const congeladoSet = new Set(congelado ?? lerSemCriterioCongelado());
 
   const cad = camposDeCobertura(cadastros);
   const inter = camposDeCobertura(internos);
@@ -138,6 +197,29 @@ export function verificarCobertura({ rotas, modelos, tabelas, registro }) {
     }
     if (linha?.classe === "FILHO" && !(Array.isArray(linha.exige) && linha.exige.some((f) => /parent|_id$/i.test(String(f))))) {
       violacoes.push(`FILHO ${nome} sem campo de pai em exige`);
+    }
+  }
+
+  // F1 #1180 — porta nova que NÃO é cadastro entra em `internos` com o MOTIVO escrito (vazio ou genérico reprova).
+  if (motivoInternoObrigatorio) {
+    for (const [nome, linha] of Object.entries(internos)) {
+      if (!motivoInternoEhValido(linha?.motivo)) {
+        violacoes.push(
+          `internos sem motivo escrito: ${nome} — escreva o porquê de a porta não ser cadastro (motivo vazio ou genérico reprova)`,
+        );
+      }
+    }
+  }
+
+  // F1 #1180 — `semCriterio` tem de ser SUBCONJUNTO da lista congelada (nunca cresce). Porta nova escrita em
+  // `semCriterio` reprova: o certo é escrever os critérios da porta no registro.
+  if (semCriterioCongelado) {
+    const novasEmSemCriterio = [...semCriterio].filter((x) => !congeladoSet.has(x)).sort();
+    if (novasEmSemCriterio.length > 0) {
+      violacoes.push(
+        `semCriterio cresceu (porta nova fora da lista congelada): ${novasEmSemCriterio.join(", ")} — escreva os critérios da porta no registro ` +
+          `(cadastros) ou, se não for cadastro, registre-a em internos com o motivo`,
+      );
     }
   }
 

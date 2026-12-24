@@ -1052,7 +1052,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "tabela de referência de código geográfico (IBGE); não é cadastro de negócio da organização"
     },
     "auditLog": {
       "classe": "INTERNO",
@@ -1064,7 +1065,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "registro de auditoria gravado automaticamente pelo sistema; não tem porta de criação de negócio"
     },
     "platformAuditLog": {
       "classe": "INTERNO",
@@ -1076,7 +1078,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "auditoria interna da plataforma; evento gerado pela própria plataforma, sem cadastro"
     },
     "userCreationLog": {
       "classe": "INTERNO",
@@ -1088,7 +1091,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "log interno da criação de usuário; derivado de outro cadastro, sem porta própria"
     },
     "custodyEvent": {
       "classe": "INTERNO",
@@ -1100,7 +1104,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "evento da linha do tempo da custódia; só nasce por fluxo, nunca por cadastro direto"
     },
     "impoundOutboxEvent": {
       "classe": "INTERNO",
@@ -1112,7 +1117,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "outbox de eventos do pátio; infraestrutura de entrega assíncrona entre serviços"
     },
     "patioChargeOutbox": {
       "classe": "INTERNO",
@@ -1124,7 +1130,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "outbox de cobrança do pátio; infraestrutura de entrega assíncrona entre serviços"
     },
     "legacyImportBatch": {
       "classe": "INTERNO",
@@ -1136,7 +1143,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "lote da importação do legado; entidade interna da virada, sem cadastro de negócio"
     },
     "legacyImportIssue": {
       "classe": "INTERNO",
@@ -1148,7 +1156,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "pendência da importação do legado; entidade interna da virada, sem cadastro"
     },
     "legacyRecordMap": {
       "classe": "INTERNO",
@@ -1160,7 +1169,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "mapa de idempotência da importação do legado; infraestrutura, nunca cadastro"
     },
     "legacyUserReconciliation": {
       "classe": "INTERNO",
@@ -1172,7 +1182,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "reconciliação de usuário do legado; entidade interna da virada, sem cadastro"
     },
     "legacyMediaUpload": {
       "classe": "INTERNO",
@@ -1184,7 +1195,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "upload de mídia da importação do legado; infraestrutura de entrada de dados"
     },
     "legacyInspectionMap": {
       "classe": "INTERNO",
@@ -1196,7 +1208,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "mapa de vistoria da importação do legado; infraestrutura de entrada de dados"
     },
     "legacyRetentionOrder": {
       "classe": "INTERNO",
@@ -1208,7 +1221,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "ordem de retenção reconstruída na importação do legado; infraestrutura da virada"
     },
     "legacyBilledPeriodCheck": {
       "classe": "INTERNO",
@@ -1220,7 +1234,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "conferência de período faturado na importação do legado; infraestrutura da virada"
     },
     "economicGroup": {
       "classe": "INTERNO",
@@ -1235,7 +1250,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "cadastro da plataforma (grupo econômico); fora da trava de pátio da organização (linha 53)"
     },
     "economicGroupMember": {
       "classe": "INTERNO",
@@ -1247,7 +1263,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "vínculo de membro do grupo econômico; espelho da plataforma, sem cadastro de negócio"
     },
     "economicGroupManager": {
       "classe": "INTERNO",
@@ -1259,7 +1276,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "gestor do grupo econômico; espelho da plataforma, sem cadastro de negócio"
     },
     "subscriptionPlan": {
       "classe": "INTERNO",
@@ -1271,7 +1289,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "plano de assinatura da plataforma; catálogo do console, não é cadastro de negócio"
     },
     "subscriptionPlanVersion": {
       "classe": "INTERNO",
@@ -1283,7 +1302,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "versão de plano da plataforma; catálogo do console, não é cadastro de negócio"
     },
     "subscriptionStatement": {
       "classe": "INTERNO",
@@ -1295,7 +1315,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "fatura de assinatura da plataforma; gerada pela cobrança, sem cadastro de negócio"
     },
     "subscriptionStatementPayment": {
       "classe": "INTERNO",
@@ -1307,7 +1328,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "pagamento de fatura da plataforma; registro da cobrança, sem cadastro"
     },
     "subscriptionCredit": {
       "classe": "INTERNO",
@@ -1319,7 +1341,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "crédito de assinatura da plataforma; registro da cobrança, sem cadastro de negócio"
     },
     "platformFxRate": {
       "classe": "INTERNO",
@@ -1331,7 +1354,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "cotação de câmbio da plataforma; tabela de referência, não é cadastro de negócio"
     },
     "billingProviderCredential": {
       "classe": "INTERNO",
@@ -1343,7 +1367,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "credencial do provedor de cobrança; segredo interno da plataforma, sem cadastro"
     },
     "billingProviderReconciliation": {
       "classe": "INTERNO",
@@ -1355,7 +1380,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "reconciliação com o provedor de cobrança; infraestrutura de cobrança"
     },
     "billingProviderReconciliationDecision": {
       "classe": "INTERNO",
@@ -1367,7 +1393,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "decisão de reconciliação do provedor; infraestrutura de cobrança"
     },
     "billingProviderTariff": {
       "classe": "INTERNO",
@@ -1379,7 +1406,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "tarifa do provedor de cobrança; tabela interna da cobrança, não cadastro"
     },
     "billingWebhookEvent": {
       "classe": "INTERNO",
@@ -1391,7 +1419,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "evento de webhook do provedor; infraestrutura de recebimento de notificações"
     },
     "tenantSubscription": {
       "classe": "INTERNO",
@@ -1403,7 +1432,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "assinatura da organização; espelho da cobrança da plataforma, sem cadastro de negócio"
     },
     "tenantSubscriptionAddon": {
       "classe": "INTERNO",
@@ -1415,7 +1445,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "aditivo de assinatura; espelho da cobrança da plataforma, sem cadastro"
     },
     "tenantCloudCharge": {
       "classe": "INTERNO",
@@ -1427,7 +1458,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "cobrança de nuvem da organização; apuração interna, não cadastro de negócio"
     },
     "tenantCloudCostAllocation": {
       "classe": "INTERNO",
@@ -1439,7 +1471,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "rateio de custo de nuvem; apuração interna, não cadastro de negócio"
     },
     "cloudChargeCalculationRun": {
       "classe": "INTERNO",
@@ -1451,7 +1484,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "execução do cálculo de cobrança de nuvem; infraestrutura de apuração"
     },
     "cloudChargeRule": {
       "classe": "INTERNO",
@@ -1463,7 +1497,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "regra de cobrança de nuvem; configuração interna da plataforma"
     },
     "cloudCostAllocationRun": {
       "classe": "INTERNO",
@@ -1475,7 +1510,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "execução do rateio de custo de nuvem; infraestrutura de apuração"
     },
     "cloudCostImport": {
       "classe": "INTERNO",
@@ -1487,7 +1523,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "importação de custo de nuvem; infraestrutura de entrada de dados de cobrança"
     },
     "cloudCostLineItem": {
       "classe": "INTERNO",
@@ -1499,7 +1536,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "linha de custo de nuvem; registro de apuração, não cadastro de negócio"
     },
     "cloudUsageEvent": {
       "classe": "INTERNO",
@@ -1511,7 +1549,8 @@
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
-      }
+      },
+      "motivo": "evento de uso de nuvem; telemetria da infraestrutura, não cadastro de negócio"
     }
   },
   "semCriterio": [
