@@ -257,6 +257,7 @@ export class PrismaCoreSaasService {
         name,
         email,
         actorUserId: actor.userId,
+        ...(input.scopes !== undefined ? { scopes: input.scopes } : {}),
       });
     } catch (error) {
       if (error instanceof LoginNotFoundInGroupError) throw loginNotFoundInGroup();

@@ -86,7 +86,7 @@ if (!connectionString) {
       const response = await fetch(`${baseUrl}/api/v1/users`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: email.split("@")[0], email, roles: [ROLE_KEY] }),
+        body: JSON.stringify({ name: email.split("@")[0], email, roles: [ROLE_KEY], scopes: [{ scope_type: "ORGANIZATION" }] }),
       });
       return { status: response.status, body: await response.json() };
     };

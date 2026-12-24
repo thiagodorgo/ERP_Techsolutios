@@ -134,6 +134,8 @@ if (!connectionString) {
         });
       }
 
+      // B-USUARIOS-POR-PATIO F2 — o alcance gravado na criação referencia `users`: sai antes da fixture.
+      await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
@@ -233,7 +235,7 @@ if (!connectionString) {
     const created = await requestJson(h.baseUrl, "/api/v1/users", {
       method: "POST",
       headers: admin.headers,
-      body: { name: "Usuário Novo A6", email, roles: ["operator"] },
+      body: { name: "Usuário Novo A6", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201, "a criação (S2) entrega a provisória");

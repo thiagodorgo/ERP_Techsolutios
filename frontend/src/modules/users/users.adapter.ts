@@ -7,6 +7,7 @@ import type {
   User,
   UserField,
   UserFieldError,
+  UserOption,
   UsersData,
   UsersPagination,
   UsersStatusFilter,
@@ -246,18 +247,38 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     ? response
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptUser(item)).filter((item): item is User => Boolean(item));
+  const viewerRaw = readRecord(payload?.viewer) ?? readRecord(dataRecord?.viewer);
 
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
     source,
     fallbackReason,
+    ...(viewerRaw
+      ? { viewer: { wholeCompany: viewerRaw.wholeCompany === true, assignableRoles: adaptStringList(viewerRaw.assignableRoles) } }
+      : {}),
   };
 }
 
 export function adaptUserResponse(response: unknown): User | null {
   const payload = readRecord(response);
   return adaptUser(readRecord(payload?.data) ?? response);
+}
+
+// B-USUARIOS-POR-PATIO F2 — GET /users/options: só id, nome, situação e se tem equipe. Nada mais atravessa a borda.
+export function adaptUserOptionsResponse(response: unknown): UserOption[] {
+  const payload = readRecord(response);
+  const data = readArray(payload?.data) ?? [];
+  const items: UserOption[] = [];
+  for (const entry of data) {
+    const record = readRecord(entry);
+    if (!record) continue;
+    const id = readString(record, ["id"]);
+    const name = readString(record, ["name"]);
+    if (!id || !name) continue;
+    items.push({ id, name, active: record.active !== false, hasTeam: record.hasTeam === true });
+  }
+  return items;
 }
 
 function adaptUser(input: unknown): User | null {
@@ -278,6 +299,7 @@ function adaptUser(input: unknown): User | null {
     teams: adaptUserTeams(item.teams),
     status: coerceStatus(readString(item, ["status"])),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
   };
 }
 

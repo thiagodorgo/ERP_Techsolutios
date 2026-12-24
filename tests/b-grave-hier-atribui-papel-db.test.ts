@@ -311,7 +311,10 @@ if (!connectionString) {
         );
 
         const gestor = await atorCom(x.tenantId, ["legacy_unit_manager"], "perfil");
-        const concedido = await chamar("POST", "/access-grants", gestor.headers, pedido);
+        const concedido = await chamar("POST", "/access-grants", gestor.headers, {
+          ...pedido,
+          scopes: [{ scope_type: "ORGANIZATION" }],
+        });
         assert.equal(concedido.status, 201, JSON.stringify(concedido.body));
         assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
       });
@@ -340,6 +343,7 @@ if (!connectionString) {
             name: "Operador novo",
             email: `op-${next()}@example.test`,
             roles: ["legacy_yard_operator"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           });
           assert.equal(criado.status, 201, JSON.stringify(criado.body));
         }
@@ -385,6 +389,7 @@ if (!connectionString) {
             name: "Consulta",
             email: `c-${next()}@example.test`,
             roles: ["legacy_consultation"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           });
           assert.equal(criado.status, 201, `${caso}: ${JSON.stringify(criado.body)}`);
 
@@ -392,7 +397,11 @@ if (!connectionString) {
           assert.equal(promovido.status, 200, `${caso}: ${JSON.stringify(promovido.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["legacy_yard_operator", "viewer"]);
 
-          const concedido = await chamar("POST", "/access-grants", actor.headers, { name: "Pessoa do grupo", email: y.email });
+          const concedido = await chamar("POST", "/access-grants", actor.headers, {
+            name: "Pessoa do grupo",
+            email: y.email,
+            scopes: [{ scope_type: "ORGANIZATION" }],
+          });
           assert.equal(concedido.status, 201, `${caso}: ${JSON.stringify(concedido.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, concedido.body.data.user.id), ["field_technician"]);
 

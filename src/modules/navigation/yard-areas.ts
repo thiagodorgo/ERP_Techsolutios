@@ -805,13 +805,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /users/:userId/permission-grants",
     "DELETE /users/:userId/permission-grants/:grantId",
   ]),
+  // B-USUARIOS-POR-PATIO F2 — criar e dar acesso já separam por pátio: o alcance pedido é conferido pela própria rota
+  // (`assertMayGrantCreationScopes` + a conferência da linha gravada no store), então a área deixa de ser FECHADA.
   ...area({
-    area: "criar-usuario", class: "FECHADA", owner: "B-USUARIOS-POR-PATIO F2",
+    area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.manage"],
-    evidence: null,
+    evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
   }, [
     "POST /users",
     "POST /users/access-grants",
+  ]),
+  ...area({
+    area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.read"],
+    evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
+  }, [
+    "GET /users/options",
   ]),
   ...area({
     area: "senhas-sessoes-e-trilha", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO (A) S2",

@@ -214,7 +214,7 @@ test("W2: o diálogo envia só { email, name } para /users/access-grants e mostr
 
   assert.equal(writes().length, 1);
   assert.equal(writes()[0].url, "/api/v1/users/access-grants");
-  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)" }, "W2-corpo: sem perfil, sem organização, sem senha");
+  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)", scopes: [] }, "W2-corpo: sem perfil, sem organização, sem senha e sem alcance marcado");
   assert.equal(granted.length, 1);
   assert.equal(granted[0]?.name, "Carlos (Pátio Y)");
   await view.unmount();
@@ -433,11 +433,15 @@ test("W7: religação, inativo, permissão, falha e resposta sem provisória: fr
 // W-BTN — o gatilho (Emenda 1.8.3.4): "Redefinir senha" no diálogo "Editar usuário", nunca no "Novo usuário"
 // =====================================================================================================================
 test("W-BTN: no modo de edição o botão aparece e abre o fluxo; no modo de criação ele não aparece", async () => {
-  serve(on("POST", `/api/v1/auth/users/${TECH.id}/reset-password`, { body: { data: { user_id: TECH.id, temporary_password: PROVISORIA, must_change_password: true, revoked_sessions: 1, affected_patios: 2 } } }));
+  const resetRoute = on("POST", `/api/v1/auth/users/${TECH.id}/reset-password`, { body: { data: { user_id: TECH.id, temporary_password: PROVISORIA, must_change_password: true, revoked_sessions: 1, affected_patios: 2 } } });
+  serve(resetRoute);
   const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
   assert.equal(hasButton(create.container, /Redefinir senha/), false, "W-BTN-criação: sem o botão");
   await create.unmount();
 
+  // B-USUARIOS-POR-PATIO F2 — a criação já carrega as listas do "Onde a pessoa trabalha" ao abrir; zera o contador
+  // para medir SÓ a edição (que continua preguiçosa: mostrar o botão não acorda o servidor).
+  serve(resetRoute);
   const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => assert.fail("o formulário não fecha"), onSaved: () => assert.fail("não salvou") }));
   const trigger = button(edit.container, /^Redefinir senha$/);
   assert.equal(trigger.getAttribute("aria-label"), "Redefinir a senha de Carlos Guincheiro", "W-BTN-rótulo");

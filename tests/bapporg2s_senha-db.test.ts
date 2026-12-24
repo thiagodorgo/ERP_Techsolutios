@@ -416,7 +416,7 @@ if (!connectionString) {
     const created = await call(h, "/api/v1/users", {
       method: "POST",
       headers: admin.headers,
-      body: { name: "Criado GP7", email: chosenEmail, roles: ["field_technician"], password: "EscolhidaGP7!123" },
+      body: { name: "Criado GP7", email: chosenEmail, roles: ["field_technician"], password: "EscolhidaGP7!123", scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201, "GP7: a criação com senha no corpo passa e ignora a senha");
@@ -722,7 +722,7 @@ if (!connectionString) {
     const created = await call(h, "/api/v1/users", {
       method: "POST",
       headers: admin.headers,
-      body: { name: "Criado GP1-CRIACAO", email, roles: ["field_technician"] },
+      body: { name: "Criado GP1-CRIACAO", email, roles: ["field_technician"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201, "fixture: a criação dá 201");

@@ -98,8 +98,8 @@ if (!connectionString) {
         for (let round = 0; round < 50; round += 1) {
           const email = `k1-${suffix}-r${round}@example.com`.toLowerCase();
           const [ra, rb] = await Promise.allSettled([
-            serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY] }),
-            serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY] }),
+            serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }),
+            serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }),
           ]);
           const ok = ra.status === "fulfilled" ? ra : rb;
           const refused = ra.status === "rejected" ? ra : rb;
@@ -130,7 +130,7 @@ if (!connectionString) {
         const email = `k2-${suffix}@example.com`.toLowerCase();
         await existingUser(X, email);
 
-        await assert.rejects(serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY] }), (err: any) => err?.reason === "email_in_group");
+        await assert.rejects(serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }), (err: any) => err?.reason === "email_in_group");
 
         assert.equal(await admin.user.count({ where: { tenant_id: Y, email } }), 0, "0 usuário no pátio recusado");
         assert.equal(await admin.localAuthCredential.count({ where: { tenant_id: Y } }), 0, "0 senha no pátio recusado");
@@ -147,8 +147,8 @@ if (!connectionString) {
 
         // A primeira passa pelo STORE (não pelo service): papel inválido falha DENTRO da transação,
         // depois de openCreationLog + volta. A segunda (pelo service) nasce.
-        const failing = storeA.createUser({ tenantId: X, name: "X", email, roles: ["papel_inexistente"] }).catch(() => undefined);
-        const winner = await serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY] });
+        const failing = storeA.createUser({ tenantId: X, name: "X", email, roles: ["papel_inexistente"], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }).catch(() => undefined);
+        const winner = await serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
         await failing;
         assert.ok(winner.id, "a que esperava nasce");
 
@@ -167,9 +167,9 @@ if (!connectionString) {
         const email = `k4-${suffix}@example.com`.toLowerCase();
 
         const [ra, rb, rc] = await Promise.all([
-          serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY] }),
-          serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY] }),
-          serviceA.createUser({ tenantId: C, name: "C", email, roles: [ROLE_KEY] }),
+          serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }),
+          serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }),
+          serviceA.createUser({ tenantId: C, name: "C", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }),
         ]);
         assert.ok(ra.id && rb.id && rc.id, "as três nascem");
         assert.equal(await countUsersByEmail(email), 3, "3 usuários com o mesmo e-mail");
@@ -183,7 +183,7 @@ if (!connectionString) {
         const email = `k5-${suffix}@example.com`.toLowerCase();
         await existingUser(X, email, "inactive");
 
-        const err: any = await serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY] }).then(() => null, (e) => e);
+        const err: any = await serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }).then(() => null, (e) => e);
         assert.equal(err?.statusCode, 409);
         assert.equal(err?.reason, "email_in_group");
         assert.equal(err?.message, "Este e-mail já tem acesso no grupo.");
@@ -200,7 +200,7 @@ if (!connectionString) {
         await linkToGroup(A, group, "2026-01-01", null);
         await linkToGroup(B, group, "2026-01-01", null);
         const emailA = `k6-${suffix}@example.com`.toLowerCase();
-        await serviceA.createUser({ tenantId: A, name: "A", email: emailA, roles: [ROLE_KEY] });
+        await serviceA.createUser({ tenantId: A, name: "A", email: emailA, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
         assert.ok((await logRows(A)).length >= 1, "A tem registro");
 
         const rows = await withTenantRls(roleB.client, B, async (tx) =>
@@ -213,7 +213,7 @@ if (!connectionString) {
         const A = await createTenant("k7-a");
         await linkToGroup(A, group, "2026-01-01", null);
         const email = `k7-segredo-${suffix}@example.com`.toLowerCase();
-        await serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY] });
+        await serviceA.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
         const rows = await logRows(A);
         assert.ok(rows.length >= 1);
         for (const row of rows) {
@@ -235,7 +235,7 @@ if (!connectionString) {
           await linkToGroup(B, group, "2026-11-20", "2026-11-21");
           const email = `k12-${suffix}@example.com`.toLowerCase();
           await existingUser(A, email);
-          await assert.rejects(serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY] }), (err: any) => err?.reason === "email_in_group");
+          await assert.rejects(serviceB.createUser({ tenantId: B, name: "B", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }), (err: any) => err?.reason === "email_in_group");
 
           // Cenário 2: saída valendo hoje — B2 fora do grupo desde hoje, sem nenhuma escrita no teste.
           const A2 = await createTenant("k12-a2");
@@ -244,7 +244,7 @@ if (!connectionString) {
           await linkToGroup(B2, group, "2026-11-19", "2026-11-20");
           const email2 = `k12b-${suffix}@example.com`.toLowerCase();
           await existingUser(A2, email2);
-          const born = await serviceB.createUser({ tenantId: B2, name: "B2", email: email2, roles: [ROLE_KEY] });
+          const born = await serviceB.createUser({ tenantId: B2, name: "B2", email: email2, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
           assert.ok(born.id, "saída valendo hoje: a criação nasce");
         } finally {
           groupProbeClock.now = originalNow;
@@ -259,7 +259,7 @@ if (!connectionString) {
         const email = `k13-${suffix}@example.com`.toLowerCase();
         const userId = await existingUser(X, email, "inactive");
 
-        await assert.rejects(serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY] }), (err: any) => err?.reason === "email_in_group");
+        await assert.rejects(serviceB.createUser({ tenantId: Y, name: "Y", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }), (err: any) => err?.reason === "email_in_group");
 
         await serviceA.updateUser({ userId, tenantId: X, status: "active" });
         const user = await admin.user.findUnique({ where: { id: userId }, select: { status: true } });
@@ -288,7 +288,7 @@ if (!connectionString) {
         });
 
         await lockHeld;
-        const err: any = await serviceB.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY] }).then(() => null, (e) => e);
+        const err: any = await serviceB.createUser({ tenantId: A, name: "A", email, roles: [ROLE_KEY], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] }).then(() => null, (e) => e);
         await hold;
 
         assert.equal(err?.statusCode, 503, "503 creation_unavailable");

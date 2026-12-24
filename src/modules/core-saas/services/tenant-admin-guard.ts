@@ -1,4 +1,4 @@
-import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError } from "../permissions/catalog.js";
+import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_ASSIGNABLE_ROLES, type TenantAssignableRole } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
@@ -133,6 +133,18 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   const actorRank = minActorRoleRank(granting);
   const refused = added.find((role) => resetTargetRank([role], []) <= actorRank);
   if (refused !== undefined) throw new RoleAboveActorError(refused);
+}
+
+// B-USUARIOS-POR-PATIO F2 — os perfis que o ator PODE dar, pela mesma régua da guarda acima, para a tela só oferecer
+// esses (viewer.assignableRoles). A "Visão da organização" sai da lista (é a rota estreita, nunca a lista de perfis).
+export function assignableRolesFor(actorRoles: readonly string[]): readonly TenantAssignableRole[] {
+  if (actorAssignsTenantAdmin(actorRoles)) {
+    return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE);
+  }
+  const granting = actorRoles.filter((role) => ROLE_GRANTING_ROLES.has(role));
+  if (granting.length === 0) return [];
+  const actorRank = minActorRoleRank(granting);
+  return TENANT_ASSIGNABLE_ROLES.filter((role) => role !== ORGANIZATION_VIEW_ROLE && resetTargetRank([role], []) > actorRank);
 }
 
 export function targetNotManageableError(): CoreSaasError {

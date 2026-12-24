@@ -192,26 +192,34 @@ if (!connectionString) {
     assert.equal("accessScope" in metadata, false, "a auditoria não anuncia alcance que não nasceu");
     assert.equal(metadata.platformActorUserId, h.actor.userId);
 
-    // Pela rota da organização o campo do corpo não grava nada, mesmo sem ninguém com alcance total.
+    // Pela rota da organização o campo do corpo não grava nada: `firstManagerScope` e `platformActorUserId`
+    // seguem ignorados; o alcance que nasce é o do `scopes` (B-USUARIOS-POR-PATIO F2).
     await h.admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
     const headers = await prepararAdministrador(h, tenantId, primeiro);
+    const rotaCriados: string[] = [];
     for (const role of ["tenant_admin", "operator"]) {
       const response = await requestJson(h.baseUrl, "/api/v1/users", {
         method: "POST",
         headers,
         body: {
           name: "Pela rota", email: `rota-${sufixo()}@example.com`, roles: [role],
+          scopes: [{ scope_type: "ORGANIZATION" }],
           firstManagerScope: "organization", platformActorUserId: randomUUID(),
         },
       });
       assert.equal(response.status, 201, JSON.stringify(response.body));
       const { id } = response.body.data as { id: string };
+      rotaCriados.push(id);
       const criado = await h.admin.auditLog.findFirstOrThrow({
         where: { tenant_id: tenantId, action: "user.created", entity_id: id },
       });
       assert.equal("platformActorUserId" in (criado.metadata as object), false);
     }
-    assert.deepEqual(await linhas(h, tenantId), []);
+    assert.deepEqual(
+      (await linhas(h, tenantId)).slice().sort((a, b) => a.user_id.localeCompare(b.user_id)),
+      rotaCriados.map((id) => organizacaoInteira(id)).sort((a, b) => a.user_id.localeCompare(b.user_id)),
+      "o alcance gravado veio de `scopes`; `firstManagerScope` segue ignorado",
+    );
 
     // O store recusa o campo para quem não é administrador, antes de gravar.
     const store = await novoStore(h.client);

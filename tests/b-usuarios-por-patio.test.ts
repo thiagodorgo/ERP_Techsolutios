@@ -11,7 +11,7 @@ import { canManageUserTarget, isSameScopeSet, resolveUserAccessScope, scopeFitsW
 import { TENANT_ASSIGNABLE_ROLES } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
-import { assertTargetBelowActor } from "../src/modules/core-saas/services/tenant-admin-guard.js";
+import { assertRoleAssignmentWithinHierarchy, assignableRolesFor, assertTargetBelowActor } from "../src/modules/core-saas/services/tenant-admin-guard.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 
 // B-USUARIOS-POR-PATIO, F1 — as regras sem banco e a rota em memória. Quem vê quem, com alcance gravado e sessão real, está
@@ -109,9 +109,10 @@ test("a rota só tira liberação da pessoa da URL, e não chega ao serviço com
     assert.ok(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt);
 
     // Em memória não há alcance gravado: a lista vem inteira, com os dois campos novos.
-    const lista = (await (await fetch(base, { headers })).json()) as { data: Array<{ id: string; manageable: boolean }>; viewer: unknown };
+    const lista = (await (await fetch(base, { headers })).json()) as { data: Array<{ id: string; manageable: boolean }>; viewer: { wholeCompany: boolean; assignableRoles: string[] } };
     assert.deepEqual(lista.data.map((item) => [item.id, item.manageable]).sort(), [admin, ana, bia].map((item) => [item.id, true]).sort());
-    assert.deepEqual(lista.viewer, { wholeCompany: true });
+    assert.equal(lista.viewer.wholeCompany, true);
+    assert.deepEqual(lista.viewer.assignableRoles, assignableRolesFor(["tenant_admin"]));
   } finally {
     await new Promise<void>((resolve) => servidor.close(() => resolve()));
   }
@@ -136,4 +137,26 @@ test("o serviço em memória não revoga liberação sem userId: a omissão é r
   // Controle: com o userId de quem é dona, a revogação passa.
   await adaptador.revokeUserPermissionGrant(deBia.id, tenantId, ator, "motivo", bia.id);
   assert.ok(registro.listUserPermissionGrants(bia.id, tenantId)[0]?.revokedAt);
+});
+
+// T-18 — a lista de perfis que a tela oferece (viewer.assignableRoles) é exatamente o que a guarda de hierarquia
+// aceita dar: para cada perfil do catálogo usado como ator, e cada perfil como alvo, `assignableRolesFor` só inclui
+// quem `assertRoleAssignmentWithinHierarchy` deixa passar. A "Visão da organização" está fora dos dois lados.
+test("T-18: a lista de perfis que o ator pode dar bate com a guarda de hierarquia", () => {
+  for (const ator of TENANT_ASSIGNABLE_ROLES) {
+    const assignable = assignableRolesFor([ator]);
+    for (const alvo of TENANT_ASSIGNABLE_ROLES) {
+      if (alvo === "organization_view") continue;
+      const guardaAceita = (() => {
+        try {
+          assertRoleAssignmentWithinHierarchy({ actorRoles: [ator], currentRoles: [], nextRoles: [alvo] });
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      assert.equal(assignable.includes(alvo), guardaAceita, `${ator} pode dar ${alvo}?`);
+    }
+    assert.equal(assignable.includes("organization_view"), false, `${ator} nunca dá a Visão da organização pela lista`);
+  }
 });

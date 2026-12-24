@@ -136,6 +136,8 @@ if (!connectionString) {
 
     try {
       await closeServer(h.server);
+      // B-USUARIOS-POR-PATIO F2 — o alcance gravado na criação referencia `users`: sai antes da fixture.
+      await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
@@ -242,7 +244,7 @@ if (!connectionString) {
     const email = `s2a-novo-${Date.now()}@example.com`;
     const created = await call(h, "s2a-criacao", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Usuário Novo S2a", email, roles: ["operator"] },
+      body: { name: "Usuário Novo S2a", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201);
@@ -300,7 +302,7 @@ if (!connectionString) {
     const email = `s2b-novo-${Date.now()}@example.com`;
     const created = await call(h, "s2b-criacao", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Usuário Novo S2b", email, roles: ["operator"] },
+      body: { name: "Usuário Novo S2b", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(created.status, 201);
@@ -320,7 +322,7 @@ if (!connectionString) {
     });
     const duplicate = await call(h, "s2b-duplicado", "POST", "/api/v1/users", {
       headers: admin.headers,
-      body: { name: "Repetido", email, roles: ["operator"] },
+      body: { name: "Repetido", email, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
     });
     const invalid = await call(h, "s2b-invalido", "POST", "/api/v1/users", {
       headers: admin.headers,

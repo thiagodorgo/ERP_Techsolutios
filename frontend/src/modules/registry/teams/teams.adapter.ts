@@ -56,7 +56,7 @@ export function filterTeams(items: readonly Team[], filters: TeamsFilters): Team
 }
 
 export function filterUsersWithoutTeam(users: readonly TenantUser[]): TenantUser[] {
-  return users.filter((user) => (user.teams?.length ?? 0) === 0);
+  return users.filter((user) => !user.hasTeam);
 }
 
 export function validateTeam(input: TeamCreatePayload): TeamFieldError[] {
@@ -185,15 +185,12 @@ function adaptTenantUser(input: unknown): TenantUser | null {
   const name = readString(item, ["name"]);
   if (!id || !name) return null;
 
-  const roles = readArray(item.roles) ?? [];
-
+  // B-USUARIOS-POR-PATIO F2 — GET /users/options: só id, nome, situação e "tem equipe" atravessam a borda.
   return {
     id,
     name,
-    email: readNullableString(item, ["email"]),
-    roles: roles.filter((role): role is string => typeof role === "string" && role.trim().length > 0).map((role) => role.trim()),
-    status: readNullableString(item, ["status"]),
-    teams: adaptUserTeams(item.teams),
+    active: item.active !== false,
+    hasTeam: item.hasTeam === true,
   };
 }
 

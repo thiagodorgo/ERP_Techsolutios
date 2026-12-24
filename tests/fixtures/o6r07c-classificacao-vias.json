@@ -1635,6 +1635,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/users/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/vehicle-identities": {
   "classe": "LEITURA",
   "n": 1

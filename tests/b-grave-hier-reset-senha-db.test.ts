@@ -172,6 +172,8 @@ if (!connectionString) {
       if (h.grantIds.length > 0) {
         await h.admin.userPermissionGrant.deleteMany({ where: { id: { in: [...h.grantIds] } } });
       }
+      // As linhas de alcance gravadas (B-USUARIOS-POR-PATIO F2) também referenciam `users`: saem antes.
+      await h.admin.userAccessScope.deleteMany({ where: { tenant_id: { in: [...h.tenantIds] } } });
       if (h.groupIds.length > 0) {
         await h.admin.economicGroupMember.deleteMany({ where: { group_id: { in: [...h.groupIds] } } });
         await h.admin.economicGroup.deleteMany({ where: { id: { in: [...h.groupIds] } } });
@@ -1040,13 +1042,17 @@ if (!connectionString) {
     assert.deepEqual(await fotoDosPatios(), antesDaRecusa, "TA-06: recusa do dar acesso nao grava nada em X nem em Y");
 
     const actor = await actorOf(h, x, "legacy_unit_manager", ["users.manage"]);
+    // B-USUARIOS-POR-PATIO F2 — a criação exige alcance; o gestor de unidade planta o par no alcance da empresa inteira.
+    await h.admin.userAccessScope.create({
+      data: { tenant_id: x.tenantId, user_id: actor.userId, scope_type: "ORGANIZATION", created_by: actor.userId, updated_by: actor.userId },
+    });
 
     // O contorno A-953-02: pela rota do "dar acesso" o atacante planta em X o par da MESMA identidade
     // do administrador de Y. A montagem é a do teste C3 da sonda `j806-cl-953-sonda-db.test.ts`, que o
     // C2 do plano nomeia como modelo; aqui ela AFIRMA, e passa pela rota real (`users.routes.ts:86`).
     const concessao = await call(h, GRANT_PATH, {
       headers: actor.headers,
-      body: { name: "Par plantado", email: emailVitima },
+      body: { name: "Par plantado", email: emailVitima, scopes: [{ scope_type: "ORGANIZATION" }] },
     });
 
     assert.equal(concessao.status, 201, `TA-06: o dar acesso cria o par em X: ${concessao.status}: ${concessao.text}`);

@@ -1,6 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiData, apiRequest } from "../../services/api/client";
-import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
+import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserOptionsResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import type {
   CreatedUserResult,
   PasswordResetResult,
@@ -12,6 +12,7 @@ import type {
   UserAccessScopeEntry,
   UserAccessScopeLoadState,
   UserCreatePayload,
+  UserOptionsData,
   UserUpdatePayload,
   UsersApiContext,
   UsersData,
@@ -42,13 +43,33 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
   }
 }
 
+// B-USUARIOS-POR-PATIO F2 — GET /users/options (perm users.read): seletor enxuto de pessoas. 403 vira `forbidden`,
+// erro vira `fallback`, e o mock devolve vazio (D-007: nunca fabricar).
+export async function listUserOptions(context: UsersApiContext): Promise<UserOptionsData> {
+  if (isMockMode()) return { items: [], source: "mock" };
+  try {
+    const response = await apiRequest<unknown>("/users/options", context);
+    return { items: adaptUserOptionsResponse(response), source: "api" };
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return { items: [], source: "forbidden" };
+    return { items: [], source: "fallback" };
+  }
+}
+
 // POST /users (perm users.manage) → 201 com a senha provisória UMA vez (`temporaryPassword`). O 409 `email_in_group`
 // (B-APP-ORG-2S) sobe como ApiError com o `reason`; a tela oferece dar acesso ao login que já existe.
 export async function createUser(context: UsersApiContext, payload: UserCreatePayload): Promise<CreatedUserResult> {
   const response = await apiRequest<unknown>("/users", {
     ...context,
     method: "POST",
-    body: payload,
+    body: {
+      name: payload.name,
+      email: payload.email,
+      roles: payload.roles,
+      ...(payload.branchIds ? { branchIds: payload.branchIds } : {}),
+      ...(payload.status ? { status: payload.status } : {}),
+      ...(payload.scopes !== undefined ? accessScopeRequestBody(payload.scopes) : {}),
+    },
   });
   return adaptCreatedUserResponse(response);
 }
@@ -59,9 +80,18 @@ export async function grantUserAccess(context: UsersApiContext, payload: UserAcc
   const response = await apiRequest<unknown>("/users/access-grants", {
     ...context,
     method: "POST",
-    body: { email: payload.email, name: payload.name },
+    body: {
+      email: payload.email,
+      name: payload.name,
+      ...(payload.scopes !== undefined ? accessScopeRequestBody(payload.scopes) : {}),
+    },
   });
   return adaptUserResponse(response);
+}
+
+// B-USUARIOS-POR-PATIO F2 — o corpo canônico do alcance (snake_case), compartilhado por criação, "dar acesso" e PUT.
+export function accessScopeRequestBody(scopes: readonly UserAccessScopeEntry[]): { scopes: readonly { scope_type: string; resource_id: string | null }[] } {
+  return { scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })) };
 }
 
 // B-APP-ORG-2S (S3) — POST /auth/users/:userId/reset-password (perm users.manage, plano 1.8.3 §2.3). Corpo VAZIO: a

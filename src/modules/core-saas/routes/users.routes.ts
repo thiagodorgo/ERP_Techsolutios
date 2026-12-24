@@ -5,6 +5,7 @@ import {
   canManageUserTarget,
   canReadUserTarget,
   scopesNotHeld,
+  type UserAccessScopeRequest,
 } from "../access-scope/user-access-scope.js";
 import { resolveUserTargetReach, resolveUsersReach } from "../access-scope/user-target-reach.js";
 import {
@@ -18,7 +19,7 @@ import {
   parseUserAccessScopesPayload,
   toUserAccessScopeEntry,
 } from "../services/user-access-scope.service.js";
-import { targetNotManageableError } from "../services/tenant-admin-guard.js";
+import { assignableRolesFor, targetNotManageableError } from "../services/tenant-admin-guard.js";
 import { CoreSaasError, type AuthenticatedActor, type UpdateUserInput, type User, type UserStatus } from "../types/core-saas.types.js";
 import {
   handleAsyncRoute,
@@ -26,6 +27,37 @@ import {
   readString,
   readStringArray,
 } from "./http.js";
+
+// B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
+// para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
+const CREATION_SCOPE_TYPES = new Set(["ORGANIZATION", "BRANCH", "YARD"]);
+
+function parseCreationScopes(body: Record<string, unknown>): ReturnType<typeof parseUserAccessScopesPayload> | undefined {
+  if (body.scopes === undefined) return undefined;
+  const scopes = parseUserAccessScopesPayload(body);
+  if (scopes.some((entry) => !CREATION_SCOPE_TYPES.has(entry.scopeType))) {
+    throw new CoreSaasError(
+      422,
+      "UNPROCESSABLE_ENTITY",
+      "scope_type_not_allowed",
+      "Na criação, o alcance aceita somente empresa inteira, filial ou pátio.",
+    );
+  }
+  return scopes;
+}
+
+// Antes de gravar: o ator só concede o que ele mesmo alcança (a conta efetiva já inclui a filial antiga e os pátios
+// derivados dela). No servidor em memória o alcance vale empresa inteira e tudo passa, como na trava.
+async function assertMayGrantCreationScopes(
+  actor: AuthenticatedActor & { readonly tenantId: string },
+  scopes: readonly UserAccessScopeRequest[],
+): Promise<void> {
+  if (scopes.length === 0) return;
+  const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [] });
+  if (!canGrantUserAccessScopes(reach.actorScope, scopes)) {
+    throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope."); // USR-PATIO:criar-concede
+  }
+}
 
 export function createUsersRouter(service: ICoreSaasService): Router {
   const router = Router();
@@ -104,7 +136,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
       response.status(200).json({
         data: users,
-        viewer: { wholeCompany },
+        viewer: { wholeCompany, assignableRoles: assignableRolesFor(actor.roles) },
         ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),
       });
     }),
@@ -116,6 +148,9 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const body = request.body as Record<string, unknown>;
+      // B-USUARIOS-POR-PATIO F2 — o alcance na criação (empresa inteira, filial ou pátio). O gestor só concede o que alcança.
+      const scopes = parseCreationScopes(body);
+      if (scopes) await assertMayGrantCreationScopes(actor, scopes);
       const user = await service.createUser(
         {
           tenantId: actor.tenantId,
@@ -124,6 +159,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
           roles: readStringArray(body.roles),
           branchIds: readStringArray(body.branchIds),
           status: body.status === "inactive" ? "inactive" : undefined,
+          ...(scopes !== undefined ? { scopes } : {}),
         },
         actor,
       );
@@ -140,6 +176,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
       response.status(201).json({
         data: invitation === null ? user : withCreationInvitation(user, invitation),
+        viewer: { assignableRoles: assignableRolesFor(actor.roles) },
       });
     }),
   );
@@ -150,16 +187,19 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const body = request.body as Record<string, unknown>;
+      const scopes = parseCreationScopes(body);
+      if (scopes) await assertMayGrantCreationScopes(actor, scopes);
       const result = await service.grantUserAccess(
         {
           tenantId: actor.tenantId,
           name: readString(body.name),
           email: readString(body.email),
+          ...(scopes !== undefined ? { scopes } : {}),
         },
         actor,
       );
 
-      response.status(201).json({ data: { user: result.user } });
+      response.status(201).json({ data: { user: result.user }, viewer: { assignableRoles: assignableRolesFor(actor.roles) } });
     }),
   );
 
@@ -352,6 +392,28 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       response.status(200).json({
         data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
       });
+    }),
+  );
+
+  // B-USUARIOS-POR-PATIO F2 — seletor enxuto de pessoas (Nova OS, Equipes, Multas, Remunerações e avisos): só id, nome,
+// situação e se tem equipe. Vem ANTES de `/:userId` para o literal "options" não ser capturado como id. Recorte idêntico
+// ao da lista; quem não vê a pessoa não a recebe como opção.
+  router.get(
+    "/options",
+    requirePermission("users.read"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const everyone = await service.listUsersForTenant(actor.tenantId);
+      const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
+      const options = everyone
+        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId)) // USR-PATIO:seletor-recorte
+        .map((user) => ({
+          id: user.id,
+          name: user.name,
+          active: user.status === "active",
+          hasTeam: (user.teams ?? []).length > 0,
+        })); // USR-PATIO:seletor
+      response.status(200).json({ data: options });
     }),
   );
 

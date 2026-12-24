@@ -25,7 +25,8 @@ import {
   readWriterAndTargetReach,
 } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
-import { canManageUserTarget } from "../access-scope/user-access-scope.js";
+import { canManageUserTarget, type UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
+import { toPersistedScopeRow } from "../services/user-access-scope.service.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
   TENANT_ADMIN_ROLE,
@@ -87,6 +88,57 @@ export const USER_CREATION_BUDGET = {
   lockTimeoutMs: 2_000,
   statementTimeoutMs: 5_000,
 } as const;
+
+// -----------------------------------------------------------------------------------------------
+// B-USUARIOS-POR-PATIO F2 — o alcance gravado na criação e no "dar acesso". Só empresa inteira, filial e pátio (equipe
+// e autoridade ficam para a edição); recursos de outra organização ou inexistentes respondem 422 scope_not_available,
+// sem dizer qual dos dois. Todo acesso fica dentro do próprio callback de `withTenantRlsBudget` — nenhuma chave T13.
+// -----------------------------------------------------------------------------------------------
+const CREATION_SCOPE_TYPES = new Set<"ORGANIZATION" | "BRANCH" | "YARD">(["ORGANIZATION", "BRANCH", "YARD"]);
+
+function scopeTypeNotAllowed(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_type_not_allowed", "Na criação, o alcance aceita somente empresa inteira, filial ou pátio.");
+}
+
+function scopeNotAvailableError(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O pátio ou a filial indicada não está disponível nesta organização.");
+}
+
+function accessScopeRequiredError(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "access_scope_required", "A pessoa precisa ter onde trabalhar: empresa inteira, filial ou pátio.");
+}
+
+async function prepareInitialAccessScopeRows(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+  scopes: readonly UserAccessScopeRequest[],
+): Promise<Prisma.UserAccessScopeCreateManyInput[]> {
+  const rows: Prisma.UserAccessScopeCreateManyInput[] = [];
+  const yardIds = new Set<string>();
+  const branchIds = new Set<string>();
+  for (const scope of scopes) {
+    if (!CREATION_SCOPE_TYPES.has(scope.scopeType as "ORGANIZATION" | "BRANCH" | "YARD")) throw scopeTypeNotAllowed();
+    rows.push({
+      tenant_id: tenantId,
+      user_id: userId,
+      ...toPersistedScopeRow(scope),
+      created_by: userId,
+      updated_by: userId,
+    });
+    if (scope.scopeType === "YARD" && scope.resourceId) yardIds.add(scope.resourceId);
+    if (scope.scopeType === "BRANCH" && scope.resourceId) branchIds.add(scope.resourceId);
+  }
+  if (yardIds.size > 0) {
+    const found = await tx.yard.count({ where: { tenant_id: tenantId, id: { in: [...yardIds] } } });
+    if (found < yardIds.size) throw scopeNotAvailableError();
+  }
+  if (branchIds.size > 0) {
+    const found = await tx.branch.count({ where: { tenant_id: tenantId, id: { in: [...branchIds] } } });
+    if (found < branchIds.size) throw scopeNotAvailableError();
+  }
+  return rows;
+}
 
 export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   constructor(
@@ -212,7 +264,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
       // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
       // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
-      // quem criou de fato, na plataforma, vai na auditoria abaixo.
+      // quem criou de fato, na plataforma, vai na auditoria abaixo. (O 2º administrador em diante continua nascendo SEM
+      // linha pelo console — a porta da plataforma fica para a fatia final da emenda D-DONO-2312; a leitura "sem linha
+      // vale empresa inteira" segue cobrindo-o, e a exigência `access_scope_required` isenta o console abaixo.)
       let grantedOrganizationScope = false;
       if (input.firstManagerScope) {
         const activeOrganizationManagers = await tx.userAccessScope.count({
@@ -232,6 +286,14 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
           grantedOrganizationScope = true;
         }
       }
+
+      // Step 2a-ter (B-USUARIOS-POR-PATIO F2): o alcance pedido na criação é conferido e gravado na MESMA transação.
+      // A exigência se confere pela LINHA GRAVADA (não pelo alcance calculado): sem empresa inteira, filial nem pátio,
+      // a pessoa não nasce — vale para todo autor, inclusive o administrador (emenda D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO).
+      const initialScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
+      await txUsers.createInitialAccessScopes(initialScopeRows); // USR-PATIO:grava-alcance-inicial
+      const recordedScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } }); // USR-PATIO:nasce-com-alcance
+      if (recordedScopeCount === 0 && !input.firstManagerScope) throw accessScopeRequiredError();
 
       // Step 2a-bis (B-DEPLOY-ACESSOS-INICIAIS F6): administrador sem alcance vale empresa inteira, e filial dá os pátios
       // dela. Quem é restrito não cria pessoa que alcance mais que ele; a recusa desfaz a criação.
@@ -350,6 +412,13 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         role_id: role.id,
         branch_id: null,
       });
+
+      // B-USUARIOS-POR-PATIO F2 — "dar acesso" grava o alcance na mesma transação, com a mesma régua da criação.
+      const grantScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
+      await txUsers.createInitialAccessScopes(grantScopeRows); // USR-PATIO:dar-acesso-grava-alcance
+      const grantScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } });
+      if (grantScopeCount === 0) throw accessScopeRequiredError();
+      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
 
       const actorId = isUuid(input.actorUserId ?? "")
         ? (

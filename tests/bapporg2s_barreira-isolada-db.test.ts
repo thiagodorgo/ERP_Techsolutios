@@ -119,7 +119,7 @@ if (!connectionString) {
       let desfechos: { concessao: Desfecho; criacao: Desfecho } | undefined;
 
       try {
-        concessaoA = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZA.headers, body: { email: a.email, name: "Técnico do grupo A" } });
+        concessaoA = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZA.headers, body: { email: a.email, name: "Técnico do grupo A", scopes: [{ scope_type: "ORGANIZATION" }] } });
         // Controle positivo: a barreira SEGURA a concessão da própria família (senão a prova abaixo seria vazia).
         const controle = await bloqueadoOuRespondeu(h, concessaoA, [barreira.pid]);
         if (controle.desfecho !== "bloqueado") {
@@ -128,8 +128,8 @@ if (!connectionString) {
         }
         const presoA = controle.retrato;
 
-        concessaoB = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZB.headers, body: { email: b.email, name: "Técnico do grupo B" } });
-        criacaoB = call(h, "/api/v1/users", { method: "POST", headers: adminXB.headers, body: { name: "Técnico novo B", email: novoEmailB, roles: ["field_technician"] } });
+        concessaoB = call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZB.headers, body: { email: b.email, name: "Técnico do grupo B", scopes: [{ scope_type: "ORGANIZATION" }] } });
+        criacaoB = call(h, "/api/v1/users", { method: "POST", headers: adminXB.headers, body: { name: "Técnico novo B", email: novoEmailB, roles: ["field_technician"], scopes: [{ scope_type: "ORGANIZATION" }] } });
         const travados = [barreira.pid, presoA.pid];
         const [concessao, criacao] = await Promise.all([
           bloqueadoOuRespondeu(h, concessaoB, travados, [presoA.pid]),

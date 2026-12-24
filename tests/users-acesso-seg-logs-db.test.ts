@@ -160,7 +160,7 @@ if (!connectionString) {
       const newEmail = `s8log-novo-${stamp}@example.com`;
       const created = await call("criacao", "POST", "/api/v1/users", {
         headers: adminHeaders,
-        body: { name: "Usuário Novo S8", email: newEmail, roles: ["operator"] },
+        body: { name: "Usuário Novo S8", email: newEmail, roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
 
       assert.equal(created.status, 201);
@@ -285,6 +285,8 @@ if (!connectionString) {
       assert.equal(count(auditText, secondTemporary), 0, "a provisória do reset não vai para a auditoria");
     } finally {
       await server?.stop();
+      // B-USUARIOS-POR-PATIO F2 — o alcance gravado na criação referencia `users`: sai antes da fixture.
+      await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
       await cleanupIdentityFixture(admin, tenantIds);
 
       // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).

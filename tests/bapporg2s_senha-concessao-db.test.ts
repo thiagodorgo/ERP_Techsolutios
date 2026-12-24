@@ -62,7 +62,7 @@ if (!connectionString) {
   async function conceder(h: Arnes, tenantId: string, email: string) {
     const admin = await administradorDe(h, tenantId);
 
-    return call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { email, name: "Técnico do grupo" } });
+    return call(h, "/api/v1/users/access-grants", { method: "POST", headers: admin.headers, body: { email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
   }
 
   async function credencial(h: Arnes, tenantId: string, email: string) {
@@ -185,7 +185,7 @@ if (!connectionString) {
         const z = await patioNoGrupo(h, f, `gr6-${order}-${round}`);
         const adminZ = await administradorDe(h, z);
         const reset = () => call(h, `/api/v1/auth/users/${x.userId}/reset-password`, { method: "POST", headers: adminX.headers, body: {} });
-        const grant = () => call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo" } });
+        const grant = () => call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
         const [first, second] = order === "reset-primeiro" ? [reset, grant] : [grant, reset];
         const p1 = first();
         const p2 = second();

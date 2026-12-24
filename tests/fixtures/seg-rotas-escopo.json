@@ -380,6 +380,7 @@
   "GET /api/v1/users/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/users/:userId/access-scope": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/users/:userId/permission-grants": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/users/options": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"},
   "GET /api/v1/vehicle-identities": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/vehicle-identities/:identityId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/vehicle-types": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

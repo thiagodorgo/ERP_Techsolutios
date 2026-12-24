@@ -200,6 +200,7 @@ if (!connectionString) {
             name: "Gestora",
             email: `role-authority-gestora-${suffix}@example.com`,
             roles: ["manager"],
+            scopes: [{ scope_type: "ORGANIZATION" }],
           },
         });
 
@@ -230,6 +231,7 @@ if (!connectionString) {
       if (tenantId) {
         await client.auditLog.deleteMany({ where: { tenant_id: tenantId } });
         await client.userCreationLog.deleteMany({ where: { tenant_id: tenantId } });
+        await client.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
         await client.$executeRawUnsafe(
           "delete from role_permissions where role_id in (select id from roles where tenant_id = $1::uuid)",

@@ -163,7 +163,7 @@ if (!connectionString) {
       requestJson(baseUrl, "/api/v1/users/access-grants", {
         method: "POST",
         headers: headers(p, role),
-        body: { email, name: "Técnico do grupo", ...extra },
+        body: { email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }], ...extra },
       });
     const login = (email: string, password: string, tenantId?: string) =>
       requestJson(baseUrl, "/api/v1/auth/login", {
@@ -649,7 +649,7 @@ if (!connectionString) {
         requestJson(baseUrl, "/api/v1/users", {
           method: "POST",
           headers: headers(p),
-          body: { email, name: "Técnico do grupo", roles: ["field_technician"] },
+          body: { email, name: "Técnico do grupo", roles: ["field_technician"], scopes: [{ scope_type: "ORGANIZATION" }] },
         });
 
       await t.test("GT-PRAZO-A: a credencial de origem travada além do prazo: a concessão dá 503 creation_unavailable e nada nasce", async () => {

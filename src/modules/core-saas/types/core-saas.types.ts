@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../permissions/catalog.js";
+import type { UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
 
 export type TenantStatus = "active" | "inactive";
 export type UserStatus = "active" | "inactive";
@@ -89,6 +90,9 @@ export type CreateUserInput = {
   readonly firstManagerScope?: "organization";
   // Quem criou pelo console. Não é usuário da organização, por isso não cabe em `actorUserId`: vai só à auditoria.
   readonly platformActorUserId?: string;
+  // B-USUARIOS-POR-PATIO F2 — o alcance gravado na MESMA transação da criação (empresa inteira, filial ou pátio).
+  // Ausente: a rota não mandou; a exigência de alcance vive no store (422 access_scope_required pela linha gravada).
+  readonly scopes?: readonly UserAccessScopeRequest[];
 };
 
 export type GrantUserAccessInput = {
@@ -96,6 +100,8 @@ export type GrantUserAccessInput = {
   readonly name: string;
   readonly email: string;
   readonly actorUserId?: string;
+  // B-USUARIOS-POR-PATIO F2 — idem à criação: "dar acesso" também grava o alcance na mesma transação.
+  readonly scopes?: readonly UserAccessScopeRequest[];
 };
 
 // B-APP-ORG-2S (S2a) — `identityId` e `originTenantId` sao de uso interno do processo: a rota

@@ -1,30 +1,50 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../components/ui";
+import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
+import { listBranchesFromApi } from "../../registry/branches/branches.service";
+import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
+import { listTeamsFromApi } from "../../registry/teams/teams.service";
 import { GRANT_ACCESS_ACTION_LABEL, interpretAccessGrantError } from "../users.adapter";
-import { grantUserAccess } from "../users.service";
-import type { User, UsersApiContext } from "../users.types";
+import { canPersistUserAccessScope, grantUserAccess } from "../users.service";
+import { useUserYardOptions } from "../useUserYardOptions";
+import type { User, UserAccessScopeEntry, UserAccessScopeOptionList, UserAccessScopeType, UsersApiContext } from "../users.types";
+import { UserAccessScopeField } from "./UserAccessScopeField";
 
 // B-APP-ORG-2S (S3, plano 1.7.1 §2.1 e 1.8 §3.1) — "Dar acesso a este login neste pátio". Abre depois da recusa
 // `email_in_group` da criação: o e-mail é o da tentativa (só leitura) e o operador confirma o nome. O perfil é fixo no
 // servidor (Técnico de Campo) e a senha é a que a pessoa já usa: este pátio não gera senha para um login que já existe.
 // Nenhuma frase revela o outro pátio (1.7.2 §2.4).
+// B-USUARIOS-POR-PATIO F2 — "dar acesso" também grava ONDE a pessoa trabalha (mesma régua da criação): empresa inteira,
+// filial ou pátio.
 
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const NAME_MAX = 160;
 
+function toScopeOptionList(
+  data: { readonly items: readonly { id: string; name: string }[]; readonly source: "api" | "mock" | "fallback"; readonly fallbackReason?: string },
+): UserAccessScopeOptionList {
+  return {
+    source: data.source,
+    items: data.items.map((item) => ({ id: item.id, name: item.name })),
+    fallbackReason: data.fallbackReason,
+  };
+}
+
 export function AccessGrantDialog({
   email,
   initialName,
   context,
+  wholeCompany,
   onClose,
   onGranted,
 }: {
   readonly email: string;
   readonly initialName: string;
   readonly context: UsersApiContext;
+  readonly wholeCompany?: boolean;
   readonly onClose: () => void;
   readonly onGranted: (user: User | null) => void;
 }) {
@@ -32,6 +52,42 @@ export function AccessGrantDialog({
   const [nameError, setNameError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // B-USUARIOS-POR-PATIO F2 — o mesmo "Onde a pessoa trabalha" da criação; a seção nasce aberta (sem alcance o
+  // servidor recusa com 422 access_scope_required).
+  const [accessScopeLoadState, setAccessScopeLoadState] = useState<"loading" | "loaded" | "error">("loading");
+  const [accessScopeEntries, setAccessScopeEntries] = useState<readonly UserAccessScopeEntry[]>([]);
+  const [scopeOptionLists, setScopeOptionLists] = useState<Partial<Record<UserAccessScopeType, UserAccessScopeOptionList>>>({});
+  const scopeRequested = useRef(false);
+  const yardOptions = useUserYardOptions(context);
+
+  useEffect(() => {
+    if (scopeRequested.current) return;
+    scopeRequested.current = true;
+    let cancelled = false;
+    setAccessScopeLoadState("loading");
+    void (async () => {
+      try {
+        const [branches, teams, profiles] = await Promise.all([
+          listBranchesFromApi(context),
+          listTeamsFromApi(context),
+          listProfilesFromApi(context),
+        ]);
+        if (cancelled) return;
+        setScopeOptionLists({
+          BRANCH: toScopeOptionList(branches),
+          TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
+          AUTHORITY: toScopeOptionList(profiles),
+        });
+        setAccessScopeLoadState("loaded");
+      } catch {
+        if (!cancelled) setAccessScopeLoadState("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [context]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,10 +102,14 @@ export function AccessGrantDialog({
       setNameError(`Nome deve ter no máximo ${NAME_MAX} caracteres.`);
       return;
     }
+    if (accessScopeLoadState !== "loaded" || !canPersistUserAccessScope(accessScopeLoadState)) return;
     setNameError(null);
     setSaving(true);
     try {
-      const user = await grantUserAccess(context, { email, name: trimmed });
+      const creationScopes = accessScopeEntries.filter(
+        (entry) => entry.scopeType === "ORGANIZATION" || entry.scopeType === "BRANCH" || entry.scopeType === "YARD",
+      );
+      const user = await grantUserAccess(context, { email, name: trimmed, scopes: creationScopes });
       onGranted(user);
     } catch (error) {
       setServerError(interpretAccessGrantError(error));
@@ -59,7 +119,7 @@ export function AccessGrantDialog({
   }
 
   return (
-    <Modal title={GRANT_ACCESS_ACTION_LABEL} open onClose={onClose}>
+    <Modal title={GRANT_ACCESS_ACTION_LABEL} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <div role="alert">
@@ -94,6 +154,18 @@ export function AccessGrantDialog({
             </small>
           ) : null}
         </div>
+
+        <UserAccessScopeField
+          id="access-grant-scope"
+          loadState={accessScopeLoadState}
+          value={accessScopeEntries}
+          optionLists={{
+            ...scopeOptionLists,
+            YARD: { source: yardOptions.source, items: yardOptions.yards, fallbackReason: yardOptions.error ?? undefined },
+          }}
+          onChange={(entries) => setAccessScopeEntries(entries)}
+          wholeCompany={wholeCompany}
+        />
 
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>

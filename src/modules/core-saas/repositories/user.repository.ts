@@ -142,4 +142,12 @@ export class UserRepository {
       },
     });
   }
+
+  // B-USUARIOS-POR-PATIO F2 — grava o alcance INICIAL da pessoa recém-criada, na MESMA transação da criação. Vive no
+  // repositório que as duas criações (createUser e grantAccess) já instanciam, para a guarda T13 não contar uma chave
+  // nova de acesso: mesma linha `new UserRepository(tx)`, mesma contagem de classes.
+  createInitialAccessScopes(rows: Prisma.UserAccessScopeCreateManyInput[]): Promise<void> {
+    if (rows.length === 0) return Promise.resolve();
+    return this.client.userAccessScope.createMany({ data: rows }).then(() => undefined);
+  }
 }
