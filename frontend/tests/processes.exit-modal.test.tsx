@@ -528,3 +528,96 @@ test("T-15f As 3 aparências do modal: A e C registram direto, B confere antes",
     }
   }
 });
+
+test("o motivo de autorizar sozinho só aparece quando o servidor exigir (release_second_person_required), com foco e sem perder o digitado", async () => {
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  response = { status: 409, body: { error: { code: "ERR", reason: "release_second_person_required", message: "x" } } };
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    // Por padrão o campo não aparece.
+    assert.equal(field(m.container, "samePersonReason"), undefined, "some por padrão");
+
+    await chooseDocument(m.container, "doc-1");
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Veículo reivindicado");
+    await submit(m.container);
+    assert.equal(m.done.length, 0, "sem o motivo, o servidor recusa e nada sai");
+
+    // A recusa revela o campo, com a frase do servidor e o foco nele.
+    assert.ok(field(m.container, "samePersonReason"), "aparece com a recusa do servidor");
+    assert.match(text(m.container), /motivo escrito/, "a frase do servidor");
+    assert.equal(dom.doc.activeElement, field(m.container, "samePersonReason"), "o foco vai para o campo");
+    // O que já foi digitado não se perdeu.
+    assert.equal(propsOf(field(m.container, "authorityReference")!).value, "Ofício 123/2026");
+
+    // Preenche o motivo e reenvia: o servidor aceita e o motivo vai no corpo do contrato.
+    response = { status: 201, body: actBody("OTHER_DESTINATION") };
+    await type(field(m.container, "samePersonReason"), "Conferi sozinho por falta de segundo");
+    await submit(m.container);
+    const sent = posts();
+    assert.equal(sent.length, 2, "uma tentativa recusada e uma aceita");
+    assert.equal((sent[1]!.body as Record<string, unknown>).same_person_reason, "Conferi sozinho por falta de segundo");
+    assert.equal(m.done.length, 1, "com o motivo, o ato chega à ficha");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("a lista de documentos guardados distingue um do outro: tipo, data e hora e quem guardou", async () => {
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [
+    { id: "doc-a", documentType: "oficio", uploadedAt: "2026-12-18T10:15:00.000Z", uploadedByName: "Maria", status: "stored" },
+    { id: "doc-b", documentType: "oficio", uploadedAt: "2026-12-19T14:40:00.000Z", uploadedByName: "Maria", status: "stored" },
+  ];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    const lineA = elements(m.container, (el) => el.getAttribute("data-documento-linha") === "doc-a")[0];
+    const lineB = elements(m.container, (el) => el.getAttribute("data-documento-linha") === "doc-b")[0];
+    assert.ok(lineA && lineB, "as duas linhas aparecem");
+    const ta = text(lineA!);
+    const tb = text(lineB!);
+    assert.match(ta, /Ofício/, "o tipo");
+    assert.match(ta, /Maria/, "quem guardou");
+    assert.match(ta, /18\/12\/2026/, "data e hora do primeiro");
+    assert.match(tb, /19\/12\/2026/, "data e hora do segundo");
+    assert.notEqual(ta, tb, "dois ofícios da mesma pessoa não ficam iguais na lista");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("trocar o destino para furto limpa o documento incompatível (mandado não vira boletim)", async () => {
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [
+    { id: "doc-mandado", documentType: "mandado", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" },
+    { id: "doc-oficio", documentType: "oficio", uploadedAt: "2026-12-18T10:05:00.000Z", uploadedByName: null, status: "stored" },
+  ];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    await chooseDocument(m.container, "doc-mandado");
+    await type(field(m.container, "destinationType"), "THEFT_REPORT");
+    // O mandado some da lista do furto (só ofício) e a escolha é limpa.
+    assert.equal(elements(m.container, (el) => el.getAttribute("data-documento-id") === "doc-mandado")[0], undefined, "o mandado não é oferecido no furto");
+    assert.ok(elements(m.container, (el) => el.getAttribute("data-documento-id") === "doc-oficio")[0], "o ofício é oferecido no furto");
+
+    // Sem documento compatível escolhido, a validação volta a pedir documento (nada sai da tela).
+    await type(field(m.container, "authorityReference"), "BO 456/2026");
+    await type(field(m.container, "issuerBody"), "Delegacia Central");
+    await type(field(m.container, "reason"), "Furto comunicado");
+    await submit(m.container);
+    assert.equal(posts().length, 0, "sem documento compatível, nada sai");
+    assert.match(text(m.container), /Escolha ou anexe o documento/);
+
+    // Escolhe o ofício e envia: o document_id é o ofício, NUNCA o mandado.
+    await chooseDocument(m.container, "doc-oficio");
+    await submit(m.container);
+    const sent = posts();
+    assert.equal(sent.length, 1);
+    const body = sent[0]!.body as Record<string, unknown>;
+    assert.equal(body.document_id, "doc-oficio");
+    assert.equal(body.document_kind, "POLICE_REPORT");
+    assert.equal(m.done.length, 1);
+  } finally {
+    await m.unmount();
+  }
+});

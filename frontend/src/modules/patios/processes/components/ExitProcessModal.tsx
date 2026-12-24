@@ -6,6 +6,7 @@ import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { Appearance } from "../../../appearance";
 import { formatMoney } from "../../charges/charges.adapter";
+import { formatDateTime } from "../processes.adapter";
 import { uploadAttachment } from "../../../attachments/attachments.service";
 import {
   listCustodyDocuments,
@@ -144,6 +145,9 @@ export function ExitProcessModal({
   const [issuerName, setIssuerName] = useState("");
   const [issuerBody, setIssuerBody] = useState("");
   const [samePersonReason, setSamePersonReason] = useState("");
+  // Só aparece quando o servidor exige (recusa release_second_person_required): some por padrão.
+  const [samePersonRequired, setSamePersonRequired] = useState(false);
+  const samePersonRef = useRef<HTMLTextAreaElement>(null);
   const [reason, setReason] = useState("");
   const [documents, setDocuments] = useState<readonly CustodyDocumentOption[]>([]);
   const [attachType, setAttachType] = useState<"oficio" | "mandado">("oficio");
@@ -182,6 +186,16 @@ export function ExitProcessModal({
     if (acceptedTypes.length === 1 && only && attachType !== only) setAttachType(only);
   }, [acceptedTypes, attachType]);
 
+  useEffect(() => {
+    // Trocar o destino ou o tipo do documento pode deixar a escolha incompatível (ex.: mandado num furto, que só
+    // aceita ofício): limpa a escolha para não enviar o documento errado junto do tipo novo (B-SAIDA-SEM-AUTORIZACAO).
+    if (documentId && !chosenDocument) setDocumentId("");
+  }, [documentId, chosenDocument]);
+
+  useEffect(() => {
+    if (samePersonRequired) samePersonRef.current?.focus();
+  }, [samePersonRequired]);
+
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
     const dateProblem = exitDateProblem(exitAt, process.enteredAt);
@@ -194,13 +208,14 @@ export function ExitProcessModal({
       if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
       return errors;
     }
-    if (!documentId) errors.documentId = "Escolha ou anexe o documento que autoriza a saída.";
+    if (!chosenDocument) errors.documentId = "Escolha ou anexe o documento que autoriza a saída.";
     if (!authorityReference.trim()) errors.authorityReference = "Informe o número do documento que autoriza a saída.";
     if (!reason.trim()) errors.reason = "Informe o motivo da saída.";
     if ((!isTheft && documentKind === "WRITTEN_ORDER") || isTheft) {
       if (!issuerBody.trim()) errors.issuerBody = isTheft ? "Informe a delegacia do boletim." : "Informe o órgão que mandou liberar.";
     }
     if (!isTheft && documentKind === "WRITTEN_ORDER" && !issuerName.trim()) errors.issuerName = "Informe quem mandou liberar.";
+    if (samePersonRequired && !samePersonReason.trim()) errors.samePersonReason = "Informe o motivo de autorizar sozinho.";
     return errors;
   }
 
@@ -226,6 +241,10 @@ export function ExitProcessModal({
         });
         onDone(act);
       } catch (error) {
+        // A recusa por segunda pessoa é o servidor PEDINDO o motivo: revela o campo e devolve o foco a ele.
+        if (error instanceof ProcessExitError && error.reason === "release_second_person_required") {
+          setSamePersonRequired(true);
+        }
         setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
         setStep(1);
       } finally {
@@ -318,15 +337,20 @@ export function ExitProcessModal({
       {offeredDocuments.length === 0 ? (
         <p style={{ margin: 0 }}>Nenhum documento guardado para este veículo. Anexe o arquivo que autoriza a saída.</p>
       ) : (
-        offeredDocuments.map((item) => (
-          <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }}>
-            <input type="radio" name="exit-document" data-documento-id={item.id} checked={item.id === chosenDocument?.id} onChange={() => setDocumentId(item.id)} />
-            <span>
-              {item.documentType === "mandado" ? "Mandado" : "Ofício"}
-              {item.uploadedByName ? `, por ${item.uploadedByName}` : ""}
-            </span>
-          </label>
-        ))
+        <div className="exit-process-documents" data-lista-documentos="">
+          {offeredDocuments.map((item) => (
+            <label key={item.id} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer", fontSize: 14 }} data-documento-linha={item.id}>
+              <input type="radio" name="exit-document" data-documento-id={item.id} checked={item.id === chosenDocument?.id} onChange={() => setDocumentId(item.id)} />
+              <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                <span style={{ fontWeight: 600 }}>{item.documentType === "mandado" ? "Mandado" : "Ofício"}</span>
+                <span style={{ fontSize: 12, color: "var(--text-secondary, #64748b)" }}>
+                  Guardado em {formatDateTime(item.uploadedAt)}
+                  {item.uploadedByName ? ` · por ${item.uploadedByName}` : ""}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
       )}
       {attachError ? <Alert title="O documento não foi guardado" tone="danger">{attachError}</Alert> : null}
       {canAttach ? (
@@ -354,7 +378,7 @@ export function ExitProcessModal({
   );
 
   const otherFields = (
-    <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+    <div className="exit-process-fields">
       <Select label="Destino *" value={destination} onChange={(event) => { setDestination(event.target.value as ExitDestination); setDocumentKind("RELEASE_DOCUMENT"); }} data-campo="destinationType">
         <option value="AUTHORITY">{EXIT_DESTINATION_LABELS.AUTHORITY}</option>
         <option value="OTHER">{EXIT_DESTINATION_LABELS.OTHER}</option>
@@ -372,28 +396,30 @@ export function ExitProcessModal({
         </Select>
       )}
       <Input label={isTheft ? "Número do boletim *" : "Número do documento *"} value={authorityReference} onChange={(event) => setAuthorityReference(event.target.value)} helper={fieldErrors.authorityReference} maxLength={120} data-campo="authorityReference" />
+      {dateField}
       {!isTheft && documentKind === "WRITTEN_ORDER" ? (
         <Input label="Quem mandou *" value={issuerName} onChange={(event) => setIssuerName(event.target.value)} helper={fieldErrors.issuerName} maxLength={160} data-campo="issuerName" />
       ) : null}
       {isTheft || (!isTheft && documentKind === "WRITTEN_ORDER") ? (
         <Input label={isTheft ? "Delegacia *" : "Órgão *"} value={issuerBody} onChange={(event) => setIssuerBody(event.target.value)} helper={fieldErrors.issuerBody} maxLength={160} data-campo="issuerBody" />
       ) : null}
-      <div style={{ gridColumn: "1 / -1" }}>{documentPicker}</div>
-      <div style={{ gridColumn: "1 / -1" }}>
+      <div className="exit-field-full">
         <label className="ui-field" htmlFor="other-destination-reason">
           <span>Motivo da saída *</span>
           <textarea id="other-destination-reason" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={500} data-campo="reason" />
           {fieldErrors.reason ? <small role="alert">{fieldErrors.reason}</small> : <small>Ex.: veículo reivindicado pelo órgão, com a documentação apresentada.</small>}
         </label>
       </div>
-      <div style={{ gridColumn: "1 / -1" }}>
-        <label className="ui-field" htmlFor="other-same-person-reason">
-          <span>Motivo de autorizar sozinho</span>
-          <textarea id="other-same-person-reason" className="ui-input" value={samePersonReason} onChange={(event) => setSamePersonReason(event.target.value)} rows={2} maxLength={500} data-campo="samePersonReason" />
-          <small>Se você conferiu a cobrança do sistema antigo deste veículo, o certo é outra pessoa autorizar; se autorizar sozinho, escreva o motivo aqui — ele fica registrado e os gestores são avisados.</small>
-        </label>
-      </div>
-      {dateField}
+      <div className="exit-field-full">{documentPicker}</div>
+      {samePersonRequired ? (
+        <div className="exit-field-full">
+          <label className="ui-field" htmlFor="other-same-person-reason">
+            <span>Motivo de autorizar sozinho *</span>
+            <textarea ref={samePersonRef} id="other-same-person-reason" className="ui-input" value={samePersonReason} onChange={(event) => setSamePersonReason(event.target.value)} rows={2} maxLength={500} data-campo="samePersonReason" aria-invalid={fieldErrors.samePersonReason ? true : undefined} />
+            {fieldErrors.samePersonReason ? <small role="alert">{fieldErrors.samePersonReason}</small> : <small>Se você conferiu a cobrança do sistema antigo deste veículo, o certo é outra pessoa autorizar; se autorizar sozinho, escreva o motivo aqui — ele fica registrado e os gestores são avisados.</small>}
+          </label>
+        </div>
+      ) : null}
     </div>
   );
 
@@ -545,8 +571,8 @@ export function ExitProcessModal({
           </Alert>
         ) : null}
         {appearance === "B" && step === 2 ? null : kindSelector}
-        <div style={{ display: "grid", gap: 12 }}>{body}</div>
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 16 }}>
+        <div style={{ display: "grid", gap: 8 }}>{body}</div>
+        <div className="exit-process-footer" data-rodape-modal="">
           <span className="pat-ab-detail-note" style={{ marginRight: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
             <ShieldCheck size={14} aria-hidden /> {kind === "other" ? "Só quem autoriza saídas vê esta opção." : "Só quem pode liberar veículos vê esta opção."}
           </span>

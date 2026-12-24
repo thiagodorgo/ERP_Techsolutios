@@ -86,6 +86,10 @@ export function ProcessoDossiePage() {
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
   const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
+  // B-SAIDA-SEM-AUTORIZACAO — vaga só se toca enquanto o veículo continua sob a guarda: depois de sair (ou encerrado/
+  // anulado) "Alocar vaga"/"Mover vaga"/"Liberar vaga" não valem mais. O servidor recusaria; a tela esconde o gesto.
+  const spotClosedStatuses: readonly ImpoundStatus[] = ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
+  const canTouchSpot = canAllocate && process !== null && !spotClosedStatuses.includes(process.status);
   // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
   // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
@@ -127,8 +131,8 @@ export function ProcessoDossiePage() {
     actionHandled.current = true;
     const action = searchParams.get("acao");
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canAllocate) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
-  }, [process, loading, searchParams, canUpdate, canAllocate, currentSpot]);
+    if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -194,7 +198,7 @@ export function ProcessoDossiePage() {
                 <Pencil size={15} aria-hidden /> Corrigir dados
               </Button>
             ) : null}
-            {canAllocate ? (
+            {canTouchSpot ? (
               currentSpot ? (
                 <>
                   <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
@@ -470,11 +474,11 @@ export function ProcessoDossiePage() {
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
           onClose={() => setExitModalOpen(false)}
-          onDone={(act) => {
+          onDone={async (act) => {
             setExitModalOpen(false);
             setExitAct(act);
-            void reload();
-            void reloadStatement();
+            await reload();
+            await reloadStatement();
           }}
         />
       ) : null}
