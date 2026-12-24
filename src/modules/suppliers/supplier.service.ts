@@ -225,8 +225,17 @@ export async function createSupplierInUnit(
 
 // CA-F12-4: o escopo é OBRIGATÓRIO para QUALQUER autor (inclusive organização-inteira). Motorista nunca chega
 // aqui (é barrado antes, com 403). Migração de teste M-32 neutraliza chamando `void supplierScopeAlwaysRequired(...)`.
+// #1182: vínculo só de órgão (AUTHORITY) não basta — o prestador precisa de ao menos UM pátio ou filial.
 export function supplierScopeAlwaysRequired(desired: readonly SupplierAccessScopeItem[]): void {
   if (desired.length === 0) throw accessScopeRequiredError();
+  if (!desired.some((item) => item.type === "YARD" || item.type === "BRANCH")) {
+    throw new SupplierError(
+      422,
+      "SUPPLIER_INVALID",
+      "access_scope_requires_yard_or_branch",
+      "O fornecedor precisa de pelo menos um vínculo de pátio ou filial.",
+    );
+  }
 }
 
 // CA-F12-4 (linha 18 da tabela): documento + ao menos um contato (telefone ou e-mail) no cadastro do prestador.

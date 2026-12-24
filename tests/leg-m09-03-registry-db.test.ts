@@ -199,20 +199,22 @@ if (!process.env.DATABASE_URL) {
       isPvErr(409, "duplicate_plate"),
     );
 
-    // Duplicata histórica preservada: inativa + nova ativa com a mesma placa → OK, as duas linhas ficam.
+    // Placa única por organização (incluindo INATIVA): inativa + nova ativa com a mesma placa → 409 inactive_plate_duplicate.
     const old = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
     await w.pvSvc.update(w.org, old.id, { is_active: false });
-    const nova = await w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
-    assert.equal(nova.isActive, true);
-    assert.notEqual(nova.id, old.id);
-    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 2);
+    await assert.rejects(
+      () => w.pvSvc.create(w.org, { plate: w.plate("OL"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" }),
+      isPvErr(409, "inactive_plate_duplicate"),
+    );
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: w.plate("OL") } }), 1);
 
     // B-LEG-M09-03a (D345.4): PEND-2 — casos de update com pré-checagem de placa ATIVA duplicada.
 
-    // (i) reativar por PATCH (is_active: true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409.
-    const vInactive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
-    await w.pvSvc.update(w.org, vInactive.id, { is_active: false });
-    const vActive = await w.pvSvc.create(w.org, { plate: w.plate("RX"), kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
+    // (i) reativar por PATCH (is_active: true) viatura inativa cuja placa está ATIVA em outra do legado isento → 409.
+    const rxPlate = w.plate("RX");
+    await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: rxPlate, kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, is_active: false, plate_duplicate_exempt: true } });
+    await admin.providerVehicle.create({ data: { tenant_id: w.tenantId, plate: rxPlate, kind: "LANCA", supplier_id: w.supplierId, yard_id: w.yardId, is_active: true, plate_duplicate_exempt: true } });
+    const vInactive = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, plate: rxPlate, is_active: false } });
     await assert.rejects(
       () => w.pvSvc.update(w.org, vInactive.id, { is_active: true }),
       isPvErr(409, "duplicate_plate"),
@@ -220,7 +222,7 @@ if (!process.env.DATABASE_URL) {
     // Estado gravado não muda.
     const vInactiveAfter = await admin.providerVehicle.findFirst({ where: { tenant_id: w.tenantId, id: vInactive.id } });
     assert.equal(vInactiveAfter?.is_active, false);
-    assert.equal(vInactiveAfter?.plate, w.plate("RX"));
+    assert.equal(vInactiveAfter?.plate, rxPlate);
 
     // (ii) trocar a placa por PATCH para uma placa ATIVA do mesmo prestador → 409.
     const vSwap = await w.pvSvc.create(w.org, { plate: w.plate("SW"), kind: "RAMPA", supplier_id: w.supplierId, yard_id: w.yardId, authorized_until: "2099-12-31" });
@@ -242,7 +244,7 @@ if (!process.env.DATABASE_URL) {
 
     // Recorte do pai: ator ORGANIZATION vê tudo; restrito sem vínculo não vê nada (lista vazia, detalhe 404).
     const orgList = await w.pvSvc.list(w.org, {});
-    assert.equal(orgList.total, 17);
+    assert.equal(orgList.total, 16);
     assert.ok(orgList.items.every((item) => item.tenantId === w.tenantId));
     const restrictedList = await w.pvSvc.list(w.restricted, {});
     assert.equal(restrictedList.total, 0);

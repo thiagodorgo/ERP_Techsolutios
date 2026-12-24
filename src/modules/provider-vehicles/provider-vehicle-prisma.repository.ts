@@ -28,14 +28,19 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       });
       if (!yard) throw yardNotFoundError();
 
+      // #1182: a filial vem do pátio, SEMPRE — filial enviada diferente é recusada (não é gravada).
+      if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+
       // Placa única por organização. O índice único parcial garante a CORRIDA no banco; a pré-checagem dá o erro amigável.
+      // #1182: duplicata INATIVA também recusa, com mensagem de reativar (memória e banco fazem igual).
       const duplicates = await this.findByPlateInTenant(input.tenantId, input.plate);
       if (duplicates.some((v) => v.isActive)) throw duplicatePlateError();
+      if (duplicates.length > 0) throw inactiveDuplicatePlateError();
 
       const vehicle = await this.client.providerVehicle.create({
         data: {
           tenant_id: input.tenantId,
-          branch_id: input.branchId ?? yard.branch_id ?? null,
+          branch_id: yard.branch_id ?? null,
           supplier_id: input.supplierId,
           yard_id: input.yardId,
           plate: input.plate,
@@ -88,7 +93,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined> {
     try {
-      // Pátio informado: precisa existir e a filial vem dele (se o corpo não mandou a filial).
+      // Pátio informado: precisa existir e a filial vem SEMPRE dele (diferente é recusada).
       let derivedBranch: string | null | undefined;
       if (input.yardId !== undefined) {
         const yard = await this.client.yard.findFirst({
@@ -96,17 +101,36 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           select: { id: true, branch_id: true },
         });
         if (!yard) throw yardNotFoundError();
+        if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
         derivedBranch = yard.branch_id;
+      } else if (input.branchId !== undefined) {
+        // Filial enviada sem pátio: precisa bater com a filial do pátio atual (o legado sem pátio pode completar).
+        const currentYard = await this.findById(input.tenantId, input.vehicleId);
+        if (currentYard?.yardId) {
+          const yard = await this.client.yard.findFirst({
+            where: { tenant_id: input.tenantId, id: currentYard.yardId },
+            select: { id: true, branch_id: true },
+          });
+          if (yard && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+        }
       }
 
-      // Placa única por organização: pré-checagem da placa ATIVA (o índice único parcial garante a corrida).
+      // Placa única por organização: pré-checagem (o índice único parcial garante a corrida).
       if (input.plate !== undefined || input.isActive === true || input.supplierId !== undefined) {
         const current = await this.findById(input.tenantId, input.vehicleId);
         if (!current) return undefined;
         const targetPlate = input.plate ?? current.plate;
         const duplicates = await this.findByPlateInTenant(input.tenantId, targetPlate);
-        const activeDuplicate = duplicates.find((v) => v.isActive && v.id !== input.vehicleId);
-        if (activeDuplicate) throw duplicatePlateError();
+        const others = duplicates.filter((v) => v.id !== input.vehicleId);
+        if (input.plate !== undefined) {
+          // Trocar a placa: recusa QUALQUER duplicata (ativa ou inativa).
+          if (others.some((v) => v.isActive)) throw duplicatePlateError();
+          if (others.length > 0) throw inactiveDuplicatePlateError();
+        } else {
+          // Reativar/trocar prestador sem trocar placa: só uma ATIVA colide.
+          const targetIsActive = input.isActive ?? current.isActive;
+          if (targetIsActive && others.some((v) => v.isActive)) throw duplicatePlateError();
+        }
       }
 
       const updated = await this.client.providerVehicle.updateManyAndReturn({
@@ -123,7 +147,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           plate: input.plate,
           kind: input.kind,
           supplier_id: nullable(input.supplierId),
-          branch_id: input.branchId !== undefined ? nullable(input.branchId) : (input.yardId !== undefined ? derivedBranch : undefined),
+          branch_id: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? nullable(input.branchId) : undefined),
           yard_id: nullable(input.yardId),
           authorized_until: input.authorizedUntil,
           is_active: input.isActive,
@@ -260,6 +284,14 @@ function isUniqueViolation(error: unknown): boolean {
 
 function duplicatePlateError(): ProviderVehicleError {
   return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "duplicate_plate", "Já existe um reboque com esta placa nesta organização.");
+}
+
+function inactiveDuplicatePlateError(): ProviderVehicleError {
+  return new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "inactive_plate_duplicate", "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.");
+}
+
+function branchYardMismatchError(): ProviderVehicleError {
+  return new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "branch_yard_mismatch", "A filial não corresponde ao pátio informado.");
 }
 
 function yardNotFoundError(): ProviderVehicleError {

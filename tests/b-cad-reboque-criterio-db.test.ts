@@ -65,13 +65,16 @@ if (!connectionString) {
   test("T-01 reboque-incompleto (-db): prestador, pátio e validade são obrigatórios", async () => {
     const w = await world();
     const base = { kind: "RAMPA" };
-    await assert.rejects(() => w.service.create(w.actor, { plate: await uniquePlate("A"), ...base }), isErr(422, "provider_vehicle_incomplete"));
+    const plateA = await uniquePlate("A");
+    const plateB = await uniquePlate("B");
+    const plateC = await uniquePlate("C");
+    await assert.rejects(() => w.service.create(w.actor, { plate: plateA, ...base }), isErr(422, "provider_vehicle_incomplete"));
     await assert.rejects(
-      () => w.service.create(w.actor, { plate: await uniquePlate("B"), supplier_id: w.supplier.id, kind: "RAMPA" }),
+      () => w.service.create(w.actor, { plate: plateB, supplier_id: w.supplier.id, kind: "RAMPA" }),
       isErr(422, "provider_vehicle_incomplete"),
     );
     await assert.rejects(
-      () => w.service.create(w.actor, { plate: await uniquePlate("C"), supplier_id: w.supplier.id, yard_id: w.yard.id, kind: "RAMPA" }),
+      () => w.service.create(w.actor, { plate: plateC, supplier_id: w.supplier.id, yard_id: w.yard.id, kind: "RAMPA" }),
       isErr(422, "provider_vehicle_incomplete"),
     );
     // Nada foi gravado no cadastro incompleto.
@@ -81,10 +84,12 @@ if (!connectionString) {
   test("T-02 pátio-de-outra-organização (-db): 404 yard_not_found, nada gravado", async () => {
     const w = await world();
     const other = await world();
+    const plateD = await uniquePlate("D");
+    const plateE = await uniquePlate("E");
     await assert.rejects(
       () =>
         w.service.create(w.actor, {
-          plate: await uniquePlate("D"),
+          plate: plateD,
           kind: "RAMPA",
           supplier_id: w.supplier.id,
           yard_id: other.yard.id,
@@ -95,7 +100,7 @@ if (!connectionString) {
     await assert.rejects(
       () =>
         w.service.create(w.actor, {
-          plate: await uniquePlate("E"),
+          plate: plateE,
           kind: "RAMPA",
           supplier_id: w.supplier.id,
           yard_id: randomUUID(),
@@ -172,5 +177,40 @@ if (!connectionString) {
     const fresh = { ...base, plate: newPlate, plate_duplicate_exempt: false };
     await admin.providerVehicle.create({ data: fresh });
     await assert.rejects(admin.providerVehicle.create({ data: fresh }), /P2002|unique|23505/i);
+  });
+
+  test("T-06 filial-diferente-do-patio (-db): criação e edição recusam branch_id inconsistente", async () => {
+    const w = await world();
+    const otherBranch = await admin.branch.create({ data: { tenant_id: w.tenantId, name: "Outra filial", code: `OF-${w.suffix.slice(0, 6)}` } });
+    const plateJ = await uniquePlate("J");
+    const plateK = await uniquePlate("K");
+    // Criação: pátio + filial ENVIADA diferente da do pátio → 422, nada gravado.
+    await assert.rejects(
+      () => w.service.create(w.actor, { plate: plateJ, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, branch_id: otherBranch.id, authorized_until: "2030-01-15" }),
+      isErr(422, "branch_yard_mismatch"),
+    );
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.tenantId, plate: plateJ } }), 0);
+    // Criação com a filial DO pátio → grava a filial derivada do pátio.
+    const created = await w.service.create(w.actor, { plate: plateK, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, branch_id: w.branch.id, authorized_until: "2030-01-15" });
+    assert.equal(created.branchId, w.branch.id);
+    // Edição: enviar filial diferente do pátio → 422.
+    await assert.rejects(
+      () => w.service.update(w.actor, created.id, { branch_id: otherBranch.id, yard_id: w.yard.id }),
+      isErr(422, "branch_yard_mismatch"),
+    );
+  });
+
+  test("T-07 placa-inativa (-db): criar com placa de reboque INATIVO → 409 inactive_plate_duplicate; reativar segue permitido", async () => {
+    const w = await world();
+    const plateL = await uniquePlate("L");
+    const v1 = await w.service.create(w.actor, { plate: plateL, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" });
+    await w.service.update(w.actor, v1.id, { is_active: false });
+    await assert.rejects(
+      () => w.service.create(w.actor, { plate: plateL, kind: "LANCA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" }),
+      isErr(409, "inactive_plate_duplicate"),
+    );
+    // A saída é REATIVAR o reboque existente (não cadastrar outro).
+    const reativado = await w.service.update(w.actor, v1.id, { is_active: true });
+    assert.equal(reativado.isActive, true);
   });
 }

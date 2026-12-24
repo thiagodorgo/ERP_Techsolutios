@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { afterEach } from "node:test";
 
-import { createMemoryProviderVehicleService, resetDefaultProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
+import { createMemoryProviderVehicleService, ProviderVehicleService, resetDefaultProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
+import { InMemoryProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle.repository.js";
 import { ProviderVehicleError, type ProviderVehicleActorContext, PROVIDER_VEHICLE_KINDS } from "../src/modules/provider-vehicles/provider-vehicle.types.js";
 import { createMemoryTowDriverService, resetDefaultTowDriverService } from "../src/modules/tow-drivers/tow-driver.service.js";
 import { TowDriverError, type TowDriverActorContext } from "../src/modules/tow-drivers/tow-driver.types.js";
@@ -130,26 +131,31 @@ test("T-01f: placa duplicada de prestador DIFERENTE → 409 (placa é única por
   );
 });
 
-test("T-01g: placa inativa + nova ativa mesmo prestador → OK (histórico preservado)", async () => {
+test("T-01g: placa de reboque INATIVO recusa nova mesma placa → 409 inactive_plate_duplicate (placa única por organização)", async () => {
   const svc = pvService();
   const ctx = await pvActor();
   const supplierId = randomUUID();
   const v1 = await svc.create(ctx, { plate: "OLD0010", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
   await svc.update(ctx, v1.id, { isActive: false });
-  const v2 = await svc.create(ctx, { plate: "OLD0010", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
-  assert.equal(v2.isActive, true);
-  assert.notEqual(v2.id, v1.id);
+  await assert.rejects(
+    () => svc.create(ctx, { plate: "OLD0010", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409 && (e as ProviderVehicleError).reason === "inactive_plate_duplicate",
+  );
+  // A saída proposta é REATIVAR o reboque existente (em vez de cadastrar outro).
+  const reativado = await svc.update(ctx, v1.id, { isActive: true });
+  assert.equal(reativado.isActive, true);
 });
 
 // B-LEG-M09-03a (D345.4): PEND-4 — casos de update com pré-checagem em memória (espelho do T-01-db).
 
-test("T-01g2: reativar (isActive=true) viatura inativa cuja placa já está ATIVA no mesmo prestador → 409 (memória)", async () => {
-  const svc = pvService();
+test("T-01g2: reativar (isActive=true) viatura inativa cuja placa já está ATIVA em legado isento → 409 (memória)", async () => {
   const ctx = await pvActor();
+  const repo = new InMemoryProviderVehicleRepository();
+  const svc = new ProviderVehicleService(repo);
   const supplierId = randomUUID();
-  const vInactive = await svc.create(ctx, { plate: "RX00101", kind: "RAMPA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
-  await svc.update(ctx, vInactive.id, { isActive: false });
-  await svc.create(ctx, { plate: "RX00101", kind: "LANCA", supplierId, yard_id: ctx.yardId, authorized_until: AUTHORIZED_UNTIL });
+  // Legado isento: duas linhas de mesma placa (a criação pelas rotas não permite mais duplicar).
+  const vInactive = repo.seedLegacyForTests({ tenantId: ctx.tenantId, plate: "RX00101", kind: "RAMPA", supplierId, yardId: ctx.yardId, isActive: false });
+  repo.seedLegacyForTests({ tenantId: ctx.tenantId, plate: "RX00101", kind: "LANCA", supplierId, yardId: ctx.yardId, isActive: true });
   await assert.rejects(
     () => svc.update(ctx, vInactive.id, { isActive: true }),
     (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 409,
@@ -185,6 +191,27 @@ test("T-01g4: trocar prestador não conflita por placa (unicidade é por ORGANIZ
   assert.equal(updated.supplierId, s2);
   const after = await svc.get(ctx, vSP1.id);
   assert.equal(after.supplierId, s2);
+});
+
+test("T-01j: filial enviada diferente da do pátio → 422 branch_yard_mismatch, na criação e na edição (memória)", async () => {
+  const svc = pvService();
+  const ctx = await pvActor();
+  const supplierId = randomUUID();
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const yard = await getMemoryYardRepositoryForTests().findYardById(ctx.tenantId, ctx.yardId);
+  const foreignBranch = randomUUID();
+  // Criação com filial diferente do pátio → recusada; a filial DO pátio é derivada e aceita.
+  await assert.rejects(
+    () => svc.create(ctx, { plate: "BR00001", kind: "RAMPA", supplierId, yard_id: ctx.yardId, branch_id: foreignBranch, authorized_until: AUTHORIZED_UNTIL }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 422 && (e as ProviderVehicleError).reason === "branch_yard_mismatch",
+  );
+  const comFilialDoPatio = await svc.create(ctx, { plate: "BR00002", kind: "RAMPA", supplierId, yard_id: ctx.yardId, branch_id: yard.branchId, authorized_until: AUTHORIZED_UNTIL });
+  assert.equal(comFilialDoPatio.branchId, yard.branchId);
+  // Edição com filial diferente do pátio → recusada.
+  await assert.rejects(
+    () => svc.update(ctx, comFilialDoPatio.id, { branch_id: foreignBranch, yard_id: ctx.yardId }),
+    (e: unknown) => e instanceof ProviderVehicleError && (e as ProviderVehicleError).statusCode === 422 && (e as ProviderVehicleError).reason === "branch_yard_mismatch",
+  );
 });
 
 

@@ -154,6 +154,7 @@ const ERROR_TEXT_BY_REASON: Record<string, string> = {
   renewal_conflicting_fields: "Não é possível renovar e informar a data ao mesmo tempo.",
   invalid_date: "Data inválida. Informe um dia válido em Autorizado até.",
   duplicate_plate: "Já existe um reboque ativo com esta placa para este fornecedor.",
+  inactive_plate_duplicate: "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.",
 };
 
 /** Texto em português por motivo do servidor; sem motivo conhecido, a mensagem genérica do cliente. */

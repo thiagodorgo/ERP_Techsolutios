@@ -44,6 +44,9 @@ export function FornecedoresPage() {
   // Detalhe único antes de editar: a LISTA não expõe accessScopes; o modal precisa dos vínculos para
   // pré-marcar os pátios/filiais e para não reenviar array vazio no PATCH.
   const [openingId, setOpeningId] = useState<string | null>(null);
+  // #1182 (GRAVE): sem o detalhe carregado a tela NÃO edita — mostra o erro e "Tentar de novo".
+  // Abrir com a linha da lista apagaria os vínculos que já existiam ao salvar.
+  const [editError, setEditError] = useState<{ readonly supplier: SupplierItem; readonly message: string } | null>(null);
 
   const canCreate = can("suppliers:create");
   const canUpdate = can("suppliers:update");
@@ -61,6 +64,7 @@ export function FornecedoresPage() {
   );
 
   function openCreate() {
+    setEditError(null);
     setEditing(null);
     setModalOpen(true);
   }
@@ -68,15 +72,22 @@ export function FornecedoresPage() {
   async function openEdit(supplier: SupplierItem) {
     if (openingId) return;
     setOpeningId(supplier.id);
-    let detail: SupplierItem | null = null;
+    setEditError(null);
     try {
-      detail = await getSupplier(context, supplier.id);
+      // Só abre a edição com o DETALHE completo (a lista não expõe accessScopes): sem ele, o modal
+      // começaria com [] e um PATCH reenviaria a lista, apagando vínculos existentes.
+      const detail = await getSupplier(context, supplier.id);
+      if (!detail) throw new Error("Detalhe vazio");
+      setEditing(detail);
+      setModalOpen(true);
     } catch {
-      detail = null;
+      setEditError({
+        supplier,
+        message: "Não foi possível carregar os vínculos deste fornecedor. A edição só abre com os vínculos completos.",
+      });
+    } finally {
+      setOpeningId(null);
     }
-    setEditing(detail ?? supplier);
-    setModalOpen(true);
-    setOpeningId(null);
   }
 
   function closeModal() {
@@ -175,6 +186,26 @@ export function FornecedoresPage() {
       {error ? (
         <Alert title="Não foi possível carregar os fornecedores" tone="warning">
           {error}
+        </Alert>
+      ) : null}
+
+      {editError ? (
+        <Alert title="Não foi possível abrir a edição" tone="warning">
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" }}>
+            <span>{editError.message}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const supplier = editError.supplier;
+                setEditError(null);
+                void openEdit(supplier);
+              }}
+            >
+              <RefreshCw size={14} aria-hidden /> Tentar de novo
+            </Button>
+          </div>
         </Alert>
       ) : null}
 

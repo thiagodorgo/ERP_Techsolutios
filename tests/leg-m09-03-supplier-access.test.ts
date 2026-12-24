@@ -355,15 +355,22 @@ test("T-05-escrita-fora-payload: array mistura permitido e proibido + nome → 4
   assert.equal(t.repo.memoryRows().suppliers.size, n);
 });
 
-test("T-05-escrita-dimensoes: cada dimensão explícita autoriza o próprio alvo e recusa alvo distinto; TEAM/vazio não são organização", async () => {
+test("T-05-escrita-dimensoes: BRANCH/YARD autorizam o próprio alvo e recusam alvo distinto; AUTHORITY sozinho não basta (422); TEAM/vazio não são organização", async () => {
   const t = setup();
-  for (const type of ["BRANCH", "YARD", "AUTHORITY"] as const) {
+  for (const type of ["BRANCH", "YARD"] as const) {
     const mine = t.target(type); const other = t.target(type);
     const ctx = t.actor([{ type, resourceId: mine }]);
     const created = await t.svc.create(ctx, { name: `D-${type}`, document: "11", phone: "11", accessScopes: [{ type, resourceId: mine }] });
     assert.deepEqual(created.accessScopes, [{ type, resourceId: mine }]);
     await assert.rejects(() => t.svc.create(ctx, { name: `X-${type}`, document: "11", phone: "11", accessScopes: [{ type, resourceId: other }] }), isErr(403));
   }
+  // #1182: vínculo só de órgão não basta — o prestador precisa de ao menos um pátio ou filial.
+  const authority = t.target("AUTHORITY");
+  const ctxAuthority = t.actor([{ type: "AUTHORITY", resourceId: authority }]);
+  await assert.rejects(
+    () => t.svc.create(ctxAuthority, { name: "D-AUTHORITY", document: "11", phone: "11", accessScopes: [{ type: "AUTHORITY", resourceId: authority }] }),
+    isErr(422, "access_scope_requires_yard_or_branch"),
+  );
   const team = t.actor([{ type: "TEAM", resourceId: randomUUID() }]);
   await assert.rejects(() => t.svc.create(team, { name: "Team" }), isErr(422));
 });

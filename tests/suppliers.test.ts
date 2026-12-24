@@ -85,6 +85,22 @@ test("documento/contato/vínculo obrigatórios sempre (CA-F12-4)", async () => {
   assert.equal((await svc.create(ctx, { name: "Com telefone", document: "12345678000190", phone: "(11) 99999-0000", accessScopes: scopes })).name, "Com telefone");
 });
 
+test("prestador só com vínculo de órgão (AUTHORITY) → 422 precisa de pátio ou filial (CA-F12-4)", async () => {
+  const svc = service();
+  const ctx = actor();
+  const authorityId = randomUUID();
+  getMemorySupplierRepositoryForTests().accessDirectory.registerTarget(ctx.tenantId, "AUTHORITY", authorityId);
+  await assert.rejects(
+    () => svc.create(ctx, {
+      name: "Só órgão",
+      document: "12345678000190",
+      email: "a@b.example",
+      accessScopes: [{ type: "AUTHORITY", resourceId: authorityId }],
+    }),
+    isErr(422, "access_scope_requires_yard_or_branch"),
+  );
+});
+
 test("limites de tamanho: document > 20, phone > 40, address > 300, category > 80, notes > 2000 → 400", async () => {
   const svc = service();
   const ctx = actor();
