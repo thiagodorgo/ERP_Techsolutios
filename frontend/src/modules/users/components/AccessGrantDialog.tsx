@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../components/ui";
+import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
 import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
@@ -22,6 +23,11 @@ import { UserAccessScopeField } from "./UserAccessScopeField";
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const NAME_MAX = 160;
+
+// B-USUARIOS-POR-PATIO F2 — máscara do CPF no "dar acesso" (a rota também exige CPF).
+function cpfInput(value: string): string {
+  return formatDocumentBr(normalizeDigits(value).slice(0, 11));
+}
 
 function toScopeOptionList(
   data: { readonly items: readonly { id: string; name: string }[]; readonly source: "api" | "mock" | "fallback"; readonly fallbackReason?: string },
@@ -50,6 +56,8 @@ export function AccessGrantDialog({
 }) {
   const [name, setName] = useState(initialName);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [cpf, setCpf] = useState("");
+  const [cpfError, setCpfError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -102,14 +110,24 @@ export function AccessGrantDialog({
       setNameError(`Nome deve ter no máximo ${NAME_MAX} caracteres.`);
       return;
     }
+    const cpfDigits = normalizeDigits(cpf);
+    if (!cpfDigits) {
+      setCpfError("CPF é obrigatório.");
+      return;
+    }
+    if (cpfDigits.length !== 11) {
+      setCpfError("CPF inválido. Use os 11 dígitos.");
+      return;
+    }
     if (accessScopeLoadState !== "loaded" || !canPersistUserAccessScope(accessScopeLoadState)) return;
     setNameError(null);
+    setCpfError(null);
     setSaving(true);
     try {
       const creationScopes = accessScopeEntries.filter(
         (entry) => entry.scopeType === "ORGANIZATION" || entry.scopeType === "BRANCH" || entry.scopeType === "YARD",
       );
-      const user = await grantUserAccess(context, { email, name: trimmed, scopes: creationScopes });
+      const user = await grantUserAccess(context, { email, name: trimmed, cpf: cpfDigits, scopes: creationScopes });
       onGranted(user);
     } catch (error) {
       setServerError(interpretAccessGrantError(error));
@@ -151,6 +169,27 @@ export function AccessGrantDialog({
           {nameError ? (
             <small className="form-error" id="access-grant-name-error">
               {nameError}
+            </small>
+          ) : null}
+        </div>
+
+        <div>
+          <Input
+            id="access-grant-cpf"
+            label="CPF *"
+            value={cpf}
+            maxLength={14}
+            autoComplete="off"
+            required
+            aria-required
+            aria-invalid={cpfError ? true : undefined}
+            aria-describedby={cpfError ? "access-grant-cpf-error" : undefined}
+            onChange={(event) => setCpf(cpfInput(event.target.value))}
+            helper="Somente os 11 dígitos."
+          />
+          {cpfError ? (
+            <small className="form-error" id="access-grant-cpf-error">
+              {cpfError}
             </small>
           ) : null}
         </div>

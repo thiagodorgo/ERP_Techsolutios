@@ -242,6 +242,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         name: input.name,
         email: input.email,
         status: input.status ?? "active",
+        ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-na-criacao
       });
       await confirmCreation(tx, input, creationSeq, user.id);
 
@@ -378,6 +379,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         name: input.name,
         email: input.email,
         status: "active",
+        ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-no-dar-acesso
       });
       // A identidade do login que ja existe no grupo, nunca uma identidade nova para o par de Y (MS3).
       const identityId = peers.identityIds[0];

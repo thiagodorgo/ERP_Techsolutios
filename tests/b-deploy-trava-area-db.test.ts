@@ -517,8 +517,8 @@ if (!connectionString) {
     const deB = await pessoa("pessoa-b", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
     const deA = await cadastrar("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
     const acoes = (rotulo: string): ReadonlyArray<readonly [string, string, string, Json]> => [
-      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, roles: ["operator"], branchIds: [b.filial] }],
-      ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com` }],
+      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], branchIds: [b.filial] }],
+      ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com`, cpf: "11144477735" }],
       ["editar", "PATCH", `/users/${deB.userId}`, { name: "Nome trocado" }],
       ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }],
       ["redefinir a senha", "POST", `/auth/users/${deB.userId}/reset-password`, {}],
@@ -565,11 +565,13 @@ if (!connectionString) {
     });
 
     await t.test("administrador sem alcance gravado vale como empresa inteira; com pátio ou filial gravados, ou sem o perfil no banco, não", async () => {
-      // O segundo administrador, criado pela tela de usuários: nasce sem linha de alcance.
-      const criado = await chamar(amplo, "POST", "/users", { name: "Segundo administrador", email: `segundo-${tag}@example.com`, roles: ["tenant_admin"] });
+      // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): o segundo administrador NÃO nasce
+      // mais sem critério — a tela o cria já com a empresa inteira. O "sem alcance gravado vale empresa inteira" de
+      // LEITURA segue valendo para quem já está sem linha (logo abaixo, via `pessoa`), mas a CRIAÇÃO exige o alcance.
+      const criado = await chamar(amplo, "POST", "/users", { name: "Segundo administrador", email: `segundo-${tag}@example.com`, cpf: "11144477735", roles: ["tenant_admin"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
       assert.equal(criado.status, 201, criado.texto);
       const linhas = (userId: string) => admin.userAccessScope.count({ where: { tenant_id: org, user_id: userId } });
-      assert.equal(await linhas(criado.corpo.data.id), 0, "o segundo administrador nasce sem alcance gravado");
+      assert.equal(await linhas(criado.corpo.data.id), 1, "o segundo administrador nasce COM o alcance de empresa inteira");
 
       const segundo = await pessoa("segundo-admin", "tenant_admin", []);
       assert.equal(await linhas(segundo.userId), 0);
@@ -577,7 +579,7 @@ if (!connectionString) {
         const resposta = await chamar(segundo, "GET", caminho);
         assert.equal(resposta.status, 200, `${caminho}: ${resposta.texto}`);
       }
-      const nova = await chamar(segundo, "POST", "/users", { name: "Criada pelo segundo", email: `criada-segundo-${tag}@example.com`, roles: ["operator"] });
+      const nova = await chamar(segundo, "POST", "/users", { name: "Criada pelo segundo", email: `criada-segundo-${tag}@example.com`, cpf: "11144477735", roles: ["operator"], scopes: [{ scope_type: "ORGANIZATION", resource_id: null }] });
       assert.equal(nova.status, 201, nova.texto);
       const senha = await chamar(segundo, "POST", `/auth/users/${nova.corpo.data.id}/reset-password`, {});
       assert.equal(senha.status, 200, senha.texto);

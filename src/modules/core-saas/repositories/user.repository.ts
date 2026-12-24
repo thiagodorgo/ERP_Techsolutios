@@ -10,6 +10,8 @@ type CreateUserData = {
   readonly name: string;
   readonly email: string;
   readonly status?: string;
+  // B-USUARIOS-POR-PATIO F2 — CPF do cadastro novo (só dígitos); ausente quando o console cria o primeiro admin.
+  readonly document_key?: string | null;
 };
 
 export class UserRepository {
@@ -97,6 +99,7 @@ export class UserRepository {
         name: data.name,
         email: data.email.toLowerCase(),
         status: data.status ?? "active",
+        ...(data.document_key !== undefined ? { document_key: data.document_key } : {}),
       },
     });
   }
@@ -124,6 +127,7 @@ export class UserRepository {
         name: data.name,
         email: data.email.toLowerCase(),
         status: data.status ?? "active",
+        ...(data.document_key !== undefined ? { document_key: data.document_key } : {}),
       },
       include: {
         role_assignments: {

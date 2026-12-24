@@ -1641,8 +1641,8 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; SELECT id … FOR NO KEY UPDATE só da linha da própria organização em `tenants` (que não tem RLS), com bind de input.tenantId; não escreve e só enfileira duas criações do primeiro administrador. Provado por T-02. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
-    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
-    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; conta, com tenant_id explícito, quem já tem alcance ORGANIZATION nesta organização, depois da trava. Provado por T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×2"),
+    "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; conta, com tenant_id explícito, quem já tem alcance ORGANIZATION nesta organização, depois da trava (×1, provado por T-02 e T-03 em tests/b-seg-admin-escopo-db.test.ts). B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): a 2ª ocorrência é a conferência do alcance gravado na criação, pela LINHA GRAVADA em user_access_scopes, na mesma transação; a chave passa de ×1 a ×2. Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-15), sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
     k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.count.where.user", "users", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
@@ -1651,6 +1651,18 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.createUser", "tx.userAccessScope", "userAccessScope.create", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
     "B-SEG-ADMIN-ESCOPO, D-DONO-2212-QUATRO-RESPOSTAS, item 2 (autorização do dono, 2026-12-22, só para estas 4 chaves): roda no tx de withTenantRlsBudget(input.tenantId) de createUser, cuja 1ª instrução fixa a organização alvo; grava uma única linha ORGANIZATION, do próprio usuário recém-criado e com tenant_id da organização, só quando a contagem deu zero. Provado por T-01, T-02 e T-03. Testes em tests/b-seg-admin-escopo-db.test.ts, sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "-.prepareInitialAccessScopeRows", "tx.branch", "branch.count", "branches", "PARAMETRO(tx)", "×1"),
+    "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): prepareInitialAccessScopeRows confere, dentro do callback de withTenantRlsBudget de createUser/grantAccess (o GUC da organização é posto na 1ª instrução), que a filial do alcance pedido existe nesta organização — filial de outra ou inexistente dá 422 scope_not_available. A consulta filtra tenant_id e id. Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-17), sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "-.prepareInitialAccessScopeRows", "tx.yard", "yard.count", "yards", "PARAMETRO(tx)", "×1"),
+    "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): idem à filial para o pátio — pátio de outra organização/inexistente dá 422 scope_not_available. A consulta filtra tenant_id e id. Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-17), sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.grantAccess", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
+    "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): 'dar acesso' grava o alcance na MESMA transação e confere a linha gravada pelo mesmo userAccessScope.count da criação (a LINHA GRAVADA). Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-16), sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
 ]);
 

@@ -65,6 +65,7 @@ export async function createUser(context: UsersApiContext, payload: UserCreatePa
     body: {
       name: payload.name,
       email: payload.email,
+      cpf: payload.cpf,
       roles: payload.roles,
       ...(payload.branchIds ? { branchIds: payload.branchIds } : {}),
       ...(payload.status ? { status: payload.status } : {}),
@@ -83,6 +84,7 @@ export async function grantUserAccess(context: UsersApiContext, payload: UserAcc
     body: {
       email: payload.email,
       name: payload.name,
+      cpf: payload.cpf,
       ...(payload.scopes !== undefined ? accessScopeRequestBody(payload.scopes) : {}),
     },
   });

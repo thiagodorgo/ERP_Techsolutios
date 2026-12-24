@@ -84,6 +84,10 @@ export type CreateUserInput = {
   readonly roles: readonly string[];
   readonly branchIds?: readonly string[];
   readonly status?: UserStatus;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF do cadastro novo, SÓ dígitos. A rota o exige
+  // e valida (422 cpf_required/cpf_invalid); o console de provisionamento não o envia (o administrador inicial nasce
+  // sem CPF). Nunca retorna em `User` nem em auditoria.
+  readonly cpf?: string;
   readonly actorUserId?: string;
   // B-SEG-ADMIN-ESCOPO — só o console da plataforma preenche (nunca o corpo de uma rota): o administrador criado numa
   // organização sem nenhum usuário ativo de alcance total nasce com ORGANIZATION. Exige o perfil `tenant_admin`.
@@ -100,6 +104,9 @@ export type GrantUserAccessInput = {
   readonly name: string;
   readonly email: string;
   readonly actorUserId?: string;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF do cadastro novo, SÓ dígitos. A rota o exige e
+  // valida também em "dar acesso" (422 cpf_required/cpf_invalid). Nunca retorna em `User` nem em auditoria.
+  readonly cpf?: string;
   // B-USUARIOS-POR-PATIO F2 — idem à criação: "dar acesso" também grava o alcance na mesma transação.
   readonly scopes?: readonly UserAccessScopeRequest[];
 };

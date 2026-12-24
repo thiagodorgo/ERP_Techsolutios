@@ -65,6 +65,8 @@ export type UsersApiContext = {
 export type UserCreatePayload = {
   readonly name: string;
   readonly email: string;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo (só dígitos).
+  readonly cpf: string;
   readonly roles: string[];
   readonly branchIds?: string[];
   readonly status?: UserWritableStatus;
@@ -78,7 +80,7 @@ export type UserUpdatePayload = {
   readonly status?: UserWritableStatus;
 };
 
-export type UserField = "name" | "email" | "roles" | "status" | "scope";
+export type UserField = "name" | "email" | "cpf" | "roles" | "status" | "scope";
 
 // B-J2-M09-07 — escopo de acesso do usuário (pátio, setor/filial, delegacia/órgão, UOP, organização). Contrato do
 // backend (`UserAccessScopeType` = ORGANIZATION | BRANCH | YARD | TEAM | AUTHORITY); ORGANIZATION grava `resourceId: null`.
@@ -118,6 +120,8 @@ export type UserFieldError = {
 export type UserAccessGrantPayload = {
   readonly email: string;
   readonly name: string;
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF também é obrigatório no "dar acesso".
+  readonly cpf: string;
   // B-USUARIOS-POR-PATIO F2 — "dar acesso" também grava o alcance.
   readonly scopes?: readonly UserAccessScopeEntry[];
 };

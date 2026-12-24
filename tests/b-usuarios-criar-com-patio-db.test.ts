@@ -20,6 +20,10 @@ import {
 import { corpoComAlcance, type EscopoNaCriacao } from "./helpers/alcance-na-criacao.js";
 import { assignableRolesFor } from "../src/modules/core-saas/services/tenant-admin-guard.js";
 
+// B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo. `11144477735`
+// (111.444.777-35) é o CPF canônico de teste, válido nos dígitos verificadores.
+const CPF = "11144477735";
+
 // B-USUARIOS-POR-PATIO, F2 — criar pessoa já com o pátio dela (e "dar acesso" com pátio). A rota aceita `scopes` na
 // criação (só empresa inteira, filial e pátio), grava perfil e alcance na MESMA transação e confere o resultado pela
 // LINHA GRAVADA: sem alcance a pessoa não nasce (422 access_scope_required). Quem só alcança um pátio não cria quem
@@ -163,6 +167,7 @@ if (!connectionString) {
       const resposta = await chamar(adminPessoa, "POST", "/users", {
         name: `Operador do A ${tag}`,
         email: `oper-a-${tag}@example.com`,
+        cpf: CPF,
         roles: ["operator"],
         ...corpoComAlcance(emA()),
       });
@@ -171,6 +176,10 @@ if (!connectionString) {
       assert.deepEqual(await perfisDe(criado.id), ["operator"]);
       assert.deepEqual(await linhas(criado.id), [`YARD:${patioA}`]);
       assert.equal(await contagemDePessoas(), antes + 1);
+      // B-USUARIOS-POR-PATIO F2 — o CPF é gravado na MESMA transação (document_key) e NÃO vaza na resposta.
+      const gravado = await admin.user.findUniqueOrThrow({ where: { id: criado.id } });
+      assert.equal(gravado.document_key, CPF, "o CPF do cadastro novo fica gravado em users.document_key");
+      assert.equal("document_key" in criado, false, "a resposta não devolve o CPF");
 
       const lista = await chamar(adminPessoa, "GET", "/users");
       assert.ok((lista.corpo.data as Json[]).some((pessoa) => pessoa.id === criado.id), "a criadora vê a pessoa");
@@ -179,16 +188,16 @@ if (!connectionString) {
 
     await t.test("empresa inteira e filial gravam linha; equipe é recusada", async () => {
       assert.equal((await chamar(adminPessoa, "POST", "/users", {
-        name: `Da empresa ${tag}`, email: `emp-${tag}@example.com`, roles: ["viewer"], ...corpoComAlcance(TODA),
+        name: `Da empresa ${tag}`, email: `emp-${tag}@example.com`, cpf: CPF, roles: ["viewer"], ...corpoComAlcance(TODA),
       })).status, 201);
       const daFilial = await chamar(adminPessoa, "POST", "/users", {
-        name: `Da filial ${tag}`, email: `filial-${tag}@example.com`, roles: ["viewer"], ...corpoComAlcance(naFilial()),
+        name: `Da filial ${tag}`, email: `filial-${tag}@example.com`, cpf: CPF, roles: ["viewer"], ...corpoComAlcance(naFilial()),
       });
       assert.equal(daFilial.status, 201, daFilial.texto);
       assert.deepEqual(await linhas((daFilial.corpo.data as Json).id), [`BRANCH:${filial}`]);
 
       const comEquipe = await chamar(adminPessoa, "POST", "/users", {
-        name: `Com equipe ${tag}`, email: `equipe-${tag}@example.com`, roles: ["viewer"],
+        name: `Com equipe ${tag}`, email: `equipe-${tag}@example.com`, cpf: CPF, roles: ["viewer"],
         scopes: [{ scope_type: "TEAM", resource_id: equipe }],
       });
       assert.deepEqual([comEquipe.status, motivo(comEquipe)], [422, "scope_type_not_allowed"], comEquipe.texto);
@@ -197,10 +206,25 @@ if (!connectionString) {
     await t.test("sem alcance: 422 access_scope_required e a pessoa não nasce", async () => {
       const antes = await contagemDePessoas();
       const resposta = await chamar(adminPessoa, "POST", "/users", {
-        name: `Sem pátio ${tag}`, email: `sem-${tag}@example.com`, roles: ["operator"],
+        name: `Sem pátio ${tag}`, email: `sem-${tag}@example.com`, cpf: CPF, roles: ["operator"],
       });
       assert.deepEqual([resposta.status, motivo(resposta)], [422, "access_scope_required"], resposta.texto);
       assert.equal(await contagemDePessoas(), antes);
+    });
+
+    await t.test("sem CPF ou CPF inválido: 422 e a pessoa não nasce", async () => {
+      const antes = await contagemDePessoas();
+      // Sem CPF: a rota recusa ANTES de gravar qualquer coisa.
+      const semCpf = await chamar(adminPessoa, "POST", "/users", {
+        name: `Sem CPF ${tag}`, email: `semcpf-${tag}@example.com`, roles: ["operator"], ...corpoComAlcance(emA()),
+      });
+      assert.deepEqual([semCpf.status, motivo(semCpf)], [422, "cpf_required"], semCpf.texto);
+      // CPF com dígitos verificadores errados: 422 cpf_invalid. A máscara é aceita (normalizada pela rota).
+      const cpfRuim = await chamar(adminPessoa, "POST", "/users", {
+        name: `CPF ruim ${tag}`, email: `cpfruim-${tag}@example.com`, cpf: "111.444.777-36", roles: ["operator"], ...corpoComAlcance(emA()),
+      });
+      assert.deepEqual([cpfRuim.status, motivo(cpfRuim)], [422, "cpf_invalid"], cpfRuim.texto);
+      assert.equal(await contagemDePessoas(), antes, "nada nasce sem CPF válido");
     });
 
     await t.test("pátio de outra organização ou inexistente: 422 scope_not_available, sem vazar", async () => {
@@ -208,7 +232,7 @@ if (!connectionString) {
       const antes = await contagemDePessoas();
       for (const resourceId of [alheio.id, randomUUID()]) {
         const resposta = await chamar(adminPessoa, "POST", "/users", {
-          name: `Fora ${tag}`, email: `fora-${resourceId}-${tag}@example.com`, roles: ["operator"],
+          name: `Fora ${tag}`, email: `fora-${resourceId}-${tag}@example.com`, cpf: CPF, roles: ["operator"],
           ...corpoComAlcance({ tipo: "YARD", id: resourceId }),
         });
         assert.deepEqual([resposta.status, motivo(resposta)], [422, "scope_not_available"], resposta.texto);
@@ -218,14 +242,14 @@ if (!connectionString) {
 
     await t.test("o gestor do A cria no A, mas criar no B dá 403 scope_not_grantable", async () => {
       const noA = await chamar(gestorA, "POST", "/users", {
-        name: `Operador novo do A ${tag}`, email: `novo-a-${tag}@example.com`, roles: ["operator"], ...corpoComAlcance(emA()),
+        name: `Operador novo do A ${tag}`, email: `novo-a-${tag}@example.com`, cpf: CPF, roles: ["operator"], ...corpoComAlcance(emA()),
       });
       assert.equal(noA.status, 201, noA.texto);
       assert.deepEqual(await linhas((noA.corpo.data as Json).id), [`YARD:${patioA}`]);
 
       const antes = await contagemDePessoas();
       const noB = await chamar(gestorA, "POST", "/users", {
-        name: `Operador do B ${tag}`, email: `b-${tag}@example.com`, roles: ["operator"], ...corpoComAlcance(emB()),
+        name: `Operador do B ${tag}`, email: `b-${tag}@example.com`, cpf: CPF, roles: ["operator"], ...corpoComAlcance(emB()),
       });
       assert.deepEqual([noB.status, motivo(noB)], [403, "scope_not_grantable"], noB.texto);
       assert.equal(await contagemDePessoas(), antes, "nada fica pela metade");
@@ -257,13 +281,13 @@ if (!connectionString) {
     // grupo (404), o 422 vem DEPOIS de achar o login da origem, então o pedido usa o mesmo e-mail da origem.
     const antes = await contagemDePessoas();
     const sem = await chamar(adminPessoa, "POST", "/users/access-grants", {
-      name: `Tecnico sem patio ${tag}`, email,
+      name: `Tecnico sem patio ${tag}`, email, cpf: CPF,
     });
     assert.deepEqual([sem.status, motivo(sem)], [422, "access_scope_required"], sem.texto);
     assert.equal(await contagemDePessoas(), antes, "nada nasce sem alcance");
 
     const noA = await chamar(adminPessoa, "POST", "/users/access-grants", {
-      name: `Tecnico do A ${tag}`, email, ...corpoComAlcance(emA()),
+      name: `Tecnico do A ${tag}`, email, cpf: CPF, ...corpoComAlcance(emA()),
     });
     assert.equal(noA.status, 201, noA.texto);
     const criado = noA.corpo.data.user as Json;
@@ -271,7 +295,7 @@ if (!connectionString) {
     assert.deepEqual(await linhas(criado.id), [`YARD:${patioA}`]);
 
     const noB = await chamar(gestorA, "POST", "/users/access-grants", {
-      name: `Tecnico do B ${tag}`, email, ...corpoComAlcance(emB()),
+      name: `Tecnico do B ${tag}`, email, cpf: CPF, ...corpoComAlcance(emB()),
     });
     assert.deepEqual([noB.status, motivo(noB)], [403, "scope_not_grantable"], noB.texto);
   });

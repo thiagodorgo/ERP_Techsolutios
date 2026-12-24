@@ -21,6 +21,7 @@ import {
 } from "../services/user-access-scope.service.js";
 import { assignableRolesFor, targetNotManageableError } from "../services/tenant-admin-guard.js";
 import { CoreSaasError, type AuthenticatedActor, type UpdateUserInput, type User, type UserStatus } from "../types/core-saas.types.js";
+import { isValidCpf } from "../../parties/party.validators.js";
 import {
   handleAsyncRoute,
   readRouteParam,
@@ -31,6 +32,20 @@ import {
 // B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
 const CREATION_SCOPE_TYPES = new Set(["ORGANIZATION", "BRANCH", "YARD"]);
+
+// B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo. Aceita máscara
+// (a rota normaliza para 11 dígitos) e valida os dígitos verificadores com o mesmo `isValidCpf` canônico das partes.
+// Ausente ou inválido: 422 e a pessoa não nasce; o CPF nunca volta na resposta nem vai ao log.
+function readCpf(body: Record<string, unknown>): string {
+  const cpf = (typeof body.cpf === "string" ? body.cpf : "").replace(/\D/g, "");
+  if (!cpf) {
+    throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "cpf_required", "O CPF é obrigatório para criar a pessoa.");
+  }
+  if (!isValidCpf(cpf)) {
+    throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "cpf_invalid", "O CPF informado é inválido.");
+  }
+  return cpf;
+}
 
 function parseCreationScopes(body: Record<string, unknown>): ReturnType<typeof parseUserAccessScopesPayload> | undefined {
   if (body.scopes === undefined) return undefined;
@@ -151,11 +166,13 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       // B-USUARIOS-POR-PATIO F2 — o alcance na criação (empresa inteira, filial ou pátio). O gestor só concede o que alcança.
       const scopes = parseCreationScopes(body);
       if (scopes) await assertMayGrantCreationScopes(actor, scopes);
+      const cpf = readCpf(body);
       const user = await service.createUser(
         {
           tenantId: actor.tenantId,
           name: readString(body.name),
           email: readString(body.email),
+          cpf,
           roles: readStringArray(body.roles),
           branchIds: readStringArray(body.branchIds),
           status: body.status === "inactive" ? "inactive" : undefined,
@@ -189,11 +206,13 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       const body = request.body as Record<string, unknown>;
       const scopes = parseCreationScopes(body);
       if (scopes) await assertMayGrantCreationScopes(actor, scopes);
+      const cpf = readCpf(body);
       const result = await service.grantUserAccess(
         {
           tenantId: actor.tenantId,
           name: readString(body.name),
           email: readString(body.email),
+          cpf,
           ...(scopes !== undefined ? { scopes } : {}),
         },
         actor,

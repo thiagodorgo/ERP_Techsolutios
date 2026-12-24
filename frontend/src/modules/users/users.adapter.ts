@@ -1,4 +1,5 @@
 import { resolveFrontendRoles } from "../auth/auth.adapter";
+import { normalizeDigits } from "../../lib/mascaras-br";
 import { ORGANIZATION_VIEW_MODULE_KEY, ORGANIZATION_VIEW_READ_KEYS, type OrganizationViewModule } from "./organization-view.reach";
 import type {
   CreatedUserResult,
@@ -396,7 +397,9 @@ export function computeUserTotals(items: readonly User[]): UserTotals {
 }
 
 // ── Validação de formulário ───────────────────────────────────────────────────
-export function validateUser(input: { name?: string; email?: string; roles?: readonly string[] }, options: { isEdit?: boolean } = {}): UserFieldError[] {
+// B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — o CPF é OBRIGATÓRIO só na criação (na edição a
+// pessoa já tem CPF gravado e a tela não o mostra). O servidor valida os dígitos verificadores; aqui só o formato.
+export function validateUser(input: { name?: string; email?: string; cpf?: string; roles?: readonly string[] }, options: { isEdit?: boolean } = {}): UserFieldError[] {
   const errors: UserFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -408,6 +411,10 @@ export function validateUser(input: { name?: string; email?: string; roles?: rea
     const email = (input.email ?? "").trim();
     if (!email) errors.push({ field: "email", message: "E-mail é obrigatório." });
     else if (email.length > EMAIL_MAX || !isEmail(email)) errors.push({ field: "email", message: "E-mail inválido." });
+
+    const cpf = normalizeDigits(input.cpf);
+    if (!cpf) errors.push({ field: "cpf", message: "CPF é obrigatório." });
+    else if (cpf.length !== 11) errors.push({ field: "cpf", message: "CPF inválido. Use os 11 dígitos." });
   }
 
   if (!input.roles || input.roles.length === 0) errors.push({ field: "roles", message: "Selecione ao menos um perfil de acesso." });
@@ -450,6 +457,9 @@ const GRANT_REASON_MESSAGE: Record<string, string> = {
   login_not_found_in_group: "Não há login com este e-mail no grupo.",
   login_ambiguous_in_group: "Há mais de um login com este e-mail no grupo. Fale com o gestor do grupo.",
   user_email_conflict: "Este e-mail já tem usuário neste pátio.",
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS).
+  cpf_required: "CPF é obrigatório.",
+  cpf_invalid: "CPF inválido. Confira os 11 dígitos.",
 };
 
 export function interpretAccessGrantError(error: unknown): string {
@@ -557,6 +567,17 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
     reason: "user_name_required",
     field: "name",
     message: "Nome é obrigatório.",
+  },
+  // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo.
+  cpf_required: {
+    reason: "cpf_required",
+    field: "cpf",
+    message: "CPF é obrigatório.",
+  },
+  cpf_invalid: {
+    reason: "cpf_invalid",
+    field: "cpf",
+    message: "CPF inválido. Confira os 11 dígitos.",
   },
   invalid_user_status: {
     reason: "invalid_user_status",

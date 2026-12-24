@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
+import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
 import { useUserYardOptions } from "../useUserYardOptions";
 import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
@@ -26,10 +27,17 @@ import { UserAccessScopeField } from "./UserAccessScopeField";
 const FIELD_ID: Record<string, string> = {
   name: "user-field-name",
   email: "user-field-email",
+  cpf: "user-field-cpf",
   roles: "user-field-roles",
   status: "user-field-status",
   scope: "user-field-scope",
 };
+
+// B-USUARIOS-POR-PATIO F2 — máscara do CPF no cadastro novo: digita, e o campo vira 000.000.000-00 (máx. 11 dígitos).
+function cpfInput(value: string): string {
+  const digits = normalizeDigits(value).slice(0, 11);
+  return formatDocumentBr(digits);
+}
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
@@ -90,6 +98,7 @@ export function UserFormModal({
   const isEdit = Boolean(user);
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
+  const [cpf, setCpf] = useState("");
   const [roles, setRoles] = useState<string[]>(user?.roles.filter((role) => role !== "organization_view") ?? []);
   const [status, setStatus] = useState<UserWritableStatus>(user?.status === "inactive" ? "inactive" : "active");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<UserField, string>>>({});
@@ -174,7 +183,7 @@ export function UserFormModal({
     setServerError(null);
     setEmailInGroup(null);
 
-    const draft = { name: name.trim(), email: email.trim(), roles };
+    const draft = { name: name.trim(), email: email.trim(), cpf: normalizeDigits(cpf), roles };
     const errors = validateUser(draft, { isEdit });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<UserField, string>>);
@@ -214,6 +223,7 @@ export function UserFormModal({
         const created = await createUser(context, {
           name: draft.name,
           email: draft.email,
+          cpf: draft.cpf,
           roles: draft.roles,
           status,
           scopes: creationScopes,
@@ -273,6 +283,20 @@ export function UserFormModal({
             disabled={isEdit}
             helper={isEdit ? "O e-mail não pode ser alterado." : undefined}
           />
+
+          {!isEdit ? (
+            <Field
+              id={FIELD_ID.cpf}
+              label="CPF"
+              required
+              value={cpf}
+              onChange={(value) => setCpf(cpfInput(value))}
+              error={fieldErrors.cpf}
+              maxLength={14}
+              autoComplete="off"
+              helper="Somente os 11 dígitos."
+            />
+          ) : null}
 
           <fieldset
             style={{ ...fieldsetStyle, ...fullWidth }}
