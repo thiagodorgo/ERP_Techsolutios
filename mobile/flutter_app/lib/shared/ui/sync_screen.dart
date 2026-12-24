@@ -308,7 +308,11 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   'Envio não confirmado · ${_domainLabel(c.type)}',
                               body: _creationConflictBody(
                                 c,
-                                _kCreationNotConfirmed,
+                                ExpenseSyncActionTypes.supported.contains(
+                                      c.type,
+                                    )
+                                    ? _kExpenseNotConfirmed
+                                    : _kCreationNotConfirmed,
                               ),
                               leftLabel: '',
                               rightLabel: 'Enviar de novo',
@@ -555,6 +559,9 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     return map;
   }
 }
+
+const _kExpenseNotConfirmed =
+    'O servidor não confirmou esta despesa. Ela continua guardada neste aparelho.';
 
 const _kCreationNotConfirmed =
     'O servidor não confirmou esta OS. Ela continua guardada neste aparelho.';
@@ -1023,7 +1030,9 @@ class _ActionRow extends StatelessWidget {
                 isYardChoiceConflict(action)
                     ? yardConflictText(action)
                     : isCreationWithoutServerVersion(action)
-                    ? _kCreationNotConfirmed
+                    ? (ExpenseSyncActionTypes.supported.contains(action.type)
+                          ? _kExpenseNotConfirmed
+                          : _kCreationNotConfirmed)
                     : action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,

@@ -70,6 +70,9 @@ bool isCreationWithoutServerVersion(SyncAction action) {
       !creationActionTypes.contains(action.type)) {
     return false;
   }
+  // A referência de um recibo de despesa pode pertencer a outra ação ou a
+  // outro relatório. O contrato do lote não comprova a identidade do item.
+  if (ExpenseSyncActionTypes.supported.contains(action.type)) return true;
   return _readServerVersion(action) == null;
 }
 

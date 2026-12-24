@@ -3,6 +3,11 @@
 // encerraria o único envio e o item sumiria do aparelho (ou, em dinheiro, ficaria "sincronizado" sem
 // nunca ter chegado). A lista de tipos de criação é FECHADA: família nova tem de ser listada de propósito.
 
+// ignore_for_file: depend_on_referenced_packages
+import 'dart:io';
+
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_routing.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
@@ -22,8 +27,72 @@ SyncAction _conflict(String type, {Map<String, Object?> payload = const {}}) =>
       lastSafeError: 'Conflito remoto exige decisão manual.',
     );
 
+// Todo tipo declarado no contrato precisa ser classificado deliberadamente.
+// Entradas/saídas legadas de estoque não têm produtor nem rota de envio.
+const _tiposSemProtecaoDeCriacao = <String>{
+  WorkOrderSyncActionTypes.statusUpdate,
+  WorkOrderSyncActionTypes.assign,
+  WorkOrderSyncActionTypes.approvalRequest,
+  WorkOrderSyncActionTypes.evidenceAttach,
+  WorkOrderSyncActionTypes.unableToStart,
+  WorkOrderSyncActionTypes.towIntake,
+  InventorySyncActionTypes.entryCreate,
+  InventorySyncActionTypes.exitCreate,
+  InventorySyncActionTypes.materialAdd,
+  InventorySyncActionTypes.materialRemove,
+  FieldDispatchSyncActionTypes.decision,
+};
+
+Set<String> _tiposNoContrato() {
+  final source = File('lib/core/network/api_contracts.dart').readAsStringSync();
+  final parsed = parseString(content: source, throwIfDiagnostics: true);
+  final result = <String>{};
+  var families = 0;
+  for (final declaration
+      in parsed.unit.declarations.whereType<ClassDeclaration>()) {
+    if (!declaration.name.lexeme.endsWith('SyncActionTypes')) continue;
+    families++;
+    for (final field in declaration.members.whereType<FieldDeclaration>()) {
+      if (!field.isStatic || !field.fields.isConst) continue;
+      for (final variable in field.fields.variables) {
+        final value = variable.initializer;
+        if (value is SetOrMapLiteral) continue;
+        if (value is! SimpleStringLiteral || value.value == null) {
+          fail(
+            'Tipo não literal em ${declaration.name.lexeme}.${variable.name.lexeme}; classifique-o explicitamente.',
+          );
+        }
+        expect(
+          result.add(value.value!),
+          isTrue,
+          reason: 'Tipo duplicado: ${value.value}',
+        );
+      }
+    }
+  }
+  expect(families, greaterThan(0), reason: 'Fonte de tipos não foi lida');
+  return result;
+}
+
 void main() {
   group('lista fechada de criações', () {
+    test('todo tipo do contrato tem classificação de proteção', () {
+      expect(
+        creationActionTypes.intersection(_tiposSemProtecaoDeCriacao),
+        isEmpty,
+      );
+      expect(
+        {...creationActionTypes}..remove(yardRunCreateActionType),
+        _tiposNoContrato().difference(_tiposSemProtecaoDeCriacao),
+      );
+      expect(
+        _tiposNoContrato().difference({
+          ...creationActionTypes,
+          ..._tiposSemProtecaoDeCriacao,
+        }),
+        isEmpty,
+      );
+    });
     test('cobre exatamente as famílias de criação do mandato', () {
       expect(creationActionTypes, {
         WorkOrderSyncActionTypes.create,
@@ -136,20 +205,17 @@ void main() {
       );
     });
 
-    test(
-      'despesa: payload_mismatch com result_ref mantém "Versão do gestor"',
-      () {
-        final action = _conflict(
-          ExpenseSyncActionTypes.reportCreate,
-          payload: {'result_ref': 'srv-rel-1'},
-        );
-        expect(isCreationWithoutServerVersion(action), isFalse);
+    test('despesa: referência não prova o relatório nem o item', () {
+      for (final type in ExpenseSyncActionTypes.supported) {
+        final action = _conflict(type, payload: {'result_ref': 'srv-rel-1'});
+        expect(isCreationWithoutServerVersion(action), isTrue, reason: type);
         expect(
-          resolveConflictAction(action, ConflictChoice.useServer).status,
-          SyncStatus.synced,
+          resolveConflictAction(action, ConflictChoice.useServer),
+          same(action),
+          reason: type,
         );
-      },
-    );
+      }
+    });
   });
 
   group('ação sem conflito', () {
