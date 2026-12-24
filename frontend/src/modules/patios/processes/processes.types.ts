@@ -159,6 +159,19 @@ export type ProcessExitAct = {
   /** Débito em aberto na saída, como o SERVIDOR o devolveu (texto decimal). A tela não calcula nem altera. */
   readonly debtOpenAmount: string | null;
   readonly termDocumentId: string | null;
+  /** O que o documento que autoriza a saída é (só na saída para outro destino). */
+  readonly authorizationDocumentKind: ExitDocumentKind | null;
+};
+
+/** O que o documento que autoriza a saída é, declarado por quem registra. Boa parte do servidor: "boletim só lem furto". */
+export type ExitDocumentKind = "RELEASE_DOCUMENT" | "WRITTEN_ORDER" | "POLICE_REPORT";
+
+/** Documento guardado do veículo (ofício/mandado) oferecido para escolher na saída; o tipo vem do metadado do anexo. */
+export type CustodyDocumentOption = {
+  readonly id: string;
+  readonly documentType: "oficio" | "mandado" | null;
+  readonly uploadedAt: string;
+  readonly uploadedByName: string | null;
 };
 
 export type OtherDestinationExitInput = {
@@ -169,6 +182,13 @@ export type OtherDestinationExitInput = {
   /** ISO 8601. */
   readonly exitAt: string;
   readonly reason: string;
+  /** Documento guardado do veículo + o que ele é + número + quem mandou/delegacia. O servidor confere o resto. */
+  readonly documentId: string;
+  readonly documentKind: ExitDocumentKind;
+  readonly authorityReference: string;
+  readonly issuerName?: string;
+  readonly issuerBody?: string;
+  readonly samePersonReason?: string;
 };
 
 export type JudicialExitInput = {

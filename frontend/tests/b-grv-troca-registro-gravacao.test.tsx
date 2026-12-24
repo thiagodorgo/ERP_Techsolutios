@@ -280,7 +280,9 @@ const mandados = (call: Call) => {
   return json(200, { items: entityId ? [mandadoOf(entityId)] : [] });
 };
 
-// "Outro destino" não se registra por esta janela (B-SAIDA-SEM-AUTORIZACAO): o que se digita e grava aqui é a ordem judicial.
+// "Registrar saída" tem duas escolhas: a ordem judicial (o que se digita e grava aqui) e o outro destino (B-SAIDA-SEM-
+// AUTORIZACAO, 3ª entrega), que exige documento guardado e o que ele é. O documento e o texto escolhidos no A não podem
+// ser gravados no B (ED-6).
 const EXIT = inDialog("Registrar saída do pátio", async (window) => {
   if (buttons(window, /Ordem judicial/).length > 0) await press(window, /Ordem judicial/);
   await type(field(window, /^Vara/), MARK);
@@ -290,7 +292,29 @@ const EXIT = inDialog("Registrar saída do pátio", async (window) => {
   await until(window, /Mandado anexado em/);
   await type(field(window, /Mandado anexado em/), "");
 });
-/** A ficha com o débito calculado e o mandado guardado: sem eles, a ordem judicial fica travada. */
+const DOC_A = { id: "doc-a", entityType: "custody_document", entityId: A, status: "stored", documentType: "oficio", fileName: "oficio.pdf", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null };
+const chooseDocument = async (root: MiniDomElement, id: string) => {
+  const el = elements(root, (node) => node.localName === "input" && node.getAttribute("data-documento-id") === id)[0];
+  assert.ok(el, `documento ${id} não listado na janela`);
+  await act(async () => (propsOf(el).onChange as () => void)());
+  await settle();
+};
+/** Outro destino: o documento, o número e o motivo ficam gravados no pedido; o servidor dublado aceita o ato. */
+const answerOtherExit = (call: Call): Response | undefined => {
+  if (call.method === "GET" && call.path.startsWith("/attachments")) return json(200, { items: [DOC_A] });
+  const exitMatch = call.method === "POST" ? /^\/impound-processes\/([^/?]+)\/exits$/.exec(call.path) : null;
+  if (exitMatch) {
+    return json(201, { data: { id: "exit-a", processId: exitMatch[1], kind: "OTHER_DESTINATION", destinationType: "AUTHORITY", destinationLabel: "Órgão público", destinationRef: null, destinationYardId: null, exitAt: "2026-12-18T12:00:00.000Z", recordedAt: "2026-12-18T12:00:01.000Z", reason: MARK, courtCaseNumber: null, courtName: null, officerName: null, orderReference: null, debtOpenAmount: null, termDocumentId: null, authorizationDocumentKind: "RELEASE_DOCUMENT" } });
+  }
+  return custody(call);
+};
+const OTHER_EXIT = inDialog("Registrar saída do pátio", async (window) => {
+  if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
+  await chooseDocument(window, DOC_A.id);
+  await type(field(window, /^Número do documento/), MARK);
+  await type(field(window, /^Motivo da saída/), "123");
+});
+/** A ficha com o débito calculado: sem ele, a ordem judicial fica travada. */
 const custodyWithDebt = (call: Call) =>
   call.method === "GET" && /^\/impound-processes\/[^/]+\/charges\/statement/.test(call.path)
     ? json(200, { data: { processId: call.path.split("/")[2], lines: [], total: "150.00", paid: "0.00", paidTotal: "0.00", balance: "150.00", currency: "BRL" } })
@@ -311,6 +335,7 @@ const ACTIONS: readonly Action[] = [
   { name: "registrar pessoa", ...dossier, ...opened(/^Registrar proprietário/, PERSON) },
   { name: "lançar valor", ...dossier, ...opened(/Lançar encargo manual/, CHARGE) },
   { name: "registrar saída", ...dossier, answer: custodyWithDebt, ...opened(/^Registrar saída/, EXIT) },
+  { name: "registrar saída para outro destino com documento", ...dossier, answer: answerOtherExit, ...opened(/^Registrar saída/, OTHER_EXIT) },
   {
     name: "anular",
     ...dossier,
@@ -334,24 +359,27 @@ const ACTIONS: readonly Action[] = [
   },
 ];
 
-// B-SAIDA-SEM-AUTORIZACAO: "Outro destino" ainda não tem campo nesta janela. Quando os campos de documento voltarem (3ª
-// entrega), a autorização e o documento escolhidos no A entram em ACTIONS, como os outros.
-test("T-05b outro destino aberto no A fecha ao trocar para o B e não envia nada", async () => {
-  answer = custodyWithDebt;
+// B-SAIDA-SEM-AUTORIZACAO (ED-6): o outro destino já tem os campos de documento e autorização. O documento e o texto
+// escolhidos no A não podem ser gravados no B: a janela fecha na troca e nenhum pedido sai.
+test("T-05b outro destino com documento aberto no A fecha ao trocar para o B e não envia nada", async () => {
+  answer = answerOtherExit;
   await withApp(dossier.address(A), async (page) => {
     await until(page, dossier.shown(A));
     await settle();
     await press(page, /^Registrar saída/);
     const window = dialog(page, "Registrar saída do pátio")!;
     if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
-    assert.match(seen(window), /exige documento anexado/);
-    assert.deepEqual([byTag(window, "input").length, byTag(window, "textarea").length, byTag(window, "select").length], [0, 0, 0]);
-    await submit(window);
+    assert.ok(elements(window, (el) => el.getAttribute("data-campo") === "destinationType")[0], "o formulário do outro destino abre");
+    await chooseDocument(window, DOC_A.id);
+    await type(field(window, /^Número do documento/), MARK);
+    await type(field(window, /^Motivo da saída/), MARK);
+    assert.equal(typedOnScreen(page).length, 2, "o A ficou com número e motivo digitados");
     await move(dossier.address(B));
     await until(page, dossier.shown(B));
     await settle();
     assert.equal(dialog(page, "Registrar saída do pátio"), undefined, "a janela do A continuou aberta");
-    assert.deepEqual(writes, []);
+    assert.equal(typedOnScreen(page).length, 0, "o texto do A continuou na tela do B");
+    assert.deepEqual(writes, [], "o documento ou o texto do A foi gravado no B");
   });
 });
 
@@ -400,7 +428,7 @@ test("T-05c o mandado escolhido no A não fica escolhido no B", async () => {
   });
 });
 
-test("T-05 texto digitado no A não é gravado no B: corrigir dados, registrar pessoa, lançar valor, registrar saída, anular, cancelar ordem de serviço, módulos", async (t) => {
+test("T-05 texto digitado no A não é gravado no B: corrigir dados, registrar pessoa, lançar valor, registrar saída (judicial e outro destino), anular, cancelar ordem de serviço, módulos", async (t) => {
   for (const action of ACTIONS) {
     await t.test(action.name, async () => {
       answer = action.answer;

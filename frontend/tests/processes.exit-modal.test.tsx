@@ -72,6 +72,7 @@ const MANDADO = { id: "mand-1", entityType: "custody_document", entityId: PROCES
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };
 const calls: Call[] = [];
 let response: { status: number; body: unknown } = { status: 201, body: {} };
+let custodyDocuments: ReadonlyArray<{ id: string; documentType?: string; uploadedAt?: string; uploadedByName?: string | null; status?: string }> = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function actBody(kind: "OTHER_DESTINATION" | "JUDICIAL") {
@@ -93,24 +94,41 @@ function actBody(kind: "OTHER_DESTINATION" | "JUDICIAL") {
       orderReference: kind === "JUDICIAL" ? "Mandado 77" : null,
       debtOpenAmount: kind === "JUDICIAL" ? SERVER_DEBT_ON_EXIT : null,
       termDocumentId: kind === "JUDICIAL" ? "doc-termo" : null,
+      authorizationDocumentKind: kind === "OTHER_DESTINATION" ? "RELEASE_DOCUMENT" : null,
     },
   };
+}
+
+/** O mesmo `GET /attachments?…` alimenta as DUAS listas da janela: `useEntityAttachments` (ordem judicial, que espera o
+    mandado guardado) e `listCustodyDocuments` (outro destino, que espera `custodyDocuments`). O MANDADO judicial entra
+    SEMPRE (o filtro por tipo o esconde das listas do outro destino quando o tipo não é aceito); `custodyDocuments` é o
+    extra que cada teste do outro destino define. */
+function attachmentsItems(): readonly unknown[] {
+  return [MANDADO, ...custodyDocuments];
 }
 
 function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
-    calls.push({ method: init?.method ?? "GET", url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
+    const isForm = init?.body instanceof FormData;
+    calls.push({
+      method: init?.method ?? "GET",
+      url,
+      body: isForm ? { __form_data: true } : init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null,
+    });
+    if (url.startsWith("/attachments")) {
+      if ((init?.method ?? "GET") === "POST") return json(200, { data: { id: "doc-novo", entityType: "custody_document", entityId: PROCESS.id, status: "stored" } });
+      return json(200, { items: attachmentsItems() });
+    }
     if (url.startsWith("/yards")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
-    if (url.startsWith("/attachments?")) return json(200, { items: [MANDADO] });
     return json(response.status, response.body);
   }) as typeof fetch;
 }
 
 type Mounted = { container: MiniDomNode; done: unknown[]; unmount: () => Promise<void> };
 
-async function mount(props: { canOther?: boolean; canJudicial: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C" }): Promise<Mounted> {
+async function mount(props: { canOther?: boolean; canJudicial: boolean; canAttach?: boolean; debtBalance: string | null; status?: string; initialKind?: "other" | "judicial"; appearance?: "A" | "B" | "C" }): Promise<Mounted> {
   installFetch();
   const done: unknown[] = [];
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -122,6 +140,7 @@ async function mount(props: { canOther?: boolean; canJudicial: boolean; debtBala
         context: CONTEXT,
         canOther: props.canOther ?? true,
         canJudicial: props.canJudicial,
+        canAttach: props.canAttach ?? false,
         debtBalance: props.debtBalance,
         currency: "BRL",
         initialKind: props.initialKind,
@@ -168,6 +187,14 @@ async function press(el: MiniDomElement | undefined) {
   await settle();
 }
 
+async function chooseDocument(container: MiniDomNode, id: string) {
+  const el = elements(container, (node) => node.localName === "input" && node.getAttribute("data-documento-id") === id)[0];
+  assert.ok(el, `radio do documento ${id}`);
+  const onChange = propsOf(el).onChange as ((ev: unknown) => void) | undefined;
+  await act(async () => onChange?.({}));
+  await settle();
+}
+
 const posts = () => calls.filter((call) => call.method === "POST");
 
 /** Os quatro papéis, com as chaves que cada um tem de verdade para sair com o veículo. */
@@ -210,26 +237,139 @@ test("a tela so oferece o que o servidor aceita (o plantao abre direto na ordem 
   }
 });
 
-test("a tela so oferece o que o servidor aceita (outro destino explica e nao envia)", async () => {
+test("outro destino envia o contrato do servidor (caminho inteiro na tela)", async () => {
   response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
   for (const appearance of ["A", "B", "C"] as const) {
-    for (const canJudicial of [true, false]) {
-      const m = await mount({ canJudicial, debtBalance: STATEMENT_BALANCE, appearance });
-      try {
-        const shown = text(m.container);
-        assert.match(shown, /exige documento anexado/);
-        assert.match(shown, /liberação do veículo/, "diz onde fica o reparo");
-        assert.match(shown, /Gestor de unidade/, "e a quem pedir a troca de pátio");
-        assert.doesNotMatch(shown, /release|impound|SAME_TENANT|undefined/);
-        assert.equal(field(m.container, "reason"), undefined, "ninguém preenche para ser recusado");
-        assert.equal(propsOf(submitButton(m.container)!).disabled, true);
+    const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE, appearance });
+    try {
+      assert.ok(field(m.container, "destinationType"), `${appearance}: o formulário de outro destino abre`);
+      assert.ok(field(m.container, "documentKind"), `${appearance}: o tipo do documento é declarado`);
+      assert.ok(field(m.container, "authorityReference"), `${appearance}: o número é pedido`);
+      assert.ok(field(m.container, "reason"), `${appearance}: o motivo da saída é pedido`);
+      assert.doesNotMatch(text(m.container), /Ordem judicial/, "sem a escolha quando a pessoa só autoriza");
+
+      await chooseDocument(m.container, "doc-1");
+      await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+      await type(field(m.container, "reason"), "Veículo reivindicado pelo órgão");
+      await type(field(m.container, "exitAt"), "2026-12-01T09:30");
+      await submit(m.container);
+
+      if (appearance === "B") {
+        assert.equal(posts().length, 0, "a B mostra o passo de conferir antes de enviar");
+        assert.ok(elements(m.container, (el) => el.getAttribute("data-passo") === "conferir")[0]);
+        await press(elements(m.container, (el) => el.localName === "button" && text(el).includes("Voltar"))[0]);
         await submit(m.container);
-        assert.equal(posts().length, 0, `${appearance}: nada sai da tela`);
-        assert.equal(/Ordem judicial/.test(shown), canJudicial);
-      } finally {
-        await m.unmount();
+        await submit(m.container);
       }
+
+      const sent = posts();
+      assert.equal(sent.length, 1, `${appearance}: um envio`);
+      assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/exits`);
+      const body = sent[0]!.body as Record<string, unknown>;
+      assert.deepEqual(Object.keys(body).sort(), ["authority_reference", "destination_type", "document_id", "document_kind", "exit_at", "reason"], "o corpo exato do contrato");
+      assert.equal(body.destination_type, "AUTHORITY");
+      assert.equal(body.document_id, "doc-1");
+      assert.equal(body.document_kind, "RELEASE_DOCUMENT");
+      assert.equal(body.authority_reference, "Ofício 123/2026");
+      assert.equal(m.done.length, 1, `${appearance}: o ato chega à ficha (o carro saiu)`);
+      const act = m.done[0] as { authorizationDocumentKind: string | null };
+      assert.equal(act.authorizationDocumentKind, "RELEASE_DOCUMENT", "a resposta diz o que o documento é");
+    } finally {
+      await m.unmount();
     }
+  }
+});
+
+test("outro destino: furto exige o boletim com número e delegacia", async () => {
+  response = { status: 201, body: { ...actBody("OTHER_DESTINATION"), data: { ...actBody("OTHER_DESTINATION").data, destinationType: "THEFT_REPORT", destinationLabel: "Comunicação de furto", authorizationDocumentKind: "POLICE_REPORT" } } };
+  custodyDocuments = [{ id: "doc-b", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    await type(field(m.container, "destinationType"), "THEFT_REPORT");
+    assert.ok(field(m.container, "authorityReference"), "número do boletim");
+    assert.ok(field(m.container, "issuerBody"), "delegacia aparece no furto");
+    assert.equal(field(m.container, "issuerName"), undefined, "quem mandou não aparece no furto");
+    assert.match(text(m.container), /Boletim de furto/);
+    assert.equal(field(m.container, "documentKind"), undefined, "o tipo não é escolhido: furto é boletim");
+
+    await chooseDocument(m.container, "doc-b");
+    await type(field(m.container, "authorityReference"), "BO 456/2026");
+    await type(field(m.container, "issuerBody"), "Delegacia Central");
+    await type(field(m.container, "reason"), "Furto comunicado pelo proprietário");
+    await submit(m.container);
+
+    const sent = posts();
+    assert.equal(sent.length, 1);
+    const body = sent[0]!.body as Record<string, unknown>;
+    assert.equal(body.destination_type, "THEFT_REPORT");
+    assert.equal(body.document_kind, "POLICE_REPORT");
+    assert.equal(body.issuer_body, "Delegacia Central");
+    assert.equal("issuer_name" in body, false);
+    assert.equal(m.done.length, 1);
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("outro destino: ordem escrita envia quem mandou e o órgão", async () => {
+  response = { status: 201, body: { ...actBody("OTHER_DESTINATION"), data: { ...actBody("OTHER_DESTINATION").data, authorizationDocumentKind: "WRITTEN_ORDER" } } };
+  custodyDocuments = [{ id: "doc-o", documentType: "mandado", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: "350.00" });
+  try {
+    await type(field(m.container, "documentKind"), "WRITTEN_ORDER");
+    assert.ok(field(m.container, "issuerName"), "quem mandou aparece na ordem escrita");
+    assert.ok(field(m.container, "issuerBody"), "o órgão aparece na ordem escrita");
+
+    await chooseDocument(m.container, "doc-o");
+    await type(field(m.container, "authorityReference"), "Ordem 9/2026");
+    await type(field(m.container, "issuerName"), "Delegado Exemplo");
+    await type(field(m.container, "issuerBody"), "Delegacia de Trânsito");
+    await type(field(m.container, "reason"), "Ordem escrita recebida");
+    await submit(m.container);
+
+    const sent = posts();
+    assert.equal(sent.length, 1);
+    const body = sent[0]!.body as Record<string, unknown>;
+    assert.equal(body.document_kind, "WRITTEN_ORDER");
+    assert.equal(body.issuer_name, "Delegado Exemplo");
+    assert.equal(body.issuer_body, "Delegacia de Trânsito");
+    assert.equal(m.done.length, 1);
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("outro destino: recusa do servidor vira frase clara e nada muda", async () => {
+  response = { status: 409, body: { error: { code: "ERR", reason: "exit_debts_unsettled", message: "x" } } };
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: "350.00" });
+  try {
+    await chooseDocument(m.container, "doc-1");
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Veículo reivindicado pelo órgão");
+    await submit(m.container);
+    assert.equal(m.done.length, 0, "nenhum ato registrado");
+    assert.match(text(m.container), /Há valor a pagar/, "a recusa fala o que fazer em português");
+    assert.match(text(m.container), /Nada foi alterado/);
+    assert.equal(posts().length, 1, "a tentativa chegou ao servidor");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("outro destino: documentação obrigatória não sai sem o documento escolhido", async () => {
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Veículo reivindicado pelo órgão");
+    await submit(m.container);
+    assert.equal(posts().length, 0, "sem documento, nada sai da tela");
+    assert.match(text(m.container), /Escolha ou anexe o documento/);
+  } finally {
+    await m.unmount();
   }
 });
 
@@ -410,9 +550,8 @@ test("T-15f As 3 aparências do modal: A e C registram direto, B confere antes",
   }
 });
 
-// B-SAIDA-JUDICIAL-MANDADO (cap1177) — a janela tem muitos campos e o corpo rola dentro do modal grande; o rodapé com o
-// botão de registrar fica PREGADO (sticky, `.exit-process-footer`) para o botão nunca sumir da vista (regra do dono:
-// botão sem precisar rolar). O teste prende a marcação que o CSS usa.
+// B-SAIDA-JUDICIAL-MANDADO (cap1177) — o rodapé com o botão de registrar fica PREGADO (sticky, `.exit-process-footer`) para
+// o botão nunca sumir da vista (regra do dono: botão sem precisar rolar). O teste prende a marcação que o CSS usa.
 test("T-15g o rodapé da janela fica pregado para o botão de registrar não sumir ao rolar", async () => {
   response = { status: 201, body: actBody("JUDICIAL") };
   for (const appearance of ["A", "B", "C"] as const) {
@@ -425,5 +564,97 @@ test("T-15g o rodapé da janela fica pregado para o botão de registrar não sum
     } finally {
       await m.unmount();
     }
+  }
+});
+test("o motivo de autorizar sozinho só aparece quando o servidor exigir (release_second_person_required), com foco e sem perder o digitado", async () => {
+  custodyDocuments = [{ id: "doc-1", documentType: "oficio", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" }];
+  response = { status: 409, body: { error: { code: "ERR", reason: "release_second_person_required", message: "x" } } };
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    // Por padrão o campo não aparece.
+    assert.equal(field(m.container, "samePersonReason"), undefined, "some por padrão");
+
+    await chooseDocument(m.container, "doc-1");
+    await type(field(m.container, "authorityReference"), "Ofício 123/2026");
+    await type(field(m.container, "reason"), "Veículo reivindicado");
+    await submit(m.container);
+    assert.equal(m.done.length, 0, "sem o motivo, o servidor recusa e nada sai");
+
+    // A recusa revela o campo, com a frase do servidor e o foco nele.
+    assert.ok(field(m.container, "samePersonReason"), "aparece com a recusa do servidor");
+    assert.match(text(m.container), /motivo escrito/, "a frase do servidor");
+    assert.equal(dom.doc.activeElement, field(m.container, "samePersonReason"), "o foco vai para o campo");
+    // O que já foi digitado não se perdeu.
+    assert.equal(propsOf(field(m.container, "authorityReference")!).value, "Ofício 123/2026");
+
+    // Preenche o motivo e reenvia: o servidor aceita e o motivo vai no corpo do contrato.
+    response = { status: 201, body: actBody("OTHER_DESTINATION") };
+    await type(field(m.container, "samePersonReason"), "Conferi sozinho por falta de segundo");
+    await submit(m.container);
+    const sent = posts();
+    assert.equal(sent.length, 2, "uma tentativa recusada e uma aceita");
+    assert.equal((sent[1]!.body as Record<string, unknown>).same_person_reason, "Conferi sozinho por falta de segundo");
+    assert.equal(m.done.length, 1, "com o motivo, o ato chega à ficha");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("a lista de documentos guardados distingue um do outro: tipo, data e hora e quem guardou", async () => {
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [
+    { id: "doc-a", documentType: "oficio", uploadedAt: "2026-12-18T10:15:00.000Z", uploadedByName: "Maria", status: "stored" },
+    { id: "doc-b", documentType: "oficio", uploadedAt: "2026-12-19T14:40:00.000Z", uploadedByName: "Maria", status: "stored" },
+  ];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    const lineA = elements(m.container, (el) => el.getAttribute("data-documento-linha") === "doc-a")[0];
+    const lineB = elements(m.container, (el) => el.getAttribute("data-documento-linha") === "doc-b")[0];
+    assert.ok(lineA && lineB, "as duas linhas aparecem");
+    const ta = text(lineA!);
+    const tb = text(lineB!);
+    assert.match(ta, /Ofício/, "o tipo");
+    assert.match(ta, /Maria/, "quem guardou");
+    assert.match(ta, /18\/12\/2026/, "data e hora do primeiro");
+    assert.match(tb, /19\/12\/2026/, "data e hora do segundo");
+    assert.notEqual(ta, tb, "dois ofícios da mesma pessoa não ficam iguais na lista");
+  } finally {
+    await m.unmount();
+  }
+});
+
+test("trocar o destino para furto limpa o documento incompatível (mandado não vira boletim)", async () => {
+  response = { status: 201, body: actBody("OTHER_DESTINATION") };
+  custodyDocuments = [
+    { id: "doc-mandado", documentType: "mandado", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null, status: "stored" },
+    { id: "doc-oficio", documentType: "oficio", uploadedAt: "2026-12-18T10:05:00.000Z", uploadedByName: null, status: "stored" },
+  ];
+  const m = await mount({ canJudicial: false, canAttach: true, debtBalance: STATEMENT_BALANCE });
+  try {
+    await chooseDocument(m.container, "doc-mandado");
+    await type(field(m.container, "destinationType"), "THEFT_REPORT");
+    // O mandado some da lista do furto (só ofício) e a escolha é limpa.
+    assert.equal(elements(m.container, (el) => el.getAttribute("data-documento-id") === "doc-mandado")[0], undefined, "o mandado não é oferecido no furto");
+    assert.ok(elements(m.container, (el) => el.getAttribute("data-documento-id") === "doc-oficio")[0], "o ofício é oferecido no furto");
+
+    // Sem documento compatível escolhido, a validação volta a pedir documento (nada sai da tela).
+    await type(field(m.container, "authorityReference"), "BO 456/2026");
+    await type(field(m.container, "issuerBody"), "Delegacia Central");
+    await type(field(m.container, "reason"), "Furto comunicado");
+    await submit(m.container);
+    assert.equal(posts().length, 0, "sem documento compatível, nada sai");
+    assert.match(text(m.container), /Escolha ou anexe o documento/);
+
+    // Escolhe o ofício e envia: o document_id é o ofício, NUNCA o mandado.
+    await chooseDocument(m.container, "doc-oficio");
+    await submit(m.container);
+    const sent = posts();
+    assert.equal(sent.length, 1);
+    const body = sent[0]!.body as Record<string, unknown>;
+    assert.equal(body.document_id, "doc-oficio");
+    assert.equal(body.document_kind, "POLICE_REPORT");
+    assert.equal(m.done.length, 1);
+  } finally {
+    await m.unmount();
   }
 });
