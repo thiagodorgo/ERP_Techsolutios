@@ -406,6 +406,8 @@ export type ProcessExit = {
   readonly courtName?: string;
   readonly officerName?: string;
   readonly orderReference?: string;
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado que sustenta a saída judicial; ausente = ato antigo ("sem mandado anexado").
+  readonly orderDocumentId?: string;
   readonly debtOpenAmount?: string;
   readonly debtSnapshot?: CanonicalValue | null;
   readonly authorization?: ExitAuthorization;
@@ -457,6 +459,8 @@ export type JudicialExitInput = {
   readonly officerName: string;
   readonly officerFunctionalId: string;
   readonly orderReference: string;
+  // B-SAIDA-JUDICIAL-MANDADO — id do mandado (custody_document, guardado, desta passagem). Obrigatório.
+  readonly orderDocumentId: string;
   readonly exitAt: Date;
   readonly debtOpenAmount: string;
   readonly debtSnapshot: CanonicalValue;

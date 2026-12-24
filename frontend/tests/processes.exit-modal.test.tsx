@@ -66,6 +66,9 @@ const PROCESS = {
 const STATEMENT_BALANCE = "1234.50";
 const SERVER_DEBT_ON_EXIT = "987.65";
 
+/** O mandado guardado que `GET /attachments` devolve para a saída judicial (B-SAIDA-JUDICIAL-MANDADO). */
+const MANDADO = { id: "mand-1", entityType: "custody_document", entityId: PROCESS.id, fileName: "mandado.pdf", contentType: "application/pdf", sizeBytes: 100, status: "stored", documentType: "mandado", uploadedAt: "2026-12-18T11:00:00.000Z" };
+
 type Call = { readonly method: string; readonly url: string; readonly body: Record<string, unknown> | null };
 const calls: Call[] = [];
 let response: { status: number; body: unknown } = { status: 201, body: {} };
@@ -100,6 +103,7 @@ function installFetch() {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push({ method: init?.method ?? "GET", url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
     if (url.startsWith("/yards")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
+    if (url.startsWith("/attachments?")) return json(200, { items: [MANDADO] });
     return json(response.status, response.body);
   }) as typeof fetch;
 }
@@ -220,7 +224,7 @@ test("a tela so oferece o que o servidor aceita (outro destino explica e nao env
         assert.equal(field(m.container, "reason"), undefined, "ninguém preenche para ser recusado");
         assert.equal(propsOf(submitButton(m.container)!).disabled, true);
         await submit(m.container);
-        assert.equal(calls.length, 0, `${appearance}: nada sai da tela`);
+        assert.equal(posts().length, 0, `${appearance}: nada sai da tela`);
         assert.equal(/Ordem judicial/.test(shown), canJudicial);
       } finally {
         await m.unmount();
@@ -235,7 +239,7 @@ test("a tela so oferece o que o servidor aceita (cada recusa explicada)", async 
   for (const [reason, status] of [
     ["exit_authorization_required", 403], ["repair_uses_release_flow", 409], ["yard_transfer_unavailable", 409], ["authority_reference_required", 422],
     ["release_document_required", 422], ["exit_document_kind_mismatch", 422], ["order_issuer_required", 422], ["police_report_station_required", 422],
-    ["police_report_is_seizure_number", 422], ["release_second_person_required", 409], ["exit_debts_unsettled", 409], ["exit_no_charges_posted", 409],
+    ["police_report_is_seizure_number", 422], ["release_second_person_required", 409], ["exit_debts_unsettled", 409], ["exit_no_charges_posted", 409], ["judicial_order_document_required", 422],
     ["charges_missing", 409], ["exit_blocked_by_renajud", 409],
   ] as const) {
     const message = processExitErrorMessage(reason, status);
@@ -293,10 +297,20 @@ test("T-15d 403 e 409 do servidor: aviso de que nada mudou, nenhum ato, nenhum g
   }
 });
 
+async function selectMandado(container: MiniDomNode) {
+  const radio = elements(container, (el) => el.localName === "input" && propsOf(el).type === "radio" && propsOf(el).name === "mandado")[0];
+  assert.ok(radio, "mandado guardado para escolher");
+  const onChange = propsOf(radio).onChange as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onChange, "function");
+  await act(async () => onChange!({}));
+  await settle();
+}
+
 async function fillOrder(container: MiniDomNode) {
   for (const [name, value] of [
     ["courtCaseNumber", "0001234-56.2026.8.26.0100"], ["courtName", "1ª Vara Cível"], ["officerName", "Oficial de teste"], ["officerFunctionalId", "MAT-123"], ["orderReference", "Mandado 77"],
   ] as const) await type(field(container, name), value);
+  await selectMandado(container);
 }
 
 test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito mostrado é o texto do servidor", async () => {
@@ -337,7 +351,7 @@ test("T-15e Ordem judicial: trava sem débito calculado e em bloqueio; o débito
     const sent = posts();
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.url, `/impound-processes/${PROCESS.id}/judicial-exit`);
-    assert.deepEqual(Object.keys(sent[0]!.body!).sort(), ["court_case_number", "court_name", "exit_at", "officer_functional_id", "officer_name", "order_reference"]);
+    assert.deepEqual(Object.keys(sent[0]!.body!).sort(), ["court_case_number", "court_name", "document_id", "exit_at", "officer_functional_id", "officer_name", "order_reference"]);
     assert.equal(sent[0]!.body!.officer_functional_id, "MAT-123");
     assert.equal(sent[0]!.body!.exit_at, new Date("2026-12-01T09:30").toISOString());
     assert.equal(/1234[.,]5|987[.,]65/.test(JSON.stringify(sent[0]!.body)), false, "a tela não envia valor de dinheiro");

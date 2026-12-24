@@ -16,7 +16,7 @@ import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prism
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { authorizedExit, exitAuthorization } from "./helpers/exit-authorization.js";
+import { authorizedExit, exitAuthorization, judicialMandado } from "./helpers/exit-authorization.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F1) — T-22: veículo do sistema antigo não sai sem conferência, e o conferido sai com as
 // diárias até o instante. Semeadura própria (banco só migrado); papel SEM contorno de RLS.
@@ -298,6 +298,7 @@ if (!url) {
       const result = await judicial.exitByCourtOrder(actor, process!, {
         court_case_number: "0001234-56.2026.8.26.0100", court_name: "1ª Vara Cível", officer_name: "Oficial de Justiça",
         officer_functional_id: "FUNC-1", order_reference: "Ofício 1/2026", exit_at: new Date().toISOString(),
+        ...(await judicialMandado({ tenantId }, ordered.id, admin)),
       });
       assert.equal(result.process.status, "RELEASED_BY_COURT", origin);
       assert.equal(result.exit.debtOpenAmount, "270.00", origin);

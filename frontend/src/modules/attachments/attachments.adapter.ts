@@ -81,6 +81,7 @@ function adaptOne(raw: unknown): { view: AttachmentView; sortMs: number } | null
     sizeBytes: toSizeBytes(row.sizeBytes),
     status: toStatus(row.status),
     downloadPath: nonEmptyString(row.downloadPath),
+    documentType: nonEmptyString(row.documentType) ?? null,
     uploadedByName: nonEmptyString(row.uploadedByName) ?? undefined,
     uploadedAt: date ? formatWhen(date) : "—",
   };

@@ -16,6 +16,7 @@ import {
   type ImpoundExitKind,
   IMPOUND_EXIT_KINDS,
 } from "./impound.types.js";
+import { judicialOrderDocumentRequired } from "./impound-exit-authorization.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
 
@@ -425,8 +426,11 @@ export type JudicialExitDraft = {
   readonly officerName: string;
   readonly officerFunctionalId: string;
   readonly orderReference: string;
+  readonly documentId: string;
   readonly exitAt: Date;
 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseJudicialExitBody(body: Record<string, unknown>): JudicialExitDraft {
   const courtCaseNumber = assertNonEmptyString(body.court_case_number ?? body.courtCaseNumber, "court_case_number", 160);
@@ -434,8 +438,11 @@ export function parseJudicialExitBody(body: Record<string, unknown>): JudicialEx
   const officerName = assertNonEmptyString(body.officer_name ?? body.officerName, "officer_name", 160);
   const officerFunctionalId = assertNonEmptyString(body.officer_functional_id ?? body.officerFunctionalId, "officer_functional_id", 80);
   const orderReference = assertNonEmptyString(body.order_reference ?? body.orderReference, "order_reference", 240);
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado é obrigatório no pedido (ausente/mal formado = 422, sem gravar).
+  const documentId = body.document_id ?? body.documentId;
+  if (typeof documentId !== "string" || !UUID.test(documentId.trim())) throw judicialOrderDocumentRequired();
   const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
-  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt };
+  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: documentId.trim(), exitAt };
 }
 
 // B-LEG-M02-10b — motivo da correção da vistoria concluída: obrigatório, 5 a 500 caracteres depois do trim

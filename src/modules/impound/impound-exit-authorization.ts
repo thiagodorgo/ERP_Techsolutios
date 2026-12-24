@@ -46,6 +46,16 @@ export function releaseDocumentRequired(): ImpoundError {
   return new ImpoundError(422, "IMPOUND_INVALID", "release_document_required", "Anexe ao veículo o ofício ou o mandado que autoriza a saída.");
 }
 
+// B-SAIDA-JUDICIAL-MANDADO — sem o mandado anexado a saída judicial não anda (RODADA-17, item 2).
+export function judicialOrderDocumentRequired(): ImpoundError {
+  return new ImpoundError(
+    422,
+    "IMPOUND_INVALID",
+    "judicial_order_document_required",
+    "Anexe o mandado da ordem judicial deste veículo, guardado e não apagado.",
+  );
+}
+
 function authorityReferenceRequired(): ImpoundError {
   return new ImpoundError(422, "IMPOUND_INVALID", "authority_reference_required", "Informe o número do documento que autoriza a saída.");
 }

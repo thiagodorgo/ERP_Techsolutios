@@ -181,7 +181,7 @@ if (!connectionString) {
   }
   async function judicial(): Promise<string> {
     const id = await inYard();
-    await ok(request(boss, "POST", `${id}/judicial-exit`, { court_case_number: "0001", court_name: "Vara Única", officer_name: "Oficial", officer_functional_id: "F-1", order_reference: "Ordem 1", exit_at: EXIT.toISOString() }));
+    await ok(request(boss, "POST", `${id}/judicial-exit`, { court_case_number: "0001", court_name: "Vara Única", officer_name: "Oficial", officer_functional_id: "F-1", order_reference: "Ordem 1", ...(await attachReleaseDocument({ tenantId: own.id }, id, admin, "mandado")), exit_at: EXIT.toISOString() }));
     return id;
   }
   async function transferred(): Promise<{ readonly id: string; readonly next: string }> {

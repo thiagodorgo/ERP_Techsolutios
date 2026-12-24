@@ -22,6 +22,7 @@ import {
   exitNoChargesPosted,
   exitNotFound,
   exitRetryError,
+  judicialOrderDocumentRequired,
   leavesOwing,
   policeReportIsSeizure,
   releaseDocumentRequired,
@@ -2545,6 +2546,20 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
   }
 
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado é conferido SOB A TRAVA do processo, antes de gravar o ato: um anexo
+  // guardado, desta passagem, do tipo mandado e ainda não usado por uma liberação não revogada. Sem ele, 422 e o
+  // veículo não sai (nem com débito, nem com Renajud). Não vale a regra das duas pessoas: quem manda é o juiz.
+  private async confirmJudicialOrderDocument(input: JudicialExitInput): Promise<void> {
+    const proof = {
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentId: input.orderDocumentId,
+      types: ["mandado"] as const,
+    };
+    const rows = await this.client.attachment.findMany({ where: storedCustodyDocumentWhere(proof), select: custodyDocumentProofSelect });
+    if (acceptedCustodyDocuments(rows, proof).length === 0) throw judicialOrderDocumentRequired(); // JUDICIAL_NEEDS_MANDADO
+  }
+
   // Diárias e guincho até a hora do registro; depois, tudo pago ou alguém que mandou por escrito (ou furto).
   private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
     const { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } = await import("../charging/charge.accrual.service.js");
@@ -2607,6 +2622,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     assertJudicialExitOrigin(locked.status as ImpoundStatus);
     await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_JUDICIAL
+    await this.confirmJudicialOrderDocument(input); // JUDICIAL_NEEDS_MANDADO
 
     const exitRow = await this.client.processExit.create({
       data: {
@@ -2622,6 +2638,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         court_name: input.courtName,
         officer_name: input.officerName,
         order_reference: input.orderReference,
+        order_document_id: input.orderDocumentId,
         debt_open_amount: input.debtOpenAmount,
         debt_snapshot: input.debtSnapshot as Prisma.InputJsonValue,
         created_by: input.actorId ?? null,
@@ -2632,7 +2649,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "RELEASED_BY_COURT" } }); // renajud judicial prisma
     await this.client.impoundProcess.update({
       where: { id: input.processId },
-      data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },
+      data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.recordedAt }) }, // T35: congela na hora do registro
     });
 
     const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
@@ -2703,6 +2720,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       courtName: exitRow.court_name ?? undefined,
       officerName: exitRow.officer_name ?? undefined,
       orderReference: exitRow.order_reference ?? undefined,
+      orderDocumentId: exitRow.order_document_id ?? undefined,
       debtOpenAmount: exitRow.debt_open_amount?.toFixed(2),
       debtSnapshot: (exitRow.debt_snapshot ?? null) as ProcessExit["debtSnapshot"],
       createdBy: exitRow.created_by ?? undefined,

@@ -47,8 +47,9 @@ export class ImpoundExitService {
       throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_before_entry", "exit_at nao pode anteceder a entrada.");
     }
 
-    // asOf = occurredAt (o instante da saída). Sem cálculo do ledger → 409 sem mutação (charges_missing).
-    const state = await this.chargeState(actor.tenantId, process.id, draft.exitAt);
+    // asOf = a hora do REGISTRO, não a data digitada (T35/EF-2): a data retroativa fica como informação no ato e
+    // não apaga diária. Sem cálculo do ledger → 409 sem mutação (charges_missing).
+    const state = await this.chargeState(actor.tenantId, process.id, now);
     if (!state) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Débito não apurado: as diárias precisam estar calculadas antes da saída judicial.");
     }
@@ -98,6 +99,7 @@ export class ImpoundExitService {
       officerName: draft.officerName,
       officerFunctionalId: draft.officerFunctionalId,
       orderReference: draft.orderReference,
+      orderDocumentId: draft.documentId,
       exitAt: draft.exitAt,
       debtOpenAmount: centsToMoney(totalDueCents),
       debtSnapshot,

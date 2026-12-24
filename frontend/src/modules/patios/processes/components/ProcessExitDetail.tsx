@@ -23,6 +23,7 @@ export function ProcessExitDetail({ act, currency = "BRL", onClose }: { readonly
         ["Vara", act.courtName ?? "—"],
         ["Oficial de justiça", act.officerName ?? "—"],
         ["Documento da ordem", act.orderReference ?? "—"],
+        ["Mandado", act.orderDocumentId ? "Anexado" : "Sem mandado anexado (antes da regra)"],
         ["Saída", formatDateTime(act.exitAt)],
         ["Débito na saída", act.debtOpenAmount === null ? "—" : `${formatMoney(act.debtOpenAmount, currency)} · em aberto`],
       ]

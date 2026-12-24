@@ -1,9 +1,12 @@
-import { AlertTriangle, Check, Info, Lock, Route, Scale, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, FileUp, Info, Lock, Route, Scale, ShieldCheck } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../../components/ui";
 import type { Appearance } from "../../../appearance";
+import { useEntityAttachments } from "../../../attachments";
+import { uploadAttachment } from "../../../attachments/attachments.service";
+import type { AttachmentsApiContext, AttachmentView } from "../../../attachments/attachments.types";
 import { formatMoney } from "../../charges/charges.adapter";
 import { registerJudicialExit, ProcessExitError } from "../processes.service";
 import type { ProcessDetail, ProcessExitAct, ProcessesApiContext } from "../processes.types";
@@ -99,6 +102,11 @@ export function ExitProcessModal({
   const [officerName, setOfficerName] = useState("");
   const [officerFunctionalId, setOfficerFunctionalId] = useState("");
   const [orderReference, setOrderReference] = useState("");
+  // B-SAIDA-JUDICIAL-MANDADO — o mandado guardado desta passagem que sustenta a saída.
+  const [orderDocumentId, setOrderDocumentId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -107,6 +115,29 @@ export function ExitProcessModal({
   const closed = kind === "other";
   const lock = kind === "judicial" ? judicialLock(process, debtBalance) : null;
   const debtText = debtBalance === null ? null : formatMoney(debtBalance, currency);
+
+  const attachmentsContext = useMemo<AttachmentsApiContext>(
+    () => ({ token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role }),
+    [context.token, context.tenantId, context.branchId, context.role],
+  );
+  const { items: attachments, loading: loadingDocuments, refresh: refreshDocuments } = useEntityAttachments(attachmentsContext, "custody_document", process.id);
+  const mandados = useMemo(() => attachments.filter((item) => item.status === "stored" && item.documentType === "mandado"), [attachments]);
+
+  async function attachMandado(file: File | undefined): Promise<void> {
+    if (!file || uploading) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const saved = await uploadAttachment(attachmentsContext, "custody_document", process.id, file, undefined, undefined, "mandado");
+      await refreshDocuments();
+      if (saved) setOrderDocumentId(saved.id);
+    } catch {
+      setUploadError("Não foi possível guardar o mandado. Tente de novo.");
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  }
 
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
@@ -117,6 +148,7 @@ export function ExitProcessModal({
     if (!officerName.trim()) errors.officerName = "Informe o nome do oficial de justiça.";
     if (!officerFunctionalId.trim()) errors.officerFunctionalId = "Informe a identificação funcional do oficial.";
     if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
+    if (kind === "judicial" && !mandados.some((item) => item.id === orderDocumentId)) errors.orderDocumentId = "Anexe ou escolha o mandado judicial.";
     return errors;
   }
 
@@ -129,7 +161,7 @@ export function ExitProcessModal({
     setFailure(null);
     const exitIso = new Date(exitAt).toISOString();
     try {
-      const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt: exitIso });
+      const act = await registerJudicialExit(context, process.id, { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, documentId: orderDocumentId!, exitAt: exitIso });
       onDone(act);
     } catch (error) {
       setFailure(error instanceof ProcessExitError ? error.message : "Não foi possível registrar a saída.");
@@ -194,6 +226,48 @@ export function ExitProcessModal({
       <Input label="Identificação do oficial de justiça *" value={officerFunctionalId} onChange={(event) => setOfficerFunctionalId(event.target.value)} helper={fieldErrors.officerFunctionalId ?? "Matrícula ou identificação funcional."} maxLength={80} data-campo="officerFunctionalId" />
       <Input label="Documento da ordem *" value={orderReference} onChange={(event) => setOrderReference(event.target.value)} helper={fieldErrors.orderReference} maxLength={240} data-campo="orderReference" />
       {dateField}
+      <div style={{ gridColumn: "1 / -1", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-12)", display: "grid", gap: "var(--space-8)" }} data-campo="orderDocumentId">
+        <span style={{ fontSize: "var(--text-sm)", fontWeight: 700 }}>Mandado judicial *</span>
+        {loadingDocuments ? (
+          <p style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 }}>Procurando os documentos guardados…</p>
+        ) : mandados.length === 0 ? (
+          <p style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 }}>Nenhum mandado guardado para este veículo. Anexe o arquivo do mandado da ordem.</p>
+        ) : (
+          mandados.map((item: AttachmentView) => (
+            <label key={item.id} style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, fontSize: "var(--text-sm)", cursor: "pointer" }}>
+              <input type="radio" name="mandado" checked={item.id === orderDocumentId} onChange={() => setOrderDocumentId(item.id)} disabled={uploading || loadingDocuments} />
+              <span>Mandado anexado em {item.uploadedAt || "—"}</span>
+            </label>
+          ))
+        )}
+        {uploadError ? (
+          <div role="alert">
+            <Alert title="O mandado não foi guardado" tone="danger">
+              {uploadError}
+            </Alert>
+          </div>
+        ) : null}
+        {fieldErrors.orderDocumentId ? (
+          <div role="alert">
+            <Alert title="Falta o mandado" tone="danger">
+              {fieldErrors.orderDocumentId}
+            </Alert>
+          </div>
+        ) : null}
+        <div>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            hidden
+            aria-label="Arquivo do mandado judicial"
+            onChange={(event) => void attachMandado(event.target.files?.[0])}
+          />
+          <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()} disabled={uploading || loadingDocuments}>
+            <FileUp size={14} aria-hidden /> {uploading ? "Guardando…" : mandados.length > 0 ? "Anexar outro mandado" : "Anexar mandado"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 
@@ -243,6 +317,8 @@ export function ExitProcessModal({
       <dd>{officerName} · {officerFunctionalId}</dd>
       <dt>Documento</dt>
       <dd>{orderReference}</dd>
+      <dt>Mandado</dt>
+      <dd>{orderDocumentId ? "Anexado" : "—"}</dd>
       <dt>Débito</dt>
       <dd>{debtText ?? "—"} · fica em aberto</dd>
       <dt>Saída</dt>

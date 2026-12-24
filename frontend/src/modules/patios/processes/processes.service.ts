@@ -634,6 +634,7 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   repair_uses_release_flow: "Para reparo, use a saída para reparo da liberação, com autorização e data de volta.",
   yard_transfer_unavailable: "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.",
   release_document_required: "Anexe ao veículo o ofício ou o mandado que autoriza a saída.",
+  judicial_order_document_required: "Anexe o mandado da ordem judicial deste veículo, guardado e não apagado.",
   authority_reference_required: "Informe o número do documento que autoriza a saída.",
   exit_document_kind_mismatch: "O documento não combina com o destino: furto exige boletim, e boletim só vale para furto.",
   order_issuer_required: "Informe quem mandou liberar e o órgão.",
@@ -717,6 +718,7 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
     officer_name: input.officerName.trim(),
     officer_functional_id: input.officerFunctionalId.trim(),
     order_reference: input.orderReference.trim(),
+    document_id: input.documentId.trim(),
     exit_at: input.exitAt,
   };
   try {

@@ -868,6 +868,7 @@ export function adaptProcessExitActResponse(response: unknown): ProcessExitAct |
     courtName: readString(data, ["courtName", "court_name"]) ?? null,
     officerName: readString(data, ["officerName", "officer_name"]) ?? null,
     orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
+    orderDocumentId: readString(data, ["orderDocumentId", "order_document_id"]) ?? null,
     debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
     termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
   };

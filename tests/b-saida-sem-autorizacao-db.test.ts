@@ -493,10 +493,12 @@ if (!connectionString) {
       await mapLegacy(unchecked);
       await attempt("conferência do antigo", unchecked, [409, "legacy_billed_period_unconfirmed"]);
     }
-    // A ordem judicial é outra porta e não mudou: o Operador registra, devendo e sem anexo.
+    // A ordem judicial é outra porta: o Operador registra devendo, e agora só com o mandado do veículo anexado
+    // (B-SAIDA-JUDICIAL-MANDADO). Sem o documento de autorização de liberação — a trava da saída por outro destino
+    // não se aplica aqui.
     const court = await vehicle({ paid: false });
     const judicial = await ok("ordem judicial", call(people.operador, "POST", `/impound-processes/${court}/judicial-exit`, {
-      court_case_number: "0001234-55.2026", court_name: "1ª Vara", officer_name: "Oficial", officer_functional_id: "123", order_reference: "Mandado 9", exit_at: new Date().toISOString(),
+      court_case_number: "0001234-55.2026", court_name: "1ª Vara", officer_name: "Oficial", officer_functional_id: "123", order_reference: "Mandado 9", exit_at: new Date().toISOString(), document_id: await document(court, "mandado"),
     }), 201);
     assert.equal("authorizationDocumentKind" in judicial.data, false);
     assert.deepEqual([await statusOf(court), (await act(court)).authorization_document_id], ["RELEASED_BY_COURT", null]);

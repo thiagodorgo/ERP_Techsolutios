@@ -19,6 +19,7 @@ import {
 
 const TENANT = randomUUID();
 const PROCESS = randomUUID();
+const MANDADO = randomUUID();
 
 function actor(): ImpoundActorContext {
   return { tenantId: TENANT, userId: randomUUID(), roles: ["manager"], permissions: ["impound:transition", "release:process"] };
@@ -63,6 +64,7 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     officer_name: "Oficial de Justiça",
     officer_functional_id: "12345",
     order_reference: "Mandado 0001234",
+    document_id: MANDADO,
     exit_at: new Date().toISOString(),
     ...overrides,
   };
@@ -107,6 +109,7 @@ test("T-06: ordem válida + débito apurado não quitado -> saída com snapshot 
   assert.equal(input!.debtOpenAmount, "150.00", "saldo aberto em centavos exatos, nunca float");
   assert.equal(input!.courtCaseNumber, "0001234-56.2026.8.26.0100");
   assert.equal(input!.officerFunctionalId, "12345");
+  assert.equal(input!.orderDocumentId, MANDADO, "o mandado escolhido chega ao repositório");
   const snapshot = input!.debtSnapshot as Record<string, unknown>;
   assert.equal(snapshot.debtsSettled, false, "débito calculado, NÃO quitado");
   assert.equal(snapshot.settledTotal, "150.00");
@@ -146,6 +149,12 @@ test("T-06/M-22: debtsSettled:false com débito>0 segue verde (a dispensa é da 
   const { service } = harness(chargeState({ debtsSettled: false }), 15000);
   const result = await service.exitByCourtOrder(actor(), process(), body());
   assert.equal(result.exit.kind, "JUDICIAL");
+});
+
+test("B-SAIDA-JUDICIAL-MANDADO: sem document_id -> 422 judicial_order_document_required, nada gravado", async () => {
+  const { service, captured } = harness(chargeState(), 15000);
+  await expectError(service.exitByCourtOrder(actor(), process(), body({ document_id: undefined })), 422, "judicial_order_document_required");
+  assert.equal(captured(), undefined, "sem mandado não chama o repositório");
 });
 
 // T-imp — fixture transcrita do velho (IMPRESSOS-F2 §1.1-1.3, variante judicial). Congela campo a campo E a ordem.

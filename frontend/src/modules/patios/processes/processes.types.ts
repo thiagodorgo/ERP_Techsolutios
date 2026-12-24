@@ -154,6 +154,8 @@ export type ProcessExitAct = {
   readonly courtName: string | null;
   readonly officerName: string | null;
   readonly orderReference: string | null;
+  /** B-SAIDA-JUDICIAL-MANDADO — id do mandado anexado, como o servidor devolveu; null = ato antigo "sem mandado". */
+  readonly orderDocumentId: string | null;
   /** Débito em aberto na saída, como o SERVIDOR o devolveu (texto decimal). A tela não calcula nem altera. */
   readonly debtOpenAmount: string | null;
   readonly termDocumentId: string | null;
@@ -175,6 +177,8 @@ export type JudicialExitInput = {
   readonly officerName: string;
   readonly officerFunctionalId: string;
   readonly orderReference: string;
+  /** B-SAIDA-JUDICIAL-MANDADO — id do mandado guardado desta passagem. */
+  readonly documentId: string;
   /** ISO 8601. */
   readonly exitAt: string;
 };

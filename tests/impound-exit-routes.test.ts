@@ -10,7 +10,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
-import { authorizedExit } from "./helpers/exit-authorization.js";
+import { authorizedExit, judicialMandado } from "./helpers/exit-authorization.js";
 
 // B-LEG-M01-01a (T-03) - a rota HTTP REAL da saida para outro destino: 401/403/404/201 e o DTO do ato
 // com destino/data/motivo, sem os campos sensiveis do ato judicial (a fila R/O e da fatia 01b).
@@ -64,11 +64,11 @@ test("T-03/T-13: a rota de saida para outro destino exige contexto/permissao e d
 
     // par positivo: quem tem charging:read na mesma rota continua vendo o valor
     const processIdVisivel = randomUUID();
-    await seedJudicialReadyProcess(seed.tenantA.id, processIdVisivel);
+    const visivelDoc = await seedJudicialReadyProcess(seed.tenantA.id, processIdVisivel);
     const comValor = await requestJson(baseUrl, `/api/v1/impound-processes/${processIdVisivel}/judicial-exit`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:process", "charging:read"]),
-      body: judicialBody(),
+      body: judicialBody({ document_id: visivelDoc }),
     });
     assert.equal(comValor.status, 201, JSON.stringify(comValor.body));
     assert.equal(comValor.body.data.debtOpenAmount, "150.00");
@@ -110,7 +110,7 @@ test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD", async () =
 
 // B-LEG-M01-01b (T-03) — processo ACTIVE_CUSTODY com débito apurado (encargo manual exigível, sem diária em
 // aberto): a rota judicial chega ao 201 e o detalhe autorizado preserva a referência da ordem.
-async function seedJudicialReadyProcess(tenantId: string, id: string): Promise<void> {
+async function seedJudicialReadyProcess(tenantId: string, id: string): Promise<string> {
   getMemoryImpoundRepositoryForTests().seedProcessForTests(seededProcess(tenantId, id));
   await getMemoryChargeRepositoryForTests().createManualCharge({
     tenantId,
@@ -122,6 +122,7 @@ async function seedJudicialReadyProcess(tenantId: string, id: string): Promise<v
     currency: "BRL",
     occurredAt: new Date(),
   });
+  return (await judicialMandado({ tenantId }, id)).document_id;
 }
 
 function judicialBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -139,7 +140,7 @@ function judicialBody(overrides: Record<string, unknown> = {}): Record<string, u
 test("T-03: a rota judicial exige permissao, valida o corpo, isola tenant e devolve o detalhe com a referencia judicial", async () => {
   await withImpoundExitApi(async ({ baseUrl, seed }) => {
     const processId = randomUUID();
-    await seedJudicialReadyProcess(seed.tenantA.id, processId);
+    const docId = await seedJudicialReadyProcess(seed.tenantA.id, processId);
     const writeHeaders = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:process"]);
 
     const semPermissao = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
@@ -169,7 +170,7 @@ test("T-03: a rota judicial exige permissao, valida o corpo, isola tenant e devo
     const criada = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
       method: "POST",
       headers: writeHeaders,
-      body: judicialBody(),
+      body: judicialBody({ document_id: docId }),
     });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     assert.equal(criada.body.data.kind, "JUDICIAL");

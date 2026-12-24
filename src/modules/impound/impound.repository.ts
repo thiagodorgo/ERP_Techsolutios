@@ -11,6 +11,7 @@ import {
   exitDebtSnapshot,
   exitDebtsUnsettled,
   exitNoChargesPosted,
+  judicialOrderDocumentRequired,
   leavesOwing,
   policeReportIsSeizure,
   releaseDocumentRequired,
@@ -1465,7 +1466,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   /** Documentos que sustentam um ato de saída: não se apagam. */
   exitDocumentsInUse(tenantId: string): ReadonlySet<string> {
-    return new Set([...this.processExits.values()].flatMap((exit) => (exit.tenantId === tenantId && exit.authorization ? [exit.authorization.documentId] : [])));
+    return new Set([...this.processExits.values()].flatMap((exit) => {
+      if (exit.tenantId !== tenantId) return [];
+      const ids: string[] = [];
+      if (exit.authorization) ids.push(exit.authorization.documentId);
+      if (exit.orderDocumentId) ids.push(exit.orderDocumentId); // JUDICIAL_KEEPS_ITS_MANDADO
+      return ids;
+    }));
   }
 
   private async confirmExitAuthorization(input: OtherDestinationExitInput, process: ImpoundProcess): Promise<ExitAuthorization> {
@@ -1481,6 +1488,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const checkedLegacy = approvals.some((approval) => approval.checkedLegacy);
     if (checkedLegacy && !authorization.samePersonReason) throw secondPersonRequired();
     return { ...authorization, samePersonReason: checkedLegacy ? authorization.samePersonReason : undefined };
+  }
+
+  // B-SAIDA-JUDICIAL-MANDADO — mesmo mandado que o Prisma: guardado, desta passagem, do tipo mandado, antes de gravar.
+  private async confirmJudicialOrderDocument(input: JudicialExitInput): Promise<void> {
+    const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+    const approvals = await getMemoryReleaseRepositoryForTests().readApproval({
+      tenantId: input.tenantId, processId: input.processId, documentType: "mandado", userId: input.actorId,
+    });
+    if (!approvals.documents.some((document) => document.id === input.orderDocumentId)) throw judicialOrderDocumentRequired();
   }
 
   private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
@@ -1545,6 +1561,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     assertJudicialExitOrigin(process.status);
+    await this.confirmJudicialOrderDocument(input); // JUDICIAL_NEEDS_MANDADO
     const exit: ProcessExit = {
       id: randomUUID(),
       tenantId: input.tenantId,
@@ -1559,6 +1576,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       courtName: input.courtName,
       officerName: input.officerName,
       orderReference: input.orderReference,
+      orderDocumentId: input.orderDocumentId,
       debtOpenAmount: input.debtOpenAmount,
       debtSnapshot: input.debtSnapshot,
       createdBy: input.actorId,
@@ -1575,7 +1593,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
     }
 
-    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.exitAt };
+    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.recordedAt }; // T35
     const appended = this.appendInternal(patched, {
       type: "STATUS_CHANGE",
       payload: { from: process.status, to: "RELEASED_BY_COURT", reason: null },

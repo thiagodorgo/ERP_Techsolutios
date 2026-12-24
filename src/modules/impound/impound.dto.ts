@@ -500,6 +500,8 @@ export function toProcessExitDto(exit: ProcessExit, chargingRead = false) {
           courtName: exit.courtName ?? null,
           officerName: exit.officerName ?? null,
           orderReference: exit.orderReference ?? null,
+          // B-SAIDA-JUDICIAL-MANDADO — o id do mandado anexado; ausente = ato antigo ("sem mandado anexado").
+          orderDocumentId: exit.orderDocumentId ?? null,
           debtOpenAmount: chargingRead ? exit.debtOpenAmount ?? null : null,
           debtSnapshot: redactDebtSnapshot(exit.debtSnapshot, chargingRead),
         }
