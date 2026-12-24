@@ -265,24 +265,6 @@ test("postgres: arquivo declarado sem linha `ok [postgres-suite]` = VERMELHO, co
   );
 });
 
-test("postgres: fatia com todos os arquivos `ok` = VERDE (piso por arquivo satisfeito)", () => {
-  const tapOk = [
-    "# file tests/a-db.test.ts",
-    "# file tests/b-db.test.ts",
-    "[postgres-suite] ok tests/a-db.test.ts",
-    "[postgres-suite] ok tests/b-db.test.ts",
-    "1..4",
-    "# tests 4",
-    "# pass 4",
-    "# fail 0",
-    "# skipped 0",
-    "# todo 0",
-    "",
-  ].join("\n");
-  const parsed = parseSliceText(tapOk, "pg.tap");
-  const result = verifySlices([parsed], { expectedFiles: ["tests/a-db.test.ts", "tests/b-db.test.ts"], discovery: "postgres", env: COM_BANCO, skipBudget: 0 });
-  assert.equal(result.ok, true, result.problems.join(" | "));
-});
 test("backend: arquivo declarado mas ausente de todos os resultados do processo = VERMELHO", () => {
   const tap = [
     "TAP version 13",
@@ -327,4 +309,23 @@ test("backend: texto de teste antes do rodapé do reporter não comprova outro a
   });
   assert.equal(result.ok, false);
   assert.ok(result.problems.some((p) => p.includes("tests/omitido.test.ts") && p.includes("sem nenhum teste")));
+});
+
+test("postgres: fatia com todos os arquivos `ok` = VERDE (piso por arquivo satisfeito)", () => {
+  const tapOk = [
+    "# file tests/a-db.test.ts",
+    "# file tests/b-db.test.ts",
+    "[postgres-suite] ok tests/a-db.test.ts",
+    "[postgres-suite] ok tests/b-db.test.ts",
+    "1..4",
+    "# tests 4",
+    "# pass 4",
+    "# fail 0",
+    "# skipped 0",
+    "# todo 0",
+    "",
+  ].join("\n");
+  const parsed = parseSliceText(tapOk, "pg.tap");
+  const result = verifySlices([parsed], { expectedFiles: ["tests/a-db.test.ts", "tests/b-db.test.ts"], discovery: "postgres", env: COM_BANCO, skipBudget: 0 });
+  assert.equal(result.ok, true, result.problems.join(" | "));
 });

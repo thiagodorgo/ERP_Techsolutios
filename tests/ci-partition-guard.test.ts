@@ -134,11 +134,6 @@ test("P3 · união com arquivo novo via --part não perde o arquivo", () => {
   assert.ok(union.includes(fresh), `arquivo novo ${fresh} tem de entrar na união`);
 });
 
-// Localização do arquivo de pesos, para quem for depurar a CI: o agregador usa o mesmo DEFAULT.
-test("DEFAULT_WEIGHTS_FILE aponta dentro de scripts/", () => {
-  assert.ok(DEFAULT_WEIGHTS_FILE.endsWith(path.join("scripts", "ci-test-weights.json")));
-});
-
 for (const [job, part] of [["backend", "backend-part"], ["backend-postgres", "backend-postgres-part"]] as const) {
   test(`agregador ${job} exige resultado success das partes`, () => {
     const workflow = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
@@ -151,11 +146,17 @@ for (const [job, part] of [["backend", "backend-part"], ["backend-postgres", "ba
     const gate = [
       "      - name: Require successful partitions",
       "        env:",
-      `          PARTS_RESULT: ${"\$"}{{ needs.${part}.result }}`,
-      '        run: test "\$PARTS_RESULT" = success',
+      `          PARTS_RESULT: \${{ needs.${part}.result }}`,
+      '        run: test "$PARTS_RESULT" = success',
       "",
       "      - name: Checkout",
     ].join("\n");
     assert.ok(body.includes(gate), `${job}: falta gate obrigatório e não tolerante para o resultado de ${part}`);
   });
 }
+
+
+// Localização do arquivo de pesos, para quem for depurar a CI: o agregador usa o mesmo DEFAULT.
+test("DEFAULT_WEIGHTS_FILE aponta dentro de scripts/", () => {
+  assert.ok(DEFAULT_WEIGHTS_FILE.endsWith(path.join("scripts", "ci-test-weights.json")));
+});
