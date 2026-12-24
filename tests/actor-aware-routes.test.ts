@@ -120,6 +120,7 @@ test("legacy x-permissions do not elevate permissions when JWT is present", asyn
         ]),
       },
       body: {
+        cpf: "11144477735",
         name: "Must Not Create",
         email: "must-not-create@example.com",
         roles: ["viewer"],
