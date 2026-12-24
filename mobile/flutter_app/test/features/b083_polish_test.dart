@@ -614,10 +614,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: a próxima OS vem em destaque, com a ação de agora.
+      expect(find.text('Instalacao home-os-1'), findsOneWidget);
+      expect(find.text('Iniciar'), findsOneWidget);
     });
 
-    testWidgets('25. RDV summary card aparece com relatorio local', (
+    testWidgets('25. atalho Despesas aparece com relatorio local', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -630,7 +632,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Minhas OS'), findsOneWidget);
+      // COMUM-APP-VISUAL-2412: o cartão-resumo de RDV saiu da home; a porta do RDV é o atalho Despesas.
+      await tester.scrollUntilVisible(find.text('Despesas'), 300);
+      expect(find.text('Despesas'), findsOneWidget);
     });
 
     testWidgets('26. acoes rapidas visiveis com permissoes completas', (
@@ -642,6 +646,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(find.text('Sincronizar'), 300);
       expect(find.text('Sincronizar'), findsOneWidget);
       expect(find.text('Diagnóstico'), findsOneWidget);
     });

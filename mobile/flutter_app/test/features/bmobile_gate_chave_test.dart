@@ -275,33 +275,14 @@ void main() {
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
 
-  // B-LEG-M02-03c (T-22) — o atalho "Vistoria de pátio" do Início segue o G6.
-  group('T1 — G6, atalho Vistoria de pátio da tela inicial (T-22)', () {
-    Finder atalho() =>
-        find.widgetWithText(MobileActionTile, 'Vistoria de pátio');
-    for (final papel in _papeis) {
-      testWidgets('G6 · $papel', (tester) async {
-        final sessao = _sessaoDoPapel(papel);
-        await _montar(
-          tester,
-          _inicio(sessao, tela: HomeScreen(session: sessao)),
-        );
-        expect(atalho(), _libera(papel, 'G6') ? findsOneWidget : findsNothing);
-      });
-    }
-    testWidgets('o atalho abre a lista de pátio', (tester) async {
-      final sessao = _sessaoDoPapel('field_technician');
+  // COMUM-APP-VISUAL-2412 (F01): o atalho "Vistoria de pátio" saiu do Início — a rota
+  // /yard-processes não existe no roteador real, então o atalho apontava para lugar nenhum.
+  // O gate G6 continua valendo (T3); só não há mais atalho na home.
+  group('T1 — G6, sem atalho de Vistoria de pátio no Início (F01)', () {
+    testWidgets('nenhum papel vê o atalho', (tester) async {
+      final sessao = _sessaoDoPapel('tenant_admin');
       await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(_libera('field_technician', 'G6'), isTrue);
-      await tester.tap(atalho());
-      await tester.pumpAndSettle();
-      expect(find.text('rota da lista de pátio'), findsOneWidget);
-    });
-    testWidgets('G6_sem_modulo → sem o atalho', (tester) async {
-      final sessao = _sessaoDoCaso('G6_sem_modulo');
-      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
-      expect(_caso('G6_sem_modulo')['libera'], isFalse);
-      expect(atalho(), findsNothing);
+      expect(find.text('Vistoria de pátio'), findsNothing);
     });
   });
 
@@ -346,6 +327,16 @@ void main() {
   group('T5 — Diagnóstico na tela inicial só com modoDev', () {
     Finder icone() => find.byTooltip('Diagnóstico');
     Finder atalho() => find.widgetWithText(MobileActionTile, 'Diagnóstico');
+    Finder sincronizar() =>
+        find.widgetWithText(MobileActionTile, 'Sincronizar');
+
+    // COMUM-APP-VISUAL-2412: os atalhos ficam abaixo de "Seu dia"; no estoque
+    // vazio da fixture eles caem abaixo da dobra — rola até a fileira (o
+    // ícone do cabeçalho é fixo e continua achável). A régua do teste não muda.
+    Future<void> rolarAteAtalhos(WidgetTester tester) async {
+      await tester.scrollUntilVisible(sincronizar(), 300);
+      await tester.pumpAndSettle();
+    }
 
     testWidgets('modoDev: false → sem o ícone e sem o atalho', (tester) async {
       final sessao = _sessaoDoPapel('tenant_admin');
@@ -353,6 +344,7 @@ void main() {
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: false)),
       );
+      await rolarAteAtalhos(tester);
       expect(icone(), findsNothing);
       expect(atalho(), findsNothing);
     });
@@ -362,6 +354,7 @@ void main() {
         tester,
         _inicio(sessao, tela: HomeScreen(session: sessao, modoDev: true)),
       );
+      await rolarAteAtalhos(tester);
       expect(icone(), findsOneWidget);
       expect(atalho(), findsOneWidget);
     });
@@ -373,6 +366,7 @@ void main() {
           tester,
           _inicio(sessao, tela: HomeScreen(session: sessao)),
         );
+        await rolarAteAtalhos(tester);
         expect(icone(), findsNothing);
         expect(atalho(), findsNothing);
       },
@@ -380,14 +374,12 @@ void main() {
 
     // J-561, C2B-04: o app de verdade monta `const HomeScreen()` (router.dart), que lê a sessão pelo provider. O
     // atalho "Sincronizar" prova que a home do provider foi montada (não é o carregamento nem o erro).
-    Finder sincronizar() =>
-        find.widgetWithText(MobileActionTile, 'Sincronizar');
-
     testWidgets(
       'pelo ramo do provider (const HomeScreen(), o do app) → sem Diagnóstico',
       (tester) async {
         final sessao = _sessaoDoPapel('tenant_admin');
         await _montar(tester, _inicio(sessao, tela: const HomeScreen()));
+        await rolarAteAtalhos(tester);
         expect(sincronizar(), findsOneWidget);
         expect(icone(), findsNothing);
         expect(atalho(), findsNothing);
@@ -401,6 +393,7 @@ void main() {
           tester,
           _inicio(sessao, tela: const HomeScreen(modoDev: true)),
         );
+        await rolarAteAtalhos(tester);
         expect(sincronizar(), findsOneWidget);
         expect(icone(), findsOneWidget);
         expect(atalho(), findsOneWidget);

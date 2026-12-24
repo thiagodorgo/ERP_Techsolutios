@@ -78,7 +78,12 @@ void main() {
       await tester.pumpWidget(_home());
       await tester.pumpAndSettle();
 
-      expect(find.text('Técnico de Campo · Guinchos Brasil'), findsNWidgets(2));
+      // COMUM-APP-VISUAL-2412: o cabeçalho diz "função · tenant"; o cartão diz "função · e-mail".
+      expect(find.text('Técnico de Campo · Guinchos Brasil'), findsOneWidget);
+      expect(
+        find.text('Técnico de Campo · tecnico@tenant.demo'),
+        findsOneWidget,
+      );
       expect(find.textContaining('field_technician'), findsNothing);
     });
 
