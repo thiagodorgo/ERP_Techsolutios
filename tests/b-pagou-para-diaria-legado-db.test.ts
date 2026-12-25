@@ -171,7 +171,9 @@ if (!url) {
     const standing = await old();
     assert.equal(await sweep(own, standing.processId, plus(5 * DAY)), 0, "a conferência antiga já para a conta");
     assert.deepEqual((await dailies(standing.processId))[1], "225.00", "e não mexe no que já estava lançado");
-    assert.equal((await review(own, standing.processId)).effect!.reversedDailies, 5, "a prévia avisa do estorno");
+    const seen = await review(own, standing.processId);
+    assert.equal(seen.effect!.reversedDailies, 5, "a prévia avisa do estorno");
+    assert.equal(seen.currentPaidStop!.openAmount, "225.00", "e a aba não diz que não há nada a pagar");
     const corrected = await register(own, standing.processId, standing.id);
     assert.deepEqual(corrected.effect, { reversedDailies: 5, postedDailies: 0, postingBlocked: false });
     assert.deepEqual(await dailies(standing.processId), [[], "0.00"], "inclusive as de depois do dia da parada");

@@ -114,7 +114,11 @@ export function currentPaidStop(source: LegacyCheckReviewSource, now: Date): Leg
     paidOnText: source.legacy.paidOn, through: check.legacyBilledThrough, otherCharges: check.otherCharges, lines, timezone: context.timezone, now,
   });
   const paidStopDay = context.legacyPaidStopAt ? context.legacyBilledThrough ?? null : null; // LEGACY_CURRENT_STOP_FROM_ENGINE
-  return { ...preview, paidStopDay, paidStopBlockedBy: paidStopDay === null ? preview.paidStopBlockedBy : null };
+  if (paidStopDay === null) return { ...preview, paidStopDay };
+  // Diária lançada antes de a parada valer continua devida até a correção da conferência: entra no que está em aberto.
+  const unpaidDailies = standingDailies(lines).filter((line) => line.settledAt === undefined);
+  const owedCents = unpaidDailies.reduce((sum, line) => sum + dailyNetCents(line.id, lines), openNonDailyCents(lines, { checkedAt: now }));
+  return { paidStopDay, paidStopBlockedBy: null, openAmount: centsToMoney(owedCents) };
 }
 
 /** O efeito sai do MOTOR, com a resposta informada no lugar da gravada; nunca de conta própria. */
