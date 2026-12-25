@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "../../../../../tests/helpers/mini-dom";
+import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-CADASTROS-COMPLETOS (F6, T-10) — o campo "Pátio de base" na lista de Viaturas e no modal que a Nova OS também
 // abre: obrigatório ao salvar, falha dos pátios com "Tentar de novo"; a viatura sem base fica com a coluna vazia.
@@ -37,13 +37,13 @@ async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { MemoryRouter } = await import("react-router-dom");
-  const { mockSessionForEmail } = await import("../../../../mocks/auth/context");
-  const { setStoredSessionPermissions } = await import("../../../../../tests/helpers/session-permissions");
-  const { AuthProvider } = await import("../../../../providers/AuthProvider");
-  const { TenantProvider } = await import("../../../../providers/TenantProvider");
-  const { PermissionProvider } = await import("../../../../providers/PermissionProvider");
-  const { ViaturasPage } = await import("../pages/ViaturasPage");
-  const { VehicleFormModal } = await import("../components/VehicleFormModal");
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { ViaturasPage } = await import("../src/modules/registry/vehicles/pages/ViaturasPage");
+  const { VehicleFormModal } = await import("../src/modules/registry/vehicles/components/VehicleFormModal");
 
   const permissions = ["vehicles:read", "vehicles:create", "vehicles:update", "yard:read"];
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
