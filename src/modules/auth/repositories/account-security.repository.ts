@@ -14,7 +14,7 @@ import type {
   SecurityUser,
   StoredMfaEnrollment,
 } from "../services/account-security.service.js";
-import { lockPasswordFamily, readActorPasswordFamily } from "../services/password-family.js";
+import { lockPasswordFamily, passwordFamilyLockKey, readActorPasswordFamily } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 
@@ -437,6 +437,26 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     return withTenantRls(this.client, tenantId, (tx) => tx.mfaRecoveryCode.count({
       where: { tenant_id: tenantId, user_id: userId, used_at: null },
     }));
+  }
+
+  // B-SEG-2FA-ANDAMENTO-SENHA — a conclusão do 2º fator reconfere a senha NA MESMA transação que abre a sessão e
+  // sob a MESMA trava da família de senha que a redefinição toma primeiro: `pg_try_advisory_xact_lock` não espera —
+  // se a redefinição de senha já segura a trava, devolve `false` (401 uniforme na conclusão) sem impasse. Com a
+  // trava na mão, relê a credencial e confirma que `password_updated_at` não passou de `sinceMs`.
+  async recheckPasswordUnchanged(tenantId: string, userId: string, sinceMs: number): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const key = await passwordFamilyLockKey(tx, tenantId, userId);
+      const [row] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT pg_try_advisory_xact_lock(hashtext(${key})) AS locked
+      `;
+      if (row?.locked !== true) return false;
+      const user = await tx.user.findFirst({
+        where: { id: userId, tenant_id: tenantId },
+        include: { local_auth_credentials: { select: { password_updated_at: true }, take: 1 } },
+      });
+      const updatedAt = user?.local_auth_credentials[0]?.password_updated_at ?? null;
+      return !(updatedAt && updatedAt.getTime() > sinceMs);
+    });
   }
 
   readLoginPair(tenantId: string, userId: string) {
