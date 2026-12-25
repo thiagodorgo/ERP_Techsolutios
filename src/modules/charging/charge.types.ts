@@ -564,6 +564,8 @@ export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
 export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version" | "lines"> & {
   readonly version: 2;
   readonly issuedAt: string; // = impound_manual_settlements.created_at
+  /** Agrupamento apenas para fotografias emitidas após esta alteração. */
+  readonly dailyGroupingVersion?: 1;
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
