@@ -38,8 +38,10 @@ class _SplashScreenState extends State<SplashScreen> {
                     borderRadius: BorderRadius.circular(99),
                     child: LinearProgressIndicator(
                       minHeight: 4,
-                      backgroundColor: context.psCores.cabecalhoBorda,
-                      valueColor: AlwaysStoppedAnimation(context.psCores.acao),
+                      backgroundColor: context.psCores.superficie2,
+                      valueColor: AlwaysStoppedAnimation(
+                        context.psCores.sobreCabecalho,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -51,7 +53,7 @@ class _SplashScreenState extends State<SplashScreen> {
                         height: 14,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: context.psCores.acao,
+                          color: context.psCores.sobreCabecalho,
                         ),
                       ),
                       const SizedBox(width: 10),

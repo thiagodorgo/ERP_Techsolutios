@@ -9,8 +9,8 @@ import 'package:flutter/material.dart';
 /// `context.psCores` ou pelo `ColorScheme` que a fábrica do tema deriva destes
 /// tokens (`ErpMobileTheme`).
 ///
-/// O azul do tema claro existe só como o estado **Informação** ([informacao]);
-/// ele nunca é a cor de ação, de cabeçalho nem de item ativo.
+/// Opção B: o azul identifica agendamento, o roxo indica a caminho e
+/// o verde-água indica atendimento no local.
 @immutable
 class PsCores extends ThemeExtension<PsCores> {
   const PsCores({
@@ -39,6 +39,8 @@ class PsCores extends ThemeExtension<PsCores> {
     required this.informacaoFundo,
     required this.pendente,
     required this.pendenteFundo,
+    required this.noLocal,
+    required this.noLocalFundo,
     required this.contador,
     required this.sobreContador,
     required this.altoContraste,
@@ -97,6 +99,8 @@ class PsCores extends ThemeExtension<PsCores> {
   final Color informacaoFundo;
   final Color pendente;
   final Color pendenteFundo;
+  final Color noLocal;
+  final Color noLocalFundo;
 
   /// Pílula com número (contador) e o número sobre ela.
   final Color contador;
@@ -108,69 +112,73 @@ class PsCores extends ThemeExtension<PsCores> {
 
   /// Claro (dia) — o padrão de fábrica.
   static const claro = PsCores(
-    fundo: Color(0xFFF7F7F5),
+    fundo: Color(0xFFF6F4EE),
     superficie: Color(0xFFFFFFFF),
-    superficie2: Color(0xFFF1F1EE),
-    borda: Color(0xFFE4E4E0),
+    superficie2: Color(0xFFECE8DE),
+    borda: Color(0xFFD9D3C5),
     larguraBorda: 1,
-    texto: Color(0xFF232626),
-    textoMudo: Color(0xFF585C5C),
-    cabecalho: Color(0xFF3A3E3E),
-    sobreCabecalho: Color(0xFFFFFFFF),
-    cabecalhoBorda: Color(0xFF3A3E3E),
+    texto: Color(0xFF24211B),
+    textoMudo: Color(0xFF5D574B),
+    cabecalho: Color(0xFFFFFFFF),
+    sobreCabecalho: Color(0xFF24211B),
+    cabecalhoBorda: Color(0xFFD9D3C5),
     acao: Color(0xFFFDC300),
     sobreAcao: Color(0xFF1A1A1A),
-    link: Color(0xFF7A5C00),
+    link: Color(0xFF24211B),
     fileteInicio: Color(0xFFFBB343),
     fileteFim: Color(0xFFB8401E),
-    sucesso: Color(0xFF166534),
-    sucessoFundo: Color(0xFFF0FDF4),
-    atencao: Color(0xFF6B4E00),
-    atencaoFundo: Color(0xFFFFF7E0),
-    erro: Color(0xFFB42318),
-    erroFundo: Color(0xFFFDECEA),
-    informacao: Color(0xFF1D4ED8),
-    informacaoFundo: Color(0xFFFFFFFF),
-    pendente: Color(0xFF6D28D9),
-    pendenteFundo: Color(0xFFFFFFFF),
+    sucesso: Color(0xFF14602F),
+    sucessoFundo: Color(0xFFD9F2E0),
+    atencao: Color(0xFF8A3B00),
+    atencaoFundo: Color(0xFFFFE6D0),
+    erro: Color(0xFFA3180F),
+    erroFundo: Color(0xFFFBDDDA),
+    informacao: Color(0xFF0B4F8A),
+    informacaoFundo: Color(0xFFDCECFA),
+    pendente: Color(0xFF5B2A9D),
+    pendenteFundo: Color(0xFFECE2FB),
+    noLocal: Color(0xFF075E5A),
+    noLocalFundo: Color(0xFFD3F1EC),
     contador: Color(0xFFBF0000),
     sobreContador: Color(0xFFFFFFFF),
     altoContraste: false,
   );
 
-  /// Escuro (noite). Os estados são texto claro sobre a superfície.
+  /// Escuro (noite): cores de situação sobre seus fundos próprios.
   static const escuro = PsCores(
-    fundo: Color(0xFF1F2222),
-    superficie: Color(0xFF2B2E2E),
-    superficie2: Color(0xFF34383A),
-    borda: Color(0xFF4C5050),
+    fundo: Color(0xFF171512),
+    superficie: Color(0xFF24211C),
+    superficie2: Color(0xFF312D26),
+    borda: Color(0xFF4A443A),
     larguraBorda: 1,
-    texto: Color(0xFFECECE8),
-    textoMudo: Color(0xFFB4B8B6),
-    cabecalho: Color(0xFF2B2E2E),
-    sobreCabecalho: Color(0xFFECECE8),
-    cabecalhoBorda: Color(0xFF4C5050),
+    texto: Color(0xFFE9E3D6),
+    textoMudo: Color(0xFFB5AC9B),
+    cabecalho: Color(0xFF171512),
+    sobreCabecalho: Color(0xFFE9E3D6),
+    cabecalhoBorda: Color(0xFF4A443A),
     acao: Color(0xFFFDC300),
     sobreAcao: Color(0xFF1A1A1A),
-    link: Color(0xFFFDC300),
+    link: Color(0xFFE9E3D6),
     fileteInicio: Color(0xFFFBB343),
     fileteFim: Color(0xFFB8401E),
-    sucesso: Color(0xFF5BD66B),
-    sucessoFundo: Color(0xFF2B2E2E),
-    atencao: Color(0xFFF5B83D),
-    atencaoFundo: Color(0xFF2B2E2E),
-    erro: Color(0xFFFF8A7A),
-    erroFundo: Color(0xFF2B2E2E),
-    informacao: Color(0xFF7FB2FF),
-    informacaoFundo: Color(0xFF2B2E2E),
-    pendente: Color(0xFFC4A8FF),
-    pendenteFundo: Color(0xFF2B2E2E),
+    sucesso: Color(0xFF8FE5A8),
+    sucessoFundo: Color(0xFF1A442D),
+    atencao: Color(0xFFFFC08A),
+    atencaoFundo: Color(0xFF4F2C12),
+    erro: Color(0xFFFFB3A9),
+    erroFundo: Color(0xFF57231E),
+    informacao: Color(0xFFA3CFFF),
+    informacaoFundo: Color(0xFF16384F),
+    pendente: Color(0xFFD0BAFF),
+    pendenteFundo: Color(0xFF3A2A60),
+    noLocal: Color(0xFF84E2D6),
+    noLocalFundo: Color(0xFF11423F),
     contador: Color(0xFFBF0000),
     sobreContador: Color(0xFFFFFFFF),
     altoContraste: false,
   );
 
-  /// Alto contraste. Os estados são texto claro sobre o preto.
+  /// Alto contraste: blocos de situação cheios com texto preto.
   static const altoContrasteCores = PsCores(
     fundo: Color(0xFF000000),
     superficie: Color(0xFF000000),
@@ -184,19 +192,21 @@ class PsCores extends ThemeExtension<PsCores> {
     cabecalhoBorda: Color(0xFFFFFFFF),
     acao: Color(0xFFFFD500),
     sobreAcao: Color(0xFF000000),
-    link: Color(0xFFFFD500),
+    link: Color(0xFFFFFFFF),
     fileteInicio: Color(0xFF000000),
     fileteFim: Color(0xFF000000),
     sucesso: Color(0xFF5CFF6E),
-    sucessoFundo: Color(0xFF000000),
+    sucessoFundo: Color(0xFF5CFF6E),
     atencao: Color(0xFFFFB000),
-    atencaoFundo: Color(0xFF000000),
-    erro: Color(0xFFFF6B5B),
-    erroFundo: Color(0xFF000000),
+    atencaoFundo: Color(0xFFFFB000),
+    erro: Color(0xFFFF8A7C),
+    erroFundo: Color(0xFFFF8A7C),
     informacao: Color(0xFF7FC4FF),
-    informacaoFundo: Color(0xFF000000),
+    informacaoFundo: Color(0xFF7FC4FF),
     pendente: Color(0xFFD9B8FF),
-    pendenteFundo: Color(0xFF000000),
+    pendenteFundo: Color(0xFFD9B8FF),
+    noLocal: Color(0xFF5FF0E0),
+    noLocalFundo: Color(0xFF5FF0E0),
     contador: Color(0xFFBF0000),
     sobreContador: Color(0xFFFFFFFF),
     altoContraste: true,
@@ -234,8 +244,16 @@ class PsCores extends ThemeExtension<PsCores> {
     if (cor == erro) return erroFundo;
     if (cor == informacao) return informacaoFundo;
     if (cor == pendente) return pendenteFundo;
+    if (cor == noLocal) return noLocalFundo;
     return superficie2;
   }
+
+  /// Cor da letra sobre um bloco cheio de situação.
+  Color textoSobreEstado(Color cor) => altoContraste ? sobreAcao : cor;
+
+  /// Texto/ícone sobre [fundoDe], inclusive a alternativa neutra.
+  Color textoSobreFundoDe(Color cor) =>
+      altoContraste && fundoDe(cor) != superficie2 ? sobreAcao : cor;
 
   /// O peso mínimo do texto (500 no alto contraste).
   FontWeight peso(FontWeight desejado) =>
@@ -273,6 +291,8 @@ class PsCores extends ThemeExtension<PsCores> {
     Color? informacaoFundo,
     Color? pendente,
     Color? pendenteFundo,
+    Color? noLocal,
+    Color? noLocalFundo,
     Color? contador,
     Color? sobreContador,
     bool? altoContraste,
@@ -303,6 +323,8 @@ class PsCores extends ThemeExtension<PsCores> {
       informacaoFundo: informacaoFundo ?? this.informacaoFundo,
       pendente: pendente ?? this.pendente,
       pendenteFundo: pendenteFundo ?? this.pendenteFundo,
+      noLocal: noLocal ?? this.noLocal,
+      noLocalFundo: noLocalFundo ?? this.noLocalFundo,
       contador: contador ?? this.contador,
       sobreContador: sobreContador ?? this.sobreContador,
       altoContraste: altoContraste ?? this.altoContraste,

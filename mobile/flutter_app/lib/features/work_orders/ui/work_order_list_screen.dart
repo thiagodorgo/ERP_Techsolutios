@@ -103,7 +103,12 @@ extension _WoGroupX on _WoGroup {
 // ---------------------------------------------------------------------------
 
 class WorkOrderListScreen extends ConsumerStatefulWidget {
-  const WorkOrderListScreen({super.key});
+  const WorkOrderListScreen({this.grupoInicial, super.key});
+
+  /// O filtro inicial vindo da rota (`/work-orders?grupo=…`): `em-campo`,
+  /// `hoje` (OS abertas de hoje) ou `a-enviar` (OS com envio pendente).
+  /// Outros valores (ou ausente) abrem em "Todas".
+  final String? grupoInicial;
 
   @override
   ConsumerState<WorkOrderListScreen> createState() =>
@@ -112,9 +117,36 @@ class WorkOrderListScreen extends ConsumerStatefulWidget {
 
 class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   _WoGroup _group = _WoGroup.all;
+  bool _soHoje = false;
+  bool _soPendentesEnvio = false;
   WorkOrderPriority? _priority;
   WorkOrderServiceType? _tipo;
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.grupoInicial;
+    if (g == 'em-campo') {
+      _group = _WoGroup.field;
+    } else if (g == 'a-enviar') {
+      _soPendentesEnvio = true;
+    } else if (g == 'hoje') {
+      _soHoje = true;
+    }
+    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
+      if (!mounted) return;
+      ref.read(workOrderRepositoryProvider).refresh();
+    });
+  }
+
+  bool _ehHoje(WorkOrder o) {
+    final t = o.scheduledAt;
+    if (t == null) return false;
+    final agora = DateTime.now();
+    return t.year == agora.year && t.month == agora.month && t.day == agora.day;
+  }
+
   int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
@@ -138,15 +170,6 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   String? _switchingTo;
   bool _switchBusy = false;
   (String, String)? _switchFailure;
-
-  @override
-  void initState() {
-    super.initState();
-    _refreshTimer = Timer.periodic(workOrderListAutoRefresh, (_) {
-      if (!mounted) return;
-      ref.read(workOrderRepositoryProvider).refresh();
-    });
-  }
 
   @override
   void didChangeDependencies() {
@@ -577,11 +600,15 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                       fillColor: context.psCores.superficie,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: context.psCores.borda),
+                        borderSide: BorderSide(
+                          color: context.psCores.textoMudo,
+                        ),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: context.psCores.borda),
+                        borderSide: BorderSide(
+                          color: context.psCores.textoMudo,
+                        ),
                       ),
                       contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       isDense: true,
@@ -881,6 +908,8 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   List<WorkOrder> _applyFilters(List<WorkOrder> orders) {
     return orders.where((o) {
       if (!_group.matches(o.status)) return false;
+      if (_soHoje && (!_ehHoje(o) || o.status.isFinal)) return false;
+      if (_soPendentesEnvio && o.syncStatus == SyncStatus.synced) return false;
       if (_priority != null && o.priority != _priority) return false;
       if (_tipo != null && o.serviceType != _tipo) return false;
       if (_query.isNotEmpty) {
@@ -898,7 +927,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
 
   /// A "OS da vez": a primeira já em andamento; sem nenhuma, a próxima
   /// (agendada/despachada); na falta, a primeira da lista. Determinístico pela
-  /// hora marcada. É o destaque amarelo do cartão (tLista `.os.ja`).
+  /// hora marcada. É o destaque neutro do cartão (tLista `.os.ja`).
   WorkOrder? _osDaVez(List<WorkOrder> orders) {
     if (orders.isEmpty) return null;
     int by(WorkOrder a, WorkOrder b) {
@@ -1099,7 +1128,7 @@ class _ListHeader extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Chip de filtro (ativo azul sólido, como no protótipo)
+// Chip de filtro com destaque neutro do tema.
 // ---------------------------------------------------------------------------
 
 class _FilterChip extends StatelessWidget {
@@ -1125,10 +1154,10 @@ class _FilterChip extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: PsMedidas.toqueMinimo),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? c.acao : c.superficie,
+          color: active ? c.texto : c.superficie,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? c.acao : c.borda,
+            color: active ? c.texto : c.textoMudo,
             width: active ? 1.5 : c.larguraBorda,
           ),
         ),
@@ -1140,7 +1169,7 @@ class _FilterChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: PsMedidas.letra14,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: active ? c.sobreAcao : c.texto,
+                color: active ? c.superficie : c.texto,
               ),
             ),
             if (count != null) ...[
@@ -1150,7 +1179,7 @@ class _FilterChip extends StatelessWidget {
                 style: TextStyle(
                   fontSize: PsMedidas.letra13,
                   fontWeight: FontWeight.w600,
-                  color: active ? c.sobreAcao : c.textoMudo,
+                  color: active ? c.superficie : c.textoMudo,
                 ),
               ),
             ],
@@ -1222,12 +1251,12 @@ class _OsCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // A hora, na coluna da esquerda (amarela quando é a vez).
+              // A hora, na coluna da esquerda, destacada quando é a vez.
               Container(
                 key: daVez ? const Key('lista-os-da-vez') : null,
                 width: 62,
                 decoration: BoxDecoration(
-                  color: daVez ? c.acao : c.superficie2,
+                  color: daVez ? c.texto : c.superficie2,
                   border: Border(
                     right: BorderSide(color: c.borda, width: c.larguraBorda),
                   ),
@@ -1235,13 +1264,21 @@ class _OsCard extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      hora,
-                      style: TextStyle(
-                        fontSize: PsMedidas.letra18,
-                        fontWeight: FontWeight.w800,
-                        color: daVez ? c.sobreAcao : c.texto,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    // Com letra grande a hora encolhe, em vez de partir.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          hora,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: PsMedidas.letra18,
+                            fontWeight: FontWeight.w800,
+                            color: daVez ? c.superficie : c.texto,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -1371,15 +1408,30 @@ class _PullErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.cloud_off_outlined, size: 18, color: context.psCores.erro),
+          Icon(
+            Icons.cloud_off_outlined,
+            size: 18,
+            color: context.psCores.textoSobreEstado(context.psCores.erro),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: context.psCores.textoSobreEstado(context.psCores.erro),
+              ),
             ),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: context.psCores.textoSobreEstado(
+                context.psCores.erro,
+              ),
+            ),
+            onPressed: onRetry,
+            child: const Text('Tentar novamente'),
+          ),
         ],
       ),
     );
@@ -1432,12 +1484,17 @@ class _LocalCacheBanner extends StatelessWidget {
           Icon(
             Icons.storage_outlined,
             size: 14,
-            color: context.psCores.informacao,
+            color: context.psCores.textoSobreEstado(context.psCores.informacao),
           ),
           SizedBox(width: 6),
           Text(
             'Mostrando dados salvos neste aparelho.',
-            style: TextStyle(fontSize: 11.5, color: context.psCores.informacao),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: context.psCores.textoSobreEstado(
+                context.psCores.informacao,
+              ),
+            ),
           ),
         ],
       ),

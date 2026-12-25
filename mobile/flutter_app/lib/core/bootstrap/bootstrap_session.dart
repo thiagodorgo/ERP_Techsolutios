@@ -7,6 +7,7 @@ class AuthenticatedUser extends Equatable {
   const AuthenticatedUser({
     required this.userId,
     required this.email,
+    this.name,
     required this.tenantRole,
     required this.tenantRoles,
     required this.scope,
@@ -14,12 +15,20 @@ class AuthenticatedUser extends Equatable {
 
   final String userId;
   final String email;
+  final String? name;
   final String tenantRole;
   final List<String> tenantRoles;
   final String scope;
 
   @override
-  List<Object?> get props => [userId, email, tenantRole, tenantRoles, scope];
+  List<Object?> get props => [
+    userId,
+    email,
+    name,
+    tenantRole,
+    tenantRoles,
+    scope,
+  ];
 }
 
 class TenantContext extends Equatable {

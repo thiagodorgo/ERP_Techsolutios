@@ -102,7 +102,7 @@ class PsCard extends StatelessWidget {
       color: c.superficie,
       borderRadius: BorderRadius.circular(PsMedidas.cantoCartao),
       border: Border.all(
-        color: destacado ? c.acao : c.borda,
+        color: destacado ? c.textoMudo : c.borda,
         width: destacado ? 2 : c.larguraBorda,
       ),
       boxShadow: c.sombra,
@@ -129,7 +129,9 @@ class PsCard extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// A pílula de situação. Reusa [MobilePill] (que já é a etiqueta do protótipo,
-/// com o fundo e o texto de cada tom vindos do tema).
+/// com o fundo e o texto de cada tom vindos do tema) e adiciona a borda da
+/// maquete na cor do próprio texto da etiqueta — a forma não some no claro nem
+/// no alto contraste (CORREÇÕES DA BASE, 24/12).
 class PsSituationLabel extends StatelessWidget {
   const PsSituationLabel(this.label, {this.tone = PillTone.neutral, super.key});
 
@@ -138,7 +140,15 @@ class PsSituationLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MobilePill(label: label, tone: tone);
+    final c = context.psCores;
+    final (_, fg) = MobilePill.colorsFor(tone, c);
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: fg, width: c.larguraBorda),
+      ),
+      child: MobilePill(label: label, tone: tone),
+    );
   }
 }
 
@@ -188,12 +198,14 @@ class PsSectionTitle extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// O botão principal (`.bt.p1`): fundo na cor de ação, texto sobre ela, canto
-/// 12 e altura 52. Desligado fica na superfície 2.
+/// 12 e altura 52. Desligado vira só o contorno fino e uma nota que diz por
+/// quê, com o texto em contraste cheio (não some no alto contraste).
 class PsPrimaryButton extends StatelessWidget {
   const PsPrimaryButton({
     required this.label,
     this.onPressed,
     this.icon,
+    this.disabledHint,
     super.key,
   });
 
@@ -201,43 +213,68 @@ class PsPrimaryButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final IconData? icon;
 
+  /// Ao desligar, a razão em texto (por que ele não pode ser usado).
+  final String? disabledHint;
+
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
     final ativo = onPressed != null;
-    final fg = ativo ? c.sobreAcao : c.textoMudo;
+    final fg = ativo ? c.sobreAcao : c.texto;
     final bg = ativo ? c.acao : c.superficie2;
+    final nota = !ativo ? disabledHint : null;
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
-      semanticsLabel: label,
+      semanticsLabel: nota != null ? '$label. $nota' : label,
       child: Container(
         constraints: const BoxConstraints(minHeight: PsMedidas.botaoPrincipal),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
+          border: ativo
+              ? null
+              : Border.all(color: c.texto, width: c.larguraBorda),
         ),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[
-              Icon(icon, size: 22, color: fg),
-              const SizedBox(width: 8),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 22, color: fg),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: PsMedidas.letra16,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (nota != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                nota,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: PsMedidas.letra16,
-                  fontWeight: FontWeight.w700,
+                  fontSize: PsMedidas.letra12,
+                  fontWeight: FontWeight.w600,
                   color: fg,
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -263,7 +300,9 @@ class PsSecondaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.psCores;
     final ativo = onPressed != null;
-    final fg = ativo ? c.texto : c.textoMudo;
+    // Desligado mantém o texto em contraste cheio (não some no alto contraste);
+    // o contorno continua, só menos espesso que o do botão ligado.
+    final fg = c.texto;
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
@@ -273,7 +312,7 @@ class PsSecondaryButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(PsMedidas.cantoBotao),
-          border: Border.all(color: fg, width: ativo ? 1.5 : c.larguraBorda),
+          border: Border.all(color: fg, width: ativo ? 1.5 : 1),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -306,7 +345,10 @@ class PsSecondaryButton extends StatelessWidget {
 // Esqueleto (carregando)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// O esqueleto da carga. Reusa [MobileSkeletonList], a peça já existente.
+/// O esqueleto da carga (o `.esq` do protótipo). As barras têm fundo
+/// `superficie2` e contorno em `borda` — que no alto contraste já é branco —, e
+/// nenhuma animação (CORREÇÕES DA BASE, 24/12: no claro as barras de `fundo`
+/// quase sumiam e no alto contraste desapareciam).
 class PsSkeleton extends StatelessWidget {
   const PsSkeleton({this.rows = 3, this.rowHeight = 64, super.key});
 
@@ -315,7 +357,53 @@ class PsSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MobileSkeletonList(rows: rows, rowHeight: rowHeight);
+    final c = context.psCores;
+    return Semantics(
+      label: 'Carregando',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < rows; i++)
+            Container(
+              height: rowHeight,
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _EsqueletoBarra(c, fator: 0.55, altura: 14),
+                  const SizedBox(height: 10),
+                  _EsqueletoBarra(c, fator: 0.35, altura: 10),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EsqueletoBarra extends StatelessWidget {
+  const _EsqueletoBarra(this.c, {required this.fator, required this.altura});
+
+  final PsCores c;
+  final double fator;
+  final double altura;
+
+  @override
+  Widget build(BuildContext context) {
+    return FractionallySizedBox(
+      widthFactor: fator,
+      child: Container(
+        height: altura,
+        decoration: BoxDecoration(
+          color: c.superficie2,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: c.borda, width: c.larguraBorda),
+        ),
+      ),
+    );
   }
 }
 
@@ -421,7 +509,11 @@ class PsOfflineBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.wifi_off_outlined, size: 18, color: c.atencao),
+          Icon(
+            Icons.wifi_off_outlined,
+            size: 18,
+            color: c.textoSobreEstado(c.atencao),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -429,7 +521,7 @@ class PsOfflineBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: PsMedidas.letra13,
                 fontWeight: FontWeight.w600,
-                color: c.atencao,
+                color: c.textoSobreEstado(c.atencao),
               ),
             ),
           ),
