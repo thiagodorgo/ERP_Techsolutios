@@ -143,7 +143,7 @@ const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
   yard: ["yard_group_id", "financial_account_id"], yardSpot: ["vehicle_class"],
   operatorProfile: ["full_name", "phone"], team: ["leader_user_id", "branch_id"],
   teamMember: ["role_in_team"],
-  vehicle: ["base_yard_id"], customer: ["document", "contact"],
+  customer: ["document", "contact"],
   party: ["document", "contact"],
 };
 
