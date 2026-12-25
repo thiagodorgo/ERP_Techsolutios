@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_ASSIGNABLE_ROLES, type TenantAssignableRole } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
@@ -61,6 +63,40 @@ export function lastTenantAdminError(): CoreSaasError {
     "last_tenant_admin",
     "The organization must keep at least one active administrator.",
   );
+}
+
+export function lastOrgWideAdminError(): CoreSaasError {
+  return new CoreSaasError(
+    409,
+    "CONFLICT",
+    "last_org_wide_admin",
+    "Esta pessoa é a única que administra a empresa inteira. Dê esse acesso a outra pessoa antes.",
+  );
+}
+
+// B-DEVADMUNICO-2412 (item 1-2) — quem ainda é administrador ATIVO com a empresa inteira. Administrador da
+// organização SEM alcance gravado vale como empresa inteira (o fallback); com pátio/filial/equipe/autoridade
+// gravados, não. ORGANIZATION explícita também conta. A contagem roda DENTRO da transação que já trava a linha
+// da organização, para duas reduções ao mesmo tempo ficarem em fila e o segundo reler o que o primeiro gravou.
+export async function countOtherActiveOrgWideAdmins(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  excludeUserId: string,
+): Promise<number> {
+  const [rows] = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT count(DISTINCT u.id)::int AS count
+    FROM users u
+    JOIN user_role_assignments ura ON ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+    JOIN roles r ON r.id = ura.role_id AND r.key = ${TENANT_ADMIN_ROLE}
+    WHERE u.tenant_id = ${tenantId}::uuid
+      AND u.status = 'active'
+      AND u.id <> ${excludeUserId}::uuid
+      AND (
+        NOT EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id AND s.scope_type = 'ORGANIZATION')
+      )
+  `;
+  return rows?.count ?? 0;
 }
 
 export function actorAssignsTenantAdmin(actorRoles: readonly string[]): boolean {

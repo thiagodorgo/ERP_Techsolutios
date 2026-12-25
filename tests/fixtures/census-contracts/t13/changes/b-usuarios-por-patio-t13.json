@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-usuarios-por-patio-t13",
+  "reason": "Registra no ratchet T13 as 5 consultas da trava por pátio dos usuários e do último administrador da empresa inteira, autorizadas pelo dono.",
+  "decisionRef": "D-DONO-2512-T13-NOVE-CONSULTAS",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/prisma-core-saas.service.ts\tPrismaCoreSaasService.assertManagesGrantTargetInTx\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): trava a linha da pessoa alvo (`FOR NO KEY UPDATE`) com `WHERE tenant_id = actor.tenantId AND id = alvo`, antes de ler o alcance. Roda no `tx` de withTenantRls aberto por upsertUserPermissionGrant e revokeUserPermissionGrant, que já recusaram ator de outra organização; não devolve dado. Provado em tests/b-usuarios-por-patio-db.test.ts (T-13)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\troles\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): filtro do perfil de administrador na contagem: `roles` entra só pela junção com `user_role_assignments` presa a `u.tenant_id` (a organização da escrita); nenhuma linha de perfil é devolvida. Roda no `tx` de withTenantRls da organização da escrita, recebido de PrismaCoreSaasStore.updateUser ou de PrismaUserAccessScopeStore.replace, depois da trava da linha da organização; devolve só um número. Provado em tests/b-usuarios-por-patio-db.test.ts (T-15)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): lê se cada administrador contado tem alcance gravado ou da empresa inteira, nas duas subconsultas presas a `s.tenant_id = u.tenant_id` e `s.user_id = u.id`. Roda no `tx` de withTenantRls da organização da escrita, recebido de PrismaCoreSaasStore.updateUser ou de PrismaUserAccessScopeStore.replace, depois da trava da linha da organização; devolve só um número. Provado em tests/b-usuarios-por-patio-db.test.ts (T-15) e tests/users-acesso-seg-usuarios-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): relaciona as pessoas ao perfil, com `ura.tenant_id = u.tenant_id` e `u.tenant_id` igual à organização da escrita. Roda no `tx` de withTenantRls da organização da escrita, recebido de PrismaCoreSaasStore.updateUser ou de PrismaUserAccessScopeStore.replace, depois da trava da linha da organização; devolve só um número. Provado em tests/b-usuarios-por-patio-db.test.ts (T-15)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "D-DONO-2512-T13-NOVE-CONSULTAS (autorização do dono, 2026-12-25, só para estas 5 chaves deste bloco): conta as pessoas ativas com `WHERE u.tenant_id = organização da escrita`, sem o alvo. Roda no `tx` de withTenantRls da organização da escrita, recebido de PrismaCoreSaasStore.updateUser ou de PrismaUserAccessScopeStore.replace, depois da trava da linha da organização; devolve só um número. Provado em tests/b-usuarios-por-patio-db.test.ts (T-15) e tests/users-acesso-seg-usuarios-db.test.ts."
+    }
+  ]
+}

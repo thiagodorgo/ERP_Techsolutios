@@ -207,6 +207,31 @@ test("S3·m4 (memória, serviço) — nenhuma mudança deixa a organização sem
   );
 });
 
+test("S3·empresa inteira (memória) — último admin não é rebaixado nem desativado", async (t) => {
+  const { CoreSaasRegistry: Registry } = await import("../src/core-saas.js");
+  for (const [acao, mudanca] of [
+    ["rebaixar", { roles: ["manager"] }],
+    ["desativar", { status: "inactive" as const }],
+  ] as const) {
+    await t.test(acao, () => {
+      // O repositório em memória não persiste recortes; o único admin ativo representa a empresa inteira.
+      const core = new Registry();
+      const tenant = core.createTenant({ name: "Organização" });
+      const admin = core.createUser({ tenantId: tenant.id, name: "Admin", email: `${acao}-admin@example.com`, roles: ["tenant_admin"] });
+      const manager = core.createUser({ tenantId: tenant.id, name: "Gestor", email: `${acao}-gestor@example.com`, roles: ["manager"] });
+      const actor = { tenantId: tenant.id, userId: manager.id, roles: ["tenant_admin" as const], permissions: [], explicitPermissions: false };
+      assert.throws(
+        () => core.updateUser({ userId: admin.id, tenantId: tenant.id, ...mudanca }, actor),
+        (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 &&
+          (error as { reason?: string }).reason === "last_tenant_admin",
+      );
+      const depois = core.getUserForTenant(admin.id, tenant.id);
+      assert.equal(depois.status, "active");
+      assert.deepEqual(depois.roles, ["tenant_admin"]);
+    });
+  }
+});
+
 test("S8·m (memória, rota) — user.updated grava antes e depois só com name, status e roles (lista permitida, sem e-mail)", async () => {
   await withApi(async ({ baseUrl, seed, core }) => {
     const created = await requestJson(baseUrl, "/api/v1/users", {

@@ -25,7 +25,7 @@ import {
   readWriterAndTargetReach,
 } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
-import { canManageUserTarget, type UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
+import { canManageUserTarget, isSamePerson, type UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
 import { toPersistedScopeRow } from "../services/user-access-scope.service.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
@@ -36,6 +36,8 @@ import {
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
+  lastOrgWideAdminError,
+  countOtherActiveOrgWideAdmins,
   permissionKeysByRole,
   removesActiveTenantAdmin,
 } from "../services/tenant-admin-guard.js";
@@ -572,7 +574,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       };
 
       assertSelfChangeAllowed({
-        isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId,
+        isSelf: isSamePerson(input.actorUserId, input.userId),
         requestedStatus: input.status,
         current: currentState,
         next: nextState,
@@ -593,7 +595,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       const writerAndTarget = { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: input.userId };
       const reach = await readWriterAndTargetReach(tx, writerAndTarget);
       const targetWithinActorReach = reach !== undefined && canManageUserTarget(reach.writer, reach.target, reach.sameUser);
-      assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
+      // B-DEVADMUNICO-2412 (item 6) — quem saiu da vista de quem escreve responde como o inexistente (404) ANTES de
+      // qualquer recusa de cargo, de último administrador ou de escrita: o alcance é lido uma vez sob a trava e não
+      // muda dentro da transação.
+      assertWriterSeesTarget(reach, input.userId);
+      assertTargetBelowActor({ actorHeldPermissionKeys: permissionKeysByRole(current.tenant.users), targetWithinActorReach, actorRoles: input.actorRoles, isSelf: isSamePerson(input.actorUserId, input.userId), currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto
@@ -615,6 +621,17 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         if ((admins?.count ?? 0) === 0) {
           throw lastTenantAdminError();
         }
+      }
+
+      // B-DEVADMUNICO-2412 (item 1-2) — tirar o perfil ou desativar a última pessoa que administra a empresa inteira
+      // também é recusa, mesmo quando sobram administradores restritos a pátios. Roda sob a mesma trava da organização.
+      const removesOrgWideAdmin =
+        currentState.status === "active" &&
+        currentState.isTenantAdmin &&
+        (reach?.target.organizationWide ?? false) &&
+        (nextState.status !== "active" || !nextState.isTenantAdmin);
+      if (removesOrgWideAdmin && (await countOtherActiveOrgWideAdmins(tx, input.tenantId, input.userId)) === 0) {
+        throw lastOrgWideAdminError();
       }
 
       // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
@@ -743,7 +760,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       });
       assertOrganizationViewTargetBelowActor({
         actorRoles: input.actorRoles,
-        isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId,
+        isSelf: isSamePerson(input.actorUserId, input.userId),
         targetRoles: (power?.role_assignments ?? []).map(({ role }) => role.key),
         targetPermissionKeys: [
           ...(power?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),

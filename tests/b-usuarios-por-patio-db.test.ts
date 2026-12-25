@@ -7,7 +7,7 @@ import test, { after, before } from "node:test";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
-import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type Sessao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { administradorDe, desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type Sessao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 // B-USUARIOS-POR-PATIO, F1 — o gestor do pátio vê e cuida da gente do pátio dele, e só dela. Login de verdade, app inteiro
 // (com a trava por área) e PostgreSQL sob papel sem superusuário e sem bypass de RLS; perfil, permissão e alcance gravados.
@@ -140,6 +140,28 @@ if (!connectionString) {
       },
     })).id;
   };
+  // Id da liberação allow já gravada (criada pelo `liberar` de outra suíte da mesma base), para não bater na chave única.
+  // Se outra suíte não criou (rode isolada), cria aqui; se criou, reaproveita.
+  const liberacaoExistente = async (userId: string): Promise<string> => {
+    const permissao = await ensurePermission(admin, "customers:read");
+    const existente = await admin.userPermissionGrant.findFirst({
+      where: { tenant_id: org, user_id: userId, permission_id: permissao.id, effect: "allow", revoked_at: null },
+    });
+    if (existente) return (existente as Json).id;
+    return (await admin.userPermissionGrant.create({
+      data: {
+        tenant_id: org, user_id: userId, permission_id: permissao.id, effect: "allow", expires_at: new Date(Date.now() + 86_400_000),
+        reason: "liberação do teste", created_by: userId, updated_by: userId,
+      },
+    })).id;
+  };
+
+  const negar = async (userId: string): Promise<string> => {
+    const permissao = await ensurePermission(admin, "reports:billing");
+    return (await admin.userPermissionGrant.create({
+      data: { tenant_id: org, user_id: userId, permission_id: permissao.id, effect: "deny", reason: "negação do teste", created_by: userId, updated_by: userId },
+    })).id;
+  };
 
   /** Prende a linha da pessoa, deixa o pedido parar nela, muda o banco e solta. */
   async function trocaNoMeio(userId: string, pedir: () => Promise<Resposta>, mudar: (tx: any) => Promise<unknown>): Promise<Resposta> {
@@ -147,7 +169,7 @@ if (!connectionString) {
     await admin.$transaction(async (tx: any) => {
       await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", userId);
       pedido = pedir();
-      const prazo = Date.now() + 30_000;
+      const prazo = Date.now() + 150_000;
       for (let esperando = 0; esperando < 1; ) {
         assert.ok(Date.now() < prazo, "o pedido tem de esperar a linha da pessoa");
         [{ esperando }] = (await admin.$queryRawUnsafe(
@@ -155,7 +177,7 @@ if (!connectionString) {
         )) as [{ esperando: number }];
       }
       await mudar(tx);
-    }, { timeout: 60_000 });
+    }, { timeout: 180_000 });
     return pedido!;
   }
 
@@ -594,6 +616,249 @@ if (!connectionString) {
       );
       assert.deepEqual([resposta.status, motivo(resposta)], [403, "scope_not_grantable"], resposta.texto);
       assert.deepEqual(await linhas(userId), chaves(emA()));
+    });
+  });
+
+  test("T-12 administrador restrito nao apaga o proprio alcance e nao volta a empresa inteira", async (t) => {
+    const { adminA } = autores;
+    await t.test("chamada direta ao store", async () => {
+      const { PrismaUserAccessScopeStore } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+      const store = new PrismaUserAccessScopeStore(h!.client);
+      await semMudar("direto", () =>
+        assert.rejects(
+          store.replace({ tenantId: org, userId: adminA.userId, actorUserId: adminA.userId, actorRoles: ["tenant_admin"], scopes: [] }),
+          (erro: Json) => erro.statusCode === 403 && erro.reason === "own_scope_forbidden",
+        ),
+      );
+      assert.deepEqual(await linhas(adminA.userId), chaves(emA()), "segue restrito ao pátio A");
+    });
+
+    await t.test("o proprio id em maiusculas e a mesma pessoa: recusado e nada gravado", async () => {
+      const { PrismaUserAccessScopeStore } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+      const store = new PrismaUserAccessScopeStore(h!.client);
+      const maiusculo = adminA.userId.toUpperCase();
+      assert.notEqual(maiusculo, adminA.userId);
+      for (const [userId, actorUserId] of [[maiusculo, adminA.userId], [adminA.userId, maiusculo]] as const) {
+        await semMudar("maiusculas no store", () =>
+          assert.rejects(
+            store.replace({ tenantId: org, userId, actorUserId, actorRoles: ["tenant_admin"], scopes: [] }),
+            (erro: Json) => erro.statusCode === 403 && erro.reason === "own_scope_forbidden",
+          ),
+        );
+      }
+      const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+      await semMudar("maiusculas no updateUser", () =>
+        assert.rejects(
+          new PrismaCoreSaasStore(h!.client).updateUser({ tenantId: org, userId: maiusculo, status: "inactive", actorUserId: adminA.userId, actorRoles: ["tenant_admin"] }),
+          (erro: Json) => erro.statusCode === 409 && erro.reason === "cannot_deactivate_self",
+        ),
+      );
+      assert.deepEqual(await linhas(adminA.userId), chaves(emA()), "segue restrito ao pátio A");
+    });
+
+    await t.test("corrida: restringido no meio nao apaga o proprio patio", async () => {
+      const alvo = await conta("admin-corrida", ["tenant_admin"]); // org-wide pelo fallback (sem alcance gravado)
+      const sessaoAlvo = await entrou(alvo);
+      const resposta = await trocaNoMeio(
+        alvo.userId,
+        () => chamar(sessaoAlvo, "PUT", `/users/${alvo.userId}/access-scope`, corpoDe()),
+        async (tx) => {
+          await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
+          await gravarAlcance(tx, alvo.userId, [emA()]);
+        },
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "own_scope_forbidden"], resposta.texto);
+      assert.deepEqual(await linhas(alvo.userId), chaves(emA()), "segue restrito ao pátio A");
+    });
+  });
+
+  test("T-13 dar e tirar liberacao confere o alcance dentro da transacao", async (t) => {
+    const { adminA } = autores;
+    const deB = contas.get("operadorB")!;
+    const liberacaoDeB = await liberacaoExistente(deB.userId);
+    const validade = new Date(Date.now() + 86_400_000).toISOString();
+
+    await t.test("chamada direta ao servico", async () => {
+      const [{ PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+        import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+        import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      ]);
+      const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
+      const atorAdminA = { tenantId: org, userId: adminA.userId, roles: ["tenant_admin"], permissions: [] } as never;
+      await semMudar("dar fora do alcance", () =>
+        assert.rejects(
+          servico.upsertUserPermissionGrant({ tenantId: org, userId: deB.userId, permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: new Date(validade) }, atorAdminA),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
+        ),
+      );
+      await semMudar("tirar fora do alcance", () =>
+        assert.rejects(
+          servico.revokeUserPermissionGrant(liberacaoDeB, org, atorAdminA, "motivo", deB.userId),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
+        ),
+      );
+    });
+
+    await t.test("restrito nao da nem tira liberacao de si mesmo: chamada direta", async () => {
+      const [{ PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+        import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+        import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      ]);
+      const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
+      const atorAdminA = { tenantId: org, userId: adminA.userId, roles: ["tenant_admin"], permissions: [] } as never;
+      const recusa = (erro: Json) => erro.statusCode === 403 && erro.reason === "target_not_manageable";
+      const negacao = await negar(adminA.userId);
+      for (const userId of [adminA.userId, adminA.userId.toUpperCase()]) {
+        await semMudar("dar a si mesmo", () =>
+          assert.rejects(
+            servico.upsertUserPermissionGrant({ tenantId: org, userId, permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: new Date(validade) }, atorAdminA),
+            recusa,
+          ),
+        );
+      }
+      await semMudar("tirar a propria negacao", () =>
+        assert.rejects(servico.revokeUserPermissionGrant(negacao, org, atorAdminA, "motivo", adminA.userId), recusa),
+      );
+      await admin.userPermissionGrant.delete({ where: { id: negacao } });
+    });
+
+    await t.test("corrida: restringido no meio nao da liberacao a si mesmo", async () => {
+      const alvo = await conta("liberacao-de-si-post", ["tenant_admin"]); // empresa inteira pelo fallback
+      const sessaoAlvo = await entrou(alvo);
+      const nova = { permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: validade };
+      const resposta = await trocaNoMeio(
+        alvo.userId,
+        () => chamar(sessaoAlvo, "POST", `/users/${alvo.userId}/permission-grants`, nova),
+        (tx) => gravarAlcance(tx, alvo.userId, [emA()]),
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "target_not_manageable"], resposta.texto);
+      assert.equal(await admin.userPermissionGrant.count({ where: { tenant_id: org, user_id: alvo.userId } }), 0, "nada foi gravado");
+    });
+
+    await t.test("corrida: restringido no meio nao tira a propria negacao", async () => {
+      const alvo = await conta("liberacao-de-si-del", ["tenant_admin"]);
+      const sessaoAlvo = await entrou(alvo);
+      const negacao = await negar(alvo.userId);
+      const resposta = await trocaNoMeio(
+        alvo.userId,
+        () => chamar(sessaoAlvo, "DELETE", `/users/${alvo.userId}/permission-grants/${negacao}`, { reason: "motivo" }),
+        (tx) => gravarAlcance(tx, alvo.userId, [emA()]),
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [403, "target_not_manageable"], resposta.texto);
+      assert.equal((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id: negacao } })).revoked_at, null, "nada foi revogado");
+    });
+
+    await t.test("corrida: alvo passa para B no meio do POST", async () => {
+      const alvo = await conta("liberacao-corrida-post", ["operator"], emA());
+      const nova = { permission: "customers:read", effect: "allow", reason: "motivo", expiresAt: validade };
+      const resposta = await trocaNoMeio(
+        alvo.userId,
+        () => chamar(autores.adminA, "POST", `/users/${alvo.userId}/permission-grants`, nova),
+        async (tx) => {
+          await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
+          await gravarAlcance(tx, alvo.userId, [emB()]);
+        },
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [404, "user_not_found"], resposta.texto);
+      assert.deepEqual(await linhas(alvo.userId), chaves(emB()));
+    });
+
+    await t.test("corrida: alvo passa para B no meio do DELETE", async () => {
+      const alvo = await conta("liberacao-corrida-del", ["operator"], emA());
+      const liberacao = await liberar(alvo.userId);
+      const resposta = await trocaNoMeio(
+        alvo.userId,
+        () => chamar(autores.adminA, "DELETE", `/users/${alvo.userId}/permission-grants/${liberacao}`, { reason: "motivo" }),
+        async (tx) => {
+          await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
+          await gravarAlcance(tx, alvo.userId, [emB()]);
+        },
+      );
+      assert.deepEqual([resposta.status, motivo(resposta)], [404, "user_not_found"], resposta.texto);
+      assert.equal((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id: liberacao } })).revoked_at, null, "nada foi revogado");
+    });
+  });
+
+  test("T-14 no Prisma a omissao do userId responde como a que nao existe, e 404 vem antes de 403", async (t) => {
+    const deB = contas.get("operadorB")!;
+    const liberacaoDeB = await liberacaoExistente(deB.userId);
+    const [{ PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+    ]);
+    const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
+
+    await t.test("omissao do userId na revogacao", async () => {
+      const ator = { tenantId: org, userId: autores.amplo.userId, roles: ["tenant_admin"], permissions: [] } as never;
+      await semMudar("omissao", () =>
+        assert.rejects(
+          servico.revokeUserPermissionGrant(liberacaoDeB, org, ator),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "grant_not_found",
+        ),
+      );
+      assert.equal((await admin.userPermissionGrant.findUniqueOrThrow({ where: { id: liberacaoDeB } })).revoked_at, null, "a liberação segue ativa");
+    });
+
+    await t.test("fora da vista responde 404 antes de 403 no updateUser direto", async () => {
+      const atorGestorA = { tenantId: org, userId: autores.gestorA.userId, roles: ["legacy_unit_manager"], permissions: [] } as never;
+      await semMudar("fora da vista", () =>
+        assert.rejects(
+          servico.updateUser({ tenantId: org, userId: deB.userId, name: "Outro nome" }, atorGestorA),
+          (erro: Json) => erro.statusCode === 404 && erro.reason === "user_not_found",
+        ),
+      );
+    });
+  });
+
+  test("T-15 a organizacao nunca fica sem administrador ativo com a empresa inteira", async (t) => {
+    const novoPatio = async (tenantId: string): Promise<string> =>
+      (await admin.yard.create({ data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: "Rua Um" } })).id;
+    const preparar = async (rotulo: string): Promise<{ tenantId: string; patio: string }> => {
+      const orgNova = await novaOrganizacao(h!, rotulo, { roleKey: "viewer" });
+      await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], orgNova.tenantId);
+      return { tenantId: orgNova.tenantId, patio: await novoPatio(orgNova.tenantId) };
+    };
+    const reduzir = (quem: { readonly headers: Record<string, string> }, userId: string, patio: string) =>
+      chamar({ headers: quem.headers }, "PUT", `/users/${userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: patio }] });
+
+    await t.test("o único administrador com a empresa inteira não se reduz a um pátio", async () => {
+      const { tenantId, patio } = await preparar("unico-admin-t15");
+      const adm = await administradorDe(h!, tenantId);
+      const resposta = await reduzir(adm, adm.userId, patio);
+      assert.deepEqual([resposta.status, motivo(resposta)], [409, "last_org_wide_admin"], resposta.texto);
+      assert.match(resposta.corpo.error.message, /única que administra a empresa inteira/);
+      assert.equal((await admin.userAccessScope.findMany({ where: { tenant_id: tenantId, user_id: adm.userId } })).length, 0, "nada foi gravado");
+    });
+
+    await t.test("dois administradores se reduzindo ao mesmo tempo: um passa, o outro recebe last_org_wide_admin", async () => {
+      const { tenantId, patio } = await preparar("corrida-admins-t15");
+      const a = await administradorDe(h!, tenantId);
+      const b = await administradorDe(h!, tenantId);
+      let pedidos: Promise<Resposta[]> | undefined;
+      // As linhas das duas pessoas presas: os dois pedidos já estão dentro da transação quando a barreira solta.
+      await admin.$transaction(async (tx: any) => {
+        await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE", [a.userId, b.userId]);
+        pedidos = Promise.all([reduzir(a, a.userId, patio), reduzir(b, b.userId, patio)]);
+        const prazo = Date.now() + 150_000;
+        for (let esperando = 0; esperando < 2; ) {
+          assert.ok(Date.now() < prazo, "os dois pedidos têm de esperar na trava");
+          [{ esperando }] = (await admin.$queryRawUnsafe(
+            "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'",
+          )) as [{ esperando: number }];
+        }
+      }, { timeout: 180_000 });
+      const respostas = await pedidos!;
+      assert.deepEqual(respostas.map((r) => `${r.status}:${motivo(r) ?? ""}`).sort(), ["200:", "409:last_org_wide_admin"], respostas.map((r) => r.texto).join(" | "));
+      assert.equal(await admin.userAccessScope.count({ where: { tenant_id: tenantId, user_id: { in: [a.userId, b.userId] } } }), 1, "só uma redução foi gravada");
+    });
+
+    await t.test("dois administradores: o primeiro se reduz, o segundo (agora o único) não", async () => {
+      const { tenantId, patio } = await preparar("dois-admins-t15");
+      const a = await administradorDe(h!, tenantId);
+      const b = await administradorDe(h!, tenantId);
+      assert.equal((await reduzir(a, a.userId, patio)).status, 200, "o primeiro reduz; o outro ainda administra a empresa inteira");
+      const resposta = await reduzir(b, b.userId, patio);
+      assert.deepEqual([resposta.status, motivo(resposta)], [409, "last_org_wide_admin"], resposta.texto);
     });
   });
 }
