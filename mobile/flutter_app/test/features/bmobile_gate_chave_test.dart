@@ -46,9 +46,9 @@ const _papeis = [
 ];
 const _gates = ['G1', 'G1b', 'G6', 'G7', 'G9'];
 
-final Map<String, dynamic> _fixture = jsonDecode(
-  File('test/fixtures/mobile_gate_matrix.json').readAsStringSync(),
-) as Map<String, dynamic>;
+final Map<String, dynamic> _fixture =
+    jsonDecode(File('test/fixtures/mobile_gate_matrix.json').readAsStringSync())
+        as Map<String, dynamic>;
 
 Map<String, dynamic> _celula(String papel) =>
     (_fixture['papeis'] as Map<String, dynamic>)[papel] as Map<String, dynamic>;
