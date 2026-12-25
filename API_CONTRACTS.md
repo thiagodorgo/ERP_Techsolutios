@@ -803,7 +803,7 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   outro conteúdo → `idempotency_payload_mismatch`; chave de outra pessoa → `action_owned_by_other_actor`, sem dizer a OS.
 
 - **Completar e trocar (F3):** `PATCH /work-orders/:workOrderId/yard`, corpo `{ "yard_id", "expected_yard_id", "reason" }`.
-  `expected_yard_id` é o pátio que a pessoa via (`null` = sem pátio) e a falta dele é 400. Quem só tem papel de campo → 403
+  `expected_yard_id` é o pátio que a pessoa via (`null` quando a resposta trouxe `yardPending`) e a falta dele é 400. Quem só tem papel de campo → 403
   `work_order_yard_office_only`. OS com pátio: a pessoa precisa alcançar o atual (senão o 404 da inexistente) e o novo (senão
   422 `yard_not_available`). OS sem pátio: só quem vê a empresa inteira; os demais, 404. Atual diferente do esperado → 409
   `yard_changed`, com `error.currentYard` (`{ id, name }` ou `null`). Completar existe só para as OS antigas, gravadas antes de o pátio ser obrigatório (toda OS nova nasce com pátio), e dispensa motivo;

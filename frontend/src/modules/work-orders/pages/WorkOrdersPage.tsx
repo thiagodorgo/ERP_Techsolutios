@@ -180,7 +180,7 @@ export function WorkOrdersPage() {
     ) : null;
 
   const yardPendingBlock =
-    (yardPending.status === "ready" && yardPending.total > 0) || yardPending.status === "error" ? (
+    kind === "data" && ((yardPending.status === "ready" && yardPending.total > 0) || yardPending.status === "error") ? (
       <YardPendingBlock
         total={yardPending.status === "ready" ? yardPending.total : null}
         pressed={yardPendingOnly}

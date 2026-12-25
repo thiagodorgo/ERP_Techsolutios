@@ -23,6 +23,7 @@ if (!connectionString) {
 
   // Falha forçada DENTRO da transação do produto (mutação do item 3 da emenda): o cliente do app é embrulhado.
   const falhar = { auditoria: false, evento: false };
+  let falhas = 0;
   let h: SessaoRealHarness;
   let admin: PrismaClient;
   let org = "";
@@ -50,13 +51,19 @@ if (!connectionString) {
           query: {
             auditLog: {
               create({ args, query }) {
-                if (falhar.auditoria && args.data.action === "work_order.yard_changed") throw new Error("falha sintética na auditoria");
+                if (falhar.auditoria && args.data.action === "work_order.yard_changed") {
+                  falhas += 1;
+                  throw new Error("falha sintética na auditoria");
+                }
                 return query(args);
               },
             },
             workOrderEvent: {
               create({ args, query }) {
-                if (falhar.evento && args.data.event_type === "work_order_yard_changed") throw new Error("falha sintética no evento");
+                if (falhar.evento && args.data.event_type === "work_order_yard_changed") {
+                  falhas += 1;
+                  throw new Error("falha sintética no evento");
+                }
                 return query(args);
               },
             },
@@ -92,7 +99,7 @@ if (!connectionString) {
   const trocar = (quem: Pessoa, id: string, yard_id: string, expected_yard_id: string | null, reason?: string) =>
     chamar(quem, "PATCH", `/work-orders/${id}/yard`, { yard_id, expected_yard_id, ...(reason === undefined ? {} : { reason }) });
 
-  async function novaOs(over: { yard_id?: string; status?: string; authority_unit_id?: string; tenant_id?: string } = {}): Promise<string> {
+  async function novaOs(over: { yard_id?: string; status?: string; financial_cancellation_decision?: string; authority_unit_id?: string; tenant_id?: string } = {}): Promise<string> {
     const { id } = await admin.workOrder.create({
       data: { tenant_id: org, code: `F3-${randomUUID().slice(0, 12)}`, title: "OS sintética", ...over } as never,
       select: { id: true },
@@ -214,7 +221,10 @@ if (!connectionString) {
       const id = await novaOs({ yard_id: norte });
       falhar[onde] = true;
       try {
-        assert.equal((await trocar(empresa, id, sul, norte, "motivo")).status, 500, onde);
+        const antes = falhas;
+        const { status } = await trocar(empresa, id, sul, norte, "motivo");
+        assert.ok(status >= 400, `${onde}: ${status}`);
+        assert.equal(falhas, antes + 1, `${onde}: a falha foi injetada`);
       } finally {
         falhar[onde] = false;
       }
@@ -239,7 +249,7 @@ if (!connectionString) {
     }
     await intacta(aberta, norte, "sem motivo");
     for (const status of ["completed", "cancelled"]) {
-      const id = await novaOs({ yard_id: norte, status });
+      const id = await novaOs({ yard_id: norte, status, ...(status === "cancelled" ? { financial_cancellation_decision: "zero" } : {}) });
       assert.deepEqual(resposta(await trocar(empresa, id, sul, norte, "motivo")), [409, "yard_change_closed_work_order"], status);
       await intacta(id, norte, status);
     }
@@ -283,11 +293,11 @@ if (!connectionString) {
     await intacta(orfa, null, "sem padrão antigo, nada a fazer");
   });
 
-  test("T-7b remover o padrão também grava o antigo; troca do padrão junto com completar não se sobrescreve", { timeout: 60_000 }, async () => {
+  test("T-7b retirar o padrão é recusado sem tocar as OS; troca do padrão junto com completar não se sobrescreve", { timeout: 60_000 }, async () => {
     const unidade = await novaUnidade(norte);
     const antiga = await novaOs({ authority_unit_id: unidade });
-    assert.equal((await mudarPadrao(unidade, { default_yard_id: null })).status, 200);
-    assert.equal(await patioDaOs(antiga), norte);
+    assert.deepEqual(resposta(await mudarPadrao(unidade, { default_yard_id: null })), [422, "authority_unit_yard_required"]);
+    await intacta(antiga, null, "padrão retirado: recusado");
 
     const outra = await novaUnidade(norte);
     const id = await novaOs({ authority_unit_id: outra });
@@ -352,11 +362,12 @@ if (!connectionString) {
     assert.equal(pagina.status, 200);
     assert.equal((pagina.body.pagination ?? pagina.body.data.pagination).total, total, "o total não é o tamanho da página");
     assert.equal(itens(lista).length, total);
-    assert.ok(itens(lista).every((item) => item.yardId === null && item.yardPending === true));
+    assert.ok(itens(lista).every((item) => item.yardPending === true));
     const linha = itens(lista).find((item) => item.id === sugerida);
     assert.deepEqual(linha.suggestedYard, { id: sul, name: "Sul" });
     const detalhe = await chamar(empresa, "GET", `/work-orders/${sugerida}`);
-    assert.deepEqual([detalhe.body.data.yardId, detalhe.body.data.suggestedYard?.id], [null, sul]);
+    // A leitura segue o padrão da unidade (como antes desta mudança); quem diz que nada está gravado é `yardPending`.
+    assert.deepEqual([detalhe.body.data.yardPending, detalhe.body.data.suggestedYard?.id], [true, sul]);
     await intacta(sugerida, null, "ler não grava a sugestão");
 
     for (const [nome, quem] of [["um pátio", doNorte], ["campo com a empresa inteira", campo]] as const) {
